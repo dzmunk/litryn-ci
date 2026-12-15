@@ -39,10 +39,7 @@ back nor overwrites the file you opened.
    cancels): it is the name a save suggests, and no file is renamed.
 3. **File → Save** (Ctrl+S) asks where to save, then saves there, where the browser can (Chrome);
    elsewhere it is **Download Source**. **File → Download Project** keeps the document with its
-   images, fonts and libraries. Save works even when the editor's engine has stopped (end the
-   `litryn_editor_worker` process to see it): the message says the file was written from this page
-   and quotes anything typed on the page that did not reach the text. **Problems** keeps that text,
-   with **Copy Text**, until you press **Dismiss** or open another document.
+   images, fonts and libraries.
 4. Source shows the file's bytes, and every byte you did not edit is saved as it was: comments,
    a BOM and line endings included. **File → Document Info…** names the encoding and line endings.
 5. **Help → About Litryn** names the build the editor runs.

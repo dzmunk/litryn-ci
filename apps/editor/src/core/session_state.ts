@@ -105,11 +105,6 @@ export interface SessionState {
     busy: boolean;
     disconnected: boolean;
     pending: Intent[];
-    /** The snapshot the source shown was last joined to, once a later one could not be. */
-    unjoined: Snapshot | null;
-    /** The change sent and not answered, and the text it typed: whether it is made is not known.
-     * Once its answer is lost, typed text is the page's input to keep (VisualContinuation). */
-    unanswered: { readonly text: string } | null;
     pendingBytes: number;
     wantedRender: boolean;
     readonly renderSchedule: RenderSchedule;
@@ -159,8 +154,6 @@ export function createSessionState(deps: SessionDeps, eligible: (s: Session) => 
             busy: false,
             disconnected: false,
             pending: [],
-            unjoined: null,
-            unanswered: null,
             pendingBytes: 0,
             wantedRender: false,
             renderSchedule: new RenderSchedule(

@@ -239,16 +239,6 @@ try {
             'Interrupted continuation does not redirect queued text',
         );
         await click(hook('problems.toggle'));
-        // What could not be placed is there to read and copy, until it is dismissed (below).
-        const kept = () =>
-            b.evaluate(
-                `(()=>{const at=(name)=>document.querySelector('[data-test="problems.'+name+'"]');return{shown:at('unsent').getClientRects().length>0,text:at('unsent-text').value,keys:!at('unsent-keys').hidden}})()`,
-            );
-        check(
-            JSON.stringify(await kept()) ===
-                JSON.stringify({ shown: true, text: 'rst', keys: false }),
-            'Problems shows the interrupted text',
-        );
         await click(hook('problems.recovery-bundle'));
         await b.wait(async () => {
             try {
@@ -284,12 +274,6 @@ try {
         check(
             recovery.unsentVisualText === 'rst',
             'Recovery retains each interrupted literal exactly once',
-        );
-        await click(hook('problems.unsent-dismiss'));
-        await b.wait(async () => !(await kept()).shown);
-        check(
-            await b.evaluate(`document.querySelector(${jsHook('status.notice')}).hidden`),
-            'Dismissed typing is not mentioned again',
         );
         await b.screenshot(
             `/tmp/litryn-editor-continuation-${b.firefox ? 'firefox' : 'chrome'}.png`,

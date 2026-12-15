@@ -427,9 +427,7 @@ Enter, and Backspace or Delete at a paragraph's edge, are planned by
 supplied scope: the split stage (`paragraph_break_plan`) or the join stage
 (`scoped_paragraph_join_stage`, [joins](#joins)). New separators use the session's line ending (LF
 by default, immutable; the session requests the document's first line ending); existing bytes are
-untouched and sufficient separation is reused. An edit that brings a lone CR against a lone LF makes
-one CRLF of them in the session; a file Save writes without the session keeps them two line endings,
-as Source shows them. Text written beside a `\quote`, `\block` or heading
+untouched and sufficient separation is reused. Text written beside a `\quote`, `\block` or heading
 with no blank line between is one source paragraph with it; Enter at that text's edge beside the
 block writes an empty paragraph between them, as at a paragraph's end. The caret Enter leaves before the
 next paragraph's text, where that text starts inside a scope's header (`⏎⏎\strong{|ryn}`) whose

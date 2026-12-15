@@ -9,12 +9,6 @@ files.bundle-downloaded Recovery bundle downloaded. It is not a saved document.
 files.not-saved The document was not saved.
 files.saving A save is still running: wait for it to finish.
 files.written-for-previous The file was written for the document open before this one.
-files.saved-by-page Saved from this page, because the editor’s engine does not answer: the document still counts as not saved.
-files.downloaded-by-page Downloaded from this page, because the editor’s engine does not answer: the document still counts as not saved.
-files.lacks-typed Not in the file: “{text}”, typed on the page, which had not reached the source.
-files.lacks-keys Not in the file: the last deletions or line breaks made on the page.
-files.may-lack-command The last change may not be in the file: check it there.
-files.project-needs-engine The project was not saved: the editor’s engine, which packs it, does not answer. Save the source instead: that works without it.
 files.written-unmarked The file was written, but the document could not be marked saved: save again.
 
 # Open: a source file or a project.

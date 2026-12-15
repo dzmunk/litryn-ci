@@ -14,7 +14,6 @@ export interface VisualInputDeps {
         SessionService,
         | 'current'
         | 'busy'
-        | 'disconnected'
         | 'pending'
         | 'querying'
         | 'sourceBoundary'
@@ -140,6 +139,7 @@ export function interrupt(v: VisualInput, reason: string, uncertain = '') {
     // Once that ownership ends, remove it without cancelling the replacement.
     const p = preview(v);
     if (p && !p.isActive()) p.retire(p.publication);
-    if (continuation.kept) v.deps.message(say('input.text-kept'));
+    if (continuation.recovery || continuation.recoveryActions.length)
+        v.deps.message(say('input.text-kept'));
     else if (dropped) v.deps.message(say('input.command-again'));
 }
