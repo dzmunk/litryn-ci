@@ -1,0 +1,155 @@
+#ifndef LITRYN_TEST_OUTPUT_WHOLE_H
+#define LITRYN_TEST_OUTPUT_WHOLE_H
+/* A publication's whole output as a reader receives it, joined here by the test's own code: its
+ * buffer, with each piece held outside it at its logical offset, a base64 piece encoded by the
+ * encoder below rather than the worker's. A NUL follows the bytes (not counted), so a reader may
+ * scan them as a string up to the first byte the output holds. */
+#include "live_session.h"
+#include "native_publication.h"
+#include "test.h"
+#include <stddef.h>
+#include <string.h>
+
+static inline bool whole_base64(litryn_vector *out, const unsigned char *bytes, size_t length)
+{
+    static const char alphabet[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for (size_t i = 0; i < length; i += 3)
+    {
+        unsigned char group[3] = {0, 0, 0};
+        const size_t n = length - i < 3 ? length - i : 3;
+        memcpy(group, bytes + i, n);
+        const char text[4] = {alphabet[group[0] >> 2],
+                              alphabet[(group[0] & 3) << 4 | group[1] >> 4],
+                              n > 1 ? alphabet[(group[1] & 15) << 2 | group[2] >> 6] : '=',
+                              n > 2 ? alphabet[group[2] & 63] : '='};
+        CHECK(litryn_vector_append(out, text, 4) == LITRYN_OK);
+    }
+    return true;
+}
+
+/* buffer's bytes with count pieces between them; piece k is at[k], length[k], bytes[k], base64[k]
+ * read through a stride, so either piece type serves. A piece without bytes is given them by
+ * fill(user, k), as a writer reaches it, where there is one. */
+static inline bool whole_join(const unsigned char *buffer, size_t buffer_length, const void *pieces,
+                              size_t count, size_t stride, size_t at_offset, size_t length_offset,
+                              size_t bytes_offset, size_t base64_offset,
+                              bool (*fill)(const void *user, size_t k), const void *user,
+                              litryn_vector *out)
+{
+    CHECK(litryn_vector_init(out, litryn_allocator_system(), 1, 1) == LITRYN_OK);
+    size_t logical = 0;
+    size_t taken = 0;
+    for (size_t k = 0; k <= count; ++k)
+    {
+        const unsigned char *piece = (const unsigned char *)pieces + k * stride;
+        size_t at = SIZE_MAX;
+        if (k < count)
+        {
+            memcpy(&at, piece + at_offset, sizeof(at));
+        }
+        const size_t before = k < count ? at - logical : buffer_length - taken;
+        CHECK(k == count || at >= logical);
+        CHECK(before <= buffer_length - taken);
+        CHECK(litryn_vector_append(out, buffer + taken, before) == LITRYN_OK);
+        taken += before;
+        logical += before;
+        if (k < count)
+        {
+            size_t length;
+            size_t base64;
+            const unsigned char *bytes;
+            memcpy(&length, piece + length_offset, sizeof(length));
+            memcpy(&base64, piece + base64_offset, sizeof(base64));
+            memcpy(&bytes, piece + bytes_offset, sizeof(bytes));
+            if (!bytes && length && fill)
+            {
+                CHECK(fill(user, k));
+                memcpy(&bytes, piece + bytes_offset, sizeof(bytes));
+            }
+            const size_t was = out->length;
+            CHECK(base64 ? whole_base64(out, bytes, base64)
+                         : litryn_vector_append(out, bytes, length) == LITRYN_OK);
+            CHECK(out->length - was == length);
+            logical += length;
+        }
+    }
+    CHECK(taken == buffer_length);
+    CHECK(litryn_vector_append(out, "", 1) == LITRYN_OK);
+    --out->length;
+    return true;
+}
+
+static inline bool snapshot_fill(const void *user, size_t k)
+{
+    return litryn_live_snapshot_piece_bytes(user, k) == LITRYN_OK;
+}
+
+/* A session snapshot's paint, whole. */
+static inline bool snapshot_whole(const litryn_live_snapshot *s, litryn_vector *out)
+{
+    CHECK(whole_join(s->html, s->html_length, s->pieces, s->piece_count, sizeof(litryn_live_piece),
+                     offsetof(litryn_live_piece, at), offsetof(litryn_live_piece, length),
+                     offsetof(litryn_live_piece, bytes), offsetof(litryn_live_piece, base64),
+                     snapshot_fill, s, out));
+    CHECK(!s->piece_count || out->length == s->sections_length);
+    return true;
+}
+
+typedef struct publication_filler
+{
+    litryn_native_publication *publication;
+} publication_filler;
+
+static inline bool publication_fill(const void *user, size_t k)
+{
+    const publication_filler *f = user;
+    size_t from;
+    size_t end;
+    return litryn_native_publication_piece_bytes(f->publication, k, &from, &end) == LITRYN_OK;
+}
+
+/* A serialized publication's output, whole: a packet unit made without its bytes is given them. */
+static inline bool publication_whole(litryn_native_publication *p, litryn_vector *out)
+{
+    const publication_filler filler = {p};
+    const unsigned char *html;
+    size_t length;
+    const litryn_section_piece *pieces;
+    size_t count;
+    size_t total;
+    CHECK(litryn_native_publication_html(p, &html, &length) == LITRYN_OK &&
+          litryn_native_publication_pieces(p, &pieces, &count, &total) == LITRYN_OK);
+    CHECK(whole_join(html, length, pieces, count, sizeof(litryn_section_piece),
+                     offsetof(litryn_section_piece, at), offsetof(litryn_section_piece, length),
+                     offsetof(litryn_section_piece, bytes), offsetof(litryn_section_piece, base64),
+                     publication_fill, &filler, out));
+    CHECK(out->length == total);
+    return true;
+}
+
+/* Occurrences of text in a whole output. */
+static inline size_t whole_count(const litryn_vector *whole, const char *text)
+{
+    const size_t n = strlen(text);
+    size_t found = 0;
+    for (size_t i = 0; i + n <= whole->length; ++i)
+    {
+        found += !memcmp((const unsigned char *)whole->data + i, text, n);
+    }
+    return found;
+}
+
+/* Occurrences of text in a session snapshot's whole paint; SIZE_MAX when it cannot be joined. */
+static inline size_t snapshot_count(const litryn_live_snapshot *s, const char *text)
+{
+    litryn_vector whole;
+    if (!snapshot_whole(s, &whole))
+    {
+        return SIZE_MAX;
+    }
+    const size_t found = whole_count(&whole, text);
+    litryn_vector_destroy(&whole);
+    return found;
+}
+#endif
