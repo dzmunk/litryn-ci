@@ -72,6 +72,10 @@ try {
             await b.wait(async () => (await bytes()) === text);
             await ready();
         };
+        const pageTop = () =>
+            b.evaluate(
+                `${frame}.contentDocument.querySelector('svg.page').getBoundingClientRect().top`,
+            );
         // A key typed with no click lands where `expected` says, then Undo takes it back.
         const typed = async (what, key, before, expected) => {
             let c = null;
@@ -81,10 +85,15 @@ try {
                 assert.fail(`${stage}: ${what}: the keyboard is on the page: ${JSON.stringify(c)}`);
             }
             assert(c.inView, `${stage}: ${what}: the caret stands in view`);
+            // The blank starter already shows the first line. Replacing the initial preview
+            // with the first edit must keep the paper still, even if the caret stays visible.
+            const top = before === blank ? await pageTop() : null;
             await b.type(key);
             await b.wait(async () => (await bytes()) !== before);
             assert.equal(await bytes(), expected, `${stage}: ${what}: the key lands there`);
             await ready();
+            if (top !== null)
+                assert.equal(await pageTop(), top, 'The first key keeps the page still');
             await b.key('z', [process.platform === 'darwin' ? 'Meta' : 'Control']);
             await b.wait(async () => (await bytes()) === before);
             await ready();
