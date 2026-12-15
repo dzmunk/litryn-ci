@@ -1251,15 +1251,21 @@ copies; a retained story, several stories or any reordering builds its own.
   revision, publication and graph, has one pointer, and submits one checked transaction on release;
   nothing changes during motion. Source, graph or document replacement retires the controls and any
   pending gesture; a read never does (a press's own, the selection's typography read once typing
-  rests): the gesture goes on, and its transaction waits the read out; Enter or a double click into
-  a frame's text goes on too, and waits for a publication on its way to the page. While the canvas
-  has no current graph, handles from the last one stand inert; a press waits, shown busy, and takes
-  the object of the same key when a current graph arrives (an `#N` object only in a graph of the
-  same tree shape), taking the keyboard too unless the person moved it outside the page meanwhile;
-  a Crop handle's press is taken by the same image's part and a drawing tool's by the same page,
-  each also committing a crop or drawing dragged and released while it waited. One the graph cannot
-  take (gone, another tool, none within ten seconds) is said on the canvas line, never dropped
-  silently. Images, rectangles and lines move through their own transactions (an image keeps
+  rests): a press starts and the gesture goes on through it, and its transaction waits the read out;
+  Enter or a double click into a frame's text goes on too, and waits for a publication on its way to
+  the page. While the canvas has no current graph, handles from the last one stand inert; a press
+  waits, shown busy, and takes the object of the same key when a current graph arrives (an `#N`
+  object only in a graph of the same tree shape), taking the keyboard too unless the person moved it
+  outside the page meanwhile, and with the way the pointer went meanwhile: a drag still held goes on
+  from there, and one released is committed once, on that graph. Escape gives a waiting press up, and
+  nothing moves. A Crop handle's press is taken by the same image's part and a drawing tool's by the
+  same page, each also committing a crop or drawing dragged and released while it waited. A press
+  still down taken on a new page frame, which cannot take the pointer pressed on the old one, follows
+  the pointer's next event on that page or around it: a move with the button down goes on with the
+  gesture, its release commits it there, and a move with no button or another press commits it where
+  the pointer last went. One the graph cannot take (gone, another tool, none within ten seconds) is
+  said on the canvas line, never dropped silently (EDITOR_APP
+  ["A press that meets pending work"](EDITOR_APP.md#a-press-that-meets-pending-work)). Images, rectangles and lines move through their own transactions (an image keeps
   resource, clip and fit; a line's handle moves its signed end, coincident ends refusing).
   Inch rulers and grid lines (at most 33 ticks per axis, power-of-two intervals no finer than 1/4
   inch) capture no input and never enter source, recovery or output; there is no magnetic

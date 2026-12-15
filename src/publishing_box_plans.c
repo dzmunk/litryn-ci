@@ -2295,7 +2295,7 @@ static litryn_result graphic_edit(const litryn_publishing *p, const litryn_sourc
     litryn_publishing_graphic_plan plan = {0};
     char encoded[8][128];
     char record[1024];
-    char added[300] = {0};
+    char added[300] = {0}, listed[sizeof(added) + 4];
     size_t added_length = 0;
     char wrap[2][160];
     char scratch[512];
@@ -2437,26 +2437,27 @@ static litryn_result graphic_edit(const litryn_publishing *p, const litryn_sourc
         TRY(unpainted_color(source, revision, current, line, encoded, compact, scratch,
                             sizeof(scratch), &plan));
     }
-    if (added_length && !current->whole.length)
+    if (added_length)
     {
-        /* An outline drawn with no options at all, `\\lens` or `\\union{…}`: a list of its own,
-         * after its name. */
-        if (added_length < 2 || added_length + 1 >= sizeof(added))
+        /* Each added option ends with its separator, kept before the options written; alone in
+         * its list it has none. */
+        const litryn_publish_option_place place =
+            litryn_publish_first_option(current->whole, compact);
+        size_t kept = added_length;
+        while (!place.after[0] && kept && (added[kept - 1] == ',' || added[kept - 1] == ' '))
+        {
+            --kept;
+        }
+        const int n = place.after[0] ? snprintf(listed, sizeof(listed), "%s", added)
+                                     : snprintf(listed, sizeof(listed), "%s%.*s%s", place.before,
+                                                (int)kept, added, place.after);
+        if (n < 0 || (size_t)n >= sizeof(listed))
         {
             return LITRYN_ERROR_LIMIT;
         }
-        memmove(added + 1, added, added_length - 2);
-        added[0] = '(';
-        added[added_length - 1] = ')';
         TRY(litryn_publish_object_plan_add(plan.edits, &plan.count, 12,
-                                           (litryn_authored_origin){.start = current->whole.start},
-                                           added, added_length));
-    }
-    else if (added_length)
-    {
-        TRY(litryn_publish_object_plan_add(
-            plan.edits, &plan.count, 12,
-            (litryn_authored_origin){.start = current->whole.start + 1}, added, added_length));
+                                           (litryn_authored_origin){.start = place.start}, listed,
+                                           (size_t)n));
     }
     if (current && !free)
     {
