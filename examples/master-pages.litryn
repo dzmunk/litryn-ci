@@ -1,8 +1,8 @@
--- A detached decoration and the mask tool: copies the editor writes once, into Source. Nothing
--- stays linked: what the language shares live is a decoration, an artwork or a style.
--- Decorations → Detach a copy turns a decoration into a page's own content; the object's Mask
--- paints it through an artwork. Page → Delete Page removes a page with what it holds; its frames
--- leave the story's route.
+-- Master pages, a detached decoration and the mask tool: copies the editor writes once, into
+-- Source. Nothing stays linked: what the language shares live is a decoration, an artwork or a
+-- style. Pages → Master page copies `layout` into another page; Decorations → Detach a copy turns
+-- a decoration into a page's own content; the object's Mask paints it through an artwork. Page →
+-- Delete Page removes a page with what it holds; its frames leave the story's route.
 \style(fine, font-size: 9pt, composer: line)
 \document(leading: 16pt)
 

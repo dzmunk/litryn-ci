@@ -1,8 +1,0 @@
-/* A paint field: its well, the paint as written, and the swatch list's chevron. */
-.kit-paint-field__list {
-    display: flex;
-    flex: none;
-}
-.kit-paint-field__well {
-    order: -1;
-}

@@ -1,23 +1,18 @@
-/* The menu bar (30px): the brand and menus at the start, the name and save state centred over the
-   window, Undo, Redo, Source and the workspace switch at the end. A narrow window wraps the bar:
-   the name and the switches take a second row. */
+/* A narrow window wraps the bar: the document name and the switches take a second row. */
 .menu-bar {
-    position: relative;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0 var(--s-1);
+    gap: 0 var(--s-4);
     min-height: var(--h-menu-bar);
     flex: none;
     padding: 0 var(--s-4);
     border-bottom: var(--line-width) solid var(--c-line);
-    background: var(--c-bar);
+    background: var(--c-panel);
+    font-size: var(--fs-sm);
 }
 .menu-bar__brand {
-    display: flex;
-    align-items: center;
-    gap: var(--s-3);
-    margin-right: var(--s-3);
+    font-size: var(--fs-md);
     font-weight: var(--w-strong);
     color: var(--c-fg);
     text-decoration: none;
@@ -27,26 +22,10 @@
     outline: var(--focus-ring);
     outline-offset: var(--focus-ring-offset);
 }
-.menu-bar__title {
-    position: absolute;
-    left: 50%;
-    top: 0;
-    height: var(--h-menu-bar);
-    transform: translateX(-50%);
-    display: flex;
-    align-items: center;
-    color: var(--c-fg-3);
-    white-space: nowrap;
-}
-.menu-bar__saved::before {
-    content: '·';
-    margin: 0 var(--s-3) 0 var(--s-1);
-}
 .menu-bar__name {
-    field-sizing: content;
-    max-width: var(--menu-bar-name);
+    margin: 0 auto;
+    flex: 0 1 var(--menu-bar-name);
     min-width: var(--menu-bar-name-min);
-    padding: 0 var(--s-1);
     border: var(--line-width) solid transparent;
     border-radius: var(--r-1);
     background: none;
@@ -63,31 +42,8 @@
 }
 .menu-bar__views {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--s-1);
-    margin-left: auto;
+    gap: var(--s-4);
     min-height: var(--h-menu-bar);
-}
-.menu-bar__work {
-    margin-left: var(--s-3);
-}
-.menu-bar__work > button {
-    min-height: var(--h-rule);
-    padding: 0 var(--s-5);
-}
-.menu-bar__rule {
-    width: var(--line-width);
-    height: var(--h-rule);
-    margin: 0 var(--s-2);
-    background: var(--c-line);
-}
-/* Below 900px the title gives way to the menus: it takes its own row. */
-@media (max-width: 900px) {
-    .menu-bar__title {
-        position: static;
-        transform: none;
-        order: 3;
-        flex-basis: 100%;
-        justify-content: center;
-    }
 }

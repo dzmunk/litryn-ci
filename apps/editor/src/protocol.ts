@@ -482,7 +482,7 @@ export type PublishingChange =
     | { kind: 'page-create'; pageId: string };
 /** A part of a drawn shape's stroke the inspector writes (LANGUAGE §5). */
 // A shape's stroke part, its overprint, or its paint as CMYK, `80 10 0 20` (LANGUAGE §5).
-export type StrokePart =
+type StrokePart =
     | 'width'
     | 'dash'
     | 'cap'
@@ -676,20 +676,11 @@ export type PublishingState = {
         rgb: number[];
         paint: number;
         node: number;
-        // What `rgb` holds, a fill or a line's stroke, and whether the shape itself writes it.
-        fill: BoxPaint;
-        fillWritten: boolean;
         // Its stroke: whether it paints one, how it is written, its width and its parts' words.
         stroke: {
             painted: boolean;
             form: 'none' | 'paint' | 'record' | 'named' | 'edges';
             width: SignedInches;
-            // Any shape's but a line's: its paint and colour; then whether the shape writes the
-            // paint and the width, which are otherwise the default line's or a style's.
-            paint: BoxPaint;
-            rgb: number[];
-            paintWritten: boolean;
-            widthWritten: boolean;
             cap: 'butt' | 'round' | 'square';
             join: 'miter' | 'round' | 'bevel';
             position: 'center' | 'inside' | 'outside';
@@ -957,7 +948,7 @@ export type BoxField =
     | 'first-baseline'
     // A frame's `column-rule:` as a colour's name, or none.
     | 'column-rule';
-type GroupFit = 'contain' | 'cover' | 'stretch';
+export type GroupFit = 'contain' | 'cover' | 'stretch';
 /** A group's blend mode (LANGUAGE §5), normal aside: the modes PDF and CSS share. */
 // The names a refused visual edit gives (the host's EDIT_REFUSALS, past its null).
 const EDIT_REFUSALS: ReadonlySet<string> = new Set([
@@ -986,7 +977,7 @@ const BLEND_MODES = [
     'luminosity',
 ] as const;
 type BlendMode = (typeof BLEND_MODES)[number];
-type ContentAlign =
+export type ContentAlign =
     | 'top-left'
     | 'top'
     | 'top-right'
@@ -1107,9 +1098,6 @@ export type Snapshot = {
     /** paragraph-settings: the numbered element round the paragraph, null when it
      * stands in none. */
     counted?: CountedReading | null;
-    /** paragraph-settings: what the one paragraph resolves to, by option name, each spelled as
-     * Properties shows it (`"font-size": "12pt"`); null for several paragraphs. */
-    effective?: Readonly<Record<string, string>> | null;
     usage: {
         packetBytes: number;
         svgBytes: number;
