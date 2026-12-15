@@ -5,26 +5,6 @@ import { ordinalShape, treeShape } from '../../edits/geometry';
 import { say } from '../../messages/say';
 import type { Gestures, Installation, Press } from './installation';
 
-/** Escape, on the page or around it, ends the press waiting on `layer` without a word; returns what
- * ends the watch. The layer has no keyboard yet: the press takes it once it is taken. */
-export function watchEscape(gestures: Gestures, layer: SVGGraphicsElement) {
-    const page = layer.ownerDocument,
-        around = page?.defaultView?.frameElement?.ownerDocument;
-    const ended = new AbortController();
-    for (const root of new Set([page, around]))
-        root?.addEventListener(
-            'keydown',
-            (event) => {
-                if (event.key !== 'Escape' || gestures.waiting?.layer !== layer) return;
-                event.preventDefault();
-                event.stopImmediatePropagation();
-                gestures.release();
-            },
-            { capture: true, signal: ended.signal },
-        );
-    return () => ended.abort();
-}
-
 /** Holds `event`'s press on `layer` for the next installation's start of `key`. */
 export function waitPress(
     gestures: Gestures,
@@ -36,7 +16,6 @@ export function waitPress(
     const { context } = inst;
     gestures.release();
     layer.setAttribute('aria-busy', 'true');
-    const escape = watchEscape(gestures, layer);
     const waiting: Press = {
         key,
         shape: treeShape(context.graph),
@@ -54,7 +33,6 @@ export function waitPress(
             if (gestures.waiting === waiting) gestures.release(say('editor.still-updating'));
         }, 10000),
         restore() {
-            escape();
             layer.removeAttribute('aria-busy');
             if (layer.hasPointerCapture(waiting.pointer))
                 layer.releasePointerCapture(waiting.pointer);
