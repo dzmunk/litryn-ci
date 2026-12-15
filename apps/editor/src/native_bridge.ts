@@ -26,6 +26,8 @@ export type NativePreview = {
      * pending pages (an arrow, Home, End, PageUp, PageDown, or Ctrl+A as `a` with `unit`); false
      * with no caret. */
     moveCaret?: (token: string, move: CaretMove) => boolean;
+    /** Whether a deletion from the caret (`forward`: Delete) reaches a page still pending. */
+    deletionWaits?: (token: string, forward: boolean, word?: boolean) => boolean;
     inspectionSelection: (token: string) => string[] | null;
     /** Moves the selection to native stops, in view; the keyboard comes too unless `take` is
      * false. */
@@ -138,11 +140,12 @@ declare global {
             /** Input typed while an edit lands: text, a paste, an action, a deletion by word or a
              * cancel. */
             pending: (frame: Window, kind: string, value?: unknown) => void;
-            /** A caret key whose move reaches a page still pending: made once every page is. */
-            complete: (frame: Window, move: CaretMove) => void;
             /** Whether the session answers work (a render, a completion of pages) that leaves the
              * text shown as it is: an edit made meanwhile waits for the page it brings. */
             settling: (frame: Window) => boolean;
+            /** A caret key (`move`) or a deletion (`action`, 0 for none) that reaches a page
+             * still pending: made once every page is exact, before what is typed after it. */
+            complete: (frame: Window, kind: string, value: unknown) => void;
             /** The page's input field left focus. */
             blurred: (frame: Window) => void;
             ready: (frame: Window) => void;
@@ -167,9 +170,9 @@ declare global {
         /** Pages left pending stay so until the next turn of the session's queue: no completion
          * is asked for meanwhile (core/session_queue.ts), so a check can see them. */
         litrynCompletionHeld?: boolean;
-        /** The last page in the preview's viewport plus one, 0 before a page is shown
-         * (app/evaluated_preview.js). */
-        litrynViewportEnd?: () => number;
+        /** The preview's viewport: its first page and its last plus one, 0 before a page is
+         * shown (app/evaluated_preview.js). */
+        litrynViewport?: () => readonly [number, number];
         /** The page's caret layer (app/native_caret.js). */
         litrynCaret?: {
             typed(kind: TypedKind): void;

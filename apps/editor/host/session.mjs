@@ -1152,13 +1152,20 @@ export async function createEditorHost({
                       : 'untrusted',
         });
 
-    // Where the writer's page looks (EDITOR_APP "Protocol"): the last page in its viewport
-    // plus one, carried to every worker request after it; 0 when not stated.
+    // Where the writer's page looks (EDITOR_APP "Protocol"): its viewport's first page and its
+    // last plus one, carried to every worker request after it; [0, 0] when not stated.
     function viewportOf(body) {
         if (body.viewport === undefined) return;
-        if (!Number.isSafeInteger(body.viewport) || body.viewport < 0)
+        const [start, end] = Array.isArray(body.viewport) ? body.viewport : [];
+        if (
+            body.viewport.length !== 2 ||
+            !Number.isSafeInteger(start) ||
+            !Number.isSafeInteger(end) ||
+            start < 0 ||
+            end < start
+        )
             throw Error('Invalid viewport');
-        worker.viewport = body.viewport;
+        worker.viewport = [start, end];
     }
 
     // Dispatch is one at a time (EDITOR_APP "Protocol"): a request made while another is served
@@ -1199,7 +1206,7 @@ export async function createEditorHost({
                 );
             writer = body.writer;
             writerPage = body.page;
-            worker.viewport = 0;
+            worker.viewport = [0, 0];
             viewportOf(body);
             // A new page instance gets a fresh native publication, never the stops
             // retained by the page it replaced. Document consent remains session-owned; an

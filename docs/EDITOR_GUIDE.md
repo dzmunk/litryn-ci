@@ -154,8 +154,13 @@ Open: **File → New…**, **Create document**.
 6. Choose **View → Compact Declarations** and draw another frame: Source writes it on one line,
    where **Readable Declarations** (the default) indents its options. Source you did not change is
    never reformatted.
+7. Open `examples/editor-prose-100.litryn`: the pages in view show at once and the later ones
+   blank until the session has been quiet a moment, when they fill in. Reopen it and at once type
+   in Source near the file's end: the page holding the edit shows at once, and the blank pages
+   between it and those in view fill in only when the session is quiet.
 
 Rules: [Input](EDITOR_APP.md#input), [Typing and Undo](EDITOR_APP.md#typing-and-undo),
+[Pending pages](PUBLISHING.md#pending-pages),
 [Undo and Redo](EDITING.md#undo-and-redo), [literal spaces](EDITING.md#literal-spaces).
 
 ### Empty, unplaced and unowned sources

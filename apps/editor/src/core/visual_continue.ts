@@ -85,8 +85,8 @@ function freshTarget(v: VisualInput) {
 }
 
 /** Holds `intention`, which reaches a page still pending, before everything typed after it until
- * every page is exact (PUBLISHING "Pending pages"), then goes on: its caret is placed on an exact
- * page only. What ends the continuation meanwhile (a press, a move) drops it. */
+ * every page is exact (PUBLISHING "Pending pages"), then goes on: its caret or deletion is found
+ * on exact pages only. What ends the continuation meanwhile (a press, a move) drops it. */
 export async function afterCompletion(v: VisualInput, intention: Intention) {
     const { state, deps } = v;
     const { continuation } = state;
@@ -207,6 +207,8 @@ async function continueOnce(v: VisualInput) {
     continuation.moved = false;
     if (range && (action === 2 || action === 3)) action = 0;
     else if (action === 2 || action === 3) {
+        if (p?.deletionWaits?.(p.publication, action === 3, word))
+            return void afterCompletion(v, intention);
         const deletion = p?.deletionSelection(
             p.publication,
             action === 3,

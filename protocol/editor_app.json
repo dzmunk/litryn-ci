@@ -1,5 +1,5 @@
 {
-  "payloadLayouts": "2cefefe87fe0cf91",
+  "payloadLayouts": "885084b10d92a84f",
   "identities": {
     "languageVersion": 1,
     "languageMinimum": 1,
@@ -17,7 +17,8 @@
     "count",
     "source_format",
     "typing",
-    "viewport"
+    "viewport_start",
+    "viewport_end"
   ],
   "response": [
     "version",
