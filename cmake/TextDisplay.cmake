@@ -301,7 +301,7 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
     endif()
     # Bundled examples compose and export through the public command.
     if(LITRYN_BUILD_EDITOR AND TARGET litryn)
-        foreach(example generated-report native-text-preview headings bell-street literal-text technical-article exact-decimals declared-commands layers extension-authority command-attachment non-printing shapes lines boxes callouts print-colour print-ready running-heads styles counters font-catalogue font-margins multilingual thai-line-breaking dates)
+        foreach(example generated-report native-text-preview headings bell-street literal-text technical-article exact-decimals declared-commands layers extension-authority command-attachment non-printing shapes lines boxes callouts print-colour print-ready running-heads styles counters font-catalogue font-margins multilingual thai-line-breaking)
             set(evaluate "")
             if(example MATCHES "^(native-text-preview|exact-decimals|declared-commands|extension-authority|generated-report)$")
                 set(evaluate --evaluate)
@@ -313,7 +313,7 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
             endif()
             add_test(NAME litryn.compile_example_${example} COMMAND litryn compile
                 "${CMAKE_CURRENT_SOURCE_DIR}/examples/${example}.litryn"
-                -o "${example_output}" --date 2026-12-14
+                -o "${example_output}"
                 --font-dir "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/tinos" ${evaluate})
             set_tests_properties(litryn.compile_example_${example} PROPERTIES
                 LABELS "text_display;runtime;harfbuzz;integration" TIMEOUT 60)

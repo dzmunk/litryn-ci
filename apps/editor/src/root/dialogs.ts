@@ -1,6 +1,6 @@
 // The dialogs that load when first wanted (docs/EDITOR_APP.md "Browser app structure"): Edit Style
-// and New Style, Insert › Reference… and Date…, and File › Document Info….
-import type { DatePick, ReferencePick } from '../state/events';
+// and New Style, Insert › Reference…, and File › Document Info….
+import type { ReferencePick } from '../state/events';
 import type { UiContext } from '../ui/shell/context';
 import { loadPart } from '../state/code_parts';
 
@@ -38,14 +38,6 @@ export function mountDialogs(ui: UiContext, readStyle: (style: string) => void) 
             m.createReferencePicker(),
         );
         void references.then((d) => d.open(pick));
-    });
-    // Insert › Date… loads its dialog when first wanted.
-    let dates: Promise<{ open(pick: DatePick): void }> | null = null;
-    events.on('pick-date', (pick) => {
-        dates ??= loadPart(() => import('../ui/dialogs/date_picker')).then((m) =>
-            m.createDatePicker(),
-        );
-        void dates.then((d) => d.open(pick));
     });
     let info: Promise<{ open(): void }> | null = null;
     events.on('open-dialog', (name) => {

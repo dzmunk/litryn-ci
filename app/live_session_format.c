@@ -1,5 +1,6 @@
 /* Formatting and paragraph styles applied to a visual selection (EDITING "Formatting"). */
 #include "authored_plan.h"
+#include "command_names.h"
 #include "editor_range.h"
 #include "live_session_internal.h"
 #include <stdlib.h>
@@ -924,6 +925,37 @@ static litryn_result box_scope_edits(litryn_live_session *s, litryn_source_id id
     return r;
 }
 
+/* Whether the command of `scope` takes its style as its subject (`\block(name){…}`), as
+ * litryn_command_subject names it; a command whose subject is not `style:` takes the option. */
+static litryn_result style_is_subject(litryn_live_session *s, litryn_source_id source_id,
+                                      litryn_authored_handle scope, bool *out)
+{
+    *out = false;
+    const litryn_authored_result *authored = document_authored(s);
+    litryn_authored_name name;
+    size_t segments = 0;
+    litryn_authored_origin spelled = {0};
+    litryn_result r = litryn_authored_result_name(authored, scope, &name);
+    r = r == LITRYN_OK ? litryn_authored_result_name_segment_count(authored, name, &segments) : r;
+    r = r == LITRYN_OK && segments == 1
+            ? litryn_authored_result_name_segment(authored, name, 0, &spelled)
+            : r;
+    /* Room for any built-in command's name: every name's length summed, from the one table. */
+#define NAME_ROOM(name, subject) +sizeof(name)
+    char bytes[1 LITRYN_BUILT_IN_COMMANDS(NAME_ROOM)];
+#undef NAME_ROOM
+    if (r != LITRYN_OK || segments != 1 || !spelled.length || spelled.length >= sizeof(bytes))
+    {
+        return r; /* A qualified name, or one longer than every built-in name: none of them. */
+    }
+    r = litryn_authored_result_copy_origin(authored, &spelled, source_id, s->source, bytes);
+    const char *subject = r == LITRYN_OK
+                              ? litryn_command_subject((const unsigned char *)bytes, spelled.length)
+                              : NULL;
+    *out = subject && !strcmp(subject, "style");
+    return r;
+}
+
 /* A paragraph's own fields changed (litryn_live_paragraph_fields): among its own scope's options,
  * or in a new scope round it, `\block(field:value){…}` (`\cell(…){…}` for a bare cell's); and,
  * moving them, its style's declaration as `extra`, its bytes in *extra_bytes. */
@@ -1041,13 +1073,18 @@ static litryn_result paragraph_fields_plan(
         r = new_style_declaration(s, source_id, f, scoped ? scope_style : "", styled.data,
                                   styled.length, extra_bytes, extra);
     }
-    /* A \block's style is its subject; a heading's, an item's, a caption's or a cell's its own
-     * `style:` option (LANGUAGE §6). Removed, the subject goes (an empty one), and only a scope
-     * that takes a style itself has one to remove. */
+    /* A \block's style is its subject; a quote's, a heading's, an item's, a caption's or a cell's
+     * its own `style:` option (LANGUAGE §6), as litryn_command_subject names each command's
+     * subject. Removed, the subject goes (an empty one), and only a scope that takes a style
+     * itself has one to remove. */
     const bool unstyled = f->action == LITRYN_LIVE_PARAGRAPH_NO_STYLE;
     const bool restyling = f->action == LITRYN_LIVE_PARAGRAPH_NEW_STYLE || unstyled;
-    const bool subject =
-        restyling && (!scoped || construct.core_form == LITRYN_AUTHORED_CORE_BLOCK) && !cell;
+    bool styled_subject = !scoped;
+    if (r == LITRYN_OK && restyling && scoped && !cell)
+    {
+        r = style_is_subject(s, source_id, scope, &styled_subject);
+    }
+    const bool subject = restyling && styled_subject && !cell;
     const litryn_option_change restyled = {"style", NULL,
                                            unstyled ? NULL : (const unsigned char *)f->style,
                                            !unstyled && f->style ? strlen(f->style) : 0};

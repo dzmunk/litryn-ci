@@ -15,7 +15,7 @@
 A survey of the river from the weir to the sea, walked over three summers. The weir is described
 in chapter \ref(weir) on page \ref(weir, show: page), and the tide in chapter \ref(tide).
 
-\contents(depth: 1)
+\contents(depth: 1, page-numbers: true)
 }
 
 \include("chapters/one.litryn")

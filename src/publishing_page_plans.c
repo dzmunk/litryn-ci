@@ -1319,41 +1319,30 @@ litryn_result litryn_publishing_create_style(const litryn_publishing *p,
     return r;
 }
 
-/* A new page takes its reference page's decorations, header and footer as written, each after a
- * comma: `, decorations: …`. */
-static litryn_result copy_page_paint(const litryn_publishing *p, const litryn_publishing_page *page,
-                                     char *text, size_t capacity, size_t *used)
+/* A new page takes its reference page's decorations as written: `, decorations: …`. */
+static litryn_result copy_decorations(const litryn_publishing *p,
+                                      const litryn_publishing_page *page, char *text,
+                                      size_t capacity, size_t *used)
 {
-    const struct
+    const litryn_authored_origin value = page->decorations_origin;
+    static const char prefix[] = ", decorations: ";
+    if (!value.length)
     {
-        const char *prefix;
-        litryn_authored_origin value;
-    } options[] = {{", decorations: ", page->decorations_origin},
-                   {", header: ", page->margin_text_origins[0]},
-                   {", footer: ", page->margin_text_origins[1]}};
-
-    for (size_t k = 0; k < sizeof(options) / sizeof(*options); ++k)
-    {
-        const litryn_authored_origin value = options[k].value;
-        if (!value.length)
-        {
-            continue;
-        }
-        if (value.source_entry)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT; /* Written in another file of the book. */
-        }
-        const size_t prefix = strlen(options[k].prefix);
-        if (*used + prefix + value.length >= capacity)
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        memcpy(text + *used, options[k].prefix, prefix);
-        *used += prefix;
-        TRY(litryn_source_copy(p->source, p->revision, value.start, value.length,
-                               (unsigned char *)text + *used));
-        *used += value.length;
+        return LITRYN_OK;
     }
+    if (value.source_entry)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT; /* Written in another file of the book. */
+    }
+    if (*used + sizeof(prefix) - 1 + value.length >= capacity)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    memcpy(text + *used, prefix, sizeof(prefix) - 1);
+    *used += sizeof(prefix) - 1;
+    TRY(litryn_source_copy(p->source, p->revision, value.start, value.length,
+                           (unsigned char *)text + *used));
+    *used += value.length;
     return LITRYN_OK;
 }
 
@@ -1370,15 +1359,14 @@ litryn_result litryn_publishing_create_page(const litryn_publishing *p, const li
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     /* A new designed page follows the last declaration, with the reference page's paper; a
-     * generated page's is its paginate's, and it has no decorations, header or footer of its own to
-     * copy. */
+     * generated page's is its paginate's, and it has no decorations of its own to copy. */
     const size_t at = find(&p->pages, reference);
     if (at == SIZE_MAX)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const litryn_publishing_page *page = (const litryn_publishing_page *)p->pages.data + at;
-    char encoded[4096];
+    char encoded[512];
     size_t used = 0;
     TRY(new_page(p, page, compact, encoded, sizeof(encoded), &used));
     litryn_publishing_frame_plan plan = {0};
@@ -1498,7 +1486,7 @@ static litryn_result extend_bleed(const litryn_publishing *p, char *text, size_t
 /* A new page with no id (LANGUAGE §3: nothing names it) on the reference page's paper, its
  * declaration whole in text: its width and height where they are not what a page takes (the
  * document's paper, else A4), its bleed where it is not the document's,
- * and its decorations, header and footer as written. Without one of them it has no options. */
+ * and its decorations as written. Without one of them it has no options. */
 static litryn_result new_page(const litryn_publishing *p, const litryn_publishing_page *page,
                               bool compact, char *text, size_t capacity, size_t *used)
 {
@@ -1519,7 +1507,7 @@ static litryn_result new_page(const litryn_publishing *p, const litryn_publishin
         TRY(extend_length(text, capacity, used, ", height: ", page->height));
     }
     TRY(extend_bleed(p, text, capacity, used, page));
-    TRY(copy_page_paint(p, page, text, capacity, used));
+    TRY(copy_decorations(p, page, text, capacity, used));
     if (*used == open)
     {
         text[--*used] = 0; /* No options: no list. */
@@ -1548,7 +1536,7 @@ static litryn_result new_page(const litryn_publishing *p, const litryn_publishin
 static litryn_result extend_page(const litryn_publishing *p, const litryn_publishing_page *page,
                                  bool compact, litryn_vector *out)
 {
-    char text[4096];
+    char text[512];
     size_t used = 0;
     TRY(new_page(p, page, compact, text, sizeof(text), &used));
     return litryn_vector_append(out, text, used);
@@ -2320,6 +2308,37 @@ static litryn_result counter_removal(const litryn_source *source, litryn_u64 rev
     return LITRYN_OK;
 }
 
+static const char *const counted_commands[] = {"",         "heading", "figure",   "list",   "table",
+                                               "footnote", "endnote", "equation", "caption"};
+
+const char *litryn_publishing_counted_command(unsigned command)
+{
+    return command >= 1 && command < sizeof counted_commands / sizeof *counted_commands
+               ? counted_commands[command]
+               : NULL;
+}
+
+const litryn_publishing_style *litryn_publishing_counter_style_chosen(const litryn_publishing *p,
+                                                                      unsigned command,
+                                                                      unsigned level,
+                                                                      const char *kind)
+{
+    const char *const name = litryn_publishing_counted_command(command);
+    /* `figure` is the default kind: as `for: \figure` alone. */
+    const char *const selected = kind && *kind && strcmp(kind, "figure") ? kind : "";
+    const litryn_publishing_style *styles = p && name ? p->styles.data : NULL;
+    for (size_t i = 0; styles && i < p->styles.length; ++i)
+    {
+        const litryn_publishing_style *t = styles + i;
+        if (!strcmp(t->for_command, name) && t->for_level == level &&
+            !strcmp(t->for_kind, command == 3 ? "numbered" : selected))
+        {
+            return t;
+        }
+    }
+    return NULL;
+}
+
 /* A counter option of the elements a `for:` style selects, in the first such style or a new one
  * (publishing.h). */
 litryn_result litryn_publishing_counter_style(const litryn_publishing *p,
@@ -2329,8 +2348,6 @@ litryn_result litryn_publishing_counter_style(const litryn_publishing *p,
                                               size_t length, char *bytes, size_t capacity,
                                               litryn_source_edit *out)
 {
-    static const char *const commands[] = {"",         "heading", "figure",   "list",   "table",
-                                           "footnote", "endnote", "equation", "caption"};
     const size_t kind_length = kind ? strlen(kind) : 0;
     if (!litryn_publish_mutation_source(p, source, id, revision) || command < 1 || command > 8 ||
         level > 6 || (command == 1 && !level) || (command != 1 && command != 3 && level) ||
@@ -2342,16 +2359,8 @@ litryn_result litryn_publishing_counter_style(const litryn_publishing *p,
     }
     /* `figure` is the default kind: as `for: \figure` alone. */
     const char *const selected = kind_length && strcmp(kind, "figure") ? kind : "";
-    const litryn_publishing_style *styles = p->styles.data;
-    const litryn_publishing_style *chosen = NULL;
-    for (size_t i = 0; i < p->styles.length && !chosen; ++i)
-    {
-        const litryn_publishing_style *t = styles + i;
-        chosen = !strcmp(t->for_command, commands[command]) && t->for_level == level &&
-                         !strcmp(t->for_kind, command == 3 ? "numbered" : selected)
-                     ? t
-                     : NULL;
-    }
+    const litryn_publishing_style *chosen =
+        litryn_publishing_counter_style_chosen(p, command, level, kind);
     if (chosen && (chosen->library || chosen->whole.source_entry))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT; /* A library's or another file's: edited there. */
@@ -2376,7 +2385,7 @@ litryn_result litryn_publishing_counter_style(const litryn_publishing *p,
     /* What the elements take without this style's option: another `for:` style's, else the
      * kind's own (LANGUAGE §8). A value equal to it is not written, and this style's goes. */
     const litryn_publishing_style *supplier = NULL;
-    TRY(counter_supplier(p, commands[command], level, selected, chosen, field, &supplier));
+    TRY(counter_supplier(p, counted_commands[command], level, selected, chosen, field, &supplier));
     bool given = false;
     /* The value as source writes it, whole however long: a style's name as it is, a numbering
      * or a reset as spelled here. */
@@ -2439,6 +2448,7 @@ litryn_result litryn_publishing_counter_style(const litryn_publishing *p,
     else
     {
         /* A declared style's name. */
+        const litryn_publishing_style *styles = p->styles.data;
         bool declared = false;
         for (size_t i = 0; i < p->styles.length && !declared; ++i)
         {
@@ -2494,7 +2504,7 @@ litryn_result litryn_publishing_counter_style(const litryn_publishing *p,
     }
     else
     {
-        snprintf(selector, sizeof(selector), "\\%s", commands[command]);
+        snprintf(selector, sizeof(selector), "\\%s", counted_commands[command]);
     }
     const char *const parts[] = {"\\style(for: ",
                                  selector,
@@ -2773,7 +2783,7 @@ litryn_result litryn_publishing_graphic_wrap(const litryn_publishing *p,
         {
             ++k;
         }
-        if (k == 6 || !w->kind)
+        if (k == 6 || !w->kind || ((k == 3 || k == 4) && !p->binding))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }

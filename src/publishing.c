@@ -1341,14 +1341,6 @@ static litryn_result collect(collector *c)
     m->document_height = c->producer_defaults.lengths[LITRYN_PUBLISHING_SEQUENCE_HEIGHT];
     c->document_decorations = litryn_authored_handle_null();
     c->inherited_decorations = litryn_authored_handle_null();
-    for (size_t k = 0; k < 2; ++k)
-    {
-        c->document_margin_texts[k] = litryn_authored_handle_null();
-        for (size_t level = 0; level < LITRYN_MARGIN_TEXT_LEVELS; ++level)
-        {
-            c->margin_texts[level][k] = litryn_authored_handle_null();
-        }
-    }
     /* \document belongs to the main file (LANGUAGE §7, Includes). */
     litryn_authored_node_info document;
     TRY(node(c, litryn_authored_result_root(c->authored), &document));
@@ -2463,11 +2455,6 @@ static litryn_result build(litryn_allocator allocator, const litryn_source *sour
     }
     if (status == LITRYN_OK)
     {
-        status = litryn_vector_init(&c.margin_text_uses, allocator, sizeof(margin_text_use),
-                                    _Alignof(margin_text_use));
-    }
-    if (status == LITRYN_OK)
-    {
         status = litryn_vector_init(&c.use_sites, allocator, sizeof(litryn_authored_handle),
                                     _Alignof(litryn_authored_handle));
     }
@@ -2551,7 +2538,6 @@ static litryn_result build(litryn_allocator allocator, const litryn_source *sour
     litryn_vector_destroy(&c.drawn_sites);
     litryn_vector_destroy(&c.tree_calls);
     litryn_vector_destroy(&c.use_sites);
-    litryn_vector_destroy(&c.margin_text_uses);
     litryn_vector_destroy(&c.repeated);
     for (size_t f = 0; f < c.fragments.length; ++f)
     {
@@ -3412,7 +3398,6 @@ litryn_result litryn_publishing_get(const litryn_publishing *p, litryn_publishin
                                               (const char *)p->identity.data + p->identity_at[3]},
                                  .identity_length = {p->identity_length[0], p->identity_length[1],
                                                      p->identity_length[2], p->identity_length[3]},
-                                 .date = p->date,
                                  .document_origin = p->document_whole,
                                  .hyphenate_exceptions = p->hyphenate_exceptions.data,
                                  .hyphenate_exceptions_length = p->hyphenate_exceptions.length,
@@ -3516,7 +3501,6 @@ litryn_result litryn_publishing_get(const litryn_publishing *p, litryn_publishin
     out->cmyk_profile = p->cmyk_profile;
     memcpy(out->cmyk_profile_digest, p->cmyk_profile_digest, sizeof(out->cmyk_profile_digest));
     out->paper_name = p->paper_name;
-    memcpy(out->document_margins, p->document_margins, sizeof(out->document_margins));
     return LITRYN_OK;
 }
 

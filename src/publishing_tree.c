@@ -7,7 +7,6 @@
 #include "parser_cursor.h"
 #include "publishing_internal.h"
 #include <limits.h>
-#include <stdlib.h>
 #include <string.h>
 
 static const litryn_publishing_wrap no_wrap;
@@ -991,7 +990,7 @@ litryn_publish_style_object(collector *c, litryn_authored_handle h,
     {
         TRY(litryn_publish_wrap_kind(c, object[7], true, &row.wrap.kind));
     }
-    TRY(litryn_publish_wrap_parts(c, object[8], object[9], &row.wrap));
+    TRY(litryn_publish_wrap_parts(c, object[8], object[9], true, &row.wrap));
     if (!row.set)
     {
         return LITRYN_OK;
@@ -1019,7 +1018,7 @@ static litryn_result group_area(collector *c, litryn_authored_handle area,
     TRY(litryn_publish_whole(c, area, &e->area_origin));
     /* A group has one transform, made before page order gives its page a side: its box may not
      * depend on the side. */
-    if (c->box.valid && ((litryn_publish_area_in_margins(e->area) && c->box.sided) ||
+    if (c->box.valid && ((e->area == LITRYN_PUBLISHING_AREA_MARGINS && c->box.sided) ||
                          (e->area == LITRYN_PUBLISHING_AREA_BLEED && c->box.sided_bleed)))
     {
         return hinted(c, e->area_origin, LITRYN_PUBLISHING_HINT_AREA);
@@ -1914,12 +1913,11 @@ enum decoration_key
     KEY_COUNT
 };
 
-/* Read one `decorations:` value, or with `text` one `header:` or `footer:`, into its keys: any
- * value but a record sets every key, a record the keys it names. `own` says it is written on this
- * owner, where an unknown or inapplicable key refuses; an inherited one that does not apply
- * (`first` on a designed page) is simply not used. */
+/* Read one `decorations:` value into its keys: a list sets every key, a record the keys it
+ * names. `own` says it is written on this owner, where an unknown or inapplicable key refuses;
+ * an inherited one that does not apply (`first` on a designed page) is simply not used. */
 static litryn_result decoration_keys(collector *c, litryn_authored_handle value, bool own,
-                                     bool text, litryn_authored_handle keys[KEY_COUNT])
+                                     litryn_authored_handle keys[KEY_COUNT])
 {
     static const char *const names[KEY_COUNT] = {"first", "left", "right", "rest"};
     litryn_authored_node_info n;
@@ -1937,13 +1935,13 @@ static litryn_result decoration_keys(collector *c, litryn_authored_handle value,
     for (size_t i = 0; i < n.entry_count; ++i)
     {
         litryn_authored_entry entry;
-        litryn_authored_handle held;
+        litryn_authored_handle list;
         TRY(litryn_authored_result_entry(c->authored, value, i, &entry));
         if (omitted(c, entry.target))
         {
             continue; /* Left out: as if not written. */
         }
-        TRY(litryn_publish_binding_value(c, entry, LITRYN_AUTHORED_ENTRY_FIELD, &held));
+        TRY(litryn_publish_binding_value(c, entry, LITRYN_AUTHORED_ENTRY_FIELD, &list));
         const char *key = "";
         TRY(litryn_publish_name(c, entry.target, &key));
         litryn_authored_origin spelled;
@@ -1956,132 +1954,53 @@ static litryn_result decoration_keys(collector *c, litryn_authored_handle value,
         const bool sided = k == KEY_LEFT || k == KEY_RIGHT;
         if (k == KEY_FIRST && !flow && own)
         {
-            return hinted(c, spelled,
-                          text ? LITRYN_PUBLISHING_HINT_MARGIN_TEXT
-                               : LITRYN_PUBLISHING_HINT_DECORATION_FIRST);
+            return hinted(c, spelled, LITRYN_PUBLISHING_HINT_DECORATION_FIRST);
         }
         if (k == KEY_COUNT || seen[k] || (sided && !c->model->binding))
         {
-            return hinted(c, spelled,
-                          text ? LITRYN_PUBLISHING_HINT_MARGIN_TEXT
-                               : LITRYN_PUBLISHING_HINT_DECORATION_KEY);
+            return hinted(c, spelled, LITRYN_PUBLISHING_HINT_DECORATION_KEY);
         }
         seen[k] = true;
-        keys[k] = held;
+        keys[k] = list;
     }
     return LITRYN_OK;
 }
 
-/* One slot of a written header or footer: none, text in braces (the origin between them), or
- * another value. */
-static litryn_result margin_slot(collector *c, litryn_authored_handle value, unsigned char *kind,
-                                 litryn_authored_origin *text, const char **spelled)
+/* An owner's decorations: its own `decorations:` over the inherited one (LANGUAGE §4 rule 6,
+ * §7), a list replacing every key and a record the keys it names. For each page the most specific
+ * key wins: `first` where a flow or a `break-before` starts a page, then `left` or `right` by
+ * side, then `rest`. A list held by several keys paints once, on all their pages. */
+static litryn_result decorate(collector *c, litryn_authored_handle own,
+                              litryn_authored_handle inherited)
 {
-    litryn_authored_node_info n;
-    TRY(node(c, value, &n));
-    litryn_authored_origin whole;
-    TRY(litryn_publish_whole(c, value, &whole));
-    *kind = n.kind == LITRYN_AUTHORED_SENTINEL_LITERAL ? LITRYN_PUBLISHING_MARGIN_NONE
-            : n.kind == LITRYN_AUTHORED_CONTENT_VALUE && whole.length >= 2
-                ? LITRYN_PUBLISHING_MARGIN_TEXT
-                : LITRYN_PUBLISHING_MARGIN_OTHER;
-    *spelled = "";
-    if (*kind != LITRYN_PUBLISHING_MARGIN_TEXT)
-    {
-        return LITRYN_OK;
-    }
-    *text = whole;
-    ++text->start;
-    text->length -= 2;
-    litryn_publishing *m = c->model;
-    if (text->length == SIZE_MAX)
-    {
-        return LITRYN_ERROR_OVERFLOW;
-    }
-    char *bytes = NULL;
-    TRY(litryn_allocate(m->allocator, text->length + 1, 1, (void **)&bytes));
-    litryn_result r =
-        litryn_authored_result_copy_origin(c->authored, text, m->id, m->source, bytes);
-    bytes[text->length] = 0;
-    if (r == LITRYN_OK && strlen(bytes) != text->length)
-    {
-        *kind = LITRYN_PUBLISHING_MARGIN_OTHER;
-        *text = (litryn_authored_origin){0};
-    }
-    else if (r == LITRYN_OK)
-    {
-        const char *parts[] = {bytes};
-        r = litryn_publish_held_join(m, parts, 1, spelled);
-    }
-    litryn_deallocate(m->allocator, bytes, text->length + 1, 1);
-    return r;
-}
-
-litryn_result litryn_publish_margin_written(collector *c, litryn_authored_handle value,
-                                            litryn_publishing_margin_written *out)
-{
-    *out = (litryn_publishing_margin_written){.spelled = {"", "", "", "", ""}};
-    if (!litryn_authored_handle_is_valid(value))
-    {
-        return LITRYN_OK;
-    }
-    TRY(litryn_publish_whole(c, value, &out->value));
-    litryn_authored_node_info n;
-    TRY(node(c, value, &n));
-    if (n.kind != LITRYN_AUTHORED_RECORD)
-    {
-        return margin_slot(c, value, &out->kinds[0], &out->texts[0], &out->spelled[0]);
-    }
-    static const char *const names[KEY_COUNT] = {"first", "left", "right", "rest"};
-    for (size_t i = 0; i < n.entry_count; ++i)
-    {
-        litryn_authored_entry entry;
-        litryn_authored_handle held;
-        TRY(litryn_authored_result_entry(c->authored, value, i, &entry));
-        if (omitted(c, entry.target))
-        {
-            continue;
-        }
-        TRY(litryn_publish_binding_value(c, entry, LITRYN_AUTHORED_ENTRY_FIELD, &held));
-        const char *key = "";
-        TRY(litryn_publish_name(c, entry.target, &key));
-        for (size_t k = 0; k < KEY_COUNT; ++k)
-        {
-            if (!strcmp(key, names[k]) && !out->kinds[k + 1])
-            {
-                TRY(margin_slot(c, held, &out->kinds[k + 1], &out->texts[k + 1],
-                                &out->spelled[k + 1]));
-            }
-        }
-    }
-    return LITRYN_OK;
-}
-
-/* The pages each key's value is for, one level over another (LANGUAGE §4 rule 6, §7): a record
- * merges the keys it names and any other value replaces every key. For each page the most
- * specific key wins: `first` where a flow or a `break-before` starts a page, then `left` or
- * `right` by side, then `rest`. A value held by several keys is for all their pages: `on` is zero
- * at the others. `own` says the last level is written on this owner. */
-static litryn_result keyed_pages(collector *c, const litryn_authored_handle *levels, size_t count,
-                                 bool own, bool text, litryn_authored_handle keys[KEY_COUNT],
-                                 unsigned on[KEY_COUNT])
-{
+    litryn_authored_handle keys[KEY_COUNT];
     for (size_t k = 0; k < KEY_COUNT; ++k)
     {
         keys[k] = litryn_authored_handle_null();
-        on[k] = 0;
     }
-    for (size_t level = 0; level < count; ++level)
+    if (litryn_authored_handle_is_valid(inherited))
     {
-        if (litryn_authored_handle_is_valid(levels[level]))
+        TRY(decoration_keys(c, inherited, false, keys));
+    }
+    if (litryn_authored_handle_is_valid(own))
+    {
+        litryn_authored_handle mine[KEY_COUNT];
+        for (size_t k = 0; k < KEY_COUNT; ++k)
         {
-            TRY(decoration_keys(c, levels[level], own && level + 1 == count, text, keys));
+            mine[k] = litryn_authored_handle_null();
+        }
+        TRY(decoration_keys(c, own, !c->borrowed_decorations, mine));
+        for (size_t k = 0; k < KEY_COUNT; ++k)
+        {
+            keys[k] = litryn_authored_handle_is_valid(mine[k]) ? mine[k] : keys[k];
         }
     }
-    /* Each key, most specific first, takes the page classes no earlier key took. */
+    /* Each key, most specific first, takes the page classes no earlier key took; a list two
+     * keys hold gathers theirs. */
     static const unsigned classes[KEY_COUNT] = {
         LITRYN_PUBLISHING_PAGES_FIRST, LITRYN_PUBLISHING_PAGES_LEFT, LITRYN_PUBLISHING_PAGES_RIGHT,
         LITRYN_PUBLISHING_PAGES_ALL};
+    unsigned on[KEY_COUNT] = {0};
     unsigned taken = 0;
     for (size_t k = 0; k < KEY_COUNT; ++k)
     {
@@ -2097,163 +2016,12 @@ static litryn_result keyed_pages(collector *c, const litryn_authored_handle *lev
         on[held] |= classes[k] & ~taken;
         taken |= classes[k];
     }
-    return LITRYN_OK;
-}
-
-/* An owner's decorations: its own `decorations:` over the inherited one, each list painted once,
- * on all its pages (keyed_pages). */
-static litryn_result decorate(collector *c, litryn_authored_handle own,
-                              litryn_authored_handle inherited)
-{
-    const litryn_authored_handle levels[] = {inherited, own};
-    litryn_authored_handle keys[KEY_COUNT];
-    unsigned on[KEY_COUNT];
-    TRY(keyed_pages(c, levels, 2, !c->borrowed_decorations, false, keys, on));
     for (size_t k = 0; k < KEY_COUNT; ++k)
     {
         if (on[k])
         {
             TRY(decoration_list(c, keys[k], on[k]));
         }
-    }
-    return LITRYN_OK;
-}
-
-/* An owner's headers, or its footers, after its decorations (LANGUAGE §7 "Headers and footers"):
- * a decoration each, of an unnamed artwork holding its text that litryn_publish_margin_texts
- * draws once every owner is read. `none` shows none. */
-static litryn_result margin_text(collector *c, const litryn_authored_handle *levels, bool footer)
-{
-    litryn_publishing *m = c->model;
-    litryn_authored_handle keys[KEY_COUNT];
-    unsigned on[KEY_COUNT];
-    TRY(keyed_pages(c, levels, LITRYN_MARGIN_TEXT_LEVELS, true, true, keys, on));
-    for (size_t k = 0; k < KEY_COUNT; ++k)
-    {
-        if (!on[k])
-        {
-            continue;
-        }
-        litryn_authored_node_info value;
-        litryn_authored_origin spelled;
-        TRY(node(c, keys[k], &value));
-        TRY(litryn_publish_whole(c, keys[k], &spelled));
-        if (value.kind == LITRYN_AUTHORED_SENTINEL_LITERAL)
-        {
-            continue; /* none. */
-        }
-        if (value.kind != LITRYN_AUTHORED_CONTENT_VALUE)
-        {
-            return hinted(c, spelled, LITRYN_PUBLISHING_HINT_MARGIN_TEXT);
-        }
-        const margin_text_use use = {
-            .value = keys[k], .placement = m->placements.length, .footer = footer};
-        TRY(litryn_vector_append(&c->margin_text_uses, &use, 1));
-        litryn_publishing_placement row = {.artwork_id = "",
-                                           .artwork = SIZE_MAX,
-                                           .node = m->nodes.length,
-                                           .first_override = m->placement_overrides.length,
-                                           .artwork_origin = spelled};
-        row.body = row.call = litryn_authored_handle_null();
-        TRY(litryn_flow_charge(&c->budget, LITRYN_FLOW_LIMIT_RECORDS, 1));
-        const litryn_publishing_node shown = {.id = "",
-                                              .kind = LITRYN_PUBLISHING_NODE_INSTANCE,
-                                              .owner = c->tree_owner,
-                                              .parent = SIZE_MAX,
-                                              .depth = 0,
-                                              .object = m->placements.length,
-                                              .leaves = 1,
-                                              .on = on[k],
-                                              .margin_text = true,
-                                              .world = litryn_affine_identity(),
-                                              .content = litryn_affine_identity(),
-                                              .end = m->nodes.length + 1,
-                                              .whole = spelled,
-                                              .declaration = spelled};
-        TRY(litryn_vector_append(&m->nodes, &shown, 1));
-        TRY(litryn_vector_append(&m->placements, &row, 1));
-    }
-    return LITRYN_OK;
-}
-
-static int margin_text_order(const void *a, const void *b)
-{
-    const margin_text_use *x = a;
-    const margin_text_use *y = b;
-    if (x->value.index != y->value.index)
-    {
-        return x->value.index < y->value.index ? -1 : 1;
-    }
-    return x->placement < y->placement ? -1 : x->placement > y->placement;
-}
-
-litryn_result litryn_publish_margin_texts(collector *c)
-{
-    litryn_publishing *m = c->model;
-    margin_text_use *uses = c->margin_text_uses.data;
-    if (c->margin_text_uses.length > 1)
-    {
-        qsort(uses, c->margin_text_uses.length, sizeof(*uses), margin_text_order);
-    }
-    const litryn_quantity_length zero = {.absolute = {0, 1, false}, .em = {0, 1, false}};
-    const litryn_quantity_length one = {.absolute = {1, 1, false}, .em = {0, 1, false}};
-    const char *id = "";
-    size_t made[2] = {0};
-    for (size_t i = 0; i < c->margin_text_uses.length; ++i)
-    {
-        const bool footer = uses[i].footer;
-        if (!i || !litryn_authored_handle_equal(uses[i].value, uses[i - 1].value))
-        {
-            /* Its id, which no source can spell, is its own among the document's artworks. */
-            TRY(litryn_publish_held_numbered(m, footer ? "@footer" : "@header", ++made[footer],
-                                             &id));
-            litryn_publishing_furniture item = {
-                .id = id,
-                .outline.shape_id = "",
-                .lengths = {zero, zero, one, one}, /* Each page's own (litryn_publish_area_rows). */
-                .specified = 0x1fu,
-                .text_style = litryn_authored_handle_null(),
-                .margin_text =
-                    footer ? LITRYN_PUBLISHING_FOOTER_TEXT : LITRYN_PUBLISHING_HEADER_TEXT,
-                .area = footer ? LITRYN_PUBLISHING_AREA_FOOTER : LITRYN_PUBLISHING_AREA_HEADER,
-                .vertical_align =
-                    footer ? LITRYN_PUBLISHING_ALIGN_TOP : LITRYN_PUBLISHING_ALIGN_BOTTOM,
-                .node = m->nodes.length};
-            litryn_authored_node_info value;
-            TRY(node(c, uses[i].value, &value));
-            TRY(litryn_authored_result_child(c->authored, uses[i].value, 0, &item.body));
-            TRY(litryn_publish_whole(c, uses[i].value, &item.whole));
-            item.declaration = item.whole;
-            litryn_publishing_story wrapped = {
-                .id = "", .text_style = "", .wrapper_style = "", .body = item.body};
-            TRY(litryn_publish_text_wrapper(c, &wrapped));
-            item.text_body = wrapped.text_body;
-            const litryn_publishing_owner owner = {.id = id,
-                                                   .drawn = "",
-                                                   .kind = LITRYN_PUBLISHING_OWNER_ARTWORK,
-                                                   .sequence = SIZE_MAX,
-                                                   .first = m->nodes.length,
-                                                   .end = m->nodes.length + 1,
-                                                   .whole = item.whole,
-                                                   .declaration = item.whole,
-                                                   .body = item.whole};
-            const litryn_publishing_node text = {.id = item.id,
-                                                 .kind = LITRYN_PUBLISHING_NODE_TEXT,
-                                                 .owner = m->owners.length,
-                                                 .parent = SIZE_MAX,
-                                                 .object = m->furniture.length,
-                                                 .leaves = 1,
-                                                 .world = litryn_affine_identity(),
-                                                 .content = litryn_affine_identity(),
-                                                 .end = m->nodes.length + 1,
-                                                 .whole = item.whole,
-                                                 .declaration = item.whole,
-                                                 .body = item.whole};
-            TRY(litryn_vector_append(&m->owners, &owner, 1));
-            TRY(litryn_vector_append(&m->furniture, &item, 1));
-            TRY(litryn_vector_append(&m->nodes, &text, 1));
-        }
-        ((litryn_publishing_placement *)m->placements.data)[uses[i].placement].artwork_id = id;
     }
     return LITRYN_OK;
 }
@@ -2283,16 +2051,6 @@ litryn_result litryn_publish_tree_owner(collector *c, litryn_publishing_owner ow
         TRY(decorated);
     }
     c->borrowed_decorations = false;
-    for (unsigned footer = 0; footer < 2; ++footer)
-    {
-        litryn_authored_handle levels[LITRYN_MARGIN_TEXT_LEVELS];
-        for (size_t level = 0; level < LITRYN_MARGIN_TEXT_LEVELS; ++level)
-        {
-            levels[level] = c->margin_texts[level][footer];
-            c->margin_texts[level][footer] = litryn_authored_handle_null();
-        }
-        TRY(margin_text(c, levels, footer));
-    }
     const size_t content = m->nodes.length;
     TRY(tree_children(c, body));
     /* A page's or artwork's children follow the declared layer order, content without `layer:`
@@ -2481,5 +2239,5 @@ bool litryn_publish_node_on_page(const litryn_publishing *m, size_t node, size_t
     const litryn_publishing_page *p = (const litryn_publishing_page *)m->pages.data + page;
     /* A blank page carries nothing, decorations included (LANGUAGE §4 rule 7). */
     return p->opening != LITRYN_PUBLISHING_PAGE_BLANK && litryn_publish_decoration_on(row, p) &&
-           (row->owner == p->owner || (row->owner == p->decorated && !row->margin_text));
+           (row->owner == p->owner || row->owner == p->decorated);
 }

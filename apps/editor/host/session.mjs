@@ -798,37 +798,9 @@ const paragraphChange = (body) => {
             !lengthField &&
             !indent &&
             !lined &&
-            (body.value !== undefined ||
-                choice < 0 ||
-                choice >
-                    (is('drop-cap')
-                        ? 10
-                        : is('hyphenate-limit', 'keep-with-next')
-                          ? 0xffffffff
-                          : is('split', 'span')
-                            ? MOST_COLUMNS
-                            : is('hyphenate-min-word')
-                              ? 32
-                              : is('hyphenate-before', 'hyphenate-after')
-                                ? 16
-                                : is(
-                                        'baseline-grid-align',
-                                        'hyphenate-capitalized',
-                                        'keep-together',
-                                        'indent-after',
-                                        'balance-lines',
-                                    )
-                                  ? 1
-                                  : is('hyphenate-across')
-                                    ? 2
-                                    : field >= 4
-                                      ? 8
-                                      : 3) ||
-                (is('drop-cap') && choice < 1) ||
-                (is('split') && choice < 2) ||
-                (is('hyphenate-min-word', 'hyphenate-before', 'hyphenate-after') && choice < 1) ||
-                // A span's count is its columns, zero for all of them.
-                (is('span') && choice === 1))) ||
+            // Its range is the engine's (publishing_plans.c), which refuses one it does not
+            // take: here only a whole number the request's word holds.
+            (body.value !== undefined || choice < 0 || choice > 0xffffffff)) ||
         (!body.inherit && (lengthField || indent) && body.value === undefined)
     )
         throw Error('Invalid style paragraph intention');
@@ -2241,37 +2213,6 @@ export async function createEditorHost({
                     producerId(body.owner),
                     head,
                     Buffer.from(body.value, 'utf8'),
-                ]);
-            } else if (body.kind === 'margin-text' && route === 'command') {
-                // A header or footer (LANGUAGE "Headers and footers") of a page, a paginate or,
-                // with no owner, the document: by slot (the value, then first, left, right and
-                // rest), each null, 'none' or its text.
-                const field = ['header', 'footer'].indexOf(body.field);
-                const slots = body.slots;
-                if (
-                    field < 0 ||
-                    !Array.isArray(slots) ||
-                    slots.length !== 5 ||
-                    slots.some((s) => !(s === null || s === 'none' || typeof s?.text === 'string'))
-                )
-                    throw Error('Invalid header or footer');
-                let kinds = 0;
-                const texts = [];
-                slots.forEach((slot, k) => {
-                    const kind = slot === null ? 0 : slot === 'none' ? 1 : 2;
-                    const text = kind === 2 ? String(slot.text) : '';
-                    if (text.includes('\0')) throw Error('Invalid header or footer');
-                    kinds |= kind << (2 * k);
-                    texts.push(text);
-                });
-                const head = Buffer.alloc(16);
-                head.writeBigUInt64BE(BigInt(field));
-                head.writeBigUInt64BE(BigInt(kinds), 8);
-                op = OP.margin_text;
-                payload = Buffer.concat([
-                    body.owner ? producerId(body.owner) : wireName(''),
-                    head,
-                    Buffer.from(texts.join('\0'), 'utf8'),
                 ]);
             } else if (body.kind === 'decoration-field' && route === 'command') {
                 // A running head or the page count at the end of an artwork frame's text

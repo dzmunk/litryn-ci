@@ -591,15 +591,6 @@ try {
                 '(decorations: folio)',
             ],
             ['story-style', { story: '@@paginate1', style: 'body' }, '(text-style: body)'],
-            [
-                'margin-text',
-                {
-                    owner: '@paginate1',
-                    field: 'footer',
-                    slots: [{ text: 'Page \\page-number' }, null, null, null, null],
-                },
-                '(footer: {Page \\page-number})',
-            ],
         ];
         for (const [kind, body, written] of steps) {
             await command(kind, body);
@@ -611,46 +602,6 @@ try {
             assert.equal(current.projection, expected, kind);
             await command('undo');
             assert.equal(current.projection, idless, kind);
-        }
-        // The document's header and footer: written by slot, read back as written.
-        await command('margin-text', {
-            owner: '',
-            field: 'header',
-            slots: [null, 'none', null, null, { text: 'Draft' }],
-        });
-        assert.equal(current.status, 0);
-        const margins = (await post('publishing-state')).publishing.margins;
-        assert.equal(margins.length, 1);
-        const [header] = margins;
-        assert.deepEqual([header.owner, header.field], ['document', 'header']);
-        assert.equal(
-            current.projection.slice(header.start, header.start + header.length),
-            '(first: none, rest: {Draft})',
-        );
-        assert.deepEqual(
-            header.slots.map((slot) => slot.kind),
-            ['unset', 'none', 'unset', 'unset', 'text'],
-        );
-        const rest = header.slots[4];
-        assert.equal(current.projection.slice(rest.start, rest.start + rest.length), 'Draft');
-        assert.deepEqual(
-            header.slots.map((slot) => slot.text),
-            ['', '', '', '', 'Draft'],
-        );
-        await command('undo');
-        assert.equal(current.projection, idless);
-        for (const slots of [[null], [{ text: 1 }, null, null, null, null], 'none']) {
-            const previous = host.snapshot();
-            await assert.rejects(
-                post('command', {
-                    kind: 'margin-text',
-                    owner: '',
-                    field: 'footer',
-                    slots,
-                    sequence: String(BigInt(current.highWater) + 1n),
-                }),
-            );
-            assert.equal(host.snapshot().source, previous.source);
         }
         current = await post('open', {
             sequence: String(BigInt(current.highWater) + 1n),
@@ -779,7 +730,6 @@ try {
         }
     }
     for (const invalid of [
-        { field: 'widows', count: 9 },
         { field: 'orphans', count: -1 },
         { field: 'widows', count: 1.5 },
         { field: 'widows', count: '2' },
@@ -867,19 +817,12 @@ try {
         assert.equal(current.source, beforeStyle);
     }
     for (const invalid of [
-        { field: 'baseline-grid-align', count: 2 },
         { field: 'baseline-grid-align', value: { numerator: '1', denominator: '4' } },
-        { field: 'span', count: 1 },
-        { field: 'span', count: 4294967295 },
         { field: 'span', value: { numerator: '1', denominator: '4' } },
-        { field: 'split', count: 1 },
-        { field: 'split', count: 4294967295 },
         { field: 'split', count: 2.5 },
         { field: 'split', value: { numerator: '1', denominator: '4' } },
         { field: 'split-gutter', count: 2 },
         { field: 'split-gutter' },
-        { field: 'drop-cap', count: 0 },
-        { field: 'drop-cap', count: 11 },
         { field: 'drop-cap', count: 2.5 },
         { field: 'drop-cap', count: 2, inherit: true },
         { field: 'tab-stops', count: 2 },
@@ -897,6 +840,52 @@ try {
         );
         assert.equal(host.snapshot().source, previous.source);
         assert.equal(host.snapshot().highWater, previous.highWater);
+    }
+    // A count out of its field's range reaches the engine, the one owner of each field's range
+    // (publishing_plans.c), which refuses it and writes nothing; so does a side break in a
+    // document whose pages have no sides. With sides, a side break is written.
+    for (const refused of [
+        { field: 'widows', count: 9 },
+        { field: 'baseline-grid-align', count: 2 },
+        { field: 'span', count: 1 },
+        { field: 'span', count: 4294967295 },
+        { field: 'split', count: 1 },
+        { field: 'split', count: 4294967295 },
+        { field: 'drop-cap', count: 0 },
+        { field: 'drop-cap', count: 11 },
+        { field: 'hyphenate-min-word', count: 0 },
+        { field: 'hyphenate-before', count: 17 },
+        { field: 'break-before', breakBefore: 'left' },
+        { field: 'break-before', breakBefore: 'right' },
+    ]) {
+        const before = current.source;
+        await command('style-paragraph', { style: 'body', inherit: false, ...refused });
+        assert.notEqual(current.status, 0, JSON.stringify(refused));
+        assert(!current.committed);
+        assert.equal(current.source, before);
+    }
+    {
+        const at = current.projection.indexOf('\\document(') + '\\document('.length;
+        assert(at >= '\\document('.length, 'the publication declares its document');
+        await command('source', { changes: [{ from: at, to: at, text: 'binding:left,' }] });
+        const sided = current.projection;
+        for (const side of ['left', 'right']) {
+            await command('style-paragraph', {
+                style: 'body',
+                field: 'break-before',
+                inherit: false,
+                breakBefore: side,
+            });
+            assert.equal(current.status, 0);
+            assert(current.committed);
+            assert.equal(
+                current.projection,
+                sided.replace('\\style(body,', `\\style(body,break-before:${side},`),
+            );
+            await command('undo');
+        }
+        await command('undo');
+        assert.equal(current.source, beforeStyle);
     }
     // The baseline grid (LANGUAGE §4): written into \\document in points through the identity
     // planner, read back exact; a zero grid is refused and writes nothing.
