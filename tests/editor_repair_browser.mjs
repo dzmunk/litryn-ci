@@ -118,7 +118,7 @@ try {
         );
         await b.wait(() =>
             b.evaluate(
-                `/Problems · 1 warning$/.test(document.querySelector(${jsHook('problems.toggle')}).textContent)`,
+                `/^1 warning$/.test(document.querySelector(${jsHook('problems.toggle')}).textContent)`,
             ),
         );
         const listed = await b.evaluate(

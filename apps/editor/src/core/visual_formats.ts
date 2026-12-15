@@ -161,17 +161,22 @@ function readWhenStanding(v: VisualInput) {
 }
 
 /** Reads the formats again once the session is free: a read its work put off (a page installed
- * while it reads, a selection moved meanwhile) is never dropped. */
-function later(v: VisualInput, now = false) {
+ * while it reads, a selection moved meanwhile) is never dropped. Settles once it is made: a
+ * format command pressed while a panel reads acts on the selection's states, never refused. */
+function later(v: VisualInput, now = false): Promise<void> {
     const { state, deps } = v;
     const waiting = state.formatsLater;
-    state.formatsLater = { now: now || !!waiting?.now };
-    if (waiting) return;
-    void deps.session.turn().then(() => {
-        const asked = state.formatsLater;
+    if (waiting) {
+        waiting.now ||= now;
+        return waiting.done;
+    }
+    const asked = { now, done: Promise.resolve() };
+    asked.done = deps.session.turn().then(() => {
         state.formatsLater = null;
-        return refreshFormats(v, asked?.now);
+        return refreshFormats(v, asked.now);
     });
+    state.formatsLater = asked;
+    return asked.done;
 }
 
 /** Reads the selection's format states in the host slot; the store shows them. A caret's wait
