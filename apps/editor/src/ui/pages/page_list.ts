@@ -1,17 +1,15 @@
 // The Pages list (docs/EDITOR_APP.md "GUI controls"): a row per page, kept by the page's id while
 // what it shows stands (`rowKey`). The list shows pages, not the source's revision: a key typed on
-// a page builds no row, and its thumbnail is drawn again from its paint at rest.
+// a page builds no row.
 import type { PublishingState } from '../../protocol';
 import type { PageAction } from '../../state/events';
 import { pageRow, pageRowMenu, rowKey } from './page_row';
-import type { PageThumbnails } from './page_thumbnails';
 
 type Page = PublishingState['pages'][number];
 
 interface Row {
     li: HTMLLIElement;
     button: HTMLButtonElement;
-    miniature: HTMLElement;
     key: string;
 }
 
@@ -35,8 +33,8 @@ interface PageListActions {
     act(page: Page, index: number, action: PageAction, button: HTMLButtonElement): void;
 }
 
-/** The Pages list in `list`, its thumbnails drawn by `thumbnails`. */
-export function pageList(list: HTMLElement, thumbnails: PageThumbnails, actions: PageListActions) {
+/** The Pages list in `list`. */
+export function pageList(list: HTMLElement, actions: PageListActions) {
     let rows = new Map<string, Row>();
     const build = (
         graph: PublishingState,
@@ -45,12 +43,12 @@ export function pageList(list: HTMLElement, thumbnails: PageThumbnails, actions:
         key: string,
     ): Row => {
         const page = graph.pages[index]!;
-        const { li, button, miniature } = pageRow(graph, index, decorationsOf, thumbnails);
+        const { li, button } = pageRow(graph, index, decorationsOf);
         button.addEventListener('click', () => actions.choose(page, index));
         // Its menu acts on it as the Page menu does on the page chosen.
         pageRowMenu(button, index, page, (action) => actions.act(page, index, action, button));
         li.append(button);
-        return { li, button, miniature, key };
+        return { li, button, key };
     };
     return {
         /** Shows `graph`'s pages, `selected` the current one: a row whose page shows what it
@@ -70,21 +68,14 @@ export function pageList(list: HTMLElement, thumbnails: PageThumbnails, actions:
                 if (kept?.key === key) next.set(id, kept);
                 else next.set(id, build(graph, index, decorationsOf, key));
             }
-            for (const [id, row] of rows)
-                if (next.get(id) !== row) {
-                    thumbnails.drop(row.miniature);
-                    row.li.remove();
-                }
-            thumbnails.trim(graph.pages.length);
+            for (const [id, row] of rows) if (next.get(id) !== row) row.li.remove();
             rows = next;
             arrange(list, [...next.values()], graph, selected);
         },
         /** Another document: no row is kept. */
         clear() {
-            for (const row of rows.values()) thumbnails.drop(row.miniature);
             rows = new Map();
             list.replaceChildren();
-            thumbnails.trim(0);
         },
     };
 }

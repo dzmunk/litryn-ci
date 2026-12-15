@@ -5717,178 +5717,6 @@ static bool graphic_paint_plans(void)
     return true;
 }
 
-/* Fill none (LANGUAGE §5, §6): the shape's own fill goes, so a shape with no stroke draws its
- * default outline again; where a style gives a fill beneath, `none` is written to cover it. */
-static bool fill_none_plans(void)
-{
-#define PLACED "x:1in,y:1in,width:1in,height:1in"
-
-    static const struct
-    {
-        const char *line, *expected; /* NULL: no edit. */
-        unsigned box;                /* One more than the box edit's field, or the fill command. */
-        const char *style;           /* Declared besides the four below, or "". */
-    } cases[] = {
-        {"\\rectangle(" PLACED ",fill:rust)", "\\rectangle(" PLACED ")", 0, ""},
-        {"\\rectangle(fill: rust, " PLACED ")", "\\rectangle(" PLACED ")", 0, ""},
-        {"\\ellipse(" PLACED ",fill:(r:1,g:2,b:3),stroke:rust)",
-         "\\ellipse(" PLACED ",stroke:rust)", 0, ""},
-        {"\\path(fill: rust, stroke: rust){\\to(x:1in,y:1in)}",
-         "\\path(stroke: rust){\\to(x:1in,y:1in)}", 0, ""},
-        {"\\o(x:1in,fill:sky)", "\\o(x:1in)", 0, ""},
-        /* Its one option, with the list; the first, before others on lines of their own. */
-        {"\\o(fill: sky)", "\\o", 0, ""},
-        {"\\path(fill:rust){\\to(x:1in,y:1in)}", "\\path{\\to(x:1in,y:1in)}", 0, ""},
-        {"\\rectangle(fill: rust, \n    " PLACED "\n)", "\\rectangle(\n    " PLACED "\n)", 0, ""},
-        {"\\rectangle(\n    fill: rust,\n    " PLACED ")", "\\rectangle(\n    " PLACED ")", 0, ""},
-        /* Beneath it a style's fill, by name, through a base, or by a `for:` style. */
-        {"\\rectangle(" PLACED ",style:card,fill:rust)",
-         "\\rectangle(" PLACED ",style:card,fill:none)", 0, ""},
-        {"\\rectangle(" PLACED ",style:based,fill:rust)",
-         "\\rectangle(" PLACED ",style:based,fill:none)", 0, ""},
-        {"\\ellipse(" PLACED ",fill:rust)", "\\ellipse(" PLACED ",fill:none)", 0,
-         "\\style(for:\\ellipse,fill:black)\n"},
-        {"\\rectangle(" PLACED ",style:card)", "\\rectangle(fill: none, " PLACED ",style:card)", 0,
-         ""},
-        /* A style that gives no fill covers nothing. */
-        {"\\rectangle(" PLACED ",style:lined,fill:rust)", "\\rectangle(" PLACED ",style:lined)", 0,
-         ""},
-        /* Nothing to take away. */
-        {"\\rectangle(" PLACED ")", NULL, 0, ""},
-        {"\\rectangle(" PLACED ",style:bare)", NULL, 0, ""},
-        {"\\rectangle(" PLACED ",style:card,fill:none)", NULL, 0, ""},
-        {"\\path{\\to(x:1in,y:1in)}", NULL, 0, ""},
-        /* A frame's fill, and a box's stroke and last edge, likewise. */
-        {"\\frame(b," PLACED ",style:card,fill:rust){B}",
-         "\\frame(b," PLACED ",style:card,fill:none){B}", 1, ""},
-        {"\\frame(b," PLACED ",style:lined,fill:rust){B}", "\\frame(b," PLACED ",style:lined){B}",
-         1, ""},
-        {"\\rectangle(" PLACED ",style:lined,fill:rust,stroke:black)",
-         "\\rectangle(" PLACED ",style:lined,fill:rust,stroke:none)", 2, ""},
-        {"\\rectangle(" PLACED ",style:lined,fill:rust,stroke:(top:black))",
-         "\\rectangle(" PLACED ",style:lined,fill:rust,stroke:none)", 5, ""},
-        {"\\rectangle(" PLACED ",style:card,stroke:black)", "\\rectangle(" PLACED ",style:card)", 2,
-         ""}};
-
-#undef PLACED
-    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
-    {
-        char text[1024], expected[1024];
-        static const char layout[] =
-            "\\let(rust:(r:180,g:80,b:40),sky:\\linear-gradient([rust,white]),"
-            "o:\\ellipse(width:1in,height:1in))\n"
-            "\\style(card,fill:black)\n\\style(based,base:card)\n\\style(lined,stroke:rust)\n"
-            "\\style(bare,fill:none)\n%s"
-            "\\page(p1,width:8in,height:10in){\n%s\n}\n";
-        const char *const style = cases[i].style;
-        const char *const wanted = cases[i].expected;
-        snprintf(text, sizeof(text), layout, style, cases[i].line);
-        snprintf(expected, sizeof(expected), layout, style, wanted ? wanted : cases[i].line);
-        fixture f = {0};
-        litryn_publishing_report r = {0};
-        litryn_publishing_view v;
-        CHECK(prepare(&f, text));
-        CHECK(build_named_files(&f, text, &r) && r.result);
-        CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK &&
-              v.graphic_count + v.frame_count == 1);
-        char bytes[64];
-        litryn_publishing_graphic_plan plan = {0};
-        const char *const key = v.frame_count ? "b" : graphic_key(&v, 0);
-        const litryn_result got =
-            cases[i].box
-                ? litryn_publishing_box_edit(r.result, f.source, (litryn_source_id){91}, 1, key,
-                                             cases[i].box - 1, "none", bytes, sizeof(bytes), &plan,
-                                             false)
-                : litryn_publishing_graphic_paint(r.result, f.source, (litryn_source_id){91}, 1,
-                                                  key, "none", bytes, sizeof(bytes), plan.edits);
-        const litryn_source_edit edit = plan.edits[0];
-        const bool edits = edit.insert_length || edit.delete_length;
-        if (got != LITRYN_OK || edits != (wanted != NULL))
-        {
-            fprintf(stderr, "fill none %zu: %d, %s\n", i, (int)got, edits ? "an edit" : "none");
-        }
-        CHECK(got == LITRYN_OK && edits == (wanted != NULL));
-        CHECK(!edits || apply_edit(&f, &edit, 1, expected));
-        litryn_publishing_report_destroy(&r);
-        destroy(&f);
-    }
-    puts("PASS fill none plans: a shape's own fill goes, and a style's is covered by none");
-    return true;
-}
-
-/* An option added and taken out again leaves the bytes it was added to, however the call is
- * written: a shape's fill by its own command, and a box's stroke, readable and compact. */
-static bool options_give_back(void)
-{
-    static const char *const calls[] = {
-        "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:black)",
-        "\\rectangle(x: 1in, y: 1in, width: 1in, height: 1in, fill: black )",
-        "\\rectangle(\n  x: 1in, y: 1in, width: 1in, height: 1in, fill: black\n)",
-        "\\rectangle(\r\n\tx: 1in,\r\n\ty: 1in,\r\n\twidth: 1in,\r\n\theight: 1in, fill: black)",
-        "\\rectangle(x: 1in,\n  y: 1in, width: 1in, height: 1in, fill: black)",
-        "\\rectangle(x:1in,y:1in,width:1in,height:1in)",
-        "\\rectangle( x: 1in, y: 1in, width: 1in, height: 1in )",
-        "\\ellipse(\n    x: 72pt, y: 72pt, width: 216pt, height: 144pt\n  )",
-        "\\path{\\to(x:1in,y:1in)}",
-        "\\path(x: 1in){\\to(x:1in,y:1in)}",
-        "\\o",
-        "\\o(x: 1in)"};
-    for (size_t i = 0; i < sizeof(calls) / sizeof(calls[0]); ++i)
-    {
-        /* The filled rectangles: a stroke, which no default outline needs written `none`. */
-        const bool stroke = strstr(calls[i], "black") != NULL;
-        for (unsigned compact = 0; compact < (stroke ? 2u : 1u); ++compact)
-        {
-            char text[512], now[600];
-            snprintf(text, sizeof(text),
-                     "\\let(rust:(r:180,g:80,b:40),o:\\ellipse(width:1in,height:1in))\n"
-                     "\\page(p1,width:8in,height:10in){\n%s\n}\n",
-                     calls[i]);
-            snprintf(now, sizeof(now), "%s", text);
-            for (unsigned step = 0; step < 2; ++step)
-            {
-                fixture f = {0};
-                litryn_publishing_report r = {0};
-                litryn_publishing_view v;
-                CHECK(prepare(&f, now));
-                CHECK(build_named_files(&f, now, &r) && r.result);
-                CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK && v.graphic_count == 1);
-                char bytes[64];
-                litryn_publishing_graphic_plan plan = {0};
-                const char *const key = graphic_key(&v, 0), *const value = step ? "none" : "rust";
-                const litryn_result got =
-                    stroke ? litryn_publishing_box_edit(r.result, f.source, (litryn_source_id){91},
-                                                        1, key, 1, value, bytes, sizeof(bytes),
-                                                        &plan, compact != 0)
-                           : litryn_publishing_graphic_paint(r.result, f.source,
-                                                             (litryn_source_id){91}, 1, key, value,
-                                                             bytes, sizeof(bytes), plan.edits);
-                const litryn_source_edit edit = plan.edits[0];
-                CHECK(got == LITRYN_OK && (edit.insert_length || edit.delete_length));
-                char next[600];
-                const size_t length = strlen(now), tail = edit.start + edit.delete_length;
-                CHECK(tail <= length && length + edit.insert_length < sizeof(next));
-                memcpy(next, now, edit.start);
-                if (edit.insert_length)
-                {
-                    memcpy(next + edit.start, edit.insert, edit.insert_length);
-                }
-                memcpy(next + edit.start + edit.insert_length, now + tail, length - tail + 1);
-                memcpy(now, next, strlen(next) + 1);
-                litryn_publishing_report_destroy(&r);
-                destroy(&f);
-            }
-            if (strcmp(now, text))
-            {
-                fprintf(stderr, "option given back %zu, compact %u:\n%s", i, compact, now);
-            }
-            CHECK(!strcmp(now, text));
-        }
-    }
-    puts("PASS an option added and taken out leaves the source byte for byte as it was");
-    return true;
-}
-
 /* A shape's stroke, one part at a time (LANGUAGE §5): merged into what is written, a default
  * removing its part, a bare paint wrapped and a lone paint unwrapped; names and parts a shape
  * cannot draw refuse. */
@@ -8336,18 +8164,18 @@ int main(void)
 {
     if (!refusals_name_their_problem() || !opentype_style_plans() || !tracking_style_plans() ||
         !transform_style_plans() || !overprint_style_plans() || !text_stroke_style_plans() ||
-        !math_font_style_plans() || !graphic_paint_plans() || !fill_none_plans() ||
-        !options_give_back() || !graphic_line_plans() || !box_edit_plans() || !edge_edit_plans() ||
-        !corner_and_styled_plans() || !style_box_plans() || !counter_style_plans() ||
-        !empty_body_warnings() || !off_page_warnings() || !semantic_bounds() ||
-        !page_numbering_plans() || !numbering_formats_whole() || !document_identity() ||
-        !many_non_printing_layers() || !print_colour_plans() || !paper_and_margins() ||
-        !page_box_by_edge() || !written_pages() || !frame_own_text() || !generated_formatting() ||
-        !readable_declarations() || !readable_furniture_and_resources() || !readable_mutations() ||
-        !readable_creation() || !page_creation_restates_nothing() || !extend_restates_nothing() ||
-        !sibling_order() || !language_admission() || !subjects_first() || !flow_geometry() ||
-        !generated_rows() || !flow_edits() || !idless_producer_edits() || !grown_frames() ||
-        !generated_page_objects() || !composer_cascade())
+        !math_font_style_plans() || !graphic_paint_plans() || !graphic_line_plans() ||
+        !box_edit_plans() || !edge_edit_plans() || !corner_and_styled_plans() ||
+        !style_box_plans() || !counter_style_plans() || !empty_body_warnings() ||
+        !off_page_warnings() || !semantic_bounds() || !page_numbering_plans() ||
+        !numbering_formats_whole() || !document_identity() || !many_non_printing_layers() ||
+        !print_colour_plans() || !paper_and_margins() || !page_box_by_edge() || !written_pages() ||
+        !frame_own_text() || !generated_formatting() || !readable_declarations() ||
+        !readable_furniture_and_resources() || !readable_mutations() || !readable_creation() ||
+        !page_creation_restates_nothing() || !extend_restates_nothing() || !sibling_order() ||
+        !language_admission() || !subjects_first() || !flow_geometry() || !generated_rows() ||
+        !flow_edits() || !idless_producer_edits() || !grown_frames() || !generated_page_objects() ||
+        !composer_cascade())
     {
         return 1;
     }

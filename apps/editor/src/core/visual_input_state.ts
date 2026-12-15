@@ -68,9 +68,8 @@ interface VisualInputState {
     formatKey: string;
     formats: FormatInfo[];
     /** A format read the session's work put off waits for the session to be free (`now`: a
-     * command asked for it, so a caret's is not left until it stands); `done` settles once it is
-     * made, so a command that asked for it acts on the states read. */
-    formatsLater: { now: boolean; done: Promise<void> } | null;
+     * command asked for it, so a caret's is not left until it stands). */
+    formatsLater: { now: boolean } | null;
     /** The formats turned on or off at the page's caret, for the next text typed there. */
     caretFormats: CaretFormats | null;
     /** The wait before a caret's format states are read. */
