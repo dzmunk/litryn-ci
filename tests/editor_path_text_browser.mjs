@@ -469,9 +469,19 @@ try {
                 `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('polygon[data-native-edit=range]').length===3`,
             ),
         );
-        await b.wait(async () =>
-            b.evaluate(`!document.querySelector(${jsHook('format.strike')}).disabled`),
-        );
+        try {
+            await b.wait(async () =>
+                b.evaluate(`!document.querySelector(${jsHook('format.strike')}).disabled`),
+            );
+        } catch (error) {
+            // Why Strike stays off: its reason, and what the page's selection holds.
+            const seen = await b.evaluate(
+                `(()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,s=w.litrynPreview.selectionState(),n=s.nativeSelection;return {strike:document.querySelector(${jsHook('format.strike')}).dataset.tooltip,strong:document.querySelector(${jsHook('format.strong')})?.dataset.tooltip,story:s.story,collapsed:n?.collapsed,selection:n,notice:document.querySelector(${jsHook('status.notice')})?.textContent,trace:window.__fmt}})()`,
+            );
+            throw Error(
+                `${error.message}: ${JSON.stringify(seen)}; focus ${JSON.stringify(await focusLog())}`,
+            );
+        }
         await click(hook('format.strike'));
         await until(
             example.replace(
