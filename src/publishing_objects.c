@@ -670,11 +670,11 @@ static unsigned short styled_parts_of(const litryn_publishing *m,
             if (whole || (writes_paint(was[k].value, was[k].bindings) &&
                           !writes_paint(is[k].value, is[k].bindings)))
             {
-                bits |= LITRYN_PUBLISHING_STYLED_PART_EDGE_PAINT << k;
+                bits |= (unsigned)LITRYN_PUBLISHING_STYLED_PART_EDGE_PAINT << k;
             }
             if (whole || (was[k].bindings[1].length && !is[k].bindings[1].length))
             {
-                bits |= LITRYN_PUBLISHING_STYLED_PART_EDGE_WIDTH << k;
+                bits |= (unsigned)LITRYN_PUBLISHING_STYLED_PART_EDGE_WIDTH << k;
             }
         }
     }
@@ -703,7 +703,7 @@ static unsigned short styled_parts_of(const litryn_publishing *m,
                 (record && !is->bindings[k].length &&
                  (had.corner->bindings[k].length || r.absolute.numerator || r.em.numerator)))
             {
-                bits |= LITRYN_PUBLISHING_STYLED_PART_CORNER << k;
+                bits |= (unsigned)LITRYN_PUBLISHING_STYLED_PART_CORNER << k;
             }
         }
     }
