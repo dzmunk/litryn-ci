@@ -222,6 +222,18 @@ try {
     assert.equal(current.steps, 1);
     await assert.rejects(command('undo', { typing: 5 }), /Invalid typing run/);
     await assert.rejects(command('source', { changes: [], typing: 0 }), /Invalid typing run/);
+    // Formats turned at a caret go with typed text alone, a bit for each of the six wrappers.
+    const target = Array(10).fill('1');
+    for (const extra of [
+        { action: 2, formats: 1 },
+        { action: 0, formats: 64 },
+        { action: 0, formats: -1 },
+        { action: 0, formats: 0.5 },
+    ])
+        await assert.rejects(
+            command('visual', { target, text: 'x', ...extra }),
+            /Invalid visual intention/,
+        );
     await command('undo');
     current = await post('render', { sections: true });
     assert.equal(current.preview, 'current');
@@ -718,7 +730,6 @@ try {
         }
     }
     for (const invalid of [
-        { field: 'widows', count: 9 },
         { field: 'orphans', count: -1 },
         { field: 'widows', count: 1.5 },
         { field: 'widows', count: '2' },
@@ -806,19 +817,12 @@ try {
         assert.equal(current.source, beforeStyle);
     }
     for (const invalid of [
-        { field: 'baseline-grid-align', count: 2 },
         { field: 'baseline-grid-align', value: { numerator: '1', denominator: '4' } },
-        { field: 'span', count: 1 },
-        { field: 'span', count: 4294967295 },
         { field: 'span', value: { numerator: '1', denominator: '4' } },
-        { field: 'split', count: 1 },
-        { field: 'split', count: 4294967295 },
         { field: 'split', count: 2.5 },
         { field: 'split', value: { numerator: '1', denominator: '4' } },
         { field: 'split-gutter', count: 2 },
         { field: 'split-gutter' },
-        { field: 'drop-cap', count: 0 },
-        { field: 'drop-cap', count: 11 },
         { field: 'drop-cap', count: 2.5 },
         { field: 'drop-cap', count: 2, inherit: true },
         { field: 'tab-stops', count: 2 },
@@ -836,6 +840,52 @@ try {
         );
         assert.equal(host.snapshot().source, previous.source);
         assert.equal(host.snapshot().highWater, previous.highWater);
+    }
+    // A count out of its field's range reaches the engine, the one owner of each field's range
+    // (publishing_plans.c), which refuses it and writes nothing; so does a side break in a
+    // document whose pages have no sides. With sides, a side break is written.
+    for (const refused of [
+        { field: 'widows', count: 9 },
+        { field: 'baseline-grid-align', count: 2 },
+        { field: 'span', count: 1 },
+        { field: 'span', count: 4294967295 },
+        { field: 'split', count: 1 },
+        { field: 'split', count: 4294967295 },
+        { field: 'drop-cap', count: 0 },
+        { field: 'drop-cap', count: 11 },
+        { field: 'hyphenate-min-word', count: 0 },
+        { field: 'hyphenate-before', count: 17 },
+        { field: 'break-before', breakBefore: 'left' },
+        { field: 'break-before', breakBefore: 'right' },
+    ]) {
+        const before = current.source;
+        await command('style-paragraph', { style: 'body', inherit: false, ...refused });
+        assert.notEqual(current.status, 0, JSON.stringify(refused));
+        assert(!current.committed);
+        assert.equal(current.source, before);
+    }
+    {
+        const at = current.projection.indexOf('\\document(') + '\\document('.length;
+        assert(at >= '\\document('.length, 'the publication declares its document');
+        await command('source', { changes: [{ from: at, to: at, text: 'binding:left,' }] });
+        const sided = current.projection;
+        for (const side of ['left', 'right']) {
+            await command('style-paragraph', {
+                style: 'body',
+                field: 'break-before',
+                inherit: false,
+                breakBefore: side,
+            });
+            assert.equal(current.status, 0);
+            assert(current.committed);
+            assert.equal(
+                current.projection,
+                sided.replace('\\style(body,', `\\style(body,break-before:${side},`),
+            );
+            await command('undo');
+        }
+        await command('undo');
+        assert.equal(current.source, beforeStyle);
     }
     // The baseline grid (LANGUAGE §4): written into \\document in points through the identity
     // planner, read back exact; a zero grid is refused and writes nothing.

@@ -245,10 +245,12 @@ window.litrynView = (() => {
         placed: () => {
             own = [window.scrollX, window.scrollY];
         },
-        // The window that takes another's place takes its order.
+        // The window that takes another's place takes its order, and stands where the editor put
+        // it: where the other stood.
         state: () => [order, acted, left],
         follow: (state) => {
             [order, acted, left] = state;
+            own = [window.scrollX, window.scrollY];
         },
     });
 })();

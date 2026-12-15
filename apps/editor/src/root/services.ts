@@ -60,6 +60,8 @@ interface ServiceRoot {
     showSourceCaret(): void;
     /** Whether Source's text is the subject: the person's caret or range there. */
     sourceSubject(): boolean;
+    /** Whether an object, on the canvas or in text, is the subject. */
+    objectChosen(): boolean;
     /** The object in text chosen, kept that of each reading of the objects. */
     readonly inText: ChosenInText;
 }
@@ -138,6 +140,7 @@ function createInput(root: ServiceRoot, parts: Parts) {
         },
         rest: parts.rest,
         onPage: () => root.ui().activePane === 'document',
+        objectChosen: () => root.objectChosen(),
         takePage: () => (root.ui().activePane = 'document'),
         moved: () => parts.caret.moved(),
         shortcut: (event) => root.ui().shortcut(event),

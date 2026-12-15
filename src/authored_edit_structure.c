@@ -1591,6 +1591,64 @@ static litryn_result correction_opaque(const litryn_authored_text_edit_request *
     return status;
 }
 
+/* Whether a body child other than the one at `skip` takes a caret: a paragraph of text or text a
+ * block's body holds directly, an empty paragraph's marker, or a block holding text (a heading, a
+ * list, a figure's caption, a block, a table, code). A declared command's output, an object or a
+ * field takes none. */
+static litryn_result body_other_place(const litryn_authored_text_edit_request *request,
+                                      litryn_authored_handle body, size_t skip, bool *out,
+                                      litryn_authored_edit_measurement *work)
+{
+    *out = false;
+    litryn_authored_node_info held;
+    litryn_result status = litryn_authored_result_node(request->result, body, &held);
+    ++work->authored_records_inspected;
+    for (size_t i = 0; status == LITRYN_OK && !*out && i < held.child_count; ++i)
+    {
+        if (i == skip)
+        {
+            continue;
+        }
+        litryn_authored_handle child;
+        litryn_authored_node_info info;
+        status = litryn_authored_result_child(request->result, body, i, &child);
+        if (status == LITRYN_OK)
+        {
+            status = litryn_authored_result_node(request->result, child, &info);
+        }
+        work->authored_records_inspected += 2;
+        if (status != LITRYN_OK)
+        {
+            break;
+        }
+        if (info.kind == LITRYN_AUTHORED_PARAGRAPH)
+        {
+            bool opaque = false;
+            status = correction_opaque(request, child, &opaque, work);
+            *out = !opaque;
+        }
+        else if (info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+        {
+            litryn_authored_construct_info construct;
+            status = litryn_authored_result_construct(request->result, child, &construct);
+            ++work->authored_records_inspected;
+            const litryn_authored_core_form core = construct.core_form;
+            *out = status == LITRYN_OK &&
+                   (core == LITRYN_AUTHORED_CORE_BLANKLINE || core == LITRYN_AUTHORED_CORE_BREAK ||
+                    core == LITRYN_AUTHORED_CORE_HEADING || core == LITRYN_AUTHORED_CORE_LIST ||
+                    core == LITRYN_AUTHORED_CORE_FIGURE || core == LITRYN_AUTHORED_CORE_BLOCK ||
+                    core == LITRYN_AUTHORED_CORE_TABLE || core == LITRYN_AUTHORED_CORE_CODE ||
+                    core == LITRYN_AUTHORED_CORE_LISTING);
+        }
+        else
+        {
+            /* Text a block's body holds directly, a wrapper of it or a separator's line. */
+            *out = info.kind != LITRYN_AUTHORED_PARAGRAPH_SEPARATOR;
+        }
+    }
+    return status;
+}
+
 litryn_result litryn_authored_paragraph_correction_stage(
     litryn_allocator allocator, const litryn_authored_text_edit_request *request,
     litryn_authored_correction_direction direction,
@@ -1980,6 +2038,36 @@ litryn_result litryn_authored_paragraph_correction_stage(
     }
     const bool selectable[2] = {present[0] && !configuration_edges[0] && !opaque[0],
                                 present[1] && !configuration_edges[1] && !opaque[1]};
+    bool other_place = true;
+    if (remove && retained_text == NULL && (present[0] || present[1]) && !selectable[0] &&
+        !selectable[1])
+    {
+        status = body_other_place(request, gap.body, slot, &other_place, &work);
+        if (status != LITRYN_OK)
+        {
+            goto done;
+        }
+    }
+    if (!other_place)
+    {
+        /* An empty paragraph whose body holds nothing else to type in (only objects,
+         * configuration or a declared command's output) is the one line left beside them: the
+         * key changes nothing, as at a story's edge. */
+        for (size_t i = 0; i < 2; ++i)
+        {
+            litryn_authored_profile_projection_destroy(sides[i].projection);
+        }
+        out_sides[0] = out_sides[1] =
+            (litryn_authored_correction_side){.text = litryn_authored_handle_null()};
+        *out_plan = NULL;
+        *out_disposition = LITRYN_AUTHORED_EDIT_NOOP;
+        *out_capability = LITRYN_AUTHORED_EDIT_CAPABLE;
+        if (out_measurement)
+        {
+            *out_measurement = work;
+        }
+        return LITRYN_OK;
+    }
     litryn_authored_edit_post_kind kind = LITRYN_AUTHORED_EDIT_POST_TEXT;
     litryn_authored_edit_affinity affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
     size_t post;
