@@ -62,6 +62,8 @@ async function submit(
     }
     const result = await visualCommand(v, target, action, text, typed);
     if (started && !carried(v, result)) interrupt(v, 'edit-refused', text);
+    // Text is kept by earlier ones already: what the lost session did not take joins it.
+    else if (!started && !result && deps.session.disconnected) state.continuation.recovery += text;
     return { committed: !!result?.committed, continuing: state.continuation.open };
 }
 
@@ -159,8 +161,7 @@ function defer(v: VisualInput, win: Window, action: number, word = false) {
     ) {
         interrupt(v, 'limit');
         // Typing it kept says so itself (interrupt).
-        if (!continuation.recovery && !continuation.recoveryActions.length)
-            deps.message(say('input.retype'));
+        if (!continuation.kept) deps.message(say('input.retype'));
     }
 }
 
