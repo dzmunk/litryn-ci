@@ -2,13 +2,11 @@
 #include "litryn/vector.h"
 #include <string.h>
 
-/* The source an origin of the document's authored result lies in: the document's own, or an
- * included file's in the project's bank. */
-static const litryn_source *origin_source(const litryn_source *document,
-                                          const litryn_library_bank *bank,
-                                          const litryn_authored_result *authored,
-                                          const litryn_authored_origin *origin,
-                                          litryn_source_id *id)
+const litryn_source *litryn_document_origin_source(const litryn_source *document,
+                                                   const litryn_library_bank *bank,
+                                                   const litryn_authored_result *authored,
+                                                   const litryn_authored_origin *origin,
+                                                   litryn_source_id *id)
 {
     litryn_authored_source_entry entry;
     if (litryn_authored_result_source(authored, origin->source_entry, &entry) != LITRYN_OK)
@@ -48,7 +46,8 @@ static litryn_result spelled(walk *w, const litryn_authored_origin *origin, bool
 {
     *ok = false;
     litryn_source_id id;
-    const litryn_source *source = origin_source(w->document, w->bank, w->authored, origin, &id);
+    const litryn_source *source =
+        litryn_document_origin_source(w->document, w->bank, w->authored, origin, &id);
     if (!source)
     {
         return LITRYN_OK;
@@ -263,6 +262,57 @@ litryn_result litryn_document_literals(litryn_allocator allocator,
                     }
                 }
             }
+        }
+    }
+    return r;
+}
+
+litryn_result litryn_document_literals_may_hold(const litryn_authored_result *authored,
+                                                const litryn_document_literal_kind *kinds,
+                                                size_t count, const litryn_authored_handle *roots,
+                                                size_t root_count, litryn_vector *stack, bool *may)
+{
+    *may = false;
+    stack->length = 0;
+    litryn_result r = litryn_vector_append(stack, roots, root_count);
+    while (r == LITRYN_OK && stack->length && !*may)
+    {
+        const litryn_authored_handle node =
+            ((litryn_authored_handle *)stack->data)[--stack->length];
+        litryn_authored_node_info n;
+        r = litryn_authored_result_node(authored, node, &n);
+        if (r == LITRYN_OK && n.kind == LITRYN_AUTHORED_BINDING)
+        {
+            litryn_authored_name name;
+            size_t segments = 0;
+            litryn_authored_origin origin;
+            r = litryn_authored_result_name(authored, node, &name);
+            r = r == LITRYN_OK
+                    ? litryn_authored_result_name_segment_count(authored, name, &segments)
+                    : r;
+            if (r == LITRYN_OK && segments == 1)
+            {
+                r = litryn_authored_result_name_segment(authored, name, 0, &origin);
+                for (size_t k = 0; r == LITRYN_OK && k < count; ++k)
+                {
+                    *may = *may || origin.length == strlen(kinds[k].name);
+                }
+            }
+        }
+        for (size_t i = 0; r == LITRYN_OK && i < n.entry_count; ++i)
+        {
+            litryn_authored_entry entry;
+            r = litryn_authored_result_entry(authored, node, i, &entry);
+            if (r == LITRYN_OK && litryn_authored_handle_is_valid(entry.target))
+            {
+                r = litryn_vector_append(stack, &entry.target, 1);
+            }
+        }
+        for (size_t i = 0; r == LITRYN_OK && i < n.child_count; ++i)
+        {
+            litryn_authored_handle child;
+            r = litryn_authored_result_child(authored, node, i, &child);
+            r = r == LITRYN_OK ? litryn_vector_append(stack, &child, 1) : r;
         }
     }
     return r;

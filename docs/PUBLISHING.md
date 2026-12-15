@@ -101,7 +101,7 @@ session edits the main file alone.
 
 ### Paginate and page order
 
-A paginate's options and defaults are LANGUAGE §4 and §7 (A4, 0.75in margins, a 4mm gutter, one
+A paginate's options and defaults are LANGUAGE §4 and §7 (A4, 1in margins, a 4mm gutter, one
 column), so `\paginate{...}` is complete. Its optional subject names both the paginate and its text.
 Id-less objects have derived names no source can spell: `@frameN` (a frame holding its own text),
 `@paginateN` and `@pageN` (numbered in source order among the id-less of their kind), the text
@@ -801,6 +801,9 @@ and paints from each column's left against that measure, continuing past a regio
   with the first body row, the last body row with the footer rows, a caption with the row beside it. A
   row that does not fit moves as a kept paragraph, one taller than any column is overset. A cell
   spanning rows chains them into one group and makes its last row as deep as it reaches.
+- **Space at its edges** (LANGUAGE "Built-in looks"). The host gives a table whose top or bottom edge
+  draws a space above and one below (`table_spaces`), apart from its cells' own: the first is what the
+  paragraph above leaves of 6pt and is dropped at a region's top, the second is cut at a region's end.
 - **Repeated rows.** The optimizer opens a body row continuing in another region below the header rows'
   extent and, once the table breaks, ends body rows above the footer rows' extent, placing the table
   again from its keep group when needed. Row roles enter no plan key; where a row may stand is decided
@@ -1427,6 +1430,17 @@ inspection targets, page semantics, the face selection's fallback marks and the 
 statement. With m = n = 1 realization and the evaluated view take it too, and the semantic lists are
 the last ones; a split or join realizes the story again.
 
+The questions the face selection asks of the whole document, which catalogue families its literal
+`font-family` and `math-font` values name, which `font-family` lists it writes, whether its text
+sets maths or holds Lua and whether it or a library has code, are answered once and kept with their
+revision. An edit made as one splice inside a story's text keeps them when neither the paragraphs
+it removed nor those it made hold maths, an equation, Lua, a `\verb` or `\verbatim` with a body, or
+a binding whose name is one segment as long as `font-family` or
+`math-font` (no byte is read, so the removed paragraphs, of the revision before, are judged alike);
+any other edit, a book, another file's edit, a library change or the full control answers them
+from the whole document again, and verification answers them again at every revision and refuses
+a kept answer that differs.
+
 The inspection targets and the semantic lists read records and logical positions, never lines, so
 the structural proof alone moves them, when the placement proof fails too (a paragraph split in
 spaced text moves every later line). The semantic lists keep a mark per paragraph (their lengths,
@@ -1452,6 +1466,42 @@ story has calls, or neither the speculation nor its estimate is kept, the minimu
 declare the same faces and read the same. A graph computes a frame's column boxes once per
 geometry: a frame whose boxes one of the last four computed frames gives takes them, so a flow's
 facing pages cost two computations.
+
+#### The first pass's pages
+
+Text that shows page numbers is composed with an assumed page for each target, then with the pages
+that composition set them on ([LANGUAGE](LANGUAGE.md#link-ref)). The first composition gives
+nothing else, so an edit that cannot change its pages needs only the second. The session keeps them
+(`litryn_publication_first_pages`) with the revision they are of, and the next compile begins with
+them when they are of the revision before the edit. They stand when, in every story the edit has
+captured again:
+
+1. one paragraph's records alone changed, a plain one by the paragraph-local edit's structural
+   proof, whatever else its story holds. A heading, a caption, a paragraph with a note, an object
+   or generated text, and one a target stands in, are not plain, and the proof takes no edit in a
+   story with notes;
+2. the story's own text holds no `\page-number` or `\page-count`, which is found by its place in the
+   text;
+3. the paragraph's line breaks are its measure's alone, every place the story's text can go to has
+   that measure, and had it in the first composition, with nothing to go around;
+4. it has as many lines as before, each as high above and below its baseline
+   (`litryn_paragraph_optimizer_request.hold`).
+
+Then every line of the first composition stands where it stood. The paragraph's line breaks show
+whether they do before anything is placed; when they do not, or a record shows it earlier, that
+composition stops, the retained story results are put back, and both are run. The result is a
+function of the source alone either way: under verify a cold compile's first composition must set
+the pages held. A change of a library's or a picture's bytes, trust
+given, and text going around an object written in text keep none. The report's `first_pages_held`
+says which way a compile took, and `page_pass_searches` the paragraphs the compositions before the
+last searched: none when the pages were held.
+
+Measured in the editor's worker, a contents over 20 and 100 chapters (about 40 and 200 pages) and a
+letter typed at a time near the middle, against the same contents without page numbers: its page
+numbers cost a letter 0.8 ms of processor time and 33 MB of peak memory at 40 pages, and 6.4 ms and
+137 MB at 200. That is the second composition and its plans; the first is not composed again. A
+story keeps one plan store for its compositions: a third for those after the first saved no search
+once the first's pages were held, and cost up to 164 MB.
 
 #### Not built
 
@@ -1500,8 +1550,10 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   A line moved from the last publication is that line's unit there, the rest after it likewise when
   its bytes are; so after an Enter only the moved lines' headers (their new places) travel with the
   changed paragraph, not every later page's paint. The snapshot (version 6) is
-  position-relative, per paragraph chunks with bases bound per unit. A story's bindings (each chunk's
-  bases less the previous chunk's) and the edit targets (each start less the previous target's end)
+  position-relative, per paragraph chunks with bases bound per unit; a chunk's source base is its
+  least source position (authored text or source trivia), and a generated origin, which is none, is
+  written as it is, so an edit before a chunk holding a note's mark leaves its bytes. A story's
+  bindings (each chunk's bases less the previous chunk's) and the edit targets (each start less the previous target's end)
   are lists of units ending with null, cut after a paragraph whose first 16 text bytes hash to one
   value in 32, or after 128 paragraphs: a cut depends on its paragraph alone, so a typed character
   changes the unit holding it and the next binding unit, and a paragraph inserted moves no later cut.

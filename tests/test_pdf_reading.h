@@ -2078,7 +2078,8 @@ static bool tagged_nested_list_first(void)
 {
     static const char source[] =
         "\\paginate(p,width:4in,height:4in,margin:0.5in){\\list(kind: numbered){\\item{"
-        "\\list(kind: numbered){\\item{inner}\\item{second}}}\\item{outer}}}\n";
+        "\\list(kind: numbered, numbering: "
+        "\"{n}.\"){\\item{inner}\\item{second}}}\\item{outer}}}\n";
     bytes pdf = {0};
     CHECK(output_of(source, "tag-nested-first", ".pdf", "", &pdf));
     CHECK(count(&pdf, "/S /L ") == 2 && count(&pdf, "/S /LI ") == 4 &&
@@ -2380,7 +2381,8 @@ static bool note_span_evidence(void)
     snprintf(extra, sizeof(extra),
              "--math-font '%s/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'", root);
     bytes pdf = {0};
-    CHECK(output_of("\\paginate(t, width: 4in, height: 4in){First\\footnote{Note one.} paragraph "
+    CHECK(output_of("\\paginate(t, width: 4in, height: 4in, margin: 0.75in){First\\footnote{Note "
+                    "one.} paragraph "
                     "\\link(\"https://example.org\"){in a \\format(language: de){deutsch \\(x^2\\) "
                     "Wort} link}.\n\nSecond \\format(language: de){deutsch Wort} paragraph"
                     "\\endnote{End note.}.\n\n\\format(language: fr){Un paragraphe "
@@ -2596,11 +2598,12 @@ static bool math_site_evidence(void)
         "\\style(for: \\heading(level: 1), numbering: \"{n}\", break-before: page)\n"
         "\\artwork(head){\\frame(h, x: 0.5in, y: 0.1in, width: 3in, height: 0.3in)"
         "{\\ref(\\heading(level: 1), show: title)}}\n"
-        "\\paginate(t, width: 4in, height: 3in){\\contents(depth: 1)\n\n"
+        "\\paginate(t, width: 4in, height: 3in, margin: 0.75in){\\contents(depth: 1, page-numbers: "
+        "false)\n\n"
         "\\heading(area, level: 1){Area of \\(\\pi r^2\\) discs}\n\n"
         "See \\ref(area, show: title).\n\n"
         "\\table{\\row{a | b}\\caption{Values of \\(x_i\\)}}\n\n"
-        "\\contents(\\table)\n\n"
+        "\\contents(\\table, page-numbers: false)\n\n"
         "\\figure(ramp){\\group(width: 1in, height: 0.4in, alt: \"A ramp\")"
         "{\\image(\"resources/gradient.png\")}\\caption{Ramp of \\(s^2\\)}}\n\n"
         "As \\ref(ramp, show: title) shows.\n\n"
@@ -2717,8 +2720,8 @@ static bool math_site_evidence(void)
     char part[1024], library[2400];
     snprintf(part, sizeof(part), "%s/maths-part.litryn", work);
     snprintf(library, sizeof(library), "%s --library-root '%s'", extra, work);
-    static const char *const main_file =
-        "\\paginate(t, width: 4in, height: 3in){Main \\(a\\).}\n\\include(\"maths-part.litryn\")\n";
+    static const char *const main_file = "\\paginate(t, width: 4in, height: 3in){Main "
+                                         "\\(a\\).}\n\\include(\"maths-part.litryn\")\n";
     static const char part_text[] =
         "\\paginate(p, width: 4in, height: 3in){Part \\(x^2\\) and, running on past the main "
         "file's last byte,\n\\equation{y = \\frac{1}{2}}\nend of it.\n\nA second paragraph.}\n";
@@ -3822,18 +3825,21 @@ static bool nudged_tables(void)
         size_t glyphs, paths;
     } cases[] = {
         {"\\table(@fill: (r: 200, g: 220, b: 240), row-rule: (width: 0.5pt, paint: black), "
-         "header-rows: 1){\\row{Aa | \\image(\"resources/gradient.png\", width: 0.2in)}\n\\row{Cc "
+         "header-rows: 1, header-style: plain, stroke: none){\\row{Aa | "
+         "\\image(\"resources/gradient.png\", width: 0.2in)}\n\\row{Cc "
          "| "
          "Dd}\n\\caption{Tab cap.}}",
          24, 2},
-        {"\\table(@header-rows: 1, row-rule: (width: 0.5pt, paint: black)){\\row{Head | Er}\n"
+        {"\\table(@header-rows: 1, header-style: plain, stroke: none, row-rule: (width: 0.5pt, "
+         "paint: black)){\\row{Head | Er}\n"
          "\\row{1 | one}\n\\row{2 | two}\n\\row{3 | three}\n\\row{4 | four}\n\\row{5 | five}\n"
          "\\row{6 | six}\n\\row{7 | seven}\n\\row{8 | eight}\n\\row{9 | nine}\n\\row{10 | "
          "ten}\n\\row{11 | eleven}\n\\row{12 | twelve}}",
          78, 12},
         /* A captioned figure nudged in a cell and in a paragraph box: its caption moves, the
          * table's row and the box stay where layout set them. */
-        {"\\table(fill: (r: 200, g: 220, b: 240), row-rule: (width: 0.5pt, paint: black)){\\row{"
+        {"\\table(stroke: none, fill: (r: 200, g: 220, b: 240), row-rule: (width: 0.5pt, paint: "
+         "black)){\\row{"
          "\\cell{\\figure(@align: start){\\group(width: 0.3in, height: 0.2in){" NUDGE_TABLE_IMAGE
          "}\n\\caption{Cap.}}} | Bb}\n\\row{Cc | Dd}}",
          14, 0},
@@ -3848,11 +3854,13 @@ static bool nudged_tables(void)
         char plain[2048], nudged[2048], name[64];
         const char *at = strchr(cases[i].body, '@');
         snprintf(plain, sizeof(plain),
-                 "\\paginate(t, width: 5in, height: 4.5in, columns: %s, margin: "
+                 "\\style(plain, font-weight: 400, stroke: none)\n\\paginate(t, width: 5in, "
+                 "height: 4.5in, columns: %s, margin: "
                  "1in){A.\n\n%.*s%s\n\nB.}\n",
                  i == 1 ? "2" : "1", (int)(at - cases[i].body), cases[i].body, at + 1);
         snprintf(nudged, sizeof(nudged),
-                 "\\paginate(t, width: 5in, height: 4.5in, columns: %s, margin: 1in){A.\n\n%.*sx: "
+                 "\\style(plain, font-weight: 400, stroke: none)\n\\paginate(t, width: 5in, "
+                 "height: 4.5in, columns: %s, margin: 1in){A.\n\n%.*sx: "
                  "0.125in, y: -0.0625in, %s\n\nB.}\n",
                  i == 1 ? "2" : "1", (int)(at - cases[i].body), cases[i].body, at + 1);
         bytes a = {0}, b = {0};
@@ -3882,10 +3890,10 @@ static bool nudged_tables(void)
             snprintf(none, sizeof(none), "%.*s%s", (int)(at - cases[i].body), cases[i].body,
                      at + 1 + strlen("header-rows: 1, "));
             char whole[2300];
-            snprintf(
-                whole, sizeof(whole),
-                "\\paginate(t, width: 5in, height: 4in, columns: 2, margin: 1in){A.\n\n%s\n\nB.}\n",
-                none);
+            snprintf(whole, sizeof(whole),
+                     "\\style(plain, font-weight: 400, stroke: none)\n\\paginate(t, width: 5in, "
+                     "height: 4in, columns: 2, margin: 1in){A.\n\n%s\n\nB.}\n",
+                     none);
             bytes c = {0};
             CHECK(output_of(whole, "nudge-table-unheaded", ".svg", "--format svg", &c));
             size_t with = 0, without = 0;

@@ -1968,9 +1968,8 @@ static litryn_result tree_shade(tree_stage *t, const litryn_publishing_effect *e
         {
             case 0:
             {
-                litryn_u32 rgb = 0;
                 const litryn_publishing_value *values = t->p->values.data;
-                bool named = q->name[0] && litryn_color_builtin(q->name, &rgb, NULL);
+                bool named = q->name[0] && litryn_color_release(q->name, NULL, NULL);
                 /* Any colour by name, or a gradient for a blurred shade (a hard one has no
                  * pixels for it to span). */
                 for (size_t k = 0; q->name[0] && !named && k < t->p->values.length; ++k)

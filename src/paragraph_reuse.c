@@ -517,6 +517,44 @@ static bool litryn_optimizer_position_free(const litryn_optimizer_builder *b, si
            !(pi < f->first_line_count && f->first_line_ends[pi] != SIZE_MAX);
 }
 
+bool litryn_optimizer_lines_held(const litryn_optimizer_builder *b)
+{
+    const litryn_paragraph_reuse *was = b->request->reuse;
+    const litryn_paragraph_reuse *made = b->reuse_staging;
+    const size_t p = b->request->hold_paragraph;
+    const size_t now = b->breaks.paragraph_count;
+    /* Every paragraph but this one kept its signature, or this one too (its bytes changed and its
+     * plan inputs did not). */
+    if (!was || !made || !b->reuse_keep || p >= now || b->reuse_was != now ||
+        was->entries.length != now || made->entries.length != now ||
+        !(b->reuse_front + b->reuse_back >= now ||
+          (b->reuse_front == p && p + 1 + b->reuse_back == now)) ||
+        !b->uniform_flow || b->request->flow->regions[0].measure != b->request->hold_measure)
+    {
+        return false;
+    }
+    const reuse_entry *x = (const reuse_entry *)was->entries.data + p;
+    const reuse_entry *y = (const reuse_entry *)made->entries.data + p;
+    /* Only a position-free plan keys its placement apart. */
+    if (!x->ready || !y->ready || !x->placement_length || !y->placement_length ||
+        x->line_count != y->line_count)
+    {
+        return false;
+    }
+    const reuse_line *xs = (const reuse_line *)was->lines.data + x->first_line;
+    const reuse_line *ys = (const reuse_line *)made->lines.data + y->first_line;
+    for (size_t i = 0; i < x->line_count; ++i)
+    {
+        const litryn_paragraph_flow_line *m = &xs[i].value.flow, *n = &ys[i].value.flow;
+        if (m->above != n->above || m->below != n->below || m->ascent != n->ascent ||
+            m->lane != n->lane)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 static litryn_result key_candidates(litryn_optimizer_builder *b, size_t start);
 
 /* Footnotes: the area and carry a paragraph starts with, the heights of the carried lines, and

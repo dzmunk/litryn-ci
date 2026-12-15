@@ -1106,7 +1106,7 @@ static litryn_result post_color(void *user, litryn_authored_handle symbol_node, 
     *found = v && v->kind == LITRYN_PUBLISHING_VALUE_COLOR;
     *rgb = *found ? v->rgb : 0;
     *ink = *found ? v->ink : (litryn_ink){0};
-    if (!v && scope->graph->paper_set)
+    if (!v)
     {
         litryn_authored_name n;
         size_t segments;
@@ -1116,14 +1116,15 @@ static litryn_result post_color(void *user, litryn_authored_handle symbol_node, 
         if (segments == 1)
         {
             TRY(litryn_authored_result_name_segment(scope->authored, n, 0, &o));
-            char spelled[8] = {0};
-            if (o.length == 5)
+            char spelled[16] = {0};
+            if (o.length < sizeof(spelled))
             {
                 TRY(litryn_authored_result_copy_origin(scope->authored, &o, scope->id,
                                                        scope->source, spelled));
             }
-            TRY(litryn_publish_paper_paint(true, scope->graph->paper_rgb, spelled, rgb, ink,
-                                           found));
+            TRY(litryn_publish_paper_paint(scope->graph->paper_set, scope->graph->paper_rgb,
+                                           spelled, rgb, ink, found));
+            *found = *found || litryn_color_release(spelled, rgb, ink);
         }
     }
     return LITRYN_OK;

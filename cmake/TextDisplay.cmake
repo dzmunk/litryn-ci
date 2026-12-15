@@ -110,7 +110,8 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION)
     endif()
 endif()
 if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_EDITOR)
-    target_sources(litryn_live_session PRIVATE app/native_presentation.c app/native_scene.c
+    target_sources(litryn_live_session PRIVATE app/native_presentation.c app/native_page_targets.c
+        app/native_scene.c
         app/native_scene_drawing.c app/native_scene_tree.c app/native_scene_effects.c
         app/native_scene_build.c app/native_scene_output.c app/native_scene_facts.c app/native_policy.c
         app/document_literals.c app/font_catalogue.c)

@@ -43,7 +43,19 @@ export function temporaryDirectory(prefix) {
 
 // The environment a browser is launched with: its TMPDIR is a directory of its own, removed at
 // exit, so what Chrome (com.google.Chrome.*) and Firefox (tmp-*.xpi) leave there goes with it. The
-// name stays short: Chrome's socket path under it must fit 107 bytes.
+// name stays short: Chrome's socket path under it must fit 107 bytes. Its HOME and XDG config,
+// cache and data folders are in that directory too and Firefox's crash reporter is off, so a test's
+// browser reads and writes nothing of the user's: no crash reports, pings or profile groups in
+// ~/.config/mozilla, no fonts or settings of theirs.
 export function browserEnvironment(env = process.env) {
-    return { ...env, TMPDIR: temporaryDirectory('litryn-b-') };
+    const own = temporaryDirectory('litryn-b-'),
+        home = path.join(own, 'home');
+    const folders = {
+        HOME: home,
+        XDG_CONFIG_HOME: path.join(home, '.config'),
+        XDG_CACHE_HOME: path.join(home, '.cache'),
+        XDG_DATA_HOME: path.join(home, '.local', 'share'),
+    };
+    for (const folder of Object.values(folders)) fs.mkdirSync(folder, { recursive: true });
+    return { ...env, ...folders, TMPDIR: own, MOZ_CRASHREPORTER_DISABLE: '1' };
 }
