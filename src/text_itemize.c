@@ -1,3 +1,4 @@
+#include "hash_slot.h"
 #include "litryn/vector.h"
 #include "math_parse.h"
 #include "source_cursor.h"
@@ -524,7 +525,7 @@ static litryn_u64 chunk_key(const litryn_text_chunk *c)
 
 static size_t slot_of(const litryn_text_chunk_set *set, litryn_u64 token)
 {
-    size_t k = (size_t)(token * UINT64_C(0x9e3779b97f4a7c15)) & (set->slots - 1);
+    size_t k = litryn_hash_slot(token, set->slots - 1);
     while (set->tokens[k] && set->tokens[k] != token)
     {
         k = (k + 1) & (set->slots - 1);
@@ -1414,6 +1415,15 @@ static litryn_result end_paragraph(builder *b)
         /* A break it took goes to the paragraph that is next after all. */
         b->pending_break = b->taken_break ? b->taken_break : b->pending_break;
         return LITRYN_OK;
+    }
+    if (p->paragraph_composition.placement == LITRYN_COMPOSITION_PLACE_PARTS)
+    {
+        /* Left, centre and right parts between tabs start at the start (LANGUAGE "Headers and
+         * footers"). */
+        const unsigned char *text = (const unsigned char *)r->bytes.data + p->logical_start;
+        p->paragraph_composition.placement = memchr(text, '\t', p->logical_length)
+                                                 ? LITRYN_COMPOSITION_PLACE_START
+                                                 : LITRYN_COMPOSITION_PLACE_CENTER;
     }
     return chunk_close(b);
 }

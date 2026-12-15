@@ -589,6 +589,13 @@ litryn_result litryn_native_edit_unit_step(const litryn_native_edit *, litryn_in
  * holding text to its last). O(cells of the target) visits. */
 litryn_result litryn_native_edit_target_edge(const litryn_native_edit *, litryn_inspection_identity,
                                              size_t target, bool end, litryn_native_edit_hit *);
+/* The stop of TARGET at text position LOGICAL after its character (`after`) or before it, on PAGE:
+ * the same place in another index of the same text, whose cells are numbered apart (a publication
+ * that held other pages pending). NONE when no such stop stands there. O(log n) visits and the
+ * cells at that position. */
+litryn_result litryn_native_edit_stop_find(const litryn_native_edit *, litryn_inspection_identity,
+                                           size_t target, size_t logical, bool after, size_t page,
+                                           litryn_native_edit_hit *);
 /* Test hook: the word index's bytes and records. */
 size_t litryn_native_edit_word_storage(const litryn_native_edit *);
 size_t litryn_native_edit_word_records(const litryn_native_edit *);

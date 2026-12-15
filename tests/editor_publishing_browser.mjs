@@ -1129,8 +1129,8 @@ try {
                     (await fs.readFile('examples/publishing-paragraphs.litryn', 'utf8'))
                         .replace('Styled paragraph.', '\\nosuch{Styled} paragraph.')
                         .replace(
-                            '\\style(body, font-size: 12pt,',
-                            '\\style(body, font-size:12pt,colr:red,',
+                            '\\style(body, leading: 16pt)',
+                            '\\style(body, leading:16pt,colr:red)',
                         ),
                 );
                 await b.files(hook('file.open-input'), [problemFile]);
@@ -1228,7 +1228,7 @@ try {
             assert.equal((await state()).steps, 0);
             if (!(await state()).authorized) await click(hook('scripts.trust'));
             await b.wait(async () => (await state()).authorized);
-            await ready();
+            await ready(true);
             const paragraphOriginal = await state();
             stage = 'current-proof';
             await openExport();
@@ -1675,7 +1675,12 @@ try {
                 assert.equal(originalCell.left, '4294967296');
                 await openEditStyle(b, 'body');
                 await setStyleField(b, field, String(value));
-                const changedSource = keepSource.replace(`${field}: 0`, `${field}: ${value}`);
+                // The example writes orphans and widows as 0 and leaves keep-with-next at its
+                // default, 0: a value is changed where written, else written first in the style.
+                const written = keepSource.includes(`${field}: 0`);
+                const changedSource = written
+                    ? keepSource.replace(`${field}: 0`, `${field}: ${value}`)
+                    : keepSource.replace('\\style(body, ', `\\style(body, ${field}: ${value}, `);
                 await b.wait(async () => (await state()).projection === changedSource);
                 await closeSurface();
                 await ready();
@@ -1717,10 +1722,11 @@ try {
                 await ready();
                 await openEditStyle(b, 'body');
                 await resetStyleField(b, field);
-                const inherited =
-                    field === 'keep-with-next'
-                        ? keepSource.replace(', keep-with-next: 0', '')
-                        : keepSource.replace(`${field}: 0, `, '');
+                const inherited = !written
+                    ? keepSource
+                    : keepSource.includes(`${field}: 0, `)
+                      ? keepSource.replace(`${field}: 0, `, '')
+                      : keepSource.replace(`, ${field}: 0`, '');
                 await b.wait(async () => (await state()).projection === inherited);
                 await closeSurface();
                 await ready();
@@ -1884,7 +1890,7 @@ try {
             assert(!(await state()).trusted);
             if (!(await state()).authorized) await click(hook('scripts.trust'));
             await b.wait(async () => (await state()).authorized);
-            await ready();
+            await ready(true);
             const graphicOriginal = await state();
             const graphicFacts = () =>
                 b.evaluate(

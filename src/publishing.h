@@ -526,6 +526,16 @@ typedef enum litryn_publishing_hint
     /* A \\command declaration not of its form (LANGUAGE §9; 3430), refused before any Lua runs at
      * the part in error: an option it does not take, a value: with Lua, Lua or a value: missing. */
     LITRYN_PUBLISHING_HINT_COMMAND_FORM = 430,
+    /* A `header:` or `footer:` that is not text in braces, `none` or a record of them by page
+     * (LANGUAGE §7 "Headers and footers"; 3431), at the value or the record's key. */
+    LITRYN_PUBLISHING_HINT_MARGIN_TEXT,
+    /* `align: outside` or `inside` in running text or on what stands in it, a figure, a table, an
+     * equation or an object (LANGUAGE "Inside and outside"; 3432), at the value: not implemented,
+     * so it is left out. */
+    LITRYN_PUBLISHING_HINT_ALIGN_SPINE,
+    /* A `date:` that is not a year, month and day as "YYYY-MM-DD" naming a real day (LANGUAGE
+     * "\\today"; 3433), at the value. */
+    LITRYN_PUBLISHING_HINT_DATE_FORM,
     /* A numbering format holding a placeholder its element does not take, or a brace opening or
      * closing none, located at those bytes, its default label standing in (LANGUAGE §8): in an
      * element's label (3600, LITRYN_SEMANTIC_FORMAT_CODE), a list's (3601) or a page's (3602). */
@@ -917,6 +927,29 @@ bool litryn_publishing_anchor_wraps_equal(const litryn_publishing_anchor_wrap *a
  * the last is kept, with LITRYN_PUBLISHING_WARNING_WRAP_UNSETTLED at the first that moved. */
 #define LITRYN_PUBLISHING_WRAP_PASSES 4u
 
+/* A `header:` or `footer:` as written on one owner (LANGUAGE "Headers and footers"), for an editor:
+ * by slot, the value itself when it is no record, then its keys `first`, `left`, `right` and
+ * `rest`. Each slot's kind is a litryn_publishing_margin_kind; a text's origin is between its
+ * braces. */
+typedef enum litryn_publishing_margin_kind
+{
+    LITRYN_PUBLISHING_MARGIN_UNSET,
+    LITRYN_PUBLISHING_MARGIN_NONE,
+    LITRYN_PUBLISHING_MARGIN_TEXT,
+    LITRYN_PUBLISHING_MARGIN_OTHER
+} litryn_publishing_margin_kind;
+
+#define LITRYN_PUBLISHING_MARGIN_SLOTS 5u
+
+typedef struct litryn_publishing_margin_written
+{
+    litryn_authored_origin value; /* The whole value; empty when none is written. */
+    unsigned char kinds[LITRYN_PUBLISHING_MARGIN_SLOTS];
+    litryn_authored_origin texts[LITRYN_PUBLISHING_MARGIN_SLOTS];
+    /* Each text's bytes, held in the graph; "" for another slot. A text holding a NUL is OTHER. */
+    const char *spelled[LITRYN_PUBLISHING_MARGIN_SLOTS];
+} litryn_publishing_margin_written;
+
 /* Pages in resolved page order. A generated page is occurrence N (1-based) of
  * flow `sequence`; its derived ID is @flow/N and it has no source record. */
 typedef struct litryn_publishing_page
@@ -931,6 +964,8 @@ typedef struct litryn_publishing_page
     litryn_authored_origin whole, declaration;
     litryn_authored_origin body_origin;        /* Its body, empty without braces. */
     litryn_authored_origin decorations_origin; /* Its `decorations:` value, empty without one. */
+    litryn_authored_origin margin_text_origins[2];      /* Its `header:` and `footer:` likewise. */
+    litryn_publishing_margin_written margin_written[2]; /* And as an editor shows them. */
     size_t sequence;     /* SIZE_MAX for a declared page; otherwise flow index. */
     unsigned occurrence; /* One-based occurrence of a generated page, else zero. */
     size_t owner;        /* The tree owner of a declared page, or of the page's flow. */
@@ -1001,8 +1036,10 @@ typedef struct litryn_publishing_sequence
     litryn_publishing_edges bleed_edges;
     litryn_authored_origin bleed_origins[4]; /* Each edge's value in its own `bleed:`. */
     litryn_authored_handle decorations;      /* Its own `decorations:`, null without one. */
-    bool bleed_record;                       /* Its `bleed:` is a record. */
-    litryn_authored_origin bleed_origin;     /* Its `bleed:` value; empty without one. */
+    litryn_authored_handle margin_texts[2];  /* Its own `header:` and `footer:` likewise. */
+    litryn_publishing_margin_written margin_written[2]; /* As an editor shows them. */
+    bool bleed_record;                                  /* Its `bleed:` is a record. */
+    litryn_authored_origin bleed_origin;                /* Its `bleed:` value; empty without one. */
     /* Its margins on a left page (`lengths` holds them on a right page, or with no binding), and
      * its own `margin:` as written. */
     litryn_quantity_length margins_left[4];
@@ -1269,6 +1306,14 @@ typedef struct litryn_publishing_note_area
     litryn_quantity_length width, length, gap, space;
 } litryn_publishing_note_area;
 
+/* Whether repeated text is a page's header or footer (LANGUAGE "Headers and footers"). */
+typedef enum litryn_publishing_margin_text
+{
+    LITRYN_PUBLISHING_NO_MARGIN_TEXT,
+    LITRYN_PUBLISHING_HEADER_TEXT,
+    LITRYN_PUBLISHING_FOOTER_TEXT
+} litryn_publishing_margin_text;
+
 typedef struct litryn_publishing_story
 {
     const char *id;
@@ -1296,6 +1341,9 @@ typedef struct litryn_publishing_story
     litryn_authored_origin text, text_block, text_options, text_body, owner_options,
         text_style_value, text_style_binding; /* `text` is the owner's own body, braces included. */
     const char *text_style;
+    /* A header's or footer's text (LANGUAGE "Headers and footers"), a litryn_publishing_margin_
+     * text, in a story of its own for each page: it starts in that one's look and styles. */
+    unsigned char margin_text;
     const char *wrapper_style;
     litryn_authored_handle text_style_node;
     litryn_authored_handle text_wrapper;
@@ -1402,7 +1450,11 @@ typedef enum litryn_publishing_area
     LITRYN_PUBLISHING_AREA_NONE,
     LITRYN_PUBLISHING_AREA_PAGE,
     LITRYN_PUBLISHING_AREA_BLEED,
-    LITRYN_PUBLISHING_AREA_MARGINS
+    LITRYN_PUBLISHING_AREA_MARGINS,
+    /* As wide as the margins leave, in the top margin from the trim down and in the bottom one
+     * down to the trim, two thirds of it: a third of the margin stands between it and the text. */
+    LITRYN_PUBLISHING_AREA_HEADER,
+    LITRYN_PUBLISHING_AREA_FOOTER
 } litryn_publishing_area;
 
 /* Text on a path (LANGUAGE §5). `path-align`: the line of the text
@@ -1978,8 +2030,11 @@ typedef struct litryn_publishing_furniture
     litryn_authored_origin whole, declaration;
     litryn_authored_origin values[4]; /* x/y/width/height local values for checked overrides. */
     size_t node;                      /* Its text node in the artwork: its groups wrap it. */
-    unsigned char area; /* litryn_publishing_area: each decoration's page gives its box. */
-    size_t paint_box;   /* Its own paint, as a frame's. */
+    unsigned char area;        /* litryn_publishing_area: each decoration's page gives its box. */
+    unsigned char margin_text; /* A litryn_publishing_margin_text: a header's or footer's. */
+    unsigned char vertical_align; /* Its `vertical-align:`, as a frame's, with its value. */
+    litryn_authored_origin align_value;
+    size_t paint_box; /* Its own paint, as a frame's. */
     /* Its shape or path, when outline.shaped: its width and height are then its bounds' size. */
     litryn_publishing_outline_fields outline;
 } litryn_publishing_furniture;
@@ -2319,9 +2374,9 @@ typedef struct litryn_publishing_effect
  * bit k of `set` when litryn_publishing_object_part k is written. A frame's `inset` (one length;
  * `inset_sides` when written by side, which a frame refuses) and `gutter`, its `columns`, a drawn
  * shape's `overprint` (LITRYN_PUBLISHING_FILLED and STROKED), a group's opacity, blend, shadow,
- * glow and feather as `effect` holds them, and the wrap options as `wrap` holds them (a side
- * towards or away from the spine checked where it is used). Merged into a document handle-free:
- * every origin empty, its inks the document's, so an editor writes the object's own option. */
+ * glow and feather as `effect` holds them, and the wrap options as `wrap` holds them. Merged into a
+ * document handle-free: every origin empty, its inks the document's, so an editor writes the
+ * object's own option. */
 typedef enum litryn_publishing_object_part
 {
     LITRYN_PUBLISHING_OBJECT_INSET,
@@ -2407,6 +2462,10 @@ typedef struct litryn_publishing_node
      * position leaf does. */
     size_t effect;
     litryn_publishing_pages_on on; /* A decoration: which of its owner's pages it paints on. */
+    /* A decoration that is its owner's header or footer (LANGUAGE §7 "Headers and footers"), an
+     * unnamed artwork holding its text: on the owner's own pages alone, never on a page taking the
+     * owner's decorations, which resolves its own. */
+    bool margin_text;
     /* Its document layer (`layer:` on a top-level child, LANGUAGE §7), a nested node its
      * parent's; LITRYN_PUBLISHING_LAYER_DEFAULT for the default layer. */
     unsigned layer;
@@ -2730,9 +2789,13 @@ typedef struct litryn_publishing_view
      * (LANGUAGE §7): UTF-8, keywords joined with ", "; empty when absent. Written into PDF. */
     const char *identity[4];
     size_t identity_length[4];
+    /* \\document(date:) (LANGUAGE "\\today"): what \\today prints, as litryn_date_read reads
+     * it; zero when it is not written. */
+    litryn_u32 date;
     /* Where they are written, for PDF/X-4's refusals: the whole `\\document` declaration and
      * each identity field's value; empty (zero length) when absent. */
     litryn_authored_origin document_origin, identity_origin[4];
+    litryn_publishing_margin_written document_margins[2]; /* Its `header:` and `footer:`. */
     /* `\\document(hyphenate-exceptions:)` (LANGUAGE §6), canonical: for each language that
      * lists words, its tag, then each word as written (a hyphen where it may break), each
      * NUL-terminated, the list ended by an empty string; empty without exceptions. */
@@ -3449,8 +3512,8 @@ typedef enum litryn_publishing_tree_refusal
 
 typedef enum litryn_publishing_tree_field
 {
-    LITRYN_PUBLISHING_TREE_FIELD_TRANSLATE,
-    LITRYN_PUBLISHING_TREE_FIELD_ROTATE,
+    LITRYN_PUBLISHING_TREE_FIELD_POSITION,
+    LITRYN_PUBLISHING_TREE_FIELD_ROTATION,
     LITRYN_PUBLISHING_TREE_FIELD_SCALE,
     LITRYN_PUBLISHING_TREE_FIELD_ORIGIN,
     LITRYN_PUBLISHING_TREE_FIELD_CLIP,
@@ -3473,8 +3536,8 @@ typedef enum litryn_publishing_tree_field
     /* A group's text wrap (LANGUAGE §5), on a page: `name` `bounds`, `jump` or
      * `jump-column`, `none` or `clear` removing it with its gap and side; its gap, a length of
      * zero or more in `width` written in points, `clear` or zero removing it; its side, `name`
-     * `left`, `right`, `both` and with a binding `inside`, `outside`, `largest` or
-     * `clear` removing it. A gap or side needs the wrap. */
+     * `left`, `right`, `both`, `inside` or `outside`, `largest` or `clear` removing it. A gap
+     * or side needs the wrap. */
     LITRYN_PUBLISHING_TREE_FIELD_WRAP,
     LITRYN_PUBLISHING_TREE_FIELD_WRAP_GAP,
     LITRYN_PUBLISHING_TREE_FIELD_WRAP_SIDE,
@@ -3715,6 +3778,16 @@ litryn_result litryn_publishing_use_place(const litryn_publishing *, const litry
 
 /* Source-only decorations of a declared page or a flow: `decorations: [a, b]`, each a declared
  * artwork, written over its value or inserted first among its options; none writes `[]`. */
+/* Write `header:` (field 0) or `footer:` (field 1) of `owner`, a designed page or a paginate, or
+ * the document when it is empty (LANGUAGE "Headers and footers"). By slot as
+ * litryn_publishing_margin_written has them, each a litryn_publishing_margin_kind, NONE or TEXT
+ * (`texts` its source, one line with balanced braces) or UNSET: slot 0 alone writes the value,
+ * the keys a record, and none at all removes the option. An unchanged value is no edit. */
+litryn_result litryn_publishing_margin_text_edit(
+    const litryn_publishing *, const litryn_source *, litryn_source_id, litryn_u64 revision,
+    const char *owner, unsigned field, const unsigned char *kinds, const char *const *texts,
+    const size_t *lengths, char *bytes, size_t capacity, litryn_source_edit *out);
+
 /* Write a page producer's `numbering:` (field 0: arabic, roman, upper-roman, alpha, upper-alpha,
  * symbols, none, or a page format such as `A-{n}`) or `start:` (field 1: a whole number from 1).
  * `owner` names a designed page or a paginate. An unchanged value is no edit. */
@@ -3818,8 +3891,8 @@ litryn_result litryn_publishing_frame_text_option(const litryn_publishing *, con
                                                   litryn_publishing_graphic_plan *, bool compact);
 /* A shape's text wrap from the shape inspector: `field` 0 its `wrap:`
  * (`none` removes it with its gap and side), 1 its `wrap-gap:` in points (0 removes it), 2 its
- * `wrap-side:` (`largest`, the default, removes it; `left`, `right`, `both`, and with a binding
- * `inside`, `outside`), written after its `wrap:` or replacing the one written. At
+ * `wrap-side:` (`largest`, the default, removes it; `left`, `right`, `both`, `inside`,
+ * `outside`), written after its `wrap:` or replacing the one written. At
  * most three edits; none when unchanged. Refused for a shape W1 and W2 do not wrap (one in an
  * artwork or a flow), a gap or side without a wrap, and a comment in what changes. */
 litryn_result litryn_publishing_graphic_wrap(const litryn_publishing *, const litryn_source *,

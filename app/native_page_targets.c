@@ -141,6 +141,10 @@ litryn_result litryn_native_placed_entries(litryn_vector *out, litryn_authored_c
         form == LITRYN_AUTHORED_CORE_TABLE    ? LITRYN_TYPOGRAPHY_SEMANTIC_TABLE
         : form == LITRYN_AUTHORED_CORE_FIGURE ? LITRYN_TYPOGRAPHY_SEMANTIC_FIGURE
                                               : LITRYN_TYPOGRAPHY_SEMANTIC_HEADING;
+    const litryn_semantic_kind kind = form == LITRYN_AUTHORED_CORE_TABLE ? LITRYN_SEMANTIC_TABLE
+                                      : form == LITRYN_AUTHORED_CORE_FIGURE
+                                          ? LITRYN_SEMANTIC_FIGURE
+                                          : LITRYN_SEMANTIC_HEADING;
     const litryn_semantic_index *index =
         policy->semantics ? policy->semantics : litryn_publishing_semantics(policy->publishing);
     const litryn_semantic_entry *entries = index ? index->entries.data : NULL;
@@ -148,6 +152,16 @@ litryn_result litryn_native_placed_entries(litryn_vector *out, litryn_authored_c
     while (index && first < index->entries.length && entries[first].story != policy->story)
     {
         ++first;
+    }
+    /* A story with no entry of the form has none placed: its paragraphs are not read. */
+    bool any = false;
+    for (size_t k = first; index && !any && k < index->entries.length; ++k)
+    {
+        any = entries[k].story == policy->story && entries[k].kind == kind;
+    }
+    if (!any)
+    {
+        index = NULL;
     }
     litryn_authored_handle previous = litryn_authored_handle_null();
     size_t previous_generated = SIZE_MAX;
@@ -185,7 +199,8 @@ litryn_result litryn_native_placed_entries(litryn_vector *out, litryn_authored_c
             TRY(litryn_typography_get_context(items->typography, generated, &made));
             entry = litryn_semantic_find_generated(index, policy->story, made.identity.occurrence);
         }
-        if (!entry || entry->story != policy->story || (size_t)(entry - entries) < first)
+        if (!entry || entry->story != policy->story || entry->kind != kind ||
+            (size_t)(entry - entries) < first)
         {
             continue;
         }

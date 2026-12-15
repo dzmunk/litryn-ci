@@ -1,8 +1,7 @@
 -- Named text and paragraph defaults, with source-owned scope boundaries.
 \document(align: justify)
 
-\style(body, font-size: 12pt,
- leading: 16pt, space-before: 0pt, space-after: 6pt, composer: paragraph)
+\style(body, leading: 16pt)
 \style(caption, for: \caption, base: body, font-size: 18pt, italic: true,
  leading: 26pt, space-before: 3pt, space-after: 7pt, composer: line)
 

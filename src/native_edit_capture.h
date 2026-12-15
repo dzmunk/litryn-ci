@@ -34,6 +34,9 @@ typedef struct litryn_native_edit_capture
     size_t sources_kept; /* Segments placed from the last capture's chunks (diagnostic). */
     size_t lines_passed; /* Moved lines whose cells were the last capture's (diagnostic). */
     size_t word_bytes, word_boundaries, word_visits;
+    /* Targets whose word and sentence edges were read: with reuse, those the cells hold and the
+     * other targets of their paragraphs; from nothing, every target, for each of the two. */
+    size_t edge_targets;
     /* Every text target with cells had its word edges classified: only then may a later capture
      * keep the edges of cells it copies from this one. */
     bool words_complete;
@@ -103,10 +106,11 @@ static inline litryn_result litryn_native_edit_source_read(litryn_native_edit_so
     return LITRYN_OK;
 }
 
-/* Whether two captures' first `count` stop sources are equal, stop by stop, each holding at least
- * that many. */
-bool litryn_native_edit_sources_equal(const litryn_native_edit_capture *,
-                                      const litryn_native_edit_capture *, size_t count);
+/* Whether two edit captures hold equal cells and stop sources on the pages x's display `view`
+ * makes exact (NULL: every page, and as many of each), x holding none on another page. */
+bool litryn_native_edit_captures_equal(const litryn_native_edit_capture *x,
+                                       const litryn_native_edit_capture *y,
+                                       const litryn_text_display_view *view);
 
 /* What a page's inspection regions and editing cells read beyond its display records: the items
  * and mappings over its bytes (with their components, forwards, targets, authorities and source
@@ -139,7 +143,9 @@ typedef struct litryn_page_semantics
  * records changed, every later source position moved by `source` (wrapping), the targets and
  * components the last capture's. A matched page none of whose lines is the paragraph's and none
  * of whose items is one of its items (here [first_item, first_item + item_count)) is that page
- * moved, read nowhere: its items part is copied without comparing its items. */
+ * moved, read nowhere: its items part is copied without comparing its items. A page after the
+ * paragraphs is so only when their lines kept their places (`later`): else its lines may start
+ * elsewhere in the text. */
 typedef struct litryn_page_semantics_local
 {
     /* Paragraphs [paragraph, paragraph + count), items [first_item, first_item + item_count) of
@@ -147,6 +153,7 @@ typedef struct litryn_page_semantics_local
      * (modular). */
     size_t paragraph, count, first_item, item_count;
     size_t source, targets;
+    bool later;
 } litryn_page_semantics_local;
 
 typedef struct litryn_page_semantics_previous

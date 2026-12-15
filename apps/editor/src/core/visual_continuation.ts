@@ -1,6 +1,6 @@
 /** A caret key (an arrow, Home, End, PageUp or PageDown): an arrow by word or paragraph with
  * `unit`, Home and End to the story's edge with it, `a` with it the whole story; extending the
- * selection with `shift`. */
+ * selection with `shift`. `press`: the press waiting on a page still pending. */
 export type CaretMove = { key: string; shift: boolean; unit: boolean };
 /** A command that takes its turn among the keys typed (core/visual_turns.ts): run in its turn, or
  * told it was dropped; one that `joins` runs with others that do straight after it. */
@@ -32,6 +32,11 @@ const CARET_KEYS = [
 // Bounded committed intentions only. Neither stops nor source positions survive
 // a publication here; the host must reacquire the next exact relocated caret.
 export class VisualContinuation {
+    /** Runs each time it ends, all of it landed or what is left kept for recovery. */
+    private readonly ended: () => void;
+    constructor(ended = () => {}) {
+        this.ended = ended;
+    }
     readonly maxEvents = 256;
     readonly maxBytes = Number.MAX_SAFE_INTEGER;
     private values: {
@@ -112,6 +117,10 @@ export class VisualContinuation {
             move: { key: move.key, shift: !!move.shift, unit: !!move.unit },
         });
         return true;
+    }
+    /** Whether the press on a page still pending is what comes next. */
+    get pressed() {
+        return this.held?.move?.key === 'press';
     }
     /** Puts `intention` before everything that waits; false when one is held there already. */
     hold(intention: Intention) {
@@ -259,12 +268,14 @@ export class VisualContinuation {
         this.open = false;
         this.moved = false;
         for (const turn of turns) turn.dropped();
+        this.ended();
         return turns.length;
     }
     finish() {
         if (this.held || this.values.length) throw Error('Unsent continuation');
         this.open = false;
         this.moved = false;
+        this.ended();
     }
     get pending() {
         return this.values.length + (this.held ? 1 : 0);

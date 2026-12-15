@@ -1102,9 +1102,11 @@ litryn_result litryn_edit_range_anchored_inline(const litryn_authored_text_edit_
         (construct.core_form == LITRYN_AUTHORED_CORE_NOTE ||
          construct.core_form == LITRYN_AUTHORED_CORE_REF ||
          construct.core_form == LITRYN_AUTHORED_CORE_PAGE_NUMBER ||
-         construct.core_form == LITRYN_AUTHORED_CORE_PAGE_COUNT))
+         construct.core_form == LITRYN_AUTHORED_CORE_PAGE_COUNT ||
+         construct.core_form == LITRYN_AUTHORED_CORE_TODAY))
     {
-        /* A field in text (a note's mark, a \\ref, a page number or count): its generated label
+        /* A field in text (a note's mark, a \\ref, a page number or count, a date): its generated
+         * label
          * is one object of its line. */
         *out = true;
         return LITRYN_OK;

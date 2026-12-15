@@ -351,12 +351,16 @@ typedef struct litryn_text_layout_request
      * (litryn_text_display_request.exact_pages); composition and placement are whole. Zero:
      * every page. */
     size_t exact_pages;
-    /* Optional, with exact_pages: litryn_text_display_request.exact_sources, sources_read_later
-     * and painted_pages. */
+    /* Optional, with exact_pages: litryn_text_display_request.exact_set and exact_from, and
+     * exact_sources and sources_read_later. */
+    bool exact_set;
+    size_t exact_from;
+    size_t exact_prefix; /* See litryn_text_display_request.exact_prefix. */
+    const bool *exact_pending;
     const size_t *exact_sources;
     size_t exact_source_count;
+    size_t exact_spans; /* See litryn_text_display_request.exact_spans. */
     bool sources_read_later;
-    size_t painted_pages;
     /* With exact_pages and a plan store: when the display stops before the last page, the report
      * holds the layout's continuation (litryn_text_layout_continue). */
     bool keep_continuation;
@@ -378,6 +382,8 @@ typedef struct litryn_text_layout_report
     size_t line_usage_count, provider_calls, total_shaper_calls;
     litryn_composition_line_usage line_usage[LITRYN_COMPOSITION_DIAGNOSTIC_LINES];
     size_t expanded_fragments, tracked_pairs, optical_edges, overfull_lines;
+    /* Lines whose geometry the last layout's gave (litryn_line_geometry_request.previous). */
+    size_t geometry_carried_lines;
     /* unavailable_language_spans: the spans of hyphenating paragraphs in a language with no
      * patterns, kept paragraphs' too, set unhyphenated; unpatterned_runs the runs they form in
      * their paragraphs where the release has no patterns for the language, the first runs' text

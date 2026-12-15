@@ -138,6 +138,8 @@ export interface Gestures {
     waiting: Press | null;
     /** A press taken still down, carried by the current installation, which a new one adopts. */
     carried: Press | null;
+    /** A drawing tool's drag is under way. */
+    drawing: boolean;
     /** The selected object's key, and the one to focus again after the next installation. */
     selected: string;
     focusFrame: string;

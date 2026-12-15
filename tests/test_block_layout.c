@@ -151,7 +151,8 @@ static bool basic(void)
     CHECK(state.calls == 2 && r.work.spacing_policy_calls == 2);
     suite = hash(suite, fingerprint(&v, &r.work));
     litryn_block_layout_destroy(r.result);
-    CHECK(before == lower_snapshot(&cv, &c) && c.metrics == 2 && c.struts == 2);
+    CHECK(before == lower_snapshot(&cv, &c) && c.metrics == c.g.work.metric_calls &&
+          c.g.work.metric_calls + c.g.work.metrics_reused == 2 && c.struts == 2);
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);

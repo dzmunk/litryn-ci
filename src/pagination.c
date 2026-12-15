@@ -261,6 +261,9 @@ struct litryn_publishing_flow_result
 {
     litryn_allocator allocator;
     litryn_publishing_flow_view view;
+    /* The frames of view.publishing, read once: the model is immutable while it is bound. */
+    const litryn_publishing_frame *frames;
+    size_t frame_count;
     litryn_vector columns, lines;
     litryn_vector rings;  /* Shaped frames' outlines (litryn_publishing_flow_column.outline_*). */
     litryn_vector chords; /* Path frames' paths (litryn_publishing_flow_column.chord_*). */
@@ -436,11 +439,7 @@ static litryn_result band_columns(litryn_publishing_flow_result *r,
 /* A frame's column count. */
 static size_t model_columns(const litryn_publishing_flow_result *r, size_t frame)
 {
-    litryn_publishing_view model;
-    return litryn_publishing_get(r->view.publishing, &model) == LITRYN_OK &&
-                   frame < model.frame_count
-               ? model.frames[frame].columns
-               : 0;
+    return frame < r->frame_count ? r->frames[frame].columns : 0;
 }
 
 /* Whether a column's top is no column, frame or page top: a span band below another band. */
@@ -1460,10 +1459,8 @@ static litryn_result grid_top(const litryn_publishing_flow_result *r, grid g,
     /* A column's first line by its frame's first baseline (litryn_publishing_flow_plan.
      * first_metrics), as the optimizer stands it (litryn_paragraph_flow.first_kinds). */
     litryn_layout_unit stand = above;
-    litryn_publishing_view model;
-    TRY(litryn_publishing_get(r->view.publishing, &model));
     const litryn_publishing_frame *frame =
-        c->box.frame < model.frame_count ? &model.frames[c->box.frame] : NULL;
+        c->box.frame < r->frame_count ? &r->frames[c->box.frame] : NULL;
     const bool top = frame && !used && !c->region.top && !c->area_of &&
                      !(pi < plan->split_count && plan->splits[pi].lanes) &&
                      !(pi < plan->anchor_count && plan->anchors[pi]);
@@ -1508,15 +1505,14 @@ static litryn_result grid_top(const litryn_publishing_flow_result *r, grid g,
 static bool first_risen(const litryn_publishing_flow_result *r,
                         const litryn_publishing_flow_plan *plan, size_t column)
 {
-    litryn_publishing_view model;
-    if (column >= r->columns.length || litryn_publishing_get(r->view.publishing, &model))
+    if (column >= r->columns.length)
     {
         return false;
     }
     const litryn_publishing_flow_column *c =
         &((const litryn_publishing_flow_column *)r->columns.data)[column];
-    return c->box.frame < model.frame_count &&
-           (model.frames[c->box.frame].first_baseline || plan->first_floors) && !c->used &&
+    return c->box.frame < r->frame_count &&
+           (r->frames[c->box.frame].first_baseline || plan->first_floors) && !c->used &&
            !c->area_of;
 }
 
@@ -2739,7 +2735,11 @@ void litryn_publishing_flow_rebind(litryn_publishing_flow_result *r,
 {
     if (r && publishing)
     {
+        litryn_publishing_view model;
+        const bool read = litryn_publishing_get(publishing, &model) == LITRYN_OK;
         r->view.publishing = publishing;
+        r->frames = read ? model.frames : NULL;
+        r->frame_count = read ? model.frame_count : 0;
     }
 }
 
@@ -2846,6 +2846,8 @@ litryn_result litryn_publishing_flow_build(litryn_allocator allocator,
     TRY(litryn_allocate(allocator, sizeof(*r), _Alignof(litryn_publishing_flow_result),
                         (void **)&r));
     *r = (litryn_publishing_flow_result){.allocator = allocator,
+                                         .frames = model.frames,
+                                         .frame_count = model.frame_count,
                                          .view = {.publishing = q->publishing,
                                                   .layout = q->layout,
                                                   .story = q->story,

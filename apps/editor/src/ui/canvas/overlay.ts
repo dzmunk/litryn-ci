@@ -45,6 +45,7 @@ class CanvasOverlay {
         this.gestures = {
             drag: null,
             crop: null,
+            drawing: false,
             waiting: null,
             carried: null,
             selected: '',
@@ -85,10 +86,10 @@ class CanvasOverlay {
         return this.moving() || !!this.gestures.waiting || !!this.gestures.carried;
     }
 
-    /** A drag or crop under way, which a new publication would end. A waiting press is not: it
-     * waits for that publication. */
+    /** A drag, crop or drawing under way, which a new publication would end. A waiting press is
+     * not: it waits for that publication. */
     moving() {
-        return !!this.gestures.drag || !!this.gestures.crop;
+        return !!this.gestures.drag || !!this.gestures.crop || this.gestures.drawing;
     }
 
     /** Whether a gesture on `context` may go on: a read (the press's own, a reading of the
@@ -112,10 +113,43 @@ class CanvasOverlay {
             installed &&
             (!drag || (!drag.dx && !drag.dy) || this.kept(installed)) &&
             (!mode || (mode.tool === installed.tool && mode.guidesOnly === installed.guidesOnly))
-        )
+        ) {
+            if (this.layers.some((layer) => !layer.isConnected)) this.standIn(installed);
             return;
+        }
         this.release(say('canvas.select-again'));
         this.clear();
+    }
+
+    // A publication that replaced pages while its graph is still unread took their layers with
+    // them. A drawing tool's surfaces are drawn again on the pages now shown, for an installation
+    // never current: a press on one waits for the installation that follows, which takes it on the
+    // same page (draw_tool.ts `press`). A drawing under way is left as it is.
+    private standIn(context: CanvasContext) {
+        const { tool } = context;
+        if (context.guidesOnly || !tool || tool === 'select' || tool === 'crop' || this.moving())
+            return;
+        this.lifetime?.abort();
+        for (const layer of this.layers) layer.remove();
+        this.layers = [];
+        this.gestures.starts = new Map();
+        this.lifetime = new AbortController();
+        const inst = this.installation(context);
+        installDrawTool({ ...inst, current: () => false, kept: () => false }, this.gestures);
+    }
+
+    private installation(context: CanvasContext): Installation {
+        return {
+            context,
+            pages: [...context.root.querySelectorAll<SVGSVGElement>('svg.page')],
+            signal: this.lifetime!.signal,
+            svg: svgFactory(context.root),
+            ports: this.ports,
+            report: (message) => this.ports.report(message, context),
+            current: () => same(this.ports.context(), context),
+            kept: () => this.kept(context),
+            add: (layer) => this.layers.push(layer),
+        };
     }
 
     // A new document forgets the selection. An object with no id is `#N` of one revision: after
@@ -156,17 +190,7 @@ class CanvasOverlay {
         const pressing = this.gestures.waiting ?? this.gestures.carried;
         if (pressing) followPress(this.gestures, pressing, context.root);
         this.lifetime = new AbortController();
-        const inst: Installation = {
-            context,
-            pages: [...context.root.querySelectorAll<SVGSVGElement>('svg.page')],
-            signal: this.lifetime.signal,
-            svg: svgFactory(context.root),
-            ports: this.ports,
-            report: (message) => this.ports.report(message, context),
-            current: () => same(this.ports.context(), context),
-            kept: () => this.kept(context),
-            add: (layer) => this.layers.push(layer),
-        };
+        const inst = this.installation(context);
         const select = !context.guidesOnly && (!context.tool || context.tool === 'select');
         this.ports.readInText?.(
             context.root.querySelectorAll('svg.page g[data-object]').length > 0,
@@ -204,9 +228,10 @@ class CanvasOverlay {
         const { installed, gestures } = this;
         // A press carried still down waits for the next installation, which adopts it; any other
         // drag or crop ends with this one.
-        if (!waitAgain(gestures) && (gestures.drag || gestures.crop) && installed)
+        if (!waitAgain(gestures) && this.moving() && installed)
             this.ports.report(say('editor.changed-meanwhile'), installed);
         gestures.drag = gestures.crop = null;
+        gestures.drawing = false;
         this.lifetime?.abort();
         this.lifetime = null;
         for (const layer of this.layers) layer.remove();

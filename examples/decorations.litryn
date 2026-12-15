@@ -5,7 +5,7 @@
 \document(align: justify)
 
 \style(body, font-size: 14pt, composer: line)
-\style(furniture, font-size: 12pt, composer: line)
+\style(furniture, composer: line)
 
 \artwork(editorial){
  \frame(folio, x: 1in, y: 8.5in, width: 3in, height: 0.5in, text-style: furniture){Page \folio}

@@ -87,6 +87,7 @@ function bindDrawing(inst: Installation, gestures: Gestures, s: Surface) {
         start: null,
         bounds: null,
         reset() {
+            if (drawing.start) gestures.drawing = false;
             drawing.start = null;
             drawing.bounds = null;
             s.ghost.setAttribute('width', '0');
@@ -127,11 +128,12 @@ function press(
     // A read in flight refuses no press: the drawing goes on, and what it places waits the read.
     // A publication on its way to the page is waited for: its page takes the press.
     if (!inst.kept()) return waitPress(gestures, inst, s.surface, drawKey(s.page), event);
-    begin(inst, s, drawing, event.pointerId, event);
+    begin(inst, gestures, s, drawing, event.pointerId, event);
 }
 
 function begin(
     inst: Installation,
+    gestures: Gestures,
     s: Surface,
     drawing: Drawing,
     pointer: number,
@@ -140,6 +142,7 @@ function begin(
 ) {
     try {
         drawing.start = { pointer, ...gridPoint(s.svg, at) };
+        gestures.drawing = true;
         // A press taken still down is carried, whether or not the surface could take the pointer;
         // any other pointer the surface cannot capture was released.
         const held = captured(s.surface, pointer);
@@ -164,7 +167,7 @@ function taken(inst: Installation, gestures: Gestures, s: Surface, drawing: Draw
                 cancel: () => drawing.reset(),
             });
         const at = { clientX: press.x, clientY: press.y };
-        return begin(inst, s, drawing, press.pointer, at, carry);
+        return begin(inst, gestures, s, drawing, press.pointer, at, carry);
     }
     if (!press.to) return;
     try {

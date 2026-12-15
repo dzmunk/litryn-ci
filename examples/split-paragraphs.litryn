@@ -6,7 +6,7 @@
 -- A list item may be split too: its lanes each take the item's indent, its number beside the first.
 \style(ingredients, split: 2, split-gutter: 6mm)
 \style(glossary, split: 3, split-gutter: 4mm, font-size: 9pt, leading: 12pt)
-\document(font-size: 10pt, leading: 13pt, space-after: 6pt, size: a5,
+\document(font-size: 10pt, leading: 13pt, size: a5,
   margin: 18mm)
 
 \paginate(recipe){

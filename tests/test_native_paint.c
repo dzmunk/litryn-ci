@@ -84,6 +84,19 @@ static litryn_result fixed_strut(void *u, const litryn_line_geometry_strut_reque
     return LITRYN_OK;
 }
 
+#ifdef LITRYN_TEXT_OPTIMIZER
+/* A strut half as tall again as fixed_strut's. */
+static litryn_result taller_strut(void *u, const litryn_line_geometry_strut_request *q,
+                                  litryn_line_geometry_strut *out)
+{
+    (void)u;
+    (void)q;
+    *out = (litryn_line_geometry_strut){.above_baseline = LITRYN_LAYOUT_ONE_INCH * 3 / 16,
+                                        .below_baseline = LITRYN_LAYOUT_ONE_INCH / 16};
+    return LITRYN_OK;
+}
+#endif
+
 /* Page-relative diagnostic bases: the smallest line, cluster and logical start
  * among the draws of the page containing draw i. */
 static void page_bases(const litryn_text_display_view *view, size_t i, size_t bases[3])

@@ -1,0 +1,375 @@
+#include "native_paragraph_edit.h"
+#include "evaluated_html.h"
+#include <string.h>
+
+#define TRY(x) \
+    do \
+    { \
+        litryn_result try_status_ = (x); \
+        if (try_status_ != LITRYN_OK) \
+            return try_status_; \
+    } while (0)
+
+/* Whether a paragraph's text is its own Text's alone, with nothing another paragraph or page reads
+ * or that reads them: no generated text, marker, object, maths, tab, hard break or fixed space. */
+static bool plain_paragraph(const litryn_evaluated_snapshot *v, size_t paragraph)
+{
+    const litryn_text_paragraph *q = &v->paragraphs[paragraph];
+    if (q->kind != LITRYN_TEXT_PARAGRAPH_TEXT || q->list_marker || q->object || q->continues ||
+        q->transient || q->heading_level || q->edge || q->marker_origin.length || !q->item_count)
+    {
+        return false;
+    }
+    size_t at = 0;
+    for (size_t i = 0; i < q->item_count; ++i)
+    {
+        const litryn_text_item item = litryn_evaluated_item_at(v, &at, q->first_item + i);
+        if (item.kind != LITRYN_TEXT_ITEM_TEXT && item.kind != LITRYN_TEXT_ITEM_ORDINARY_SPACE &&
+            item.kind != LITRYN_TEXT_ITEM_SUPPRESSED_ORDINARY)
+        {
+            return false;
+        }
+    }
+    at = 0;
+    for (size_t i = 0; i < q->mapping_count; ++i)
+    {
+        const litryn_text_mapping m =
+            litryn_text_mapping_at(&v->records, &at, q->first_mapping + i);
+        /* Its own Text's, or exterior trivia a paragraph end suppresses: real source. */
+        const bool own =
+            m.owner.domain == LITRYN_FLOW_AUTHORED && litryn_authored_handle_is_valid(m.text);
+        const bool trivia = m.owner.domain == LITRYN_FLOW_SOURCE_TRIVIA &&
+                            m.role == LITRYN_TEXT_ITEM_SUPPRESSED_ORDINARY;
+        if ((!own && !trivia) || m.generated_length || m.origin.source_entry)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Whether an empty paragraph's marker (a `\blankline`'s bytes, which no chunk maps) moved by
+ * `source` from the last paragraph `x` to `y`: in this file by it, in an included one not at
+ * all. */
+static bool marker_moved(const litryn_text_paragraph *x, const litryn_text_paragraph *y,
+                         litryn_i64 source)
+{
+    const litryn_authored_origin a = x->marker_origin;
+    const litryn_authored_origin b = y->marker_origin;
+    return a.length == b.length && a.source_entry == b.source_entry &&
+           (!a.length || (litryn_i64)(b.start - a.start) == (a.source_entry ? 0 : source));
+}
+
+/* Whether a story's last capture holds nothing that one paragraph's text could change elsewhere:
+ * links, maths, labels, headings, figures, tables and paragraph boxes but footnote areas'. A
+ * footnote's mark is a span, which the edit moves with the paragraphs past it. */
+static bool plain_story(const litryn_native_presentation *was)
+{
+    return !was->links.length && !was->formulas.length && !was->labels.length &&
+           !was->headings.length && !was->placed_tables.length && !was->placed_figures.length &&
+           !was->figures.length && !was->text_boxed && !was->table_paints.length &&
+           !was->table_repeats.length;
+}
+
+litryn_result litryn_native_edit_records(litryn_allocator a, const litryn_native_presentation *was,
+                                         const litryn_evaluated_view *now, bool verify,
+                                         litryn_native_paragraph_edit *edit)
+{
+    const litryn_evaluated_view *last = litryn_render_frame_semantics(was->frame);
+    litryn_evaluated_snapshot x;
+    litryn_evaluated_snapshot y;
+    TRY(litryn_evaluated_get(last, &x));
+    TRY(litryn_evaluated_get(now, &y));
+    if (!y.paragraph_count || !x.paragraph_count ||
+        x.records.chunk_count != x.paragraph_count + 1 ||
+        y.records.chunk_count != y.paragraph_count + 1)
+    {
+        edit->outcome = LITRYN_PARAGRAPH_EDIT_PARAGRAPHS;
+        return LITRYN_OK;
+    }
+    const bool plain = plain_story(was);
+    if (!plain && !edit->ask_alone)
+    {
+        edit->outcome = LITRYN_PARAGRAPH_EDIT_CONTENT;
+        return LITRYN_OK;
+    }
+    const size_t count = y.paragraph_count + 1;
+    TRY(litryn_allocate(a, count * sizeof(size_t), _Alignof(size_t), (void **)&edit->chunks));
+    edit->chunk_count = count;
+    size_t p = 0;
+    size_t m = 1;
+    size_t n = 1;
+    if (x.paragraph_count == y.paragraph_count)
+    {
+        bool contexts = false;
+        TRY(litryn_snapshot_contexts_match(last, now, &contexts));
+        if (!contexts)
+        {
+            edit->outcome = LITRYN_PARAGRAPH_EDIT_CONTEXTS;
+            return LITRYN_OK;
+        }
+        size_t changed = 0;
+        TRY(litryn_snapshot_chunks_in_place(last, now, edit->chunks, count, verify, &changed));
+        while (p < count && edit->chunks[p] != SIZE_MAX)
+        {
+            ++p;
+        }
+        if (changed != 1)
+        {
+            p = count;
+        }
+    }
+    else
+    {
+        TRY(litryn_snapshot_chunks_range(last, now, edit->chunks, count, verify, &p, &m, &n));
+        /* Paragraphs added whole replaced none, and none replaced ones taken away whole: a plain
+         * one beside them, unchanged, then stands on both sides. */
+        if (!m != !n && p && plain_paragraph(&y, p - 1))
+        {
+            --p;
+            ++m;
+            ++n;
+        }
+        else if (!m != !n && p + n < y.paragraph_count)
+        {
+            ++m;
+            ++n;
+        }
+    }
+    if (p >= y.paragraph_count || !m || !n || p + m > x.paragraph_count ||
+        p + n > y.paragraph_count)
+    {
+        edit->outcome = LITRYN_PARAGRAPH_EDIT_RECORDS;
+        return LITRYN_OK;
+    }
+    for (size_t i = 0; i < m; ++i)
+    {
+        if (!plain_paragraph(&x, p + i))
+        {
+            edit->outcome = LITRYN_PARAGRAPH_EDIT_CONTENT;
+            return LITRYN_OK;
+        }
+    }
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (!plain_paragraph(&y, p + i))
+        {
+            edit->outcome = LITRYN_PARAGRAPH_EDIT_CONTENT;
+            return LITRYN_OK;
+        }
+    }
+    if (m == 1 && n == 1)
+    {
+        if (x.paragraphs[p].context != y.paragraphs[p].context)
+        {
+            edit->outcome = LITRYN_PARAGRAPH_EDIT_CONTENT;
+            return LITRYN_OK;
+        }
+    }
+    else
+    {
+        bool same = false;
+        TRY(litryn_snapshot_range_match(last, now, p, m, n, &same));
+        if (!same)
+        {
+            edit->outcome = LITRYN_PARAGRAPH_EDIT_CONTEXTS;
+            return LITRYN_OK;
+        }
+    }
+    /* Every later chunk moved by the paragraphs' own differences: in their logical length, items
+     * and mappings, and in their source, which the next chunk's base states; and in the
+     * occurrences and contexts they hold, which the bases state too. */
+    const litryn_text_chunk_place *xc = x.records.chunks;
+    const litryn_text_chunk_place *yc = y.records.chunks;
+    edit->paragraph = p;
+    edit->count = n;
+    edit->was_count = m;
+    edit->logical = (litryn_i64)(yc[p + n].logical - xc[p + m].logical);
+    /* The source moved by the edit's difference in length past it. A later paragraph's chunk base
+     * or empty paragraph's marker moved by it or, standing before every one that did (a footnote's
+     * body, set after the text, of a mark before the edit), not at all. */
+    edit->source = (litryn_i64)(y.identity.source_length - x.identity.source_length);
+    edit->uniform = true;
+    litryn_u64 moved_least = UINT64_MAX;
+    litryn_u64 still_greatest = 0;
+    const size_t items = yc[p + n].item - xc[p + m].item;
+    const size_t mappings = yc[p + n].mapping - xc[p + m].mapping;
+    const size_t occurrences = y.occurrence_count - x.occurrence_count;
+    const size_t contexts = y.context_count - x.context_count;
+    for (size_t i = 0; i < count; ++i)
+    {
+        if (i >= p && i < p + n)
+        {
+            continue;
+        }
+        const bool after = i >= p + n;
+        const size_t j = after ? i - n + m : i;
+        const litryn_i64 logical = after ? edit->logical : 0;
+        litryn_i64 source = 0;
+        if (after && edit->source)
+        {
+            const litryn_authored_origin marker = j < x.paragraph_count && i < y.paragraph_count
+                                                      ? x.paragraphs[j].marker_origin
+                                                      : (litryn_authored_origin){0};
+            const bool based = x.bases[j].source != UINT64_MAX;
+            const bool marked = !based && marker.length && !marker.source_entry;
+            const litryn_u64 at = based ? x.bases[j].source : marker.start;
+            const litryn_i64 by =
+                based    ? (litryn_i64)(y.bases[i].source - x.bases[j].source)
+                : marked ? (litryn_i64)(y.paragraphs[i].marker_origin.start - marker.start)
+                         : edit->source;
+            source = by ? edit->source : 0;
+            moved_least = (based || marked) && by && at < moved_least ? at : moved_least;
+            still_greatest = (based || marked) && !by && at >= still_greatest ? at : still_greatest;
+            edit->uniform &= !(based || marked) || by;
+        }
+        if (edit->chunks[i] != j || (litryn_i64)(yc[i].logical - xc[j].logical) != logical ||
+            yc[i].item - xc[j].item != (after ? items : 0) ||
+            yc[i].mapping - xc[j].mapping != (after ? mappings : 0) ||
+            (x.bases[j].source == UINT64_MAX) != (y.bases[i].source == UINT64_MAX) ||
+            (x.bases[j].source != UINT64_MAX &&
+             (litryn_i64)(y.bases[i].source - x.bases[j].source) != source) ||
+            (i < y.paragraph_count &&
+             (j >= x.paragraph_count ||
+              !marker_moved(&x.paragraphs[j], &y.paragraphs[i], source))) ||
+            (m != n &&
+             ((x.bases[j].occurrence == SIZE_MAX) != (y.bases[i].occurrence == SIZE_MAX) ||
+              (x.bases[j].context == SIZE_MAX) != (y.bases[i].context == SIZE_MAX) ||
+              (x.bases[j].occurrence != SIZE_MAX &&
+               y.bases[i].occurrence - x.bases[j].occurrence != (after ? occurrences : 0)) ||
+              (x.bases[j].context != SIZE_MAX &&
+               y.bases[i].context - x.bases[j].context != (after ? contexts : 0)))))
+        {
+            edit->outcome = LITRYN_PARAGRAPH_EDIT_RECORDS;
+            return LITRYN_OK;
+        }
+    }
+    const bool moved = edit->uniform || moved_least == UINT64_MAX || still_greatest < moved_least;
+    edit->alone = moved && m == 1 && n == 1;
+    edit->source_from = edit->uniform ? 0 : moved_least;
+    edit->outcome = !moved  ? LITRYN_PARAGRAPH_EDIT_RECORDS
+                    : plain ? LITRYN_PARAGRAPH_EDIT_TAKEN
+                            : LITRYN_PARAGRAPH_EDIT_CONTENT;
+    return LITRYN_OK;
+}
+
+/* Whether display line `l`'s paragraph is in the edit's range: of the new paragraphs, or of the
+ * last ones. */
+static bool in_range(const litryn_native_paragraph_edit *edit, size_t paragraph, bool was)
+{
+    return paragraph >= edit->paragraph &&
+           paragraph - edit->paragraph < (was ? edit->was_count : edit->count);
+}
+
+litryn_result litryn_native_edit_lines(const litryn_native_presentation *was,
+                                       const litryn_text_display *display,
+                                       litryn_native_paragraph_edit *edit)
+{
+    litryn_text_display_view x;
+    litryn_text_display_view y;
+    TRY(litryn_text_display_get(litryn_render_frame_display(was->frame), &x));
+    TRY(litryn_text_display_get(display, &y));
+    /* Only the range's records changed: a different line count is its lines'. */
+    edit->outcome = LITRYN_PARAGRAPH_EDIT_LINES;
+    if (x.line_count != y.line_count)
+    {
+        return LITRYN_OK;
+    }
+    edit->outcome = LITRYN_PARAGRAPH_EDIT_PLACEMENT;
+    if (x.page_count != y.page_count || !y.matches || !y.line_frames != !x.line_frames ||
+        !y.line_boxes != !x.line_boxes || !y.line_columns != !x.line_columns ||
+        !y.source_lines != !x.source_lines ||
+        (y.source_lines &&
+         memcmp(y.source_lines, x.source_lines, y.line_count * sizeof(*y.source_lines))))
+    {
+        return LITRYN_OK;
+    }
+    size_t first = 0;
+    while (first < y.line_count && !in_range(edit, y.lines[first].paragraph, false))
+    {
+        ++first;
+    }
+    size_t end = first;
+    while (end < y.line_count && in_range(edit, y.lines[end].paragraph, false))
+    {
+        ++end;
+    }
+    size_t count = 0; /* Its lines in paint order, which must be consecutive. */
+    for (size_t l = end; l < y.line_count; ++l)
+    {
+        count += in_range(edit, y.lines[l].paragraph, false);
+    }
+    if (first == end || count)
+    {
+        return LITRYN_OK;
+    }
+    edit->outcome = LITRYN_PARAGRAPH_EDIT_LINES;
+    for (size_t l = first; l < end; ++l)
+    {
+        const litryn_glyph_geometry_line *n = &y.lines[l];
+        const litryn_glyph_geometry_line *o = &x.lines[l];
+        if (!in_range(edit, o->paragraph, true) || n->page != o->page ||
+            n->block_start != o->block_start || n->baseline != o->baseline ||
+            n->block_end != o->block_end || n->inline_origin != o->inline_origin || n->turned ||
+            n->nudge[0] || n->nudge[1] || o->turned ||
+            (y.line_frames && y.line_frames[l] != x.line_frames[l]) ||
+            (y.line_boxes && memcmp(&y.line_boxes[l], &x.line_boxes[l], sizeof(*y.line_boxes))) ||
+            (y.line_columns &&
+             memcmp(&y.line_columns[l], &x.line_columns[l], sizeof(*y.line_columns))))
+        {
+            return LITRYN_OK;
+        }
+    }
+    if ((first && in_range(edit, x.lines[first - 1].paragraph, true)) ||
+        (end < x.line_count && in_range(edit, x.lines[end].paragraph, true)))
+    {
+        return LITRYN_OK;
+    }
+    edit->outcome = LITRYN_PARAGRAPH_EDIT_PLACEMENT;
+    const size_t first_page = y.lines[first].page;
+    const size_t last_page = y.lines[end - 1].page;
+    /* Every other line on the range's pages, and on a page not taken whole at its index (one
+     * holding footnote bodies, set after the text, of marks before the range: their logical
+     * places moved and the text's did not), built as taking a last line would build it, or on a
+     * page taken whole at its index (the range's bytes changed and its lines did not), with the
+     * signature and place of the last line at its index: the records that line had. */
+    if (!y.line_signature_ends || !x.line_signature_ends)
+    {
+        return LITRYN_OK;
+    }
+    const size_t growth = edit->count - edit->was_count; /* Modular: exact either way. */
+    for (size_t i = 0; i < y.page_count; ++i)
+    {
+        const bool whole = (i < first_page || i > last_page) && y.matches[i] == i;
+        for (size_t l = y.pages[i].first_line;
+             !whole && l < y.pages[i].first_line + y.pages[i].line_count; ++l)
+        {
+            if (l >= first && l < end)
+            {
+                continue;
+            }
+            const litryn_glyph_geometry_line *n = &y.lines[l];
+            const litryn_glyph_geometry_line *o = &x.lines[l];
+            const size_t ys = l ? y.line_signature_ends[l - 1] : 0;
+            const size_t xs = l ? x.line_signature_ends[l - 1] : 0;
+            const size_t length = y.line_signature_ends[l] - ys;
+            const bool built = y.line_matches && y.line_matches[l] != SIZE_MAX;
+            const size_t paragraph = o->paragraph >= edit->paragraph + edit->was_count
+                                         ? o->paragraph + growth
+                                         : o->paragraph;
+            if ((!built && y.matches[n->page] != n->page) || n->page != o->page ||
+                n->paragraph != paragraph || n->block_start != o->block_start ||
+                n->baseline != o->baseline || n->block_end != o->block_end ||
+                n->inline_origin != o->inline_origin || n->turned || !length ||
+                x.line_signature_ends[l] - xs != length ||
+                memcmp(y.line_signatures + ys, x.line_signatures + xs, length))
+            {
+                return LITRYN_OK;
+            }
+        }
+    }
+    edit->first_line = first;
+    edit->line_count = end - first;
+    edit->outcome = LITRYN_PARAGRAPH_EDIT_TAKEN;
+    return LITRYN_OK;
+}

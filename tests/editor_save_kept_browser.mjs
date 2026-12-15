@@ -10,6 +10,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import util from 'node:util';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import {
@@ -132,7 +133,10 @@ try {
                     const closed = () => b.evaluate('!!window.__file?.closed');
                     for (let i = 0; i < 3 && !(await closed()); i++)
                         await b.wait(closed).catch(() => {});
-                    assert(await closed(), `${stage}: nothing was saved`);
+                    if (!(await closed()))
+                        assert.fail(
+                            `${stage}: nothing was saved; said ${JSON.stringify(await notice())}, keyboard in ${await b.evaluate('document.activeElement?.className||document.activeElement?.tagName')}`,
+                        );
                     return Buffer.from(await b.evaluate('window.__file.bytes'), 'base64');
                 };
                 const same = (bytes, expected) =>
@@ -195,11 +199,11 @@ try {
                 // A worker ended from outside sends nothing more, as a silent one: the page cannot
                 // tell them apart, and nothing it asked has failed.
                 const unknown = silent || way === 'ended';
-                assert.deepEqual(
-                    await problems(),
-                    { shown: true, text: 'Q', notYet: unknown },
-                    stage,
-                );
+                // Problems is drawn after the frame that shows the notice.
+                const kept = { shown: true, text: 'Q', notYet: unknown };
+                await b
+                    .wait(async () => util.isDeepStrictEqual(await problems(), kept))
+                    .catch(async () => assert.deepEqual(await problems(), kept, stage));
                 // Again, at once: the file is not marked, and nothing is held by the first Save.
                 same(await save(), file('!', '-- kept \u00e9'));
                 if (!silent) return;

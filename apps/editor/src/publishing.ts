@@ -60,11 +60,12 @@ import {
     treeShape,
 } from './edits/geometry';
 import { declaredArtwork, storyName, type HeadShow } from './protocol';
-import { MOST_COLUMNS, producerName } from './edits/pages';
+import { MOST_COLUMNS, decorationOwnerOf, decorationsOf, producerName } from './edits/pages';
 import { refusal, say, shown } from './messages/say';
 import { keepOptions, writeDisabled } from './ui/kit/steady';
 import { base64Encode } from './edits/base64';
 import { loadPart } from './state/code_parts';
+import { marginOverset } from './edits/header_footer_facts';
 
 const frameFields: FrameField[] = ['x', 'y', 'width', 'height', 'inset', 'gutter'];
 // Parse UI quantities exactly. Native schema/planning still owns geometry.
@@ -93,28 +94,6 @@ function inches(text: string, scale = 1n): ExactInches {
 }
 // Read-only panel evidence. Source, operation admission and publication adoption
 // stay with the session owner. Queries never acknowledge an explicit action.
-/** What decorates a page: itself when declared, else the flow that generated it. */
-function decorationOwnerOf(graph: PublishingState, pageId: string) {
-    const page = graph.pages.find((row) => row.id === pageId);
-    return !page ? '' : page.flow === null ? page.id : graph.flows[page.flow].id;
-}
-
-/** A declared page's or a flow's decorations, artwork names in paint order: its top-level
- * instance nodes with no id of their own. Null when they are by page (`first:`, `rest:`): those
- * are edited in source. */
-function decorationsOf(graph: PublishingState | null, ownerId: string): string[] | null {
-    if (!graph || graph.outcome !== 0) return [];
-    const owner = graph.owners.findIndex(
-        (row) => (row.kind === 'page' || row.kind === 'flow') && row.id === ownerId,
-    );
-    if (owner < 0) return [];
-    const rows = graph.nodes.filter(
-        (node) => node.owner === owner && node.kind === 'instance' && !node.id && node.depth === 0,
-    );
-    if (rows.some((node) => node.on !== 'all')) return null;
-    return rows.map((node) => (node.artwork === undefined ? '' : graph.owners[node.artwork].id));
-}
-
 /** A length in points as the width and corner controls write it: up to four decimals. */
 function pointsText(q: { numerator: string; denominator: string }) {
     return String(Math.round((Number(q.numerator) * 72 * 10000) / Number(q.denominator)) / 10000);
@@ -680,14 +659,16 @@ export function createPublishing(
                     story,
                 ) + ' ';
             if (report.readonly) {
-                label.textContent = say(
-                    report.overset === true
-                        ? 'publishing.repeat-overset'
-                        : report.overset === false
-                          ? 'publishing.repeat-fits'
-                          : 'publishing.repeat-composing',
-                    story,
-                );
+                label.textContent =
+                    marginOverset(report) ??
+                    say(
+                        report.overset === true
+                            ? 'publishing.repeat-overset'
+                            : report.overset === false
+                              ? 'publishing.repeat-fits'
+                              : 'publishing.repeat-composing',
+                        story,
+                    );
                 li.append(label);
                 list.append(li);
                 continue;

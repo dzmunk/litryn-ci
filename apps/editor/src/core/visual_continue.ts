@@ -4,7 +4,14 @@ import type { Snapshot } from '../protocol';
 import { shown } from '../messages/say';
 import type { CaretMove, Intention, Turn } from './visual_continuation';
 import { formatsAt } from './caret_formats';
-import { type VisualInput, interrupt, notTaken, preview, settling } from './visual_input_state';
+import {
+    type VisualInput,
+    interrupt,
+    keyboardOnPage,
+    notTaken,
+    preview,
+    settling,
+} from './visual_input_state';
 
 /** A visual command at `target`; typed text or a typed deletion names the typing run it extends
  * (Enter, action 1, is never typed). Text of one line, typed, composed or pasted, takes the formats
@@ -90,8 +97,8 @@ function freshTarget(v: VisualInput) {
 }
 
 /** Holds `intention`, which reaches a page still pending, before everything typed after it until
- * every page is exact (PUBLISHING "Pending pages"), then goes on: its caret is placed on an exact
- * page only. What ends the continuation meanwhile (a press, a move) drops it. */
+ * every page is exact (PUBLISHING "Pending pages"), then goes on: its caret or deletion is found
+ * on exact pages only. What ends the continuation meanwhile (a press, a move) drops it. */
 export async function afterCompletion(v: VisualInput, intention: Intention) {
     const { state, deps } = v;
     const { continuation } = state;
@@ -175,6 +182,27 @@ export async function takeTurn(v: VisualInput, turn: Turn) {
     await continueVisual(v);
 }
 
+/** Whether the source the person typed since leaves the text at `target` alone, and nothing
+ * changed while that was asked; what is typed on the page is never written over their source: it
+ * ends there, kept for recovery. */
+async function apart(v: VisualInput, target: string[]) {
+    const { session } = v.deps,
+        { continuation } = v.state,
+        { length } = session.following;
+    const over = await session.typedOver(target).catch(() => true);
+    if (!continuation.open || continuation.commanding) return false;
+    if (over) return (interrupt(v, 'source-changed'), false);
+    const now = freshTarget(v);
+    if (
+        session.querying ||
+        session.following.length !== length ||
+        !now ||
+        now.some((field, i) => field !== target[i])
+    )
+        return !(v.state.again = true);
+    return true;
+}
+
 async function continueOnce(v: VisualInput) {
     const { continuation } = v.state;
     // A command having its turn goes on with what follows when it ends.
@@ -198,10 +226,12 @@ async function continueOnce(v: VisualInput) {
     if (p?.inputReady?.(p.publication) === false) return;
     let target = freshTarget(v);
     if (!target) return interrupt(v, 'no-caret');
+    const { following } = v.deps.session;
+    if (following.length && continuation.pending && !(await apart(v, target))) return;
     const intention = continuation.takeCommand();
     if (!intention) {
         continuation.finish();
-        p?.focusInput(p.publication);
+        if (keyboardOnPage(v)) p?.focusInput(p.publication);
         return;
     }
     if (intention.move) return carryMove(v, intention.move);
@@ -212,6 +242,8 @@ async function continueOnce(v: VisualInput) {
     continuation.moved = false;
     if (range && (action === 2 || action === 3)) action = 0;
     else if (action === 2 || action === 3) {
+        if (p?.deletionWaits?.(p.publication, action === 3, word))
+            return void afterCompletion(v, intention);
         const deletion = p?.deletionSelection(
             p.publication,
             action === 3,
@@ -228,6 +260,6 @@ async function continueOnce(v: VisualInput) {
     const { document } = continuation;
     if (!carried(v, await visualCommand(v, target, action, text, !paste))) {
         notTaken(v, 'edit-refused', text, document);
-        p?.focusInput(p.publication);
+        if (keyboardOnPage(v)) p?.focusInput(p.publication);
     }
 }

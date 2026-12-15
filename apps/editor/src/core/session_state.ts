@@ -113,6 +113,9 @@ export interface SessionState {
      * Once its answer is lost, typed text is the page's input to keep (VisualContinuation). */
     unanswered: { readonly text: string } | null;
     pendingBytes: number;
+    /** Source typed while what was typed on the page before it still lands: sent once it has
+     * (core/source_following.ts). */
+    following: Intent[];
     wantedRender: boolean;
     readonly renderSchedule: RenderSchedule;
     // Counts caret, selection and focus moves, Source's and the page's: typed text names its
@@ -126,13 +129,15 @@ export interface SessionState {
     // The work in flight is a render or a history step, which Undo and Redo wait out.
     busyYields: boolean;
     // Completing pages left pending once the session has been quiet a while (session_queue.ts):
-    // the timer, how many more times it looks again while a publication installs, and the
-    // publication whose completion failed, not asked again, what holds it back (a canvas gesture
+    // the timer, how many more times it looks again while a publication installs, whether the
+    // view holds a page left pending (then it does not wait), the publication whose completion
+    // failed, not asked again, what holds it back (a canvas gesture
     // under way, which a new publication would end, or a field in use), and the gesture whose end
     // an answered completion waits for before it is installed.
     completion: {
         timer: number;
         looks: number;
+        inView: boolean;
         failed: string | null;
         held: () => boolean;
         gesture: () => boolean;
@@ -164,6 +169,7 @@ export function createSessionState(deps: SessionDeps, eligible: (s: Session) => 
             unjoined: null,
             unanswered: null,
             pendingBytes: 0,
+            following: [],
             wantedRender: false,
             renderSchedule: new RenderSchedule(
                 {
@@ -186,6 +192,7 @@ export function createSessionState(deps: SessionDeps, eligible: (s: Session) => 
             completion: {
                 timer: 0,
                 looks: 0,
+                inView: false,
                 failed: null,
                 held: () => false,
                 gesture: () => false,

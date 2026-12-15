@@ -35,12 +35,8 @@ import { createDock } from './ui/dock/dock';
 import { createLeftPanel } from './ui/shell/left_panel';
 import { watchReleaseGone } from './ui/release_gone';
 import { problemTexts } from './problem_text';
-import { createCompositionProperties } from './ui/properties/composition_properties';
-import { createDocumentProperties } from './ui/properties/document_properties';
-import { createLayerProperties } from './ui/properties/layer_properties';
-import { createPageProperties } from './ui/properties/page_properties';
 import { prepareInspectionReader } from './inspection_reader';
-import { createPropertiesFrame, lazyComponent } from './ui/properties/properties_frame';
+import { createProperties } from './ui/properties/properties_sections';
 import type { UiContext } from './ui/shell/context';
 import { createPageFind } from './ui/canvas/page_find';
 import { createShell, type Shell } from './ui/shell/shell';
@@ -120,28 +116,7 @@ function mountShell(mounted: Shell, source: ReturnType<typeof createSourcePane>)
 // Properties' frame: its header and sections take the places of the panel's slots, and the dock
 // its own.
 function mountProperties(ui: UiContext) {
-    const frame = createPropertiesFrame(ui, [
-        { scopes: ['page'], component: createPageProperties(ui) },
-        { scopes: ['page'], component: createDocumentProperties(ui) },
-        { scopes: ['page'], component: createCompositionProperties(ui) },
-        { scopes: ['page'], component: createLayerProperties(ui) },
-        {
-            scopes: ['in-text'],
-            component: lazyComponent(() =>
-                loadPart(() => import('./ui/properties/in_text_properties')).then((m) =>
-                    m.createInTextProperties(ui),
-                ),
-            ),
-        },
-        {
-            scopes: ['text'],
-            component: lazyComponent(() =>
-                loadPart(() => import('./ui/properties/text_properties')).then((m) =>
-                    m.createTextProperties(ui),
-                ),
-            ),
-        },
-    ]);
+    const frame = createProperties(ui);
     element('properties-header-slot').replaceWith(frame.header);
     element('properties-slot').replaceWith(frame.root);
     // The dock stands at the foot of the Properties column.

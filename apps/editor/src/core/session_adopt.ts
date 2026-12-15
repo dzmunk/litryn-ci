@@ -25,13 +25,15 @@ function carry({ state, deps }: Session, previous: Snapshot, next: Snapshot) {
     if (BigInt(next.revision) !== BigInt(previous.revision) + 1n || deps.source.composing)
         throw Error('The source shown changed while a command completed.');
     const patch = nativePatch(previous.projection, next.projection, next.patch);
-    const carried = carrySourceTail(patch, state.pending);
+    const queued = [...state.pending, ...state.following];
+    const carried = carrySourceTail(patch, queued);
     const mapped = carried.mapped.map((item, i) => ({
-        ...state.pending[i],
+        ...queued[i],
         ...item,
         changes: deps.source.changes(item.set).items,
     }));
     deps.source.applyRemote(carried.visible);
+    state.following = mapped.splice(state.pending.length);
     state.pending = mapped;
 }
 
@@ -42,7 +44,10 @@ function project({ state, deps }: Session, next: Snapshot, switched: boolean, re
         !source.ready ||
         !(
             replace ||
-            (!state.pending.length && !source.composing && source.text() !== next.projection)
+            (!state.pending.length &&
+                !state.following.length &&
+                !source.composing &&
+                source.text() !== next.projection)
         )
     )
         return;
@@ -81,7 +86,8 @@ function sourceAtoms(next: Snapshot): SourceAtoms {
 /** The selection a history step names, the atoms and the problems, once the source is settled. */
 function settle({ state, deps }: Session, next: Snapshot) {
     const { source } = deps;
-    const settled = source.ready && !state.pending.length && !source.composing;
+    const settled =
+        source.ready && !state.pending.length && !state.following.length && !source.composing;
     if (settled && next.postSelection && next.revision === next.ackRevision)
         source.select(next.postSelection.from, next.postSelection.to);
     if (settled) {
@@ -95,6 +101,8 @@ export function adopt(s: Session, next: Snapshot, replaceSource = false, acknowl
     const previous = state.current,
         switched = previous?.document !== next.document;
     state.current = next;
+    // The request this answers stated the view it had; the page tells again once it is shown.
+    state.completion.inView = false;
     deps.checkpoint(next);
     if (switched) forget(s);
     if (

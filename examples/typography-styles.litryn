@@ -1,7 +1,6 @@
-\document(align: justify, hyphenate: true)
+\document(align: justify)
 
-\style(Body, font-size: 12pt, leading: 16pt, space-after: 6pt,
-  scoring: (auto-hyphen-penalty: 0))
+\style(Body, leading: 16pt, scoring: (auto-hyphen-penalty: 0))
 \style(Headline, font-size: 24pt, font-weight: 700,
   leading: 28pt, composer: line, align: start, hyphenate: false)
 \style(Caption, base: Body, font-size: 10pt, leading: 13pt,

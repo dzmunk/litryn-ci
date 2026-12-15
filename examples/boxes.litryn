@@ -26,7 +26,7 @@
     corner: (top-left: 12mm, bottom-right: 12mm), fill: rust)
   \group(x: 12mm, y: 44mm, clip: card){
     \rectangle(width: 36mm, height: 12mm, fill: ink)
-    \rectangle(x: 0mm, y: 12mm, width: 36mm, height: 12mm, fill: sand)
+    \rectangle(y: 12mm, width: 36mm, height: 12mm, fill: sand)
   }
   \rectangle(x: 58mm, y: 44mm, width: 36mm, height: 24mm, corner: 30mm,
     stroke: (paint: ink, width: 2pt, position: inside))

@@ -2,6 +2,7 @@
 #include "authored_lower.h"
 #include "command_manifest.h"
 #include "compatibility.h"
+#include "date_names.h"
 #include "editor_protocol.h"
 #include "font_catalogue.h"
 #include "host_publication.h"
@@ -72,6 +73,8 @@ static const char help[] =
     "  --pdf-standard x4    Write PDF/X-4 for print, the document's cmyk-profile its output\n"
     "                       intent; dated by SOURCE_DATE_EPOCH when set, otherwise now\n"
     "  --pdf-uncompressed   Leave the PDF's streams and images uncompressed, to read them\n"
+    "  --date YYYY-MM-DD    The date \\today prints where the document writes no date:;\n"
+    "                       otherwise SOURCE_DATE_EPOCH's day when set, otherwise today\n"
     "\n";
 static const char help_fonts[] =
     "Fonts:\n"
@@ -161,6 +164,7 @@ typedef struct options
     const char *input, *output, *font_dir, *library_root, *math_font, *release, *pdf_standard;
     const char *hyphenation, *font_catalogue, *font_bundle;
     const char *memory;
+    const char *date; /* --date: the date \\today prints where the document writes none. */
     output_format format;
     bool evaluate, check, json, explain, require_exact, pdf_uncompressed, allow_problems, verbose;
     bool watch;
@@ -248,6 +252,7 @@ typedef struct job
     litryn_publication_compile_report report;
     litryn_plan_stores plans; /* Until the document is composed (compose). */
     litryn_document_request policy;
+    uint32_t date; /* The date given to the composition (given_date). */
     litryn_native_preflight preflight;
     litryn_library_bank *libraries;
     litryn_project project;
@@ -1009,6 +1014,7 @@ static int parse(int argc, char **argv, options *o)
                              : !strcmp(a, "--font-bundle")      ? &o->font_bundle
                              : !strcmp(a, "--release")          ? &o->release
                              : !strcmp(a, "--memory")           ? &o->memory
+                             : !strcmp(a, "--date")             ? &o->date
                              : !strcmp(a, "--library-root")     ? &o->library_root
                              : !strcmp(a, "--expect-language")  ? &o->expect_language
                              : !strcmp(a, "--expect-layout")    ? &o->expect_layout
@@ -3020,6 +3026,7 @@ static int compose(job *j)
     j->policy.baseline.font_family = LITRYN_PUBLICATION_BASELINE_FAMILY;
     j->policy.baseline.font_family_length = strlen(LITRYN_PUBLICATION_BASELINE_FAMILY);
     j->policy.baseline.code_family = j->fonts ? LITRYN_PUBLICATION_CODE_FAMILY : NULL;
+    j->policy.baseline.date = j->date;
     litryn_result r = compile_route(j);
     /* A file only Lua in text names is found missing once that Lua has run (LANGUAGE §9): each
      * round reads those the composed graph lists, or the one that stopped it, each tried once,
@@ -3267,6 +3274,34 @@ static bool pdfx_time(int64_t *out)
     return *epoch >= '0' && *epoch <= '9' && !*end && !errno && seconds <= 253402300799LL;
 }
 
+/* The date \\today prints where the document writes no `date:` (LANGUAGE "\\today"): --date,
+ * else SOURCE_DATE_EPOCH's day in UTC (reproducible builds), else today where this runs; zero for
+ * a --date or SOURCE_DATE_EPOCH that names no day. */
+static uint32_t given_date(const char *written)
+{
+    if (written)
+    {
+        return litryn_date_read(written, strlen(written));
+    }
+    int64_t seconds = 0;
+    if (getenv("SOURCE_DATE_EPOCH"))
+    {
+        return pdfx_time(&seconds) ? litryn_date_of_epoch(seconds) : 0;
+    }
+    return litryn_platform_today();
+}
+
+/* "header" or "footer" for the text of a page's header or footer, whose story ids end in the
+ * frame `@headerN` or `@footerN` that sets it; NULL for any other. */
+static const char *margin_story(const char *id)
+{
+    const char *last = strrchr(id, '/');
+    last = last ? last + 1 : id;
+    return strncmp(last, "@header", 7) == 0   ? "header"
+           : strncmp(last, "@footer", 7) == 0 ? "footer"
+                                              : NULL;
+}
+
 static int check(job *j)
 {
     const litryn_native_scene *scene = litryn_native_publication_scene(j->compiled.publication);
@@ -3291,7 +3326,15 @@ static int check(job *j)
     for (size_t i = 0; i < j->preflight.stories; ++i)
     {
         const unsigned f = j->preflight.flags[i] & ~(unsigned)LITRYN_NATIVE_PROOF_SEMANTIC;
-        if (f)
+        const char *margin = margin_story(view.stories[i].id);
+        if (f && margin)
+        {
+            report_in(j, view.stories[i].whole,
+                      "this %s blocks output: taller than its page's margin; shorten it, or "
+                      "enlarge the margin",
+                      margin);
+        }
+        else if (f)
         {
             report_in(j, view.stories[i].whole, "story %s blocks output:%s%s%s", view.stories[i].id,
                       f & LITRYN_NATIVE_PROOF_OVERSET ? " overset" : "",
@@ -4086,6 +4129,9 @@ static void report_json(const job *j, const effective *e, int status)
     json_string(j->default_family && !j->from_project ? font_dir(j) : j->o.font_dir);
     printf(",\"baselinePt\":%g,\"language\":\"%.*s\",\"evaluate\":%s", e->baseline_pt,
            (int)e->language_length, e->language, j->o.evaluate ? "true" : "false");
+    /* The date \\today prints where the document writes none. */
+    printf(",\"date\":\"%04u-%02u-%02u\"", (unsigned)(j->date / 10000),
+           (unsigned)(j->date / 100 % 100), (unsigned)(j->date % 100));
     if (e->page_known)
     {
         printf(",\"pageWidthPt\":%g,\"pageHeightPt\":%g,\"composer\":\"%s\"", e->page_width_pt,
@@ -4349,6 +4395,17 @@ static int compile_once(job *j)
     {
         return usage_refusal("--memory takes a size: bytes, or a whole number with K, M, G or T:",
                              j->o.memory);
+    }
+    j->date = given_date(j->o.date);
+    const char *epoch = getenv("SOURCE_DATE_EPOCH");
+    if (!j->date)
+    {
+        return j->o.date
+                   ? usage_refusal("--date takes a year, month and day, a real day:", j->o.date)
+               : epoch ? usage_refusal("SOURCE_DATE_EPOCH is not a whole number of seconds up "
+                                       "to 9999:",
+                                       epoch)
+                       : usage_refusal("today's date cannot be read here; give one:", "--date");
     }
     j->allocator = (litryn_allocator){&j->memory, allocate, release};
     litryn_held_text_init(&j->texts, j->allocator);

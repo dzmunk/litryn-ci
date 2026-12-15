@@ -3663,11 +3663,19 @@ static litryn_result resume_states(builder *b, litryn_optimizer_resumption *x, s
     const active_group *starts = litryn_optimizer_resume_starts(r);
     TRY(litryn_vector_append(&b->states, litryn_optimizer_resume_states(r), at->first_state));
     state *states = b->states.data;
+    candidate *candidates = b->candidates.data;
     for (size_t i = 0; i < at->first_state; ++i)
     {
         states[i].prepare_selected = litryn_optimizer_resume_prepared(r, i);
+        /* Its line's word is this search's: no edge reads how far a word runs, so typing on in a
+         * word keeps the states of its earlier lines. */
+        if (states[i].record_count)
+        {
+            const litryn_line_plan_line *now = &candidates[states[i].candidate].line;
+            states[i].records[0].selected.word_start = now->word_start;
+            states[i].records[0].selected.word_length = now->word_length;
+        }
     }
-    candidate *candidates = b->candidates.data;
     for (size_t k = 0; k < x->candidate; ++k)
     {
         candidates[k].first_state = marks[k].first_state;
@@ -4735,10 +4743,6 @@ size_t litryn_optimizer_fast_reach(const builder *b, const candidate *c)
 {
     const litryn_line_plan_line *l = &c->line;
     size_t far = l->visible_end > l->consumed_boundary ? l->visible_end : l->consumed_boundary;
-    if (l->word_length && l->word_start + l->word_length > far)
-    {
-        far = l->word_start + l->word_length;
-    }
     if (c->prepared)
     {
         litryn_compose_prepared_facts f;
@@ -4763,10 +4767,6 @@ size_t litryn_optimizer_fast_back(const builder *b, const candidate *c)
 {
     const litryn_line_plan_line *l = &c->line;
     size_t near = l->visible_end < l->consumed_boundary ? l->visible_end : l->consumed_boundary;
-    if (l->word_length && l->word_start < near)
-    {
-        near = l->word_start;
-    }
     if (c->prepared)
     {
         litryn_compose_prepared_facts f;

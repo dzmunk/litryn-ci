@@ -47,7 +47,7 @@ export function sectionLengths(bytes: SectionBytes) {
     };
 }
 // The page table read and checked: its count matches its length, and a state word with a bit
-// other than the two it defines, or with only bit 1, refuses.
+// other than the three it defines, with only bit 1, or with bit 2 beside another, refuses.
 function pageTable(table: Uint8Array): PageTable {
     const view = new DataView(table.buffer, table.byteOffset, table.byteLength),
         count = (table.length - 16) / 40;
@@ -58,7 +58,8 @@ function pageTable(table: Uint8Array): PageTable {
     for (let i = 0; i < count; i++) {
         const at = 16 + i * 40,
             word = view.getUint32(at + 4);
-        if (view.getUint32(at) || word > 3 || word === 2) throw Error('Invalid native page state');
+        if (view.getUint32(at) || (word > 3 && word !== 4) || word === 2)
+            throw Error('Invalid native page state');
         states[i] = word;
         marks.set(table.subarray(at + 8, at + 40), i * 32);
     }

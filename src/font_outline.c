@@ -1,5 +1,6 @@
 #include "font_outline.h"
 #include "font_opentype_internal.h"
+#include "hash_slot.h"
 #include "integer_ratio.h"
 #include <hb.h>
 #include <math.h>
@@ -278,7 +279,7 @@ static litryn_result emit(const litryn_text_display_view *d, const bool *skip,
         const litryn_text_draw_style *style = &records->styles[drawn.style - records->first_style];
         const litryn_glyph_geometry_glyph *g = &draw->geometry;
         size_t at =
-            (size_t)((g->face.value * UINT64_C(11400714819323198485)) ^ g->glyph) & (slots - 1);
+            litryn_hash_slot(g->face.value * UINT64_C(11400714819323198485) ^ g->glyph, slots - 1);
         while (cache[at].face && (cache[at].face != g->face.value || cache[at].glyph != g->glyph))
         {
             at = (at + 1) & (slots - 1);

@@ -334,9 +334,6 @@ static litryn_result policy_request(builder *b, litryn_line_discretionary_policy
         .trigger_start = b->shy,
         .trigger = b->automatic ? LITRYN_LINE_DISCRETIONARY_AUTOMATIC_HYPHENATION
                                 : LITRYN_LINE_DISCRETIONARY_SOFT_HYPHEN,
-        .has_word_context = b->automatic,
-        .word_start = b->word_start,
-        .word_length = b->word_length,
         .trigger_length = b->report.boundary - b->shy,
         .left_transform_floor = b->floor,
         .text = &b->text,

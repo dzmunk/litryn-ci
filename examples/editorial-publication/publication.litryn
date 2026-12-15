@@ -92,7 +92,7 @@ The forecast offers rain by the end of next week, as it has offered for the past
 }
 
 \page(back, width: 6in, height: 9in){
-  \rectangle(x: 0in, y: 6.75in, width: 6in, height: 2.25in, fill: (r: 228, g: 236, b: 240))
+  \rectangle(y: 6.75in, width: 6in, height: 2.25in, fill: (r: 228, g: 236, b: 240))
   \frame(colophon-frame, x: 0.75in, y: 7in, width: 4.5in, height: 1.5in)
 }
 
