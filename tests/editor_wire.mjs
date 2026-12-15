@@ -636,6 +636,8 @@ assert.equal(graph.pages[0].inherits, false);
     };
     const page = graphDecode(blank('@blank1')).publishing.pages[0];
     assert.deepEqual([page.id, page.opening, page.side], ['@blank1', 'blank', 'right']);
+    // Its number has no ceiling (DEVELOPMENT "No artificial limits").
+    assert.equal(graphDecode(blank('@blank1234567')).publishing.pages[0].id, '@blank1234567');
     for (const name of ['@blank0', '@blank', 'blank1'])
         assert.throws(() => graphDecode(blank(name)), /Invalid native publishing graph/);
 }
@@ -794,7 +796,7 @@ for (const [at, value] of [
     [448, 0],
     [456, 0],
     [456, 2 ** 32 - 1],
-    [464, 65536],
+    [464, 2 ** 32],
     [480, 0],
     [488, 2],
     [176, 2],
@@ -969,6 +971,14 @@ const decorationFixture = () => {
     return b;
 };
 const decorated = graphDecode(graphResponse(decorationFixture())).publishing;
+{
+    // A paint position has no ceiling but its 32 bits (an unsigned position in its page's tree).
+    const b = decorationFixture();
+    b.writeBigUInt64BE(65536n, 984);
+    assert.equal(graphDecode(graphResponse(b)).publishing.instances[0].paint, 65536);
+    b.writeBigUInt64BE(2n ** 32n - 1n, 984);
+    assert.equal(graphDecode(graphResponse(b)).publishing.instances[0].paint, 2 ** 32 - 1);
+}
 assert.deepEqual(decorated.furniture, [{ id: 'header' }]);
 assert.deepEqual(decorated.instances, [
     {
@@ -993,7 +1003,7 @@ for (const [at, n] of [
     [920, 0],
     [944, 0],
     [968, 0],
-    [984, 65536],
+    [984, 2 ** 32],
 ]) {
     const b = decorationFixture();
     b.writeBigUInt64BE(BigInt(n), at);
@@ -1167,7 +1177,7 @@ for (const [offset, n] of [
     [184, 0],
     [192, 1],
     [200, 256],
-    [224, 65536],
+    [224, 2 ** 32],
     [232, 1],
     [240, 2],
     [248, 1],
@@ -1359,7 +1369,7 @@ for (const [offset, n] of [
     [208, 3], // At most one of width and height.
     [216, 0], // Node 0 is the image itself, not a group above it.
     [216, 1],
-    [224, 65536],
+    [224, 2 ** 32],
     [232, 1],
     [248, 0],
     [256, 2],
@@ -1970,6 +1980,19 @@ const imageBytes = imagePayload({
     lengths: [inch('1', '4', true), inch('2'), inch('3'), null],
 });
 assert.equal(imageBytes.length, 16 + 16 + 256);
+// A generated page's occurrence and a node's number have no ceiling (DEVELOPMENT "No artificial
+// limits"): the ten-thousandth page and the millionth node are named as the first are.
+{
+    const far = imagePayload({
+        operation: 'update',
+        imageId: '#1234567',
+        pageId: '@body/10000',
+        digest: hash,
+        lengths: [inch('1'), inch('2'), inch('3'), null],
+    });
+    assert.equal(nameAt(far, 0), '#1234567');
+    assert.equal(nameAt(far, 16), '@body/10000');
+}
 assert.equal(nameAt(imageBytes, 0), '#3');
 assert.equal(nameAt(imageBytes, 16), '@body/2');
 assert.equal(wordsAt(imageBytes), 32);
@@ -2550,11 +2573,16 @@ assert.equal(scopeResult.composition.scopes[3], 4);
     const wide = Buffer.from(scoped);
     wide.writeBigUInt64BE(65537n, 215 * 8);
     assert.equal(decodeResponse(wide, { protocol: 35, op: 57 }).composition.paragraphs, 65537);
+    // A style's index has no ceiling: the 129th and the 100,000th are named as the first is.
+    for (const style of [129, 100000]) {
+        wide.writeBigUInt64BE(BigInt(style), 218 * 8);
+        assert.equal(decodeResponse(wide, { protocol: 35, op: 57 }).composition.style, style);
+    }
 }
 for (const [at, v] of [
     [216, 8388608],
     [217, 8388608],
-    [218, 129],
+    [218, 2 ** 53],
     [219, 2],
     // Scopes run 0-5 (5 an enclosing paragraph scope).
     [223, 6],

@@ -137,6 +137,11 @@ typedef struct litryn_editor_command
     litryn_u64 typing;
     const litryn_editor_source_change *changes;
     size_t count;
+    /* SOURCE_EDIT, optional: where the Source pane's caret or selection stood just before the
+     * changes and just after them, the anchor and the head of each in that text's UTF-16 units
+     * (EDITING "Undo and Redo"). */
+    bool source_places;
+    size_t places[2][2];
     litryn_live_edit_target target;
     litryn_live_edit_action action;
     const void *text;
@@ -228,7 +233,7 @@ typedef struct litryn_editor_receipt
     bool replayed;
     litryn_u64 snapshot;
     litryn_live_format_info format;
-    bool has_selection;
+    bool has_selection; /* Undo's and Redo's runs from its anchor to its head, either way round. */
     size_t selection_from;
     size_t selection_to;
     /* Undo or Redo took a step changing an object, on a page or written in text, as the canvas,

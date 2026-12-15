@@ -116,6 +116,8 @@ litryn_u64 litryn_paragraph_reuse_first_generation(const litryn_paragraph_reuse 
 litryn_u64 litryn_paragraph_reuse_stamp(const litryn_paragraph_reuse *);
 /* The store's last generation plus one: the shaping its lines followed; zero when it holds none. */
 litryn_u64 litryn_paragraph_reuse_generation(const litryn_paragraph_reuse *);
+/* Whether a search with the store may take a plan: it or its partner holds a generation's. */
+bool litryn_paragraph_reuse_holds(const litryn_paragraph_reuse *);
 
 typedef struct litryn_paragraph_region
 {
@@ -646,7 +648,8 @@ typedef struct litryn_paragraph_optimizer_request
     size_t local_paragraph, local_count, local_was;
     /* With reuse, optional: the report of the shaping `linebreak` follows. When it was patched
      * from the shaping the store's last generation followed, the paragraphs it kept take their
-     * plans from that generation by place. */
+     * plans from that generation by place. Its `front` and `back` count only those whose automatic
+     * candidates are that generation's too (litryn_hyphenation_work). */
     const litryn_typesetting_report *shaped;
     const unsigned char *reuse_identity;
     size_t reuse_identity_length;

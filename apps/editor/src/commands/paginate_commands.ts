@@ -48,6 +48,7 @@ export const paginateSpecs: readonly CommandSpec[] = [
         id: 'page-menu.add-paginate',
         label: 'Add Paginate',
         scope: 'application',
+        shows: true,
         menuTest: 'page-menu.add-paginate',
         enabled: opened,
         run: addPaginate,

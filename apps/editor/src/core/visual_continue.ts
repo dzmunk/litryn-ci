@@ -3,7 +3,14 @@
 import type { Snapshot } from '../protocol';
 import { shown } from '../messages/say';
 import type { CaretMove, Intention, Turn } from './visual_continuation';
-import { type VisualInput, interrupt, preview, settling } from './visual_input_state';
+import {
+    type VisualInput,
+    interrupt,
+    keyboardOnPage,
+    notTaken,
+    preview,
+    settling,
+} from './visual_input_state';
 
 /** A visual command at `target`; typed text or a typed deletion names the typing run it extends
  * (Enter, action 1, is never typed). */
@@ -170,6 +177,27 @@ export async function takeTurn(v: VisualInput, turn: Turn) {
     await continueVisual(v);
 }
 
+/** Whether the source the person typed since leaves the text at `target` alone, and nothing
+ * changed while that was asked; what is typed on the page is never written over their source: it
+ * ends there, kept for recovery. */
+async function apart(v: VisualInput, target: string[]) {
+    const { session } = v.deps,
+        { continuation } = v.state,
+        { length } = session.following;
+    const over = await session.typedOver(target).catch(() => true);
+    if (!continuation.open || continuation.commanding) return false;
+    if (over) return (interrupt(v, 'source-changed'), false);
+    const now = freshTarget(v);
+    if (
+        session.querying ||
+        session.following.length !== length ||
+        !now ||
+        now.some((field, i) => field !== target[i])
+    )
+        return !(v.state.again = true);
+    return true;
+}
+
 async function continueOnce(v: VisualInput) {
     const { continuation } = v.state;
     // A command having its turn goes on with what follows when it ends.
@@ -193,10 +221,12 @@ async function continueOnce(v: VisualInput) {
     if (p?.inputReady?.(p.publication) === false) return;
     let target = freshTarget(v);
     if (!target) return interrupt(v, 'no-caret');
+    const { following } = v.deps.session;
+    if (following.length && continuation.pending && !(await apart(v, target))) return;
     const intention = continuation.takeCommand();
     if (!intention) {
         continuation.finish();
-        p?.focusInput(p.publication);
+        if (keyboardOnPage(v)) p?.focusInput(p.publication);
         return;
     }
     if (intention.move) return carryMove(v, intention.move);
@@ -220,8 +250,9 @@ async function continueOnce(v: VisualInput) {
     }
     // Pending keys typed name the typing run (EDITOR_APP "Typing and Undo"); a pending paste
     // names none, so it is an Undo step of its own and closes the run.
+    const { document } = continuation;
     if (!carried(v, await visualCommand(v, target, action, text, !paste))) {
-        interrupt(v, 'edit-refused', text);
-        p?.focusInput(p.publication);
+        notTaken(v, 'edit-refused', text, document);
+        if (keyboardOnPage(v)) p?.focusInput(p.publication);
     }
 }

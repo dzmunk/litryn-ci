@@ -375,6 +375,17 @@ litryn_result litryn_live_apply(litryn_live_session *session, litryn_u64 epoch, 
  * [start, end), for its publication to place (EDITING "Undo and Redo"). */
 void litryn_live_restored_caret(litryn_live_session *session, litryn_u64 revision, size_t start,
                                 size_t end);
+/* The selection the last committed edit left for its publication to place, as that edit's planner
+ * gave it (source_id 0: none). */
+litryn_authored_edit_post_selection litryn_live_post(const litryn_live_session *session);
+/* After litryn_live_restored_caret: the place beside the step, which the publication takes first
+ * where it still has a stop. */
+void litryn_live_restored_place(litryn_live_session *session,
+                                litryn_authored_edit_post_selection place);
+/* Where the caret or selection of the command begun stood, in the bytes before it: that of the
+ * first visual target proved since (source_id 0: none, as for a Source edit or a setting). */
+void litryn_live_command_begin(litryn_live_session *session);
+litryn_authored_edit_post_selection litryn_live_before(const litryn_live_session *session);
 
 /* Another file of the book a transaction edits: a file the bank holds, whose bytes must have
  * `digest` (SHA-256), and its ascending edits against those bytes. */
