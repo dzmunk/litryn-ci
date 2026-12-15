@@ -155,7 +155,14 @@ typedef enum litryn_composition_placement
     LITRYN_COMPOSITION_PLACE_END,
     /* `full-justify`: no line is left unjustified, the last and each before a `\newline` justified
      * too; one that cannot fill its measure stays at the start. */
-    LITRYN_COMPOSITION_PLACE_JUSTIFIED
+    LITRYN_COMPOSITION_PLACE_JUSTIFIED,
+    /* `align: outside` and `inside` (LANGUAGE "Inside and outside"): the edge away from the
+     * binding, or at it, by the spec's `left_page`. */
+    LITRYN_COMPOSITION_PLACE_OUTSIDE,
+    LITRYN_COMPOSITION_PLACE_INSIDE,
+    /* A header's and a footer's built-in look (LANGUAGE "Headers and footers"): the centre, or
+     * the start in a paragraph holding a tab, which itemization decides by its text. */
+    LITRYN_COMPOSITION_PLACE_PARTS
 } litryn_composition_placement;
 
 typedef struct litryn_composition_spec
@@ -165,6 +172,8 @@ typedef struct litryn_composition_spec
      * `specified` records each field; where none did, scoring[1] is its default by alignment
      * (litryn_composition_settle). */
     bool hyphen_penalty_written;
+    /* With OUTSIDE or INSIDE: its text stands on a left page, whose outside is the left edge. */
+    bool left_page;
     litryn_composition_placement placement; /* Where an unjustified line sits in its measure. */
     litryn_composition_direction direction;
     litryn_composer composer;
@@ -190,6 +199,31 @@ enum
     LITRYN_RANGE_DESIRED,
     LITRYN_RANGE_MAX
 };
+
+/* Where an unjustified line of a paragraph of this spec sits, START, CENTER or END, in a
+ * paragraph right to left or not; JUSTIFIED leaves one that cannot fill its measure at the start.
+ */
+static inline litryn_composition_placement
+litryn_composition_line_placement(const litryn_composition_spec *s, bool right_to_left)
+{
+    switch (s->placement)
+    {
+        case LITRYN_COMPOSITION_PLACE_OUTSIDE:
+        case LITRYN_COMPOSITION_PLACE_INSIDE:
+        {
+            const bool right = (s->placement == LITRYN_COMPOSITION_PLACE_OUTSIDE) != s->left_page;
+            return right != right_to_left ? LITRYN_COMPOSITION_PLACE_END
+                                          : LITRYN_COMPOSITION_PLACE_START;
+        }
+        case LITRYN_COMPOSITION_PLACE_CENTER:
+        case LITRYN_COMPOSITION_PLACE_END:
+            return s->placement;
+        case LITRYN_COMPOSITION_PLACE_PARTS:
+            return LITRYN_COMPOSITION_PLACE_CENTER;
+        default:
+            return LITRYN_COMPOSITION_PLACE_START;
+    }
+}
 
 /* A valid range's distances from its desired value up to its max and down to its min, in its own
  * unit: the capacities justification measures from the desired value. `range` is a spec's array. */

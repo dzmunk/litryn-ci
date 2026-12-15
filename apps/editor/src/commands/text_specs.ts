@@ -2,6 +2,7 @@
 // keyboard map of the workspace design, Word and Google Docs keys first).
 import { say } from '../messages/say';
 import type { EditorState, FormatFact } from '../state/slices';
+import { pickDate } from './date_commands';
 import { guarded } from './document_commands';
 import type { Availability, CommandContext, CommandSpec } from './registry';
 import { pickReference } from './reference_commands';
@@ -52,6 +53,7 @@ function insertion(name: string): (context: CommandContext) => unknown {
     if (name === 'code') return markCode;
     if (name === 'reference' || name === 'page-reference')
         return (context) => pickReference(context, name === 'page-reference');
+    if (name === 'date') return pickDate;
     if (name === 'superscript' || name === 'subscript')
         return (context) => toggleScript(context, name === 'superscript');
     if (name === 'heading-promote' || name === 'heading-demote')
@@ -211,6 +213,8 @@ export const textSpecs: readonly CommandSpec[] = [
         menuTest: 'menu.frame-break',
     }),
     insert('insert.contents', 'contents', 'Contents'),
+    insert('insert.title', 'title', 'Title', { menuTest: 'menu.title' }),
+    insert('insert.date', 'date', 'Date…', { menuTest: 'menu.date' }),
     insert('insert.figure-contents', 'figure-contents', 'List of Figures', {
         menuTest: 'menu.figure-contents',
     }),

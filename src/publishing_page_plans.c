@@ -1319,30 +1319,41 @@ litryn_result litryn_publishing_create_style(const litryn_publishing *p,
     return r;
 }
 
-/* A new page takes its reference page's decorations as written: `, decorations: …`. */
-static litryn_result copy_decorations(const litryn_publishing *p,
-                                      const litryn_publishing_page *page, char *text,
-                                      size_t capacity, size_t *used)
+/* A new page takes its reference page's decorations, header and footer as written, each after a
+ * comma: `, decorations: …`. */
+static litryn_result copy_page_paint(const litryn_publishing *p, const litryn_publishing_page *page,
+                                     char *text, size_t capacity, size_t *used)
 {
-    const litryn_authored_origin value = page->decorations_origin;
-    static const char prefix[] = ", decorations: ";
-    if (!value.length)
+    const struct
     {
-        return LITRYN_OK;
-    }
-    if (value.source_entry)
+        const char *prefix;
+        litryn_authored_origin value;
+    } options[] = {{", decorations: ", page->decorations_origin},
+                   {", header: ", page->margin_text_origins[0]},
+                   {", footer: ", page->margin_text_origins[1]}};
+
+    for (size_t k = 0; k < sizeof(options) / sizeof(*options); ++k)
     {
-        return LITRYN_ERROR_INVALID_ARGUMENT; /* Written in another file of the book. */
+        const litryn_authored_origin value = options[k].value;
+        if (!value.length)
+        {
+            continue;
+        }
+        if (value.source_entry)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT; /* Written in another file of the book. */
+        }
+        const size_t prefix = strlen(options[k].prefix);
+        if (*used + prefix + value.length >= capacity)
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        memcpy(text + *used, options[k].prefix, prefix);
+        *used += prefix;
+        TRY(litryn_source_copy(p->source, p->revision, value.start, value.length,
+                               (unsigned char *)text + *used));
+        *used += value.length;
     }
-    if (*used + sizeof(prefix) - 1 + value.length >= capacity)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    memcpy(text + *used, prefix, sizeof(prefix) - 1);
-    *used += sizeof(prefix) - 1;
-    TRY(litryn_source_copy(p->source, p->revision, value.start, value.length,
-                           (unsigned char *)text + *used));
-    *used += value.length;
     return LITRYN_OK;
 }
 
@@ -1359,14 +1370,15 @@ litryn_result litryn_publishing_create_page(const litryn_publishing *p, const li
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     /* A new designed page follows the last declaration, with the reference page's paper; a
-     * generated page's is its paginate's, and it has no decorations of its own to copy. */
+     * generated page's is its paginate's, and it has no decorations, header or footer of its own to
+     * copy. */
     const size_t at = find(&p->pages, reference);
     if (at == SIZE_MAX)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const litryn_publishing_page *page = (const litryn_publishing_page *)p->pages.data + at;
-    char encoded[512];
+    char encoded[4096];
     size_t used = 0;
     TRY(new_page(p, page, compact, encoded, sizeof(encoded), &used));
     litryn_publishing_frame_plan plan = {0};
@@ -1486,7 +1498,7 @@ static litryn_result extend_bleed(const litryn_publishing *p, char *text, size_t
 /* A new page with no id (LANGUAGE §3: nothing names it) on the reference page's paper, its
  * declaration whole in text: its width and height where they are not what a page takes (the
  * document's paper, else A4), its bleed where it is not the document's,
- * and its decorations as written. Without one of them it has no options. */
+ * and its decorations, header and footer as written. Without one of them it has no options. */
 static litryn_result new_page(const litryn_publishing *p, const litryn_publishing_page *page,
                               bool compact, char *text, size_t capacity, size_t *used)
 {
@@ -1507,7 +1519,7 @@ static litryn_result new_page(const litryn_publishing *p, const litryn_publishin
         TRY(extend_length(text, capacity, used, ", height: ", page->height));
     }
     TRY(extend_bleed(p, text, capacity, used, page));
-    TRY(copy_decorations(p, page, text, capacity, used));
+    TRY(copy_page_paint(p, page, text, capacity, used));
     if (*used == open)
     {
         text[--*used] = 0; /* No options: no list. */
@@ -1536,7 +1548,7 @@ static litryn_result new_page(const litryn_publishing *p, const litryn_publishin
 static litryn_result extend_page(const litryn_publishing *p, const litryn_publishing_page *page,
                                  bool compact, litryn_vector *out)
 {
-    char text[512];
+    char text[4096];
     size_t used = 0;
     TRY(new_page(p, page, compact, text, sizeof(text), &used));
     return litryn_vector_append(out, text, used);
@@ -2761,7 +2773,7 @@ litryn_result litryn_publishing_graphic_wrap(const litryn_publishing *p,
         {
             ++k;
         }
-        if (k == 6 || !w->kind || ((k == 3 || k == 4) && !p->binding))
+        if (k == 6 || !w->kind)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }

@@ -1439,6 +1439,7 @@ static bool book_admits(litryn_editor_command_kind kind)
         case LITRYN_EDITOR_STORY_COMPOSITION:
         case LITRYN_EDITOR_STORY_STYLE:
         case LITRYN_EDITOR_PAGE_NUMBERING:
+        case LITRYN_EDITOR_MARGIN_TEXT:
         case LITRYN_EDITOR_COUNTER_STYLE:
         case LITRYN_EDITOR_FRAME_GEOMETRY:
         case LITRYN_EDITOR_FRAME_PROPERTIES:
@@ -1604,6 +1605,7 @@ static bool book_target_elsewhere(litryn_editor_session *s, const litryn_editor_
             by_text = BOOK_FRAMES;
             break;
         case LITRYN_EDITOR_PAGE_NUMBERING:
+        case LITRYN_EDITOR_MARGIN_TEXT:
             by_key = BOOK_PAGES | BOOK_SEQUENCES;
             break;
         case LITRYN_EDITOR_FLOW_SET:
@@ -1657,12 +1659,14 @@ static bool book_target_elsewhere(litryn_editor_session *s, const litryn_editor_
             }
         }
     }
-    /* A new page copies its reference page's decorations as written: another file's refuse. */
+    /* A new page copies its reference page's decorations, header and footer as written: another
+     * file's refuse. */
     for (size_t i = 0; c->kind == LITRYN_EDITOR_PAGE_CREATE && i < v.page_count; ++i)
     {
         elsewhere |= named(v.pages[i].id, text, text_length) &&
-                     v.pages[i].decorations_origin.length &&
-                     v.pages[i].decorations_origin.source_entry;
+                     (v.pages[i].decorations_origin.source_entry ||
+                      v.pages[i].margin_text_origins[0].source_entry ||
+                      v.pages[i].margin_text_origins[1].source_entry);
     }
     /* A label by its declaration: its references in any file follow it (a book transaction). */
     if (c->kind == LITRYN_EDITOR_LABEL_RENAME && key_length)
@@ -2076,6 +2080,10 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
     else if (c->kind == LITRYN_EDITOR_PAGE_NUMBERING)
     {
         receipt.status = litryn_editor_session_page_numbering_command(s, c, &receipt.update);
+    }
+    else if (c->kind == LITRYN_EDITOR_MARGIN_TEXT)
+    {
+        receipt.status = litryn_editor_session_margin_text_command(s, c, &receipt.update);
     }
     else if (c->kind == LITRYN_EDITOR_COUNTER_STYLE)
     {
