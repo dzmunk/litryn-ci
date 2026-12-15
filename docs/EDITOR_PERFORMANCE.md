@@ -61,6 +61,19 @@ Capacity improves through algorithms, locality and storage. Weakening a fixture,
 changing fonts or geometry, disabling advanced typography or selecting the line composer is not
 evidence of an optimization.
 
+One editor session holds at most about 500 KB a page idle, so 400 pages stay near 200 MB and a
+1,000-page book near 500 MB. An edit's peak above idle is bounded independently of the document's
+length, under 100 MB, and so are Open's and the completion's: they build pages a window at a time,
+so their high-water is bounded by the window, not by the document. Both routes meet it: on the
+browser-owned Wasm worker, whose heap only grows and is at most 4 GiB, a 1,000-page book opens and
+edits. The bound keeps every paragraph's shaping and itemization resident. Re-shaping unedited
+paragraphs on demand would save about 80 MB at 400 pages, but a style or width change would then
+shape the whole affected story again (about 300 ms at 400 pages, against about 100 ms to compose
+it again), and that is the worse product. A derived fact is held once and shared by reference between
+display, capture, inspection and sections; one cheap to recompute is recomputed when asked for,
+and a transient one is sized to the work at hand, not to the document. [Session
+memory](#session-memory) records the owners and the current measurement.
+
 ### Responsiveness
 
 The [endpoint definitions](#visual-first-endpoint-definitions) and the
@@ -274,6 +287,12 @@ optimization leaves every bundled example's PDF byte-identical:
   placement and line-adding edits, on stories, keeps, generated pages, images and headings; under
   `verify` the worker serializes cold within each publication, composes again cold any story whose
   pages were taken from its last display, and refuses any difference.
+- `LITRYN_RETAINED_BYTES=keep` keeps the retained packet units' bytes between outputs instead of
+  letting them go and making them again from the publication's records when an output writes them
+  literally ([PUBLISHING](PUBLISHING.md#proportionate-updates)); under
+  `LITRYN_PUBLICATION_REUSE=verify` each release first makes them again and refuses the next render
+  on any difference. `tests/editor_retained_bytes.mjs` and the session case
+  `released_units_restored` compare the three.
 - `LITRYN_NATIVE_PLAN_REUSE=off` is the cold composition route: `tests/editor_flow_plan_reuse.mjs`
   requires equal packet, SVG, layout facts and search admission with it.
 - Sizing builds one capacity graph a pass (`litryn_native_flow_report.graphs`, checked against
@@ -282,8 +301,19 @@ optimization leaves every bundled example's PDF byte-identical:
   (8.3 s when each paginate built a graph to count its pages too, with lengths summed through a
   128-bit bit division).
 - Sizing tries the last ready occurrence counts first ([PUBLISHING](PUBLISHING.md#continuation));
-  `report.flow_speculation` (none, exact, rejected or estimated) records which happened, and
-  `flow_counts_tried_first` in `tests/test_editor_session_publication.c` proves each case.
+  `report.flow_speculation` (none, exact, rejected or estimated) records which happened,
+  `report.flow_speculation_stops` the compositions stopped at placement, and
+  `flow_counts_tried_first` in `tests/test_editor_session_publication.c` proves each case. An Enter
+  that moves the last line onto a new page (numbered-prose-1545, 103 to 104 pages) spends 19 ms of
+  CPU on the stopped composition instead of 36 ms on a whole one.
+- A paragraph inserted writes only its own snapshot typography context units; the others are
+  referred to as written ([PUBLISHING](PUBLISHING.md)). An Enter in numbered prose spends 18.5,
+  46 and 108 ms of CPU serializing at 100, 200 and 400 pages, against 29.5, 69 and 154 ms
+  writing every context.
+- A page's SVG paints its lines' records where their displays keep them: the publication's view
+  of each page is pieces of the stories' own page records, their numbers moved, rather than a copy
+  of every record (`src/text_svg_publication.c`); a PDF, which keeps the text, and the editor's
+  cold oracle (`litryn_text_svg_limits.copy_records`) copy them.
 
 `tests/editor_typing_feel_browser.mjs` holds key-to-caret over bursts of keys to
 `apps/editor/typing-budget.json` ([EDITOR_APP](EDITOR_APP.md#the-caret)).
@@ -292,11 +322,31 @@ optimization leaves every bundled example's PDF byte-identical:
 
 `tests/editor_load_browser.mjs` loads the built app, a first visit in a fresh profile and a repeat
 visit in the same tab, and fails when a number exceeds `apps/editor/load-budget.json` (`--write`
-lowers the budgets to the measured numbers with headroom, never raising one). Bytes are the app's
+lowers the budgets to the measured numbers with headroom, never raising one). The gate runs it
+on both routes in both browsers: the native route in the acceptance lane, the browser-engine route
+in the browser-engine lane (`tests/journeys.json`). Bytes are the app's
 own assets fetched before the first publication is shown, the same on both routes and browsers:
 the page 117,497, scripts 816,172 (`app.js` and the chunks it imports), stylesheet 46,967 and the
 two preloaded faces 93,556, 1,074,192 in all. Times in ms from the navigation, one run per lane on
 the second machine, 4 December 2026:
+
+The native route's stylesheet budget, 52,224 bytes, carries the workspace rebuild's new controls
+while the controls they replace are still served: each surface rebuilt on the kit deletes the
+styles of the one it replaces, and when the rebuild ends the budget returns to 49,152 bytes or
+lower (the stylesheet measured 50,808 bytes with the kit's colour well, icon group and section
+switch). The browser-engine route's stylesheet budget, 8,704 bytes of Brotli, carries the same
+controls, is as temporary and returns with it to 8,192 bytes or lower.
+
+The browser-engine route's byte budgets went unrun until the gate's browser-engine lane took the
+load journey, which now keeps them honest: they follow the native route's approved raises (script
+892,928 to 960,512 bytes, +7.57 %; stylesheet 49,152 to 52,224, +6.25 %), to a script budget of
+254,448 bytes, a stylesheet of 8,704 and 370,672 in all. On 10 December 2026, with the project
+reader loading only when a project is opened, that route measured 244,993 bytes of script, 8,614 of
+stylesheet and 359,216 in all; the native route's scripts measured 886,766 bytes.
+
+The first load's scripts are two requests, `app.js` and the first view's one chunk, which the
+budget holds on both routes; on 9 December 2026 they were 923,713 bytes on the native route in
+Firefox, with Layers and the Outline's tree loading when their tabs first show.
 
 | Lane | First paint | First editable | Repeat paint | Repeat editable |
 | --- | --- | --- | --- | --- |
@@ -557,6 +607,31 @@ The report's preview misses its 250 ms target on both native lanes. The Wasm rou
 heap cap (its 32-bit 4 GiB heap is the platform width); the report on that route has not been
 timed without one. Larger documents are in STATUS "Large documents".
 
+## Session memory
+
+`tests/editor_session_memory.mjs` opens numbered prose in one session on either route, shows it,
+types a burst at its middle paragraph (a paragraph broken, then five letters) and completes the
+publication, printing after each step the native worker's resident set and high-water mark, or
+the Wasm module's heap, which only grows, so its size is its high-water mark. A counting
+allocator by call site splits the session's live bytes by owner. Their last run (9 December
+2026, the second machine; Wasm high-water marks after the completion):
+
+| Pages | Allocator idle | Key's peak above idle | Live after a key, above idle | Completion's peak above the key | Wasm heap high-water | Native high-water RSS |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 102 | 441 MB (4.3 MB a page) | 43 MB | 28 MB | 162 MB | 512 MB | 493 MB |
+| 406 | 1,775 MB (4.4 MB a page) | 172 MB | 94 MB | 647 MB | 1,886 MB | 1,896 MB |
+
+Both routes miss the 500 KB a page and the length-independent edit peak
+[required](#capacity). Idle at 406 pages, by owner: retained section units 394 MB, edit capture
+303 MB (movement, points and chunks), the optimizer's build state 212 MB, display page chunks
+237 MB, inspection regions 178 MB, shape chunks 132 MB, margin protrusion 69 MB, flow boundary
+chunks 54 MB and the evaluated publication's html 52 MB. A key's peak at 406 pages is the
+evaluated html rebuilt (38 MB), line geometry (17 MB), the optimizer's restored state (15 MB),
+analysis (15 MB), shaping (13 MB), page semantics (13 MB) and evaluation (12 MB), each
+proportional to the document; the completion's peak holds every page's intermediate state at
+once. A key's glyph geometry and outline bounds hold only the lines it builds and the lines its
+capture reads (4 MB).
+
 ## Direct calls
 
 A page of N direct `\rectangle` calls, compiled to PDF by the CLI on the laptop (`--check` for
@@ -631,6 +706,28 @@ those, the page semantics size their signature bytes and runs from the last capt
 rather than growing to them by doubling, which saved 0.7 % (−1.4 to +0.9) of 200 keys' typing,
 faster in 11 of 12 alternated rounds (GCC 15, the VM).
 
+**Plans between a compile's passes.** `litryn compile` sizes a text, then sets it on the pages it needs;
+the second pass takes the first one's line plans. Numbered prose on the laptop, GCC release build,
+against every pass searching for itself, the PDFs equal:
+
+| Pages | Instructions | Peak resident | Peak allocated |
+| ---: | ---: | ---: | ---: |
+| 5 | 1.30 to 1.01 G | 32 to 32 MiB | 20.5 to 21.0 MiB |
+| 64 | 20.5 to 12.1 G | 221 to 245 MiB | 211 to 216 MiB |
+| 256 | 80.5 to 47.0 G | 839 to 862 MiB | 831 to 854 MiB |
+
+At 64 pages most of the rise in resident memory is freed blocks the C library keeps (measured with
+glibc). `examples/tables.litryn` takes 22 % fewer instructions, `examples/editor-prose-100.litryn` 16 %
+fewer.
+
+A search with a store holding plans measures a paragraph's clusters only when it comes to the
+paragraph, and finds a byte's cluster by its paragraph, since most paragraphs take their plans and
+are never read; it builds the byte directory an eager search starts with once it has come to half
+its paragraphs. An empty store (a compile's first pass, a session's opening) gives no plan, and its
+search is eager from the start. So a text whose lines depend on their place on the page, which finds
+few plans again, costs what it costs without plans (`examples/text-wrap.litryn`, 0.4 % fewer
+instructions); opening numbered prose costs 3 to 4 % less at 16 to 256 pages, and a key the same.
+
 ## Artwork instances
 
 Each use of an artwork whose inputs differ from its defaults draws a hidden instance, one per
@@ -644,6 +741,31 @@ resident size:
 | --- | --- | --- |
 | 200 uses of one artwork, 20 distinct sets of a length, a colour and an angle (10 pages) | 101 ms | 21.0 MB |
 | 2,000 uses of the same 20 sets (100 pages) | 0.53 s | 103 MB |
+
+## PDF file size
+
+A PDF's objects that are not streams go into object streams indexed by a cross-reference stream
+([OUTPUT](OUTPUT.md#pdf-file-structure)), and a structure element names its first page once and
+holds that page's content as bare MCIDs ([OUTPUT](OUTPUT.md#tagged-pdf-profile)). On the aarch64
+VM, editor profile, GCC 15 Release, against the classic cross-reference table (commit `fd68dc7da`):
+the bytes `litryn compile` writes, and the CPU time of the writer alone (`litryn_native_scene_pdf`
+of a scene composed once, the median of five writes), eight rounds alternating the two builds:
+
+| Document | PDF bytes | Write CPU |
+| --- | --- | --- |
+| `numbered-prose-1545` (103 pages) | 530,338 to 157,281 (−70.3 %) | 189.8 to 192.8 ms (+1.6 %, +1.1 to +2.1) |
+| 1,200 paragraphs (160 pages) | 806,950 to 260,503 (−67.7 %) | 281.0 to 285.4 ms (+1.5 %, +0.7 to +1.8) |
+| The 99 bundled examples that write | 2,828,835 to 2,031,821 (−28.2 %; each −1 % to −73 %) | 255 ms summed over the 91 set in Tinos, +4.2 % (+3.9 to +4.4) |
+
+Every PDF is smaller and reads the same: `pdftotext` and Poppler's structure tree (`pdfinfo
+-struct-text`) give identical output for all 101 documents. The write's extra time is deflating the
+object streams' text, about 8 µs for every kilobyte the file loses on a long document (up to 25 on a
+short one), so it grows with the saving; the whole compile's CPU stays within its noise (−0.2 % to
++0.1 %, three rounds of the CLI on every document, measured with the object streams alone). Packing
+64 objects to a stream instead of 128 writes 0.6 % more over these documents and 256 only 0.2 %
+less. A compressor fills its distance codes by range rather than walking 32,768 distances, which
+halves a blank page's write (72 to 38 µs on the laptop) and keeps the small documents' added cost
+proportional to their structure.
 
 ## Measured limits
 

@@ -82,6 +82,15 @@ cite current contracts by section, never a retired iteration document, a ROADMAP
 task or slice id, or a gate name. Git history keeps those. STATUS alone may mark a capability
 line with its gate marker until a gate passes it ([STATUS](STATUS.md#reading-this-file)).
 
+`check_docs.py` also keeps LANGUAGE from drifting from the engine (`tools/spec_checks.py`, its
+negative controls `tools/test_spec_checks.py`): every refusal row names catalogued problem codes,
+every **not implemented** mark carries a `<!-- refused CODE: SOURCE -->` sample, a range the
+Limits table states is the value matrix's and each matrix range refuses its neighbours, and a
+command's form row lists every option the matrix gives it. `litryn.language_claims`
+(`tests/language_claims.mjs`) compiles each sample, which must be refused with its code, and
+writes each option a form row names on its command, which must be no unknown option; both fail
+a control that is accepted or reads as another code.
+
 `modules` also finds code nothing uses (`tools/dead_code.py`): editor sources nothing imports,
 exports no other module, test or tool imports (an export its own file alone uses loses `export`),
 classes the editor's stylesheets define that no source, page or test names, and response fields,
@@ -111,6 +120,13 @@ The CTest `litryn.image_fuzz` (label `fuzz`) mutates every image reader's fixtur
 edits that keep each format's framing (PNG CRCs made again, JPEG segment lengths and PDF offsets
 kept), each mutant an exact heap copy read under a 64 MiB allocation cap, the readers checked
 against each other; `LITRYN_FUZZ_ROUNDS=N` runs N times the fixed-seed rounds for a longer soak.
+The CTest `litryn.pdf_writer_fuzz` (label `fuzz`, editor profile) replays every bundled example
+through the PDF writer under every write mode and bound ([OUTPUT](OUTPUT.md#pdf-file-structure)), and
+composes each with and without the plans its passes hand on, to the same PDF. A
+sanitizer editor tree whose C and C++ compilers are both Clang and link `-fsanitize=fuzzer` also
+builds the same harness as the libFuzzer target `litryn_pdf_writer_fuzzer`;
+`litryn_pdf_writer_fuzz_tests --corpus DIR SEED...` writes its starting corpus, and a run is
+`litryn_pdf_writer_fuzzer -max_len=8192 DIR`.
 
 `cmake/Profiles.cmake` is the shared option source. Explicitly disabled dependencies
 and invalid combinations must still fail. The `editor` profile enables pinned
@@ -202,7 +218,8 @@ The [CI mirror](#ci-mirror)'s `providers wasm` lane runs the same command.
 
 Build `wasm/inspection` separately and pass its directory as
 `-DLITRYN_INSPECTION_ASSETS=...` to the editor build to enable native/Wasm inspection
-parity witnesses.
+parity witnesses (`ctest -L reader`, its programs built by `litryn_reader_tests`); `editor-app` and the
+CI mirror's `assets` lane run them.
 
 ### Journey list
 
@@ -394,8 +411,8 @@ nothing suggests the closest one in scope: compile a document with `\strng{x}` i
 "did you mean `\strong`?", the name the Problems list offers as a quick fix; `\paginate(font-weight:
 700){x}` names the commands that take `font-weight` instead, a value its option refuses says what
 the option takes (`\style(s, space-before: -1pt)`: "`space-before` takes a nonnegative Length, …"),
-and a file saved as Latin-1 is refused at
-its first byte that is not UTF-8, saying what that byte reads as ("did you mean `é`?"). `--verbose` adds what the run used, such as
+and a file saved as Latin-1 names each run of bytes that are not UTF-8 at its first byte, saying
+what it reads as ("did you mean `é`?"), each run standing as U+FFFD with `--allow-problems`. `--verbose` adds what the run used, such as
 `litryn compile: exit=0 family=Tinos baseline=12pt language=en-US evaluate=off page=595.276x841.89pt composer=paragraph pages=1 stories=1 blocked=0`,
 and the notes naming each release fallback family it set. `--json` prints that report, digests and
 located diagnostics on stdout. To see a refusal, compile a document whose text overflows its story's last frame: the story
@@ -430,7 +447,8 @@ is reported as overset (exit 7) and nothing is written.
   its own closure and takes no `--font-dir` or `--library-root`.
 - `--memory SIZE` (bytes, or `64M`, `2G`) is the most memory composing and writing may take.
   The default is the memory available when the command starts (on Linux the less of
-  MemAvailable and the cgroup's `memory.max` less its use) less an eighth, so a document
+  MemAvailable and the cgroup's `memory.max` less its use, not counting file data the
+  kernel can drop at once) less an eighth, so a document
   needing more, such as a shadow a hundred inches across at a fine blur, exits 6 ("composition
   exhausted its capacity") instead of being ended by the system: try
   `systemd-run --user --scope -p MemoryMax=2G build-editor-local/native/litryn compile …`. The
@@ -531,7 +549,10 @@ A test makes its scratch directories with `temporaryDirectory(prefix)`
 (`tests/temporary_directory.mjs`), named `litryn-…` under `os.tmpdir()` and removed when the
 process exits however it ends: success, a thrown error, `process.exit`, or SIGINT, SIGTERM or
 SIGHUP (what `timeout` sends). A browser a test launches gets one of these as its TMPDIR
-(`browserEnvironment()`), so Chrome's `com.google.Chrome.*` and Firefox's `tmp-*.xpi` go with it.
+(`browserEnvironment()`), so Chrome's `com.google.Chrome.*` and Firefox's `tmp-*.xpi` go with it,
+and as its HOME and XDG config, cache and data folders, with Firefox's crash reporter off: a test's
+browser touches nothing of the user's (no `~/.config/mozilla` crash reports or pings, no user
+fonts), on a developer's machine as in CI.
 `validate.py` runs every CTest selection and every Node test with a TMPDIR of the lane's own; a
 `litryn-*` directory, `com.google.Chrome.*` or `tmp-*.xpi` left in it fails the lane and is named. Only a
 test killed outright (SIGKILL, as a CTest timeout) can leave one, and that test has failed anyway.
@@ -556,7 +577,14 @@ lanes run locally as the fallback: each lane's command below, the journey list t
 | --- | --- |
 | push to `gate/**`, or `workflow_dispatch` with scope `full` | every lane below |
 | push to `agent/**`, or `workflow_dispatch` with scope `auto` | what the change from the commit's parent (the agent's base) can affect: nothing for documents alone; `editor-gcc` when no C, header or build file changed; else also `editor-clang`, `product`, `sanitizer` and `editor-sanitizer` (`tools/ci_lanes.py scope`) |
-| `workflow_dispatch` with `lanes` | those, space-separated (`tools/ci_lanes.py` `LANES`), with the lanes their jobs need: `assets` for `journeys`, `assets` and `wasm` for `browser-journeys` |
+| `workflow_dispatch` with `lanes` | those, space-separated (`tools/ci_lanes.py` `LANES`), with the lanes their jobs need: `assets` for `journeys` and `windows`, `assets` and `wasm` for `browser-journeys` |
+
+A CTest labelled `release_only` runs in the full matrix alone: an agent's push and an `auto`
+dispatch leave it out, through the workflow's `LITRYN_CI_EXCLUDE`, which every `ctest` there,
+`tools/validate.py` and `tools/ci_lanes.py` pass to CTest's `-LE`. They are the paragraph
+optimizer's 1024-word comparisons of its interactive search against the reference search
+(`paragraph_tracking_reference`, `paragraph_expansion_reference`), which composes every pair of a
+paragraph's breaks afresh; every push compares the two at 256 words.
 
 | Lane | What it runs |
 | --- | --- |
@@ -566,6 +594,7 @@ lanes run locally as the fallback: each lane's command below, the journey list t
 | `portability` | the native, release and editor profiles built with the x86-64 runner's own GCC and its newer GCC snapshot, outside the container |
 | `arm64` | Linux on aarch64 with the runner's GCC and Clang: `validate.py native`; the editor profile with Lua 5.1 (LuaJIT refuses aarch64) and its CTest without browsers, then its CLI alone built with Clang and ThinLTO, every bundled example typeset byte-identical to the GCC tree's CLI |
 | `macos` | macOS on Apple silicon with Apple Clang, the native profile and its CTest, LuaJIT's configure refusing macOS with its message, then the editor profile with Lua 5.1 and its CTest without browsers, then its programs alone with ThinLTO, every bundled example typeset byte-identical to that tree's CLI; `phases.txt` says how each ended |
+| `windows` | Windows x86-64 with the pinned llvm-mingw Clang (its archive's SHA-256 checked): the native profile and its CTest, LuaJIT's configure refusing Windows with its message, then the editor profile with Lua 5.1 and its CTest without browsers (the output tests' commands run in Git for Windows' `sh`, and read PDFs with Poppler from the runner's MSYS2), then its programs alone with ThinLTO, every bundled example typeset byte-identical to that tree's CLI, then the editor's app built for that worker with the `assets` lane's inspection reader and the native host's sessions driven over HTTP (`tests/editor_host.mjs`, `tests/editor_update_host.mjs`); `phases.txt` says how each ended |
 | `sanitizer` | `validate.py sanitizer` |
 | `editor-gcc` | the editor profile, GCC Release with benchmarks: every CTest but the browser, IME and `paragraph_tracking_work` ones |
 | `editor-clang` | the same profile built with Clang |
@@ -573,13 +602,13 @@ lanes run locally as the fallback: each lane's command below, the journey list t
 | `editor-makefiles` | the same profile built with Unix Makefiles (every other lane configures with Ninja) |
 | `editor-sanitizer` | the editor profile, Clang Debug with ASan/UBSan: CTest without the browser, IME and over-long tests, in five shards |
 | `providers` | `validate.py` `libraries`, `luajit-native`, `hyphenation_liang`, `paragraph_optimizer_fast`, `harfbuzz` and the portable `wasm` suite, one job each |
-| `assets` | the inspection reader, the native worker and CLI and the app the journeys run against |
-| `wasm` | the browser engine (editor profile, Lua 5.1) and its browser app; CTest's `compile_`, editor, publication and oracle tests under Node |
+| `assets` | the inspection reader, held to the native one (`ctest -L reader`), the native worker and CLI and the app the journeys run against |
+| `wasm` | the browser engine (editor profile, Lua 5.1) and its browser app; CTest's `compile_`, deepest-nesting (`stack_`, `deep_edit`), editor, publication and oracle tests under Node |
 | `smoke` | `validate.py editor-app --suite smoke --browser both` |
 | `journeys` | the [journey list](#journey-list)'s smoke and acceptance runs on the native route, in six shards |
 | `browser-journeys` | its browser-engine lane, in three shards |
 
-The x86-64 lanes but `portability` run in a Fedora 45 container pinned by digest, the gate machines'
+The x86-64 lanes but `portability` and `windows` run in a Fedora 45 container pinned by digest, the gate machines'
 system: GCC 16, Clang 23, Chrome and Firefox, the browsers in an [owned desktop
 session](#owned-desktop-session). Every compile is fresh: each lane configures new trees with Ninja
 through ccache, whose directory `actions/cache` keeps per lane (Emscripten's through
@@ -589,14 +618,15 @@ longest first: CTest's cost data from the last run, the journey list's `seconds`
 runs once more at once: a pass then is a FLAKE, reported and not a failure; a second failure is
 counted. Every shard runs to its end, so a run counts every failure, and lanes never cancel one
 another; the journey lanes wait only for the assets they run against. Runners fetch only the pinned
-emsdk, Node 24.18.0 with the locked packages, the font bundle (`tools/font_catalogue.py fetch`), the
+emsdk and llvm-mingw, Node 24.18.0 with the locked packages, the font bundle (`tools/font_catalogue.py fetch`), the
 formatters and system packages; configure and build stay offline.
 
 Each job uploads its logs as the artifact `lane-JOB[-PART]`, with `result.json` (outcome, wall
 time, CTest counts, each journey's outcome). The `summary` job writes the per-lane table, with each
 shard's time, to the run's summary page and the `summary` artifact, and fails when a lane other
 than a report-only one failed or a sharded lane did not run its inventory exactly once
-(`tools/ci_lanes.py summary`).
+(`tools/ci_lanes.py summary`). When every lane ran (macOS aside), it also fails for a CTest that a lane's tree
+registers and no lane ran, and names it: each job's record lists both.
 
 Outside the gate: desktop IME, A/B timing and performance measurement stay on the maintainer's
 machines ([EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md)); `-fanalyzer`, clang-tidy and the compiled
@@ -655,10 +685,49 @@ every relation it checks), `session_text_edits_large` (the cases it lists, in tw
 `session_text_edit_histories` (the third history stops at 130 steps), the paragraph optimizer's
 capacity shards over unequal measures (one round and one kind of the second) and under a hyphenate
 zone (the cases it lists), `incremental` (the randomized trials it lists; block reuse over 256 KiB
-in place of 2 MiB) and `syntax_revision` (patterns of 256 groups grow to 101 copies in place of
-1001).
+in place of 2 MiB), `syntax_revision` (patterns of 256 groups grow to 101 copies in place of
+1001) and `publication_burst_capacity` (100 pages in place of 400, as `publication_locality` has).
 SHA-256 (`src/resource_digest.c`), which digests every font, image and pack a compile loads, is
-compiled optimized in a sanitizer tree and stays instrumented.
+compiled optimized in a sanitizer tree and stays instrumented. At these sizes the lane takes 36 minutes at `-j5`, its
+longest test 5.
+
+### Stack
+
+Every native test program runs in the stack of the smallest supported host. Windows gives a
+program's main thread 1 MiB, and the CLI and the native editor worker run there; Linux and macOS give
+8 MiB and the Wasm worker has 2 MiB (`-sSTACK_SIZE`). CMake's test launcher (`tests/stack_limit.c`)
+lowers the soft stack limit to `LITRYN_TEST_STACK` before each test whose command is a target:
+1 MiB in an optimized tree, 4 MiB in a Debug or sanitizer tree, whose frames are larger and are not
+shipped (0 runs tests in the shell's stack). `litryn.test_stack_fits` and `litryn.test_stack_overflows` prove the limit is
+in force: half of it fits and one and a half times it overflows.
+
+A frame has a budget, enforced by the compiler in the optimized builds the engine ships as: 32 KiB
+for production code (`-Wframe-larger-than`, and GCC's `-Wstack-usage`), 512 KiB for a test
+program's fixtures. With link-time optimization (the Wasm engine, and native Clang programs
+linked by LLD or a GNU linker) code is generated at the link, so the link reports such a frame and
+its warnings are errors. A report too large for a frame lives in its owner or on the heap.
+`litryn.frame_budget` compiles a 64 KiB frame with the core library's options and requires the
+compiler to refuse it.
+
+Recursion is bounded by nesting limits, each documented beside its definition. At each limit's
+deepest admitted level a whole compile runs in the test stack, and one level deeper is a located
+refusal (`litryn.stack_*`, in the editor profile, whose CLI has `litryn compile`). The smallest stack each compile needs, found by lowering `ulimit -s`;
+for Wasm, the bytes a Release compile under Node touches of its 2 MiB (the module's own stack: the
+JavaScript engine keeps call frames and plain locals on another):
+
+| Nesting | Deepest admitted | Release (GCC) | Debug, ASan (Clang) | Wasm |
+| --- | --- | --- | --- | --- |
+| Inline commands (the parser's depth) | 61 | 271 KiB | 503 KiB | 565 KiB |
+| Lists | 8 | 159 KiB | 455 KiB | 164 KiB |
+| Groups | 15 | 135 KiB | 327 KiB | 165 KiB |
+| Maths | 48 | 207 KiB | 599 KiB | 137 KiB |
+| SVG elements | 64 | 167 KiB | 327 KiB | 74 KiB |
+
+A PDF value nested 32 deep reads in about 70 KiB (`litryn.pdf`), and a Lua value is spelled at most
+16 levels deep in a few KiB. Typing inside the 61st inline level prepares, edits and prepares again
+in 415 KiB, 628 KiB of the Wasm stack (`litryn.native_deep_edit`), and every bundled example compiles in 176 KiB. A parser
+nesting level costs about 4 KiB. A change that grows a recursive frame or a limit repeats these
+measurements.
 
 ## Results and reproducibility
 

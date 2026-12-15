@@ -63,7 +63,7 @@ Below the second stopping place the channel narrows and cuts hard against the ea
 The drainage board meets in the new year, and the survey will be the first item. Its members will have to decide whether the channel is to be helped or left alone, a question they have managed to avoid for the better part of a century by the simple means of not knowing where the channel was. That defence is no longer available to them. Whatever they decide, the bars will go on moving, and the people on the Sunday walks will go on standing on them, for as long as the water stays down.
 }
 
-\paginate(dispatch, decorations: [running], width: 6in, height: 9in,
+\paginate(dispatch, decorations: running, width: 6in, height: 9in,
     margin: (top: 1in, right: 0.75in, bottom: 1in, left: 0.75in),
     columns: 2, gutter: 0.25in, text-style: press.dispatch-body){
 \heading(dispatch-head, numbering: arabic){Dispatch from the lower reach}
@@ -100,17 +100,17 @@ The forecast offers rain by the end of next week, as it has offered for the past
   \frame(folio, x: 0.75in, y: 8.4in, width: 4.5in, height: 0.3in, text-style: press.fine){The Estuary Review, page \page-number}
 }
 
-\story(colophon, through: [colophon-frame], text-style: press.note){
+\story(colophon, through: colophon-frame, text-style: press.note){
 \strong{The Estuary Review} is set in one page tree: the cover and this page are fixed, and the pages between them derive from the two stories that fill them.
 
 Nothing about those generated pages is saved. Save the source and it compiles with no editor at all.
 }
 
-\story(sidebar, through: [sidebar-frame], text-style: press.note){
+\story(sidebar, through: sidebar-frame, text-style: press.note){
 \strong{Reading the map.} The contour lines run closer together below the second stopping place, which is where the channel cuts hardest. See section \ref(feature-head).
 }
 
-\story(cover-line, through: [cover-frame], text-style: press.note){
+\story(cover-line, through: cover-frame, text-style: press.note){
 \block(press.masthead){The Estuary Review}
 
 \block(press.deck){Autumn number: what the low water showed}

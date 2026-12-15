@@ -48,9 +48,10 @@ try {
         const click = (selector) =>
             b.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
         // The composed pages: line counts and glyph runs, which recomposition changes.
+        // The pages as painted, without the caret and selection the page draws over them.
         const paint = () =>
             b.evaluate(
-                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-lines]')].map((e)=>e.dataset.lines+':'+e.innerHTML).join('|')`,
+                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-lines]')].map((e)=>{const c=e.cloneNode(true);c.querySelectorAll('[data-native-edit]').forEach((n)=>n.remove());return e.dataset.lines+':'+c.innerHTML}).join('|')`,
             );
         stage = 'examples';
         await ready();
@@ -147,7 +148,7 @@ try {
         stage = "a library's style boxes a paragraph";
         // `\\block(house.callout){…}`: the library's style's paragraph box, read in the library's
         // names: its fill `\\tint(sea, amount: 15%)` (#ddf7fb in the preview) across the A4
-        // column (0.75in to 7.5177in) and its left edge the library's line `pen`, rust 0.4pt.
+        // column (1in to 7.2677in) and its left edge the library's line `pen`, rust 0.4pt.
         const boxed = () =>
             b.evaluate(
                 `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('svg.page path[data-graphic]')].map(e=>[e.getAttribute('fill'),e.getAttribute('stroke'),e.getAttribute('d')])`,
@@ -155,14 +156,14 @@ try {
         const callout = await boxed();
         assert(
             callout.some(
-                ([fill, , d]) => fill === '#ddf7fb' && /^M 0\.75\d* [\d.]+ L 7\.517/.test(d),
+                ([fill, , d]) => fill === '#ddf7fb' && /^M 1\.0\d* [\d.]+ L 7\.267/.test(d),
             ),
             JSON.stringify(callout.map(([fill, stroke, d]) => [fill, stroke, d.slice(0, 40)])),
         );
         assert(
             callout.some(
                 ([fill, stroke, d]) =>
-                    fill === 'none' && stroke === '#e65c2e' && /^M 0\.75\d* [\d.]+ L 0\.75/.test(d),
+                    fill === 'none' && stroke === '#e65c2e' && /^M 1\.0\d* [\d.]+ L 1\.0/.test(d),
             ),
         );
 

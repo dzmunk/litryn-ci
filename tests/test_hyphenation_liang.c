@@ -268,16 +268,26 @@ static uint64_t fingerprint(const litryn_hyphenation_view *v, const litryn_hyphe
 static uint64_t snapshot(const setup *s)
 {
     uint64_t h = 0;
-    const void *arrays[] = {s->text.utf8, s->tv.pieces->scalars, s->tv.pieces->graphemes,
-                            s->tv.runs, s->bv.opportunities};
-    const size_t sizes[] = {s->text.utf8_length,
-                            s->tv.scalar_count * sizeof(*s->tv.pieces->scalars),
-                            s->tv.grapheme_count * sizeof(*s->tv.pieces->graphemes),
-                            s->tv.run_count * sizeof(*s->tv.runs),
+    const void *arrays[] = {s->text.utf8, s->tv.runs, s->bv.opportunities};
+    const size_t sizes[] = {s->text.utf8_length, s->tv.run_count * sizeof(*s->tv.runs),
                             s->bv.opportunity_count * sizeof(*s->bv.opportunities)};
-    for (size_t i = 0; i < 5; ++i)
+    for (size_t i = 0; i < 3; ++i)
         for (size_t j = 0; j < sizes[i]; ++j)
             h = hash(h, ((const unsigned char *)arrays[i])[j]);
+    /* Each paragraph's scalars and graphemes, in its piece. */
+    for (size_t i = 0; i < s->tv.piece_count; ++i)
+    {
+        const litryn_typesetting_piece *p = &s->tv.pieces[i];
+        const size_t scalars = litryn_typesetting_piece_end(&s->tv, p, LITRYN_TYPESETTING_SCALARS) -
+                               p->first[LITRYN_TYPESETTING_SCALARS];
+        const size_t graphemes =
+            litryn_typesetting_piece_end(&s->tv, p, LITRYN_TYPESETTING_GRAPHEMES) -
+            p->first[LITRYN_TYPESETTING_GRAPHEMES];
+        for (size_t j = 0; j < scalars * sizeof(*p->scalars); ++j)
+            h = hash(h, ((const unsigned char *)p->scalars)[j]);
+        for (size_t j = 0; j < graphemes * sizeof(*p->graphemes); ++j)
+            h = hash(h, ((const unsigned char *)p->graphemes)[j]);
+    }
     return h;
 }
 
@@ -458,7 +468,7 @@ static bool boundaries(void)
 {
     const char *texts[] = {"(hyphenation),hyphenation!",
                            "hyphenation á hyphenation 👩‍👩‍👧‍👦 hyphenation",
-                           "hyphenation\\newline{}hyphenation",
+                           "hyphenation\\newline()hyphenation",
                            "hyphenation\n\nhyphenation",
                            "hyphenation\\format(language: \"da\"){københavn}\\format(language: "
                            "\"xx\"){hyphenation}hyphenation",

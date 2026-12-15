@@ -152,7 +152,8 @@ litryn_result litryn_native_scene_svg_page(const litryn_native_scene *, litryn_a
                                            size_t page, litryn_text_svg_limits, litryn_vector *,
                                            litryn_text_svg_work *);
 /* Raw RGB vector proof of this immutable scene. No recomposition or trust
- * decision. The exporting coordinator must preflight overset/errors first. */
+ * decision. The exporting coordinator must preflight overset/errors first. A scene with no
+ * pages is INVALID_ARGUMENT: a PDF holds pages. */
 litryn_result litryn_native_scene_pdf(const litryn_native_scene *, litryn_allocator,
                                       litryn_text_svg_limits, litryn_vector *,
                                       litryn_text_svg_work *);
@@ -217,6 +218,13 @@ litryn_result litryn_native_scene_explain(const litryn_native_scene *, const lit
 litryn_result litryn_native_scene_facts(const litryn_native_scene *, const litryn_source *,
                                         const litryn_authored_result *, const litryn_publishing *,
                                         litryn_allocator, size_t cap, litryn_vector *out);
+
+/* Where figure `figure` of a presentation, standing in display line `line`, paints its box's top
+ * left, paper-local, as paint places it (its nudge included); INVALID_ARGUMENT for one in a turned
+ * table cell, which turns with its line. */
+litryn_result litryn_native_figure_top_left(const litryn_native_figure *figure,
+                                            const litryn_glyph_geometry_line *line,
+                                            litryn_layout_unit *out_x, litryn_layout_unit *out_y);
 
 /* One PNG or JPEG painted in a scene, in paint order (not an effect's pixels, a placed PDF page
  * or SVG, or a picture inside a mask): its file's digest, its page, whether it is left out of

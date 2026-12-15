@@ -110,7 +110,19 @@ typedef enum litryn_editor_command_kind
      * from its index among its story's figures; to 1 to resize, 0 to move; text the displacement
      * across and down in sixty-fourths of an inch, each eight big-endian bytes of a two's
      * complement integer, then the story's id. */
-    LITRYN_EDITOR_FREE_MOVE
+    LITRYN_EDITOR_FREE_MOVE,
+    /* An object written in a story's text (litryn_live_text_object_at) given options: from its
+     * index among its story's figures; text the story's id, then each option's name and its
+     * spelling, each NUL-ended, an empty spelling removing it. One source edit. */
+    LITRYN_EDITOR_TEXT_OBJECT_SET,
+    /* An object written in a story's text carried to a text position: from its index among its
+     * story's figures; target the position, a collapsed visual target of the current publication;
+     * text the story's id. One source edit. */
+    LITRYN_EDITOR_TEXT_OBJECT_MOVE,
+    /* Every paragraph a selection touches made a heading of `level` (1 to 6), or all of them one
+     * list or one quote (`paragraph_kind`, litryn_live_paragraph_kind_apply); a selection as
+     * SET_FORMAT's. One source edit. */
+    LITRYN_EDITOR_PARAGRAPH_KIND
 } litryn_editor_command_kind;
 
 typedef struct litryn_editor_command
@@ -118,17 +130,25 @@ typedef struct litryn_editor_command
     litryn_u64 sequence;
     litryn_u64 revision;
     litryn_editor_command_kind kind;
-    /* SOURCE_EDIT and a VISUAL_EDIT inserting text: nonzero when it is typed, the client's name
-     * for the typing run it belongs to (a caret or selection move, a focus change, a paste or a
-     * composition starts another); 0 for anything else. Typed insertions of one run share Undo
-     * steps (EDITOR_APP "Typing and Undo"). */
+    /* SOURCE_EDIT, a VISUAL_EDIT inserting text and a format query, for text typed at its caret:
+     * nonzero when it is typed, the client's name for the typing run it belongs to (a caret or
+     * selection move, a focus change, a paste or a composition starts another); 0 for anything
+     * else. Typed insertions of one run share Undo steps (EDITOR_APP "Typing and Undo"). */
     litryn_u64 typing;
     const litryn_editor_source_change *changes;
     size_t count;
+    /* SOURCE_EDIT, optional: where the Source pane's caret or selection stood just before the
+     * changes and just after them, the anchor and the head of each in that text's UTF-16 units
+     * (EDITING "Undo and Redo"). */
+    bool source_places;
+    size_t places[2][2];
     litryn_live_edit_target target;
     litryn_live_edit_action action;
     const void *text;
     size_t length;
+    /* A VISUAL_EDIT's text at a caret: the marks turned on or off from those it would have there, a
+     * set of `1u << litryn_authored_wrapper_kind` (litryn_live_typing_style). */
+    unsigned formats;
     bool format_visual;
     bool compact_source; /* Spelling of newly generated declarations only. */
     bool reveal_component;
@@ -136,6 +156,8 @@ typedef struct litryn_editor_command
     size_t to;
     litryn_authored_wrapper_kind wrapper;
     litryn_authored_edit_wrapper_state wrapper_state;
+    litryn_live_paragraph_kind paragraph_kind; /* PARAGRAPH_KIND, with a heading's `level`. */
+    unsigned level;
     litryn_u64 snapshot;
     bool saved;
     litryn_composition_field composition_field;
@@ -214,9 +236,13 @@ typedef struct litryn_editor_receipt
     bool replayed;
     litryn_u64 snapshot;
     litryn_live_format_info format;
-    bool has_selection;
+    bool has_selection; /* Undo's and Redo's runs from its anchor to its head, either way round. */
     size_t selection_from;
     size_t selection_to;
+    /* Undo or Redo took a step changing an object, on a page or written in text, as the canvas,
+     * Layers and Properties do: the selection's interval lies in that object's source, and the
+     * editor selects and shows the object. */
+    bool history_object;
     litryn_live_edit_target reveal;
     litryn_source_projection_patch patch;
     const litryn_editor_composition_state *composition; /* Borrowed query response only. */
@@ -246,6 +272,16 @@ litryn_result litryn_editor_session_publishing(litryn_editor_session *, litryn_u
  * reported inside the JSON. Exact current revision. */
 litryn_result litryn_editor_session_command_schema(litryn_editor_session *, litryn_u64 revision,
                                                    size_t cap, litryn_vector *out);
+/* Bounded JSON of the objects written in the text of the last good publication's stories, which
+ * it must have composed from `revision` (EDITOR_APP "Objects in text"): `{"objects":[…]}`, each
+ * its `story` id, `figure` (its index among the story's figures), `page` (the index of the page
+ * its line stands on), `command` (its name: `rectangle`, `group`, `image`, an artwork's or a
+ * command's), `free`, `inLine`, `sized` (its own options size what it draws: Select resizes it),
+ * `source` (its whole command, projection offsets of this revision) and the `options` Properties
+ * writes that it writes itself, each `[name, value as written or null, value start]`. Reads only;
+ * grants no authority. */
+litryn_result litryn_editor_session_text_objects(litryn_editor_session *, litryn_u64 revision,
+                                                 size_t cap, litryn_vector *out);
 /* Bounded canonical JSON of the semantic index: logical-order headings and figures
  * with level, number, title, label, story, source range and non-reading flag, and
  * every reference with its resolved target. Source-derived: no layout, trust or
@@ -434,6 +470,10 @@ litryn_result litryn_editor_session_extract(litryn_editor_session *, litryn_live
 litryn_live_state litryn_editor_session_state(const litryn_editor_session *);
 litryn_source_history_info litryn_editor_session_history(const litryn_editor_session *);
 litryn_source_projection_info litryn_editor_session_projection(const litryn_editor_session *);
+/* The current projection's atoms [first, first + count), each a unit shown as U+FFFD and its exact
+ * bytes (litryn_source_projection_atoms). */
+litryn_result litryn_editor_session_atoms(const litryn_editor_session *, size_t first, size_t count,
+                                          litryn_source_projection_atom *);
 litryn_source_eol litryn_editor_session_eol(const litryn_editor_session *);
 litryn_u64 litryn_editor_session_sequence(const litryn_editor_session *);
 bool litryn_editor_session_trusted(const litryn_editor_session *);
@@ -450,5 +490,9 @@ litryn_result litryn_editor_session_prepare_story(litryn_editor_session *, litry
 litryn_result litryn_editor_session_snapshot(const litryn_editor_session *, litryn_live_snapshot *);
 /* See litryn_live_release_paint. */
 void litryn_editor_session_release_paint(litryn_editor_session *);
+/* See litryn_live_restore_units. */
+litryn_result litryn_editor_session_restore_units(litryn_editor_session *);
+/* See litryn_live_piece_bytes. */
+litryn_result litryn_editor_session_piece_bytes(litryn_editor_session *, size_t piece);
 
 #endif

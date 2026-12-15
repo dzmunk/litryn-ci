@@ -16,10 +16,10 @@ litryn_result litryn_layout_from_length(litryn_quantity_length length, litryn_la
 litryn_result litryn_layout_raise(litryn_quantity_length size, litryn_quantity_rational shift,
                                   litryn_quantity_length baseline_shift, litryn_layout_unit *out);
 /* A piece cut from an exact whole (an inline formula's, litryn_typesetting_run.math_start and
- * math_end): *origin its start materialized once (zero for a zero length), and *advance its end's
- * less its start's, so pieces side by side advance exactly as the whole materialized once does. */
+ * math_end): *advance its end less its start, each materialized once (zero for a zero length), so
+ * pieces side by side advance exactly as the whole materialized once does. */
 litryn_result litryn_layout_from_span(litryn_quantity_length start, litryn_quantity_length end,
-                                      litryn_layout_unit *origin, litryn_layout_unit *advance);
+                                      litryn_layout_unit *advance);
 /* Scale any signed design metric using nearest/ties-even integer arithmetic. */
 litryn_result litryn_layout_scale_design(int64_t metric, litryn_layout_unit size,
                                          litryn_u32 units_per_em, litryn_layout_unit *out);

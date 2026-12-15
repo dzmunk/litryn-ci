@@ -177,3 +177,20 @@ export function keepPoint(frame: HTMLIFrameElement, x: number, y: number, zoom: 
             after.top + fy * after.height - y,
         );
 }
+
+/** Scrolls a rescaled page so that its caret, in sight at `before`, stays there and whole. */
+export function keepCaret(target: HTMLIFrameElement, caret: SVGElement, before: DOMRect) {
+    const win = target.contentWindow;
+    const after = caret.getBoundingClientRect();
+    win?.scrollBy(after.left - before.left, after.top - before.top);
+    // A larger caret can extend below its old top even after anchoring.
+    const r = caret.getBoundingClientRect(),
+        pad = 12;
+    const by = (low: number, high: number, extent: number) =>
+        low < pad ? low - pad : high > extent - pad ? high - extent + pad : 0;
+    win?.scrollBy(
+        by(r.left, r.right, target.clientWidth),
+        by(r.top, r.bottom, target.clientHeight),
+    );
+    win?.litrynView?.placed();
+}

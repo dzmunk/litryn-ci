@@ -103,7 +103,7 @@ try {
         { kind: 'frame-auto', pageId: 'b', story: '', after: '', values: box, columns: 1 },
         { kind: 'page-create', pageId: 'a' },
     ]);
-    assert(output.includes('\\story(story1, through: [frame1]){}'), output);
+    assert(output.includes('\\story(story1, through: frame1){}'), output);
     assert(
         output.includes(
             '\\frame(h,x:1in,y:1in,width:4in,height:1in)\n' + '  \\frame(\n    frame1,\n',
@@ -174,7 +174,7 @@ try {
             pageId: 'a',
             shape: 'rectangle',
             lengths: [signed(1), signed(6), signed(4), signed(1), signed(0)],
-            rgb: [10, 20, 30],
+            rgb: [0, 0, 0],
         },
         // A drawn shape has no id: it is node 2, after page a's two frames.
         { kind: 'page-tree', action: 'delete', ids: ['#2'] },

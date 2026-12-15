@@ -101,7 +101,7 @@ session edits the main file alone.
 
 ### Paginate and page order
 
-A paginate's options and defaults are LANGUAGE §4 and §7 (A4, 0.75in margins, a 4mm gutter, one
+A paginate's options and defaults are LANGUAGE §4 and §7 (A4, 1in margins, a 4mm gutter, one
 column), so `\paginate{...}` is complete. Its optional subject names both the paginate and its text.
 Id-less objects have derived names no source can spell: `@frameN` (a frame holding its own text),
 `@paginateN` and `@pageN` (numbered in source order among the id-less of their kind), the text
@@ -124,7 +124,8 @@ source spans and editing tokens.
 - **Insets.** An edge record naming an unknown edge or one edge twice, `inside` or `outside` without a
   binding, or both those and `left` or `right`, is 3052. Properties writes one edge, adding the record
   or splitting a single length into four edges. Document defaults reach each producer nearest first, records merging by edge and
-  decorations by key; an inherited `first:` does not apply to a designed page.
+  decorations by key, a decorations list replacing every key; an inherited `first:` does not apply to
+  a designed page, and one written there is 3050.
 - **The page box.** Bleed and `slug:` are measured from the trim; the media reaches the farther of the
   two on each edge (PDF MediaBox and CropBox; BleedBox the bleed, TrimBox the paper). A frame past it
   warns (4003). `paper:` is painted under every page in the preview, where `paper` stands for it; output
@@ -220,8 +221,12 @@ relaxes typography, shrinks text or drops content; source and Save stay availabl
 only when every line is placed with no spare occurrence. Else the counts it implies are tried once (a
 text that stopped short keeps the occurrences it used, an overset one adds what its unplaced lines would
 fill at its placed rate; `LITRYN_PUBLICATION_SPECULATION_ESTIMATED`), kept by the same proof alone, and
-failing that the text is sized as above (`flow_counts_tried_first`). Output equals cold composition
-either way; cache-off stays cold.
+failing that the text is sized as above (`flow_counts_tried_first`). A composition at tried counts
+stops as soon as a story's placed lines show they are not exact (overset, or ending in another
+occurrence than its flow's last): placement alone decides that, so its geometry, display and capture,
+always discarded, are never made (`litryn_native_publication_request.counts_exact`,
+`speculation_stops`); the implied counts come from the stopped story's placement, every other flow
+keeping its counts. Output equals cold composition either way; cache-off stays cold.
 
 **Notes.** An endnote's body is set where `\endnotes` collects it and sizes that text. A footnote makes a
 column's capacity depend on what it holds, which composition carries (the area's height and the note
@@ -253,8 +258,9 @@ Paint order and containment have one representation: ordered bodies (`\page`, `\
   parent's coordinates, it paints nothing and its bounds are derived; an empty group paints and
   places nothing and keeps no page alive.
 - **Decorations paint first**, each named artwork whole, in list order, before the page's own
-  content ([LANGUAGE](LANGUAGE.md) §7). A record naming another key is problem 3045 (also `left:` or
-  `right:` without a binding), and `[]` is none. A decoration's text repeats read-only on every
+  content ([LANGUAGE](LANGUAGE.md) §7). A list sets every page and a record the pages its keys name,
+  each key merging over the inherited value; a record naming another key is problem 3045 (also
+  `left:` or `right:` without a binding), and `[]` is none. A decoration's text repeats read-only on every
   page, a fresh copy each, read after the text is laid out, so it may hold `\page-number`,
   `\page-count` and running heads. Generated pages hold their text and decorations only: a
   `\paginate` body is its text, and no command pins an object to a generated page.
@@ -284,7 +290,7 @@ a declared outline written as a command and `\union`, `\intersect` and `\subtrac
 - **Paint and lines.** `fill:` and every line's paint take a colour, tint or gradient
   ([Shared values](#shared-values)); a shape other than a line painting neither paints nothing and is
   warned of (4001, [LANGUAGE](LANGUAGE.md#5-visual-composition) "Paint"). `overprint:` on a line is
-  none or stroke, else 3073. Line defaults: 1pt, solid, butt, miter (limit 4), centred, no arrowheads; a dash repeats from phase zero, an odd list repeated as
+  none or stroke, else 3073. Line defaults: 1pt, black, solid, butt, miter (limit 4), centred, no arrowheads; a dash repeats from phase zero, an odd list repeated as
   PDF and SVG do. A rectangle, ellipse and boolean take paint, width, dash, cap, join and position; a
   path and drawn outline every part but `offset`; a line every part but `position` and `offset`. A part
   the shape does not take, an unknown or repeated part or a wrong value is 3067 at that part; a record's
@@ -376,9 +382,11 @@ copies it to the frames it adds.
   `bleed` follow the side; a group, one transform for every page it reaches, may not take a box that
   depends on the side (3053). Side breaks need a binding (3175); the blank page one inserts belongs to
   the paginate, counts in numbering, paints nothing (no decorations or column rule), is never source and
-  warns of nothing. A page a `page`, `left` or `right` break opens takes the paginate's `first:`
-  decorations; composition marks such occurrences and blank ones (`litryn_publishing_occurrences.marks`)
-  through the flow report, speculation and the live session.
+  warns of nothing. A page that a `break-before:` of `page`, `left` or `right` opens takes the
+  paginate's `first:` decorations; one a `\break` alone opens takes `left`, `right` or `rest`, since the
+  itemizer marks a paragraph whose break is a `\break`'s (`litryn_text_paragraph.written_break`).
+  Composition marks the occurrences a `break-before` opens and the blank ones
+  (`litryn_publishing_occurrences.marks`) through the flow report, speculation and the live session.
 - **Numbering** (LANGUAGE §7): every page counts in page order, printed or not; letters and symbols
   repeat past their alphabet as a PDF page label does (27 is `aa`), and every PDF carries `/PageLabels`
   when any page is not numbered 1, 2, 3, …; misuse is 3056. Pages → Page numbering writes `numbering:`
@@ -793,6 +801,9 @@ and paints from each column's left against that measure, continuing past a regio
   with the first body row, the last body row with the footer rows, a caption with the row beside it. A
   row that does not fit moves as a kept paragraph, one taller than any column is overset. A cell
   spanning rows chains them into one group and makes its last row as deep as it reaches.
+- **Space at its edges** (LANGUAGE "Built-in looks"). The host gives a table whose top or bottom edge
+  draws a space above and one below (`table_spaces`), apart from its cells' own: the first is what the
+  paragraph above leaves of 6pt and is dropped at a region's top, the second is cut at a region's end.
 - **Repeated rows.** The optimizer opens a body row continuing in another region below the header rows'
   extent and, once the table breaks, ends body rows above the footer rows' extent, placing the table
   again from its keep group when needed. Row roles enter no plan key; where a row may stand is decided
@@ -1296,12 +1307,19 @@ the paragraph-local edit again.
   every result with full lowering, and lowering work is the same beside 1, 100 or 1000 paragraphs.
 - **Realization by paragraph.** Itemization records live in per-paragraph reference-counted chunks
   relative to their paragraph (`litryn_text_chunk_set`), held by the story store and charged as
-  building them would be. A paragraph whose Text locators, entry state and settings equal a held
+  building them would be. A chunk packs its records in 32-bit fields (an item in 20 bytes, a mapping
+  in 44), or holds them wide when one of its numbers does not fit. A paragraph whose Text locators, entry state and settings equal a held
   chunk's takes it under the same authored lineage; one with a generated mapping, marker or heading is
   never kept. The evaluated view and the snapshot hold the same chunks, unit i being chunk i.
-- **Shaping** is one retained result per story, patched in place: the longest equal runs of
-  paragraphs at the front and back are kept as pieces of the chunks that shaped them, and only those
-  between are shaped. A paragraph is equal when its signature (its chunk's bytes and records, its place,
+- **Shaping** is one retained result per story, patched in place: Open shapes the story into one
+  reference-counted chunk, the longest equal runs of paragraphs at the front and back of a change
+  stay pieces of the chunks that shaped them, and only those between are shaped, into a new chunk.
+  A record is read through its piece, which past a few pieces an index by record number finds
+  without a search. Records are never copied into another chunk, so whatever holds a chunk holds
+  only the records shaped with it, the paragraphs a change replaced among them. A
+  built composition keeps no copy of the clusters and glyphs it took from shaping: a run whose
+  records equal what its shaping records make of them (checked when it is built) reads them there,
+  holding their chunk, and only the other runs keep their own. A paragraph is equal when its signature (its chunk's bytes and records, its place,
   its contexts by value and its plan inputs) is. Stores end when fonts change. Line-break and
   hyphenation analyses of kept paragraphs follow the patch, each recording the shaping generation it
   was made from, so one left by a failed layout is never kept from.
@@ -1326,27 +1344,48 @@ the paragraph-local edit again.
   patch from that display's composition keeps its lines (`litryn_line_compose_patch`; for a
   completion, the patch of the stopped build its lines equal, `litryn_line_compose_origin_patch_get`); with a matching semantic signature its
   inspection regions, cells and stop sources are taken too, and word edges are classified again only
-  in segments holding a new cell.
+  in segments holding a new cell. The semantic signature's items are signed a piece per line, each
+  piece relative to itself and followed by its origin and first numbers relative to the page's, so
+  page equality keeps its meaning; a line the display took from the last display whose piece reads
+  the same items moved (`same_items`) takes that piece's bytes unread, its first numbers moved
+  (`taken_pieces`, `pageReuse`'s seventh count), and under verify every piece is signed and a taken one must be equal.
 - **Lines.** Each line has a position-free signature. On a page that matches nothing, a line equal to
   a last line, or built with exactly the records taking one would give, takes that line's display
   records moved. Where the composition's patch from the last display's composition keeps both lines
   in one region, the line is carried: its page references the range of the last display's chunk
   holding its records, moved by one difference per number and position, and they are not built
-  (`pageReuse`'s last count), unless a pass reads them (rules) or its page is better built flat. Its
+  (`pageReuse`'s sixth count), unless a pass reads them (rules) or its page is better built flat. Its
   styles keep their numbering by one difference, merged with the line before at its first only.
+  Its page's bases take its least numbers from those the last display kept for the line it was,
+  moved by the same differences, so a carried line's records are not read for them; the display
+  keeps each packed line's least numbers in turn. Nothing reads a carried line's slots of the
+  capture's flat records before they are built, so they are not cleared.
   Under verify its records are built as well and a piece or base differing from theirs refuses. Its
   cells and regions are taken, moved by one difference per kind, when the line is
   proved to read the same chunks at the same places with equal cluster count and logical length, its
-  block start, baseline and end moved by one amount. Taken regions and cells stand as ranges of the
+  block start, baseline and end moved by one amount. So are the lines of a page that matched the last
+  display's while its semantic signature did not, each against the line at its place there
+  (`litryn_line_moves_add_pages`): the page after a paragraph being typed in reads that paragraph's
+  end, and only its first line is new. Taken regions and cells stand as ranges of the
   last capture's chunks, one range for consecutive lines moved alike, admitted by each range's
   extent and line boxes (moved with it, or a column holding its cells' height) rather than record
   by record; the indexes count the records they still read (`checked_regions`, `checked_cells`). Gap placements, empty paragraphs and
   other cell kinds are built. Glyph outlines are bounded only for what the inspection capture builds: none for
   a page whose regions are taken, none for a moved line whose regions pass on
-  (`litryn_inspection_passing_lines`, the same proof the capture makes).
+  (`litryn_inspection_passing_lines`, the same proof the capture makes). Each chunk of regions or
+  cells keeps a table of its lines (where each starts, its extent and the kinds it holds), so a moved
+  line is found, admitted and its range's extent joined line by line without reading its records,
+  and the inspection packet measures a line held whole by a table the same way; the tables cost
+  each chunk about one extent per line. Under verify the capture from nothing compares equal.
 - **Page records** live in immutable reference-counted chunks read through a page directory of bases,
   numbers relative to their page and run in 32-bit fields (a width refused past, never truncated);
-  consumers walk pages by cursor and hold no pointer into another generation. A matched page
+  consumers walk pages by cursor and hold no pointer into another generation. A chunk packs its
+  records: a cluster in 52 bytes and a draw in 40, starts and origins in 40 bits (128 inches either
+  side of the paper's origin), widths and advances in 32 (half an inch), lines, ordinals and counts in
+  16, faces and horizontal scales numbered in the chunk's own lists, and a cluster's spacing terms,
+  zero for most, kept beside it only when one is not. A record any of whose values would not fit is
+  kept whole, so packing is exact for every record (the view counts those, none for ordinary text);
+  under verify every page read back through its directory equals the records its capture built. A matched page
   references the last capture's chunk; staging takes references before commitment and a failed build
   releases exactly those. Indexes are assembled from page chunks checked by summary, page box, line
   boxes and seams; a segment may stand for a range of a chunk, and a display page may be up to eight
@@ -1364,7 +1403,8 @@ the paragraph-local edit again.
 The common keystroke, a character typed or deleted inside one paragraph, or a paragraph split or
 two joined, is taken without visiting other paragraphs' records when the paragraphs it replaced,
 [p, p + m) of the last build, became [p, p + n) of this one (one character: m = n = 1; Enter
-inside a paragraph: m = 1, n = 2; Backspace at a paragraph's start: m = 2, n = 1) and their lines
+inside a paragraph: m = 1, n = 2; Backspace at a paragraph's start: m = 2, n = 1; paragraphs added
+or taken away whole: an unchanged one beside them is in the range on both sides) and their lines
 keep their count and places. Two exact proofs; when either fails the full build runs unchanged:
 
 1. *Structural*: every paragraph outside the range has the last build's records, at its index
@@ -1388,11 +1428,31 @@ composer (earlier paragraphs restored unkeyed, the range searched from its curso
 restored at their index moved when the range leaves the same cursor), geometry and display,
 inspection targets, page semantics, the face selection's fallback marks and the sections take that
 statement. With m = n = 1 realization and the evaluated view take it too, and the semantic lists are
-the last ones; a split or join realizes the story and collects its lists again. The snapshot's `paragraphEdits` counts each story's outcome
+the last ones; a split or join realizes the story again.
+
+The questions the face selection asks of the whole document, which catalogue families its literal
+`font-family` and `math-font` values name, which `font-family` lists it writes, whether its text
+sets maths or holds Lua and whether it or a library has code, are answered once and kept with their
+revision. An edit made as one splice inside a story's text keeps them when neither the paragraphs
+it removed nor those it made hold maths, an equation, Lua, a `\verb` or `\verbatim` with a body, or
+a binding whose name is one segment as long as `font-family` or
+`math-font` (no byte is read, so the removed paragraphs, of the revision before, are judged alike);
+any other edit, a book, another file's edit, a library change or the full control answers them
+from the whole document again, and verification answers them again at every revision and refuses
+a kept answer that differs.
+
+The inspection targets and the semantic lists read records and logical positions, never lines, so
+the structural proof alone moves them, when the placement proof fails too (a paragraph split in
+spaced text moves every later line). The semantic lists keep a mark per paragraph (their lengths,
+the language read, its tag); the range is collected again when no structure is open at either end
+of it and nothing in it, then or now, carries a figure, a caption, an object, a note or a note's
+mark to a later paragraph, and the lists past it are the last ones with each tag, byte offset and
+logical position moved. A link or span reaching either end, or a language read past the range
+that changed, collects them whole. The snapshot's `paragraphEdits` counts each story's outcome
 (`litryn_paragraph_edit_outcome`: none, taken, or the first failed part), the composer's
-(`litryn_paragraph_splice`) and each stage that took it (`litryn_paragraph_stage`). A Text's kept
-admission answer is no authority: a text edit re-runs the scoped query when planned, and verify
-queries every Text.
+(`litryn_paragraph_splice`), each stage that took it (`litryn_paragraph_stage`) and the paragraphs
+whose semantic lists were made rather than moved. A Text's kept admission answer is no authority: a
+text edit re-runs the scoped query when planned, and verify queries every Text.
 
 The compile builds one graph (`litryn_publication_compile_request.counted`). When the last ready
 composition continued a flow, grew a frame or placed text written in text, stood no object with a
@@ -1406,6 +1466,42 @@ story has calls, or neither the speculation nor its estimate is kept, the minimu
 declare the same faces and read the same. A graph computes a frame's column boxes once per
 geometry: a frame whose boxes one of the last four computed frames gives takes them, so a flow's
 facing pages cost two computations.
+
+#### The first pass's pages
+
+Text that shows page numbers is composed with an assumed page for each target, then with the pages
+that composition set them on ([LANGUAGE](LANGUAGE.md#link-ref)). The first composition gives
+nothing else, so an edit that cannot change its pages needs only the second. The session keeps them
+(`litryn_publication_first_pages`) with the revision they are of, and the next compile begins with
+them when they are of the revision before the edit. They stand when, in every story the edit has
+captured again:
+
+1. one paragraph's records alone changed, a plain one by the paragraph-local edit's structural
+   proof, whatever else its story holds. A heading, a caption, a paragraph with a note, an object
+   or generated text, and one a target stands in, are not plain, and the proof takes no edit in a
+   story with notes;
+2. the story's own text holds no `\page-number` or `\page-count`, which is found by its place in the
+   text;
+3. the paragraph's line breaks are its measure's alone, every place the story's text can go to has
+   that measure, and had it in the first composition, with nothing to go around;
+4. it has as many lines as before, each as high above and below its baseline
+   (`litryn_paragraph_optimizer_request.hold`).
+
+Then every line of the first composition stands where it stood. The paragraph's line breaks show
+whether they do before anything is placed; when they do not, or a record shows it earlier, that
+composition stops, the retained story results are put back, and both are run. The result is a
+function of the source alone either way: under verify a cold compile's first composition must set
+the pages held. A change of a library's or a picture's bytes, trust
+given, and text going around an object written in text keep none. The report's `first_pages_held`
+says which way a compile took, and `page_pass_searches` the paragraphs the compositions before the
+last searched: none when the pages were held.
+
+Measured in the editor's worker, a contents over 20 and 100 chapters (about 40 and 200 pages) and a
+letter typed at a time near the middle, against the same contents without page numbers: its page
+numbers cost a letter 0.8 ms of processor time and 33 MB of peak memory at 40 pages, and 6.4 ms and
+137 MB at 200. That is the second composition and its plans; the first is not composed again. A
+story keeps one plan store for its compositions: a third for those after the first saved no search
+once the first's pages were held, and cost up to 164 MB.
 
 #### Not built
 
@@ -1454,14 +1550,20 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   A line moved from the last publication is that line's unit there, the rest after it likewise when
   its bytes are; so after an Enter only the moved lines' headers (their new places) travel with the
   changed paragraph, not every later page's paint. The snapshot (version 6) is
-  position-relative, per paragraph chunks with bases bound per unit. A story's bindings (each chunk's
-  bases less the previous chunk's) and the edit targets (each start less the previous target's end)
+  position-relative, per paragraph chunks with bases bound per unit; a chunk's source base is its
+  least source position (authored text or source trivia), and a generated origin, which is none, is
+  written as it is, so an edit before a chunk holding a note's mark leaves its bytes. A story's
+  bindings (each chunk's bases less the previous chunk's) and the edit targets (each start less the previous target's end)
   are lists of units ending with null, cut after a paragraph whose first 16 text bytes hash to one
   value in 32, or after 128 paragraphs: a cut depends on its paragraph alone, so a typed character
   changes the unit holding it and the next binding unit, and a paragraph inserted moves no later cut.
   The story's typography contexts are units too, ending with null, each from the context its
   bindings unit's first chunk is based on, a supplier's basis in its own unit written as -(1 + its
   place there): a paragraph inserted changes the units of its own contexts, not every later one.
+  The producer writes only those: at capture each context unit is compared, value by value, with
+  the last presentation's unit at the same place and the one as far from the end, and an equal one
+  keeps its written bytes, which the snapshot refers to unread. The sections reply then states a
+  unit equal to any of the last publication's units, by content, as that unit.
   The reader rebinds it to version 3 first (`litrynExpandSnapshot`), and
   `LITRYN_SNAPSHOT_SEGMENTS=off` emits version 3 as the same-build control. A page's section tag
   never names the publication, so a
@@ -1500,6 +1602,19 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   (`litryn_native_publication_unit_reuse`), and the worker sends a `LITRYNR1` reference run for them
   when the host holds that generation, else literal units straight from the publication's buffers.
   Under `verify` it compares every reference with the whole last sections and stops on a difference.
+  The packet units' bytes are the publication's inspection and interaction records encoded, so the
+  worker keeps only their lengths: a new unit is made without its bytes, those of a kept unit go once
+  the response is written, a reference needs none, and a unit written literally is encoded again
+  from the current publication's records as the writer reaches it
+  (`litryn_native_publication_piece_bytes`): with the rest of its page, or, where the writer reads on
+  from page to page, with up to sixteen pages at a time. The last call's are let go, so the packet
+  never stands whole in memory. A repainted page's paint becomes its retained unit as the SVG writer
+  finishes the page and is taken out of the SVG then (`litryn_text_svg_paging.take`), so the SVG
+  never holds every page's paint beside those units. A unit's bytes, kept or encoded again,
+  are only ever its own publication's: a render is never replayed, and a render of an older
+  revision is refused. Under `verify` each release first encodes the units again and compares them
+  with the bytes it lets go, refusing the next render on a difference; `LITRYN_RETAINED_BYTES=keep`
+  keeps them, the same-build control.
 - **Reference runs.** A `LITRYNR1` directory has 16-byte entries: a literal unit's kind and length, or
   a run (1 + the index of its first unit in the host's last sections, kind 0xFFFF, a count of at least
   one) of units consecutive there; equal empty and plain units join runs. The host refuses a zero
@@ -1536,7 +1651,9 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
 - **Source deltas.** A reply carrying source names it (`sourceName`); the transport sends the newest
   it holds as `X-Litryn-Source`, and when the host remembers it (the last four,
   `apps/editor/host/source_delta.mjs`) the reply carries `sourceDelta`: base, a byte range and its
-  bytes, a UTF-16 range and its projection, and both lengths. The transport rebuilds both and refuses a delta against a
+  bytes, a UTF-16 range and its projection, both lengths, and the atoms (EDITOR_APP "Source
+  projection") between the ones kept of the base's at each end, the end's moved by the change in
+  units and bytes. The transport (`apps/editor/src/source_delta.ts`) rebuilds all three and refuses a delta against a
   base it did not send; replays, the state route and the service worker get whole source. Arbitrary
   bytes and split surrogates rebuild exactly (`tests/editor_transport.mjs`,
   `tests/editor_update_host.mjs`); `LITRYN_SOURCE_DELTA=off` sends source whole.
@@ -1563,14 +1680,27 @@ every page after them is taken whole, as when a typed character's paragraph runs
 every page is exact: the capture builds the changed pages alone, as a whole one would, and leaves
 none for a completion to build again. A kept story
 result serves a request only when it is whole or stopped no earlier. A stopped result keeps the
-story's last whole one beside it, and a capture asked for more pages than the stopped one holds
-(a completion, or a stop raised for another text) takes its pages and lines from that whole one,
-since the stopped one has no records past its stop. Serialization keeps the units alike: the first
+story's last whole one beside it, and every capture after it (the next edit's, a completion, a stop
+raised for another text) takes its pages and lines from that whole one, since the stopped one has no
+records past its stop. Its composition keeps a patch from the whole one's composed across the
+stopped ones' builds between (`litryn_line_compose_reach_get`), which proves what it takes as its own
+patch would: a burst of keys after one that left pages pending captures each like the first.
+Serialization keeps the units alike: the first
 publication to leave pages pending after a whole one holds that one's pages, packet units, stories
 and lines (`litryn_publication_retention.whole`) before writing over its own, until a publication is
 whole again, and a publication whose stories' records were mostly taken from those captures proves
 its pages and lines the same from them, so a completion writes only what is new and the wire still
-refers only to units the last sections held (each found by the unit itself). A pending page's paint
+refers only to units the last sections held (each found by the unit itself). A stopped capture
+that read the story's last whole capture (or none) keeps its layout past the stop
+(`litryn_text_layout_continuation`: its composition, placement, glyph geometry and the state its
+display read), held by the story's stopped result with the result it read and counted in the story
+store's retained bytes; a capture of the same story key, reads and plan store wanting more pages
+continues it, reading the graph and realization made again from the same source and the
+presentation the stopped capture read, and only its display is captured (`pageReuse`'s eighth
+count): after a burst of keys, the last one's. A layout that has since changed the plan
+store's shaping or kept lines leaves it unread; a capture that does not continue it, one that leaves
+the story whole, a change of page key and a publication that neither makes nor takes it (a newer
+revision, a cancelled completion) drop it. A pending page's paint
 stays the last publication's. Output (PDF, a standalone
 page, facts) is of whole stories and refuses a stopped one.
 
@@ -1583,11 +1713,13 @@ fieldset work in flight disables, taking its focus), the page asks for the next 
 are pending and the session is not yet quiet, it looks again 250 ms later, since not every end of
 activity starts the wait again),
 which doubles the exact pages, the last one whole (`core/session_queue.ts`). A batch runs between
-requests, so input waits at most for the one in flight; a batch answered while a gesture begun after
+requests, so input waits at most for the one in flight, none of it refused (EDITOR_APP "One keyboard
+owner"); a batch answered while a gesture begun after
 it was asked is under way is installed when the gesture ends, so the gesture keeps its publication;
-and a completion the page no longer shows is never installed. A publication of the revision shown keeps the caret where it stands when each of
-its stops holds the same place, rather than taking the edit's relocation again, so a press waiting
-on a pending page stays where it was taken. Output and Find, which read every page, complete every
+and a completion the page no longer shows is never installed. A publication of the revision shown
+keeps the caret where it stands when each of its stops holds the same place, rather than taking the
+edit's relocation again, so a press waiting on a pending page stays where it was taken; a caret the
+person took away (Escape, a press on no text, Document Settings) it leaves away. Output and Find, which read every page, complete every
 page first and wait until the page shows them with the session idle (`completePages`, the commands'
 `whole` wait), on the session's transitions and the installation's end, never by looking again;
 Preflight and Export then wait for the graph that publication's showing reads, so they never refuse
@@ -1622,7 +1754,8 @@ again whole). A page with no last paint to keep is never pending: a capture whos
 the pages the session last painted with the same font resources
 (`litryn_publication_retention_painted`), as on a document's first publication or an edit that adds
 a page, is made whole at once, the second cause. The snapshot's `pendingPages` states the pages
-left pending, the compositions made again for a raised stop, and the two causes' counts.
+left pending, the compositions made again for a raised stop, the two causes' counts, and the
+pending pages' lines whose geometry was taken from an earlier capture rather than built.
 
 Oracles: under verify, a stopped capture equals a whole cold one on every exact page (display
 records, with the cold one's exact-line orders ranked the same way, `litryn_text_display_prefix_equal`;

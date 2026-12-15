@@ -19,9 +19,11 @@ await fs.copyFile(
 );
 // An address-space limit would refuse a sanitizer's shadow memory: there the cases run unlimited.
 // macOS enforces no address-space limit: there the peak resident size is held to the same 1 GiB.
+// Windows has neither a shell's limit nor its reading of the peak: there they run unlimited too.
 const sanitized = (await fs.readFile(litryn)).includes('__asan_init');
+const windows = process.platform === 'win32';
 const limit = sanitized ? '' : process.platform === 'darwin' ? '/usr/bin/time -l ' : '';
-const addressLimit = !sanitized && process.platform !== 'darwin';
+const addressLimit = !sanitized && !windows && process.platform !== 'darwin';
 const words = (
     'harbour lighthouse breakwater anchorage mooring navigation tarpaulin unloading quayside ' +
     'longshoreman composition typography justification hyphenation paragraph measure mysterious ' +
@@ -58,17 +60,20 @@ for (const { name, count, a, b, kerning } of cases) {
             `\\story(s, through: [a, b]){${prose(count)}}\n`,
     );
     const began = performance.now();
-    const result = spawnSync(
-        '/bin/sh',
-        [
-            '-c',
-            `${addressLimit ? 'ulimit -v 1048576 && ' : ''}exec ${limit}"$0" compile "$1" -o "$2"`,
-            litryn,
-            source,
-            output,
-        ],
-        { encoding: 'utf8', maxBuffer: 1 << 26, timeout: 120000 },
-    );
+    const options = { encoding: 'utf8', maxBuffer: 1 << 26, timeout: 120000 };
+    const result = windows
+        ? spawnSync(litryn, ['compile', source, '-o', output], options)
+        : spawnSync(
+              '/bin/sh',
+              [
+                  '-c',
+                  `${addressLimit ? 'ulimit -v 1048576 && ' : ''}exec ${limit}"$0" compile "$1" -o "$2"`,
+                  litryn,
+                  source,
+                  output,
+              ],
+              options,
+          );
     assert.ok(
         result.status === 0,
         `${name}: exit ${result.status} ${result.signal ?? ''} ${result.stderr}`,

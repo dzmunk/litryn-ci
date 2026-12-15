@@ -197,7 +197,6 @@ and the maintainer deferred them; every other item LANGUAGE marks not implemente
 | Construct | Design | Until then |
 | --- | --- | --- |
 | Running heads in a text owner's own text | [Layout-dependent fields](#layout-dependent-fields-in-body-text) | Refused, located; in repeated text they work ([LANGUAGE](LANGUAGE.md#link-ref)) |
-| Per-level `entry-style` for `\contents` | [Layout-dependent fields](#layout-dependent-fields-in-body-text) | An unknown option; a `for: \contents` style sets the entries |
 | Citations, bibliography, index and glossary | [Citations](#citations-and-bibliography) | The names `cite`, `bibliography`, `index` and `glossary` are reserved only ([SCRIPTING](SCRIPTING.md#commands)) |
 | Conformance claims for tagged output | [Conformance](#tagged-output-conformance) | The tagged profile exists; no standard is claimed |
 | Input bounds, documentation strings, record and repeated Content inputs | [Signatures](#richer-command-signatures) | No spelling; LANGUAGE's own input types are not this item |
@@ -214,14 +213,13 @@ workspace designs follow with their own dependencies, and PDF/X-1a comes last.
 
 ### Layout-dependent fields in body text
 
-**Design:** running heads in a text owner's own text, and a per-level `entry-style` for `\contents`,
-resolve by the bounded recomposition page references use (`page_references_settle`): a deterministic
-comparison, a width change that alters pagination counting as one iteration, and a document built to
-oscillate reporting nonconvergence and blocking output rather than guessing. Callbacks never query
-final layout. **Initial use:** a running head in a chapter's opening paragraph; a contents list
-styling its level-1 entries apart. **Owner:** `src/semantic_index.c`, `app/publication_compile.c`.
-**Acceptance:** convergence within the bound on the report; output independent of edit history;
-sizing and final passes agree.
+**Design:** running heads in a text owner's own text resolve by the bounded recomposition page
+references use (`page_references_settle`): a deterministic comparison, a width change that alters
+pagination counting as one iteration, and a document built to oscillate reporting nonconvergence and
+blocking output rather than guessing. Callbacks never query final layout. **Initial use:** a running
+head in a chapter's opening paragraph. **Owner:** `src/semantic_index.c`,
+`app/publication_compile.c`. **Acceptance:** convergence within the bound on the report; output
+independent of edit history; sizing and final passes agree.
 
 ### Citations and bibliography
 
@@ -271,7 +269,7 @@ stays deterministic; Fit and planners write exact values or refuse.
 documented workspace preference writing the same plans. Cleanup removes only objects provably
 written by a helper and still unedited, and otherwise refuses. Rendering, Open, export, recovery,
 Undo and Redo never invoke it. **Initial use:** keep a finite article's frame fitted while typing.
-**Owner:** `app/frame_fit.c`, `app/editor_session.c`. **Acceptance:** every write is one Undo step
+**Owner:** `app/frame_fit.c`, `app/editor_session_objects.c`. **Acceptance:** every write is one Undo step
 with exact unrelated bytes; standalone output is identical with the preference on or off; stale
 measurement refuses.
 
@@ -304,15 +302,133 @@ pages install lazily, only under a separately designed authority rule. What
   for input rather than finished before it.
 - *Mark units.* Kind 5, one per page with marks: each problem's code, severity, page-relative box
   and source range relative to the page. Marks grant no authority.
-- *Remaining whole-story stages.* Shared text and per-paragraph lists in place of story-wide arrays;
-  prefix sums in the line-flow engine; the graph kept across prepares; per-page scene and
-  serialization comparison across several stories; the SVG writer and packet units made per page
-  without a growing buffer; the worker's queried indexes built per page; change-only installation.
+- *Whole-story stages:* [a letter's cost free of the document's length](#a-letters-cost-free-of-the-documents-length).
 
 **Owner:**
-`app/publication_compile.c`, `app/native_publication.c`, `app/native_snapshot.js`. **Acceptance:**
+`app/publication_compile.c`, `app/native_publication.c`, `app/native_publication_output.c`,
+`app/native_snapshot.js`. **Acceptance:**
 the [visual-first targets](EDITOR_PERFORMANCE.md#visual-first-endpoint-definitions) on the frozen
 fixtures, with cold equality kept.
+
+### A letter's cost free of the document's length
+
+A letter that keeps its lines is proved to change one paragraph and one page
+([PUBLISHING](PUBLISHING.md#the-paragraph-local-edit)), but each stage then makes its tables for the
+whole story again. At 256 pages with two in view, one letter takes the native worker 366 M
+instructions and about 180 ms, and allocates 223 MB; at 16 pages 31 M, 9 ms and 19 MB. The growth is
+about a hundred loops, the largest a twentieth of it, so it is the tables that must go. The
+[targets](EDITOR_PERFORMANCE.md#responsiveness) are in time on the screen; these figures are the
+worker's processor time alone.
+
+**Design:** two persistent sequences replace the story-wide arrays. An edit makes new leaves for what
+it changed and the path above them; the rest is the last publication's, shared. A node is never
+written once published and points to no request, graph or realization: readers are given those.
+
+- *Paragraphs.* An entry per paragraph refers to its records of each stage, numbered from the
+  paragraph's own start, as most stages keep them already. A node sums its entries' bytes, items,
+  glyphs, clusters and lines, so a record's number in the story is the sums before it plus its own.
+  It also sums what is asked of the whole story: whether it holds maths, a decoration, a soft hyphen,
+  a reference, or text needing a release family.
+- *Pages.* An entry per page has its state (exact, pending with paint, or blank); its *placement*,
+  always this revision's: lines, frames and boxes; its *records*, absent while pending: display,
+  regions, cells and signatures; and its *shown units*, which a pending page has from an earlier
+  publication. Nodes sum placed lines and held records apart.
+- `src/blocks.h` is such a sequence, used by the syntax tree. It sums three numbers and needs more.
+
+**Steps.** Each lands alone, equal to the full recomputation, and makes a letter cheaper by itself.
+A letter is one at the end of numbered prose, counted in the worker's instructions; the prose's
+paginate writes a 0.75in margin, so that its pages hold what they did before the default became
+1in (at 1in, each paragraph takes a third line and 256 pages become 384). A step's growth
+is what of a letter at 256 pages grows with the document's length, from a profile of 14 letters at
+16 and 256 pages after step 2: about 311 M of 324 M. A step that has landed shows what a letter
+measured at 16, 100 and 256 pages before and after it.
+
+| Step | Growth at 256 pages | Measured | Main risk |
+| --- | --- | --- | --- |
+| 1. The place a source position has in the text is read from the end, past every paragraph whose reach rules it out, not from every mapping (`litryn_text_source_position`) | — | Landed: 31.0, 182.9 and 366.4 to 29.1, 170.8 and 335.7 M (−6, −7 and −8 %) | mappings out of source order: held to the reading of every mapping in `test_text_itemize.c` |
+| 2. The loops of the line composer's results that read every paragraph or line: composition, justification, scaling, tracking, protrusion | 28.6 M left, about 13 M of it the copies that stay | Landed: 29.1, 138.2 and 335.7 to 28.4, 133.8 and 324.4 M (−2, −3 and −3 %) | a check narrowed past a line it must read |
+| 3. The questions asked of the whole document's fonts and maths, answered once for what they depend on; then shaping, itemization, breaks, hyphenation and realized text | 57 M (17 %): the font questions 20, shaping 18, the layout's own loops 8, analysis 5, hyphenation 4 | In part, the font questions: 29.1, 138.5 and 336.2 to 27.3, 126.3 and 304.8 M (−6, −9 and −9 %) | an answer kept past a change to a font or a maths construct: held to the whole document's under verification, and in `test_editor_session_typography.c` |
+| 4. After exact pages land: the page sequence, under the reply's directory and the units kept between replies | 90 M (28 %): serialization 48, the sections reply 42 | — | a page's state changes while its records do not |
+| 5. Line and glyph geometry, flow and display | 56 M (17 %): flow 16, line geometry 15, glyph geometry 15, display 6 | — | a number left absolute is wrong only after an edit before it |
+| 6. The scene, and the capture's own tables | 25 M (8 %) | — | paint order |
+| 7. Regions, cells, targets and semantic lists | 43 M (13 %): edit capture 15, visual targets 12, inspection bands 9, page semantics 8 | — | records that name each other across paragraphs: a note and its mark, a link over two |
+
+The rest, about 20 M, is the preview graph (12 M) and loops too small to list. The order is 3, 5
+and 7; 4 follows exact pages.
+
+**Step 2 keeps copied arrays.** Of a letter's growth in the line composer's stages at 256 pages,
+copying kept paragraphs' records and moving their numbers is about 13 M instructions, 4 % of the
+letter; loops that read every paragraph or line are the rest, which a sequence would not remove by
+itself. A sequence would save at most the copies and change every reader that indexes lines, so
+the arrays stay, copied with their tail moved, and step 2 removes the loops: the fast search's
+check of its spaces reads its own paragraph's lines, and a lazy search measures a paragraph's runs
+when it comes to them, their distances counted from the paragraph's start. The loops left are
+each small and are not pursued: the optimizer's renumbering in its build (2.8 M at 256 pages),
+the check of kept paragraphs' bases and lines (2.9 M), restoring kept plans (1.7 M), protrusion
+(1.7 M), expansion's line bodies (1.4 M), the spacing view (1.2 M) and tracking (1.1 M); about
+8 M of them could go.
+
+**Memory at 256 pages:** the session holds 678 MB idle, and a letter's peak is 85 MB above that. The
+records are most of it and stay as they are. The nodes add about 2 MB. A letter's allocation and peak
+should fall to a few megabytes, which the [capacity requirement](EDITOR_PERFORMANCE.md#capacity) asks
+of every edit; the last whole publication, kept beside a stopped one, goes with step 4.
+
+**A step is stopped, and the plan reconsidered before the next,** when it gives less than half its
+share; when idle memory at 256 pages rises by more than 2 %, or compiling takes more than 1 % longer;
+when a key at 16 pages is dearer; or when an oracle would have to be weakened.
+
+**Objections, and what they changed:**
+
+- *A pending page is placed but shows another publication's paint.* The entry has the parts and the
+  state above, and two entries are compared by the state too.
+- *The number of a region or cell depends on which pages are exact.* Placed and held sums are apart,
+  and a held number never passes between publications without its page.
+- *A page's lines are not one range: columns, notes, repeated rows.* The entry lists its line ranges,
+  each from the page's first line, with notes counted by a sum of their own. A letter changes none. A
+  line added moves later pages in any case; in a table it also changes the pages repeating its rows.
+- *Reading order is a rank over the whole story.* It becomes a rank in the page plus a sum.
+- *A page reads past its own lines: its first line's signature takes the end of the paragraph before.*
+  The proof names the page after a changed paragraph's last one too, and its lines are proved against
+  their old places.
+- *A shared node proves equality, an unshared one nothing.* The reply compares the contents of every
+  entry that differs.
+- *A completion writes in place today.* It makes new entries and a new root; the old root stays until
+  the page has installed the new one, and a cancelled completion drops its own. A pending entry refers
+  to the last records its page had, which only matching may read.
+- *Exact pages stop records, not composition.* Accepted: a key that adds a page still places every
+  later one, about 3 M instructions a page, and no step here shortens that: that is
+  [its own design](#the-page-in-view-before-the-rest-is-placed). Nor does any shorten a key in one very
+  long paragraph, which is the line composer's.
+- *The costliest readers should come last, and PDF and facts need no sequence.* The order above; those
+  two read every page and get an iterator.
+
+**Acceptance:** per step, records visited for a letter equal at two document lengths in a permanent
+test; every sequence equal to the cold build's, record by record, under verify and over the edit
+sweep, with pending pages before, between and after exact ones, through a completion and a cancelled
+one; each allocation failing in turn while nodes are shared with the publication on screen.
+
+### The page in view before the rest is placed
+
+A key that adds a line or a page moves every later page. With exact pages the later ones' records are
+left out, but the whole text is still composed and placed before the answer: about 3 M instructions a
+page, so some 0.7 G at 256 pages, felt as a stop each time a page fills.
+
+**Design:** place up to the page in view, answer, then place the rest. A page not yet reached has a
+state of its own, *not placed*: pending promises a page's exact number and lines, which this cannot.
+Until the rest is placed, the last publication's page count and later pages stay, marked so, and the
+scroll height does not jump. Such a page grants no edit; Show on Page and page numbers wait for it. A
+completion continues the placement before the records, and output and Find wait for both.
+
+**Where the page in view reads later ones, everything is placed first,** decided from the document and
+counted: `\page-count`; a reference to a later page, with `\contents` before the text; endnotes; a
+balanced last frame; a note's mark that moved; a story placed by the page count; sides under a
+binding; a later story that raises an earlier one's stop; a page ending inside a chain of
+`keep-with-next` or a table. Text that moves under the caret afterwards is worse than a later answer.
+
+**Owner:** `src/text_layout.c`, `app/native_publication_flow.c`, with the page table and sections.
+**Acceptance:** every page shown early equals the whole placement's page or was marked as not final,
+over every example and the edit sweep; the key's work for a page in view equal at two document
+lengths.
 
 ### Further compositing
 
@@ -357,6 +473,15 @@ resolution exceeds the threshold. **Initial use:** a 24-megapixel photo placed 5
 settings.
 **Acceptance:** with the option off PDF bytes are unchanged; with it on the resampler is
 deterministic on every host and checked against an independent reference.
+
+### Reading a run of kept bytes as Latin-1
+
+**Design:** a quick fix at problem 3380 that rewrites one run, or every run in the file, as the
+UTF-8 of the same bytes read as Latin-1 or Windows-1252, one source transaction undone by one Undo;
+bytes outside the run are untouched. **Owner:** the quick-fix planner and `apps/editor`.
+**Until then:** a run is kept exactly, shown as one U+FFFD and a box of its bytes, and is deleted
+whole ([EDITING](EDITING.md#bytes-are-authority)). **Acceptance:** the Kept bytes example mended by the
+fix, its other bytes compared exactly, and Undo restoring the file's bytes.
 
 ### Print check: RGB images in a CMYK document
 

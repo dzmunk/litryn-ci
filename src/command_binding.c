@@ -1370,14 +1370,7 @@ static litryn_result bind(litryn_command_binding *b, const litryn_command_bind_r
         {
             if (ordered == b->signature->ordered)
             {
-                /* An empty body after a command that takes none means nothing. */
-                litryn_authored_node_info body;
-                TRY(litryn_authored_result_node(r->authored, entry.target, &body));
-                if (body.child_count == 0 && body.entry_count == 0 && body.flags == 0 &&
-                    body.issue_count == 0)
-                {
-                    continue;
-                }
+                /* A body after a command that takes none, `{}` included. */
                 return refuse(b, LITRYN_COMMAND_INPUT_COUNT, entry.target);
             }
             index = ordered++;

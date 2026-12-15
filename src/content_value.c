@@ -683,10 +683,10 @@ static const setting_spec list_settings[] = {{"kind", LITRYN_CONTENT_SETTING_SYM
                                              {"numbering", LITRYN_CONTENT_SETTING_STRING},
                                              {NULL, LITRYN_CONTENT_SETTING_SYMBOL}};
 /* A link's target is an id (a Symbol) or an address (a String), as in source. */
-static const setting_spec link_settings[] = {{"to", LITRYN_CONTENT_SETTING_STRING},
-                                             {"to", LITRYN_CONTENT_SETTING_SYMBOL},
+static const setting_spec link_settings[] = {{"target", LITRYN_CONTENT_SETTING_STRING},
+                                             {"target", LITRYN_CONTENT_SETTING_SYMBOL},
                                              {NULL, LITRYN_CONTENT_SETTING_SYMBOL}};
-static const setting_spec ref_settings[] = {{"to", LITRYN_CONTENT_SETTING_SYMBOL},
+static const setting_spec ref_settings[] = {{"target", LITRYN_CONTENT_SETTING_SYMBOL},
                                             {"show", LITRYN_CONTENT_SETTING_SYMBOL},
                                             {NULL, LITRYN_CONTENT_SETTING_SYMBOL}};
 /* `\\figure(id, kind, numbering, start, anchor, align, span, style, x, y)` (LANGUAGE §3, §5,
@@ -709,6 +709,9 @@ static const setting_spec space_settings[] = {{"kind", LITRYN_CONTENT_SETTING_SY
                                               {NULL, LITRYN_CONTENT_SETTING_SYMBOL}};
 static const setting_spec quote_settings[] = {{"style", LITRYN_CONTENT_SETTING_SYMBOL},
                                               {NULL, LITRYN_CONTENT_SETTING_SYMBOL}};
+/* The document's own (LITRYN_CONTENT_STAND_IN); no Lua constructor gives a verb a setting. */
+static const setting_spec literal_settings[] = {{"stand-in", LITRYN_CONTENT_SETTING_BOOLEAN},
+                                                {NULL, LITRYN_CONTENT_SETTING_SYMBOL}};
 static const setting_spec note_settings[] = {
     {"style", LITRYN_CONTENT_SETTING_SYMBOL},      {"numbering", LITRYN_CONTENT_SETTING_SYMBOL},
     {"numbering", LITRYN_CONTENT_SETTING_STRING},  {"start", LITRYN_CONTENT_SETTING_QUANTITY},
@@ -843,6 +846,10 @@ static bool line_key(const char *rest, litryn_content_setting_kind kind)
     if (!strcmp(rest, "width"))
     {
         return kind == LITRYN_CONTENT_SETTING_QUANTITY;
+    }
+    if (!strcmp(rest, "dash"))
+    {
+        return kind == LITRYN_CONTENT_SETTING_QUANTITY; /* One length, on and off alike. */
     }
     return !strncmp(rest, "dash.", 5) && index_segment(rest + 5, strlen(rest + 5), ULONG_MAX) &&
            kind == LITRYN_CONTENT_SETTING_QUANTITY;
@@ -996,18 +1003,19 @@ native_outcome(const litryn_content_builder *b, litryn_content_kind kind,
                const litryn_content_handle *children, size_t child_count,
                const litryn_content_setting *settings, size_t count, unsigned *level)
 {
-    const setting_spec *spec = kind == LITRYN_CONTENT_HEADING    ? heading_settings
-                               : kind == LITRYN_CONTENT_LIST     ? list_settings
-                               : kind == LITRYN_CONTENT_LINK     ? link_settings
-                               : kind == LITRYN_CONTENT_REF      ? ref_settings
-                               : kind == LITRYN_CONTENT_FIGURE   ? figure_settings
-                               : kind == LITRYN_CONTENT_SPACE    ? space_settings
-                               : kind == LITRYN_CONTENT_EQUATION ? equation_settings
-                               : kind == LITRYN_CONTENT_QUOTE    ? quote_settings
-                               : kind == LITRYN_CONTENT_CONTENTS ? contents_settings
-                               : kind == LITRYN_CONTENT_FOOTNOTE || kind == LITRYN_CONTENT_ENDNOTE
-                                   ? note_settings
-                                   : no_settings;
+    const setting_spec *spec =
+        kind == LITRYN_CONTENT_HEADING                                      ? heading_settings
+        : kind == LITRYN_CONTENT_LIST                                       ? list_settings
+        : kind == LITRYN_CONTENT_LINK                                       ? link_settings
+        : kind == LITRYN_CONTENT_REF                                        ? ref_settings
+        : kind == LITRYN_CONTENT_FIGURE                                     ? figure_settings
+        : kind == LITRYN_CONTENT_SPACE                                      ? space_settings
+        : kind == LITRYN_CONTENT_EQUATION                                   ? equation_settings
+        : kind == LITRYN_CONTENT_QUOTE                                      ? quote_settings
+        : kind == LITRYN_CONTENT_CONTENTS                                   ? contents_settings
+        : kind == LITRYN_CONTENT_FOOTNOTE || kind == LITRYN_CONTENT_ENDNOTE ? note_settings
+        : kind == LITRYN_CONTENT_VERB || kind == LITRYN_CONTENT_VERBATIM    ? literal_settings
+                                                                            : no_settings;
     for (size_t i = 0; i < count; ++i)
     {
         const litryn_content_setting *s = &settings[i];
@@ -1100,14 +1108,14 @@ native_outcome(const litryn_content_builder *b, litryn_content_kind kind,
             }
             break;
         case LITRYN_CONTENT_LINK:
-            if (child_count != 1 || !setting_named(settings, count, "to"))
+            if (child_count != 1 || !setting_named(settings, count, "target"))
             {
                 return LITRYN_CONTENT_INVALID_INPUT;
             }
             break;
         case LITRYN_CONTENT_REF:
             first = setting_named(settings, count, "show");
-            if (child_count != 0 || !setting_named(settings, count, "to") ||
+            if (child_count != 0 || !setting_named(settings, count, "target") ||
                 (first && !(first->text_length == 5 && !memcmp(first->text, "title", 5)) &&
                  !(first->text_length == 5 && !memcmp(first->text, "label", 5)) &&
                  !(first->text_length == 6 && !memcmp(first->text, "number", 6)) &&

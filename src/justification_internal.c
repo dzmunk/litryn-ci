@@ -777,6 +777,25 @@ unsigned char litryn_justification_flags(const litryn_justification_request *q, 
     return (unsigned char)((aligned ? 1u : 0u) | (fitted ? 2u : 0u) | (last ? 4u : 0u));
 }
 
+/* Moves the merge with the scalar table (discover) to the first one line `li` may hold. */
+static void seek_scalar(builder *b, size_t li)
+{
+    const size_t byte = b->input.lines[li].logical_start;
+    size_t hi = b->text.scalar_count;
+    while (b->scalar < hi)
+    {
+        const size_t mid = b->scalar + (hi - b->scalar) / 2;
+        if (litryn_typesetting_scalar_at(&b->text, mid).logical_start < byte)
+        {
+            b->scalar = mid + 1;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+}
+
 static litryn_result build(builder *b)
 {
     if (!b->request->reuse && !b->request->keep)
@@ -795,6 +814,7 @@ static litryn_result build(builder *b)
     }
     size_t opportunities = 0;
     size_t adjustments = 0;
+    bool passed = false; /* Kept paragraphs, whose scalars the merge has not read. */
     for (size_t li = 0; li < b->input.line_count;)
     {
         const size_t paragraph = b->input.lines[li].paragraph;
@@ -819,9 +839,15 @@ static litryn_result build(builder *b)
             x.segment.fragment_delta += fragment == SIZE_MAX ? 0 : fragment - was->first_fragment;
             b->report.work.lines += end - li;
             b->result->kept_lines += end - li;
+            passed = true;
         }
         else
         {
+            if (passed)
+            {
+                seek_scalar(b, li);
+                passed = false;
+            }
             x.fresh = true;
             x.line_at = b->result->lines.length;
             x.opportunity_at = b->result->opportunities.length;
@@ -1170,20 +1196,7 @@ litryn_result litryn_spacing_build_view(litryn_allocator allocator,
     }
     if (!request->composition && view->line_count)
     {
-        size_t hi = b.text.scalar_count;
-        size_t byte = view->lines[0].logical_start;
-        while (b.scalar < hi)
-        {
-            size_t mid = b.scalar + (hi - b.scalar) / 2;
-            if (litryn_typesetting_scalar_at(&b.text, mid).logical_start < byte)
-            {
-                b.scalar = mid + 1;
-            }
-            else
-            {
-                hi = mid;
-            }
-        }
+        seek_scalar(&b, 0);
     }
     TRY(litryn_allocate(allocator, sizeof(*b.result), _Alignof(litryn_justification_result),
                         (void **)&b.result));

@@ -757,7 +757,7 @@ static bool composed_shadow_text(litryn_font_opentype *fonts)
                   "\\page(p,width:6in,height:9in){\\group(" options "){" \
                   "\\frame(f,x:0in,y:0in,width:4in,height:1in)}}\n"
 #define RED_DOT "\\rectangle(x:0in,y:0in,width:0.2in,height:0.2in,fill:(r:200,g:40,b:40))"
-#define NO_DOT "\\rectangle(x:0in,y:0in,width:0.2in,height:0.2in)"
+#define NO_DOT "\\rectangle(x:0in,y:0in,width:0.2in,height:0.2in,stroke:none)"
     {
         litryn_vector with[3], without[3];
         CHECK(composed_create(&c, OBJECTED(RED_DOT, "glow:(paint:black,blur:1mm)"), fonts,

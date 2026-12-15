@@ -250,22 +250,9 @@ static bool refusals_are_located(void)
     /* Included twice: at the second; a malformed \include: at itself. */
     CHECK(refused_at("\\include(\"ch/one.litryn\")\n\\include(\"ch/one.litryn\")\n", 26,
                      LITRYN_PUBLISHING_HINT_INCLUDE_REPEATED));
+    /* Any body is one it does not take, an empty one too (LANGUAGE §12 "Tokens"). */
     CHECK(refused_at("\\include(\"ch/one.litryn\"){x}\n", 0, LITRYN_PUBLISHING_HINT_INCLUDE_FORM));
-    {
-        /* An empty {} after it means nothing (LANGUAGE §12). */
-        test_allocator_state memory = {0};
-        litryn_editor_session *s = NULL;
-        char ended[2048];
-        const char *at = strstr(main_file, "\\include(\"ch/one.litryn\")") +
-                         strlen("\\include(\"ch/one.litryn\")");
-        CHECK(snprintf(ended, sizeof(ended), "%.*s{}%s", (int)(at - main_file), main_file, at) <
-              (int)sizeof(ended));
-        CHECK(open_book(ended, chapter_one, chapter_two, &memory, &s) == LITRYN_OK);
-        litryn_live_report report;
-        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK && report.status == LITRYN_OK);
-        litryn_editor_session_destroy(s);
-        CHECK(!memory.live_count && !memory.metadata_error);
-    }
+    CHECK(refused_at("\\include(\"ch/one.litryn\"){}\n", 0, LITRYN_PUBLISHING_HINT_INCLUDE_FORM));
     return true;
 }
 
@@ -708,10 +695,7 @@ static bool warm_equals_cold(litryn_editor_session *s, const char *chapter,
  * story has edit targets and the chapter's has none. */
 static bool main_file_edits_in_book(void)
 {
-    /* Its session and a cold one at once hold more blocks than the default table. */
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     litryn_editor_session *s = NULL;
     CHECK(open_book(edit_main, edit_chapter, NULL, &memory, &s) == LITRYN_OK);
     /* The same text in one file has a target at the start of each of the three stories. */
@@ -874,6 +858,7 @@ static const char kinds_chapter[] =
     "\\let(gap: 2mm)\n"
     "\\style(aside, font-size: 9pt)\n"
     "\\style(for: \\heading(level: 2), numbering: \"{n}\")\n"
+    "\\style(for: \\caption, label-separator: \": \")\n"
     "\\artwork(side){\\frame(sd, x: 1in, y: 0.2in, width: 2in, height: 0.3in){Side}}\n"
     "\\page(plate, size: a6){\\frame(plate-box, x: 10mm, y: 10mm, width: 40mm, height: 20mm, "
     "columns: 2, gutter: gap){Plate}\n"
@@ -1278,6 +1263,10 @@ static void kind_command(const kind_row *row, bool chapter, const char *target, 
         case LITRYN_EDITOR_PARAGRAPH_STYLE:
             c->style = row->main_target ? row->main_target : "lead";
             break;
+        case LITRYN_EDITOR_PARAGRAPH_KIND:
+            c->paragraph_kind = LITRYN_LIVE_KIND_HEADING;
+            c->level = 2;
+            break;
         default:
             break;
     }
@@ -1285,10 +1274,7 @@ static void kind_command(const kind_row *row, bool chapter, const char *target, 
 
 static bool kinds_both_ways(bool within)
 {
-    /* Two books' sessions at once (warm and cold) hold more blocks than the default table. */
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     litryn_editor_session *s = NULL;
     CHECK(kinds_session(within, &memory, &s) == LITRYN_OK);
     {
@@ -1298,6 +1284,7 @@ static bool kinds_both_ways(bool within)
     }
     static const kind_row rows[] = {
         {LITRYN_EDITOR_PARAGRAPH_STYLE, NULL, NULL, false, NULL},
+        {LITRYN_EDITOR_PARAGRAPH_KIND, NULL, NULL, false, NULL},
         {LITRYN_EDITOR_PARAGRAPH_COMPOSITION, NULL, NULL, false, NULL},
         {LITRYN_EDITOR_SET_FORMAT, NULL, NULL, false, NULL},
         {LITRYN_EDITOR_TEXT_STYLE, NULL, NULL, false, NULL},
@@ -1332,6 +1319,7 @@ static bool kinds_both_ways(bool within)
         const bool visual = row->kind == LITRYN_EDITOR_SET_FORMAT ||
                             row->kind == LITRYN_EDITOR_TEXT_STYLE ||
                             row->kind == LITRYN_EDITOR_PARAGRAPH_STYLE ||
+                            row->kind == LITRYN_EDITOR_PARAGRAPH_KIND ||
                             row->kind == LITRYN_EDITOR_PARAGRAPH_COMPOSITION;
         const bool document = !visual && !row->main_target;
         /* The other file's record first (refused, nothing changed), then the session's own. */
@@ -1506,9 +1494,7 @@ static bool font_added_in_own_file(void)
         CHECK(lengths[i] > 0 && lengths[i] < sizeof(bytes[i]));
         fonts[i] = bytes[i];
     }
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     for (int within = 0; within < 2; ++within)
     {
         litryn_editor_session *s = NULL;
@@ -1585,9 +1571,7 @@ static bool generated_page(litryn_editor_session *s, bool own, char *out)
  * equal to cold. */
 static bool new_objects_both_ways(void)
 {
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     const litryn_quantity_length inch = {.absolute = {1, 1, false}, .em = {0, 1, false}};
     for (int within = 0; within < 2; ++within)
     {
@@ -1625,7 +1609,6 @@ static bool new_objects_both_ways(void)
                 litryn_publishing_graphic g = {.id = "",
                                                .page_id = page,
                                                .kind = LITRYN_PUBLISHING_RECTANGLE,
-                                               .rgb = {9, 9, 9},
                                                .lengths = {inch, inch, inch, inch, inch}};
                 litryn_editor_command c = {.sequence = sequence++,
                                            .revision = litryn_editor_session_state(s).revision,
@@ -1671,9 +1654,7 @@ static bool new_objects_both_ways(void)
  * reference page's paper whichever file holds it: only the own file changes, warm equal to cold. */
 static bool new_pages_both_ways(void)
 {
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     for (int within = 0; within < 2; ++within)
     {
         litryn_editor_session *s = NULL;
@@ -1783,9 +1764,7 @@ static bool page_order_both_ways(void)
     static const char *const written[2] = {
         "\\page(z, size: a6){}\n\\include(\"ch/one.litryn\")\n\\page(a, size: a6){}\n",
         "\\paginate(river){Below.}\n\\page(c1, size: a6){}\n"};
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     for (int within = 0; within < 2; ++within)
     {
         litryn_editor_session *s = NULL;
@@ -1850,9 +1829,7 @@ static bool fit_both_ways(void)
         "\\frame(c2, x: 10mm, y: 60mm, width: 60mm, height: 8mm)}\n"
         "\\story(saga, through: [c1]){One two three four five six seven eight nine ten eleven "
         "twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty.}\n";
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     for (int within = 0; within < 2; ++within)
     {
         for (unsigned action = 0; action < 2; ++action)
@@ -2025,7 +2002,7 @@ static bool page_tree_both_ways(void)
          NULL,
          "\\frame(?1, x: 22.7mm, y: 10mm, width: 60mm"},
         {LITRYN_PUBLISHING_TREE_DELETE, {"!3"}, NULL, NULL},
-        {LITRYN_PUBLISHING_TREE_DELETE, {"?3"}, NULL, "through: [?1])"},
+        {LITRYN_PUBLISHING_TREE_DELETE, {"?3"}, NULL, "through: ?1)"},
         {LITRYN_PUBLISHING_TREE_RENAME, {"!1"}, NULL, NULL},
         {LITRYN_PUBLISHING_TREE_RENAME, {"?1"}, NULL, "\\frame(renamed, x: 10mm"},
         {LITRYN_PUBLISHING_TREE_RENAME, {"?1"}, NULL, "through: [renamed, ?3]"},
@@ -2033,9 +2010,7 @@ static bool page_tree_both_ways(void)
         {LITRYN_PUBLISHING_TREE_RENAME, {"?9"}, NULL, "\\let(renamed: \\path{"},
         {LITRYN_PUBLISHING_TREE_RENAME, {"!9"}, NULL, NULL},
     };
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     for (int within = 0; within < 2; ++within)
     {
         litryn_editor_session *s = NULL;
@@ -2052,7 +2027,7 @@ static bool page_tree_both_ways(void)
         static const tree_row cross[2][2] = {
             {{LITRYN_PUBLISHING_TREE_DELETE, {"?2"}, NULL, "height: 8mm)\n\\frame(t3, x: 10mm"},
              {LITRYN_PUBLISHING_TREE_RENAME, {"?2"}, NULL, "\\frame(renamed, x: 10mm, y: 30mm"}},
-            {{LITRYN_PUBLISHING_TREE_DELETE, {"?2"}, NULL, "\\story(cross, through: [t2])"},
+            {{LITRYN_PUBLISHING_TREE_DELETE, {"?2"}, NULL, "\\story(cross, through: t2)"},
              {LITRYN_PUBLISHING_TREE_RENAME,
               {"?2"},
               NULL,
@@ -2060,7 +2035,7 @@ static bool page_tree_both_ways(void)
         };
         /* What the other file holds after a row commits; NULL: unchanged. */
         static const char *const cross_held[2][2] = {
-            {"\\story(cross, through: [c2])", "\\story(cross, through: [c2, renamed])"},
+            {"\\story(cross, through: c2)", "\\story(cross, through: [c2, renamed])"},
             {NULL, NULL}};
         const size_t count = sizeof(rows) / sizeof(rows[0]);
         for (size_t i = 0; i < count + 2; ++i)
@@ -2416,9 +2391,7 @@ static tools_request tools_tree(litryn_publishing_tree_action_kind action, const
  * `referenced`. Both ways. */
 static bool page_tree_tools_both_ways(void)
 {
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     const litryn_quantity_length zero = {.absolute = {0, 1, false}, .em = {0, 1, false}};
     const litryn_quantity_length inch = {.absolute = {1, 1, false}, .em = {0, 1, false}};
     const litryn_publishing_tree_refusal included = LITRYN_PUBLISHING_TREE_INCLUDED;
@@ -2589,12 +2562,59 @@ static bool page_tree_tools_both_ways(void)
     return true;
 }
 
+/* Captions' counter style is chosen as every counted kind's is: the chapter's `for: \\caption` is
+ * the book's, so in the main file's session its separator refuses `included` with both files kept,
+ * and in the chapter's session it commits. */
+static bool caption_counter_both_ways(void)
+{
+    for (int within = 0; within < 2; ++within)
+    {
+        test_allocator_state memory = {0};
+        litryn_editor_session *s = NULL;
+        CHECK(kinds_session(within, &memory, &s) == LITRYN_OK);
+        litryn_vector first = {0}; /* Grants trust, as facts_of does. */
+        CHECK(facts_of(s, &first));
+        litryn_vector_destroy(&first);
+        char own[8192];
+        char held[8192];
+        CHECK(both_files(s, within, own, held, sizeof(own)));
+        const litryn_editor_command c = {.sequence = 200,
+                                         .revision = litryn_editor_session_state(s).revision,
+                                         .kind = LITRYN_EDITOR_COUNTER_STYLE,
+                                         .style = "",
+                                         .furniture_field = 8,
+                                         .paragraph_choice = 4,
+                                         .text = " - ",
+                                         .length = 3};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK);
+        char own_after[8192];
+        char held_after[8192];
+        CHECK(both_files(s, within, own_after, held_after, sizeof(own_after)));
+        if (within)
+        {
+            CHECK(receipt.status == LITRYN_OK && receipt.update.committed);
+            CHECK(strstr(own_after, "label-separator: \" - \"") && !strcmp(held, held_after));
+        }
+        else
+        {
+            CHECK(receipt.status != LITRYN_OK &&
+                  receipt.tree_refusal == LITRYN_PUBLISHING_TREE_INCLUDED &&
+                  !receipt.update.committed && !strcmp(own, own_after) &&
+                  !strcmp(held, held_after));
+        }
+        litryn_editor_session_destroy(s);
+        CHECK(!memory.live_count && !memory.metadata_error);
+    }
+    return true;
+}
+
 static bool audited_kinds_both_ways(void)
 {
-    CHECK(kinds_both_ways(false) && kinds_both_ways(true) && non_printing_both_ways() &&
-          font_added_in_own_file() && new_objects_both_ways() && new_pages_both_ways() &&
-          new_page_copies_own_decorations() && page_order_both_ways() && fit_both_ways() &&
-          page_tree_both_ways() && page_tree_tools_both_ways());
+    CHECK(kinds_both_ways(false) && kinds_both_ways(true) && caption_counter_both_ways() &&
+          non_printing_both_ways() && font_added_in_own_file() && new_objects_both_ways() &&
+          new_pages_both_ways() && new_page_copies_own_decorations() && page_order_both_ways() &&
+          fit_both_ways() && page_tree_both_ways() && page_tree_tools_both_ways());
     puts("PASS every audited kind both ways in a book: the session's own record commits warm "
          "equal to cold, the other file's refuses included with every file unchanged");
     return true;
@@ -2753,10 +2773,7 @@ static bool rename_warm_equals_cold(litryn_editor_session *s, bool within,
 
 static bool rename_both_ways(bool within)
 {
-    /* Two book sessions live at once, warm and cold: more allocations than the default table. */
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     litryn_editor_session *s = NULL;
     CHECK(rename_session(within, &memory, &s));
     const char *own_label = within ? "weir" : "intro";
@@ -3019,7 +3036,7 @@ static bool delete_both_ways(bool within, bool reuse)
          {{"{\\frame(m1, x: 10mm, y: 10mm, width: 60mm, height: 8mm)\n"
            "\\frame(m2, x: 10mm, y: 30mm, width: 60mm, height: 8mm)\n",
            "{\n"},
-          {"[m1, c3]", "[c3]"}},
+          {"[m1, c3]", "c3"}},
          {{"[c1,m2,c2]", "[c1,c2]"}},
          0},
         /* The chapter's story named m3 alone: its list is emptied, its text stays. */
@@ -3034,7 +3051,7 @@ static bool delete_both_ways(bool within, bool reuse)
         /* The main file's spaced list loses c3. */
         {{"c3"},
          {{"\\frame(c3, x: 10mm, y: 50mm, width: 60mm, height: 8mm)\n", ""}},
-         {{"[m1, c3]", "[m1]"}},
+         {{"[m1, c3]", "m1"}},
          0},
         /* Its own story naming the main file's frame keeps it. */
         {{"c2"},
@@ -3060,11 +3077,7 @@ static bool delete_both_ways(bool within, bool reuse)
     }
     litryn_live_policy policy = session_policy();
     policy.native = &native;
-    /* Kept plans and pages hold more allocations at once than the default bookkeeping. */
-    static test_allocation tracking[1 << 16];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking,
-                                   .tracking_capacity = sizeof(tracking) / sizeof(*tracking)};
+    test_allocator_state memory = {0};
     litryn_editor_session *s = NULL;
     CHECK(delete_session(within, &policy, &memory, &s));
     CHECK(kinds_warm_equals_cold(s, within, &memory)); /* Trusts and prepares. */
@@ -3181,10 +3194,7 @@ static bool frame_delete_across_files(void)
  * including it, and a problem in the main file, stand at its start naming that file. */
 static bool within_its_book(void)
 {
-    /* A book session and its cold twins live at once: more allocations than the default table. */
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     litryn_editor_session *s = NULL;
     CHECK(open_within(main_file, chapter_one, &memory, &s) == LITRYN_OK);
     /* The same paths again change nothing; others refuse. */
@@ -3576,7 +3586,7 @@ static bool one_grant_for_the_book(void)
         "\\command(shout){ return doc.text(loud('hi')) }\n"
         "\\command(wrap, takes: inline){ return doc.content({doc.text("
         "'<'), body, doc.text('>')}) }\n"
-        "\\paginate(river){River \\shout{} and \\wrap{the \\strong{weir}}."
+        "\\paginate(river){River \\shout() and \\wrap{the \\strong{weir}}."
         "}\n";
     static const char calls[] = "\\paginate(opening){Opening \\shout, \\wrap{a \\emph{word}}.}\n"
                                 "\\include(\"ch/one.litryn\")\n";
@@ -4105,10 +4115,7 @@ static bool library_session_artworks(void)
         "\\let(rust: (r: 160, g: 70, b: 40), edition: \"Winter\")\n"
         "\\artwork(mark){\\rectangle(width: 3in, height: 1in, fill: rust)\n"
         "  \\frame(x: 0.1in, y: 0.1in, width: 2.5in, height: 0.6in){\\edition: \\body}}\n";
-    /* Three sessions at once, plans kept, hold more blocks than the default table. */
-    static test_allocation tracking[1 << 16];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 1 << 16};
+    test_allocator_state memory = {0};
     for (int reuse = 0; reuse < 2; ++reuse)
     {
         litryn_live_native_policy native = session_native;
@@ -4176,7 +4183,7 @@ static bool library_session_artworks(void)
 
 int main(void)
 {
-    test_allocator_state fonts = {0};
+    static test_allocator_state fonts;
     CHECK(session_fonts(&fonts));
     return composes_as_one_file() && refusals_are_located() && book_state_holds() &&
                    long_chapter_composes() && main_file_edits_in_book() && nested_includes() &&

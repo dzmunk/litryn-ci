@@ -4,6 +4,7 @@
 #include "test.h"
 #include "test_profile_check.h"
 #include "text_itemize.h"
+#include "utf8.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -261,11 +262,53 @@ static bool same_view(const litryn_text_itemization_view *a, const litryn_text_i
     return true;
 }
 
+/* Each source byte's place in the text, and past the last one's, against every mapping read. */
+static bool source_positions(const litryn_text_itemization_view *v)
+{
+    size_t end = 0;
+    for (size_t i = 0; i < v->mapping_count; ++i)
+    {
+        const litryn_text_mapping m = litryn_text_mapping_get(v, i);
+        const size_t last = m.origin.source_entry ? 0 : m.origin.start + m.origin.length;
+        end = last > end ? last : end;
+    }
+    for (size_t at = 0; at <= end + 2; ++at)
+    {
+        size_t expected = 0;
+        bool starts = false;
+        bool ends = false;
+        for (size_t i = 0; i < v->mapping_count; ++i)
+        {
+            const litryn_text_mapping m = litryn_text_mapping_get(v, i);
+            if (m.origin.source_entry || !m.origin.length)
+            {
+                continue;
+            }
+            ends = ends || m.origin.start + m.origin.length >= at;
+            if (m.origin.start <= at)
+            {
+                const size_t into = at - m.origin.start;
+                const size_t place =
+                    m.logical_start + (into < m.logical_length ? into : m.logical_length);
+                expected = place > expected ? place : expected;
+                starts = true;
+            }
+        }
+        size_t position = 0;
+        size_t visited = 0;
+        const bool found = litryn_text_source_position(v, at, &position, &visited);
+        CHECK(found == (starts && ends) && (!found || position == expected) &&
+              visited <= v->mapping_count);
+    }
+    return true;
+}
+
 /* The item search against a linear scan: every bound, every position from zero to past the text,
  * with no hint and with each item (and the count) as the hint, from every cursor (persistent empty
  * paragraphs' item-less chunks: test_content_realize). */
 static bool searches(const litryn_text_itemization_view *v)
 {
+    CHECK(source_positions(v));
     const litryn_text_item_bound bounds[] = {LITRYN_TEXT_ITEM_ENDS_PAST,
                                              LITRYN_TEXT_ITEM_ENDS_AT_OR_PAST,
                                              LITRYN_TEXT_ITEM_STARTS_AT_OR_PAST};
@@ -310,17 +353,17 @@ static bool cases(void)
                  {"Hello\\strong{   }", "Hello", "TS", true},
                  {"\\emph{ \\strong{ Hello } }", "Hello", "STS", true},
                  {"\xc2\xa0test\xc2\xa0", "\xc2\xa0test\xc2\xa0", "T", true},
-                 {"Hello\n\\space{}\nworld", "Hello   world", "TOEOT", true},
-                 {"Hello\\space{}\n    world", "Hello  world", "TEOT", true},
+                 {"Hello\n\\space()\nworld", "Hello   world", "TOEOT", true},
+                 {"Hello\\space()\n    world", "Hello  world", "TEOT", true},
                  {"Hello\n\xc2\xa0world", "Hello \xc2\xa0world", "TOT", true},
                  {"a  \\!  b", "a ! b", "TOTOT", true},
-                 {"a \\space{} b", "a   b", "TOEOT", true},
-                 {"a  \\space{}  b", "a   b", "TOEOT", true},
+                 {"a \\space() b", "a   b", "TOEOT", true},
+                 {"a  \\space()  b", "a   b", "TOEOT", true},
                  {"\\strong{\\emph{\\strong{a\t \tb}}}", "a b", "TOT", true},
-                 {"aa \\space{}zz", "aa  zz", "TOET", true},
-                 {"aa X\\space{}zz", "aa X zz", "TOTET", true},
+                 {"aa \\space()zz", "aa  zz", "TOET", true},
+                 {"aa X\\space()zz", "aa X zz", "TOTET", true},
                  {"a\\space\n(word)", "a  (word)", "TEOT", true},
-                 {"aword\\space{}b", "aword b", "TET", true},
+                 {"aword\\space()b", "aword b", "TET", true},
                  {"a\\space(\n-- [keep]\n thin)word", "a\xe2\x80\x89word", "TTT", true},
                  {"some\n-- [note]\nthing", "some thing", "TOT", true},
                  {"\\strong{some--[[note]]thing}", "some--[[note]]thing", "T", true},
@@ -344,22 +387,22 @@ static bool cases(void)
                  {"Hello\\strong{ world}", "Hello world", "TOT", true},
                  {"Hello \\strong{world}", "Hello world", "TOT", true},
                  {"Hello \\strong{ world } tail", "Hello world tail", "TOTOT", true},
-                 {"a\\space{}b", "a b", "TET", true},
+                 {"a\\space()b", "a b", "TET", true},
                  {"a\\space", "a ", "TE", true},
-                 {"a\\space\\newline\\space{}b", "a \n b", "TEHET", true},
+                 {"a\\space\\newline\\space()b", "a \n b", "TEHET", true},
                  {"\\strong{ a }", "a", "STS", true},
                  {"a\\strong{ \\emph{ \\format{b}}}", "a b", "TOT", true},
-                 {"a\\space{}\\space{}b", "a  b", "TEET", true},
-                 {"\\space{}a", " a", "ET", true},
-                 {"a\\space{}", "a ", "TE", true},
-                 {"a   \\newline{}   b", "a\nb", "TSHST", true},
-                 {"a\\space{}\\newline{}\\space{}b", "a \n b", "TEHET", true},
-                 {"a\\newline{}\\newline{}b", "a\n\nb", "THHT", true},
+                 {"a\\space()\\space()b", "a  b", "TEET", true},
+                 {"\\space()a", " a", "ET", true},
+                 {"a\\space()", "a ", "TE", true},
+                 {"a   \\newline()   b", "a\nb", "TSHST", true},
+                 {"a\\space()\\newline()\\space()b", "a \n b", "TEHET", true},
+                 {"a\\newline()\\newline()b", "a\n\nb", "THHT", true},
                  {"a\n  b", "a b", "TOT", true},
                  {"a\r\n  b", "a b", "TOT", true},
                  {"a\r  b", "a b", "TOT", true},
                  {"a\\strong{ \\emph{ \\format{b}}}", "a b", "TOT", true},
-                 {"a \\strong{\\newline{} }b", "a\nb", "TSHST", true},
+                 {"a \\strong{\\newline() }b", "a\nb", "TSHST", true},
                  {"\\strong{ a }", "a", "STS", true},
                  {"\\*", "*", "T", true},
                  {"é é λ 😀 👩‍💻", "é é λ 😀 👩‍💻", "TOTOTOTOT", true},
@@ -377,13 +420,13 @@ static bool cases(void)
                  {"a\\format{b } c", "ab c", "TTOT", true},
                  {" \\format{ a } ", "a", "STS", false},
                  {"a \\format{} b", "a b", "TOT", true},
-                 {"a\\format{ \\newline{} } b", "a\nb", "TSHST", true},
+                 {"a\\format{ \\newline() } b", "a\nb", "TSHST", true},
                  {"\\format(font-size: 12pt){ a }", "a", "STS", false},
-                 {"\\newline{}", "\n", "H", true},
+                 {"\\newline()", "\n", "H", true},
                  {"\\newline", "\n", "H", true},
                  {"A\\newline (Aside)", "A\n(Aside)", "THST", true},
-                 {"A\\newline{}(Aside)", "A\n(Aside)", "THT", true},
-                 {"   \\newline{}   ", "\n", "SHS", true},
+                 {"A\\newline()(Aside)", "A\n(Aside)", "THT", true},
+                 {"   \\newline()   ", "\n", "SHS", true},
                  {"", "", "", true},
                  {"abc\n\ndef", "abcdef", "TT", true},
                  /* \\verbatim leaves its shared indentation and its closer's line unshown. */
@@ -453,7 +496,7 @@ static bool exact_maps(void)
     } cases[] = {{"a b", "a b", {0, 1, 2}, {1, 1, 1}, {0, 1, 2}, {1, 1, 1}, 3},
                  {"a      b", "a b", {0, 1, 7}, {1, 6, 1}, {0, 1, 2}, {1, 1, 1}, 3},
                  {"   abc   ", "abc", {0, 3, 6}, {3, 3, 3}, {0, 0, 3}, {0, 3, 0}, 3},
-                 {"a   \\newline{}   b",
+                 {"a   \\newline()   b",
                   "a\nb",
                   {0, 1, 4, 14, 17},
                   {1, 3, 10, 3, 1},
@@ -512,32 +555,74 @@ static bool exact_maps(void)
 
 /* SourceId binding is caller-owned, not a retained source-object pointer. This
  * deliberately violated binding exercises the itemizer's independent decoder;
- * it is not permission to rebind a live semantic snapshot to different bytes. */
+ * it is not permission to rebind a live semantic snapshot to different bytes. Each maximal run of
+ * bytes no UTF-8 holds stands as one U+FFFD (LANGUAGE "Problems and their stand-ins"), a mapping of
+ * its own of role MALFORMED over the whole run; the text around it is mapped byte for byte. */
 static bool invalid_utf8(void)
 {
     fixture f;
     CHECK(create(&f, "abcd", 0));
     litryn_typography_result *typography;
     CHECK(resolve(&f, &typography));
-    const unsigned char cases[][4] = {{0xc0, 0xaf, 'x', 'x'},
-                                      {0xed, 0xa0, 0x80, 'x'},
-                                      {0xf4, 0x90, 0x80, 0x80},
-                                      {'x', 'x', 'x', 0xc2},
-                                      {0x80, 'x', 'x', 'x'}};
-    /* The malformed bytes each is refused at: from the byte its sequence starts at, through the
-     * byte that breaks it when that byte belongs to it, to the end for one cut short. */
-    const size_t at[][2] = {{0, 1}, {0, 3}, {0, 4}, {3, 1}, {0, 1}};
+
+    static const struct
+    {
+        unsigned char bytes[4];
+        const char *text;
+        size_t runs[2][2]; /* Start and length of each run; a zero length ends them. */
+    } cases[] = {
+        {{0xc0, 0xaf, 'x', 'x'}, "\xef\xbf\xbdxx", {{0, 2}}},
+        {{0xed, 0xa0, 0x80, 'x'}, "\xef\xbf\xbdx", {{0, 3}}},
+        {{0xf4, 0x90, 0x80, 0x80}, "\xef\xbf\xbd", {{0, 4}}},
+        {{'x', 'x', 'x', 0xc2}, "xxx\xef\xbf\xbd", {{3, 1}}},
+        {{0x80, 'x', 'x', 'x'}, "\xef\xbf\xbdxxx", {{0, 1}}},
+        {{0xe9, 'x', 0xe9, 0xe9}, "\xef\xbf\xbdx\xef\xbf\xbd", {{0, 1}, {2, 2}}},
+        {{0xc3, 0xa9, 0xe2, 0x82}, "\xc3\xa9\xef\xbf\xbd", {{2, 2}}},
+    };
+
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
     {
         litryn_source *invalid;
-        CHECK(litryn_source_create(litryn_allocator_system(), cases[i], 4, &invalid) == LITRYN_OK);
+        CHECK(litryn_source_create(litryn_allocator_system(), cases[i].bytes, 4, &invalid) ==
+              LITRYN_OK);
         test_allocator_state state = {0};
         litryn_text_itemize_report report;
         CHECK(litryn_text_itemize(test_allocator_make(&state), invalid, source_id, typography,
                                   &report) == LITRYN_OK);
-        CHECK(report.outcome == LITRYN_TEXT_ITEMIZE_INVALID_UTF8 && report.result == NULL);
-        CHECK(report.has_malformed && report.malformed.start == at[i][0] &&
-              report.malformed.length == at[i][1]);
+        CHECK(report.outcome == LITRYN_TEXT_ITEMIZED && report.result != NULL);
+        litryn_text_itemization_view v;
+        CHECK(litryn_text_itemization_get(report.result, &v) == LITRYN_OK);
+        CHECK(v.utf8_length == strlen(cases[i].text) &&
+              !memcmp(v.utf8, cases[i].text, v.utf8_length));
+        CHECK(v.paragraph_count == 1 && v.paragraphs[0].malformed);
+        size_t runs = 0, mapped = 0;
+        for (size_t m = 0; m < v.mapping_count; ++m)
+        {
+            const litryn_text_mapping map = litryn_text_mapping_get(&v, m);
+            CHECK(map.origin.start == mapped);
+            mapped += map.origin.length;
+            if (map.role != LITRYN_TEXT_ITEM_MALFORMED)
+            {
+                CHECK(map.role == LITRYN_TEXT_ITEM_TEXT &&
+                      map.logical_length == map.origin.length &&
+                      !memcmp(v.utf8 + map.logical_start, cases[i].bytes + map.origin.start,
+                              map.origin.length));
+                continue;
+            }
+            CHECK(runs < 2 && map.origin.start == cases[i].runs[runs][0] &&
+                  map.origin.length == cases[i].runs[runs][1] && map.logical_length == 3 &&
+                  !memcmp(v.utf8 + map.logical_start, "\xef\xbf\xbd", 3));
+            ++runs;
+        }
+        CHECK(mapped == 4 && (runs == 2 || !cases[i].runs[runs][1]));
+        /* The run the source projection and the edit planners step over is the same one. */
+        for (size_t r = 0; r < runs; ++r)
+        {
+            const size_t at = cases[i].runs[r][0];
+            CHECK(litryn_utf8_scalar_at(cases[i].bytes + at, 4 - at) == 0 &&
+                  litryn_utf8_malformed_at(cases[i].bytes + at, 4 - at) == cases[i].runs[r][1]);
+        }
+        litryn_text_itemization_destroy(report.result);
         CHECK(state.live_count == 0 && !state.metadata_error);
         litryn_source_destroy(invalid);
     }
@@ -579,8 +664,8 @@ static bool presentation_flow(void)
         {"\\%s{ }\n\n\\%s{ }", "", 0, 0},
         {"e\\%s{́}", "é", 1, 3},
         {"א\\%s{ב} c", "אב c", 1, 6},
-        {"a\\%s{b\\newline{}c}d", "ab\ncd", 1, 5},
-        {"a \\%s{\\space{} b} c", "a   b c", 1, 7},
+        {"a\\%s{b\\newline()c}d", "ab\ncd", 1, 5},
+        {"a \\%s{\\space() b} c", "a   b c", 1, 7},
     };
 
     for (size_t name = 0; name < sizeof(names) / sizeof(names[0]); ++name)
@@ -737,7 +822,7 @@ static bool suppliers(void)
 static bool lifetime_failures(void)
 {
     fixture f;
-    CHECK(create(&f, "  a \\strong{ b\\space{}é} \\newline{} c  ", 2));
+    CHECK(create(&f, "  a \\strong{ b\\space()é} \\newline() c  ", 2));
     litryn_typography_result *typography;
     CHECK(resolve(&f, &typography));
     test_allocator_state state = {0};
@@ -799,7 +884,7 @@ static bool lifetime_failures(void)
 static bool work(void)
 {
     const char *targets[] = {
-        "a \\strong{ b\\space{}c} \\newline{}d", "\\block{a \\strong{b}\n\n\\strong{b} z}",
+        "a \\strong{ b\\space()c} \\newline()d", "\\block{a \\strong{b}\n\n\\strong{b} z}",
         ("\\block(font-weight: "
          "700){a b\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb z}")};
     const char *logical_text[] = {"a b c\nd", "a bb z", "a bbbbbbbbbbbbbbbb z"};
@@ -878,7 +963,7 @@ static bool full_body_failures(void)
     size_t used = 0;
     for (size_t i = 0; i < 32; ++i)
     {
-        const char paragraph[] = "a \\emph{ b\\space{}é}  ";
+        const char paragraph[] = "a \\emph{ b\\space()é}  ";
         memcpy(text + used, paragraph, sizeof(paragraph) - 1);
         used += sizeof(paragraph) - 1;
         if (i != 31)
@@ -1088,11 +1173,83 @@ static bool document_defaults(void)
     return true;
 }
 
+/* A chunk's records packed when every number fits 32 bits, wide otherwise, read the same way:
+ * the edges of each range and one past them. */
+static bool packed_records(void)
+{
+    const litryn_text_mapping_record m = {.supplier = UINT32_MAX,
+                                          .generated_start = 7,
+                                          .generated_length = UINT32_MAX,
+                                          .fragment_index = 9,
+                                          .source_entry = UINT32_MAX,
+                                          .origin_occurrence = 3,
+                                          .origin_role = LITRYN_AUTHORED_ORIGIN_INSERTION_POINT,
+                                          .origin_start = SIZE_MAX - (size_t)INT32_MAX,
+                                          .origin_length = 5,
+                                          .logical_start = UINT32_MAX,
+                                          .logical_length = 11,
+                                          .role = LITRYN_TEXT_ITEM_OBJECT};
+    const litryn_text_item_record t = {.kind = LITRYN_TEXT_ITEM_HARD_BREAK,
+                                       .suppression = LITRYN_TEXT_SUPPRESSION_FIXED_SPACE,
+                                       .logical_start = UINT32_MAX,
+                                       .logical_length = 2,
+                                       .first_mapping = 0,
+                                       .mapping_count = UINT32_MAX};
+    litryn_text_mapping_packed pm;
+    litryn_text_item_packed pt;
+    CHECK(litryn_text_mapping_pack(&m, &pm) && litryn_text_item_pack(&t, &pt));
+    const litryn_text_chunk packed = {
+        .item_count = 1, .mapping_count = 1, .packed_items = &pt, .packed_mappings = &pm};
+    const litryn_text_chunk wide = {
+        .item_count = 1, .mapping_count = 1, .wide_items = &t, .wide_mappings = &m};
+    const litryn_text_chunk *both[] = {&packed, &wide};
+    for (size_t k = 0; k < 2; ++k)
+    {
+        const litryn_text_mapping_record a = litryn_text_chunk_mapping(both[k], 0);
+        const litryn_text_item_record b = litryn_text_chunk_item(both[k], 0);
+        CHECK(a.supplier == m.supplier && a.generated_start == m.generated_start &&
+              a.generated_length == m.generated_length && a.fragment_index == m.fragment_index &&
+              a.source_entry == m.source_entry && a.origin_occurrence == m.origin_occurrence &&
+              a.origin_role == m.origin_role && a.origin_start == m.origin_start &&
+              a.origin_length == m.origin_length && a.logical_start == m.logical_start &&
+              a.logical_length == m.logical_length && a.role == m.role);
+        CHECK(litryn_text_chunk_supplier(both[k], 0) == m.supplier);
+        CHECK(b.kind == t.kind && b.suppression == t.suppression &&
+              b.logical_start == t.logical_start && b.logical_length == t.logical_length &&
+              b.first_mapping == t.first_mapping && b.mapping_count == t.mapping_count);
+    }
+    /* An origin start the most below its base and the most above it; with a wider size_t, one
+     * past each too, which does not fit. */
+#if SIZE_MAX > UINT32_MAX
+    const size_t starts[] = {SIZE_MAX - (size_t)INT32_MAX, (size_t)INT32_MAX,
+                             SIZE_MAX - (size_t)INT32_MAX - 1, (size_t)INT32_MAX + 1};
+#else
+    const size_t starts[] = {SIZE_MAX - (size_t)INT32_MAX, (size_t)INT32_MAX};
+#endif
+    for (size_t k = 0; k < sizeof(starts) / sizeof(*starts); ++k)
+    {
+        litryn_text_mapping_record x = m;
+        x.origin_start = starts[k];
+        const bool fits = litryn_text_mapping_pack(&x, &pm);
+        CHECK(fits == (k < 2));
+        const litryn_text_chunk one = {.mapping_count = 1, .packed_mappings = &pm};
+        CHECK(!fits || litryn_text_chunk_mapping(&one, 0).origin_start == starts[k]);
+    }
+#if SIZE_MAX > UINT32_MAX
+    litryn_text_mapping_record x = m;
+    x.logical_length = (size_t)UINT32_MAX + 1;
+    litryn_text_item_record y = t;
+    y.first_mapping = (size_t)UINT32_MAX + 1;
+    CHECK(!litryn_text_mapping_pack(&x, &pm) && !litryn_text_item_pack(&y, &pt));
+#endif
+    return true;
+}
+
 int main(void)
 {
     if (!presentation_flow() || !block_style_paragraphs() || !cases() || !exact_maps() ||
         !invalid_utf8() || !suppliers() || !lifetime_failures() || !work() ||
-        !full_body_failures() || !depth_and_partial() || !document_defaults())
+        !full_body_failures() || !depth_and_partial() || !document_defaults() || !packed_records())
     {
         return 1;
     }

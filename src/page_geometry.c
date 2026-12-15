@@ -795,7 +795,8 @@ static const litryn_publishing_wrap *node_wrap(const litryn_publishing_view *m, 
 
 /* Whether a page's tree node stands on page `page`: a decoration (an instance with no use of its
  * own) on the pages its owner's `decorations:` key gives it, as paint places it (`decoration_on`,
- * publishing.c), any other node on its own page. A node inside an artwork stands on no page. */
+ * publishing_tree.c), any other node on its own page. A node inside an artwork stands on no page.
+ */
 static bool node_placed(const litryn_publishing_view *m, size_t node, size_t page)
 {
     size_t top = node;
@@ -1602,7 +1603,7 @@ litryn_result litryn_publishing_frame_path(const litryn_publishing *p, size_t fr
             box[3] = ys[e] > box[3] ? ys[e] : box[3];
         }
     }
-    /* The model resolved these from the same chords (frame_path in publishing.c). */
+    /* The model resolved these from the same chords (frame_path in publishing_place.c). */
     if (length != f->along_length || f->along_start < 0 || f->along_start >= f->along_end ||
         f->along_end > length)
     {

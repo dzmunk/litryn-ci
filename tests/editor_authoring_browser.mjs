@@ -79,10 +79,17 @@ try {
             b.evaluate(
                 `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),s=f.contentDocument.querySelectorAll('svg.page')[${page}],at=()=>{const p=s.createSVGPoint();p.x=${x};p.y=${y};return p.matrixTransform(s.getScreenCTM());};let q=at();const h=f.clientHeight,w=f.clientWidth;if(q.y<40||q.y>h-40||q.x<20||q.x>w-20){f.contentWindow.scrollBy(q.x<20||q.x>w-20?q.x-w/2:0,q.y-h/2);q=at();}const r=f.getBoundingClientRect();return{x:q.x+r.x,y:q.y+r.y};})()`,
             );
-        const objectPoint = async (id) =>
-            b.evaluate(
+        // Where an object's handle is, once the tool chosen has put it there.
+        const objectPoint = async (id) => {
+            await b.wait(() =>
+                b.evaluate(
+                    `!!document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-object="${id}"] rect')`,
+                ),
+            );
+            return b.evaluate(
                 `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),g=f.contentDocument.querySelector('[data-publishing-object="${id}"] rect'),centre=()=>{const r=g.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};};let c=centre();const h=f.clientHeight,w=f.clientWidth;if(c.y<40||c.y>h-40||c.x<20||c.x>w-20){f.contentWindow.scrollBy(c.x<20||c.x>w-20?c.x-w/2:0,c.y-h/2);c=centre();}const fr=f.getBoundingClientRect();return{x:fr.x+c.x,y:fr.y+c.y};})()`,
             );
+        };
         const objectSelected = (id) =>
             b.evaluate(
                 `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-object="${id}"]')?.getAttribute('aria-pressed')==='true'`,
@@ -154,11 +161,23 @@ try {
                 ),
                 'closed',
             );
+            // No flow warning in the status bar; File › Document Info… names the kind.
             assert.equal(
                 await b.evaluate(
                     `document.querySelector(${jsHook('typography.view')}).textContent`,
                 ),
-                'Publication',
+                '',
+            );
+            await click(hook('menu.file'));
+            await click(hook('file.document-info'));
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${jsHook('document-info.kind', ' input')})?.value==='Publication'`,
+                ),
+            );
+            await click(hook('document-info.close'));
+            await b.wait(() =>
+                b.evaluate(`!document.querySelector(${jsHook('document-info.dialog')}).open`),
             );
             await shot('startup');
 
@@ -212,7 +231,7 @@ try {
             await ready();
             const typed = await source();
             console.log(JSON.stringify({ stage, source: typed }));
-            assert(drawnSource.includes('\\story(story1, through: [frame1]){}'));
+            assert(drawnSource.includes('\\story(story1, through: frame1){}'));
             assert.equal(
                 typed.replace(words, ''),
                 drawnSource,
@@ -394,7 +413,7 @@ try {
                 // Browser-owned recovery keeps the exact readable bytes and admitted PNG;
                 // Restore is a fresh untrusted owner with empty history.
                 stage = 'local-recovery';
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
                 await click(hook('recovery.enabled'));
                 // The first checkpoint can be source-only while the profile/files are
                 // still collected; restore the complete one (its row is rebuilt on upgrade).

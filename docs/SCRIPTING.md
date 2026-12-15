@@ -635,7 +635,7 @@ VISUAL leaf of its spelling). Where Lua differs from source:
 | --- | --- |
 | `doc.heading` | `body`; `level` 1–6, default 1 ([heading](#native-heading-content)) |
 | `doc.list` | `body`, a dense sequence of `item`s; without `numbering`, a `for: \list(kind: numbered)` style's |
-| `doc.item`, `doc.caption`, `doc.link`, `doc.nobreak` | `body` (`doc.nobreak` also its list); a link's `to` is an address when it holds a colon, else an id |
+| `doc.item`, `doc.caption`, `doc.link`, `doc.nobreak` | `body` (`doc.nobreak` also its list); a link's `target` is an address when it holds a colon, else an id |
 | `doc.ref`, `doc.tab`, `doc.page_count`, `doc.page_number`, `doc.endnotes` | no body ([page number](#native-content-construction)) |
 | `doc.figure` | one picture (`doc.image`, a drawn shape, a `doc.group` holding one, or `doc.place{'name', alt = …}`) and at most one `caption`, above when first, as `body` or its list |
 | `doc.verb`, `doc.verbatim` | a string, alone, first or as `body`, never Content; every byte shown |
@@ -652,7 +652,8 @@ VISUAL leaf of its spelling). Where Lua differs from source:
 A table's, row's or cell's records and lists are Lua tables read as source reads them: a paint an
 RGB record (`{r = 250, g = 245, b = 230}`, whole channels 0 to 255) or a name (a declared colour, a
 gradient for a fill, a built-in, `'none'`); a line a paint's or `\let` line's name or a record of
-parts (`{paint = 'ink', width = 0.5 * pt, dash = {2 * pt, 1 * pt}}`); a stroke a line or a record of
+parts (`{paint = 'ink', width = 0.5 * pt, dash = {2 * pt, 1 * pt}}`, or one length,
+`dash = 2 * pt`); a stroke a line or a record of
 edges; an inset or corner a length or a record (`{top_left = 2 * pt}`). Each value is kept flat at a
 dotted key (`stroke.top.width`; as many as the table writes): an unknown part
 refuses at construction, and every value gets source's admission at realization. CMYK, Lab and spot
@@ -662,8 +663,8 @@ empty bare cell or `doc.cell` is one read-only no-break space line, where `\cell
 [`test_generated_tables`](../tests/test_generated_tables.c) compares each generated table with the
 source table.
 
-`id`, `to`, `show` and `style` are Lua Strings under the source Symbol's spelling rules; in a
-library `id`, `to` and `style` take the document's qualifier. A figure's image `file` is a project
+`id`, `target`, `show` and `style` are Lua Strings under the source Symbol's spelling rules; in a
+library `id`, `target` and `style` take the document's qualifier. A figure's image `file` is a project
 path, the same in a library, located once the call has run. An unknown field, a wrong value type or
 a form its source refuses fails at construction with its Content outcome; an unresolved declared
 name refuses at realization. A block's composition properties are flat keys, records as tables
@@ -675,8 +676,9 @@ is its own paragraph scope where block text stands, never inside an item.
 ### Native heading Content
 
 `doc.heading{level = 1, body = content}` is a native block heading at exact integer level 1–6, as
-[`\heading`](LANGUAGE.md#heading) is. It owns one nonempty paragraph (soft breaks and inline
-formatting allowed); empty, multiple-paragraph, nested and inline-only heading realization refuse.
+[`\heading`](LANGUAGE.md#heading) is. It owns one paragraph (soft breaks and inline formatting
+allowed), with no text one read-only line as an empty bare cell is; multiple-paragraph, nested and
+inline-only heading realization refuse.
 It has a source heading's block boundaries, look ([built-in](LANGUAGE.md#built-in-looks) below its
 `for: \heading` styles) and place in the [logical order](LANGUAGE.md#generated-structure).
 

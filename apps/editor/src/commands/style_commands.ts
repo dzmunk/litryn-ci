@@ -10,6 +10,7 @@ import type { Outcome } from '../state/slices';
 import { settled } from './composition_commands';
 import { refused } from './property_commands';
 import type { CommandContext, CommandSpec } from './registry';
+import { loadPart } from '../state/code_parts';
 
 /** A field of the dialog as it commits, with the style and document it was shown for. */
 type StyleSetting = { style: string; field: string; value: string; document: string };
@@ -42,7 +43,7 @@ async function send(
 }
 
 /** The checks of a style's fields load with Edit Style, which commits them. */
-const checks = () => import('../edits/style_change');
+const checks = () => loadPart(() => import('../edits/style_change'));
 
 async function setStyle(context: CommandContext, arg: unknown): Promise<Outcome> {
     const { style, field, value, document } = arg as StyleSetting;
@@ -86,6 +87,7 @@ export const styleSpecs: readonly CommandSpec[] = [
         id: 'style.edit',
         label: 'Edit Style…',
         scope: 'application',
+        shows: false,
         menuTest: 'menu.style-edit',
         // The document's style is always there to edit, written or not.
         enabled: (state) => (state.model.publishing ? true : say('editor.no-document')),
@@ -96,16 +98,36 @@ export const styleSpecs: readonly CommandSpec[] = [
         id: 'style.close-editor',
         label: 'Close Edit Style',
         scope: 'application',
+        shows: false,
         run: (context) => context.workspace.set({ editingStyle: '' }),
     },
     {
         id: 'style.new-from-preset',
         label: 'New Style from Preset…',
         scope: 'application',
+        shows: false,
         menuTest: 'menu.style-new',
         run: ({ events }) => void events.emit('open-dialog', 'new-style'),
     },
-    { id: 'style.set', label: 'Set Style Option', scope: 'application', run: setStyle },
-    { id: 'style.reset', label: 'Reset Style Option', scope: 'application', run: resetStyle },
-    { id: 'style.create', label: 'Create Style', scope: 'application', run: createStyle },
+    {
+        id: 'style.set',
+        label: 'Set Style Option',
+        scope: 'application',
+        shows: false,
+        run: setStyle,
+    },
+    {
+        id: 'style.reset',
+        label: 'Reset Style Option',
+        scope: 'application',
+        shows: false,
+        run: resetStyle,
+    },
+    {
+        id: 'style.create',
+        label: 'Create Style',
+        scope: 'application',
+        shows: false,
+        run: createStyle,
+    },
 ];

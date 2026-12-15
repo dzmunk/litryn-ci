@@ -940,7 +940,7 @@ try {
             );
             check(
                 await b.evaluate(
-                    `document.querySelector(${jsHookKey('edit-style.section', 'Paragraph box')}).hidden`,
+                    `document.querySelector(${jsHookKey('edit-style.section', 'Paragraph rules and box')}).hidden`,
                 ),
                 'Document has no paragraph box',
             );
@@ -978,10 +978,10 @@ try {
             await b.wait(() => text() === counted && app.snapshot().preview === 'current');
             await b.wait(ready);
             // A heading in a list item (Counters step 9): set, in the outline after Soundings.
-            await b.reveal(hook('outline.list'));
+            await click(hook('left.outline'));
             await b.wait(() =>
                 b.evaluate(
-                    `(()=>{const t=document.querySelector(${jsHook('outline.list')}).textContent,s=t.indexOf('Soundings');return s>=0&&t.indexOf('The gauge')>s&&!${JSON.stringify(app.snapshot().problems.length)};})()`,
+                    `(()=>{const t=document.querySelector(${jsHook('outline.list')})?.textContent??'',s=t.indexOf('Soundings');return s>=0&&t.indexOf('The gauge')>s&&!${JSON.stringify(app.snapshot().problems.length)};})()`,
                 ),
             );
             const countedList = counted.indexOf('\\list(kind: numbered)') + 3;

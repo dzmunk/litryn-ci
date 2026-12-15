@@ -4,19 +4,22 @@
 // workspace slice.
 import { keepLanguages } from '../edits/languages';
 import { say } from '../messages/say';
-import { COLLAPSED_KEPT } from '../state/preferences';
-import type { EditorState, ThemeChoice, WorkspaceName } from '../state/slices';
+import { TOGGLED_KEPT } from '../state/preferences';
+import type { EditorState, LeftTab, ThemeChoice, WorkspaceName } from '../state/slices';
 import {
     documentCommand as command,
     find,
     newDocument,
     reconnect,
     render,
+    savingCommand,
 } from './document_commands';
-import type { Availability, CommandContext, CommandSpec, ZoomChoice } from './registry';
+import type { Availability, CommandContext, CommandSpec } from './registry';
+import { canvasViewSpecs } from './canvas_view_specs';
 import { compositionSpecs } from './composition_commands';
 import { pagePropertySpecs } from './page_commands';
 import { layerSpecs } from './layer_commands';
+import { textObjectSpecs } from './text_object_commands';
 import { objectSpecs, pageMenuSpecs } from './object_commands';
 import { outlineSpecs } from './outline_commands';
 import { pageFindSpecs } from './page_find';
@@ -58,89 +61,97 @@ async function history(context: CommandContext, kind: 'undo' | 'redo') {
 }
 
 function showWorkspace(context: CommandContext, name: WorkspaceName) {
+    // Write opens Outline on the left; the other workspaces keep the tab.
     context.workspace.set(
-        name === 'review' ? { workspace: name } : { workspace: name, lastWorkspace: name },
+        name === 'review'
+            ? { workspace: name }
+            : name === 'write'
+              ? { workspace: name, lastWorkspace: name, leftTab: 'outline' }
+              : { workspace: name, lastWorkspace: name },
     );
 }
 const workspace = (name: WorkspaceName, label: string, digit: number): CommandSpec => ({
     id: `view.workspace-${name}`,
     label,
     scope: application,
+    shows: false,
     keys: [`Ctrl+Shift+${digit}`],
     checked: (state) => state.workspace.workspace === name,
     run: (context) => showWorkspace(context, name),
-});
-/** The canvas scales the zoom menu offers, which Zoom In and Zoom Out step through; the first
- * and last bound every zoom (10% to 800%), a pinch's and a fit's too (zoomBounded). */
-export const ZOOM_SCALES = [0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8] as const;
-const zoomStep = (id: string, label: string, key: string, direction: 1 | -1): CommandSpec => ({
-    id,
-    label,
-    scope: application,
-    keys: [key],
-    run: (context) => {
-        const now = context.state().workspace.zoom;
-        const next =
-            direction > 0
-                ? ZOOM_SCALES.find((scale) => scale > now + 1e-6)
-                : [...ZOOM_SCALES].reverse().find((scale) => scale < now - 1e-6);
-        if (next !== undefined) context.zoom(next);
-    },
 });
 const theme = (name: ThemeChoice, label: string): CommandSpec => ({
     id: `view.theme-${name}`,
     label,
     scope: application,
+    shows: false,
     checked: (state) => state.workspace.theme === name,
     run: (context) => context.workspace.set({ theme: name }),
 });
+/** A ticked choice of the workspace. */
+const flag = (
+    spec: { label: string; menuTest: string },
+    name: 'baselineGrid' | 'steadyCaret' | 'animateCaret',
+): CommandSpec => ({
+    ...spec,
+    id: spec.menuTest,
+    scope: application,
+    shows: false,
+    checked: (state) => state.workspace[name],
+    run: (context) => context.workspace.set({ [name]: !context.state().workspace[name] }),
+});
 const toggle = (
     id: string,
-    name: 'pages' | 'properties',
+    name: 'pages' | 'layers' | 'outline' | 'properties',
     label: string,
     options: Pick<CommandSpec, 'menuTest'>,
 ): CommandSpec => ({
     id,
     label,
     scope: application,
+    shows: false,
     ...options,
     run: ({ events }) => void events.emit('toggle-panel', name),
 });
 
 const fileSpecs: readonly CommandSpec[] = [
     // New has no key: the browsers keep Ctrl+N, and Ctrl+Alt is only Word's own (AltGr safety).
-    command('file.new', 'New…', dialog('new-publication'), { menuTest: 'file.new' }),
+    command('file.new', 'New…', dialog('new-publication'), { shows: false, menuTest: 'file.new' }),
     command('file.open', 'Open…', ({ services }) => services.openFile(), {
+        shows: false,
         keys: ['Ctrl+O'],
         menuTest: 'file.open',
     }),
-    command('file.examples', 'Examples…', dialog('examples'), { menuTest: 'file.examples' }),
-    command('file.save', 'Save', ({ services }) => services.files.save(false, false), {
+    command('file.examples', 'Examples…', dialog('examples'), {
+        shows: false,
+        menuTest: 'file.examples',
+    }),
+    savingCommand('file.save', 'Save', ({ services }) => services.files.save(false, false), {
+        shows: false,
         keys: ['Ctrl+S'],
         menuTest: 'file.save-source',
         title: (state) => (state.session.saveAs ? 'Save As…' : 'Download Source'),
     }),
-    command(
+    savingCommand(
         'file.download-source',
         'Download Source',
         ({ services }) => services.files.save(true, false),
         {
+            shows: false,
             menuTest: 'file.download-source',
             hidden: (state) => !state.session.saveAs,
         },
     ),
-    command(
+    savingCommand(
         'file.save-project',
         'Download Project',
         ({ services }) => services.files.save(true, true),
-        {
-            menuTest: 'file.save-project',
-        },
+        { shows: false, menuTest: 'file.save-project' },
     ),
     {
         id: 'file.export',
         label: 'Export…',
         scope: application,
+        shows: false,
         keys: ['Ctrl+P'],
         menuTest: 'export.open',
         run: ({ events }) => void events.emit('open-dialog', 'export'),
@@ -149,10 +160,20 @@ const fileSpecs: readonly CommandSpec[] = [
         id: 'file.document-settings',
         label: 'Document Settings',
         scope: application,
+        shows: false,
         menuTest: 'file.document-settings',
         run: ({ events }) => void events.emit('show-document'),
     },
+    {
+        id: 'file.document-info',
+        label: 'Document Info…',
+        scope: application,
+        shows: false,
+        menuTest: 'file.document-info',
+        run: ({ events }) => void events.emit('open-dialog', 'document-info'),
+    },
     command('file.project-files', 'Dependencies…', ({ services }) => services.openDependencies(), {
+        shows: false,
         menuTest: 'file.dependencies',
     }),
     {
@@ -161,6 +182,7 @@ const fileSpecs: readonly CommandSpec[] = [
         id: 'file.keep-languages-offline',
         label: 'Keep All Languages Offline',
         scope: application,
+        shows: false,
         menuTest: 'file.keep-languages-offline',
         hidden: (state) => state.workspace.keepLanguages === null,
         checked: (state) => state.workspace.keepLanguages === true,
@@ -178,25 +200,37 @@ const fileSpecs: readonly CommandSpec[] = [
 
 const editSpecs: readonly CommandSpec[] = [
     command('edit.undo', 'Undo', (context) => history(context, 'undo'), {
+        turn: 'joins',
+        shows: true,
         keys: ['Ctrl+Z'],
         menuTest: 'edit.undo',
         available: (state) => historyAvailable(state, true),
     }),
     // Ctrl+Y is Word's Redo; on macOS ⌘Y is the browser's history, so only Control+Y.
     command('edit.redo', 'Redo', (context) => history(context, 'redo'), {
+        turn: 'joins',
+        shows: true,
         keys: ['Control+Y', 'Ctrl+Shift+Z'],
         menuTest: 'edit.redo',
         available: (state) => historyAvailable(state, false),
     }),
     command('edit.find', 'Find…', (context) => find(context, false), {
+        shows: false,
         keys: ['Ctrl+F'],
         menuTest: 'menu.find',
     }),
-    command('edit.replace', 'Replace…', (context) => find(context, true), { keys: ['Ctrl+H'] }),
+    command('edit.replace', 'Replace…', (context) => find(context, true), {
+        shows: false,
+        keys: ['Ctrl+H'],
+    }),
     // The selection's declaration in the source pane; the pane toggle (Ctrl+`) opens it too.
-    command('selection.show-in-source', 'Show in Source', (context) => reveal(context, true)),
+    command('selection.show-in-source', 'Show in Source', (context) => reveal(context, true), {
+        shows: false,
+    }),
     // The source selection on the page: the source pane's header, and F6's way back.
-    command('selection.show-on-page', 'Show on Page', (context) => reveal(context, false)),
+    command('selection.show-on-page', 'Show on Page', (context) => reveal(context, false), {
+        shows: true,
+    }),
 ];
 
 const viewSpecs: readonly CommandSpec[] = [
@@ -208,64 +242,14 @@ const viewSpecs: readonly CommandSpec[] = [
         id: 'view.source-pane',
         label: 'Source Pane',
         scope: application,
+        shows: false,
         keys: ['Control+`'],
         checked: (state) => state.workspace.sourcePane,
         run: (context) => context.sourcePane(!context.state().workspace.sourcePane),
     },
-    {
-        id: 'view.zoom',
-        label: 'Zoom',
-        scope: application,
-        run: (context, value) => context.zoom(value as ZoomChoice),
-    },
-    // The browsers' zoom keys act on the canvas, never on the interface.
-    zoomStep('view.zoom-in', 'Zoom In', 'Ctrl+=', 1),
-    zoomStep('view.zoom-out', 'Zoom Out', 'Ctrl+-', -1),
-    {
-        id: 'view.fit-page',
-        label: 'Fit Page',
-        scope: application,
-        keys: ['Ctrl+0'],
-        run: (context) => context.zoom('page'),
-    },
-    command(
-        'view.fit-width',
-        'Fit Width',
-        (context) => {
-            context.zoom('fit');
-            context.services.focusEditor();
-        },
-        {
-            checked: (state) => state.workspace.fitWidth,
-        },
-    ),
-    {
-        id: 'view.baseline-grid',
-        label: 'Baseline Grid',
-        scope: application,
-        menuTest: 'view.baseline-grid',
-        checked: (state) => state.workspace.baselineGrid,
-        run: (context) =>
-            context.workspace.set({ baselineGrid: !context.state().workspace.baselineGrid }),
-    },
-    {
-        id: 'view.steady-caret',
-        label: 'Steady Caret',
-        scope: application,
-        menuTest: 'view.steady-caret',
-        checked: (state) => state.workspace.steadyCaret,
-        run: (context) =>
-            context.workspace.set({ steadyCaret: !context.state().workspace.steadyCaret }),
-    },
-    {
-        id: 'view.animate-caret',
-        label: 'Animate Caret',
-        scope: application,
-        menuTest: 'view.animate-caret',
-        checked: (state) => state.workspace.animateCaret,
-        run: (context) =>
-            context.workspace.set({ animateCaret: !context.state().workspace.animateCaret }),
-    },
+    flag({ label: 'Baseline Grid', menuTest: 'view.baseline-grid' }, 'baselineGrid'),
+    flag({ label: 'Steady Caret', menuTest: 'view.steady-caret' }, 'steadyCaret'),
+    flag({ label: 'Animate Caret', menuTest: 'view.animate-caret' }, 'animateCaret'),
     theme('system', 'System Theme'),
     theme('light', 'Light Theme'),
     theme('dark', 'Dark Theme'),
@@ -274,6 +258,7 @@ const viewSpecs: readonly CommandSpec[] = [
         id: 'view.theme',
         label: 'Theme',
         scope: application,
+        shows: false,
         run: (context) => {
             const now = context.state().workspace.theme;
             const order: ThemeChoice[] = ['light', 'dark', 'system'];
@@ -284,6 +269,7 @@ const viewSpecs: readonly CommandSpec[] = [
         id: 'view.declarations-readable',
         label: 'Readable Declarations',
         scope: application,
+        shows: false,
         menuTest: 'view.declarations-readable',
         checked: (state) => state.workspace.declarations === 'readable',
         run: (context) => context.workspace.set({ declarations: 'readable' }),
@@ -292,6 +278,7 @@ const viewSpecs: readonly CommandSpec[] = [
         id: 'view.declarations-compact',
         label: 'Compact Declarations',
         scope: application,
+        shows: false,
         menuTest: 'view.declarations-compact',
         checked: (state) => state.workspace.declarations === 'compact',
         run: (context) => context.workspace.set({ declarations: 'compact' }),
@@ -300,6 +287,7 @@ const viewSpecs: readonly CommandSpec[] = [
         id: 'view.switch-pane',
         label: 'Switch Source and Page',
         scope: application,
+        shows: false,
         keys: ['F6'],
         run: (context) => context.switchPane(),
     },
@@ -307,11 +295,14 @@ const viewSpecs: readonly CommandSpec[] = [
 
 const windowSpecs: readonly CommandSpec[] = [
     toggle('window.pages', 'pages', 'Pages', { menuTest: 'pages.toggle' }),
+    toggle('window.layers', 'layers', 'Layers', { menuTest: 'layers.toggle' }),
+    toggle('window.outline', 'outline', 'Outline', { menuTest: 'outline.toggle' }),
     toggle('window.properties', 'properties', 'Properties', { menuTest: 'properties.toggle' }),
     {
         id: 'window.styles',
         label: 'Styles',
         scope: application,
+        shows: false,
         menuTest: 'menu.styles',
         run: ({ events }) => void events.emit('show-dock', 'styles'),
     },
@@ -320,6 +311,7 @@ const windowSpecs: readonly CommandSpec[] = [
         id: 'window.problems',
         label: 'Problems',
         scope: application,
+        shows: false,
         menuTest: 'menu.problems',
         checked: (state) => state.workspace.workspace === 'review',
         run: (context) => {
@@ -332,29 +324,52 @@ const windowSpecs: readonly CommandSpec[] = [
         id: 'properties.section',
         label: 'Open or Close a Properties Section',
         scope: application,
+        shows: false,
         run: (context, arg) => {
-            const { key, open } = arg as { key: string; open: boolean };
-            const others = context.state().workspace.collapsed.filter((k) => k !== key);
+            const { key, open, opens } = arg as { key: string; open: boolean; opens: boolean };
+            const others = context.state().workspace.toggled.filter((k) => k !== key);
             context.workspace.set({
-                collapsed: open ? others : [...others, key].slice(-COLLAPSED_KEPT),
+                toggled: open === opens ? others : [...others, key].slice(-TOGGLED_KEPT),
             });
         },
     },
-    command('help.about', 'About Litryn', dialog('about'), { menuTest: 'about.open' }),
-    command('session.reconnect', 'Retry Connection', (context) => reconnect(context, false)),
-    command('session.takeover', 'Take Over This Session', (context) => reconnect(context, true)),
+    {
+        // The left panel's tab, remembered per browser.
+        id: 'left-panel.tab',
+        label: 'Show a Left Panel Tab',
+        scope: application,
+        shows: false,
+        run: (context, arg) => context.workspace.set({ leftTab: arg as LeftTab }),
+    },
+    command('help.about', 'About Litryn', dialog('about'), {
+        shows: false,
+        menuTest: 'about.open',
+    }),
+    command('session.reconnect', 'Retry Connection', (context) => reconnect(context, false), {
+        shows: false,
+    }),
+    command('session.takeover', 'Take Over This Session', (context) => reconnect(context, true), {
+        shows: false,
+    }),
 ];
 
 // The commands of the page's own buttons: the New dialog, the Problems list, the preview's
 // Retry and Trust and its empty state.
 const pageSpecs: readonly CommandSpec[] = [
-    command('file.new-document', 'Create Document', newDocument),
-    command('file.recovery-bundle', 'Download Recovery Bundle', ({ services }) =>
-        services.files.recovery(),
+    command('file.new-document', 'Create Document', newDocument, { shows: false }),
+    command(
+        'file.recovery-bundle',
+        'Download Recovery Bundle',
+        ({ services }) => services.files.recovery(),
+        { shows: false },
     ),
-    command('session.render', 'Retry', render),
-    command('session.trust', 'Trust', ({ services }) => services.session.command('trust')),
-    command('view.show-source', 'Show Source', ({ services }) => services.showSource('source')),
+    command('session.render', 'Retry', render, { shows: false }),
+    command('session.trust', 'Trust', ({ services }) => services.session.command('trust'), {
+        shows: false,
+    }),
+    command('view.show-source', 'Show Source', ({ services }) => services.showSource('source'), {
+        shows: false,
+    }),
 ];
 
 export const commandSpecs: readonly CommandSpec[] = [
@@ -362,10 +377,12 @@ export const commandSpecs: readonly CommandSpec[] = [
     ...editSpecs,
     ...textSpecs,
     ...viewSpecs,
+    ...canvasViewSpecs,
     ...windowSpecs,
     ...pageSpecs,
     ...propertySpecs,
     ...layerSpecs,
+    ...textObjectSpecs,
     ...pagePropertySpecs,
     ...compositionSpecs,
     ...paragraphSpecs,

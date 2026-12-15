@@ -2,7 +2,7 @@
 -- outer edge (outside), and the folios differ by side. Each chapter starts on a right page, after
 -- a blank page when it would fall on a left one, and its opening page carries no folio.
 \document(size: a5, binding: left, margin: (top: 18mm, bottom: 22mm, inside: 22mm, outside: 14mm),
-  decorations: (left: [folio-left], right: [folio-right]))
+  decorations: (left: folio-left, right: folio-right))
 
 \artwork(folio-left){
   \frame(number, x: 14mm, y: 195mm, width: 40mm, height: 8mm){\page-number}

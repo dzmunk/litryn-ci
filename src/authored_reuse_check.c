@@ -711,12 +711,12 @@ litryn_result litryn_authored_reuse_result_check(const litryn_authored_result *r
     width = reuse->root_children == NULL ? 0 : reuse->root_children->source_width;
     if (status == LITRYN_OK && reuse->root_children != NULL)
     {
-        size_t items;
-        size_t checked_width;
-        size_t nodes;
-        litryn_u64 first;
-        litryn_u64 last;
-        bool issues;
+        size_t items = 0;
+        size_t checked_width = 0;
+        size_t nodes = 0;
+        litryn_u64 first = 0;
+        litryn_u64 last = 0;
+        bool issues = false; /* Read below even when the summary refuses the rope. */
         status = rope_check_summary(reuse->root_children, &items, &checked_width, &nodes, &first,
                                     &last, &issues);
         for (size_t i = 0; status == LITRYN_OK && i < items; ++i)
