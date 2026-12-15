@@ -35,7 +35,7 @@ export const documentCommand = (
     id: string,
     label: string,
     run: Run,
-    options: Partial<CommandSpec> = {},
+    options: Partial<CommandSpec> & Pick<CommandSpec, 'shows'>,
 ): CommandSpec => ({ id, label, scope: 'application', run: guarded(run), ...options });
 
 /** Retry Connection, or take the session over from another tab. */
@@ -60,7 +60,6 @@ export function find({ services, events }: CommandContext, replace: boolean) {
 export async function newDocument({ services, events }: CommandContext) {
     events.emit('close-dialog', 'new-publication');
     const previous = services.session.current?.document;
-    services.caretOnNewDocument();
     await services.files.replaceDocument('new', {});
     const current = services.session.current;
     if (current && current.document !== previous) services.hideSource();

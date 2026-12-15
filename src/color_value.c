@@ -12,38 +12,69 @@
         } \
     } while (0)
 
+#define ONE LITRYN_INK_ONE
+#define RGB_COLOR {0} /* Printed as its preview. */
+#define CMYK_COLOR(...) \
+    { \
+        .space = LITRYN_INK_CMYK, .value = {__VA_ARGS__} \
+    }
+
+/* The words first, then the release's own declarations. Black is K100; white and paper no ink;
+ * registration every ink; cyan, magenta and yellow one whole ink; gray half of black. */
+static const struct
+{
+    const char *name;
+    litryn_u32 rgb; /* A CMYK colour's preview is its ink's (litryn_ink_preview). */
+    litryn_ink ink;
+} builtins[] = {{"black",
+                 0x000000u,
+                 {.space = LITRYN_INK_CMYK, .flags = LITRYN_INK_BLACK, .value = {0, 0, 0, ONE}}},
+                {"white", 0xffffffu, {.space = LITRYN_INK_CMYK, .flags = LITRYN_INK_BLANK}},
+                {"paper", 0xffffffu, {.space = LITRYN_INK_CMYK, .flags = LITRYN_INK_BLANK}},
+                {"registration", 0, {.space = LITRYN_INK_REGISTRATION, .value = {ONE}}},
+                {"red", 0xff0000u, RGB_COLOR},
+                {"green", 0x00ff00u, RGB_COLOR},
+                {"blue", 0x0000ffu, RGB_COLOR},
+                {"cyan", 0, CMYK_COLOR(ONE, 0, 0, 0)},
+                {"magenta", 0, CMYK_COLOR(0, ONE, 0, 0)},
+                {"yellow", 0, CMYK_COLOR(0, 0, ONE, 0)},
+                {"gray", 0, CMYK_COLOR(0, 0, 0, ONE / 2)}};
+
+size_t litryn_color_release_at(const char *name)
+{
+    size_t k = 0;
+    while (k < sizeof(builtins) / sizeof(*builtins) && strcmp(name, builtins[k].name))
+    {
+        ++k;
+    }
+    return k < sizeof(builtins) / sizeof(*builtins) ? k : SIZE_MAX;
+}
+
+static bool builtin_color(size_t k, litryn_u32 *rgb, litryn_ink *ink)
+{
+    if (rgb)
+    {
+        *rgb = k >= LITRYN_COLOR_WORDS && builtins[k].ink.space == LITRYN_INK_CMYK
+                   ? litryn_ink_preview(&builtins[k].ink, NULL)
+                   : builtins[k].rgb;
+    }
+    if (ink)
+    {
+        *ink = builtins[k].ink;
+    }
+    return true;
+}
+
 bool litryn_color_builtin(const char *name, litryn_u32 *rgb, litryn_ink *ink)
 {
-    /* black is K100; white and paper no ink; registration every ink. */
-    static const struct
-    {
-        const char *name;
-        litryn_u32 rgb;
-        litryn_ink ink;
-    } builtins[] = {
-        {"black",
-         0x000000u,
-         {.space = LITRYN_INK_CMYK, .flags = LITRYN_INK_BLACK, .value = {0, 0, 0, LITRYN_INK_ONE}}},
-        {"white", 0xffffffu, {.space = LITRYN_INK_CMYK, .flags = LITRYN_INK_BLANK}},
-        {"paper", 0xffffffu, {.space = LITRYN_INK_CMYK, .flags = LITRYN_INK_BLANK}},
-        {"registration", 0, {.space = LITRYN_INK_REGISTRATION, .value = {LITRYN_INK_ONE}}}};
+    const size_t k = litryn_color_release_at(name);
+    return k < LITRYN_COLOR_WORDS && builtin_color(k, rgb, ink);
+}
 
-    for (size_t i = 0; i < sizeof(builtins) / sizeof(*builtins); ++i)
-    {
-        if (!strcmp(name, builtins[i].name))
-        {
-            if (rgb)
-            {
-                *rgb = builtins[i].rgb;
-            }
-            if (ink)
-            {
-                *ink = builtins[i].ink;
-            }
-            return true;
-        }
-    }
-    return false;
+bool litryn_color_release(const char *name, litryn_u32 *rgb, litryn_ink *ink)
+{
+    const size_t k = litryn_color_release_at(name);
+    return k != SIZE_MAX && builtin_color(k, rgb, ink);
 }
 
 /* One unqualified name's bytes, NUL-terminated; empty when it does not fit or is qualified. */
@@ -696,7 +727,10 @@ static litryn_result evaluate(const reader *r, litryn_authored_handle value, uns
         }
         char name[64];
         TRY(name_text(r->authored, r->source, r->id, value, name));
-        if (litryn_color_builtin(name, &out->rgb, &out->ink))
+        /* A reader of names has tried the release's own itself: a name it knows as something else
+         * is no colour. */
+        if (r->colors ? litryn_color_builtin(name, &out->rgb, &out->ink)
+                      : litryn_color_release(name, &out->rgb, &out->ink))
         {
             out->outcome = LITRYN_COLOR_EVALUATED;
         }
@@ -1252,7 +1286,8 @@ static litryn_result line_word(const reader *r, const litryn_line_names *lines, 
 static litryn_result dash_sequence(const reader *r, litryn_authored_handle h,
                                    litryn_line_value *line, bool *valid);
 
-/* `[3pt, 2pt]`: positive lengths, on and off alternately, any number of them; `[]` is solid. */
+/* `[3pt, 2pt]`: positive lengths, on and off alternately, any number of them; `[]` is solid;
+ * one written without brackets, `3pt` or a length's name, is the list of it alone. */
 static litryn_result line_dash(const reader *r, const litryn_line_names *lines,
                                litryn_authored_handle h, litryn_line_value *line, bool *valid)
 {
@@ -1276,11 +1311,15 @@ static litryn_result line_dash(const reader *r, const litryn_line_names *lines,
         if (!found && lines->library_dash)
         {
             /* A library's list, read in the library's own bytes and names. */
-            return lines->library_dash(lines->user, name, r->stops, line, valid);
+            TRY(lines->library_dash(lines->user, name, r->stops, line, valid));
+            if (*valid)
+            {
+                return LITRYN_OK;
+            }
         }
         if (!found)
         {
-            return LITRYN_OK;
+            h = name; /* No list's name: one length's, a list of it alone. */
         }
     }
     return dash_sequence(r, h, line, valid);
@@ -1313,7 +1352,9 @@ static litryn_result dash_sequence(const reader *r, litryn_authored_handle h,
     *valid = false;
     litryn_authored_node_info n;
     TRY(litryn_authored_result_node(r->authored, h, &n));
-    if (n.issue_count || n.kind != LITRYN_AUTHORED_SEQUENCE)
+    litryn_authored_list listed;
+    TRY(litryn_authored_list_read(r->authored, h, &listed));
+    if (!listed.bare && n.issue_count)
     {
         return LITRYN_OK;
     }
@@ -1321,16 +1362,16 @@ static litryn_result dash_sequence(const reader *r, litryn_authored_handle h,
     litryn_vector read;
     TRY(litryn_vector_init(&read, r->allocator, sizeof(litryn_quantity_length),
                            _Alignof(litryn_quantity_length)));
-    litryn_result status = litryn_vector_reserve(&read, n.entry_count);
+    litryn_result status = litryn_vector_reserve(&read, listed.count);
     bool all = true;
-    for (size_t i = 0; status == LITRYN_OK && all && i < n.entry_count; ++i)
+    for (size_t i = 0; status == LITRYN_OK && all && i < listed.count; ++i)
     {
-        litryn_authored_entry item;
+        litryn_authored_handle item = litryn_authored_handle_null();
         litryn_quantity_length length = {0};
-        status = litryn_authored_result_entry(r->authored, h, i, &item);
+        status = litryn_authored_list_item(r->authored, &listed, i, &item);
         if (status == LITRYN_OK)
         {
-            status = line_length(r, item.target, false, &length, &all);
+            status = line_length(r, item, false, &length, &all);
         }
         if (status == LITRYN_OK && all)
         {

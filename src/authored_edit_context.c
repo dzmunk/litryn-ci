@@ -2531,7 +2531,13 @@ litryn_result litryn_edit_content_interior(const litryn_authored_text_edit_reque
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if (info.flags || info.issue_count)
+    /* A problem in another paragraph of the body (a brace missing there) leaves an empty line its
+     * own: the body stands where both its delimiters do, proved below. Any other edit may reach the
+     * problem. */
+    const litryn_u32 problems = r->target_kind == LITRYN_AUTHORED_EDIT_BLANKLINE
+                                    ? LITRYN_AUTHORED_NODE_ERROR | LITRYN_AUTHORED_NODE_HAS_ISSUES
+                                    : ~UINT32_C(0);
+    if ((info.flags & problems) || info.issue_count)
     {
         *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
         return LITRYN_OK;

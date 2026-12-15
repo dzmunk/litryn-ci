@@ -178,6 +178,10 @@ void litryn_native_publication_flat_snapshot(litryn_native_publication *, bool);
 void litryn_native_publication_one_buffer(litryn_native_publication *, bool);
 /* The editor's paint form (OUTPUT, Glyph runs); off writes one `<use>` per glyph. */
 void litryn_native_publication_glyph_runs(litryn_native_publication *, bool);
+/* Control: the retained packet units hold their bytes (litryn_native_publication_release_units);
+ * otherwise a sections output's new packet units are made without them, a writer getting them
+ * as it reaches each (litryn_native_publication_piece_bytes). */
+void litryn_native_publication_keep_retained(litryn_native_publication *, bool);
 /* The pages, from the first, whose last paint, key and outline definitions it holds for font
  * resources `resources`: what a later publication drawn with them may leave pending (PUBLISHING
  * "Pending pages"). */
@@ -410,6 +414,20 @@ litryn_result litryn_native_publication_unit_reuse(const litryn_native_publicati
                                                    const size_t **map, size_t *count,
                                                    litryn_u64 *base, litryn_u64 *generation);
 void litryn_native_publication_release_html(litryn_native_publication *);
+/* Lets the retained packet units' bytes go once the output is written: this publication's
+ * records make each again exactly, so a session holds the packet once, as its inspection and
+ * interaction. Only while the retention is this publication's; under verify each unit is first
+ * made again and compared with its retained bytes, a difference refusing the next serialization. */
+void litryn_native_publication_release_units(litryn_native_publication *);
+/* Gives every released unit the output refers to its bytes again, made from this publication's
+ * records a few pages at a time, and the pieces follow. Nothing to do when none is released. */
+litryn_result litryn_native_publication_restore_units(litryn_native_publication *);
+/* For a writer going through the output in order: gives piece `piece`, a packet unit without its
+ * bytes, its bytes, after letting go those the last call made. They are made from this
+ * publication's records with the rest of its page; where the last call ended at the page before,
+ * with the pages after it too, so a whole output takes few calls. A unit may stand as several
+ * pieces, on other pages too: any piece's bytes may change, the output's own pieces following. */
+litryn_result litryn_native_publication_piece_bytes(litryn_native_publication *, size_t piece);
 /* What the output refers to outside the html buffer, in logical order, and the output's whole
  * length: in sections, retained units; in a complete output, the svg, the packet (its base64)
  * and the writer's filled buffers, held with the output. No pieces means the buffer is the whole.

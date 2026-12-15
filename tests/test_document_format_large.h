@@ -44,7 +44,7 @@ static void format_arena_release(void *user, void *memory, size_t size, size_t a
 }
 
 /* `paragraphs` copies of each shape's paragraph in one body, separated by blank lines and every
- * other one by a `\blankline{}` paragraph, then `Tail \strong{kept}` outside the range: Strong set
+ * other one by a `\blankline` paragraph, then `Tail \strong{kept}` outside the range: Strong set
  * over plain and mixed text, cleared over nested wrappers. `samples` plannings each; the last
  * one's plan gives exactly the shape's bytes in every paragraph and selects the formatted text. */
 static bool document_format_large(size_t paragraphs, size_t samples)
@@ -56,8 +56,7 @@ static bool document_format_large(size_t paragraphs, size_t samples)
         size_t count, lead; /* lead: the bytes before the first letter */
     } rows[] = {
         {"Word", "\\strong{Word}", true, 2, 0},
-        {"a\\strong{b}\\emph{c}d", "\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}", true, 6,
-         0},
+        {"a\\strong{b}\\emph{c}d", "\\strong{ab}\\emph{\\strong{c}}\\strong{d}", true, 6, 0},
         {"\\strong{a\\emph{b}\\strong{c}d}", "a\\emph{b}cd", false, 4, 8},
         {"\\strong{a}\\strong{b}\\emph{\\strong{c}}d", "ab\\emph{c}d", false, 5, 8},
     };
@@ -88,7 +87,7 @@ static bool document_format_large(size_t paragraphs, size_t samples)
             next += b;
             if (p + 1 != paragraphs)
             {
-                const char *separator = p % 2 ? "\n\n" : "\n\n\\blankline{}\n\n";
+                const char *separator = p % 2 ? "\n\n" : "\n\n\\blankline()\n\n";
                 const size_t n = strlen(separator);
                 memcpy(before + old, separator, n);
                 old += n;

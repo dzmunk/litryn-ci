@@ -11,6 +11,8 @@
 #include "live_session.h"
 #include "math_parse.h"
 #include "native_policy.h"
+#include "plan_stores.h"
+#include "platform.h"
 #include "preview_policy.h"
 #include "problem_text.h"
 #include "project_reader.h"
@@ -212,7 +214,7 @@ typedef struct job
      * keeps it out of output, or what PDF/X-4 cannot take. */
     bool output_refused;
     litryn_vector input;
-    struct stat input_stat;
+    litryn_platform_status input_stat;
     /* With --watch, every file this run reads, so that a save of one runs it again. */
     litryn_watch *watching;
     litryn_source *source;
@@ -244,6 +246,7 @@ typedef struct job
     bool graph_built;
     litryn_publication_compiled compiled;
     litryn_publication_compile_report report;
+    litryn_plan_stores plans; /* Until the document is composed (compose). */
     litryn_document_request policy;
     litryn_native_preflight preflight;
     litryn_library_bank *libraries;
@@ -326,7 +329,7 @@ static void locate(const job *j, size_t offset, size_t *line, size_t *column)
 /* An included file's project path as the terminal names it: in INPUT's directory. */
 static void print_included(const job *j, const char *path)
 {
-    const char *slash = strrchr(j->o.input, '/');
+    const char *slash = litryn_platform_last_separator(j->o.input);
     if (slash)
     {
         fwrite(j->o.input, 1, (size_t)(slash - j->o.input) + 1, stderr);
@@ -948,7 +951,7 @@ static bool hex_digest(const char *text, unsigned char out[32])
 static bool name_output(options *o)
 {
     const output_format format = o->format ? o->format : FORMAT_PDF;
-    const char *slash = strrchr(o->input, '/');
+    const char *slash = litryn_platform_last_separator(o->input);
     const char *base = slash ? slash + 1 : o->input;
     size_t keep = strlen(o->input);
     if (has_extension(base, ".litryn"))
@@ -1169,7 +1172,7 @@ static bool project_input(const job *j)
 }
 
 /* With --watch, a file this run read, as it stood when read (NULL: it could not be). */
-static void noted(job *j, const char *path, const struct stat *status)
+static void noted(job *j, const char *path, const litryn_platform_status *status)
 {
     if (j->watching)
     {
@@ -1192,7 +1195,7 @@ static int read_project(job *j)
         return EXIT_USAGE;
     }
     litryn_vector transport = {0};
-    const litryn_result project_read = litryn_native_read_file(
+    const litryn_result project_read = litryn_platform_read_file(
         j->allocator, o->input, LITRYN_PROJECT_BYTES, &transport, &j->input_stat);
     noted(j, o->input, project_read == LITRYN_OK ? &j->input_stat : NULL);
     if (project_read != LITRYN_OK)
@@ -1252,13 +1255,13 @@ static int read_project(job *j)
 
 static int read_input(job *j)
 {
-    struct stat st;
-    if (stat(j->o.input, &st) != 0)
+    litryn_platform_status st;
+    if (!litryn_platform_status_of(j->o.input, &st))
     {
         report_at(j, NO_OFFSET, "cannot read %s: %s", j->o.input, strerror(errno));
         return EXIT_OPERATIONAL;
     }
-    if (!S_ISREG(st.st_mode))
+    if (st.kind != LITRYN_PLATFORM_REGULAR)
     {
         report_at(j, NO_OFFSET, "input is not a regular file: %s", j->o.input);
         return EXIT_USAGE;
@@ -1267,7 +1270,7 @@ static int read_input(job *j)
     {
         return read_project(j);
     }
-    const litryn_result input_read = litryn_native_read_file(
+    const litryn_result input_read = litryn_platform_read_file(
         j->allocator, j->o.input, LITRYN_PUBLICATION_SOURCE_BYTES, &j->input, &j->input_stat);
     noted(j, j->o.input, input_read == LITRYN_OK ? &j->input_stat : NULL);
     if (input_read != LITRYN_OK)
@@ -1298,14 +1301,14 @@ static int operational(job *j, const char *stage, litryn_result r);
 /* One component at a time: never leaves the root and follows no symbolic link, so a path
  * the language admitted cannot be redirected by what the directory holds. */
 static litryn_result project_file(job *j, const char *path, size_t limit, litryn_vector *out,
-                                  struct stat *found)
+                                  litryn_platform_status *found)
 {
     /* The library root, or INPUT's directory: "/" at the top, "." for none. */
     const char *root = j->o.library_root;
     size_t root_length = root ? strlen(root) : 0;
     if (!root)
     {
-        const char *slash = strrchr(j->o.input, '/');
+        const char *slash = litryn_platform_last_separator(j->o.input);
         root = slash ? (slash > j->o.input ? j->o.input : "/") : ".";
         root_length = slash && slash > j->o.input ? (size_t)(slash - j->o.input) : 1;
     }
@@ -1332,9 +1335,9 @@ static litryn_result project_file(job *j, const char *path, size_t limit, litryn
         memcpy(walked + at, segment, length);
         at += length;
         walked[at] = 0;
-        struct stat st;
-        if (lstat(walked, &st) != 0 || S_ISLNK(st.st_mode) ||
-            !(end ? S_ISDIR(st.st_mode) : S_ISREG(st.st_mode)))
+        litryn_platform_status st;
+        if (!litryn_platform_link_status(walked, &st) ||
+            st.kind != (end ? LITRYN_PLATFORM_DIRECTORY : LITRYN_PLATFORM_REGULAR))
         {
             /* A file not there yet runs the document again when it is saved. */
             if (!end)
@@ -1350,7 +1353,7 @@ static litryn_result project_file(job *j, const char *path, size_t limit, litryn
         }
         segment = end + 1;
     }
-    const litryn_result read = litryn_native_read_file(j->allocator, walked, limit, out, found);
+    const litryn_result read = litryn_platform_read_file(j->allocator, walked, limit, out, found);
     noted(j, walked, read == LITRYN_OK ? found : NULL);
     litryn_deallocate(j->allocator, walked, size, 1);
     return read;
@@ -1415,7 +1418,7 @@ static int supply_dependency(job *j, const litryn_publishing_dependency *d,
     const bool asset = d->asset;
     const char *const what = d->include ? "included file" : asset ? "file" : "library";
     litryn_vector bytes = {0};
-    struct stat st;
+    litryn_platform_status st;
     *read = project_file(j, d->path, SIZE_MAX, &bytes, &st) == LITRYN_OK;
     if (!*read && standing)
     {
@@ -1676,8 +1679,9 @@ static int load_declared_fonts(job *j, const litryn_publishing_view *view)
  * build's own. */
 static int load_hyphenation(job *j)
 {
-    struct stat st;
-    if (j->o.hyphenation && (stat(j->o.hyphenation, &st) || !S_ISDIR(st.st_mode)))
+    litryn_platform_status st;
+    if (j->o.hyphenation &&
+        (!litryn_platform_status_of(j->o.hyphenation, &st) || st.kind != LITRYN_PLATFORM_DIRECTORY))
     {
         report_at(j, NO_OFFSET, "missing hyphenation packs: %s is not a directory",
                   j->o.hyphenation);
@@ -1889,7 +1893,8 @@ static int load_release_fonts(job *j)
     {
         memset(faces, 0, slots * sizeof(*faces));
         r = litryn_font_catalogue_named(j->allocator, j->authored, j->source, j->libraries,
-                                        view.font_count ? &view : NULL, named, &any);
+                                        view.font_count ? &view : NULL,
+                                        LITRYN_PUBLICATION_CODE_FAMILY, named, &any);
     }
     bool fallback = false;
     if (r == LITRYN_OK)
@@ -2021,8 +2026,7 @@ static int load_release_fonts(job *j)
     }
     else if (status == EXIT_DONE && math)
     {
-        struct stat ignored;
-        if (litryn_native_read_file(j->allocator, j->math_from, HOST_BYTES, &bytes, &ignored) !=
+        if (litryn_platform_read_file(j->allocator, j->math_from, HOST_BYTES, &bytes, NULL) !=
             LITRYN_OK)
         {
             report_at(j, NO_OFFSET, "missing font: the maths face needs %s", j->math_from);
@@ -2157,8 +2161,9 @@ static int default_family(job *j, bool hashed, litryn_font_opentype **out)
             return EXIT_USAGE;
         }
         paths[i] = names[i];
-        struct stat st;
-        if (j->o.output && stat(names[i], &st) == 0 && litryn_host_same_file(&st, j->o.output))
+        litryn_platform_status st;
+        if (j->o.output && litryn_platform_status_of(names[i], &st) &&
+            litryn_host_same_file(&st, j->o.output))
         {
             report_at(j, NO_OFFSET, "output would overwrite a font: %s", j->o.output);
             return EXIT_USAGE;
@@ -2173,9 +2178,8 @@ static int default_family(job *j, bool hashed, litryn_font_opentype **out)
         for (size_t i = 0; i < LITRYN_PUBLICATION_FAMILY_FACES && j->fonts_hashed; ++i)
         {
             litryn_vector bytes = {0};
-            struct stat ignored;
             j->fonts_hashed =
-                litryn_native_read_file(j->allocator, names[i], HOST_BYTES, &bytes, &ignored) ==
+                litryn_platform_read_file(j->allocator, names[i], HOST_BYTES, &bytes, NULL) ==
                     LITRYN_OK &&
                 litryn_resource_digest(bytes.data, bytes.length, j->font_digests[i]) == LITRYN_OK;
             litryn_vector_destroy(&bytes);
@@ -2846,6 +2850,10 @@ static int document_refusal(job *j, const litryn_document_report *d)
             }
             report_in(j, at, "command evaluation refused: %s", text);
             break;
+        case LITRYN_DOCUMENT_MANIFEST:
+            /* A \\command declaration refused before Lua runs, at its part in error. */
+            report_in(j, d->origin, "%s", located_said(j, d, text));
+            break;
         case LITRYN_DOCUMENT_ASSEMBLY:
             if (d->has_origin)
             {
@@ -2946,9 +2954,9 @@ static int route_refusal(job *j, litryn_result r)
     }
     if (native->layout.shaping.outcome == LITRYN_TYPESETTING_FONT_UNAVAILABLE)
     {
-        report_in(j, native->has_origin ? native->origin : (litryn_authored_origin){.start = story},
-                  "missing font: the text needs a family or face this document does not provide; "
-                  "declare it with \\font");
+        const litryn_authored_origin at =
+            native->has_origin ? native->origin : (litryn_authored_origin){.start = story};
+        report_in(j, at, "%s", hint_said(j, LITRYN_PUBLISHING_HINT_MISSING_FONT, at));
         return EXIT_DEPENDENCY;
     }
     if (produced && native->phase == LITRYN_NATIVE_INSPECTION &&
@@ -2967,6 +2975,16 @@ static int route_refusal(job *j, litryn_result r)
     report_in(j, native->has_origin ? native->origin : (litryn_authored_origin){.start = story},
               "%s", litryn_problem_text(1000u + LITRYN_LIVE_NATIVE_LAYOUT));
     return EXIT_LANGUAGE;
+}
+
+/* Each pass of this compile takes the plans of the one before: one store a story for every use,
+ * since no pass comes back to its own (litryn_publication_stores.acquire). */
+static litryn_result job_stores(void *user, const litryn_publishing_view *graph,
+                                litryn_publication_store_use use, litryn_paragraph_reuse **out)
+{
+    (void)use;
+    job *j = user;
+    return litryn_plan_stores_take(&j->plans, graph, j->fonts, LITRYN_PUBLICATION_STORE_FIRST, out);
 }
 
 static litryn_result compile_route(job *j)
@@ -2988,6 +3006,7 @@ static litryn_result compile_route(job *j)
         .resources = j->resource_count ? j->resources : NULL,
 #endif
         .resource_count = j->resource_count,
+        .stores = {.user = j, .acquire = job_stores, .reuse = true},
         .libraries = j->libraries,
         .minimum = minimum.result ? &minimum : NULL};
     const litryn_result r = litryn_publication_compile(j->allocator, &q, &j->compiled, &j->report);
@@ -3000,6 +3019,7 @@ static int compose(job *j)
     j->policy = litryn_preview_policy(j->source, j->authored);
     j->policy.baseline.font_family = LITRYN_PUBLICATION_BASELINE_FAMILY;
     j->policy.baseline.font_family_length = strlen(LITRYN_PUBLICATION_BASELINE_FAMILY);
+    j->policy.baseline.code_family = j->fonts ? LITRYN_PUBLICATION_CODE_FAMILY : NULL;
     litryn_result r = compile_route(j);
     /* A file only Lua in text names is found missing once that Lua has run (LANGUAGE §9): each
      * round reads those the composed graph lists, or the one that stopped it, each tried once,
@@ -3856,7 +3876,10 @@ static int run(job *j)
     }
     if (status == EXIT_DONE)
     {
+        litryn_plan_stores_init(&j->plans, j->allocator);
         status = compose(j);
+        /* Nothing composes again: the output is written without their memory. */
+        litryn_plan_stores_destroy(&j->plans);
     }
     if (status == EXIT_DONE)
     {

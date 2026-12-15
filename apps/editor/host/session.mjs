@@ -102,32 +102,32 @@ const objectId = (value, empty = false) => {
 // name of its own, or `#document`, the document's style. A story's style is always a name.
 const styleId = (value) =>
     typeof value === 'string' &&
-    (value === '#document' || /^(?:[A-Za-z_][A-Za-z0-9_-]*\.)?#[0-9]{1,6}$/.test(value))
+    (value === '#document' || /^(?:[A-Za-z_][A-Za-z0-9_-]*\.)?#[0-9]+$/.test(value))
         ? wireName(value)
         : objectId(value);
 // A drawn shape or an image: `#N` for node N of this revision (neither has an id); a new one has
 // none.
 const leafId = (value, create = false) => {
-    if (typeof value !== 'string' || (create ? value !== '' : !/^#[0-9]{1,6}$/.test(value)))
+    if (typeof value !== 'string' || (create ? value !== '' : !/^#[0-9]+$/.test(value)))
         throw Error('Invalid publication object key');
     return wireName(value);
 };
 // A page or a paginate: its id, or `@pageN` or `@paginateN` when it has none (a name no source
 // can spell; the native owner resolves it in the request's revision).
 const producerId = (value) =>
-    typeof value === 'string' && /^@(?:page|paginate)[1-9][0-9]{0,5}$/.test(value)
+    typeof value === 'string' && /^@(?:page|paginate)[1-9][0-9]*$/.test(value)
         ? wireName(value)
         : objectId(value);
 // A paginate's text: its id, or `@@paginateN` for a paginate without one.
 const storyId = (value) =>
-    typeof value === 'string' && /^@@paginate[1-9][0-9]{0,5}$/.test(value)
+    typeof value === 'string' && /^@@paginate[1-9][0-9]*$/.test(value)
         ? wireName(value)
         : objectId(value);
 // Pages also include generated occurrences: @flow/N (derived, never source), an id-less flow's
 // @@paginateN/N.
 const pageId = (value) =>
     typeof value === 'string' &&
-    /^@(?:@paginate[1-9][0-9]{0,5}|[A-Za-z_][A-Za-z0-9_-]*)\/[1-9][0-9]{0,3}$/.test(value)
+    /^@(?:@paginate[1-9][0-9]*|[A-Za-z_][A-Za-z0-9_-]*)\/[1-9][0-9]*$/.test(value)
         ? wireName(value)
         : producerId(value);
 const frameLengths = (values) => {
@@ -290,7 +290,7 @@ export const imagePayload = (body) => {
     if (
         operation === 0
             ? body.imageId !== ''
-            : typeof body.imageId !== 'string' || !/^#[0-9]{1,6}$/.test(body.imageId)
+            : typeof body.imageId !== 'string' || !/^#[0-9]+$/.test(body.imageId)
     )
         throw Error('Invalid image');
     const key = leafId(body.imageId, operation === 0);
@@ -1950,8 +1950,9 @@ export async function createEditorHost({
                     Buffer.from(body.expression, 'utf8'),
                 ]);
             } else if (body.kind === 'free-move' && route === 'command') {
-                // Its index among its story's figures, 1 to resize or 0 to move, the displacement
-                // across and down in sixty-fourths of an inch, then its story's id.
+                // Its index among its story's figures, the grip dragged (0 its box; free_drag.ts
+                // dragWord), the pointer's displacement across and down in sixty-fourths of an
+                // inch, then its story's id.
                 const step = (n) => Number.isSafeInteger(n) && Math.abs(n) <= 64000000;
                 if (
                     typeof body.story !== 'string' ||
@@ -1959,18 +1960,70 @@ export async function createEditorHost({
                     body.story.includes('\0') ||
                     !Number.isSafeInteger(body.figure) ||
                     body.figure < 0 ||
-                    typeof body.resize !== 'boolean' ||
+                    !Number.isInteger(body.grip) ||
+                    body.grip < 0 ||
+                    body.grip > 63 ||
                     !step(body.dx) ||
                     !step(body.dy)
                 )
                     throw Error('Invalid free move');
                 const head = Buffer.alloc(32);
                 head.writeBigUInt64BE(BigInt(body.figure));
-                head.writeBigUInt64BE(body.resize ? 1n : 0n, 8);
+                head.writeBigUInt64BE(BigInt(body.grip), 8);
                 head.writeBigInt64BE(BigInt(body.dx), 16);
                 head.writeBigInt64BE(BigInt(body.dy), 24);
                 op = OP.free_move;
                 payload = Buffer.concat([head, Buffer.from(body.story, 'utf8')]);
+            } else if (body.kind === 'text-object-move' && route === 'command') {
+                // An object in text carried to a text position (EDITOR_APP "Objects in text"): its
+                // index among its story's figures, the position as a collapsed visual target (ten
+                // ids, as a visual edit's), then its story's id.
+                if (
+                    typeof body.story !== 'string' ||
+                    !body.story ||
+                    body.story.includes('\0') ||
+                    !Number.isSafeInteger(body.figure) ||
+                    body.figure < 0 ||
+                    !Array.isArray(body.target) ||
+                    body.target.length !== 10
+                )
+                    throw Error('Invalid move of an object in text');
+                const head = Buffer.alloc(88);
+                head.writeBigUInt64BE(BigInt(body.figure));
+                body.target.forEach((v, i) => head.writeBigUInt64BE(id(v), 8 + i * 8));
+                op = OP.text_object_move;
+                payload = Buffer.concat([head, Buffer.from(body.story, 'utf8')]);
+            } else if (body.kind === 'text-object-set' && route === 'command') {
+                // Options of an object in text (EDITOR_APP "Objects in text"): its figure, its
+                // story's id, then each option's name and spelling, NUL after each.
+                const name = (text) => typeof text === 'string' && !text.includes('\0');
+                if (
+                    !name(body.story) ||
+                    !body.story ||
+                    !Number.isSafeInteger(body.figure) ||
+                    body.figure < 0 ||
+                    !Array.isArray(body.options) ||
+                    !body.options.length ||
+                    body.options.some(
+                        (pair) =>
+                            !Array.isArray(pair) ||
+                            pair.length !== 2 ||
+                            !name(pair[0]) ||
+                            !pair[0] ||
+                            !name(pair[1]),
+                    )
+                )
+                    throw Error('Invalid object options');
+                const head = Buffer.alloc(8);
+                head.writeBigUInt64BE(BigInt(body.figure));
+                op = OP.text_object_set;
+                payload = Buffer.concat([
+                    head,
+                    Buffer.from(
+                        [body.story, ...body.options.flat()].map((part) => part + '\0').join(''),
+                        'utf8',
+                    ),
+                ]);
             } else if (body.kind === 'use-place' && route === 'command') {
                 // A use of an artwork placed on a page (LANGUAGE §3), with the inputs it
                 // gives: each its name and expression, NUL after each.
@@ -2295,10 +2348,30 @@ export async function createEditorHost({
                 ];
                 payload = Buffer.alloc(120);
                 fields.forEach((value, i) => payload.writeBigUInt64BE(id(String(value)), i * 8));
+            } else if (body.kind === 'paragraph-kind' && route === 'command') {
+                // Every paragraph the selection touches made a heading of `level`, or all of them
+                // one list, numbered list or quote: a format's selection, then the kind in bits
+                // 0 to 7 and a heading's level in bits 8 to 15.
+                const kind = ['heading', 'list', 'numbered-list', 'quote'].indexOf(body.paragraph);
+                if (
+                    typeof body.visual !== 'boolean' ||
+                    kind < 0 ||
+                    (kind === 0
+                        ? !Number.isInteger(body.level) || body.level < 1 || body.level > 6
+                        : body.level !== undefined) ||
+                    !Array.isArray(body.target) ||
+                    body.target.length !== 10
+                )
+                    throw Error('Invalid paragraph kind intention');
+                op = OP.paragraph_kind;
+                const fields = [body.visual ? 1 : 0, 0, 0, body.from, body.to, ...body.target];
+                payload = Buffer.alloc(128);
+                fields.forEach((value, i) => payload.writeBigUInt64BE(id(String(value)), i * 8));
+                payload.writeBigUInt64BE(BigInt(kind) | (BigInt(body.level ?? 0) << 8n), 120);
             } else if (route === 'format-state') throw Error('Invalid command query');
             else if (body.kind === 'source') {
                 op = 2;
-                payload = encodeChanges(body.changes);
+                payload = encodeChanges(body.changes, body.places);
                 count = body.changes.length;
             } else if (body.kind === 'undo') op = 4;
             else if (body.kind === 'redo') op = 5;
@@ -2546,6 +2619,9 @@ export async function createEditorHost({
             )
                 throw Error('Invalid value-given reply');
             return { ...snapshot(), status: reply.status, ...(given ? { given } : {}) };
+        } else if (route === 'text-objects') {
+            const reply = await worker.request(OP.text_objects, document, 0, id(body.revision));
+            return { ...snapshot(), status: reply.status, objects: reply.commandSchema };
         } else if (route === 'outline') {
             const reply = await worker.request(OP.outline, document, 0, id(body.revision));
             return { ...snapshot(), status: reply.status, outline: reply.commandSchema };
@@ -2587,7 +2663,7 @@ export async function createEditorHost({
                 body.story !== null &&
                 (typeof body.story !== 'string' ||
                     // A frame's own text is the story `@` and the frame's id.
-                    !/^@?[A-Za-z_][A-Za-z_0-9-]*$|^@@(?:frame|paginate)[1-9][0-9]{0,5}$/.test(
+                    !/^@?[A-Za-z_][A-Za-z_0-9-]*$|^@@(?:frame|paginate)[1-9][0-9]*$/.test(
                         body.story,
                     ) ||
                     body.story.includes('--') ||

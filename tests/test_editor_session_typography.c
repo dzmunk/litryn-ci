@@ -1,6 +1,8 @@
 /* Character and document styles: writers, OpenType features, tracking, fonts, paint, effects. */
 #include "test_editor_session.h"
 
+#include "publication_compile.h"
+
 /* Every style writer edits a flat style in place: each change composes, and Undo
  * returns the exact bytes. */
 static bool flat_style_writers(void)
@@ -304,10 +306,7 @@ static bool tracking_writer_and_caret(void)
     size_t lines[2] = {0};
     for (unsigned k = 0; k < 3; ++k)
     {
-        /* A hyphenated tracked line composes exactly, holding more allocations at once. */
-        static test_allocation tracking[16384];
-        memset(tracking, 0, sizeof(tracking));
-        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+        test_allocator_state memory = {0};
         litryn_live_native_policy native = session_native;
         native.reuse_plans = true;
         litryn_live_policy policy = session_policy();
@@ -457,9 +456,7 @@ static bool transforms_writer_and_caret(void)
         const unsigned k = run / 2;
         const bool reuse = !(run % 2);
         const unsigned text = k < 4 ? 0 : k < 5 ? 1 : k < 8 ? 2 : 3;
-        static test_allocation tracking[16384];
-        memset(tracking, 0, sizeof(tracking));
-        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+        test_allocator_state memory = {0};
         litryn_live_native_policy native = session_native;
         native.reuse_plans = reuse;
         native.verify_pages = reuse;
@@ -631,9 +628,7 @@ static bool desired_writer_and_caret(void)
     litryn_i64 space = 0;
     for (unsigned k = 0; k < 4; ++k)
     {
-        static test_allocation tracking[16384];
-        memset(tracking, 0, sizeof(tracking));
-        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+        test_allocator_state memory = {0};
         litryn_live_native_policy native = session_native;
         native.reuse_plans = true;
         litryn_live_policy policy = session_policy();
@@ -1192,9 +1187,7 @@ static bool capitals_writer_and_typing(void)
     {
         const bool reuse = !(run % 2);
         const char *const value = values[run / 2];
-        static test_allocation tracking[16384];
-        memset(tracking, 0, sizeof(tracking));
-        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+        test_allocator_state memory = {0};
         litryn_live_native_policy native = session_native;
         native.reuse_plans = reuse;
         native.verify_pages = reuse;
@@ -1473,10 +1466,7 @@ static bool tracked_units_editing(void)
                        c == 2 ? "" : cases[c].text, c == 2 ? "" : cases[c].text) > 0);
         for (unsigned reuse = 0; reuse < 2; ++reuse)
         {
-            /* A hyphenated tracked line composes exactly, holding more allocations at once. */
-            static test_allocation held[16384];
-            memset(held, 0, sizeof(held));
-            test_allocator_state memory = {.tracking = held, .tracking_capacity = 16384};
+            test_allocator_state memory = {0};
             litryn_live_native_policy native = session_native;
             native.reuse_plans = reuse != 0;
             native.verify_pages = reuse != 0;
@@ -2074,6 +2064,146 @@ static bool catalogue_family_on_first_use(void)
     puts("PASS a catalogue family given on first use: asked for once, only by a document naming "
          "it and declaring no face of that name (after nine of 120 bytes too), composed as "
          "a cold session with it, and asked again while a host cannot give it");
+    return true;
+}
+
+/* The maths face given when first asked for, as the session's host gives it. */
+typedef struct maths_host
+{
+    litryn_live_native_policy *native;
+    const litryn_vector *face;
+} maths_host;
+
+static void give_maths(void *user)
+{
+    maths_host *const host = user;
+    host->native->math_font =
+        (litryn_font_resource){.bytes = host->face->data, .length = host->face->length};
+}
+
+/* The session's facts equal those of a cold session of its bytes under `policy`. */
+static bool facts_cold(litryn_editor_session *s, const litryn_live_report *warm_report,
+                       const litryn_live_policy *policy)
+{
+    size_t length = 0;
+    const unsigned char *source = litryn_editor_session_bytes(s, &length);
+    test_allocator_state memory = {0};
+    litryn_editor_session *cold = NULL;
+    litryn_live_report report;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 7, policy,
+                                                  (const char *)source, length, NULL, 0, NULL,
+                                                  &cold) == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(cold, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    litryn_vector warm = {0}, expected = {0};
+    CHECK(litryn_editor_session_facts(s, warm_report->revision, warm_report->publication,
+                                      16 * 1024 * 1024, &warm) == LITRYN_OK);
+    CHECK(litryn_editor_session_facts(cold, report.revision, report.publication, 16 * 1024 * 1024,
+                                      &expected) == LITRYN_OK);
+    const bool same =
+        warm.length == expected.length && !memcmp(warm.data, expected.data, expected.length);
+    litryn_vector_destroy(&warm);
+    litryn_vector_destroy(&expected);
+    litryn_editor_session_destroy(cold);
+    CHECK(!memory.live_count);
+    return same;
+}
+
+/* The questions asked of the whole document's fonts and maths, answered once and kept while edits
+ * leave what they read alone: an edit writing a `font-family` the catalogue holds asks for that
+ * family, one writing code for the code family and one writing maths for the maths face, and each
+ * edit removing them, or only typing, is composed as a cold session given those faces from the
+ * start; with the kept answers verified against the whole document's at every revision, and
+ * without. */
+static bool font_questions_follow_edits(void)
+{
+    static const char source[] = "\\paginate(s,width:3in,height:3in,margin:0.25in){First words "
+                                 "here.\n\nSecond words here.}\n";
+    const size_t garamond =
+        litryn_font_catalogue_find((const unsigned char *)"EB Garamond", sizeof("EB Garamond") - 1);
+    const size_t code =
+        litryn_font_catalogue_find((const unsigned char *)LITRYN_PUBLICATION_CODE_FAMILY,
+                                   sizeof(LITRYN_PUBLICATION_CODE_FAMILY) - 1);
+    CHECK(garamond != SIZE_MAX && code != SIZE_MAX);
+    const size_t slots = litryn_font_catalogue_face_count();
+    litryn_font_resource *faces = NULL;
+    CHECK(litryn_allocate(litryn_allocator_system(), slots * sizeof(*faces),
+                          _Alignof(litryn_font_resource), (void **)&faces) == LITRYN_OK);
+    litryn_vector stix;
+    CHECK(read_fixture(LITRYN_TEST_ROOT "/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf",
+                       &stix));
+
+    /* Each edit: the bytes replaced, their replacement, the catalogue family it asks for, if
+     * any, and whether it asks for the maths face. */
+    const struct
+    {
+        const char *from, *to;
+        size_t family;
+        bool maths;
+    } edits[] = {
+        {"First words", "First word", SIZE_MAX, false},
+        {"Second words", "Second \\format(font-family: \"EB Garamond\"){words}", garamond, false},
+        {"First word", "First wordy", SIZE_MAX, false},
+        {"wordy here.", "wordy \\(a^2 + b^2\\) here.", SIZE_MAX, true},
+        {"\\format(font-family: \"EB Garamond\"){words}", "words", SIZE_MAX, false},
+        {"Second words", "Second \\verb{words}", code, false},
+        {" \\(a^2 + b^2\\)", "", SIZE_MAX, false},
+        {"\\verb{words}", "wordz", SIZE_MAX, false},
+    };
+
+    for (unsigned verify = 0; verify < 2; ++verify)
+    {
+        memset(faces, 0, slots * sizeof(*faces));
+        /* As the editor's worker runs, its pages reused or verified. */
+        litryn_live_native_policy native = worker_policy(verify != 0);
+        native.catalogue = faces;
+        native.math_font = (litryn_font_resource){0};
+        catalogue_host host = {.native = &native, .gives = true};
+        native.load_catalogue = give_family;
+        native.load_catalogue_user = &host;
+        maths_host maths = {.native = &native, .face = &stix};
+        native.load_math_font = give_maths;
+        native.load_math_font_user = &maths;
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        policy.native = &native;
+        policy.editable = true;
+        policy.document.baseline.code_family = LITRYN_PUBLICATION_CODE_FAMILY;
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2301 + verify,
+                                                      &policy, source, sizeof(source) - 1, NULL, 0,
+                                                      NULL, &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK);
+        CHECK(report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        CHECK(host.calls == 0 && !native.math_font.length);
+        for (size_t k = 0; k < sizeof(edits) / sizeof(*edits); ++k)
+        {
+            const size_t families = host.calls;
+            const bool had_maths = native.math_font.length != 0;
+            CHECK(replace_in(session, edits[k].from, edits[k].to, 10 + k, &report));
+            CHECK(host.calls == families + (edits[k].family != SIZE_MAX));
+            CHECK(edits[k].family == SIZE_MAX || host.family == edits[k].family);
+            CHECK(had_maths || (native.math_font.length != 0) == edits[k].maths);
+            /* The cold session is given the families and the maths face from the start. */
+            litryn_live_native_policy cold_native = session_native;
+            cold_native.catalogue = faces;
+            cold_native.math_font = native.math_font;
+            litryn_live_policy cold = session_policy();
+            cold.native = &cold_native;
+            cold.document.baseline.code_family = LITRYN_PUBLICATION_CODE_FAMILY;
+            CHECK(facts_cold(session, &report, &cold));
+        }
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+        litryn_font_catalogue_release(litryn_allocator_system(), faces);
+    }
+    litryn_deallocate(litryn_allocator_system(), faces, slots * sizeof(*faces),
+                      _Alignof(litryn_font_resource));
+    litryn_vector_destroy(&stix);
+    puts("PASS the font questions follow edits: a family written asks for it, code for the code "
+         "family and maths for its face, each edit adding, removing or only typing composed as a "
+         "cold session given them, verified against the whole document and not");
     return true;
 }
 
@@ -3250,6 +3380,7 @@ static bool session_cases(case_selection *selection)
 {
     bool passed = true;
     SESSION_CASE(catalogue_family_on_first_use());
+    SESSION_CASE(font_questions_follow_edits());
     return passed;
 }
 
@@ -3404,9 +3535,7 @@ static bool long_font_family(void)
         read_fixture(LITRYN_TEST_ROOT "/tests/fonts/source-serif/SourceSerif4-Regular.otf", &font));
     for (unsigned run = 0; run < 2; ++run)
     {
-        static test_allocation tracking[16384];
-        memset(tracking, 0, sizeof(tracking));
-        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+        test_allocator_state memory = {0};
         litryn_live_native_policy native = session_native;
         native.reuse_plans = run == 0;
         native.verify_pages = run == 0;

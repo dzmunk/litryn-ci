@@ -5,6 +5,9 @@ import type { ListOption, ReferenceTarget } from './commands/outline_commands';
 import { elementTarget, storyName } from './protocol';
 import type { EditorPorts } from './editor_ports';
 import { Refusal, say } from './messages/say';
+import type { OutlineTree } from './ui/pages/outline_tree';
+import { whenShown } from './ui/kit/dom';
+import { loadPart } from './state/code_parts';
 
 // Read-only navigation over the native semantic index. Ranges are revision-bound
 // reveal positions: they grant no edit authority and nothing here inverts generated
@@ -87,11 +90,12 @@ export function createOutlinePanel(ports: Ports) {
         const value = listChoice.value === 'format' ? listFormat.value : listChoice.value;
         void listOption({ key: 'numbering', value });
     });
-    const list = $('outline-list'),
-        note = $('outline-note'),
+    const note = $('outline-note'),
         subject = $('semantic-subject'),
         placement = $('semantic-placement'),
         goto = $<HTMLButtonElement>('semantic-goto'),
+        promote = $<HTMLButtonElement>('outline-promote'),
+        demote = promote.nextElementSibling as HTMLButtonElement,
         form = $<HTMLFormElement>('semantic-label-form'),
         input = $<HTMLInputElement>('semantic-label'),
         figureForm = $<HTMLFormElement>('semantic-figure-form'),
@@ -107,6 +111,22 @@ export function createOutlinePanel(ports: Ports) {
         why = $<HTMLButtonElement>('semantic-why'),
         whyResult = $('semantic-why-result'),
         error = $('semantic-error');
+    // The tree loads when the Outline first shows: a first view on another tab never fetches it.
+    let list: OutlineTree | null = null;
+    const mountTree = async () => {
+        const { outlineTree } = await loadPart(() => import('./ui/pages/outline_tree'));
+        list = outlineTree({
+            choose: (i) => reveal(outline.entries[i]!),
+            reveal: (i) => inSource(outline.entries[i]!.reveal),
+            refer: (i) => void referTo(outline.entries[i]!),
+        });
+        note.before(list.element);
+        // Until an outline is read there is nothing to show, and the source view may not be made.
+        if (!key) return;
+        render();
+        describe();
+    };
+    whenShown($('outline-panel'), () => void mountTree());
     let outline: Outline = { available: false, entries: [], references: [] };
     let key = '',
         reading = false,
@@ -187,32 +207,7 @@ export function createOutlinePanel(ports: Ports) {
         return [e.number, e.title || kind].filter(Boolean).join(' ');
     }
     function render() {
-        list.replaceChildren();
-        for (const e of outline.entries) {
-            const li = document.createElement('li'),
-                button = document.createElement('button');
-            li.dataset.kind = e.kind;
-            li.style.paddingInlineStart = `${(Math.max(1, e.level) - 1) * 8}px`;
-            button.textContent = entryLabel(e);
-            button.title = `${storyName(e.story)}${e.reading ? '' : ' (not in reading order)'}${e.label ? ` · id ${e.label}` : ''}`;
-            button.dataset.reading = String(e.reading);
-            button.addEventListener('click', () => reveal(e));
-            li.append(button);
-            if (!e.generated) {
-                // A reference to it at the caret; it gets an id first if it has none.
-                const ref = document.createElement('button');
-                ref.className = 'outline-ref';
-                ref.dataset.test = 'outline.reference';
-                ref.textContent = 'Ref';
-                ref.title = e.label
-                    ? `Insert \\ref(${e.label}) at the caret`
-                    : 'Insert a reference at the caret, writing an id on this first';
-                ref.setAttribute('aria-label', `Reference ${entryLabel(e)}`);
-                ref.addEventListener('click', () => void referTo(e));
-                li.append(ref);
-            }
-            list.append(li);
-        }
+        list?.show(outline.entries.map((e) => ({ ...e, label: entryLabel(e) })));
         note.textContent = !outline.available
             ? say('outline.unavailable')
             : outline.entries.length
@@ -267,6 +262,11 @@ export function createOutlinePanel(ports: Ports) {
         placement.textContent = owner
             ? `${owner.kind === 'heading' ? 'In' : 'Follows text in'} story ${storyName(owner.story)}${owner.reading ? '' : ', outside the reading order (no numbers, no outline entry in output)'}`
             : '';
+        list?.highlight(owner ? outline.entries.indexOf(owner) : null);
+        // Promote and Demote step the written heading under the caret, within levels 1 to 6.
+        const level = owner?.kind === 'heading' && !owner.generated ? owner.level : 0;
+        promote.disabled = level < 2;
+        demote.disabled = !level || level > 5;
         // A generated entry has no source of its own: Reveal goes to its call, nothing renames it.
         form.hidden = owner?.generated || (!owner?.label && owner?.kind !== 'figure');
         const next = owner?.label ?? '';

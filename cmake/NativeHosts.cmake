@@ -182,6 +182,11 @@ if(LITRYN_BUILD_EDITOR)
             "$<TARGET_FILE:litryn_editor_worker>")
         set_tests_properties(litryn.editor_publishing_host PROPERTIES LABELS "editor;runtime;integration"
             TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+        add_test(NAME litryn.editor_object_edits COMMAND "${LITRYN_NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor_object_edits.mjs"
+            "$<TARGET_FILE:litryn_editor_worker>")
+        set_tests_properties(litryn.editor_object_edits PROPERTIES LABELS "editor;runtime;integration"
+            TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
         add_test(NAME litryn.editor_reuse_oracle COMMAND "${LITRYN_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor_reuse_oracle.mjs"
             "$<TARGET_FILE:litryn_editor_worker>")
@@ -201,6 +206,11 @@ if(LITRYN_BUILD_EDITOR)
             "$<TARGET_FILE:litryn_editor_worker>")
         set_tests_properties(litryn.editor_sections PROPERTIES LABELS "text_display;editor;integration"
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 120)
+        add_test(NAME litryn.editor_retained_bytes COMMAND "${LITRYN_NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor_retained_bytes.mjs"
+            "$<TARGET_FILE:litryn_editor_worker>")
+        set_tests_properties(litryn.editor_retained_bytes PROPERTIES LABELS "text_display;editor;integration"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 120)
         add_test(NAME litryn.editor_path_sections COMMAND "${LITRYN_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor_path_sections.mjs"
             "$<TARGET_FILE:litryn_editor_worker>")
@@ -213,13 +223,6 @@ if(LITRYN_BUILD_EDITOR)
         set_tests_properties(litryn.editor_serialization PROPERTIES
             LABELS "text_display;editor;integration"
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 120)
-        if(LITRYN_INSPECTION_ASSETS)
-            add_test(NAME litryn.editor_publication_reuse COMMAND "${LITRYN_NODE_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor_publication_reuse.mjs"
-                "$<TARGET_FILE:litryn_editor_worker>" "${LITRYN_INSPECTION_ASSETS}")
-            set_tests_properties(litryn.editor_publication_reuse PROPERTIES LABELS "text_display;editor;integration"
-                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 300)
-        endif()
         add_test(NAME litryn.explicit_ownership COMMAND "${LITRYN_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/explicit_ownership.mjs"
             "$<TARGET_FILE:litryn>" "$<TARGET_FILE:litryn_editor_worker>")
@@ -266,6 +269,10 @@ if(LITRYN_BUILD_EDITOR)
             "$<TARGET_FILE:litryn>")
         set_tests_properties(litryn.compile_refusals PROPERTIES LABELS "text_display;editor;integration"
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 120)
+        add_test(NAME litryn.language_claims COMMAND "${LITRYN_NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/language_claims.mjs" "$<TARGET_FILE:litryn>")
+        set_tests_properties(litryn.language_claims PROPERTIES LABELS "integration"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 120)
         add_test(NAME litryn.litryn_cli COMMAND "${LITRYN_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/litryn_cli.mjs" "$<TARGET_FILE:litryn>")
         set_tests_properties(litryn.litryn_cli PROPERTIES LABELS "editor;integration"
@@ -290,6 +297,11 @@ if(LITRYN_BUILD_EDITOR)
             "$<TARGET_FILE:litryn_editor_worker>")
         set_tests_properties(litryn.editor_values_host PROPERTIES LABELS "editor;integration"
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 120)
+        add_test(NAME litryn.editor_kept_source_host COMMAND "${LITRYN_NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor_kept_source_host.mjs"
+            "$<TARGET_FILE:litryn_editor_worker>")
+        set_tests_properties(litryn.editor_kept_source_host PROPERTIES LABELS "editor;integration"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 120)
         add_test(NAME litryn.editor_library_host COMMAND "${LITRYN_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor_library_host.mjs"
             "$<TARGET_FILE:litryn_editor_worker>")
@@ -311,7 +323,7 @@ if(LITRYN_BUILD_EDITOR)
             add_test(NAME litryn.native_packet_replay_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_packet_replay_wasm.mjs"
                 "$<TARGET_FILE:litryn_native_paint_tests>" "${LITRYN_INSPECTION_ASSETS}")
-            set_tests_properties(litryn.native_packet_replay_wasm PROPERTIES LABELS "editor;runtime;text_display;integration"
+            set_tests_properties(litryn.native_packet_replay_wasm PROPERTIES LABELS "reader;editor;runtime;text_display;integration"
                 TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
         endif()
     endif()

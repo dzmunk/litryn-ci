@@ -57,6 +57,9 @@ struct litryn_paragraph_reuse
     litryn_u64 identities, identity_end;
     /* Consulted on a miss, never written: see litryn_paragraph_reuse_partner. */
     litryn_paragraph_reuse *partner;
+    /* The next of the stores joined to it, round to itself; NULL when alone: a miss consults each
+     * of them (litryn_paragraph_reuse_join). Partners are joined. */
+    litryn_paragraph_reuse *next;
     /* The composition of this generation's search and each of its paragraphs' plan identity
      * (zero none), held by reference; one per story: the partner's is released when this one is
      * set. Read through its arrays only, after its render (litryn_line_compose_reuse). */
@@ -78,7 +81,8 @@ struct litryn_paragraph_reuse
      * paragraph count, when known (`shaped`). A later search whose shaping was patched from it
      * (litryn_typesetting_report) takes the plans of the paragraphs that patch kept at its front
      * and back by place, without keying them again: the shaping signed and compared them, and
-     * its signature holds every plan input but the composition defaults (held below). */
+     * its signature holds every plan input but the composition defaults (held below) and the
+     * automatic candidates, which the caller compares (litryn_hyphenation_work.front). */
     litryn_u64 generation;
     size_t paragraphs;
     bool shaped;
@@ -91,6 +95,9 @@ struct litryn_paragraph_reuse
      * (PARAGRAPH_OPTIMIZATION "Resumed search"); each kept until a later successful build searches
      * one in its pass. */
     litryn_optimizer_resume *resume[LITRYN_OPTIMIZER_PASS_ANY + 1];
+    /* Raised each time its or its partner's shaping or kept lines are taken or kept, and when it
+     * gains or loses its partner. */
+    litryn_u64 stamp;
 };
 
 typedef struct reuse_region
@@ -100,11 +107,39 @@ typedef struct reuse_region
     /* Its first line's baseline (litryn_paragraph_flow.first_kinds): the kind and the length. */
     litryn_u64 first;
     litryn_layout_unit first_length;
+    /* The end of the run of regions equal to this one from it (regions_from). */
+    size_t run_end;
 } reuse_region;
 
 litryn_result litryn_paragraph_reuse_create(litryn_allocator a, litryn_paragraph_reuse **out)
 {
     return litryn_paragraph_reuse_create_bounded(a, KEY_CAP, ENTRY_CAP, out);
+}
+
+/* What the store or its partner holds has changed. */
+static void touch(litryn_paragraph_reuse *r)
+{
+    ++r->stamp;
+    if (r->partner)
+    {
+        ++r->partner->stamp;
+    }
+}
+
+void litryn_paragraph_reuse_join(litryn_paragraph_reuse *x, litryn_paragraph_reuse *y)
+{
+    if (x && y && x != y && !y->next)
+    {
+        y->next = x->next ? x->next : x;
+        x->next = y;
+    }
+}
+
+/* The store joined after `at`, NULL once every one after `r` has been given. */
+static const litryn_paragraph_reuse *joined(const litryn_paragraph_reuse *r,
+                                            const litryn_paragraph_reuse *at)
+{
+    return at->next && at->next != r ? at->next : NULL;
 }
 
 void litryn_paragraph_reuse_partner(litryn_paragraph_reuse *x, litryn_paragraph_reuse *y)
@@ -113,21 +148,18 @@ void litryn_paragraph_reuse_partner(litryn_paragraph_reuse *x, litryn_paragraph_
     {
         x->partner = y;
         y->partner = x;
+        litryn_paragraph_reuse_join(x, y);
+        touch(x);
     }
 }
 
 litryn_u64 litryn_paragraph_reuse_first_generation(const litryn_paragraph_reuse *r)
 {
     litryn_u64 most = 0;
-    const litryn_paragraph_reuse *both[2] = {r, r ? r->partner : NULL};
-    for (size_t i = 0; i < 2; ++i)
+    for (const litryn_paragraph_reuse *at = r; at; at = joined(r, at))
     {
-        if (!both[i])
-        {
-            continue;
-        }
-        const litryn_u64 seen[2] = {both[i]->generation,
-                                    litryn_typesetting_generation(both[i]->shaping.shaping)};
+        const litryn_u64 seen[2] = {at->generation,
+                                    litryn_typesetting_generation(at->shaping.shaping)};
         for (size_t k = 0; k < 2; ++k)
         {
             most = seen[k] > most ? seen[k] : most;
@@ -139,6 +171,16 @@ litryn_u64 litryn_paragraph_reuse_first_generation(const litryn_paragraph_reuse 
 litryn_u64 litryn_paragraph_reuse_generation(const litryn_paragraph_reuse *r)
 {
     return r && r->entries.length && r->generation != UINT64_MAX ? r->generation + 1 : 0;
+}
+
+bool litryn_paragraph_reuse_holds(const litryn_paragraph_reuse *r)
+{
+    return r && (r->entries.length || (r->partner && r->partner->entries.length));
+}
+
+litryn_u64 litryn_paragraph_reuse_stamp(const litryn_paragraph_reuse *r)
+{
+    return r ? r->stamp : 0;
 }
 
 litryn_allocator litryn_paragraph_reuse_allocator(const litryn_paragraph_reuse *r)
@@ -160,6 +202,7 @@ litryn_paragraph_reuse_shaping litryn_paragraph_reuse_take_shaping(litryn_paragr
     }
     const litryn_paragraph_reuse_shaping x = holder->shaping;
     holder->shaping = none;
+    touch(holder);
     return x;
 }
 
@@ -172,6 +215,7 @@ litryn_paragraph_reuse_lines litryn_paragraph_reuse_take_lines(litryn_paragraph_
     }
     const litryn_paragraph_reuse_lines x = r->lines_kept;
     r->lines_kept = none;
+    touch(r);
     return x;
 }
 
@@ -190,6 +234,7 @@ void litryn_paragraph_reuse_keep_lines(litryn_paragraph_reuse *r, litryn_paragra
         r->lines_kept.destroy(r->lines_kept.state);
     }
     r->lines_kept = x;
+    touch(r);
 }
 
 static void litryn_paragraph_reuse_shaping_destroy(litryn_paragraph_reuse_shaping x)
@@ -207,6 +252,7 @@ void litryn_paragraph_reuse_keep_shaping(litryn_paragraph_reuse *r,
     if (r)
     {
         r->shaping = x;
+        touch(r);
     }
     else
     {
@@ -321,7 +367,17 @@ void litryn_paragraph_reuse_destroy(litryn_paragraph_reuse *r)
     litryn_vector_destroy(&r->expansion_of);
     if (r->partner)
     {
+        ++r->partner->stamp;
         r->partner->partner = NULL;
+    }
+    if (r->next)
+    {
+        litryn_paragraph_reuse *before = r->next;
+        while (before->next != r)
+        {
+            before = before->next;
+        }
+        before->next = r->next != before ? r->next : NULL;
     }
     if (r->lines_kept.destroy)
     {
@@ -395,6 +451,66 @@ static litryn_result bytes(litryn_vector *v, size_t cap, const void *data, size_
 }
 
 #define N(value) TRY(litryn_paragraph_key_number(v, b->reuse_staging->key_cap, (litryn_u64)(value)))
+
+/* Region i of the flow as a plan reads it (reuse_region). */
+static reuse_region flow_region(const litryn_paragraph_flow *f, size_t i)
+{
+    return (reuse_region){.measure = f->regions[i].measure,
+                          .extent = f->regions[i].extent,
+                          .start = f->region_starts ? f->region_starts[i] : 0,
+                          .first = f->first_kinds ? f->first_kinds[i] : 0,
+                          .first_length = f->first_kinds ? f->first_lengths[i] : 0};
+}
+
+static bool same_region(const reuse_region *x, const reuse_region *y)
+{
+    return x->measure == y->measure && x->extent == y->extent && x->start == y->start &&
+           x->first == y->first && x->first_length == y->first_length;
+}
+
+/* The flow's regions [first, region_count) as a plan reads them: each run of equal regions its
+ * length and one region's numbers, so a flow of equal pages is one run however many it has. The
+ * runs end where the regions do, so the numbers name the regions exactly. The runs are the
+ * staged generation's (reuse_region.run_end), else found here. */
+static litryn_result regions_from(litryn_optimizer_builder *b, litryn_vector *v, size_t first)
+{
+    const litryn_paragraph_flow *f = b->request->flow;
+    const size_t count = f->region_count;
+    const reuse_region *rs =
+        b->reuse_staging->regions.length == count ? b->reuse_staging->regions.data : NULL;
+    for (size_t i = first; i < count;)
+    {
+        const reuse_region at = rs ? rs[i] : flow_region(f, i);
+        size_t end = i + 1;
+        if (rs)
+        {
+            end = rs[i].run_end;
+        }
+        else
+        {
+            while (end < count)
+            {
+                const reuse_region next = flow_region(f, end);
+                if (!same_region(&at, &next))
+                {
+                    break;
+                }
+                ++end;
+            }
+        }
+        N(end - i);
+        N(at.measure);
+        N(at.extent);
+        N(at.start);
+        if (f->first_kinds)
+        {
+            N(at.first); /* Its first line's baseline. */
+            N(at.first_length);
+        }
+        i = end;
+    }
+    return LITRYN_OK;
+}
 
 /* Paragraph pi's widow cut (litryn_optimizer_cut), none without keeps. */
 static litryn_optimizer_cut reuse_cut(const litryn_optimizer_builder *b, size_t pi)
@@ -520,17 +636,7 @@ static litryn_result key(litryn_optimizer_builder *b, size_t pi, const reuse_ent
         const size_t first = b->cursor.region < f->region_count ? b->cursor.region
                              : f->region_count                  ? f->region_count - 1
                                                                 : 0;
-        for (size_t i = first; i < f->region_count; ++i)
-        {
-            N(f->regions[i].measure);
-            N(f->regions[i].extent);
-            N(f->region_starts ? f->region_starts[i] : 0);
-            if (f->first_kinds)
-            {
-                N(f->first_kinds[i]); /* Its first line's baseline. */
-                N(f->first_lengths[i]);
-            }
-        }
+        TRY(regions_from(b, v, first));
         for (size_t k = 0; f->first_kinds && k < 3; ++k)
         {
             N(pi < f->first_count ? f->first_metrics[3 * pi + k] : 0);
@@ -599,8 +705,8 @@ static litryn_result key(litryn_optimizer_builder *b, size_t pi, const reuse_ent
     e->input_at = v->length - e->key;
     if (kept)
     {
-        /* Kept by the shaping, which signs every plan input: the same bytes, the inputs and the
-         * candidate lines made of them (line breaks and hyphenation read nothing else). */
+        /* Kept by the shaping, which signs every plan input, with the same automatic candidates:
+         * the same bytes, the inputs and the candidate lines made of them. */
         const unsigned char *was = (const unsigned char *)b->request->reuse->keys.data + kept->key;
         TRY(bytes(v, b->reuse_staging->key_cap, was + kept->input_at,
                   kept->length - kept->input_at));
@@ -665,18 +771,7 @@ static litryn_result placement(litryn_optimizer_builder *b, size_t pi)
     N(b->cursor.region);
     N(b->cursor.used);
     N(f->region_count);
-    for (size_t i = b->cursor.region < f->region_count ? b->cursor.region : 0; i < f->region_count;
-         ++i)
-    {
-        N(f->regions[i].measure);
-        N(f->regions[i].extent);
-        N(f->region_starts ? f->region_starts[i] : 0);
-        if (f->first_kinds)
-        {
-            N(f->first_kinds[i]); /* Its first line's baseline. */
-            N(f->first_lengths[i]);
-        }
-    }
+    TRY(regions_from(b, v, b->cursor.region < f->region_count ? b->cursor.region : 0));
     for (size_t k = 0; f->first_kinds && k < 3; ++k)
     {
         N(pi < f->first_count ? f->first_metrics[3 * pi + k] : 0);
@@ -780,22 +875,20 @@ litryn_result litryn_optimizer_reuse_begin(litryn_optimizer_builder *b)
         reuse_region *rs = regions->data;
         for (size_t i = 0; i < f->region_count; ++i)
         {
-            rs[i] = (reuse_region){.measure = f->regions[i].measure,
-                                   .extent = f->regions[i].extent,
-                                   .start = f->region_starts ? f->region_starts[i] : 0,
-                                   .first = f->first_kinds ? f->first_kinds[i] : 0,
-                                   .first_length = f->first_kinds ? f->first_lengths[i] : 0};
+            rs[i] = flow_region(f, i);
         }
         regions->length = f->region_count;
+        for (size_t i = f->region_count; i-- > 0;)
+        {
+            rs[i].run_end = i + 1 < f->region_count && same_region(&rs[i], &rs[i + 1])
+                                ? rs[i + 1].run_end
+                                : i + 1;
+        }
         if (was->shaped && was->regions.length == f->region_count)
         {
             const reuse_region *old = was->regions.data;
             size_t from = f->region_count;
-            while (from && old[from - 1].measure == rs[from - 1].measure &&
-                   old[from - 1].extent == rs[from - 1].extent &&
-                   old[from - 1].start == rs[from - 1].start &&
-                   old[from - 1].first == rs[from - 1].first &&
-                   old[from - 1].first_length == rs[from - 1].first_length)
+            while (from && same_region(&old[from - 1], &rs[from - 1]))
             {
                 --from;
             }
@@ -1199,22 +1292,22 @@ litryn_result litryn_optimizer_reuse_load(litryn_optimizer_builder *b, size_t pi
         *hit = true;
         return LITRYN_OK;
     }
-    /* The store's last generation, then its partner's: keys are exact inputs, so an equal key in
-     * either is the same plan. */
-    const litryn_paragraph_reuse *stores[2] = {b->request->reuse, b->request->reuse->partner};
+    /* The store's last generation, then those of the stores joined to it: keys are exact inputs,
+     * so an equal key in any is the same plan. */
     const litryn_paragraph_reuse *equal_in = NULL;
     size_t equal = SIZE_MAX;
-    for (size_t at = 0; at < 2 && stores[at]; ++at)
+    for (const litryn_paragraph_reuse *at = b->request->reuse; at;
+         at = joined(b->request->reuse, at))
     {
         size_t found = equal_in ? equal : SIZE_MAX; /* One equal key is enough. */
-        TRY(probe(b, pi, stores[at], made, free, hit, &found));
+        TRY(probe(b, pi, at, made, free, hit, &found));
         if (*hit)
         {
             return LITRYN_OK;
         }
         if (!equal_in && found != SIZE_MAX)
         {
-            equal_in = stores[at];
+            equal_in = at;
             equal = found;
         }
     }

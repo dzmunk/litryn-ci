@@ -5,7 +5,7 @@ import { problemName } from './core/problem_names';
 import type { KeyContext } from './commands/keymap';
 import type { ZoomChoice } from './commands/registry';
 import { fitPageScale, zoomBounded } from './ui/canvas/page_scale';
-import { createPinch, keepPoint } from './ui/canvas/pinch';
+import { createPinch, keepCaret, keepPoint } from './ui/canvas/pinch';
 import { problemRow } from './ui/shell/problem_row';
 import { declaredCommands } from './ui/shell/declared_commands';
 import type { Example, Starter } from './ui/dialogs/example_list';
@@ -14,12 +14,13 @@ import { placeOf, showNotice } from './ui/shell/notice';
 import { type MessageKind, fault, say } from './messages/say';
 import { base64Encode } from './edits/base64';
 import { statusSchedule } from './status_schedule';
+import { loadPart } from './state/code_parts';
 
 // Owns activePane, zoom, fitWidth, progressShow and progressHide.
 // Foreign access is restricted to these explicit application ports.
-// The UTF-8 bytes of text in base64, as Open takes a file's bytes.
-function base64(text: string) {
-    return base64Encode(encoder.encode(text));
+// The UTF-8 bytes of text, or exact bytes, in base64, as Open takes a file's bytes.
+function base64(text: string | Uint8Array) {
+    return base64Encode(typeof text === 'string' ? encoder.encode(text) : text);
 }
 
 /** The shell's legacy owner: the panes, zoom and the status line. */
@@ -41,8 +42,10 @@ export interface Ui {
     /** Opens or closes the source pane. The keyboard goes to the pane in use, or to the source
      * (`'source'`), or stays (`false`). */
     showSource(open: boolean, focus?: boolean | 'source'): void;
-    applyZoom(target?: HTMLIFrameElement, keepCaret?: boolean): void;
+    applyZoom(target?: HTMLIFrameElement, anchored?: boolean): void;
     setZoom(value: ZoomChoice): void;
+    /** Scrolls the canvas to the page before (-1) or after (1) the one it shows. */
+    stepPage(by: -1 | 1): void;
     showLineFacts(): void;
     shortcut(event: KeyboardEvent): boolean;
     switchPane(): void;
@@ -57,6 +60,7 @@ export function createUi(
         | 'events'
         | 'commands'
         | 'mirror'
+        | 'mirrorCommit'
         | 'showView'
         | 'menus'
         | 'hosts'
@@ -87,10 +91,12 @@ export function createUi(
         | 'focusSource'
         | 'command'
         | 'replaceDocument'
-        | 'newDocumentCaret'
         | 'stageTiming'
     >,
 ): Ui {
+    // No form submits the page (its policy is `form-action 'none'`): each form's own handler acts,
+    // and a form whose part has not loaded yet does nothing.
+    document.addEventListener('submit', (event) => event.preventDefault(), true);
     let activePane = 'source';
     let zoom = 1;
     let fitWidth = false;
@@ -153,7 +159,7 @@ export function createUi(
         const element = $(id);
         if (element.textContent !== value) element.textContent = value;
     }
-    const status = statusSchedule(statusNow, ports);
+    const status = statusSchedule(statusNow, ports, () => ports.mirrorCommit());
     const declared = declaredCommands(ports, () => status());
     const problemPorts = {
         get view() {
@@ -180,14 +186,10 @@ export function createUi(
                     ? unplaced === 1
                         ? say('editor.unplaced-story')
                         : say('editor.unplaced-stories', { count: unplaced })
-                    : ports.current?.compositionView || 'Publication',
+                    : '',
         );
         if (!ports.current) return;
-        if (
-            (ports.continuation.recovery || ports.continuation.recoveryActions.length) &&
-            $('notice').hidden
-        )
-            message(say('input.text-kept'));
+        if (ports.continuation.kept && $('notice').hidden) message(say('input.text-kept'));
         writeField(ports.hosts.name, 'document', ports.current.name);
         const title = `${ports.current.name} — Litryn Editor`;
         if (document.title !== title) document.title = title;
@@ -374,11 +376,11 @@ export function createUi(
         if (focus)
             focusEditor(open && (narrow() || activePane === 'source') ? 'source' : 'document');
     }
-    function applyZoom(target = ports.frame, keepCaret = false) {
+    function applyZoom(target = ports.frame, anchored = false) {
         const doc = target.contentDocument;
         if (!doc) return;
         const caret =
-            keepCaret && activePane === 'document'
+            anchored && activePane === 'document'
                 ? doc.querySelector<SVGElement>('[data-native-edit=caret]')
                 : null;
         const before = caret?.getBoundingClientRect();
@@ -403,27 +405,8 @@ export function createUi(
         // Canvas glyph layers draw again at the shown scale.
         target.contentWindow?.litrynGlyphRescale?.(zoom);
         ports.showView({ zoom, fitWidth });
-        if (caret) {
-            if (visible && before) {
-                const after = caret.getBoundingClientRect();
-                target.contentWindow?.scrollBy(after.left - before.left, after.top - before.top);
-            }
-            // A larger caret can extend below its old top even after anchoring.
-            const r = caret.getBoundingClientRect(),
-                pad = 12;
-            target.contentWindow?.scrollBy(
-                r.left < pad
-                    ? r.left - pad
-                    : r.right > target.clientWidth - pad
-                      ? r.right - target.clientWidth + pad
-                      : 0,
-                r.top < pad
-                    ? r.top - pad
-                    : r.bottom > target.clientHeight - pad
-                      ? r.bottom - target.clientHeight + pad
-                      : 0,
-            );
-        }
+        // A caret scrolled out of sight stays there: the view is where the person put it.
+        if (caret && before && visible) keepCaret(target, caret, before);
         const preview = target.contentWindow?.litrynPreview;
         preview?.positionInput(preview.publication);
     }
@@ -472,7 +455,6 @@ export function createUi(
     // history, exact bytes. No starter identity reaches the session.
     async function openStarter(starter: Starter) {
         const previous = ports.current?.document;
-        ports.newDocumentCaret = true;
         await ports.replaceDocument('open', {
             bytes: base64(starter.source),
             name: starter.filename,
@@ -507,7 +489,7 @@ export function createUi(
     // The example and starter lists load with their catalogues when their dialog first opens.
     let lists: Promise<void> | null = null;
     const loadLists = () =>
-        (lists ??= import('./ui/dialogs/example_list').then((module) => {
+        (lists ??= loadPart(() => import('./ui/dialogs/example_list')).then((module) => {
             $('example-list').append(
                 module.createExampleList({ open: (example) => void openExample(example) }).root,
             );
@@ -576,11 +558,26 @@ export function createUi(
     // widest page once (it stays that scale as the pane resizes). A zoom is the page's, so in a
     // narrow window, where the open source pane hides the page, it shows the page first.
     function setZoom(value: ZoomChoice) {
+        ports.frame.contentWindow?.litrynView?.leave();
         if (sourceOpen && narrow()) showPage();
         fitWidth = value === 'fit';
         if (typeof value === 'number') zoom = zoomBounded(value);
         if (value === 'page') zoom = zoomBounded(fitPageScale(ports.frame) ?? zoom);
         applyZoom(ports.frame, true);
+    }
+    // The page shown is the first whose foot is in the window: Previous goes to its top when it
+    // is scrolled into, else to the page before; Next to the page after.
+    function stepPage(by: -1 | 1) {
+        const pages = [...(ports.frame.contentDocument?.querySelectorAll('svg.page') ?? [])];
+        const boxes = pages.map((page) => page.getBoundingClientRect());
+        const shown = Math.max(
+            0,
+            boxes.findIndex((box) => box.bottom > 1),
+        );
+        const into = by < 0 && (boxes[shown]?.top ?? 0) < -1;
+        pages[Math.max(0, Math.min(pages.length - 1, into ? shown : shown + by))]?.scrollIntoView({
+            block: 'start',
+        });
     }
     // The page takes the keyboard; in a narrow window the open pane closes to show it.
     function showPage() {
@@ -660,6 +657,7 @@ export function createUi(
         showSource,
         applyZoom,
         setZoom,
+        stepPage,
         showLineFacts,
         shortcut,
         switchPane,

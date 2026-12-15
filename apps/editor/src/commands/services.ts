@@ -7,7 +7,7 @@ import type { PublicationService } from '../core/publication';
 import type { QueriesService } from '../core/queries';
 import type { SessionDeps, SessionService } from '../core/session';
 import type { VisualInputService } from '../core/visual_input';
-import type { Formats } from '../state/slices';
+import type { Formats, InTextSubject } from '../state/slices';
 
 interface CommandSource {
     readonly ready: boolean;
@@ -15,8 +15,8 @@ interface CommandSource {
     text(): string;
     selection(): { from: number; to: number };
     /** An edit made as the person's own input, one Undo step; the caret goes to `caret` when
-     * given. */
-    edit(changes: ChangeSpec, caret: number | undefined, userEvent: string): void;
+     * given. `here`: it is made at Source's selection, which Undo returns to. */
+    edit(changes: ChangeSpec, caret: number | undefined, userEvent: string, here?: boolean): void;
     /** Selects the range and scrolls it into view. */
     show(from: number, to: number): void;
     focus(): void;
@@ -47,6 +47,8 @@ export interface CommandServices {
         VisualInputService,
         | 'continuation'
         | 'interrupt'
+        | 'inTurn'
+        | 'asksCaret'
         | 'selectionCommand'
         | 'selectionStory'
         | 'selectionKey'
@@ -56,7 +58,7 @@ export interface CommandServices {
     >;
     publication: Pick<PublicationService, 'frame' | 'upToDate'>;
     files: Pick<FilesService, 'save' | 'recovery' | 'replaceDocument'>;
-    queries: Pick<QueriesService, 'composition' | 'paragraph' | 'paragraphPlace'>;
+    queries: Pick<QueriesService, 'composition' | 'paragraph' | 'paragraphPlace' | 'textObjects'>;
     source: CommandSource;
     post: SessionDeps['post'];
     /** Whether the page, not the source pane, has the keyboard. */
@@ -67,8 +69,6 @@ export interface CommandServices {
     showSource(focus?: 'source'): void;
     /** Closes the source pane: the page shows. */
     hideSource(): void;
-    /** The next document's first page takes a caret in its story. */
-    caretOnNewDocument(): void;
     sourceOpen(): boolean;
     /** Shows the selected object's declaration in the source, when an object is selected. */
     revealSubject(): boolean;
@@ -78,4 +78,6 @@ export interface CommandServices {
     /** Asks the person for a file to open. */
     openFile(): void;
     showFormats(formats: Formats): void;
+    /** Makes the object in text the selection's subject; null clears it. */
+    selectInText(subject: InTextSubject | null): void;
 }

@@ -330,53 +330,6 @@ litryn_result litryn_optimizer_candidates(builder *b, size_t pi)
     return at == b->hyphen_base + b->hyphen_count ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
-static litryn_result tracking_candidate(builder *b, evaluated *e,
-                                        const litryn_justification_view *v)
-{
-    litryn_font_expansion_request eq = {.policy = b->request->expansion_policy,
-                                        .policy_user = b->request->expansion_user};
-    litryn_font_expansion_report er = {0};
-    litryn_tracking_report tr = {0};
-    litryn_result status =
-        litryn_font_expansion_build_view(b->result->allocator, &eq, &e->composed.view, v, &er);
-    if (b->interactive)
-    {
-        b->report.interactive.expansion_policy_calls += er.work.policy_calls;
-    }
-    e->usable = false;
-    if (status == LITRYN_OK && er.result)
-    {
-        litryn_font_expansion_view ev;
-        status = litryn_font_expansion_get(er.result, &ev);
-        if (status == LITRYN_OK)
-        {
-            litryn_tracking_request tq = {.policy = b->request->tracking_policy,
-                                          .policy_user = b->request->tracking_user};
-            status = litryn_tracking_build_view(b->result->allocator, &tq, &e->composed.view, v,
-                                                &ev, &tr);
-        }
-        if (status == LITRYN_OK && tr.result)
-        {
-            litryn_tracking_view tv;
-            status = litryn_tracking_get(tr.result, &tv);
-            if (status == LITRYN_OK)
-            {
-                e->usable = true;
-                for (size_t i = 0; i < e->count; ++i)
-                {
-                    e->expansion[i].stretch = ev.lines[i].total_stretch;
-                    e->expansion[i].shrink = ev.lines[i].total_shrink;
-                    e->tracking[i].stretch = tv.lines[i].total_stretch;
-                    e->tracking[i].shrink = tv.lines[i].total_shrink;
-                }
-            }
-        }
-    }
-    litryn_tracking_destroy(tr.result);
-    litryn_font_expansion_destroy(er.result);
-    return status;
-}
-
 litryn_result litryn_optimizer_evaluate(builder *b, const candidate *c, size_t start,
                                         const litryn_compose_prefix *prefix, size_t line_ordinal,
                                         evaluated *out)
@@ -458,11 +411,13 @@ litryn_result litryn_optimizer_evaluate_measure(builder *b, const candidate *c, 
                 {
                     e.count = v.line_count;
                     e.usable = true;
+                    /* Each line's glyph scaling and letter spacing capacities, totalled without
+                     * building either: a candidate allocates nothing for them. */
                     for (size_t i = 0; i < e.count && i < 2; ++i)
                     {
                         e.facts[i] = v.lines[i];
                         e.lines[i] = e.composed.view.lines[i];
-                        if (b->request->expansion_policy && !b->request->tracking_policy)
+                        if (b->request->expansion_policy)
                         {
                             litryn_font_expansion_line x = {0};
                             litryn_font_expansion_report analysis = {0};
@@ -483,12 +438,22 @@ litryn_result litryn_optimizer_evaluate_measure(builder *b, const candidate *c, 
                                 break;
                             }
                         }
+                        if (b->request->tracking_policy)
+                        {
+                            litryn_tracking_request tq = {.policy = b->request->tracking_policy,
+                                                          .policy_user = b->request->tracking_user};
+                            litryn_tracking_report tr;
+                            status = litryn_tracking_line_totals(&tq, &e.composed.view, &v, i,
+                                                                 &e.tracking[i].stretch,
+                                                                 &e.tracking[i].shrink, &tr);
+                            if (status != LITRYN_OK || tr.outcome != LITRYN_TRACKING_READY)
+                            {
+                                e.usable = false;
+                                break;
+                            }
+                        }
                     }
                 }
-            }
-            if (status == LITRYN_OK && e.usable && b->request->tracking_policy)
-            {
-                status = tracking_candidate(b, &e, &v);
             }
             litryn_justification_destroy(r.result);
         }
@@ -1835,7 +1800,10 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
     }
-    TRY(litryn_optimizer_fast_verify(b, &v));
+    /* Only the edited paragraph's lines were searched with a local edit (restore marks the kept
+     * ones), so its spaces alone are checked. */
+    TRY(litryn_optimizer_fast_verify(b, &v, checked_from,
+                                     local ? b->splice_lines[1] : v.line_count));
     if (b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)
     {
         return LITRYN_OK;
@@ -2467,7 +2435,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
         /* A table needs its keep chain and spacing (litryn_paragraph_flow.cells). */
         if ((flow->cell_count && (!flow->cells || !flow->row_heights || !flow->keep_count ||
                                   flow->cell_count != flow->keep_count)) ||
-            ((flow->row_roles || flow->row_spans) && !flow->cell_count))
+            ((flow->row_roles || flow->row_spans || flow->table_spaces) && !flow->cell_count))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -2475,6 +2443,8 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
         {
             if ((flow->cells[i] && flow->cells[i] < LITRYN_FLOW_CELL_TOP) ||
                 flow->row_heights[i] < 0 ||
+                (flow->table_spaces &&
+                 (flow->table_spaces[2 * i] < 0 || flow->table_spaces[2 * i + 1] < 0)) ||
                 ((flow->cells[i] & LITRYN_FLOW_ROW_OPENS) &&
                  !(flow->cells[i] & LITRYN_FLOW_CELL_OPENS)) ||
                 (flow->row_roles && flow->row_roles[i] > LITRYN_FLOW_ROW_FOOTER))
@@ -2659,7 +2629,8 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
                                                   .policy = request->discretionary_policy,
                                                   .policy_user = request->discretionary_user,
                                                   .desired = request->desired,
-                                                  .desired_user = request->desired_user};
+                                                  .desired_user = request->desired_user,
+                                                  .reach = request->reuse_reach};
     TRY(litryn_allocate(allocator, sizeof(*b.result), _Alignof(litryn_paragraph_optimizer_result),
                         (void **)&b.result));
     *b.result = (litryn_paragraph_optimizer_result){.allocator = allocator,
@@ -2795,8 +2766,10 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
             search.policy = request->discretionary_policy ? search_policy : NULL;
             search.font_user = search.shape_user = search.policy_user = &b;
         }
-        /* With a store most paragraphs take their plans from it and are never searched. */
-        search.lazy_engine = request->reuse != NULL && !probe;
+        /* With a store holding plans most paragraphs take theirs and are never searched; an empty
+         * one gives none, and every paragraph is searched as without it. */
+        search.lazy_engine =
+            request->reuse != NULL && !probe && litryn_paragraph_reuse_holds(request->reuse);
         status = litryn_compose_evaluator_create(allocator, &search, &b.evaluator);
     }
     if (status == LITRYN_OK && first_lines)

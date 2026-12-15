@@ -150,18 +150,6 @@ try {
                             ...own.filter((c) => `${c.page}:${c.line}` === key).map((c) => c.right),
                         ),
                     ),
-                    // Without a line's last cell where another line follows: the space it broke
-                    // at (these paragraphs do not hyphenate), which a full line sets past its
-                    // measure.
-                    words: keys.map((key, i) => {
-                        const line = own.filter((c) => `${c.page}:${c.line}` === key),
-                            last = line.reduce((a, c) => (c.start > a.start ? c : a));
-                        return Math.max(
-                            ...line
-                                .filter((c) => i + 1 === keys.length || c !== last)
-                                .map((c) => c.right),
-                        );
-                    }),
                 };
             });
         };
@@ -197,9 +185,11 @@ try {
         // The pull quote's lines stay within its indents: `end` from the right edge.
         const quoted = async (end) => {
             const shown = await paragraphs(),
-                right = Math.max(...shown[1].ends);
+                // The column's edge, which the second paragraph's full lines reach: no letter of the
+                // first one's does (a line ends in a hyphen, another short of it).
+                right = Math.max(...shown[2].ends);
             shown[4].starts.forEach((x) => assert(x >= shown[1].starts[0] + 15 * mm - 0.002));
-            shown[4].words.forEach((x) => assert(x <= right - end + 0.002));
+            shown[4].ends.forEach((x) => assert(x <= right - end + 0.002));
             return shown;
         };
 

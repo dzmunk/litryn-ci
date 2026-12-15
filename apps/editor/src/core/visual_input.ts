@@ -8,6 +8,7 @@ import { installFrameBridge } from './visual_frame';
 import { refreshFormats, selectionCommand, selectionKey, selectionStory } from './visual_formats';
 import { type VisualInputDeps, createVisualInputState, interrupt } from './visual_input_state';
 import { watchInput } from './visual_pending';
+import { inTurn } from './visual_turns';
 
 export type { VisualInputDeps };
 
@@ -25,6 +26,13 @@ export interface VisualInputService {
     watchInput(): void;
     /** Sends the continuation's next intention at the page's exact caret. */
     continueVisual(): Promise<void>;
+    /** Runs a command pressed on the page once what is typed before it has landed, what is typed
+     * after it waiting for its result; one that `joins` runs with those pressed straight before
+     * it. Null when it was not run: what was typed before it did not land. */
+    inTurn<T>(run: () => Promise<T>, joins?: boolean): Promise<T | null>;
+    /** The command pressed now asks for the page's caret in sight, however late it lands
+     * (EDITOR_APP "The caret"): `always`, or only by a key pressed on the page. */
+    asksCaret(always: boolean): void;
     selectionCommand(): ReturnType<typeof selectionCommand>;
     /** The story the page's caret or range is in, '' when the page holds none. */
     selectionStory(): string;
@@ -53,6 +61,10 @@ export function createVisualInputService(deps: VisualInputDeps): VisualInputServ
         interrupt: (reason, uncertain) => interrupt(v, reason, uncertain),
         watchInput: () => watchInput(v),
         continueVisual: () => continueVisual(v),
+        inTurn: (run, joins) => inTurn(v, run, joins),
+        asksCaret(always) {
+            if (always || state.key) deps.publication.frame.contentWindow?.litrynView?.act();
+        },
         selectionCommand: () => selectionCommand(v),
         selectionKey: () => selectionKey(v),
         selectionStory: () => selectionStory(v),

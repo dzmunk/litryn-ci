@@ -1,6 +1,7 @@
 #include "publication_compile.h"
 #include "library.h"
 #include "native_policy.h"
+#include "platform.h"
 #include "preview_policy.h"
 #include <string.h>
 
@@ -86,8 +87,7 @@ litryn_result litryn_publication_fonts(litryn_allocator allocator, const char *f
     *failed = SIZE_MAX;
     for (size_t i = 0; r == LITRYN_OK && i < LITRYN_PUBLICATION_FAMILY_FACES; ++i)
     {
-        struct stat metadata;
-        r = litryn_native_read_file(allocator, paths[i], SIZE_MAX, files + i, &metadata);
+        r = litryn_platform_read_file(allocator, paths[i], SIZE_MAX, files + i, NULL);
         if (r != LITRYN_OK)
         {
             *failed = i;
@@ -190,10 +190,10 @@ litryn_result litryn_publication_declared_fonts(litryn_allocator allocator, litr
 }
 
 static litryn_result stores_get(const litryn_publication_stores *stores,
-                                const litryn_publishing_view *graph, bool sizing,
-                                litryn_paragraph_reuse **out)
+                                const litryn_publishing_view *graph,
+                                litryn_publication_store_use use, litryn_paragraph_reuse **out)
 {
-    return stores->acquire ? stores->acquire(stores->user, graph, sizing, out) : LITRYN_OK;
+    return stores->acquire ? stores->acquire(stores->user, graph, use, out) : LITRYN_OK;
 }
 
 /* Size continuing stories on the minimum graph, then replace it with the resolved
@@ -204,7 +204,7 @@ resolve_flow_with(litryn_allocator allocator, const litryn_publication_compile_r
                   litryn_publishing **minimum, litryn_publication_compile_report *report,
                   litryn_paragraph_reuse **stores)
 {
-    litryn_result r = stores_get(&q->stores, graph, true, stores);
+    litryn_result r = stores_get(&q->stores, graph, LITRYN_PUBLICATION_STORE_SIZING, stores);
     const litryn_native_publication_request sizing = {
         .document = *document,
         .syntax = q->syntax,
@@ -327,7 +327,12 @@ produce_with(litryn_allocator allocator, const litryn_publication_compile_reques
              unsigned *anchors, size_t anchor_count, litryn_native_page_marks *marks,
              bool counts_exact)
 {
-    const litryn_result r = stores_get(&q->stores, graph, false, stores);
+    const litryn_semantic_pages *pages = document->document.pages;
+    const litryn_result r = stores_get(&q->stores, graph,
+                                       (pages && !pages->placed) || q->wraps_provisional
+                                           ? LITRYN_PUBLICATION_STORE_FIRST
+                                           : LITRYN_PUBLICATION_STORE_PLACED,
+                                       stores);
     if (r != LITRYN_OK)
     {
         return r;
@@ -1152,6 +1157,7 @@ litryn_result litryn_publication_compile(litryn_allocator allocator,
     }
     litryn_semantic_pages pages = {0};
     litryn_publication_compile_request stopped = *q;
+    size_t searches = 0;
     for (unsigned pass = 1;; ++pass)
     {
         r = compile_once(allocator, &stopped, &pages, out, report);
@@ -1170,6 +1176,7 @@ litryn_result litryn_publication_compile(litryn_allocator allocator,
             r = compile_once(allocator, &stopped, &pages, out, report);
         }
         report->page_passes = pass;
+        report->page_pass_searches = searches;
         if (r != LITRYN_OK)
         {
             break;
@@ -1219,6 +1226,8 @@ litryn_result litryn_publication_compile(litryn_allocator allocator,
             r = LITRYN_ERROR_INVALID_ARGUMENT;
             break;
         }
+        const size_t searched = report->produced.total.layout.reuse_misses;
+        searches = searched > SIZE_MAX - searches ? SIZE_MAX : searches + searched;
         litryn_publication_compiled_destroy(out);
         litryn_publication_compile_report_release(report);
         pages = set;

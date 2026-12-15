@@ -141,18 +141,21 @@ export const propertySpecs: readonly CommandSpec[] = [
         id: 'document.set-property',
         label: 'Set Document Property',
         scope: 'application',
+        shows: false,
         run: setDocumentProperty,
     },
     {
         id: 'document.set-exceptions',
         label: 'Set Hyphenation Exceptions',
         scope: 'application',
+        shows: false,
         run: setExceptions,
     },
     {
         id: 'document.set-cmyk-profile',
         label: 'Set CMYK Profile',
         scope: 'application',
+        shows: false,
         run: setCmykProfile,
     },
 ];

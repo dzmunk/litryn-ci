@@ -187,7 +187,7 @@ static bool plan_reuse_pipeline(void)
     litryn_text_display_destroy(warm.display);
     litryn_document_destroy(document.result);
     destroy(&f);
-    CHECK(create(&f, "\\blankline{}", 0));
+    CHECK(create(&f, "\\blankline()", 0));
     CHECK(document_success(&f, &document));
     q.items = litryn_content_realization_items(litryn_document_realization(document.result));
     CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_OK && warm.display &&
@@ -352,6 +352,9 @@ static bool generation_layout(const char *text, litryn_paragraph_reuse *store,
     q.verify_reuse = true;
     *out = (litryn_text_layout_report){0};
     CHECK(litryn_text_layout(test_allocator_make(a), &q, out) == LITRYN_OK && out->display);
+    /* Ordinary text packs every record. */
+    litryn_text_display_view packed;
+    CHECK(litryn_text_display_get(out->display, &packed) == LITRYN_OK && !packed.wide_records);
     q.reuse = NULL;
     litryn_text_layout_report cold = {0};
     CHECK(litryn_text_layout(test_allocator_make(a), &q, &cold) == LITRYN_OK && cold.display);
@@ -410,6 +413,61 @@ static bool plan_reuse_generations(void)
     litryn_font_opentype_destroy(fonts);
     CHECK(!a.live_count && !a.metadata_error && !fa.live_count && !fa.metadata_error);
     printf("PASS plan generations: a store matches only the shaping it followed\n");
+    return true;
+}
+
+/* Joined stores: a miss in one finds the plans of every other, a partner's and a joined one's, and
+ * each keeps a generation of its own. Any may be destroyed first; the rest stay joined. */
+static bool plan_reuse_join(void)
+{
+#define DOCUMENT_HEAD \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt,language:\"en-us\")\n\\document(" \
+    "style:basic)\n\n"
+    static const char *const texts[3] = {
+        DOCUMENT_HEAD "Typography begins with words and spaces, and lines are chosen together.",
+        DOCUMENT_HEAD "Quite other words open this text, and they wrap across lines of their own.",
+        DOCUMENT_HEAD "Then a closing paragraph of other words that also needs a line or more."};
+#undef DOCUMENT_HEAD
+    test_allocator_state fa = {0};
+    litryn_font_opentype *fonts = NULL;
+    CHECK(open_fonts(&fa, &fonts, 0));
+    for (size_t gone = 0; gone < 3; ++gone)
+    {
+        test_allocator_state a = {0};
+        litryn_paragraph_reuse *stores[3] = {0};
+        litryn_text_layout_report r;
+        for (size_t i = 0; i < 3; ++i)
+        {
+            CHECK(litryn_paragraph_reuse_create(test_allocator_make(&a), &stores[i]) == LITRYN_OK);
+            litryn_paragraph_reuse_identities(stores[i], 1000 * (i + 1), 1000 * (i + 2));
+        }
+        litryn_paragraph_reuse_partner(stores[0], stores[1]);
+        litryn_paragraph_reuse_join(stores[0], stores[2]);
+        litryn_paragraph_reuse_join(stores[2], stores[1]); /* Refused: joined already. */
+        litryn_paragraph_reuse_join(stores[2], stores[2]); /* Refused: itself. */
+        for (size_t i = 0; i < 3; ++i)
+        {
+            CHECK(generation_layout(texts[i], stores[i], fonts, &a, &r) && r.reuse_misses == 1);
+        }
+        const litryn_u64 next = litryn_paragraph_reuse_first_generation(stores[0]);
+        CHECK(litryn_paragraph_reuse_first_generation(stores[1]) == next &&
+              litryn_paragraph_reuse_first_generation(stores[2]) == next);
+        litryn_paragraph_reuse_destroy(stores[gone]);
+        const size_t x = gone == 0, y = gone == 2 ? 1 : 2;
+        /* The text of one in the other, and its own again, now the first's alone. */
+        CHECK(generation_layout(texts[y], stores[x], fonts, &a, &r) && r.reuse_misses == 0 &&
+              r.reuse_partner_hits == 1);
+        CHECK(generation_layout(texts[y], stores[y], fonts, &a, &r) && r.reuse_misses == 0 &&
+              r.reuse_partner_hits == 0);
+        CHECK(generation_layout(texts[gone], stores[x], fonts, &a, &r) && r.reuse_misses == 1);
+        litryn_paragraph_reuse_destroy(stores[x]);
+        CHECK(generation_layout(texts[gone], stores[y], fonts, &a, &r) && r.reuse_misses == 1);
+        litryn_paragraph_reuse_destroy(stores[y]);
+        CHECK(!a.live_count && !a.metadata_error);
+    }
+    litryn_font_opentype_destroy(fonts);
+    CHECK(!fa.live_count && !fa.metadata_error);
+    printf("PASS joined plan stores: each finds the others' plans and keeps its own\n");
     return true;
 }
 

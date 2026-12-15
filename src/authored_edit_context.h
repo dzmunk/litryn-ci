@@ -143,7 +143,7 @@ litryn_result litryn_edit_seam_text(const litryn_authored_result *result,
                                     litryn_authored_edit_measurement *work);
 
 /* Prove one indexed root-Content neighbor is a supported Paragraph or a marker: an empty
- * paragraph's `\\blankline{}` or a `\\break` between paragraphs, which Backspace after it or Delete
+ * paragraph's `\\blankline` or a `\\break` between paragraphs, which Backspace after it or Delete
  * before it removes whole. Shared by vacancy and selected-break planning; no gap/newline admission
  * implied. */
 litryn_result litryn_edit_position_child(const litryn_authored_text_edit_request *request,

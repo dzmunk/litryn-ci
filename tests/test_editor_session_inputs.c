@@ -315,11 +315,7 @@ static bool repeated_text_objects_equal_cold(int mode)
         "\\page(p, width: 4in, height: 3in){\\tag(x: 0.5in, y: 0.5in){Alpha \\rectangle(width: "
         "3mm, "
         "height: 2mm, fill: rust) \\plain \\dot(tone: rust, size: 4mm) \\badge(w: 5mm) close}}\n";
-    /* Three pages of repeated text, each with its drawn objects, hold more than the default
-     * table's live allocations. */
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     litryn_editor_session *s = NULL;
     litryn_live_policy policy = session_policy();
     policy.editable = true;

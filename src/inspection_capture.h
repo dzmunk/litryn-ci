@@ -47,7 +47,8 @@ typedef struct litryn_page_semantic_base
  * the line is built. */
 typedef struct litryn_line_move
 {
-    size_t from;                                 /* The last display's line. */
+    size_t from;           /* The last display's line. */
+    size_t lo, hi, was_lo; /* The items its extent reads, proved; that line's first. */
     size_t component, target, authority, source; /* Differences (modular), when have. */
     litryn_i64 inline_by, block_by;
     unsigned char have; /* Bits: component 1, target 2, authority 4, source 8. */
@@ -85,13 +86,15 @@ typedef struct litryn_inspection_band
 
 /* A frame's inspection, with bands (optional): each is a blank region of its line, across its
  * line's column, generated and read-only (EDIT_REPEATED, no edit target), so a point there is no
- * caret and grants no edit. A page holding a band is built, never taken from the last capture. */
+ * caret and grants no edit. A page holding a band is built, never taken from the last capture.
+ * The glyph outlines are one per draw, or with outline_lines (litryn_font_outline_bounds_pages's
+ * lines: a litryn_u32 per exact line) only those of the lines it reads, from each line's start. */
 litryn_result litryn_inspection_capture_bands(
     litryn_allocator, litryn_allocator records, const litryn_render_frame *,
-    const litryn_inspection_outline *, size_t outline_count, const litryn_forward_targets *,
-    const litryn_native_gap_placements *, const litryn_inspection_reuse *,
-    const litryn_inspection_band *, size_t band_count, litryn_inspection_limits,
-    litryn_native_inspection **, size_t *capture_visits);
+    const litryn_inspection_outline *, size_t outline_count, const litryn_vector *outline_lines,
+    const litryn_forward_targets *, const litryn_native_gap_placements *,
+    const litryn_inspection_reuse *, const litryn_inspection_band *, size_t band_count,
+    litryn_inspection_limits, litryn_native_inspection **, size_t *capture_visits);
 
 /* Per exact line of reuse->display, whether its regions pass on from the last capture as a moved
  * line's (reuse->lines): the capture then reads none of its glyphs' outlines, which need not be

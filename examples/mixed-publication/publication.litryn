@@ -30,7 +30,7 @@
   }
 }
 \paginate(article, width: paper-width, height: paper-height, margin: margin,
-      decorations: [page-tint], text-style: house.body){
+      decorations: page-tint, text-style: house.body){
 \heading(opening){What the shingle shows}
 
 A river in a dry year shows what it usually hides. The shingle bars come up first, then the old
@@ -50,8 +50,8 @@ for the bend; its size is the shared measure, so it follows the margin wherever 
          height: margin)
 }
 
-\story(cover, through: [front-title]){\block(house.lead){A river in a dry year}
+\story(cover, through: front-title){\block(house.lead){A river in a dry year}
 
 A mixed publication and its closure.}
 
-\story(colophon, through: [colophon-text]){\format(font-family: "Source Serif"){Set from the source, library, images and fonts beside this file.}}
+\story(colophon, through: colophon-text){\format(font-family: "Source Serif"){Set from the source, library, images and fonts beside this file.}}

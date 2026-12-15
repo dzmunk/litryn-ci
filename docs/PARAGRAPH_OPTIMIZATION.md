@@ -69,7 +69,9 @@ cannot fit may become overset rather than weakening its declared constraints.
 
 A table's rows (`litryn_paragraph_flow.cells`, LANGUAGE §8) are keep groups of their own and
 move as chains do; a row that opens its group and whose lines all went on past its region is placed
-again from a floor at the region they reached, so every row's move is a floor. With header and
+again from a floor at the region they reached, so every row's move is a floor. A table's space above
+(`table_spaces`) is spent before its first row opens, none at a region's top, and its space below
+after its last row closes, cut as paragraph spacing is. With header and
 footer rows (`row_roles`) a body row continuing the table in another region starts below the
 header rows' extent, and once the table has broken its body rows end the footer rows' extent above
 their regions' ends: that extent is learnt when the table closes, and the table's keep group is
@@ -375,6 +377,9 @@ overfull lines by spacing loose paragraphs far past the range instead of hyphena
 
 ### Justified last lines
 
+Under `align: center-justify` or `end-justify` a justified paragraph's last line and each line
+before a `\newline` are set ragged, centred or at the end.
+
 Under `align: full-justify` a paragraph's last line and each line before a `\newline` are
 justified (`justify_last` on the request, per paragraph `paragraph_justify_last`). The search
 scores such a nonempty line as a soft line: it takes word spacing, glyph scaling and letter
@@ -517,11 +522,22 @@ edges, certified and exact edges, and the fitting and prepared-boundary details 
 usage shows) add the sizing passes' work to the final pass's, so an opening reports the search
 its replayed plans came from rather than a replay that searched nothing; a paragraph that is not
 position-free is searched in both passes and counted in each (`opening_reports_its_search`). An
-edit that composes once at the last page counts reports its own search. Both stores of a story share its lifecycle (story
+edit that composes once at the last page counts reports its own search. A composition that reads the
+page values or wraps an earlier one set has a third store, made at its first use and joined to the
+other two (`litryn_paragraph_reuse_join`): a miss in any probes the others, and each keeps its own
+shaping. The paragraphs that show a page value read the same assumption in the first composition
+at each edit and, an edit rarely moving a page, the same pages in the later ones, so a letter in a
+document with a numbered contents searches its own paragraph in each (`page_pass_searches`). The stores of a story share its lifecycle (story
 removal, font-owner replacement, reuse off, New/Open). `tests/editor_flow_plan_reuse.mjs`
 requires all 86 of the 14-page report's paragraphs to hit on the opening's final pass,
 85 after a one-letter edit, an added line or their Undo, and packet, SVG, layout facts and search
 admission equal to reuse off.
+
+`litryn compile` holds the same stores (`app/plan_stores.h`) for the passes of its one compile: sizing,
+production, and each again after a file or a wrap is found. No pass comes back to its own plans, so a
+story has one store there, and all are released before the output is written. Its PDF must equal the one
+with every pass composed cold: `litryn.pdf_writer_fuzz` requires it of the bundled examples its fonts
+and resources compose, and the fuzz target of every source it makes.
 
 A split paragraph's lines (`split`, LANGUAGE §4) have its lane's measure, which is not the
 index's: like a drop cap's or a span's, it is searched by the exact search, and the story's other
@@ -1752,6 +1768,16 @@ reaches it, the retirements at it are withdrawn and their groups stay active
 
 Every pass, the last included, is bounded where width retirement applies, and by the window of
 lines where it does not (next section), so a paragraph's work grows with its length.
+
+In a flow, an overfull line retires its start's state (`flow_retirement_applies`): no path with
+no overflow goes through it, and none through a longer line from it, which is no narrower. Lines
+of one height fall where the overfull one fell, beside a wrap too, so its overflow decides. A
+paragraph whose lines have other heights (inline objects of other sizes) may set a longer line
+elsewhere, so its state retires only where the line overflows the widest measure any region gives
+it (`flow_widest`; a flow with no region gives every line the text's measure), except in a shaped
+frame, whose room follows a line's height. Without that bound every start would stay open to the
+paragraph's end and each pair of its breaks be composed; `tests/flow_capacity.mjs` holds it
+(`objects-unplaced`, `objects-unequal`), and the optimizer suite in a flow with no region.
 
 ## Window of lines
 

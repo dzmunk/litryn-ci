@@ -54,10 +54,10 @@ static bool native_scene_checks(const char *html_path, const char *proof_path)
         "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:(r:0,g:255,b:0))"
         "\n"
         "}\n"
-        "\\story(a,through:[first,last]){\\block(composer:line){A\\newline{}B}}\n"
+        "\\story(a,through:[first,last]){\\block(composer:line){A\\newline()B}}\n"
         "\\story(b,through:[other]){\\block(composer:line){D \\echo{forwarded} \\letter "
         "\\repeat{read only}}}\n"
-        "\\story(c,through:[blank]){\\blankline{}}\n"
+        "\\story(c,through:[blank]){\\blankline()}\n"
         "\\story(d,through:[]){Unplaced \\letter source\n"
         "\n"
         "Second paragraph.}\n"
@@ -107,6 +107,8 @@ static bool native_scene_checks(const char *html_path, const char *proof_path)
     CHECK(native_print_gradients(fonts));
     CHECK(native_box_insets(fonts));
     CHECK(native_table_geometry(fonts));
+    CHECK(native_table_spaces(fonts));
+    CHECK(native_table_insets(fonts));
     CHECK(native_table_turned(fonts));
     CHECK(native_table_quarter(fonts));
     CHECK(native_table_quarter_terms(fonts));

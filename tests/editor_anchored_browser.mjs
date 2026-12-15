@@ -1,22 +1,26 @@
 // Anchored objects in the running editor, through visible UI and real input only (LANGUAGE §5).
 // The Anchored objects example opens from the gallery; clicking Figure 1 on the page shows the
 // Structure form with its Anchor (Above, Top and Bottom of column; the placements not yet built
-// listed and disabled) and its Align. Apply Align: End writes `align: end` on the figure, one Undo
-// step, and the painted figure moves to the column's end; Undo restores the exact source and its
-// place. Apply Anchor: Top writes `anchor:top`, one Undo step, and the painted figure moves up to
-// the column's top, above the heading; Undo restores it. The green post, a margin note anchored
-// outside, stands in the right margin; Anchor: Inside margin moves it to the left one, one Undo
-// step. The amber flag, a margin note written after text of its paragraph, stands beside the line
-// holding it: words typed before it carry it down a line, and a click just after it and Backspace
-// remove its whole command, one Undo step. On the second page, in two columns,
+// listed and disabled) and its Align. Apply Align: End writes `align: end` on the figure, one
+// Undo step, and the painted figure moves to the column's end; Undo restores the exact source
+// and its place. Apply Anchor: Top writes `anchor:top`, one Undo step, and the painted figure
+// moves up to the column's top, above the heading; Undo restores it. The green post, a margin
+// note anchored outside, stands in the right margin; Anchor: Inside margin moves it to the left
+// one, one Undo step. The amber flag, a margin note written after text of its paragraph, stands
+// beside the line holding it: words typed before it carry it down a line, and a click just after
+// it and Backspace remove its whole command, one Undo step. On the second page, in two columns,
 // Span: All columns on Figure 4 writes `span:all`, one Undo step, and centres it across both
-// columns. A click just after the
-// red can set in its line and Backspace remove its whole \group command, one Undo step. The can's
-// group writes no size: widening its artwork's rectangle in Source widens it. Image in text writes
-// `\image("resources/star.png")` at the Source caret, painted in its line. Enter just before the
-// green cone, an artwork's use in its line, splits its paragraph there, one Undo step. Enter typed
-// before the heading moves every object down with its text. The amber cone's input, renamed in
-// Source, repaints it. Every step checks the exact source bytes.
+// columns; the press's own move of the page's caret, held until the keyboard is in that list,
+// leaves it there. A click just after the red can set in its line and Backspace remove its whole
+// \group command, one Undo step. The can's group writes no size: widening its artwork's
+// rectangle in Source widens it. Image in text writes `\image("resources/star.png")` at the
+// Source caret, painted in its line. Enter just before the green cone, an artwork's use in its
+// line, splits its paragraph there, one Undo step. Enter typed before the heading moves every
+// object down with its text. The amber cone's input, renamed in Source, repaints it. With
+// Select, the can a group draws on the quay's last line moves by its x and its corner writes the
+// group's box with `fit: stretch`; the star a group fits into its box is sized by its corner,
+// its fit kept; the post, an artwork's use, moves by its y and its corner writes its one width.
+// Every step checks the exact source bytes.
 // argv: worker, browser.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -98,21 +102,38 @@ try {
             await b.clickElement(selector);
         };
         // A select changed with the keyboard, as a person does: the arrows pass over disabled
-        // options, so the steps count the enabled ones before it.
-        const choose = async (selector, value) => {
+        // options, so the steps count the enabled ones before it. `gone` runs once the keyboard is
+        // in the select, before its keys.
+        const choose = async (selector, value, gone = async () => {}) => {
             await b.reveal(selector);
             const index = await b.evaluate(
                 `(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.focus();return [...e.options].filter(o=>!o.disabled).findIndex(o=>o.value===${JSON.stringify(value)})})()`,
             );
             assert(index >= 0, `${selector} offers ${value}`);
+            await gone();
             await b.key('Home');
             for (let i = 0; i < index; i++) await b.key('ArrowDown');
-            await b.key('Tab');
-            await b.wait(() =>
-                b.evaluate(
-                    `document.querySelector(${JSON.stringify(selector)}).value===${JSON.stringify(value)}`,
-                ),
+            // Before Tab: whether the keys reached the select (it is focused and holds the value).
+            const keyed = await b.evaluate(
+                `(()=>{const e=document.querySelector(${JSON.stringify(selector)}),a=document.activeElement;return{value:e?.value,focused:a===e,active:a?(a.dataset?.test??a.tagName):null}})()`,
             );
+            await b.key('Tab');
+            await b
+                .wait(() =>
+                    b.evaluate(
+                        `document.querySelector(${JSON.stringify(selector)}).value===${JSON.stringify(value)}`,
+                    ),
+                )
+                .catch(async (error) => {
+                    // The control as the keys left it: its value, whether it is the one focused
+                    // (or was replaced), and what it offers.
+                    const shown = await b.evaluate(
+                        `(()=>{const e=document.querySelector(${JSON.stringify(selector)}),a=document.activeElement;return{value:e?.value,disabled:e?.disabled,connected:e?.isConnected,active:a?(a.dataset?.test??a.tagName):null,options:[...(e?.options??[])].map((o)=>o.value+(o.disabled?'(off)':''))}})()`,
+                    );
+                    throw Error(
+                        `${error.message}: ${selector} ${JSON.stringify(shown)}, before Tab ${JSON.stringify(keyed)}`,
+                    );
+                });
         };
         // A click in the page placed a collapsed native caret (diagnosed when it did not).
         const caretPlaced = async () => {
@@ -220,8 +241,8 @@ try {
         console.log(`PASS ${stage}`);
 
         stage = "Anchor: Top moves the figure to the column's top, one Undo step";
-        // A5 with an 18 mm margin: the column's top is 18/210 of the page down.
-        const columnTop = 18 / 210;
+        // A5 with a 15 mm margin at the top: the column's top is 15/210 of the page down.
+        const columnTop = 15 / 210;
         assert(centred.top > columnTop + 0.05, 'Figure 1 starts below the heading');
         const again = await painted();
         await b.click(again.x, again.y);
@@ -401,16 +422,35 @@ try {
             Math.abs(inColumn.left - 24.2 / 148) < 0.01,
             `Figure 4 stands centred in its column: ${JSON.stringify(inColumn)}`,
         );
+        // A press on a figure selects it and asks the worker for its place on the page, to move the
+        // page's caret there. That answer is held until the person is in the form's list, as a
+        // slow worker's is: it moves the caret and leaves the keyboard in the list.
+        await b.evaluate(
+            `(()=>{const original=window.fetch;window.placeHeld=null;window.fetch=async(...args)=>{const response=await original(...args);if(String(args[0])==='reveal'&&!JSON.parse(args[1].body).visual){window.fetch=original;await new Promise((done)=>{window.placeHeld=done;});}return response;};})()`,
+        );
         await b.click(inColumn.x, inColumn.y);
+        await b.wait(() => b.evaluate('!!window.placeHeld'));
+        // The form shows Figure 4 itself (its id, chart), not the figure the caret stood in
+        // before the click, whose form a choice made now would leave behind.
         await b.wait(
             async () =>
                 (await b.evaluate(
                     `!document.querySelector(${jsHook('structure.figure-form')}).hidden`,
                 )) &&
+                (await b.evaluate(`document.querySelector(${jsHook('structure.label')}).value`)) ===
+                    'chart' &&
                 (await b.evaluate(`document.querySelector(${jsHook('figure.span')}).value`)) === '',
         );
         const spanned = (await state()).cursor;
-        await choose(hook('figure.span'), 'all');
+        await choose(hook('figure.span'), 'all', async () => {
+            await b.evaluate('window.placeHeld()');
+            await queriesQuiet(b);
+            assert.equal(
+                await b.evaluate('document.activeElement?.dataset.test'),
+                'figure.span',
+                'the list keeps the keyboard once the page has its caret',
+            );
+        });
         await click(hook('figure.apply'));
         const allSource = example.replace('\\figure(chart){', '\\figure(chart,span:all){');
         assert.notEqual(allSource, example);
@@ -556,7 +596,7 @@ try {
         await caretAtOffset(b, word);
         const inserted = (await state()).cursor;
         await click(hook('menu.inline-artwork'));
-        await until(example.slice(0, word) + '\\buoy{}' + example.slice(word));
+        await until(example.slice(0, word) + '\\buoy()' + example.slice(word));
         assert.equal((await state()).cursor, inserted + 1, 'one history step');
         await b.wait(async () => (await sand()) > sanded);
         await click(hook('edit.undo'));
@@ -805,6 +845,236 @@ try {
         await b.wait(async () => (await painted()).top > top + 0.001);
         await click(hook('edit.undo'));
         await until(example);
+        console.log(`PASS ${stage}`);
+
+        stage = 'Select moves free objects in text and sizes them by their options';
+        // The quay's last line holds a group drawing its can as it is, a group fitting the
+        // star into its box, and the post, an artwork's use: each free, each sized by Select.
+        const freeCan = '\\group(anchor: free, x: 50mm, y: -2mm){\\can}';
+        const freeStar =
+            '\\group(anchor: free, x: 56mm, y: -3mm, width: 6mm, height: 6mm, fit: contain){\\image("resources/star.png")}';
+        const freePost = '\\post(anchor: free, x: 50mm, y: 6mm)';
+        assert(
+            example.includes(freeCan + freeStar + freePost),
+            'the quay holds three free objects',
+        );
+        await click(hook('view.workspace-design'));
+        await click(hook('tool.select'));
+        // Each free object's handle, by its key, with its box's centre (its grips, smaller on a
+        // small box, stand clear of it) and its bottom right grip's centre on screen; the grip only
+        // where Select sizes it. The three
+        // stand by one line: the first, scrolled to the middle of the window across and down,
+        // shows them all. A reading that scrolls reports nothing, and the next one measures the
+        // view it scrolled to. Only a handle a point there reaches counts, so each drag begins
+        // where it shows.
+        const handles = () =>
+            b.evaluate(
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),d=f.contentDocument,o=f.getBoundingClientRect(),hit=(e,k)=>{if(!e)return null;const r=e.getBoundingClientRect(),x=r.x+r.width*k,y=r.y+r.height*k;return e.contains(d.elementFromPoint(x,y))?{x:o.x+x,y:o.y+y}:null};const all=[...d.querySelectorAll('[data-publishing-free^="quay "]')];const w=f.contentWindow;if(all[0]){const r=all[0].getBoundingClientRect(),dx=r.x+r.width/2-w.innerWidth/2,dy=r.y+r.height/2-w.innerHeight/2;if(Math.abs(dx)>w.innerWidth/4||Math.abs(dy)>w.innerHeight/4){w.scrollBy(dx,dy);return{}}}return Object.fromEntries(all.map((h)=>[h.dataset.publishingFree,{box:hit(h.querySelector('rect'),0.5),corner:hit(h.querySelector('[data-publishing-resize]'),0.5)}]).filter(([,e])=>e.box))})()`,
+            );
+        let held = {};
+        await b
+            .wait(async () => Object.keys((held = await handles())).length === 3)
+            .catch(async (error) => {
+                // What each handle's centre reaches, and the frame's view, when one is out of reach.
+                const facts = await b.evaluate(
+                    `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=f.contentDocument,n=(e)=>e?e.tagName+(e.getAttribute('data-publishing-free')?'['+e.getAttribute('data-publishing-free')+']':''):null;return JSON.stringify({view:[w.innerWidth,w.innerHeight,w.scrollX,w.scrollY],handles:[...d.querySelectorAll('[data-publishing-free]')].map((h)=>{const r=h.querySelector('rect')?.getBoundingClientRect();return r?{key:h.dataset.publishingFree,rect:[r.x,r.y,r.width,r.height].map(Math.round),hit:n(d.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),over:n(d.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('[data-publishing-free]'))}:{key:h.dataset.publishingFree}})})})()`,
+                );
+                throw Error(`${error.message}: the quay's handles ${facts}`);
+            });
+        const inch = await b.evaluate(
+            `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('svg.page')[2].getScreenCTM().a`,
+        );
+        const [canKey, starKey, postKey] = Object.keys(held).sort(
+            (a, c) => Number(a.split(' ')[1]) - Number(c.split(' ')[1]),
+        );
+        for (const key of [canKey, starKey, postKey])
+            assert(held[key].corner, `${key}: a group and a use are sized by their options`);
+        // Where a handle's box or corner is reached, once a reading reaches it.
+        const reach = async (key, part) => {
+            await b.wait(async () => !!(held = await handles())[key]?.[part]);
+            return held[key][part];
+        };
+        const dragBy = async (from, dx, dy) => {
+            await queriesQuiet(b);
+            await b.drag(from, { x: from.x + dx * inch, y: from.y + dy * inch });
+        };
+        // The can moves left a quarter inch, clear of the star: its x alone changes, one step.
+        await dragBy(await reach(canKey, 'box'), -0.25, 0);
+        await b.wait(async () => !(await source()).includes(freeCan));
+        await ready();
+        const movedCan = /\\group\(anchor: free, x: ([^,]+), y: -2mm\)\{\\can\}/.exec(
+            await source(),
+        );
+        assert(movedCan && movedCan[1] !== '50mm', 'the can moves by its x');
+        // Its corner, dragged out, writes the group's box and fits the can to it.
+        const placedCan = movedCan[0];
+        await dragBy(await reach(canKey, 'corner'), 0.125, 0.0625);
+        await b.wait(async () => !(await source()).includes(placedCan));
+        await ready();
+        assert.match(
+            await source(),
+            /\\group\(anchor: free, x: [^,]+, y: -2mm, width: [^,]+, height: [^,]+, fit: stretch\)\{\\can\}/,
+            'the can is sized, stretched to its box',
+        );
+        // The star's corner, dragged out, writes its width and height and keeps its fit.
+        await dragBy(await reach(starKey, 'corner'), 0.125, 0.125);
+        await b.wait(async () => !(await source()).includes(freeStar));
+        await ready();
+        assert.match(
+            await source(),
+            /\\group\(anchor: free, x: 56mm, y: -3mm, width: (?!6mm)[^,]+, height: (?!6mm)[^,]+, fit: contain\)\{\\image/,
+            'the star is sized, its fit kept',
+        );
+        // The post moves down: its y alone.
+        await dragBy(await reach(postKey, 'box'), 0, 0.125);
+        await b.wait(async () => !(await source()).includes(freePost));
+        await ready();
+        const movedPost = /\\post\(anchor: free, x: 50mm, y: (?!6mm)[^)]+\)/.exec(await source());
+        assert(movedPost, 'the post moves by its y');
+        // Its corner writes its one length, its height following.
+        await dragBy(await reach(postKey, 'corner'), 0.0625, 0.0625);
+        await b.wait(async () => !(await source()).includes(movedPost[0]));
+        await ready();
+        assert.match(await source(), /\\post\(anchor: free, x: 50mm, y: [^,]+, width: [^,)]+\)/);
+        await undoTo(example);
+        console.log(`PASS ${stage}`);
+
+        stage = 'a free object moved into another paragraph anchors there';
+        // The can, dragged up out of the quay's last paragraph into an earlier one: its call goes
+        // to the start of the line nearest its new top left, its x and y written from there, the
+        // star and the post left where they are, one Undo step.
+        const cursorBefore = (await state()).cursor;
+        await dragBy(await reach(canKey, 'box'), 0, -0.75);
+        await b.wait(async () => !(await source()).includes(freeCan));
+        await ready();
+        const reanchored = await source();
+        const canCall = /\\group\(anchor: free, x: [^,]+, y: [^)]+\)\{\\can\}/.exec(reanchored);
+        assert(canCall, 'the can is written free');
+        assert(
+            reanchored.includes(`\n\n${freeStar}${freePost}The harbourmaster`),
+            `its line keeps the star and the post: ${reanchored.slice(reanchored.indexOf('\\paginate(quay'))}`,
+        );
+        assert(
+            canCall.index < reanchored.indexOf(freeStar),
+            'the can stands in an earlier paragraph',
+        );
+        assert.equal((await state()).cursor, cursorBefore + 1, 'one step');
+        await undoTo(example);
+        console.log(`PASS ${stage}`);
+
+        stage = 'Select carries an object in its line to another place in its text';
+        // The green cone, the channel story's second object, stands in its line: dragged right
+        // along that line, the drop caret shows where it lands, and the release moves its call
+        // there as written, the space it leaves doubled going with it, one Undo step.
+        const greenCone = '\\cone(alt: "Green cone")';
+        assert(example.includes(`cone ${greenCone} to starboard`), 'the cone stands in its line');
+        // The harbour's launch writes a green cone the same way.
+        const times = (text, part) => text.split(part).length - 1;
+        const standing = times(example, `cone ${greenCone} to`);
+        const inTextHandle = () =>
+            b.evaluate(
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),d=f.contentDocument,h=d.querySelector('[data-publishing-in-text="story 1"] rect');if(!h)return null;h.scrollIntoView({block:'center'});const o=f.getBoundingClientRect(),r=h.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return h.parentElement.contains(d.elementFromPoint(x,y))?{x:o.x+x,y:o.y+y}:null})()`,
+            );
+        let coneAt = null;
+        await queriesQuiet(b);
+        await b.wait(async () => !!(coneAt = await inTextHandle()));
+        const along = { x: coneAt.x + 0.75 * inch, y: coneAt.y };
+        await b.hold(coneAt);
+        await b.holdMove({ x: coneAt.x + 0.25 * inch, y: coneAt.y });
+        await b.holdMove(along);
+        await b.wait(() =>
+            b.evaluate(
+                `!!document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-native-edit=drop]')`,
+            ),
+        );
+        await b.release(along);
+        await b
+            .wait(async () => times(await source(), `cone ${greenCone} to`) === standing - 1)
+            .catch(async (error) => {
+                // What the editor said and showed when the drop moved nothing.
+                const shown = await b.evaluate(
+                    `(()=>{const t=(h)=>document.querySelector('[data-test="'+h+'"]');const d=document.querySelector(${jsHook('preview.frame')}).contentDocument;return{notice:t('status.notice')?.textContent??null,caret:!!d.querySelector('[data-native-edit=drop]'),handles:[...d.querySelectorAll('[data-publishing-in-text]')].map((e)=>e.dataset.publishingInText)}})()`,
+                );
+                const steps = await state();
+                throw Error(
+                    `${error.message}: ${JSON.stringify({ shown, cursor: steps.cursor, steps: steps.steps, along, coneAt })}`,
+                );
+            });
+        await ready();
+        const carried = await source();
+        assert.equal(
+            times(carried, greenCone),
+            times(example, greenCone),
+            'the cone is written once',
+        );
+        assert.equal(carried.length, example.length - 1, 'its call moved whole, one space gone');
+        assert(carried.includes('cone to starboard'), 'its old place keeps one space');
+        assert.equal(
+            await b.evaluate(
+                `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-native-edit=drop]')`,
+            ),
+            null,
+            'the drop caret goes with the release',
+        );
+        await undoTo(example);
+        console.log(`PASS ${stage}`);
+
+        stage = 'Undo and Redo of an object select it and show it';
+        // The can moved; with the star chosen in Layers and the view scrolled to the first page,
+        // Ctrl+Z puts the can back, chooses it and scrolls to it, and Ctrl+Y does the same with
+        // the move made again. By the object's source, never where it was painted. The last
+        // stage's Undo chose its cone and scrolled to it first: the can is reached after that.
+        await queriesQuiet(b);
+        const canAt = await reach(canKey, 'box');
+        await dragBy(canAt, -0.25, 0);
+        await b
+            .wait(async () => !(await source()).includes(freeCan))
+            .catch(async (error) => {
+                const notice = await b.evaluate(
+                    `document.querySelector(${jsHook('status.notice')})?.textContent??''`,
+                );
+                const { cursor, steps } = await state();
+                throw Error(
+                    `${error.message}: ${JSON.stringify({ notice, cursor, steps, canAt, now: (await handles())[canKey] })}`,
+                );
+            });
+        await ready();
+        const canMoved = await source();
+        await click(hook('left.layers'));
+        const rowOf = (key) =>
+            `${hook('layers.in-text-select')}[data-object=${JSON.stringify(key)}]`;
+        const chosen = (key) =>
+            b.evaluate(
+                `document.querySelector(${JSON.stringify(rowOf(key))})?.getAttribute('aria-pressed')==='true'`,
+            );
+        // The can's handle wholly inside the page view.
+        const canShown = () =>
+            b.evaluate(
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,h=f.contentDocument.querySelector('[data-publishing-free=${JSON.stringify(canKey)}] rect');if(!h)return false;const r=h.getBoundingClientRect();return r.top>=0&&r.left>=0&&r.bottom<=w.innerHeight&&r.right<=w.innerWidth})()`,
+            );
+        const awayFromCan = async () => {
+            await click(rowOf(starKey));
+            await b.wait(() => chosen(starKey));
+            await b.evaluate(
+                `document.querySelector(${jsHook('preview.frame')}).contentWindow.scrollTo(0,0)`,
+            );
+            await b.wait(async () => !(await canShown()));
+        };
+        for (const [keyName, expected] of [
+            ['z', example],
+            ['y', canMoved],
+        ]) {
+            await awayFromCan();
+            await b.key(keyName, ['Control']);
+            await until(expected);
+            await b
+                .wait(async () => (await chosen(canKey)) && (await canShown()))
+                .catch(async (error) => {
+                    const facts = { chosen: await chosen(canKey), shown: await canShown() };
+                    throw Error(`${error.message}: Ctrl+${keyName} ${JSON.stringify(facts)}`);
+                });
+        }
+        await undoTo(example);
         console.log(`PASS ${stage}`);
 
         stage = 'the exported PDF tags an object in its line with alt as a Figure';

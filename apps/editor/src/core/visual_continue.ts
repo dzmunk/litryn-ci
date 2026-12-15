@@ -1,8 +1,9 @@
 // Typing that waits for the exact next caret goes on once the page shows it: one intention at a
 // time, each a visual command at that caret (EDITOR_APP "Typing and Undo").
 import type { Snapshot } from '../protocol';
-import type { CaretMove } from './visual_continuation';
-import { type VisualInput, interrupt, preview } from './visual_input_state';
+import { shown } from '../messages/say';
+import type { CaretMove, Intention, Turn } from './visual_continuation';
+import { type VisualInput, interrupt, notTaken, preview, settling } from './visual_input_state';
 
 /** A visual command at `target`; typed text or a typed deletion names the typing run it extends
  * (Enter, action 1, is never typed). */
@@ -37,7 +38,7 @@ function resumeUnchanged(v: VisualInput) {
     window.setTimeout(() => {
         void (async () => {
             await deps.session.waitSlot();
-            if (v.state.continuation.active && !deps.session.busy && deps.publication.upToDate())
+            if (v.state.continuation.open && !deps.session.busy && deps.publication.upToDate())
                 await continueVisual(v);
         })();
     }, 0);
@@ -83,6 +84,40 @@ function freshTarget(v: VisualInput) {
     return p.commandSelection(p.publication);
 }
 
+/** Holds `intention`, which reaches a page still pending, before everything typed after it until
+ * every page is exact (PUBLISHING "Pending pages"), then goes on: its caret is placed on an exact
+ * page only. What ends the continuation meanwhile (a press, a move) drops it. */
+export async function afterCompletion(v: VisualInput, intention: Intention) {
+    const { state, deps } = v;
+    const { continuation } = state;
+    if (!continuation.hold(intention)) return;
+    state.completing = true;
+    try {
+        await deps.session.completePages();
+    } catch (error) {
+        interrupt(v, 'pages-pending');
+        deps.message(shown(error));
+        return;
+    } finally {
+        state.completing = false;
+    }
+    await continueVisual(v);
+}
+
+/** Goes on with a continuation begun while the session answered other work, once that work and
+ * the page it brought have ended: nothing else resumes it when no new page came. */
+export async function continueWhenSettled(v: VisualInput) {
+    const { continuation } = v.state;
+    try {
+        await v.deps.session.settled();
+    } catch {
+        // Why the session cannot go on is said where it stopped; the input is kept.
+        interrupt(v, 'unsettled');
+        return;
+    }
+    if (continuation.open) await continueVisual(v);
+}
+
 /** A carried caret key moves the page's caret, as it would have had the page taken it; the
  * continuation goes on with what follows it. */
 function carryMove(v: VisualInput, move: CaretMove) {
@@ -93,13 +128,64 @@ function carryMove(v: VisualInput, move: CaretMove) {
     } finally {
         v.state.moving = false;
     }
+    // It waits for a page still pending, and what follows it with it.
+    if (v.state.completing) return;
     v.state.continuation.moved = true;
     v.state.again = true;
 }
 
+/** Runs the turn, with those queued straight after it that join it, then goes on with what
+ * follows at the revision and the selection they left. */
+export async function takeTurn(v: VisualInput, turn: Turn) {
+    const { state, deps } = v,
+        { continuation } = state;
+    const running = { joins: turn.joins, commands: [] as Promise<void>[] };
+    state.running = running;
+    // Set before it runs: the command looks at once whether typed input still waits.
+    continuation.commanding = true;
+    running.commands.push(turn.run());
+    while (turn.joins) {
+        const next = continuation.takeJoining();
+        if (!next) break;
+        running.commands.push(next.run());
+    }
+    let shows = true;
+    while (running.commands.length) {
+        await running.commands.shift();
+        if (running.commands.length) continue;
+        shows = await deps.session.settled().then(
+            () => true,
+            () => false,
+        );
+    }
+    state.running = null;
+    continuation.commanding = false;
+    if (!continuation.open) return;
+    const { current } = deps.session;
+    if (!shows || !current) return interrupt(v, 'unsettled');
+    if (!continuation.pending) return continuation.finish();
+    continuation.document = current.document;
+    continuation.revision = current.revision;
+    continuation.moved = preview(v)?.selectionState().nativeSelection?.collapsed === false;
+    await continueVisual(v);
+}
+
 async function continueOnce(v: VisualInput) {
     const { continuation } = v.state;
-    if (!continuation.active || !v.deps.session.current) return;
+    // A command having its turn goes on with what follows when it ends.
+    if (!continuation.open || continuation.commanding || v.state.completing) return;
+    if (!v.deps.session.current) return;
+    // What is typed is taken only once the session is free to land it: a reading ends first, and
+    // other work on the text shown that took the session then.
+    if (v.deps.session.querying) {
+        await v.deps.session.waitSlot();
+        if (!continuation.open || continuation.commanding || v.state.completing) return;
+    }
+    if (settling(v)) return void continueWhenSettled(v);
+    // A command finds its own selection; it is not awaited, for it may wait for the installation
+    // that asked for this.
+    const turn = continuation.takeTurn();
+    if (turn) return void takeTurn(v, turn);
     const p = preview(v);
     // A page not yet placed (its frames unknown) has no exact caret yet, and a deletion's
     // neighbour may stand in a frame it has not placed: the input waits for the page to be ready
@@ -114,7 +200,7 @@ async function continueOnce(v: VisualInput) {
         return;
     }
     if (intention.move) return carryMove(v, intention.move);
-    const { text, paste } = intention;
+    const { text, paste, word = false } = intention;
     let action = intention.action;
     // Text typed over a range the caret keys made replaces it; Backspace or Delete deletes it.
     const range = !p?.selectionState().nativeSelection?.collapsed;
@@ -124,25 +210,19 @@ async function continueOnce(v: VisualInput) {
         const deletion = p?.deletionSelection(
             p.publication,
             action === 3,
-            1 + continuation.countAction(action),
+            word ? 1 : 1 + continuation.countAction(action),
+            word,
         );
         if (!deletion) return interrupt(v, 'no-deletion');
         continuation.consumeActions(action, deletion.consumed - 1);
         target = deletion.target;
         action = deletion.action;
     }
-    // With the host slot free the command is sent in this turn.
-    if (v.deps.session.querying) {
-        await v.deps.session.waitSlot();
-        if (!continuation.active) {
-            continuation.recovery = text + continuation.recovery;
-            return;
-        }
-    }
     // Pending keys typed name the typing run (EDITOR_APP "Typing and Undo"); a pending paste
     // names none, so it is an Undo step of its own and closes the run.
+    const { document } = continuation;
     if (!carried(v, await visualCommand(v, target, action, text, !paste))) {
-        interrupt(v, 'edit-refused', text);
+        notTaken(v, 'edit-refused', text, document);
         p?.focusInput(p.publication);
     }
 }

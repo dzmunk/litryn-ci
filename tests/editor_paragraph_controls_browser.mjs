@@ -41,7 +41,7 @@ Another paragraph.
 
 \figure{\group(width:0.5in,height:0.25in){\dot}\caption{Pictured}}
 
-\block(align:end){\table{\row{Tabled | Celled}}}
+\block(align:end){\table(stroke:none){\row{Tabled | Celled}}}
 }
 \style(Body,hyphenate:true,stroke:(top:black),box-width:0.5in)
 \artwork(dot){\rectangle(x:0in,y:0in,width:0.5in,height:0.25in,fill:(r:1,g:2,b:3))}
@@ -97,6 +97,13 @@ try {
                 `(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.value=${JSON.stringify(String(v))};e.dispatchEvent(new Event('change',{bubbles:true}));})()`,
             );
         };
+        // A section's Enabled switch, pressed once enabled likewise.
+        const flip = async (selector) => {
+            await b.wait(() =>
+                b.evaluate(`!document.querySelector(${JSON.stringify(selector)})?.disabled`),
+            );
+            await click(selector);
+        };
         await b.viewport(1440, 1000);
         await b.navigate(app.url);
         await b.wait(async () => {
@@ -143,7 +150,7 @@ try {
         stage = 'local-off';
         const before = await state();
         assert(before.usage.automaticBreaks > 0);
-        await choose(fieldControl('paragraph.hyphenation'), 0);
+        await flip(hook('paragraph.hyphenation'));
         await b.wait(async () => (await state()).revision !== before.revision);
         await ready();
         assert.equal(
@@ -287,9 +294,9 @@ try {
             `(()=>{const e=document.querySelector(${JSON.stringify(own('fill'))});e.focus();e.value='linen'})()`,
         );
         await b.key('Enter');
-        const refusal = `document.querySelector(${jsHook('paragraph.box-error')}).textContent`;
+        const refusal = `[...document.querySelectorAll(${jsHook('paragraph.error')})].map((e)=>e.textContent).join('')`;
         await b.wait(async () => /Fill linen: .*names no colour/i.test(await b.evaluate(refusal)));
-        assert.match(await b.evaluate(refusal), /black, white, paper or registration/);
+        assert.match(await b.evaluate(refusal), /black, white, paper, registration, red/);
         assert.equal((await state()).revision, kept.revision);
         await type('fill', 'white');
         assert.equal(
@@ -344,7 +351,7 @@ try {
             `document.querySelector(${JSON.stringify(own('first-line-style', 'select'))}).focus()`,
         );
         await choose(own('first-line-style', 'select'), 'Body');
-        const paragraphRefusal = `document.querySelector(${jsHook('paragraph.error')}).textContent`;
+        const paragraphRefusal = `[...document.querySelectorAll(${jsHook('paragraph.error')})].map((e)=>e.textContent).join('')`;
         await b.wait(async () =>
             /First line style Body: .*first line's style sets/.test(
                 await b.evaluate(paragraphRefusal),
@@ -463,16 +470,18 @@ try {
         await choose(fieldControl('style-bar.paragraph'), 'Body');
         await changed(was, source.replace('\\item{Listed', '\\item(style:Body){Listed'));
         assert.equal(await origin('hyphenate'), 'From the style Body');
-        // None removes the style the item names itself; Undo gives it back.
+        // None removes the style the item names itself; Undo gives it back. Each Undo keeps the
+        // caret where it stood at its step (EDITING "Undo and Redo"), so Properties still shows
+        // the item.
         was = await state();
         await choose(fieldControl('style-bar.paragraph'), '');
         await changed(was, source);
         was = await state();
         await click(hook('edit.undo'));
-        await changed(was, source.replace('\\item{Listed', '\\item(style:Body){Listed'), false);
+        await changed(was, source.replace('\\item{Listed', '\\item(style:Body){Listed'));
         was = await state();
         await click(hook('edit.undo'));
-        await changed(was, source, false);
+        await changed(was, source);
         // The list round the item: List writes its marker on the \list, and its mark's Reset
         // removes it, one Undo step each; a bulleted list shows no Numbering.
         stage = 'list';
@@ -494,14 +503,26 @@ try {
         await b.key('Enter');
         await changed(was, source.replace('\\list{', '\\list(marker:"–"){'));
         assert.equal(await origin('list.marker'), 'Written on this list');
+        // Undo and Redo of the list's option keep the caret in the item, so Properties keeps
+        // showing its list rather than the page.
+        was = await state();
+        await click(hook('edit.undo'));
+        await changed(was, source);
+        assert.ok(await b.evaluate(`!document.querySelector(${jsHook('paragraph.list')}).hidden`));
+        was = await state();
+        await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('edit.redo')}).disabled`));
+        await click(hook('edit.redo'));
+        await changed(was, source.replace('\\list{', '\\list(marker:"–"){'));
+        assert.equal(await origin('list.marker'), 'Written on this list');
         was = await state();
         await reset('list.marker');
         await changed(was, source);
         stage = 'caption';
         await clickLine('caption');
         was = await state();
-        await choose(fieldControl('paragraph.hyphenation'), 0);
-        await changed(was, source.replace('\\caption{', '\\caption(hyphenate:false){'));
+        // The caption takes its style's hyphenation off: the switch turns it on here.
+        await flip(hook('paragraph.hyphenation'));
+        await changed(was, source.replace('\\caption{', '\\caption(hyphenate:true){'));
         assert.equal(await origin('hyphenate'), 'Written on this paragraph');
         was = await state();
         await reset('hyphenate');
@@ -589,7 +610,7 @@ try {
         await clickLine('cell');
         was = await state();
         await choose(countedStyle, 'Body');
-        await changed(was, source.replace('\\table{', '\\table(style:Body){'));
+        await changed(was, source.replace('\\table(stroke:none', '\\table(stroke:none,style:Body'));
         assert.equal(await origin('counted.style'), 'Written on this one');
         was = await state();
         await choose(countedStyle, '');
@@ -628,7 +649,7 @@ try {
         await inSource(body);
         assert.equal(await origin('hyphenate'), 'From the style Body');
         was = await state();
-        await choose(fieldControl('paragraph.hyphenation'), 0);
+        await flip(hook('paragraph.hyphenation'));
         await b.wait(async () => (await state()).revision !== was.revision);
         await ready();
         assert.equal(
@@ -738,7 +759,7 @@ try {
             `(()=>{const e=document.querySelector(${JSON.stringify(own('space-after'))});e.focus();e.value='edition'})()`,
         );
         await b.key('Enter');
-        const bindRefusal = `document.querySelector(${jsHook('paragraph.error')}).textContent`;
+        const bindRefusal = `[...document.querySelectorAll(${jsHook('paragraph.error')})].map((e)=>e.textContent).join('')`;
         await b.wait(async () => (await b.evaluate(bindRefusal)) !== '');
         assert.match(await b.evaluate(bindRefusal), /^space-after as edition: .*another kind/);
         assert.equal((await state()).projection, shared, 'a string where a length belongs');

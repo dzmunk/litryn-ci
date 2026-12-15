@@ -20,6 +20,8 @@ void litryn_text_layout_reuse_destroy(litryn_paragraph_reuse *);
 void litryn_text_layout_reuse_identities(litryn_paragraph_reuse *, litryn_u64 base, litryn_u64 end);
 /* See litryn_paragraph_reuse_partner. */
 void litryn_text_layout_reuse_partner(litryn_paragraph_reuse *, litryn_paragraph_reuse *);
+/* See litryn_paragraph_reuse_join. */
+void litryn_text_layout_reuse_join(litryn_paragraph_reuse *, litryn_paragraph_reuse *);
 #endif
 
 typedef enum litryn_text_layout_phase
@@ -102,6 +104,9 @@ typedef struct litryn_text_layout_frames
      * none. */
     const unsigned char *cells;
     const litryn_layout_unit *row_heights;
+    /* Optional with cells, two per input paragraph: the space above the table it opens and below
+     * the one it closes (litryn_paragraph_flow.table_spaces). NULL: none. */
+    const litryn_layout_unit *table_spaces;
     /* Optional with cells, one per input paragraph: its row's part of its table, header or
      * footer rows repeated after every break (litryn_paragraph_flow.row_roles). NULL: none. */
     const unsigned char *row_roles;
@@ -347,7 +352,15 @@ typedef struct litryn_text_layout_request
     size_t exact_source_count;
     bool sources_read_later;
     size_t painted_pages;
+    /* With exact_pages and a plan store: when the display stops before the last page, the report
+     * holds the layout's continuation (litryn_text_layout_continue). */
+    bool keep_continuation;
 } litryn_text_layout_request;
+
+/* A stopped layout's composition, placement and glyph geometry, with what its display capture
+ * read: the same text captured again past the stop needs no other stage (PUBLISHING "Pending
+ * pages"). Its storage is the layout's allocator's. */
+typedef struct litryn_text_layout_continuation litryn_text_layout_continuation;
 
 typedef struct litryn_text_layout_report
 {
@@ -422,6 +435,8 @@ typedef struct litryn_text_layout_report
     size_t matched_pages; /* Pages whose signature equals one of the previous display's. */
     size_t matched_lines; /* Lines elsewhere taken, translated, from the previous display. */
     litryn_text_layout_refusal refusal;
+    /* With keep_continuation, the caller's: see litryn_text_layout_continue. NULL otherwise. */
+    litryn_text_layout_continuation *continuation;
 } litryn_text_layout_report;
 
 /* The measure of `n` (2 or more) columns side by side from the first, or with `right` to the last,
@@ -435,6 +450,19 @@ litryn_result litryn_text_layout_span_measure(const litryn_publishing *, size_t 
  * All borrowed layout owners die before successful return. */
 litryn_result litryn_text_layout(litryn_allocator, const litryn_text_layout_request *,
                                  litryn_text_layout_report *);
+/* Whether request q may continue c: no layout since changed the plan store it read (its shaping
+ * and kept lines), and it states the same previous display and frames' story. The caller states
+ * the same text and inputs, its graph made from the same source as c's (whose flow then reads
+ * it). */
+bool litryn_text_layout_continuable(const litryn_text_layout_continuation *c,
+                                    const litryn_text_layout_request *q);
+/* The layout c stopped, captured again with q's stop, verification, records and the borrowed
+ * values q states (resources, page, gradients and stop lists): the report c's layout made, its
+ * display this capture and its stand-ins and placements appended to q's. c stays the caller's. */
+litryn_result litryn_text_layout_continue(litryn_allocator, litryn_text_layout_continuation *c,
+                                          const litryn_text_layout_request *q,
+                                          litryn_text_layout_report *out);
+void litryn_text_layout_continuation_destroy(litryn_text_layout_continuation *);
 /* The registry's generation (hyphenation_liang.h), 0 for none: a layout result retained across
  * calls is kept only while it is the same, since a retry may supply packs it lacked. */
 litryn_u32

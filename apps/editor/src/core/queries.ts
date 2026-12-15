@@ -10,6 +10,8 @@ import type { Writer } from '../state/store';
 import { type ParagraphPage, paragraphReader } from './paragraph_reading';
 import type { SessionService } from './session';
 import { styleReader, stylesWritten } from './style_reading';
+import type { ChosenInText } from './text_objects_reading';
+import { loadPart } from '../state/code_parts';
 
 interface QueriesDeps {
     session: Pick<
@@ -22,9 +24,12 @@ interface QueriesDeps {
         | 'queryStyle'
         | 'queryGiven'
         | 'queryLibraries'
+        | 'queryTextObjects'
     >;
     page: ParagraphPage;
     model: Writer<ModelState>;
+    /** The object in text chosen, kept that of each reading of the objects. */
+    chosen: ChosenInText;
 }
 
 export interface QueriesService {
@@ -49,6 +54,11 @@ export interface QueriesService {
     /** A named style's settings and written values at the current revision, written to the
      * slice while that revision is current; nothing until the graph is read at it. */
     style(style: string): Promise<void>;
+    /** The objects written in text of the current publication, written to the slice while its
+     * document, revision and publication are current; nothing when read for it already. Read when
+     * wanted (`painted` omitted), and at each paint (`painted`, false when its pages paint none:
+     * none, unasked) once they have been wanted. */
+    textObjects(painted?: boolean): Promise<void>;
 }
 
 /** The document and revision now, with the publication. */
@@ -116,6 +126,18 @@ function compositionReader(deps: QueriesDeps) {
     };
 }
 
+// The objects in text's reader loads when they are first wanted: Layers shown, or one chosen.
+function lazyTextObjects(deps: QueriesDeps): QueriesService['textObjects'] {
+    let reader: Promise<(painted: boolean) => Promise<void>> | null = null;
+    return (painted) => {
+        if (painted !== undefined && !reader) return Promise.resolve();
+        reader ??= loadPart(() => import('./text_objects_reading')).then((m) =>
+            m.textObjectsReader(deps),
+        );
+        return reader.then((read) => read(painted ?? true));
+    };
+}
+
 export function createQueriesService(deps: QueriesDeps): QueriesService {
     let read: ModelState['publishing'] = null;
     const paragraph = paragraphReader({ ...deps, graph: () => read });
@@ -144,5 +166,6 @@ export function createQueriesService(deps: QueriesDeps): QueriesService {
         paragraphPlace: paragraph.place,
         followParagraph: paragraph.follow,
         style: styleReader({ ...deps, graph: () => read }),
+        textObjects: lazyTextObjects(deps),
     };
 }

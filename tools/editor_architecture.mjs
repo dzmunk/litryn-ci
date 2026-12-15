@@ -30,6 +30,7 @@ export const LIMITS = { lines: 400, function: 60 };
 export const WIRE = new Set([
     'protocol.ts',
     'transport.ts',
+    'source_delta.ts',
     'publication.ts',
     'section_bytes.ts',
     'section_head.ts',
@@ -76,7 +77,15 @@ const LOOKUPS = new Set([
 ]);
 // Files the bundle imports as data (build.mjs loads them as text or base64, JSON as its value).
 const DATA = /\.(litryn|png|jpg|tif|pdf|svg|icc|ttf|ttc|json)$/;
-const HOOK_KEYS = new Set(['test', 'closeTest', 'rowTest', 'resetTest', 'menuTest', 'detailTest']);
+const HOOK_KEYS = new Set([
+    'test',
+    'closeTest',
+    'rowTest',
+    'resetTest',
+    'menuTest',
+    'detailTest',
+    'enabledTest',
+]);
 const FORWARDS = new Set(['test', 'menuTest']);
 
 // The layer of a module path relative to src/.

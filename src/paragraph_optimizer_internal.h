@@ -573,8 +573,11 @@ litryn_result litryn_optimizer_certified_vertical(litryn_optimizer_builder *,
 bool litryn_optimizer_same_evaluation_prefix(const litryn_compose_prefix *,
                                              const litryn_compose_prefix *, bool compact);
 void litryn_optimizer_fast_destroy(litryn_optimizer_builder *);
+/* The spaces of the lines a fast search made, from first_line to end_line, against its kept ones:
+ * the lines it searched lie there. */
 litryn_result litryn_optimizer_fast_verify(litryn_optimizer_builder *,
-                                           const litryn_justification_view *);
+                                           const litryn_justification_view *, size_t first_line,
+                                           size_t end_line);
 litryn_result litryn_optimizer_fast_select(litryn_optimizer_builder *,
                                            const litryn_optimizer_state *);
 litryn_result litryn_optimizer_prepared_verify(litryn_optimizer_builder *);
