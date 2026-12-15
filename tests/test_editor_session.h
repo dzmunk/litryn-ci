@@ -1010,7 +1010,7 @@ static inline bool key_delete_run(litryn_editor_session *session, litryn_live_ed
     }
     size_t length = 0;
     const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
-    char before[1024];
+    static char before[65536];
     CHECK(length < sizeof(before));
     memcpy(before, bytes, length);
     before[length] = 0;
@@ -1197,6 +1197,19 @@ static inline int run_case_lists(int argc, char **argv, bool (*session_list)(cas
     const bool passed = cases(&selection);
     litryn_font_opentype_destroy(session_native.fonts);
     return !passed || fonts->live_count || fonts->metadata_error;
+}
+
+/* The caret a click on source byte `at` gives, false for none. */
+static inline bool byte_stop(litryn_editor_session *session, size_t at,
+                             litryn_live_edit_target *out)
+{
+    litryn_editor_receipt receipt;
+    const litryn_editor_command q = {
+        .revision = litryn_editor_session_state(session).revision, .from = at, .to = at};
+    const bool found = litryn_editor_session_reveal(session, &q, &receipt) == LITRYN_OK &&
+                       receipt.status == LITRYN_OK;
+    *out = receipt.reveal;
+    return found;
 }
 
 #endif

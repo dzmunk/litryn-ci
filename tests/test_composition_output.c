@@ -3671,6 +3671,7 @@ static const struct
     CASE(script_evidence),
     CASE(math_evidence),
     CASE(math_script_evidence),
+    CASE(math_long_evidence),
     CASE(math_font_evidence),
     CASE(tracking_evidence),
     CASE(transform_evidence),

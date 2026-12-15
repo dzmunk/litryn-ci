@@ -1,5 +1,5 @@
 {
-  "payloadLayouts": "2cefefe87fe0cf91",
+  "payloadLayouts": "9156994d97d20d18",
   "identities": {
     "languageVersion": 1,
     "languageMinimum": 1,
@@ -386,7 +386,7 @@
     "publishing_owner": 56,
     "publishing_node": 912,
     "publishing_layer": 64,
-    "publishing_value": 216,
+    "publishing_value": 152,
     "publishing_binding": 120,
     "publishing_font": 8,
     "publishing_input": 144,

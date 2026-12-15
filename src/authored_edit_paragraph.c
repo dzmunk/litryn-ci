@@ -2004,7 +2004,6 @@ static litryn_result paragraph_join_plan(litryn_allocator allocator, const join_
     /* A windowed projection (Backspace and Delete window at the caret) admits each paragraph's
      * inline objects as atoms, kept whole beside the joined seam. */
     left_paragraph.atoms = right_paragraph.atoms = content_scope->windowed;
-    left_paragraph.realized = right_paragraph.realized = content_scope->realized;
     if (left_paragraph.owner_entry != right_paragraph.owner_entry ||
         left_paragraph.syntax_entry >= right_paragraph.syntax_entry ||
         !syntax_paragraph_gap_supported(request->syntax, left_paragraph.owner_entry,
@@ -2708,7 +2707,10 @@ done:
         return litryn_edit_unsupported(capability, work, out_plan, out_disposition, out_capability,
                                        out_measurement);
     }
-    litryn_authored_plan_draft_get(plan)->measurement = work;
+    if (plan)
+    {
+        litryn_authored_plan_draft_get(plan)->measurement = work;
+    }
     *out_plan = plan;
     *out_disposition = disposition;
     *out_capability = capability;
@@ -2841,14 +2843,7 @@ static litryn_result structure_plan(
     }
     if (r->target_kind == LITRYN_AUTHORED_EDIT_PARAGRAPH_START)
     {
-        litryn_authored_node_info info;
-        status = litryn_authored_result_node(r->result, scope.content, &info);
-        ++work.authored_records_inspected;
-        if (status != LITRYN_OK)
-        {
-            goto done;
-        }
-        if (info.child_count || !litryn_authored_handle_equal(r->target, scope.content))
+        if (!litryn_authored_handle_equal(r->target, scope.content))
         {
             capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
             goto done;

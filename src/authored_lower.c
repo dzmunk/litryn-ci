@@ -3861,6 +3861,7 @@ static litryn_result math_issue(lower_context *context, size_t payload, bool dis
     }
     *code = report.problem == LITRYN_MATH_UNKNOWN_NAME ? LITRYN_AUTHORED_LOWERING_MATH_NAME
             : report.problem == LITRYN_MATH_ALIGNMENT  ? LITRYN_AUTHORED_LOWERING_MATH_ALIGN
+            : report.problem == LITRYN_MATH_NESTED     ? LITRYN_AUTHORED_LOWERING_MATH_DEPTH
                                                        : LITRYN_AUTHORED_LOWERING_MATH_FORM;
     *at = start + report.start;
     *length_out = report.length;

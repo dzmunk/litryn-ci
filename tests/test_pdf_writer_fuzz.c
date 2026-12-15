@@ -20,6 +20,10 @@
  * refuse, as a limit or as an allocation failure, leaving the output as it was and nothing
  * allocated.
  *
+ * Each source also composes twice, as `litryn compile` does, its later passes taking the plans of
+ * the earlier ones (plan_stores.h), and with every pass composed cold: the two end alike and write
+ * the same PDF. The replay below adds one source under every failing allocation of those plans.
+ *
  * Built with libFuzzer (LITRYN_PDF_WRITER_LIBFUZZER) it is the fuzz target; otherwise main replays
  * each file it is given as a seed under every header below, deterministically, for ctest. */
 #include "library.h"
@@ -31,6 +35,7 @@
 #include "native_scene.h"
 #include "pdf.h"
 #include "pdf_streams.h"
+#include "plan_stores.h"
 #include "platform.h"
 #include "preview_policy.h"
 #include "publication_compile.h"
@@ -175,8 +180,17 @@ static void composed_release(composed *c)
     litryn_source_destroy(c->source);
 }
 
-/* The source composed as `litryn compile` composes it; false when it does not compose. */
-static bool compose(const unsigned char *text, size_t length, composed *c)
+static litryn_result plans_take(void *plans, const litryn_publishing_view *graph, bool sizing,
+                                litryn_paragraph_reuse **out)
+{
+    (void)sizing;
+    return litryn_plan_stores_take(plans, graph, fonts, false, out);
+}
+
+/* The source composed as `litryn compile` composes it, its passes' plans in `plans`, or with NULL
+ * every pass cold; false when it does not compose. */
+static bool compose(const unsigned char *text, size_t length, litryn_plan_stores *plans,
+                    composed *c)
 {
     const litryn_allocator a = litryn_allocator_system();
     *c = (composed){0};
@@ -195,16 +209,17 @@ static bool compose(const unsigned char *text, size_t length, composed *c)
     litryn_document_request policy = litryn_preview_policy(c->source, c->authored);
     policy.baseline.font_family = LITRYN_PUBLICATION_BASELINE_FAMILY;
     policy.baseline.font_family_length = strlen(LITRYN_PUBLICATION_BASELINE_FAMILY);
-    const litryn_publication_compile_request q = {.document = policy,
-                                                  .syntax = c->syntax,
-                                                  .publication = 1,
-                                                  .fonts = fonts,
-                                                  .projection =
-                                                      litryn_publication_projection_limits(),
-                                                  .storage_bytes = LITRYN_PUBLICATION_STORAGE_BYTES,
-                                                  .libraries = bank,
-                                                  .resources = pictures,
-                                                  .resource_count = images};
+    const litryn_publication_compile_request q = {
+        .document = policy,
+        .syntax = c->syntax,
+        .publication = 1,
+        .fonts = fonts,
+        .projection = litryn_publication_projection_limits(),
+        .storage_bytes = LITRYN_PUBLICATION_STORAGE_BYTES,
+        .stores = {.user = plans, .acquire = plans ? plans_take : NULL, .reuse = plans != NULL},
+        .libraries = bank,
+        .resources = pictures,
+        .resource_count = images};
     if (litryn_publication_compile(a, &q, &c->compiled, &c->report) != LITRYN_OK ||
         !c->compiled.publication)
     {
@@ -332,13 +347,52 @@ static bool write_checks(const litryn_native_scene *scene, size_t pages,
     return true;
 }
 
+/* The source composed with its plans handed on, as *c, and again with none: one outcome, one set
+ * of warnings and one PDF. Adds the plans the passes took to *taken. */
+static bool compose_checks(const unsigned char *text, size_t length, composed *c, size_t *taken)
+{
+    litryn_plan_stores plans;
+    litryn_plan_stores_init(&plans, litryn_allocator_system());
+    const bool composes = compose(text, length, &plans, c);
+    litryn_plan_stores_destroy(&plans);
+    composed cold;
+    CHECK(compose(text, length, NULL, &cold) == composes);
+    CHECK(cold.report.stage == c->report.stage && cold.report.graph == c->report.graph &&
+          cold.report.hint == c->report.hint && cold.report.origin.start == c->report.origin.start);
+    CHECK(!cold.report.produced.total.layout.reuse_hits);
+    *taken += c->report.produced.total.layout.reuse_hits;
+    if (composes)
+    {
+        litryn_publishing_view with, without;
+        CHECK(litryn_publishing_get(c->compiled.graph, &with) == LITRYN_OK &&
+              litryn_publishing_get(cold.compiled.graph, &without) == LITRYN_OK);
+        CHECK(c->pages == cold.pages && with.warning_count == without.warning_count);
+        litryn_vector pdf, other;
+        litryn_text_svg_work work;
+        const litryn_result r =
+            write_pdf(litryn_native_publication_scene(c->compiled.publication),
+                      litryn_allocator_system(), false, output_limits(true), &pdf, &work);
+        CHECK(write_pdf(litryn_native_publication_scene(cold.compiled.publication),
+                        litryn_allocator_system(), false, output_limits(true), &other, &work) == r);
+        if (r == LITRYN_OK)
+        {
+            CHECK(pdf.length == other.length && !memcmp(pdf.data, other.data, pdf.length));
+            litryn_vector_destroy(&pdf);
+            litryn_vector_destroy(&other);
+        }
+    }
+    composed_release(&cold);
+    return composes;
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     setup();
     composed c;
-    if (size >= 3 && compose(data + 3, size - 3, &c))
+    size_t taken = 0;
+    if (size >= 3 && compose_checks(data + 3, size - 3, &c, &taken))
     {
         write_checks(litryn_native_publication_scene(c.compiled.publication), c.pages, data);
     }
@@ -350,6 +404,48 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 }
 
 #ifndef LITRYN_PDF_WRITER_LIBFUZZER
+/* Two texts over several pages, composed with each allocation of the plans' own failing in turn:
+ * it composes or it does not, and nothing of the plans stays allocated. At the sanitizer size
+ * every seventh fails. */
+static void plans_allocations(void)
+{
+    char text[8192] = "\\paginate(a, width: 160pt, height: 120pt, margin: 12pt){";
+    for (size_t k = 0; k < 2; ++k)
+    {
+        for (size_t i = 0; i < 12; ++i)
+        {
+            strcat(text, "A paragraph of some words that is set over more than one line here.\n\n");
+        }
+        strcat(text, k ? "}" : "}\n\\paginate(b, width: 160pt, height: 120pt, margin: 12pt){");
+    }
+    size_t attempts = 0, failed = 0, refused = 0;
+    const size_t step = test_size_reduced() ? 7 : 1;
+    for (size_t fail = 0; !fail || fail <= attempts; fail += step)
+    {
+        test_allocator_state *memory = calloc(1, sizeof(*memory));
+        CHECK(memory);
+        litryn_plan_stores plans;
+        litryn_plan_stores_init(&plans, test_allocator_make(memory));
+        memory->fail_on_attempt = fail;
+        composed c;
+        const bool composes = compose((const unsigned char *)text, strlen(text), &plans, &c);
+        if (!fail)
+        {
+            CHECK(composes && c.pages > 2 && c.report.produced.total.layout.reuse_hits);
+            attempts = memory->attempts;
+        }
+        failed += fail != 0;
+        refused += !composes;
+        composed_release(&c);
+        litryn_plan_stores_destroy(&plans);
+        CHECK(!memory->live_count && !memory->metadata_error);
+        free(memory);
+    }
+    CHECK(refused);
+    printf("compile plans: %zu allocations made, %zu failed in turn, %zu refused\n", attempts,
+           failed, refused);
+}
+
 /* Each seed, composed once, under every header: ordinary and X-4, compressed and not, unbounded
  * and under each bound at a quarter and at three quarters (at a quarter only at the sanitizer
  * size, test_size_reduced, which reaches the same lines). With --corpus DIRECTORY first, each
@@ -361,14 +457,15 @@ int main(int argc, char **argv)
     const char *corpus = argc > 2 && !strcmp(argv[1], "--corpus") ? argv[2] : NULL;
     const bool reduced = test_size_reduced() && !corpus;
     setup();
-    size_t seeds = 0, writes = 0, x4 = 0, skipped = 0;
+    size_t seeds = 0, writes = 0, x4 = 0, skipped = 0, taken = 0;
+    plans_allocations();
     for (int i = corpus ? 3 : 1; i < argc; ++i)
     {
         unsigned char *text = NULL;
         size_t length = 0;
         CHECK(read_whole(argv[i], &text, &length));
         composed c;
-        const bool composes = compose(text, length, &c);
+        const bool composes = compose_checks(text, length, &c, &taken);
         skipped += !composes;
         seeds += composes;
         for (unsigned header = 0; composes && header < 16; ++header)
@@ -402,8 +499,10 @@ int main(int argc, char **argv)
         free(text);
     }
     printf("PASS the PDF writer: %zu seeds composed (%zu skipped), %zu PDFs written (%zu of them "
-           "PDF/X-4) and held to their structure, pages, determinism, compression and bounds\n",
-           seeds, skipped, writes, x4);
+           "PDF/X-4) and held to their structure, pages, determinism, compression and bounds; "
+           "%zu plans taken from an earlier pass, and the same PDFs with none\n",
+           seeds, skipped, writes, x4, taken);
+    CHECK(corpus || taken);
     for (size_t i = 0; i < images; ++i)
     {
         litryn_raster_image_destroy(pictures[i]);

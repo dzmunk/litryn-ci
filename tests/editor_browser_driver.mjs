@@ -1124,6 +1124,13 @@ export function downloadCheck(dir, before, suffix, bytes) {
     };
 }
 
+/** Removes the downloads in `dir` whose names end in `suffix`. One the browser itself renames or
+ * removes once listed (a `.crdownload` it finishes) is gone, as asked. */
+export async function clearDownloads(dir, suffix = '') {
+    for (const name of await fs.readdir(dir))
+        if (name.endsWith(suffix)) await fs.rm(path.join(dir, name), { force: true });
+}
+
 /** A check for a whole PDF download whose name ends in `suffix`: its path and bytes once one ends
  * in `%%EOF` with no partial file beside it, else null. A name the browser renames meanwhile
  * (Firefox writes under a temporary one) is not yet the download. */
@@ -1191,6 +1198,16 @@ async function setSourcePane(browser, open) {
 export const openSourcePane = (browser) => setSourcePane(browser, true);
 export const closeSourcePane = (browser) => setSourcePane(browser, false);
 
+// Layers, shown by its tab until it has loaded: it loads once a frame has drawn it shown, and a
+// step that opens another tab of its panel at once (a page's row) may leave it never drawn.
+export async function openLayers(browser) {
+    await browser.reveal(hook('left.layers'));
+    await browser.clickElement(hook('left.layers'));
+    await browser.wait(() =>
+        browser.evaluate(`!document.querySelector(${jsHook('layers.panel')}).inert`),
+    );
+}
+
 // The browser-owned route redirects once to its tokenized page during load, so an evaluation
 // can land during that navigation. Only this readiness probe tolerates it.
 export async function awaitEditorLoaded(browser) {
@@ -1220,6 +1237,18 @@ export const examplesShown = (browser) =>
     browser.wait(() =>
         browser.evaluate(`document.querySelector(${jsHook('examples.dialog')})?.open===true`),
     );
+
+/** The scroll `read` gives once it has settled: two reads 100 ms apart the same. */
+export async function stillScroll(read) {
+    let at = await read();
+    for (let i = 0; i < 20; ++i) {
+        await pause(100);
+        const now = await read();
+        if (now === at) break;
+        at = now;
+    }
+    return at;
+}
 
 // Gallery order is presentation, not fixture identity. Deliver a real gesture to
 // the one visible named example; never call its handler or bypass Open/trust.

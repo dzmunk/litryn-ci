@@ -1533,9 +1533,38 @@ static void corruptions(void)
            per[0], per[1], per[2]);
 }
 
+/* An `svg` element and `levels` groups in it, the innermost holding a circle: 62 groups put the
+ * circle SVG_DEPTH elements deep, which reads in the stack a test has (docs/VALIDATION.md
+ * "Stack"), and one more is past the reader's bounds. */
+static litryn_svg_refusal nested(size_t levels)
+{
+    static char svg[4096];
+    size_t at = (size_t)snprintf(svg, sizeof(svg),
+                                 "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" "
+                                 "height=\"10\">");
+    for (size_t k = 0; k < levels; ++k)
+    {
+        at += (size_t)snprintf(svg + at, sizeof(svg) - at, "<g>");
+    }
+    at += (size_t)snprintf(svg + at, sizeof(svg) - at, "<circle r=\"1\"/>");
+    for (size_t k = 0; k < levels; ++k)
+    {
+        at += (size_t)snprintf(svg + at, sizeof(svg) - at, "</g>");
+    }
+    snprintf(svg + at, sizeof(svg) - at, "</svg>");
+    return text(svg);
+}
+
+static void nesting(void)
+{
+    CHECK(nested(62) == LITRYN_SVG_ADMITTED);
+    CHECK(nested(63) == LITRYN_SVG_BOUND);
+}
+
 int main(void)
 {
     fixtures();
+    nesting();
     sizes();
     parsers();
     xml();

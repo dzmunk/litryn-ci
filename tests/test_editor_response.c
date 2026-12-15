@@ -4,7 +4,9 @@
 #include "test_live_native.h"
 #include "test_png_fixture.h"
 
+#include <locale.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct capture
@@ -44,6 +46,29 @@ static bool count(void *user, const void *bytes, size_t length)
         t->last = ((const unsigned char *)bytes)[length - 1];
     }
     t->length += length;
+    return true;
+}
+
+/* Holds a response longer than the capture buffer, whole. */
+typedef struct buffer
+{
+    unsigned char *bytes;
+    size_t length;
+    size_t capacity;
+} buffer;
+
+static bool buffered(void *user, const void *bytes, size_t length)
+{
+    buffer *b = user;
+    if (length > b->capacity - b->length)
+    {
+        return false;
+    }
+    if (length)
+    {
+        memcpy(b->bytes + b->length, bytes, length);
+    }
+    b->length += length;
     return true;
 }
 
@@ -527,6 +552,109 @@ static bool use_inputs_contract(void)
     return true;
 }
 
+/* A shared gradient of `stops` evenly spaced stops goes out as its name and its whole text, then
+ * its words. */
+static bool gradient_value(size_t stops, bool radial, const char *expected_start)
+{
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    litryn_editor_session *session = NULL;
+    const size_t room = 256 + stops * 64;
+    char *source = malloc(room);
+    char *text = malloc(room);
+    unsigned char *bytes = malloc(room * 4 + 16384);
+    CHECK(source && text && bytes);
+    size_t n =
+        (size_t)snprintf(source, room, "\\let(dusk: \\%s-gradient([", radial ? "radial" : "linear");
+    for (size_t k = 0; k < stops; ++k)
+    {
+        n += (size_t)snprintf(source + n, room - n, "%s(r: %u, g: 0, b: 7)", k ? ", " : "",
+                              (unsigned)(k % 256));
+    }
+    n += (size_t)snprintf(source + n, room - n, "]%s))\n", radial ? "" : ", angle: 22.5deg");
+    /* Evenly spaced stops, as CSS spells them. */
+    size_t t =
+        (size_t)snprintf(text, room, radial ? "radial-gradient(" : "linear-gradient(67.5deg");
+    for (size_t k = 0; k < stops; ++k)
+    {
+        char share[32];
+        (void)snprintf(share, sizeof(share), "%g", 100.0 * (double)k / (double)(stops - 1));
+        for (char *c = share; *c; ++c)
+        {
+            *c = *c == ',' ? '.' : *c;
+        }
+        t += (size_t)snprintf(text + t, room - t, "%s#%02x0007 %s%%", k || !radial ? ", " : "",
+                              (unsigned)(k % 256), share);
+    }
+    t += (size_t)snprintf(text + t, room - t, ")");
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 17, &policy, source,
+                                                  n, NULL, 0, NULL, &session) == LITRYN_OK);
+    const litryn_editor_receipt receipt = {0};
+    const litryn_live_report report = {0};
+    buffer c = {.bytes = bytes, .capacity = room * 4 + 16384};
+    CHECK(litryn_editor_write_sections_response(session, 24, 17, LITRYN_OK, &receipt, &report,
+                                                false, 0, 0, NULL, 0, NULL, NULL, NULL, NULL, NULL,
+                                                NULL, buffered, &c));
+    /* The graph has this one value and no page: its record follows the header. */
+    const unsigned char *row = bytes + 4 + 2040 + 2 * n + 168;
+    const size_t padded = t + (8 - t % 8) % 8;
+    CHECK(at_word(row) == 4 && !memcmp(row + 8, "dusk\0\0\0", 8));
+    CHECK(at_word(row + 16) == t && !memcmp(row + 24, text, t));
+    for (size_t i = t; i < padded; ++i)
+    {
+        CHECK(!row[24 + i]);
+    }
+    CHECK(strncmp(text, expected_start, strlen(expected_start)) == 0);
+    const unsigned char *words = row + 24 + padded;
+    CHECK(at_word(words) ==
+              (litryn_u64)(strstr(source, radial ? "\\radial" : "\\linear") - source) &&
+          at_word(words + 16) == 0);
+    CHECK(c.length == (size_t)(words - bytes) + 152 + 48 + 8 + 32 + 32 + (8 + 16) + 16);
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    free(bytes);
+    free(text);
+    free(source);
+    return true;
+}
+
+static bool gradient_values(void)
+{
+    return gradient_value(2, false, "linear-gradient(67.5deg, #000007 0%, #010007 100%)") &&
+           gradient_value(4, false, "linear-gradient(67.5deg, #000007 0%, #010007 33.3333%, ") &&
+           gradient_value(4, true, "radial-gradient(#000007 0%, #010007 33.3333%, ") &&
+           gradient_value(1000, false, "linear-gradient(67.5deg, #000007 0%, #010007 0.1001%, ");
+}
+
+/* A shared value's text is sent whole, however many stops its gradient has, and its numbers take
+ * a full stop in a locale that writes a comma. */
+static bool shared_value_contract(void)
+{
+    CHECK(gradient_values());
+    static const char *const commas[] = {"da_DK.UTF-8", "de_DE.UTF-8", "fr_FR.UTF-8", "da_DK",
+                                         "de_DE",       "fr_FR",       "de-DE",       "da-DK"};
+    for (size_t i = 0; i < sizeof(commas) / sizeof(commas[0]); ++i)
+    {
+        if (setlocale(LC_NUMERIC, commas[i]) && !strcmp(localeconv()->decimal_point, ","))
+        {
+            char number[32];
+            const bool passed =
+                gradient_values() &&
+                litryn_publishing_number_text(number, sizeof(number), 72.009) == 6 &&
+                !strcmp(number, "72.009") &&
+                litryn_publishing_number_text(number, sizeof(number), -1.5e-7) > 0 &&
+                !strcmp(number, "-1.5e-07");
+            CHECK(setlocale(LC_NUMERIC, "C"));
+            CHECK(passed);
+            printf("PASS number text in %s\n", commas[i]);
+            return true;
+        }
+    }
+    CHECK(setlocale(LC_NUMERIC, "C"));
+    printf("UNRUN number text in a decimal-comma locale: none is installed\n");
+    return true;
+}
+
 static bool resource_contract(void)
 {
 #if LITRYN_NATIVE_RASTER
@@ -838,8 +966,9 @@ int main(void)
     if (!session_fonts(&fonts))
         return 1;
     const int result = response_contract() && publishing_contract() && call_binding_contract() &&
-                               use_inputs_contract() && resource_contract() &&
-                               paint_by_reference() && source_replacements() && atom_replacements()
+                               use_inputs_contract() && shared_value_contract() &&
+                               resource_contract() && paint_by_reference() &&
+                               source_replacements() && atom_replacements()
                            ? 0
                            : 1;
     litryn_font_opentype_destroy(session_native.fonts);

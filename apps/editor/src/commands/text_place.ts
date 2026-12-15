@@ -56,20 +56,43 @@ export async function textPlace(context: CommandContext): Promise<Place | string
     return { ...result.postSelection, page: true };
 }
 
+/** What held the keyboard in the editor's own document. */
+const keyboardAt = () => (typeof document === 'undefined' ? null : document.activeElement);
+
+/** The field of the shell, or Source, the person has gone to since `asked` held the keyboard. */
+function movedTo(asked: Element | null): 'field' | 'source' | null {
+    const now = keyboardAt();
+    if (!now || now === asked) return null;
+    if (now.matches('input, select, textarea')) return 'field';
+    return now.closest('.cm-editor') ? 'source' : null;
+}
+
 /** The page's caret or selection moved to the source range `from`–`to`, once the page shows it;
  * whether the page has a place for it (generated text and syntax have none). A place on a page
- * still pending (PUBLISHING "Pending pages") is shown once every page is complete. */
-export async function showOnPage(context: CommandContext, from: number, to: number) {
+ * still pending (PUBLISHING "Pending pages") is shown once every page is complete. The page takes
+ * the keyboard, unless the person has gone to a field or Source since this was asked, when `asked`
+ * held it: their keys go where they put them. */
+export async function showOnPage(
+    context: CommandContext,
+    from: number,
+    to: number,
+    asked = keyboardAt(),
+) {
     const { services } = context;
     if (await settle(services, 'page')) return false;
-    const shown = await placeOnPage(context, from, to);
+    const shown = await placeOnPage(context, from, to, asked);
     if (shown !== 'pending') return shown;
     if (await settle(services, 'whole')) return false;
-    return (await placeOnPage(context, from, to)) === true;
+    return (await placeOnPage(context, from, to, asked)) === true;
 }
 
 /** Moves the page's selection to the range, or says the page holding it is still pending. */
-async function placeOnPage(context: CommandContext, from: number, to: number) {
+async function placeOnPage(
+    context: CommandContext,
+    from: number,
+    to: number,
+    asked: Element | null,
+) {
     const { services } = context;
     const { session } = services;
     const revision = session.current!.revision;
@@ -81,10 +104,11 @@ async function placeOnPage(context: CommandContext, from: number, to: number) {
         return false;
     if (p.identity.publication !== result.reveal[4]) return false;
     const [story, anchor, focus] = result.reveal.slice(7) as [string, string, string];
-    if (!p.revealSelection(p.publication, story, anchor, focus))
+    const moved = movedTo(asked);
+    if (!p.revealSelection(p.publication, story, anchor, focus, moved !== 'source'))
         return p.pendingPages?.() ? 'pending' : false;
-    services.usePane('document');
-    p.focusInput(p.publication);
+    if (moved !== 'source') services.usePane('document');
+    if (!moved) p.focusInput(p.publication);
     return true;
 }
 
@@ -109,7 +133,7 @@ export async function editAt(
     const { source } = context.services;
     const old = source.text();
     source.show(place.from, place.to);
-    source.edit(changes, caret, userEvent);
+    source.edit(changes, caret, userEvent, true);
     if (!place.page) return source.focus();
     await caretBack(context, place, old, caret);
 }
@@ -134,6 +158,7 @@ export async function caretBack(
         after(near(place.from), text, start),
         mapped.to,
     ];
+    const asked = keyboardAt();
     for (const at of new Set(candidates))
-        if (at !== undefined && at !== null && (await showOnPage(context, at, at))) return;
+        if (at !== undefined && at !== null && (await showOnPage(context, at, at, asked))) return;
 }
