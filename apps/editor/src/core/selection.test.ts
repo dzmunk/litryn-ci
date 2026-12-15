@@ -7,6 +7,7 @@ import { createSelection } from './selection';
 const fact = { disabled: false, reason: '', pressed: false };
 const ready = {
     state: 'ready',
+    caret: false,
     strong: fact,
     emphasis: fact,
     underline: fact,

@@ -13,6 +13,9 @@
  * when the document declares no \\font. A document declaring any uses those alone, so what
  * composes never depends on what else a host happens to hold. */
 #define LITRYN_PUBLICATION_BASELINE_FAMILY "Tinos"
+/* The family its code is set in with no `font-family` of its own: the release catalogue's, read
+ * only for a document with code (litryn_font_catalogue_named). */
+#define LITRYN_PUBLICATION_CODE_FAMILY "JetBrains Mono"
 
 /* Shared by every host so a composed publication does not depend on which host ran. */
 /* No fixed allowance for a publication (DEVELOPMENT "No artificial limits"): it is bounded by
@@ -71,6 +74,20 @@ typedef struct litryn_publication_stores
     bool reuse;
 } litryn_publication_stores;
 
+/* The pages the first pass of a compile set every target on (LANGUAGE §12), with the one measure
+ * of each story's text then (PUBLISHING "The first pass's pages"); none while `known` is false.
+ * Owned by whoever holds it. */
+typedef struct litryn_publication_first_pages
+{
+    bool known;
+    litryn_vector pages;    /* litryn_semantic_page, their texts in `names`. */
+    litryn_vector measures; /* litryn_layout_unit, by story. */
+    litryn_held_text names;
+} litryn_publication_first_pages;
+
+/* Frees what it holds and makes it none; idempotent. */
+void litryn_publication_first_pages_release(litryn_publication_first_pages *);
+
 typedef struct litryn_publication_compile_request
 {
     litryn_document_request document; /* publishing and story are supplied by this route. */
@@ -89,18 +106,19 @@ typedef struct litryn_publication_compile_request
     litryn_effect_cache *effects;
     litryn_publication_reuse pages; /* See litryn_native_publication_request.pages. */
     size_t exact_pages;             /* See litryn_native_publication_request.exact_pages. */
-    bool exact_set;                 /* See litryn_native_publication_request.exact_set. */
-    size_t exact_from;              /* See litryn_native_publication_request.exact_from. */
-    size_t exact_prefix;            /* See litryn_native_publication_request.exact_prefix. */
     const size_t *exact_sources;    /* See litryn_native_publication_request.exact_sources. */
     size_t exact_source_count;
-    size_t exact_spans;               /* See litryn_text_display_request.exact_spans. */
+    size_t painted_pages;             /* See litryn_native_publication_request.painted_pages. */
     size_t stop_passes;               /* See litryn_native_publication_request.stop_passes. */
     bool paragraph_edits_full;        /* See litryn_live_native_policy.paragraph_edits_full. */
     litryn_u64 authored_lineage;      /* See litryn_live_native_policy.authored_lineage. */
     litryn_document_local_edit local; /* See litryn_native_publication_request.local. */
-    bool faces_kept;                  /* See litryn_native_publication_request.faces_kept. */
-    bool queries_elsewhere;           /* See litryn_live_native_policy.queries_elsewhere. */
+    /* Optional: the first pass's pages at `local.since`, every other input of the publication
+     * since then the same. When `local` is an edit that moves no line of that pass, they are this
+     * revision's too and the compile begins with the second; else it composes both. */
+    const litryn_publication_first_pages *first_pages;
+    bool faces_kept;        /* See litryn_native_publication_request.faces_kept. */
+    bool queries_elsewhere; /* See litryn_live_native_policy.queries_elsewhere. */
     /* Control: litryn_inspection_limits.part_regions of every story's capture; zero the default. */
     size_t inspection_part_regions;
     const litryn_library_bank *libraries; /* Optional: the bytes each \\use resolves to. */
@@ -208,6 +226,13 @@ typedef struct litryn_publication_compile_report
     /* Compositions run until every page reference read where its target was set (LANGUAGE
      * §12): 1 when the text reads none, at most LITRYN_SEMANTIC_PAGE_PASSES. */
     unsigned page_passes;
+    /* Paragraphs whose lines the compositions before the last searched: none when the first one's
+     * pages were held. */
+    size_t page_pass_searches;
+    /* The first pass's pages, the host's to take for the next compile; and whether the request's
+     * stood, so that the pass was not composed. */
+    litryn_publication_first_pages first_pages;
+    bool first_pages_held;
     /* Each page number read in text of a page whose numbering gives it none, found once the
      * references settle (LITRYN_SEMANTIC_UNLABELLED_PAGE): the first eight, and how many. */
     litryn_semantic_issue unlabelled[8];

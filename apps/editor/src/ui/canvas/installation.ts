@@ -108,10 +108,27 @@ export type Press = {
     down: boolean;
     /** No focus moved outside the page while the press waited: taken, it takes the keyboard. */
     keyboard: boolean;
-    /** Where the pointer was released while the press waited: a crop's drag, made then. */
+    /** Where the pointer went while the press waited: the drag made then, if it was released. */
     to?: { x: number; y: number };
     timer: ReturnType<typeof setTimeout>;
     restore: () => void;
+    /** The press's own lifetime: what hears its pointer ends when it is released, cancelled or
+     * given up, or its document is replaced, never with an installation (waiting_press.ts). */
+    ended: AbortController;
+    /** The page it was last followed onto, and every document that hears its pointer. */
+    page: Document;
+    heard: Set<Document>;
+    /** What a press taken still down moves, commits or gives up; null while it waits. */
+    carrier: Carrier | null;
+};
+
+/** The gesture a press taken still down carries on. */
+export type Carrier = {
+    /** Whether the gesture still runs. */
+    live(): boolean;
+    move(event: PointerEvent): void;
+    end(event: PointerEvent): void;
+    cancel(event: PointerEvent): void;
 };
 
 /** The gesture state the canvas's parts share across installations. */
@@ -119,8 +136,8 @@ export interface Gestures {
     drag: Drag | null;
     crop: { pointer: number; x: number; y: number } | null;
     waiting: Press | null;
-    /** A drawing tool's drag is under way. */
-    drawing: boolean;
+    /** A press taken still down, carried by the current installation, which a new one adopts. */
+    carried: Press | null;
     /** The selected object's key, and the one to focus again after the next installation. */
     selected: string;
     focusFrame: string;

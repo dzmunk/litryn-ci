@@ -43,16 +43,11 @@ function dispatch(v: VisualInput) {
     else void continueWhenSettled(v);
 }
 
-/** Takes a caret key or a deletion whose place may stand on a page still pending (`kind` 'move',
- * 'action' or 'word'): it is made once every page is exact, what is typed after it following. */
-export function awaitPages(v: VisualInput, kind: PendingKind, value: unknown) {
-    const { state, deps } = v;
-    const intention =
-        kind === 'move'
-            ? { text: '', action: 0, move: value as CaretMove }
-            : { text: '', action: value as number, ...(kind === 'word' ? { word: true } : {}) };
-    if (!state.continuation.open && !beginHere(v)) return deps.message(say('input.move-again'));
-    void afterCompletion(v, intention);
+/** Takes a caret key whose place may stand on a page still pending: it moves once every page is
+ * exact, what is typed after it following. */
+export function awaitPages(v: VisualInput, move: CaretMove) {
+    if (!v.state.continuation.open && !beginHere(v)) return v.deps.message(say('input.move-again'));
+    void afterCompletion(v, { text: '', action: 0, move });
 }
 
 /** Takes what the page handed over while an edit lands. */
@@ -114,28 +109,16 @@ function holding(v: VisualInput) {
     );
 }
 
-/** A pointer press in the editor ends the continuation; opening a menu does not. */
+/** Opening a menu is navigation, not an edit: the page keeps the keyboard while input waits.
+ * Choosing an item is then admitted or refused as usual. */
 function onPointer(v: VisualInput, event: PointerEvent) {
     const target = event.target instanceof Element ? event.target : null;
-    // Opening a menu is navigation, not an edit: the page keeps the keyboard. Choosing an item
-    // is then admitted or refused as usual.
-    if (target?.closest('[aria-haspopup]')) {
-        if (holding(v)) event.preventDefault();
-        return;
-    }
-    interrupt(v, 'pointer');
+    if (target?.closest('[aria-haspopup]') && holding(v)) event.preventDefault();
 }
 
-/** Ends the continuation when the person acts elsewhere: a press in the editor, the editor's
- * window losing focus while it holds it, or the tab going away. The page's field leaving focus
- * ends it too (the bridge's `blurred`). */
+/** What was typed goes on landing at the page's caret when the person goes elsewhere (a press in
+ * the editor, another window): nothing there moves that caret. The tab going away ends it. */
 export function watchInput(v: VisualInput) {
-    const { publication } = v.deps;
     document.addEventListener('pointerdown', (event) => onPointer(v, event), true);
-    window.addEventListener('blur', () => {
-        // Focus moving into the page is the page's own.
-        if (!publication.adoptingFrame && document.activeElement !== publication.frame)
-            interrupt(v, 'window-focus');
-    });
     window.addEventListener('pagehide', () => interrupt(v, 'page-hidden'));
 }

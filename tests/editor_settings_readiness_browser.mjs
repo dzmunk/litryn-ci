@@ -295,7 +295,8 @@ try {
         await b.wait(() => app.snapshot().authorized);
         await ready();
         check(
-            app.snapshot().authorized && app.snapshot().projection.includes('hyphenate: true'),
+            app.snapshot().authorized &&
+                app.snapshot().projection.includes('\\document(align: justify)'),
             'Explicitly trusted existing hyphenation fixture',
         );
         // Status diagnostics are sampled, not live flags; gate receipts and the actual

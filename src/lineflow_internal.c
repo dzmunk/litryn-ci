@@ -100,8 +100,9 @@ struct litryn_flow_engine
      * takes less than none. */
     litryn_vector desired, desired_runs; /* desired_runs: each run's litryn_desired_spacing. */
     bool desired_negative;
-    /* Measured when first read (litryn_flow_create_lazy): every run's measure at once, each
-     * paragraph's clusters and candidates the first time a query reaches them, `prepared` holding
+    /* Measured when first read (litryn_flow_create_lazy): every run's size and allowance at once,
+     * each paragraph's runs' totals and places, clusters and candidates the first time a query
+     * reaches them, `prepared` holding
      * one flag per paragraph. A search that takes most paragraphs' plans from a store reads only
      * the paragraphs it searches. */
     bool lazy;
@@ -183,6 +184,24 @@ static litryn_u64 allowance(const run_measure *m, const litryn_typesetting_run *
     return low;
 }
 
+/* A run's place in its paragraph, its total measured: from *distance, the width of the runs before
+ * it in the paragraph, which it advances. Distances restart at each paragraph, since a line, a
+ * segment and every measure between two points lie in one. */
+static litryn_result run_distance(run_measure *m, const litryn_typesetting_run *run,
+                                  litryn_u64 *distance)
+{
+    litryn_layout_unit width;
+    TRY(magnitude(m->total, m, run, &width));
+    if ((litryn_u64)width > UINT64_MAX - *distance)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    m->before = *distance;
+    *distance += (litryn_u64)width;
+    m->after = *distance;
+    return LITRYN_OK;
+}
+
 static litryn_result measurements(builder *b)
 {
     litryn_u64 distance = 0;
@@ -215,7 +234,11 @@ static litryn_result measurements(builder *b)
     for (size_t i = 0; i < b->text.run_count; ++i)
     {
         const litryn_typesetting_run *run = &b->text.runs[i];
-        run_measure m = {.before = distance};
+        if (i == 0 || run->paragraph != b->text.runs[i - 1].paragraph)
+        {
+            distance = 0;
+        }
+        run_measure m = {0};
         TRY(litryn_layout_from_length(run->key.size, &m.size));
         if (run->object && run->math)
         {
@@ -267,19 +290,6 @@ static litryn_result measurements(builder *b)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        if (b->lazy)
-        {
-            /* The run's whole advance: its glyphs, one piece's, and an object's one unit. Its
-             * clusters' measures within it wait for its paragraph (prepare). */
-            const litryn_typesetting_glyph *g =
-                run->glyph_count ? litryn_typesetting_glyphs(&b->text, run->first_glyph) : NULL;
-            int64_t total = 0; /* Under 2^32 glyphs of 32 bits: no overflow. */
-            for (size_t j = 0; j < run->glyph_count; ++j)
-            {
-                total += g[j].x_advance;
-            }
-            m.total = total + (int64_t)(run->object ? run->cluster_count : 0);
-        }
         cluster_measure *out = (cluster_measure *)b->clusters.data + b->clusters.length;
         /* A run's clusters and glyphs are one piece's. */
         const litryn_typesetting_piece *piece =
@@ -303,19 +313,14 @@ static litryn_result measurements(builder *b)
             cm.after = m.total;
             out[j] = cm;
         }
+        /* A lazy engine's run waits for its paragraph, its total and place with its clusters'
+         * (prepare). */
         if (!b->lazy)
         {
             b->clusters.length += run->cluster_count;
             b->work.clusters_measured += run->cluster_count;
+            TRY(run_distance(&m, run, &distance));
         }
-        litryn_layout_unit width;
-        TRY(magnitude(m.total, &m, run, &width));
-        if ((litryn_u64)width > UINT64_MAX - distance)
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        distance += (litryn_u64)width;
-        m.after = distance;
         TRY(litryn_vector_append(&b->runs, &m, 1));
         ++b->work.runs_measured;
     }
@@ -326,8 +331,8 @@ static void candidate_at(builder *b, size_t i, size_t *scalar, litryn_typesettin
 static litryn_result boundaries_index(builder *b, size_t *work);
 
 /* A lazy engine's paragraph, measured as an eager one measures it (measurements, candidates): its
- * runs' clusters within each run, each run's total checked against the one measured at once, and
- * its opportunities' candidates. The measures are a cache of the immutable shaping, so the queries
+ * runs' clusters within each run, each run's total and its place in the paragraph, and its
+ * opportunities' candidates. The measures are a cache of the immutable shaping, so the queries
  * that read them stay queries: they prepare through a pointer to the engine they were given. */
 static litryn_result prepare(const builder *engine, size_t paragraph)
 {
@@ -344,7 +349,8 @@ static litryn_result prepare(const builder *engine, size_t paragraph)
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     cluster_measure *cm = b->clusters.data;
-    const run_measure *rm = b->runs.data;
+    run_measure *rm = b->runs.data;
+    litryn_u64 distance = 0;
     for (size_t r = q->first_run; r < q->first_run + q->run_count; ++r)
     {
         const litryn_typesetting_run *run = &b->text.runs[r];
@@ -374,10 +380,8 @@ static litryn_result prepare(const builder *engine, size_t paragraph)
             m.after = total;
             cm[run->first_cluster + j] = m;
         }
-        if (total != rm[r].total)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT; /* Its clusters are not its glyphs. */
-        }
+        rm[r].total = total;
+        TRY(run_distance(&rm[r], run, &distance));
         b->work.clusters_measured += run->cluster_count;
     }
     const litryn_linebreak_paragraph *o = &b->breaks.paragraphs[paragraph];
@@ -591,6 +595,58 @@ static litryn_result point_at(const builder *b, size_t boundary, point *out)
     return point_from(b, boundary, cluster_lower(b, boundary), out);
 }
 
+/* Where run `run` starts, counted in paragraph `in`'s runs (run_distance): its own place there, or,
+ * for the run after the paragraph's last, the next paragraph's first, the paragraph's end, where a
+ * point at that end stands; false for any other run. */
+static bool run_before_in(const builder *b, size_t run, size_t in, litryn_u64 *out)
+{
+    const run_measure *rm = b->runs.data;
+    if (run >= b->text.run_count || in >= b->text.paragraph_count)
+    {
+        return false;
+    }
+    if (b->text.runs[run].paragraph == in)
+    {
+        *out = rm[run].before;
+        return true;
+    }
+    const litryn_typesetting_paragraph *q = &b->text.paragraphs[in];
+    if (!q->run_count || run != q->first_run + q->run_count)
+    {
+        return false;
+    }
+    *out = rm[run - 1].after;
+    return true;
+}
+
+/* An aligned point's distance counted in paragraph `in`'s runs (run_before_in). A paragraph without
+ * runs has one place, its start and end, where a point stands at the end of the run before it or at
+ * the start of the run after it: 0. */
+static bool distance_in(const builder *b, point p, size_t in, litryn_u64 *out)
+{
+    const run_measure *rm = b->runs.data;
+    litryn_u64 before;
+    if (p.run != LITRYN_LINEFLOW_NONE && in < b->text.paragraph_count &&
+        !b->text.paragraphs[in].run_count)
+    {
+        const size_t next = b->text.paragraphs[in].first_run;
+        *out = 0;
+        return (p.run + 1 == next && p.distance == rm[p.run].after) ||
+               (p.run == next && p.distance == rm[p.run].before);
+    }
+    if (p.run == LITRYN_LINEFLOW_NONE || !run_before_in(b, p.run, in, &before))
+    {
+        return false;
+    }
+    const litryn_u64 width = p.distance - rm[p.run].before;
+    if (width > UINT64_MAX - before)
+    {
+        return false;
+    }
+    *out = before + width;
+    return true;
+}
+
 static litryn_result width_between(const builder *b, point start, point end,
                                    litryn_layout_unit *out)
 {
@@ -608,7 +664,13 @@ static litryn_result width_between(const builder *b, point start, point end,
     TRY(difference(start.run == end.run ? end.prefix : m->total, start.prefix, &delta));
     litryn_layout_unit first;
     TRY(magnitude(delta, m, &b->text.runs[start.run], &first));
-    litryn_u64 rest = start.run == end.run ? 0 : end.distance - m->after;
+    litryn_u64 end_distance = 0;
+    if (start.run != end.run &&
+        !distance_in(b, end, b->text.runs[start.run].paragraph, &end_distance))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_u64 rest = start.run == end.run ? 0 : end_distance - m->after;
     if (rest > (litryn_u64)(INT64_MAX - first))
     {
         return LITRYN_ERROR_LIMIT;
@@ -949,7 +1011,10 @@ litryn_result litryn_flow_segment(litryn_flow_engine *b, size_t first, size_t la
                        .key = signed_key(c[i].position.prefix)};
             TRY(litryn_vector_append(&b->prefix_index.entries, &e, 1));
             e.group = 0;
-            e.key = c[i].position.distance;
+            if (!distance_in(b, c[i].position, b->breaks.opportunities[first].paragraph, &e.key))
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
             TRY(litryn_vector_append(&b->distance_index.entries, &e, 1));
         }
     }
@@ -1086,17 +1151,22 @@ static litryn_result joined_between(const builder *b, point a, point z,
         return slice_joined(b, a.run, delta, before, after, out);
     }
     /* The first run's slice, the whole runs between, the last run's slice. */
-    const run_measure *mz = &((const run_measure *)b->runs.data)[z.run];
+    litryn_u64 z_before;
+    if (z.run == LITRYN_LINEFLOW_NONE ||
+        !run_before_in(b, z.run, b->text.runs[a.run].paragraph, &z_before))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     litryn_layout_unit head;
     litryn_layout_unit tail;
     TRY(difference(ma->total, a.prefix, &delta));
     TRY(slice_joined(b, a.run, delta, before, NULL, &head));
     TRY(slice_joined(b, z.run, z.prefix, NULL, after, &tail));
-    if (mz->before < ma->after || mz->before - ma->after > (litryn_u64)INT64_MAX)
+    if (z_before < ma->after || z_before - ma->after > (litryn_u64)INT64_MAX)
     {
         return LITRYN_ERROR_LIMIT;
     }
-    TRY(add_signed(head, (int64_t)(mz->before - ma->after), &head));
+    TRY(add_signed(head, (int64_t)(z_before - ma->after), &head));
     return add_signed(head, tail, out);
 }
 

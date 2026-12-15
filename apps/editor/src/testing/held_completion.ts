@@ -4,16 +4,20 @@
 import assert from 'node:assert/strict';
 import type { Registry } from '../commands/registry';
 import { createSessionState, releaseWaits } from '../core/session_state';
-import { inSlot, pump, QUIET, settled, untilSlot } from '../core/session_queue';
+import { inSlot, pump, QUIET, settled, untilFree, untilSlot } from '../core/session_queue';
 import { queryRecoveryFiles } from '../core/session_queries';
 import { createVisualInputService } from '../core/visual_input';
 
-Object.assign(globalThis, { window: globalThis, location: { href: 'http://editor.test/' } });
+Object.assign(globalThis, {
+    window: globalThis,
+    location: { href: 'http://editor.test/' },
+    HTMLElement: class {},
+});
 
 /** The page shown: its revision, its publication, whether pages are pending and whether its
  * selection is a range. */
 function shownPage() {
-    const shown = { pending: true, publication: 1, revision: 1, range: false };
+    const shown = { pending: true, publication: 1, revision: 1, range: false, caret: 0 };
     const snapshot = () => ({
         document: 'd',
         revision: String(shown.revision),
@@ -24,7 +28,22 @@ function shownPage() {
             generation: 'g',
         },
     });
-    const target = () => ['d', 'g', String(shown.revision), '0', String(shown.publication)];
+    // The caret a target names is its last two words; its sixth is free for what a test records.
+    const target = () => {
+        const at = String(shown.caret);
+        return [
+            'd',
+            'g',
+            String(shown.revision),
+            '0',
+            String(shown.publication),
+            '',
+            '',
+            '0',
+            at,
+            at,
+        ];
+    };
     const win = {
         litrynPreview: {
             // A caret key carried: Ctrl+A makes the range, another leaves a caret.
@@ -42,7 +61,7 @@ function shownPage() {
             selectionState: () => ({ nativeSelection: { collapsed: !shown.range } }),
             commandSelection: target,
             deletionSelection: (_: string, forward: boolean, count: number, word = false) => ({
-                target: [...target(), word ? `by word at ${shown.revision}` : ''],
+                target: target().with(5, word ? `by word at ${shown.revision}` : ''),
                 action: forward ? 3 : 2,
                 consumed: word ? 1 : count,
             }),
@@ -57,9 +76,9 @@ type Page = ReturnType<typeof shownPage>;
 
 /** The session over that page, a completion's reply held until `reply` is called. */
 function heldSession({ shown, snapshot, win }: Page, message: (text: string) => void) {
-    const held = { reply() {}, typing: () => false };
+    const held = { reply() {}, typing: () => false, reads: 0 };
     const publication = {
-        frame: { src: '', contentWindow: win },
+        frame: { src: '', contentWindow: win, focus() {} },
         adoptingFrame: false,
         installation: null,
         preparedFrame: null,
@@ -81,8 +100,10 @@ function heldSession({ shown, snapshot, win }: Page, message: (text: string) => 
         async refreshFormats() {},
     };
     const post = async (route: string) => {
-        if (route === 'format-state')
+        if (route === 'format-state') {
+            held.reads++;
             return { status: 0, format: { state: 1, on: true, off: true, reason: 0 } };
+        }
         if (route === 'extract-text') return { status: 0, clipboard: 'cut text' };
         if (route === 'recovery-files') {
             await pause(5);
@@ -127,23 +148,27 @@ const facade = (s: ReturnType<typeof createSessionState>, command: unknown) => (
     disconnected: false,
     wantedRender: false,
     pending: s.state.pending,
+    following: s.state.following,
+    follow() {},
     sourceBoundary: 0,
     settled: () => settled(s),
     waitSlot: () => untilSlot(s),
-    ask: (run: () => unknown) => run(),
+    turn: () => untilFree(s),
+    // As the session's own: a read takes the host slot in its turn.
+    ask: (run: () => Promise<unknown>) => inSlot(s, run),
     command,
 });
 
 /** A command answered a little later, as the worker does, the page it brings shown at once: what
- * was done, and over a range or at a caret, is recorded in `landed`. */
+ * was done, in which formats, and over a range or at a caret, is recorded in `landed`. */
 function answering({ shown, snapshot }: Page, s: Session, landed: string[], adopted: () => void) {
     return async (
         kind: string,
-        sent: { text?: string; action?: number; target?: string[] } = {},
+        sent: { text?: string; action?: number; target?: string[]; formats?: number } = {},
     ) => {
         const typed = sent.action
             ? `action ${sent.action} ${sent.target?.[5] ?? ''}`.trim()
-            : sent.text || 'nothing';
+            : `${sent.text || 'nothing'}${sent.formats ? ` in formats ${sent.formats}` : ''}`;
         const done = kind === 'visual' ? typed : kind;
         landed.push(shown.range && kind !== 'undo' ? `over the range: ${done}` : done);
         s.state.busy = true;
@@ -174,32 +199,102 @@ async function reading(s: Session, revision: number) {
     await pause(60);
 }
 
-/** The page with its completion in flight, or with `quiet` nothing in flight. */
-export async function completing(commandsOver = noCommands, quiet = false) {
-    const landed: string[] = [],
-        messages: string[] = [];
+/** Reads of the page `shown`: a panel's, and one that holds the session, once it has its turn,
+ * until the function it gives lets go. */
+const reads = (s: Session, shown: { revision: number }) => ({
+    read: () => reading(s, shown.revision),
+    holding() {
+        let go = () => {};
+        const gone = new Promise<void>((resolve) => (go = resolve));
+        void inSlot(s, () => gone);
+        return go;
+    },
+});
+
+/** Edits as the page sends them. */
+const sending = ({ win, target }: Page) => ({
+    /** A key: handed over while the editor says so, else submitted. */
+    type(text: string, action = 0) {
+        const bridge = window.litrynEditorFrame!;
+        if (bridge.continuing(win) || bridge.settling(win))
+            bridge.pending(win, action ? 'action' : 'text', action || text);
+        else void bridge.submit(win, target(), action, text, true);
+    },
+    /** A paste, a line break or a deletion by word, submitted. */
+    submit(text: string, action = 0, word = false) {
+        void window.litrynEditorFrame!.submit(win, target(), action, text, !!action, word);
+    },
+});
+
+/** The rest of the editor, which takes no part. */
+const stillEditor = {
+    rest: { typed() {}, typing: false, onRest: () => () => {} },
+    takePage() {},
+    moved() {},
+    status() {},
+};
+
+/** The messages the editor shows, confirmations left out. */
+function shownMessages() {
+    const messages: string[] = [];
     const message = (text: string, kind?: string) => {
         if (kind !== 'confirmation') messages.push(text);
     };
+    return { messages, message };
+}
+
+/** The completion answered and the session free: what waited for it goes on. */
+function answered(s: Session, held: ReturnType<typeof heldSession>['held']) {
+    held.reply();
+    s.state.busy = false;
+    releaseWaits(s);
+}
+
+const body = { id: 'body' };
+const keyboardIn = (activeElement: unknown) =>
+    Object.assign(globalThis, { document: { activeElement, body } });
+
+/** The pages an edit brings, `show`n at once unless held, until shown; and where the keyboard is,
+ * on the page's `frame`, in a field of the shell, or nowhere while the frame is replaced. */
+function heldPages(show: () => void, frame: unknown) {
+    let held = false;
+    const waiting: (() => void)[] = [];
+    keyboardIn(frame);
+    return {
+        adopted: () => void (held ? waiting.push(show) : show()),
+        controls: {
+            holdPages: () => void (held = true),
+            showPages() {
+                held = false;
+                for (const next of waiting.splice(0)) next();
+            },
+            keyboard: (onPage: boolean) => keyboardIn(onPage ? frame : { id: 'field' }),
+            frameReplaced: () => keyboardIn(body),
+        },
+    };
+}
+
+/** The page with its completion in flight, or with `quiet` nothing in flight. */
+export async function completing(commandsOver = noCommands, quiet = false) {
+    const landed: string[] = [],
+        { messages, message } = shownMessages();
     const page = shownPage();
     const { shown, target, win } = page;
     shown.pending = !quiet;
     const { s, publication, held, post } = heldSession(page, message);
-    Object.assign(globalThis, { document: { activeElement: publication.frame } });
-    const session = facade(
-        s,
-        answering(page, s, landed, () => void input.continueVisual()),
-    );
-    const shared = { session, publication, onPage: () => true, post };
-    const source = { ready: true, composing: false };
+    const pages = heldPages(() => void input.continueVisual(), publication.frame);
+    const session = facade(s, answering(page, s, landed, pages.adopted));
+    const shared = { session, publication, onPage: () => true, post },
+        chosen = { object: false },
+        // The format states the shell shows: none, being read, or read.
+        formats = { shown: 'none' },
+        source = { ready: true, composing: false };
     const input = createVisualInputService({
         ...shared,
         source,
-        rest: { typed() {} },
-        takePage() {},
-        moved() {},
-        status() {},
-        showFormats() {},
+        ...stillEditor,
+        showFormats: (next: { state: string }) => void (formats.shown = next.state),
+        objectChosen: () => chosen.object,
         history: (redo: boolean) => void commands.run(redo ? 'edit.redo' : 'edit.undo'),
         message,
     } as never);
@@ -214,23 +309,26 @@ export async function completing(commandsOver = noCommands, quiet = false) {
         landed,
         messages,
         shown,
+        chosen,
+        formats,
+        /** The format states asked of the worker so far. */
+        reads: () => held.reads,
         commands,
         input,
         win,
+        target,
         bridge: window.litrynEditorFrame!,
-        // An edit as the page sends it: handed over while the editor says so, else submitted.
-        type(text: string, action = 0) {
-            const bridge = window.litrynEditorFrame!;
-            if (bridge.continuing(win) || bridge.settling(win))
-                bridge.pending(win, action ? 'action' : 'text', action || text);
-            else void bridge.submit(win, target(), action, text, true);
+        ...sending(page),
+        ...reads(s, shown),
+        ...pages.controls,
+        // Nothing typed waits any longer.
+        async rest() {
+            for (let i = 0; i < 40 && (i < 4 || input.continuation.open); ++i) await pause(20);
         },
-        read: () => reading(s, shown.revision),
         // The completion answered, then every page that brings.
         async end() {
-            held.reply();
-            s.state.busy = false;
-            for (let i = 0; i < 40 && (i < 4 || input.continuation.open); ++i) await pause(20);
+            answered(s, held);
+            await this.rest();
         },
     };
 }

@@ -4,7 +4,7 @@
 -- paragraph in the story names the rule it shows: click into each one to see which accept typing.
 \document(font-size: 11pt)
 
-\style(aside-text, font-size: 10pt, italic: true, leading: 14pt, space-after: 6pt, composer: line)
+\style(aside-text, font-size: 10pt, italic: true, leading: 14pt, composer: line)
 \style(marked, font-weight: 700)
 
 \command(keep, takes: inline){ return doc.forward(body) }

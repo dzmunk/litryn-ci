@@ -47,6 +47,18 @@ typedef struct faces_held
     bool any;
 } faces_held;
 
+/* What the questions asked of the whole document's fonts read (LANGUAGE "Font catalogue",
+ * "Maths"): its `font-family` and `math-font` literals (litryn_font_catalogue_literals),
+ * whether its own text sets maths or holds Lua, and whether it or a library has code
+ * (litryn_font_catalogue_code); of `revision` and the library bank's generation `bank`. */
+typedef struct questions_held
+{
+    bool held;
+    litryn_u64 revision, bank;
+    bool maths, code;
+    litryn_vector literals;
+} questions_held;
+
 struct litryn_live_session
 {
     litryn_allocator caller, allocator;
@@ -85,10 +97,6 @@ struct litryn_live_session
     /* What the edits since the last publication's revision did, stated to the next one
      * (litryn_document_local_edit). */
     litryn_document_local_edit local;
-    /* Where the last edit of the Source ended, at the revision it made: the end `local` leaves
-     * unstated when an edit splits or joins paragraphs. */
-    size_t edit_end;
-    litryn_u64 edit_revision;
     bool limited;
     /* The last visual edit's named refusal and its source bytes (litryn_live_edit_refused). */
     litryn_live_edit_refusal refusal;
@@ -96,13 +104,15 @@ struct litryn_live_session
     /* The formatting the last visual deletion took away with all of its text (EDITING "Inside
      * fixed formatting"): its headers then its closers, `kept_open` bytes of them headers, which
      * stood at byte `kept_at` of revision `kept_revision` (0: none), where its caret stays. The
-     * next edit may write them around typed text there when `keep_style`
-     * (litryn_live_keep_style); `kept_written` the header and closer bytes while that edit is
-     * applied. */
+     * next edit may write them around typed text there when `keep_style`, with the
+     * formats `toggled` at it (litryn_live_typing_style), `typing_opens` while they are to be
+     * written round its text whatever the place; `kept_written` the header and closer bytes while
+     * that edit is applied. */
     litryn_vector kept_style;
     size_t kept_open, kept_at;
     litryn_u64 kept_revision;
-    bool keep_style;
+    bool keep_style, typing_opens;
+    unsigned toggled;
     size_t kept_written[2];
     /* The current publication's recorded flow outcome, for explanation queries. */
     unsigned flow_outcome;
@@ -164,7 +174,11 @@ struct litryn_live_session
     litryn_plan_stores plans; /* Every story's, and the numbers of `reuse`'s paragraphs. */
 
     litryn_publication_retention *retention;
-    litryn_story_store *stories;  /* Retained story results; created with plan reuse. */
+    litryn_story_store *stories; /* Retained story results; created with plan reuse. */
+    /* The pages the first pass of a compile set at that revision; zero when none are known
+     * (litryn_publication_compile_request.first_pages). */
+    litryn_publication_first_pages first_pages;
+    litryn_u64 first_pages_revision;
     litryn_effect_cache *effects; /* Kept shadows and glows; created with plan reuse. */
 #endif
 #if LITRYN_NATIVE_RASTER
@@ -178,6 +192,8 @@ struct litryn_live_session
     bool growing;
 #endif
     litryn_authored_edit_post_selection post;
+    /* The running command's (litryn_live_before). */
+    litryn_authored_edit_post_selection before;
     litryn_library_bank *libraries; /* Project library files, each with its own source. */
     litryn_font_opentype *fonts;    /* The document's faces: its declared ones, else the host's. */
 
@@ -189,6 +205,7 @@ struct litryn_live_session
      * release fallback families the text needs. */
     const litryn_font_opentype *release_base;
     faces_held faces;
+    questions_held questions;
     bool faces_kept; /* The last selection took the fallback's marks without the scan. */
     /* Each font set created in this session takes the next identity; 1 is the base fonts'. An
      * identity names one set's exact bytes, so layout reuse may key on it. */
@@ -281,6 +298,26 @@ litryn_result litryn_live_planned_source_parses(litryn_live_session *s,
 litryn_result litryn_live_selection_get(litryn_live_session *s, litryn_live_edit_target id,
                                         native_selection *out);
 /* The paragraph of a selection's target's text, SIZE_MAX for none. */
+/* The marks text typed at the caret `p` takes, a set of `1u << litryn_authored_wrapper_kind`: its
+ * place's, or with `keep` those of the formatting a deletion just took away there too. */
+litryn_result litryn_live_typing_marks(litryn_live_session *, const native_selection *p, bool keep,
+                                       unsigned *marks);
+/* Text typed at the caret `p` with the formats `toggled` there. *taken when it is committed here;
+ * else the edit the ordinary planner makes is written by litryn_live_kept_write. */
+litryn_result litryn_live_typing_edit(litryn_live_session *, litryn_live_edit_target id,
+                                      const native_selection *p, bool keep, unsigned toggled,
+                                      const void *text, size_t length, litryn_live_update *out,
+                                      bool *taken);
+/* Typed text `edit` at the caret a kept style's deletion left, its caret unmoved, or where
+ * litryn_live_typing_edit opened formats: rewritten into *buffer (the caller's to free) with the
+ * style's headers before and closers after it, the caret after the text inside them. *buffer stays
+ * NULL where no style applies. */
+litryn_result litryn_live_kept_write(litryn_live_session *, bool keep, litryn_u64 revision,
+                                     litryn_source_edit *edit,
+                                     litryn_authored_edit_post_selection *post,
+                                     unsigned char **buffer, size_t *buffer_size);
+litryn_result litryn_live_kept_record(litryn_live_session *, litryn_authored_edit_selection,
+                                      const litryn_source_edit *edit);
 size_t litryn_live_selection_paragraph(const native_selection *proof, size_t target);
 /* The scope `*scope` as written: a bare cell's paragraph stands in its row's. */
 litryn_result litryn_live_written_scope(litryn_live_session *s,

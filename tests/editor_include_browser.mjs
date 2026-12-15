@@ -288,7 +288,8 @@ try {
                 await b.wait(async () => onOpening(await source()));
                 assert.match(
                     await source(),
-                    /\\paginate\(opening,[^{]*decorations: ?\[[^\]]*mark\]/,
+                    // One decoration stands alone; the book's footer is none of them.
+                    /\\paginate\(opening,[^{]*decorations: ?mark[,)]/,
                 );
                 await ready();
                 await back();

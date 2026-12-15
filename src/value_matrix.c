@@ -61,7 +61,8 @@
     "\\page(p,width:8in,height:9in){\\emblem(" fields ")}"
 
 /* LANGUAGE §6 resolution: an element's own options (a \format's or \block's, or a heading's,
- * list's, item's, caption's, quote's, cell's, link's or \verb's), its style: through its bases,
+ * list's, item's, caption's, quote's, title's, author's, cell's, link's or \verb's), its style:
+ * through its bases,
  * its for: styles, then, for text, paragraph and composition properties alike, the nearest
  * enclosing element setting it, up to the document style. */
 static const char *const inherit = "local (an element's own), named style chain, for: styles, "
@@ -372,7 +373,7 @@ static const litryn_value_row rows[] = {
      "color",
      "a colour: a record of `r`, `g` and `b` (each a whole number from 0 to 255), of `c`, `m`, "
      "`y` and `k` (shares), of `l`, `a` and `b` (Lab), `(gray: 40%)`, a spot ink `(spot: "
-     "\"Name\", fallback: CMYK)`, black, white, paper, registration, a `\\let` colour or "
+     "\"Name\", fallback: CMYK)`, a built-in colour's name, a `\\let` colour or "
      "`\\tint(colour, amount: 40%)`, or a gradient, named or in place, spanning the box of the "
      "frame the text stands in (its lines in its colour paint the gradient; its text-stroke "
      "needs a paint of its own); the built-in black, which overprints, when no one sets it",
@@ -383,7 +384,7 @@ static const litryn_value_row rows[] = {
      STORY("\\format(color:@){x}"),
      {S(RECORD, "(r:10,g:20,b:30)"), S(SYMBOL, "black"), S(RECORD, "(c:10%,m:20%,y:0%,k:5%)"),
       S(RECORD, "(l:60,a:30,b:-40)")},
-     {"red", "(r:256,g:0,b:0)", "(r:1,g:2)", "(c:120%,m:0%,y:0%,k:0%)", "(spot:\"Ink\")",
+     {"plum", "(r:256,g:0,b:0)", "(r:1,g:2)", "(c:120%,m:0%,y:0%,k:0%)", "(spot:\"Ink\")",
       "\\linear-gradient([(c:1%,m:0%,y:0%,k:0%),(r:1,g:2,b:3)])"},
      {"black", "white", "paper", "registration"}},
     {"text",
@@ -572,7 +573,8 @@ static const litryn_value_row rows[] = {
      "a nonnegative Length, absolute or in em of the paragraph's own font size, inherited as "
      "written (LANGUAGE §6)",
      inherit,
-     DERIVED("layout's: 0pt, a heading's 12pt"),
+     DERIVED("layout's: 0pt; a heading's 12pt, a caption's and an equation's 6pt, a contents' "
+             "entries' 0pt"),
      "em: its own font size",
      GRAPH,
      PARAGRAPH("space-before"),
@@ -584,7 +586,8 @@ static const litryn_value_row rows[] = {
      "a nonnegative Length, absolute or in em of the paragraph's own font size, inherited as "
      "written (LANGUAGE §6)",
      inherit,
-     DERIVED("layout's: 6pt"),
+     DERIVED("layout's: 6pt; a caption's 12pt (6pt above its picture or rows), an equation's "
+             "12pt, a contents' entries' 2pt"),
      "em: its own font size",
      GRAPH,
      PARAGRAPH("space-after"),
@@ -678,7 +681,8 @@ static const litryn_value_row rows[] = {
      "align",
      "the Symbol start, justify (a justified paragraph's last line at the start), center, end, "
      "center-justify (its last line centred), end-justify (its last line at the end) or "
-     "full-justify (every line justified, the last too)",
+     "full-justify (every line justified, the last too); in a header, a footer or an artwork's "
+     "text also outside or inside (LANGUAGE \"Inside and outside\")",
      inherit,
      WRITTEN("start"),
      "",
@@ -994,7 +998,7 @@ static const litryn_value_row rows[] = {
      "a String of 1 to 15 bytes: a bulleted list item's marker in place of its bullet (LANGUAGE "
      "§6)",
      "local (an element's own), named style chain, for: styles; never inherited",
-     DERIVED("a bulleted item's \"•\""),
+     DERIVED("a bulleted item's: \"•\", \"–\" and \"•\" at nesting depths 1 to 3, then again"),
      "",
      GRAPH,
      PARAGRAPH("marker"),
@@ -1123,7 +1127,8 @@ static const litryn_value_row rows[] = {
     {"paragraph",
      "start-indent",
      "a nonnegative Length, absolute or in em of the paragraph's own font size; items add to the "
-     "enclosing item; a list item's or a quote's own is 0.25in unless set",
+     "enclosing item; a list item's or a quote's own is 0.25in unless set, and a contents' "
+     "entries' 0.25in for each level below the first it lists",
      inherit,
      WRITTEN("0pt"),
      "em: its own font size",
@@ -1148,7 +1153,7 @@ static const litryn_value_row rows[] = {
     {"paragraph",
      "end-indent",
      "a nonnegative Length, absolute or in em of the paragraph's own font size, narrowing every "
-     "line at the end edge (LANGUAGE §4)",
+     "line at the end edge (LANGUAGE §4); a quote's own is 0.25in unless set",
      inherit,
      WRITTEN("0pt"),
      "em: its own font size",
@@ -1209,9 +1214,10 @@ static const litryn_value_row rows[] = {
     {"paragraph box",
      "inset",
      "a nonnegative absolute Length, or a record of top, right, bottom and left merging with "
-     "zero: left and right narrow and move the lines, top and bottom add space inside the box",
+     "the default: left and right narrow and move the lines, top and bottom add space inside the "
+     "box",
      box_inherit,
-     WRITTEN("0pt"),
+     DERIVED("4pt at every edge with a fill, else at each edge the stroke draws; 0pt elsewhere"),
      "",
      GRAPH,
      PARAGRAPH("inset"),
@@ -1266,9 +1272,10 @@ static const litryn_value_row rows[] = {
      {"a3", "a4", "a5", "a6", "b5", "letter", "legal", "tabloid"}},
     {"paginate",
      "margin",
-     "a nonnegative absolute Length for every edge, or a record of edges, the flow body can hold",
+     "a nonnegative absolute Length for every edge, or a record of top, bottom, and left and "
+     "right or inside and outside (LANGUAGE \"Inside and outside\"), the flow body can hold",
      "the document",
-     WRITTEN("0.75in"),
+     DERIVED("1in, or an eighth of the page's shorter side when that is less"),
      "",
      GRAPH,
      PAGINATE("margin", ""),
@@ -1279,7 +1286,7 @@ static const litryn_value_row rows[] = {
      "margin.top",
      "a nonnegative absolute Length the flow body can hold",
      "the document",
-     WRITTEN("0.75in"),
+     DERIVED("1in, or an eighth of the page's shorter side when that is less"),
      "",
      GRAPH,
      "\\paginate(body,margin:(top:@)){x}",
@@ -1290,7 +1297,7 @@ static const litryn_value_row rows[] = {
      "margin.right",
      "a nonnegative absolute Length the flow body can hold",
      "the document",
-     WRITTEN("0.75in"),
+     DERIVED("1in, or an eighth of the page's shorter side when that is less"),
      "",
      GRAPH,
      "\\paginate(body,margin:(right:@)){x}",
@@ -1301,7 +1308,7 @@ static const litryn_value_row rows[] = {
      "margin.bottom",
      "a nonnegative absolute Length the flow body can hold",
      "the document",
-     WRITTEN("0.75in"),
+     DERIVED("1in, or an eighth of the page's shorter side when that is less"),
      "",
      GRAPH,
      "\\paginate(body,margin:(bottom:@)){x}",
@@ -1312,7 +1319,7 @@ static const litryn_value_row rows[] = {
      "margin.left",
      "a nonnegative absolute Length the flow body can hold",
      "the document",
-     WRITTEN("0.75in"),
+     DERIVED("1in, or an eighth of the page's shorter side when that is less"),
      "",
      GRAPH,
      "\\paginate(body,margin:(left:@)){x}",
@@ -1321,15 +1328,15 @@ static const litryn_value_row rows[] = {
      {NULL}},
     {"paginate",
      "bleed",
-     "a nonnegative absolute Length, or a record of top, right, bottom and left (inside and "
-     "outside with a binding), each edge merged with the document's",
+     "a nonnegative absolute Length, or a record of top, bottom, and left and right or inside and "
+     "outside (LANGUAGE \"Inside and outside\"), each edge merged with the document's",
      "the document",
      WRITTEN("0in"),
      "",
      GRAPH,
      PAGINATE("bleed", ""),
-     {S(LENGTH, "0.125in"), S(RECORD, "(right:0.25in)")},
-     {"-1in", "(spine:1in)", "(inside:1in)"},
+     {S(LENGTH, "0.125in"), S(RECORD, "(outside:0.25in)")},
+     {"-1in", "(spine:1in)", "(inside:1in,left:1in)"},
      {NULL}},
     {"paginate",
      "gutter",
@@ -1454,15 +1461,15 @@ static const litryn_value_row rows[] = {
     /* The page box beyond the trim and the paper's colour (LANGUAGE §5, §7). */
     {"document",
      "slug",
-     "a nonnegative absolute Length, or a record of top, right, bottom and left (inside and "
-     "outside with a binding): every page's slug, each edge from the trim",
+     "a nonnegative absolute Length, or a record of top, bottom, and left and right or inside and "
+     "outside (LANGUAGE \"Inside and outside\"): every page's slug, each edge from the trim",
      "no",
      WRITTEN("0in"),
      "",
      GRAPH,
      DOCUMENT("slug"),
      {S(LENGTH, "0.5in"), S(RECORD, "(bottom:0.5in)")},
-     {"-1in", "(inside:1in)", "1em"},
+     {"-1in", "(inside:1in,right:1in)", "1em"},
      {NULL}},
     {"document",
      "paper",
@@ -1612,7 +1619,8 @@ static const litryn_value_row rows[] = {
      {"above"}},
     {"table",
      "cell-inset",
-     "a nonnegative absolute Length, or a record of `top`, `right`, `bottom`, `left`",
+     "a nonnegative absolute Length, or a record of `top`, `right`, `bottom`, `left` merging with "
+     "the default",
      "no",
      WRITTEN("(top: 2pt, right: 4pt, bottom: 2pt, left: 4pt)"),
      "",
@@ -1623,7 +1631,8 @@ static const litryn_value_row rows[] = {
      {NULL}},
     {"table",
      "align",
-     "`start`, `center` or `end`: where a table narrower than its column stands",
+     "`start`, `center` or `end`: where a table narrower than its column stands; in a header, a "
+     "footer or an artwork's text also `outside` or `inside` (LANGUAGE \"Inside and outside\")",
      "no",
      WRITTEN("center"),
      "",
@@ -1693,7 +1702,7 @@ static const litryn_value_row rows[] = {
      "anchor",
      "`above`, on its own lines where it is written, `top` or `bottom` of the column where its "
      "anchor line falls, with its caption, or `outside` or `inside`, a margin note beside its "
-     "anchor line with no caption; `inline` is not implemented",
+     "anchor line (LANGUAGE \"Inside and outside\") with no caption; `inline` is not implemented",
      "no",
      WRITTEN("above"),
      "",
@@ -1718,7 +1727,8 @@ static const litryn_value_row rows[] = {
      {"all"}},
     {"figure",
      "align",
-     "`start`, `center` or `end`: where a figure narrower than its column stands",
+     "`start`, `center` or `end`: where a figure narrower than its column stands; in a header, a "
+     "footer or an artwork's text also `outside` or `inside` (LANGUAGE \"Inside and outside\")",
      "no",
      WRITTEN("center"),
      "",
@@ -1798,8 +1808,9 @@ static const litryn_value_row rows[] = {
      {NULL}},
     {"page",
      "bleed",
-     "a nonnegative absolute Length, or a record of top, right, bottom and left (inside and "
-     "outside with a binding), each edge merged with its paginate's and the document's; none on "
+     "a nonnegative absolute Length, or a record of top, bottom, and left and right or inside and "
+     "outside (LANGUAGE \"Inside and outside\"), each edge merged with its paginate's and the "
+     "document's; none on "
      "an edge shared with another page of its spread",
      "its paginate, then the document",
      WRITTEN("0in"),
@@ -1807,7 +1818,7 @@ static const litryn_value_row rows[] = {
      GRAPH,
      "\\page(p,width:8in,height:9in,bleed:@)",
      {S(LENGTH, "0.125in"), S(RECORD, "(top:0.125in,left:0in)")},
-     {"-1in", "(outside:1in)"},
+     {"-1in", "(outside:1in,left:1in)"},
      {NULL}},
     {"frame",
      "shape",
@@ -1912,7 +1923,7 @@ static const litryn_value_row rows[] = {
      {NULL}},
     {"frame",
      "area",
-     "page, bleed or margins: that box of its page",
+     "page, bleed, margins, header or footer: that box of its page",
      "no",
      DERIVED("its box from x, y, width and height"),
      "",
@@ -1920,7 +1931,7 @@ static const litryn_value_row rows[] = {
      FRAME("area", ""),
      {S(SYMBOL, "page"), S(SYMBOL, "margins")},
      {"spine", "1in"},
-     {"page", "margins", "bleed"}},
+     {"page", "margins", "bleed", "header", "footer"}},
     {"frame",
      "x",
      "a signed absolute Length, in the parent's coordinates, as every object's; 0in when omitted",
@@ -2106,8 +2117,8 @@ static const litryn_value_row rows[] = {
      {NULL}},
     {"rectangle",
      "area",
-     "page, bleed or margins: that box of its page, instead of x, y, width and height; on an "
-     "ellipse too",
+     "page, bleed, margins, header or footer: that box of its page, instead of x, y, width and "
+     "height; on an ellipse too",
      "no",
      DERIVED("its box from x, y, width and height"),
      "",
@@ -2115,7 +2126,7 @@ static const litryn_value_row rows[] = {
      RECTANGLE("area:@,fill:(r:0,g:0,b:0)"),
      {S(SYMBOL, "page"), S(SYMBOL, "bleed"), S(SYMBOL, "margins")},
      {"spine", "1in"},
-     {"page", "bleed", "margins"}},
+     {"page", "bleed", "margins", "header", "footer"}},
     {"rectangle",
      "x",
      "a signed absolute Length, in the parent's coordinates; `y` the same; 0in when omitted; on "
@@ -2233,7 +2244,8 @@ static const litryn_value_row rows[] = {
      {"bounds", "outline", "jump", "jump-column"}},
     {"rectangle",
      "wrap-gap",
-     "Insets, none below zero: the space kept around its wrap; with wrap",
+     "Insets, none below zero, by top, bottom, and left and right or inside and outside "
+     "(LANGUAGE \"Inside and outside\"): the space kept around its wrap; with wrap",
      "its object style: its `style:` chain, then `for:` styles",
      WRITTEN("0pt"),
      "",
@@ -2244,7 +2256,7 @@ static const litryn_value_row rows[] = {
      {NULL}},
     {"rectangle",
      "wrap-side",
-     "largest, left, right or both (inside or outside with a binding): the side "
+     "largest, left, right, inside, outside (LANGUAGE \"Inside and outside\") or both: the side "
      "the text takes, both for text on both sides, each line running on from the left into the "
      "right; largest when omitted; with wrap",
      "its object style: its `style:` chain, then `for:` styles",
@@ -2451,7 +2463,8 @@ static const litryn_value_row rows[] = {
     /* The composition model: one ordered tree of groups, images, shapes and overrides. */
     {"group",
      "area",
-     "page, bleed or margins: that box of its page as a top-level group's position and size, "
+     "page, bleed, margins, header or footer: that box of its page as a top-level group's position "
+     "and size, "
      "instead of x, y, width and height; in an artwork, one box for every page it decorates",
      "no",
      DERIVED("its box from x, y, width and height"),
@@ -2460,7 +2473,7 @@ static const litryn_value_row rows[] = {
      GROUP("area:@"),
      {S(SYMBOL, "page"), S(SYMBOL, "bleed"), S(SYMBOL, "margins")},
      {"spine", "1in"},
-     {"page", "bleed", "margins"}},
+     {"page", "bleed", "margins", "header", "footer"}},
     {"group",
      "x",
      "a signed absolute Length, in the parent's coordinates; `y` the same; 0in when omitted",
@@ -2915,6 +2928,18 @@ static const litryn_value_row rows[] = {
      {S(SYMBOL, "page")},
      {"left", "name"},
      {"label", "number", "title", "label-title", "page"}},
+    {"today",
+     "format",
+     "a String: the date as its parts, {day}, {day:nn}, {month}, {month:nn} and {year}, with {{ "
+     "and }} a brace (LANGUAGE \"\\today\"), at most 64 bytes",
+     "no",
+     DERIVED("the long date of its text's language"),
+     "",
+     EVALUATION,
+     "\\document(date:\"2026-12-14\")\n" STORY("\\today(format:@)"),
+     {S(STRING, "\"{month} {year}\"")},
+     {"\"{week}\"", "\"{day\""},
+     {NULL}},
     {"list",
      "kind",
      "bulleted or numbered, identifying; bulleted when omitted",
@@ -3078,6 +3103,30 @@ static const litryn_value_row rows[] = {
      {S(BOOLEAN, "false"), S(BOOLEAN, "true")},
      {"1", "none"},
      {NULL}},
+    {"title",
+     "indent-after",
+     "a Boolean: false where the paragraph directly after it takes no first indent it inherits "
+     "(LANGUAGE §4); never inherited",
+     "its style, then for: \\title",
+     WRITTEN("false"),
+     "",
+     EVALUATION,
+     STORY("\\title(indent-after:@){x}\n\nx"),
+     {S(BOOLEAN, "false"), S(BOOLEAN, "true")},
+     {"1", "none"},
+     {NULL}},
+    {"author",
+     "indent-after",
+     "a Boolean: false where the paragraph directly after it takes no first indent it inherits "
+     "(LANGUAGE §4); never inherited",
+     "its style, then for: \\author",
+     WRITTEN("false"),
+     "",
+     EVALUATION,
+     STORY("\\author(indent-after:@){x}\n\nx"),
+     {S(BOOLEAN, "false"), S(BOOLEAN, "true")},
+     {"1", "none"},
+     {NULL}},
     {"list",
      "indent-after",
      "a Boolean: false where the paragraph directly after it takes no first indent it inherits "
@@ -3154,7 +3203,7 @@ static const litryn_value_row rows[] = {
      "numbering",
      "a counter style's name, none, or a format such as \"{p}{n}.\"",
      "its style, then for: \\list(kind: numbered)",
-     WRITTEN("arabic"),
+     DERIVED("\"{n}.\", \"({n:a})\" and \"{n:i}.\" at nesting depths 1 to 3, then again"),
      "",
      EVALUATION,
      STORY("\\list(kind:numbered,numbering:@){\\item{a}}"),

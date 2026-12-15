@@ -56,9 +56,6 @@ const deletesWord = (event) =>
     (/Mac|iPhone|iPad|iPod/.test(navigator.platform)
         ? event.altKey && !event.ctrlKey
         : event.ctrlKey && !event.altKey);
-// The press waiting for its page, in its turn before the keys pressed after it.
-const HELD_PRESS = Object.freeze({ key: 'press', shift: false, unit: false });
-const MODIFIER_KEYS = ['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock'];
 const HISTORY_INPUT = ['historyUndo', 'historyRedo'];
 const litrynKeyboard = (() => {
     let sink = null,
@@ -122,6 +119,13 @@ const litrynKeyboard = (() => {
             'position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none';
         // Outside the body, which an install replaces.
         document.documentElement.append(sink);
+        // The keyboard gone from the page hides its caret, a retired page's too, whose own
+        // listeners have ended while what was typed on it still lands; the active page shows it
+        // again as the keyboard comes back.
+        window.addEventListener('blur', () => {
+            for (const pane of document.querySelectorAll('#document'))
+                pane.dataset.inputFocused = 'false';
+        });
         transport = window.litrynNativeInput({
             sink,
             eligible: () => !!bound()?.eligible(),
@@ -186,12 +190,81 @@ const litrynCaretKey = (event) =>
               : null;
 // A press on a pending page (PUBLISHING "Update transport"), in that page's own
 // coordinates: it waits for a publication in which the page is exact, which takes it as it is
-// adopted, unless another press or Escape comes first; a key pressed meanwhile follows it.
+// adopted, unless another press or a key comes first.
 let litrynHeldPress = null;
-// The caret shown, by its stops' places (null: the person took it away), the column it keeps going
-// up and down, and the document and revision it stands in. A later publication of that same
-// revision (pages left pending completed, PUBLISHING "Pending pages") takes it where it stands
-// rather than the edit's relocation.
+// Who placed the view last (EDITOR_APP "The caret"). What the person types, a caret key or a
+// command's key, and from anywhere a command that changes content at the caret or shows a place
+// (commands/registry.ts `shows`), ask for the caret in sight, however late its page lands; their
+// wheel, scrollbar or touch scroll after it, or a zoom, ends that until they act again, as a caret
+// they took away stays away (`litrynShownCaret`). A press asks for nothing: its caret stands where
+// they look. One order counts both, the window's and its successor's.
+window.litrynView = (() => {
+    let order = 0,
+        acted = 0,
+        left = 0,
+        wheel = 0, // the wheel whose scrolling goes on, which an act may follow
+        turned = 0, // when it last turned or scrolled, in milliseconds
+        own = null, // where the editor itself last put the view
+        // A scroll is heard at the next frame, after a key pressed meanwhile: one heard then was
+        // made before the act, or by it, never a step away from what it asked.
+        asking = false;
+    const passive = { capture: true, passive: true };
+    const act = () => {
+        acted = ++order;
+        if (asking) return;
+        asking = true;
+        requestAnimationFrame(() => {
+            asking = false;
+        });
+    };
+    addEventListener('keydown', (event) => litrynCaretKey(event) && act(), passive);
+    for (const type of ['beforeinput', 'paste', 'drop']) addEventListener(type, act, passive);
+    addEventListener(
+        'wheel',
+        () => {
+            left = wheel = ++order;
+            turned = performance.now();
+        },
+        passive,
+    );
+    addEventListener(
+        'scroll',
+        () => {
+            if (own && window.scrollX === own[0] && window.scrollY === own[1]) return;
+            own = null;
+            // A wheel's scrolling runs on after it, past a key pressed meanwhile.
+            const now = performance.now();
+            if (wheel && now - turned < 500) turned = now;
+            else if (!asking) {
+                wheel = 0;
+                left = ++order;
+            }
+        },
+        passive,
+    );
+    return Object.freeze({
+        act,
+        // A zoom, which need not scroll.
+        leave: () => {
+            left = ++order;
+        },
+        left: () => left > acted,
+        placed: () => {
+            own = [window.scrollX, window.scrollY];
+        },
+        // The window that takes another's place takes its order, and stands where the editor put
+        // it: where the other stood.
+        state: () => [order, acted, left],
+        follow: (state) => {
+            [order, acted, left] = state;
+            own = [window.scrollX, window.scrollY];
+        },
+    });
+})();
+// The caret shown, by its stops, each stop's place and the document and revision it stands in. A
+// later publication of that same revision (pages left pending completed, PUBLISHING "Pending
+// pages") takes it where it stands, its stops being the same, rather than the edit's relocation.
+// No stops: the person took the caret away.
 let litrynShownCaret = null;
 const litrynHoldPress = (press) => {
     litrynHeldPress = press;
@@ -250,13 +323,9 @@ const litrynBuildPreview = async (
               pending: (win, kind, value) => {
                   if (associated()) rawEditorHost.pending?.(win, kind, value);
               },
-              blurred: (win) => {
-                  if (associated()) rawEditorHost.blurred?.(win);
-              },
-              // A caret key ('move') or a deletion ('action', or 'word' by word) that reaches a
-              // page still pending, made once every page is exact.
-              complete: (win, kind, value) => {
-                  if (associated()) rawEditorHost.complete?.(win, kind, value);
+              // A caret key whose move reaches a page still pending, made once every page is.
+              complete: (win, move) => {
+                  if (associated()) rawEditorHost.complete?.(win, move);
               },
               submit: (...edit) =>
                   associated()
@@ -641,8 +710,7 @@ const litrynBuildPreview = async (
         litrynShownCaret = {
             document: location.pathname.split('/')[3],
             revision: data.revision,
-            places: null,
-            column: null,
+            stops: null,
         };
     };
     // Copy, or Cut, of the selection through the editor (Ctrl+C/X, the sink's own copy and cut, a
@@ -658,6 +726,7 @@ const litrynBuildPreview = async (
             editorHost?.report?.(window, 'Clipboard refused: select current native text.');
             return;
         }
+        if (cut) litrynView.act();
         void editorHost.clipboard(window, cut);
     };
     const editHit = (result) => {
@@ -728,11 +797,6 @@ const litrynBuildPreview = async (
     // next caret or says why it cannot: while an edit lands, or with no caret on a page being
     // replaced (EDITOR_APP "One keyboard owner").
     const handOver = () => !!editorHost && (pendingInput() || !nativeSelection);
-    // What is typed after a press still waiting for its page waits behind it.
-    const followPress = () => {
-        if (litrynHeldPress && litrynPreviewLifetime.pendingPages)
-            editorHost?.complete(window, 'move', HELD_PRESS);
-    };
     // An edit is handed over too while the editor answers other work on the text shown (its
     // pages completed): it lands at the caret the page shows next.
     const handOverEdit = () => handOver() || (!!editorHost && editorHost.settling(window));
@@ -745,12 +809,19 @@ const litrynBuildPreview = async (
         if (editorHost) editorHost.report?.(window, why);
         else line('Edit refused', why);
     };
+    // A stop's place: its owner, page, line, cluster, logical position and side.
+    const stopPlace = (id) => {
+        const s = geometry.stop(id);
+        return [s.target, s.page, s.line, s.cluster, s.logical, s.after].join();
+    };
     // The view scrolls the least that shows the caret (a selection's moving end) with about two
     // lines round it, in this page's own window only, the editor round the frame staying where it
     // is (EDITOR_APP "The caret"). A caret not drawn yet (its frame not placed) is shown once it
-    // is drawn.
+    // is drawn. A view the person has scrolled since they last acted stays (litrynView).
     let revealWanted = false;
     const revealCaret = () => {
+        revealWanted = false;
+        if (litrynView.left()) return;
         const c = root.querySelector('[data-native-edit=caret]')?.getBoundingClientRect();
         revealWanted = !c;
         if (!c) return;
@@ -766,7 +837,9 @@ const litrynBuildPreview = async (
         };
         const dx = by(c.left, c.right, width, line),
             dy = by(c.top, c.bottom, height, 2 * line);
-        if (dx || dy) window.scrollBy(dx, dy);
+        if (!dx && !dy) return;
+        window.scrollBy(dx, dy);
+        litrynView.placed();
     };
     // The keyboard comes to the caret: the editor gives this page's frame the focus, then its
     // input takes it. A sandboxed frame focuses its own input only while it holds the focus or
@@ -801,14 +874,14 @@ const litrynBuildPreview = async (
         revealWanted = false;
         inputTransport?.selectionChanged();
         nativeSelection = next;
-        if (!vertical) preferredX = x;
         litrynShownCaret = {
             document: location.pathname.split('/')[3],
             revision: data.revision,
-            places: [geometry.stopPlace(a), geometry.stopPlace(f)],
-            column: preferredX,
+            stops: [a, f],
+            places: [stopPlace(a), stopPlace(f)],
         };
         touchSelection?.update();
+        if (!vertical) preferredX = x;
         if (!activate) return false;
         const took = takeKeyboard();
         pane.dataset.inputFocused = String(
@@ -916,7 +989,9 @@ const litrynBuildPreview = async (
             if (active) line('Edit refused', error.message);
         } finally {
             editController = null;
-            if (active && !continuing && associated()) inputSink.focus({ preventScroll: true });
+            // Unless the person has gone elsewhere since.
+            if (active && !continuing && associated() && document.hasFocus())
+                inputSink.focus({ preventScroll: true });
         }
     };
     // The stop a deletion from `focus` reaches, or null at a text's edge. By word it takes the
@@ -927,20 +1002,6 @@ const litrynBuildPreview = async (
         return edge !== null && geometry.stop(edge).target === geometry.stop(focus).target
             ? edge
             : geometry.adjacent(focus, forward);
-    };
-    // Whether a deletion from the caret stands at a page still pending: what it deletes may stand
-    // there, where its text holds no stop yet.
-    const deletionWaits = (forward, word) => {
-        if (!litrynPreviewLifetime.pendingPages || !nativeSelection?.collapsed) return false;
-        const { focus } = nativeSelection,
-            direction = forward ? 1 : 0;
-        const next = word
-            ? geometry.wordMove(focus, direction)
-            : geometry.move(focus, direction, geometry.stop(focus).x);
-        return (
-            geometry.passesPending(focus, next) ||
-            (word && forward && geometry.endsBeforePending(next))
-        );
     };
     // Backspace (forward false) or Delete at the selection, by character or by word: the page's
     // keys and a keyboard's deletion that names no key (an Android keyboard's `beforeinput`
@@ -965,10 +1026,6 @@ const litrynBuildPreview = async (
             return;
         }
         try {
-            if (editorHost && deletionWaits(forward, word)) {
-                editorHost.complete(window, word ? 'word' : 'action', action);
-                return;
-            }
             if (nativeSelection.collapsed) {
                 const focus = nativeSelection.focus;
                 const next = deletionStop(focus, forward, word);
@@ -1018,10 +1075,7 @@ const litrynBuildPreview = async (
                 submit: (value, selection, bytes, typed = false) =>
                     void submit(value, 0, selection, bytes, selection, typed),
                 report: line,
-                pending: () => {
-                    followPress();
-                    return handOverEdit();
-                },
+                pending: handOverEdit,
                 forward: editorHost
                     ? (kind, value) => editorHost.pending(window, kind, value)
                     : null,
@@ -1039,14 +1093,6 @@ const litrynBuildPreview = async (
             keydown: (event) => shared.keydown(event),
             observe: () => shared.observe(),
         });
-        // Leaving the field while the continuation holds input ends it.
-        inputSink.addEventListener(
-            'blur',
-            () => {
-                if (associated() && pendingInput()) editorHost.blurred(window);
-            },
-            listening,
-        );
         const clipboard = (event) => {
             if (!associated()) return;
             event.preventDefault();
@@ -1090,11 +1136,13 @@ const litrynBuildPreview = async (
         let restTimer = 0;
         inputSink.addEventListener('keydown', (event) => {
             if (!associated()) return;
-            // A key acts where the press before it puts the caret: with the press still waiting
-            // for its page, the key waits behind it. Escape drops the press.
-            if (event.isTrusted && litrynHeldPress && !MODIFIER_KEYS.includes(event.key)) {
-                if (event.key === 'Escape') litrynHoldPress(null);
-                else followPress();
+            // A key acts at the caret shown: a press still waiting for its page is not taken.
+            if (event.isTrusted && litrynHeldPress) {
+                litrynHoldPress(null);
+                editorHost?.report?.(
+                    window,
+                    'The press on a page still being laid out was not taken: the key acts at the caret.',
+                );
             }
             const caretKey = litrynCaretKey(event);
             if (caretKey && editorHost) editorHost.typed(window, caretKey);
@@ -1259,7 +1307,7 @@ const litrynBuildPreview = async (
             return;
         }
         if (result?.pending !== undefined) {
-            // The caret stays where it is shown: a key pressed while the press waits, waits too.
+            // The caret stays where it is shown: a key pressed while the press waits acts there.
             clearInspection();
             line('Page updating', 'This page is still being laid out; a press on it waits for it.');
             return result;
@@ -1313,21 +1361,23 @@ const litrynBuildPreview = async (
                 : null;
         if (!story) return null;
         let start = null,
-            end = null;
-        for (let i = 0; i < story.targetCount && start === null; ++i)
-            start = geometry.targetEdge(story.firstTarget + i, false);
-        for (let i = story.targetCount - 1; i >= 0 && end === null; --i)
-            end = geometry.targetEdge(story.firstTarget + i, true);
-        // A pending page's text holds no stop, so with pages pending past it an edge may stand on
-        // one: it is known only once they are exact.
-        const pending = litrynPreviewLifetime.pendingPages;
-        const waits = (stop, beyond) =>
-            !!pending && (stop === null || beyond(geometry.stop(stop).page).some(Boolean));
+            end = null,
+            first = 0,
+            last = story.targetCount - 1;
+        for (; first < story.targetCount && start === null; ++first)
+            start = geometry.targetEdge(story.firstTarget + first, false);
+        for (; last >= 0 && end === null; --last)
+            end = geometry.targetEdge(story.firstTarget + last, true);
+        // With pages pending, an edge on one of them, or targets passed over holding no stops
+        // (their text may stand on one), is known only once every page is exact.
+        const waits = (stop, passed) =>
+            !!litrynPreviewLifetime.pendingPages &&
+            (passed || stop === null || geometry.pagePending(geometry.stop(stop).page));
         return {
             start,
             end,
-            startWaits: waits(start, (page) => pending.slice(0, page + 1)),
-            endWaits: waits(end, (page) => pending.slice(page)),
+            startWaits: waits(start, first > 1),
+            endWaits: waits(end, last < story.targetCount - 2),
         };
     };
     // A caret key whose move reaches a page still pending goes to the editor, which completes
@@ -1335,11 +1385,7 @@ const litrynBuildPreview = async (
     // exact page, never by a pending page's geometry.
     const awaitPages = (move) => {
         if (!editorHost || !litrynPreviewLifetime.pendingPages) return false;
-        editorHost.complete(window, 'move', {
-            key: move.key,
-            shift: !!move.shift,
-            unit: !!move.unit,
-        });
+        editorHost.complete(window, { key: move.key, shift: !!move.shift, unit: !!move.unit });
         return true;
     };
     const selectStory = (move = STORY_MOVE) => {
@@ -1369,9 +1415,10 @@ const litrynBuildPreview = async (
         // A line at a time: at most a view's worth (a view holds fewer lines than this).
         for (let i = 0; i < 4096; ++i) {
             const stop = geometry.move(next, down ? 3 : 2, preferredX);
-            // The view's worth of lines goes on to a page still pending: the move waits for it.
-            if (geometry.passesPending(next, stop) && awaitPages(move)) return;
             if (stop === null) break;
+            // The view's worth of lines goes on to a page still pending: the move waits for it.
+            if (geometry.pagePending(geometry.stop(stop).page) && awaitPages(move)) return;
+            if (geometry.pagePending(geometry.stop(stop).page)) break;
             next = stop;
             const at = geometry.stopPoint(next);
             if (Math.abs(at.y - from.y) > height) break;
@@ -1383,6 +1430,7 @@ const litrynBuildPreview = async (
         setRange(shift ? nativeSelection.anchor : reached, reached, true);
         const to = geometry.stopPoint(reached);
         window.scrollBy(0, to.y - from.y);
+        litrynView.placed();
     };
     // Ctrl+Down and Ctrl+Up: the next paragraph's start, or this one's (the one before's at its
     // start). With Shift, Down extends to this paragraph's end, then to each next one's, so a
@@ -1397,8 +1445,6 @@ const litrynBuildPreview = async (
     // A caret key's move: an arrow (Ctrl+Left/Right by word, Ctrl+Up/Down by paragraph, Option
     // on a Mac, as Word moves) or Home/End, extending the selection with Shift.
     const moveCaret = (move) => {
-        // Taken as the publication with its page was adopted, or else now.
-        if (move.key === HELD_PRESS.key) return takeHeldPress?.();
         moveFocus(move);
         // The view follows the caret a key moved (EDITOR_APP "The caret").
         revealCaret();
@@ -1442,10 +1488,6 @@ const litrynBuildPreview = async (
                 : paragraph
                   ? paragraphKey(focus, direction === 3, shift)
                   : geometry.move(focus, direction, preferredX);
-            const waits =
-                geometry.passesPending(focus, next) ||
-                (key === 'ArrowRight' && geometry.endsBeforePending(next));
-            if (waits && awaitPages(move)) return;
             if (navigable(next))
                 setRange(shift ? nativeSelection.anchor : next, next, direction >= 2 && !paragraph);
         } catch (error) {
@@ -1857,7 +1899,7 @@ const litrynBuildPreview = async (
                 inputTransport?.observe().hasIntent ||
                 !(
                     CARET_ARROWS.includes(move?.key) ||
-                    ['Home', 'End', 'PageUp', 'PageDown', HELD_PRESS.key].includes(move?.key) ||
+                    ['Home', 'End', 'PageUp', 'PageDown'].includes(move?.key) ||
                     (move?.key === 'a' && move.unit)
                 )
             )
@@ -1903,9 +1945,6 @@ const litrynBuildPreview = async (
             // stop inside a grapheme (EDITING "Unicode boundaries").
             return { target, action: forward ? 3 : 2, consumed: consumed || 1 };
         },
-        // Whether that deletion waits until every page is exact (deletionWaits).
-        deletionWaits: (token, forward, word = false) =>
-            token === pageToken && active && !editController && deletionWaits(forward, word),
         inspectionSelection: (token) => {
             if (
                 token !== pageToken ||
@@ -1993,11 +2032,9 @@ const litrynBuildPreview = async (
                 shown.revision === data.revision
             )
                 try {
-                    const [anchor, focus] = shown.places?.map(geometry.stopAt) ?? [null, null];
-                    kept = !shown.places;
-                    if (anchor !== null && focus !== null) {
-                        setRange(anchor, focus, false, activate);
-                        preferredX = litrynShownCaret.column = shown.column;
+                    if (!shown.stops) kept = true;
+                    else if (shown.stops.every((stop, i) => stopPlace(stop) === shown.places[i])) {
+                        setRange(shown.stops[0], shown.stops[1], false, activate);
                         kept = true;
                     }
                 } catch {}
@@ -2020,6 +2057,7 @@ const litrynBuildPreview = async (
             pane.dataset.inputFocused = String(
                 document.hasFocus() && document.activeElement === inputSink,
             );
+            litrynView.placed();
             return true;
         },
         retire: (token, keepPaint = false) => {
@@ -2209,35 +2247,25 @@ window.litrynPreviewReady.catch((error) => {
         inspector.textContent = 'Native preview unavailable: ' + String(error).slice(0, 512);
 });
 
-// Where the page looks (EDITOR_APP "Protocol"): the viewport's first page and its last plus
-// one, [0, 0] before a page is shown. The editor states them with each request, so the worker
-// composes those pages exactly. Measured once a frame after a scroll, a resize, a change of
-// scale or an installation, never while a request is made.
-let litrynViewportValue = [0, 0],
+// Where the page looks (EDITOR_APP "Protocol"): the last page in the viewport plus one, 0
+// before a page is shown. The editor states it with each request, so the worker composes those
+// pages exactly first. Measured once a frame after a scroll, a resize, a change of scale or an
+// installation, never while a request is made.
+let litrynViewportEndValue = 0,
     litrynViewportMeasuring = 0;
 const litrynViewportMeasure = () => {
     litrynViewportMeasuring = 0;
     const pages = document.querySelectorAll('svg.page'),
         bottom = window.innerHeight;
-    // Pages stand in order down the document: the first whose `edge` passes `beyond`.
-    const first = (edge, beyond) => {
-        let low = 0,
-            high = pages.length;
-        while (low < high) {
-            const middle = (low + high) >> 1;
-            if (beyond(pages[middle].getBoundingClientRect()[edge])) high = middle;
-            else low = middle + 1;
-        }
-        return low;
-    };
-    const end = first('top', (top) => top >= bottom);
-    litrynViewportValue = [
-        Math.min(
-            first('bottom', (b) => b > 0),
-            end,
-        ),
-        end,
-    ];
+    // Pages stand in order down the document: the first whose top is below the viewport.
+    let low = 0,
+        high = pages.length;
+    while (low < high) {
+        const middle = (low + high) >> 1;
+        if (pages[middle].getBoundingClientRect().top < bottom) low = middle + 1;
+        else high = middle;
+    }
+    litrynViewportEndValue = low;
 };
 const litrynViewportChanged = () => {
     if (!litrynViewportMeasuring)
@@ -2247,7 +2275,7 @@ window.addEventListener('scroll', litrynViewportChanged, { capture: true, passiv
 window.addEventListener('resize', litrynViewportChanged);
 window.addEventListener('litryn-view', litrynViewportChanged);
 window.addEventListener('load', litrynViewportChanged);
-window.litrynViewport = () => litrynViewportValue;
+window.litrynViewportEnd = () => litrynViewportEndValue;
 
 // One immutable current paint key and at most one candidate. The app still owns
 // URL/revision adoption and source queues; this shell owns only presentation.
@@ -2552,9 +2580,9 @@ window.litrynPreviewInstallation = Object.freeze({
         // Each page's state, from the page table (PUBLISHING "Update transport"); a
         // publication read whole has none, and every page of it is exact. A pending page shows
         // the shown publication's page as it stands (its section, svg, paint and the tag it was
-        // given), marked; one with no last paint, or that the shown publication lacks, drew
-        // under other outlines or was loaded whole with (no page installed in place to keep),
-        // shows what this publication carries for it, marked alike.
+        // given), marked; one the shown publication lacks, drew under other outlines or was
+        // loaded whole with (no page installed in place to keep), shows what this publication
+        // carries for it, marked alike.
         const states = typeof html === 'string' ? null : html.pages?.states;
         if (states && states.length !== parts.pages.length)
             throw Error('Native page table mismatch');
@@ -2562,8 +2590,7 @@ window.litrynPreviewInstallation = Object.freeze({
         const records = [],
             tags = [];
         const shownPending = pending.map((wait, i) => {
-            // A page that has no last paint (state bit 2) is another document's as shown.
-            if (!wait || states[i] & 4 || !sameResources || !previous.pages[i]) return false;
+            if (!wait || !sameResources || !previous.pages[i]) return false;
             const tag = previous.pages[i].tag ?? litrynSectionTag(previous.pages[i].before) ?? null;
             records[i] = tag && previous.geometry?.pageRecord(i);
             if (!records[i]) return false;

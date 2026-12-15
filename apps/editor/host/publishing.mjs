@@ -1,9 +1,38 @@
 // Read-only native source graph. These indices/quantities are not edit authority.
-import { RECORD } from './protocol_constants.mjs';
+// The options a style writes, each group in the engine's registry order (LANGUAGE §6).
+import {
+    RECORD,
+    PARAGRAPH_FIELDS,
+    TEXT_PROPERTIES,
+    BOX_PROPERTIES,
+    OWNER_KINDS,
+    NODE_KINDS,
+    LAYER_KINDS,
+    FITS,
+    BLENDS,
+    WRAPS,
+    ARRANGES,
+    LINE_HEADS,
+    NUMBERING_STYLES,
+} from './protocol_constants.mjs';
 
 // The most columns a frame, a paginate, a span or a split holds: any count an unsigned 32-bit
 // word holds, but its last (LANGUAGE §12 "Limits").
 export const MOST_COLUMNS = 4294967294;
+// The built-in colours (LANGUAGE §3 "Names"), in the order a box's paint numbers them.
+export const BUILT_IN_PAINTS = [
+    'black',
+    'white',
+    'paper',
+    'registration',
+    'red',
+    'green',
+    'blue',
+    'cyan',
+    'magenta',
+    'yellow',
+    'gray',
+];
 const NONE = (1n << 64n) - 1n;
 const invalid = () => {
     throw Error('Invalid native publishing graph');
@@ -24,73 +53,6 @@ const hyphenationExceptions = (listed) => {
     if (parts.at(-1) !== '') invalid();
     return out;
 };
-// The options a style writes, each group in its native order (LANGUAGE §6).
-const PARAGRAPH_FIELDS = [
-    'leading',
-    'space-before',
-    'space-after',
-    'break-before',
-    'keep-with-next',
-    'orphans',
-    'widows',
-    'start-indent',
-    'tab-size',
-    'tab-stops',
-    'drop-cap',
-    'drop-cap-letters',
-    'drop-cap-style',
-    'first-indent',
-    'end-indent',
-    'split',
-    'split-gutter',
-    'span',
-    'first-line-style',
-    'baseline-grid-align',
-    'marker',
-    'marker-gap',
-    'hyphenate-min-word',
-    'hyphenate-before',
-    'hyphenate-after',
-    'hyphenate-limit',
-    'hyphenate-capitalized',
-    'hyphenate-zone',
-    'keep-together',
-    'indent-after',
-    'balance-lines',
-    'hyphenate-across',
-];
-const TEXT_PROPERTIES = [
-    'font-family',
-    'font-size',
-    'language',
-    'font-weight',
-    'italic',
-    'underline',
-    'overline',
-    'color',
-    'caps',
-    'figures',
-    'figure-spacing',
-    'ligatures',
-    'discretionary-ligatures',
-    'kerning',
-    'fractions',
-    'ordinals',
-    'swash',
-    'stylistic-sets',
-    'tracking',
-    'math-font',
-    'strike',
-    'overprint',
-    'text-stroke',
-    'baseline-shift',
-    'horizontal-scale',
-    'vertical-scale',
-    'slant',
-    'font-width',
-    'features',
-];
-const BOX_PROPERTIES = ['fill', 'stroke', 'corner', 'inset', 'box-width'];
 
 export function decodePublishing(bytes, sourceLength) {
     if (bytes.length < RECORD.publishing_header) invalid();
@@ -182,7 +144,7 @@ export function decodePublishing(bytes, sourceLength) {
     };
     // The blank page before a root spread, `@blankN`, a name no source can spell.
     const blankId = (name) => {
-        if (!/^@blank[1-9][0-9]{0,5}$/.test(name)) invalid();
+        if (!/^@blank[1-9][0-9]*$/.test(name)) invalid();
         return name;
     };
     const id = (name, generated = false, qualified = false, unnamed = false, own = false) => {
@@ -191,7 +153,7 @@ export function decodePublishing(bytes, sourceLength) {
         // is its `@paginateN`.
         if (generated) {
             const match =
-                /^@(@paginate[1-9][0-9]{0,5}|[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)\/([1-9][0-9]{0,3})$/.exec(
+                /^@(@paginate[1-9][0-9]*|[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)\/([1-9][0-9]*)$/.exec(
                     name,
                 );
             if (!match) invalid();
@@ -199,7 +161,7 @@ export function decodePublishing(bytes, sourceLength) {
         }
         // A `for:` style with no name of its own: `#N`, or `library.#N` from a library; the
         // document's style, `\document`'s own options, is `#document`.
-        if (unnamed && /^(?:[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*\.)?#[0-9]{1,6}$/.test(name))
+        if (unnamed && /^(?:[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*\.)?#[0-9]+$/.test(name))
             return name;
         if (unnamed && name === '#document') return name;
         // A frame's own text is the story `@` and its frame's id.
@@ -207,8 +169,9 @@ export function decodePublishing(bytes, sourceLength) {
         // A frame holding its own text, a paginate or a page with no id is `@frameN`,
         // `@paginateN` or `@pageN`, a name no source can spell (an id-less paginate's text is
         // `@@paginateN`).
-        // An artwork no declaration names, a one-off mask or a shape in text, is `@artworkN`.
-        if (/^@(?:frame|paginate|page|artwork)[1-9][0-9]{0,5}$/.test(bare)) return name;
+        // An artwork no declaration names, a one-off mask or a shape in text, is `@artworkN`; one
+        // holding a header's or footer's text `@headerN` or `@footerN`.
+        if (/^@(?:frame|paginate|page|artwork|header|footer)[1-9][0-9]*$/.test(bare)) return name;
         if (
             !(
                 qualified
@@ -223,7 +186,7 @@ export function decodePublishing(bytes, sourceLength) {
     };
     // A flow body's object on one occurrence: @F/N/id, derived from its declared row.
     const placedId = (name) =>
-        /^@[A-Za-z_][A-Za-z_0-9-]*\/[1-9][0-9]{0,3}\/[A-Za-z_][A-Za-z_0-9-]*$/.test(name)
+        /^@[A-Za-z_][A-Za-z_0-9-]*\/[1-9][0-9]*\/[A-Za-z_][A-Za-z_0-9-]*$/.test(name)
             ? name
             : id(name);
     const optionalId = (name, qualified = false) => (name ? id(name, false, qualified) : '');
@@ -272,6 +235,7 @@ export function decodePublishing(bytes, sourceLength) {
         values: [],
         bindings: [],
         inputs: [],
+        margins: [],
         useArguments: [],
     };
     for (let i = 0; i < pages; i++, at += RECORD.publishing_page) {
@@ -306,16 +270,7 @@ export function decodePublishing(bytes, sourceLength) {
         const written_style = bounded(at + 112, 15),
             style = written_style & 7;
         if (prefix && !(written_style & 8)) invalid();
-        const styles = [
-            null,
-            'arabic',
-            'roman',
-            'upper-roman',
-            'alpha',
-            'upper-alpha',
-            'symbols',
-            'none',
-        ];
+        const styles = NUMBERING_STYLES;
         const marks = {
             arabic: '',
             roman: ':i',
@@ -421,7 +376,7 @@ export function decodePublishing(bytes, sourceLength) {
                       ],
                   }
                 : null,
-            paint: bounded(at + 32, 65535),
+            paint: bounded(at + 32, 0xffffffff),
             node: index(at + 208, nodes, true),
             // x and y may be negative, as any object's.
             lengths: Array.from({ length: 6 }, (_, j) => quantity(at + 40 + j * 24, j < 2)),
@@ -498,7 +453,7 @@ export function decodePublishing(bytes, sourceLength) {
         const orphans = bounded(at + 104, 8);
         const widows = bounded(at + 112, 8);
         // Its paragraph box (LANGUAGE §6): the properties it sets, bit k for property k.
-        const box = bounded(at + 144, 31);
+        const box = bounded(at + 144, 2 ** BOX_PROPERTIES.length - 1);
         if (
             lengths.some((v, field) => !(specified & (1 << field)) && v.numerator !== '0') ||
             (specified & 1 && lengths[0].numerator === '0' && !lengths[0].relative) ||
@@ -524,7 +479,7 @@ export function decodePublishing(bytes, sourceLength) {
             box: BOX_PROPERTIES.filter((_, k) => box & (1 << k)),
             written: written(at + 152, [
                 [PARAGRAPH_FIELDS, specified],
-                [TEXT_PROPERTIES, bounded(at + 152, 2 ** 29 - 1)],
+                [TEXT_PROPERTIES, bounded(at + 152, 2 ** TEXT_PROPERTIES.length - 1)],
                 [BOX_PROPERTIES, box],
             ]),
         });
@@ -560,7 +515,7 @@ export function decodePublishing(bytes, sourceLength) {
             page,
             item,
             lengths,
-            paint: bounded(at + 112, 65535),
+            paint: bounded(at + 112, 0xffffffff),
         });
     }
     // A drawn shape's stroke (LANGUAGE §5): whether it paints, how it is written (none, a
@@ -578,7 +533,7 @@ export function decodePublishing(bytes, sourceLength) {
             };
         if (parts >> 48n || width.numerator === '0' || (line && !painted && form === 'none'))
             invalid();
-        const heads = ['none', 'arrow', 'triangle', 'circle', 'bar'];
+        const heads = LINE_HEADS;
         const stroke = {
             painted,
             form,
@@ -603,7 +558,13 @@ export function decodePublishing(bytes, sourceLength) {
             wrap = Number((word0 >> 16n) & 0xffn),
             side = Number((word0 >> 24n) & 0xffn),
             gap = word0 >> 32n;
-        if (bits > 3 || space > 5 || wrap > 4 || side > 5 || (gap >> 31n && gap !== 1n << 31n))
+        if (
+            bits > 3 ||
+            space > 5 ||
+            wrap >= WRAPS.length ||
+            side > 5 ||
+            (gap >> 31n && gap !== 1n << 31n)
+        )
             invalid();
         const cmyk = [48n, 32n, 16n, 0n].map((shift) => Number((channels >> shift) & 0xffffn));
         if (cmyk.some((v) => v > (space === 3 ? 25500 : 10000))) invalid();
@@ -612,7 +573,7 @@ export function decodePublishing(bytes, sourceLength) {
             ink: ['rgb', 'gray', 'cmyk', 'lab', 'spot', 'registration'][space],
             cmyk: space === 2 ? cmyk : null,
             // Its text wrap (LANGUAGE §5).
-            wrap: ['none', 'bounds', 'jump', 'jump-column', 'outline'][wrap],
+            wrap: WRAPS[wrap],
             // Its side; both: text on both sides.
             wrapSide: ['largest', 'left', 'right', 'inside', 'outside', 'both'][side],
             // Its gap: one length in points, to the nearest hundredth, '' for none,
@@ -671,7 +632,7 @@ export function decodePublishing(bytes, sourceLength) {
                     : (['', '', 'union', 'intersect', 'subtract'][outlined] ?? ''),
             lengths,
             rgb: Array.from({ length: 3 }, (_, j) => bounded(at + 136 + 8 * j, 255)),
-            paint: bounded(at + 160, 65535),
+            paint: bounded(at + 160, 0xffffffff),
             node: index(at + 168, nodes),
             stroke: graphicStroke(at, line),
             ...graphicInk(at),
@@ -709,31 +670,12 @@ export function decodePublishing(bytes, sourceLength) {
             parent,
             window: Array.from({ length: 4 }, (_, j) => quantity(at + 176 + 24 * j, true)),
             placed: Array.from({ length: 4 }, (_, j) => quantity(at + 272 + 24 * j, true)),
-            paint: bounded(at + 160, 65535),
+            paint: bounded(at + 160, 0xffffffff),
             node: index(at + 168, nodes),
         });
     }
     // The ordered page tree, and each resolved page's flattened paint order.
     const PAGE_KEYS = ['all', 'first', 'rest', 'side'];
-    const FITS = [null, 'contain', 'cover', 'stretch'];
-    // A group's blend modes after normal, in the engine's order (litryn_publishing_blend).
-    const BLENDS = [
-        'multiply',
-        'screen',
-        'overlay',
-        'darken',
-        'lighten',
-        'color-dodge',
-        'color-burn',
-        'hard-light',
-        'soft-light',
-        'difference',
-        'exclusion',
-        'hue',
-        'saturation',
-        'color',
-        'luminosity',
-    ];
     const POSITIONS = [
         'top-left',
         'top',
@@ -745,13 +687,10 @@ export function decodePublishing(bytes, sourceLength) {
         'bottom',
         'bottom-right',
     ];
-    const OWNER_KINDS = ['page', 'flow', 'artwork'],
-        NODE_KINDS = ['group', 'frame', 'graphic', 'image', 'instance', 'text'],
-        LAYER_KINDS = ['group', 'frame', 'graphic', 'image', 'region', 'item', 'instance'];
     for (let i = 0; i < owners; ++i, at += RECORD.publishing_owner) {
         const name = takeName();
         const word64 = (k) => at + k * 8;
-        const kind = OWNER_KINDS[bounded(word64(0), 2)];
+        const kind = OWNER_KINDS[bounded(word64(0), OWNER_KINDS.length - 1)];
         const first = bounded(word64(2), nodes),
             end = bounded(word64(3), nodes);
         if (first > end) invalid();
@@ -768,16 +707,15 @@ export function decodePublishing(bytes, sourceLength) {
             },
         });
     }
-    const BUILT_IN = ['black', 'white', 'paper', 'registration'];
     const nodePaint = (at) => {
-        const n = bounded(at, 5 + values);
+        const n = bounded(at, 1 + BUILT_IN_PAINTS.length + values);
         return n === 0
             ? { kind: 'none' }
             : n === 1
               ? { kind: 'written' }
-              : n < 6
-                ? { kind: 'named', name: BUILT_IN[n - 2] }
-                : { kind: 'named', value: n - 6 };
+              : n < 2 + BUILT_IN_PAINTS.length
+                ? { kind: 'named', name: BUILT_IN_PAINTS[n - 2] }
+                : { kind: 'named', value: n - 2 - BUILT_IN_PAINTS.length };
     };
     // A box's stroke by edge (LANGUAGE §12), top, right, bottom and left: how each edge is
     // written, its paint, and its width when it paints; null when its stroke is not by edge.
@@ -845,12 +783,12 @@ export function decodePublishing(bytes, sourceLength) {
         const end = bounded(word64(3), nodes),
             depth = bounded(word64(4), 16);
         if (end <= i) invalid();
-        const kind = NODE_KINDS[bounded(word64(0), 5)];
+        const kind = NODE_KINDS[bounded(word64(0), NODE_KINDS.length - 1)];
         // Bits 0 to 7 say which effects it has, bits 8 to 12 its blend mode (zero for normal),
         // bits 13 and 14 a shadow and a glow, bit 15 a feather (its length at 776).
         const flags = bounded(at + 64, 0xffff),
             blend = (flags >> 8) & 31;
-        if (blend > BLENDS.length) invalid();
+        if (blend >= BLENDS.length) invalid();
         // A group's shadow or glow, 112 bytes each from 552: paint 0xRRGGBB, offset x and y,
         // blur and opacity, merged over the defaults; zero where it has none.
         // A group's feather: a positive length at 776, exactly when bit 15 says so.
@@ -895,14 +833,14 @@ export function decodePublishing(bytes, sourceLength) {
                 gap = w >> 32n;
             if (
                 (w & 0xffffn) !== 0n ||
-                wrap > 4 ||
+                wrap >= WRAPS.length ||
                 side > 5 ||
                 (gap >> 31n && gap !== 1n << 31n) ||
                 (!wraps && w !== 0n)
             )
                 invalid();
             return {
-                wrap: ['none', 'bounds', 'jump', 'jump-column', 'outline'][wrap],
+                wrap: WRAPS[wrap],
                 wrapSide: ['largest', 'left', 'right', 'inside', 'outside', 'both'][side],
                 wrapGap: gap >> 31n ? 'edges' : gap ? String(Number(gap) / 100) : '',
             };
@@ -1000,12 +938,12 @@ export function decodePublishing(bytes, sourceLength) {
                               word(at + 488) !== 0n
                                   ? [quantity(at + 480), quantity(at + 504)]
                                   : null,
-                          fit: FITS[bounded(at + 528, 3)],
+                          fit: FITS[bounded(at + 528, FITS.length - 1)],
                           contentAlign: POSITIONS[bounded(at + 536, 8)],
                           clipBounds: bounded(at + 544, 2) === 1,
                           // `clip: outline`: its children's combined outline.
                           clipOutline: bounded(at + 544, 2) === 2,
-                          blend: blend ? BLENDS[blend - 1] : null,
+                          blend: BLENDS[blend],
                           // Its shadow and glow, each part as merged (LANGUAGE §5).
                           shadow: kind === 'group' ? shade(0) : null,
                           glow: kind === 'group' ? shade(1) : null,
@@ -1014,7 +952,7 @@ export function decodePublishing(bytes, sourceLength) {
                           ...groupWrap(),
                           // Its arrangement: none, row, column or grid; a grid's
                           // columns or rows; the gap. `arranged`: an arrangement moves it.
-                          arrange: ['none', 'row', 'column', 'grid'][arrange],
+                          arrange: ARRANGES[arrange],
                           columns: arrange === 3 && !(arranging & 4n) ? count : null,
                           rows: arrange === 3 && arranging & 4n ? count : null,
                           gap: arrange ? quantity(at + 808) : null,
@@ -1049,7 +987,11 @@ export function decodePublishing(bytes, sourceLength) {
     for (let i = 0; i < layers; ++i, at += RECORD.publishing_layer) {
         // Bits 8 up: one more than the document layer of an artwork's part, zero for all of it.
         const kindWord = word(at + 32);
-        if ((kindWord & 0xffn) > 6n || kindWord >> 8n > 16n) invalid();
+        if (
+            (kindWord & 0xffn) >= BigInt(LAYER_KINDS.length) ||
+            kindWord >> 8n > BigInt(Number.MAX_SAFE_INTEGER)
+        )
+            invalid();
         const kind = LAYER_KINDS[Number(kindWord & 0xffn)],
             part = Number(kindWord >> 8n);
         if (part && kind !== 'instance' && kind !== 'item') invalid();
@@ -1069,7 +1011,7 @@ export function decodePublishing(bytes, sourceLength) {
             object,
             kind,
             depth: bounded(at + 40, 17),
-            paint: bounded(at + 48, 65535),
+            paint: bounded(at + 48, 0xffffffff),
             source: word(at + 56) === NONE ? null : bounded(at + 56, bytes.length),
             part: part ? part - 1 : null,
         });
@@ -1243,6 +1185,45 @@ export function decodePublishing(bytes, sourceLength) {
             )
                 invalid();
             result.useArguments.push({ node, input, start, length, text: editable(at + 32, 128) });
+        }
+        // Each header and footer written (LANGUAGE "Headers and footers"): its owner (the
+        // document, a paginate or a page) and field, the value's bytes, then by slot (the value,
+        // first, left, right, rest) its kind and its text's bytes between the braces.
+        if (at + 8 > bytes.length) invalid();
+        const margins = bounded(at, bytes.length);
+        at += 8;
+        if (at + margins * (RECORD.publishing_margin + 40) > bytes.length) invalid();
+        const span = (from) => {
+            const start = bounded(from, sourceLength),
+                length = bounded(from + 8, sourceLength);
+            if (start + length > sourceLength) invalid();
+            return { start, length };
+        };
+        for (let i = 0; i < margins; ++i) {
+            const owner = bounded(at, 2),
+                index = bounded(at + 8, owner === 1 ? flows : owner === 2 ? pages : 0);
+            if ((owner === 1 && index >= flows) || (owner === 2 && index >= pages)) invalid();
+            const slots = [];
+            for (let k = 0; k < 5; ++k)
+                slots.push({
+                    kind: ['unset', 'none', 'text', 'other'][bounded(at + 40 + 24 * k, 3)],
+                    ...span(at + 48 + 24 * k),
+                    text: '',
+                });
+            const margin = {
+                owner: ['document', 'flow', 'page'][owner],
+                index,
+                field: ['header', 'footer'][bounded(at + 16, 1)],
+                ...span(at + 24),
+                slots,
+            };
+            at += RECORD.publishing_margin;
+            // Then each slot's text as written, empty for another.
+            for (const slot of slots) {
+                slot.text = takeName();
+                if (slot.kind !== 'text' && slot.text) invalid();
+            }
+            result.margins.push(margin);
         }
     }
     if (at !== bytes.length) invalid();

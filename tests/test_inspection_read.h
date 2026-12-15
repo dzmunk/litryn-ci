@@ -43,31 +43,6 @@ static inline litryn_native_edit_source test_stop_source(const litryn_native_edi
     return s;
 }
 
-/* Whether two captures' first `count` stop sources are equal, stop by stop, each holding at least
- * that many. */
-static inline bool test_sources_equal(const litryn_native_edit_capture *a,
-                                      const litryn_native_edit_capture *b, size_t count)
-{
-    if (a->stop_count < count || b->stop_count < count)
-    {
-        return false;
-    }
-    litryn_native_edit_source_reader x = {.capture = a};
-    litryn_native_edit_source_reader y = {.capture = b};
-    for (size_t i = 0; i < count; ++i)
-    {
-        litryn_native_edit_source p;
-        litryn_native_edit_source q;
-        if (litryn_native_edit_source_read(&x, i, &p) != LITRYN_OK ||
-            litryn_native_edit_source_read(&y, i, &q) != LITRYN_OK || p.position != q.position ||
-            p.affinity != q.affinity)
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
 /* All cells of an editing index as one array, for oracles that walk them flat; free() it. */
 static inline litryn_native_edit_cell *test_cells_copy(const litryn_native_edit *v, size_t count)
 {

@@ -69,7 +69,9 @@ cannot fit may become overset rather than weakening its declared constraints.
 
 A table's rows (`litryn_paragraph_flow.cells`, LANGUAGE §8) are keep groups of their own and
 move as chains do; a row that opens its group and whose lines all went on past its region is placed
-again from a floor at the region they reached, so every row's move is a floor. With header and
+again from a floor at the region they reached, so every row's move is a floor. A table's space above
+(`table_spaces`) is spent before its first row opens, none at a region's top, and its space below
+after its last row closes, cut as paragraph spacing is. With header and
 footer rows (`row_roles`) a body row continuing the table in another region starts below the
 header rows' extent, and once the table has broken its body rows end the footer rows' extent above
 their regions' ends: that extent is learnt when the table closes, and the table's keep group is

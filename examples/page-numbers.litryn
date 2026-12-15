@@ -1,21 +1,13 @@
 -- Page numbers: every page counts, in page order. The cover shows no number, the front matter
--- counts in roman numerals, and the chapter starts again at 1. The folios print each page's
+-- counts in roman numerals, and the chapter starts again at 1. The footers print each page's
 -- label; the chapter's also prints the last page's.
 \document(size: a6, margin: (top: 14mm, bottom: 18mm, left: 12mm, right: 12mm))
-
-\artwork(folio){
-  \frame(number, x: 12mm, y: 136mm, width: 81mm, height: 6mm){\page-number}
-}
-
-\artwork(folio-of){
-  \frame(number, x: 12mm, y: 136mm, width: 81mm, height: 6mm){Page \page-number of \page-count}
-}
 
 \page(cover, numbering: none){
   \frame(title, x: 12mm, y: 50mm, width: 81mm, height: 30mm){The Lower Reach}
 }
 
-\paginate(front, numbering: roman, decorations: folio){
+\paginate(front, numbering: roman, footer: {\page-number}){
 \heading{Preface}
 
 This survey was walked over three summers, from the weir to the estuary. Its pages are numbered
@@ -26,7 +18,7 @@ as a book's are: the front matter in roman numerals, the chapters from 1.
 The river, its banks, and the tide that reaches up it twice a day.
 }
 
-\paginate(chapter, start: 1, decorations: folio-of){
+\paginate(chapter, start: 1, footer: {Page \page-number of \page-count}){
 \heading{The river}
 
 Below the weir the river widens and slows. The banks are soft, the water brown with the silt of

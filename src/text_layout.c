@@ -234,9 +234,10 @@ static bool justifies_last(const litryn_composition_spec *p)
 
 /* Where a paragraph's lines that fill no measure sit: centre or end, or the start (0); a fully
  * justified paragraph's underfull lines stay at the start. */
-static unsigned char line_placement(const litryn_composition_spec *p)
+static unsigned char line_placement(const composition_context *c, const litryn_composition_spec *p,
+                                    size_t pi)
 {
-    return p->placement == LITRYN_COMPOSITION_PLACE_JUSTIFIED ? 0 : (unsigned char)p->placement;
+    return p ? (unsigned char)litryn_composition_line_placement(p, right_to_left(c, pi)) : 0;
 }
 
 /* The `protrusion-amounts` table a digest names, from whichever store holds it; false for one
@@ -249,10 +250,13 @@ static bool amounts_of(const composition_context *c, litryn_u64 digest,
 }
 
 /* What a protruded paragraph's edges hang by: its faces' margin data and its table, if any. */
-static bool margins_of(const composition_context *c, const litryn_composition_spec *p,
+static bool margins_of(const composition_context *c, const litryn_composition_spec *p, size_t pi,
                        litryn_prose_margins *out)
 {
-    *out = (litryn_prose_margins){p, c->margins, c->margin_count, NULL, 0};
+    *out = (litryn_prose_margins){.spec = p,
+                                  .faces = c->margins,
+                                  .face_count = c->margin_count,
+                                  .right_to_left = right_to_left(c, pi)};
     return !p->protrusion_amounts ||
            amounts_of(c, p->protrusion_amounts, &out->amounts, &out->amount_count);
 }
@@ -424,7 +428,7 @@ static litryn_result scoped_fitting(void *user, const litryn_optical_fitting_req
         return LITRYN_OK;
     }
     litryn_prose_margins margins;
-    if (!margins_of(user, p, &margins))
+    if (!margins_of(user, p, q->composition->lines[q->line].paragraph, &margins))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -541,7 +545,7 @@ static litryn_result scoped_protrusion(void *user, const litryn_margin_protrusio
         return LITRYN_OK;
     }
     litryn_prose_margins margins;
-    if (!margins_of(user, p, &margins))
+    if (!margins_of(user, p, q->paragraph, &margins))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -619,7 +623,7 @@ static litryn_result scoped_fitting_intrinsic(void *user, const litryn_fitting_i
     }
     const composition_context *c = user;
     litryn_prose_margins margins;
-    if (!margins_of(c, p, &margins))
+    if (!margins_of(c, p, q->paragraph, &margins))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -2271,7 +2275,8 @@ static litryn_result frame_setup(frame_composition *f, const litryn_linebreak_re
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if ((input->row_roles || input->row_spans || input->cell_turns) && !input->cells)
+    if ((input->row_roles || input->row_spans || input->cell_turns || input->table_spaces) &&
+        !input->cells)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -2326,6 +2331,7 @@ static litryn_result frame_setup(frame_composition *f, const litryn_linebreak_re
     f->flow.cell_measures = f->measures;
     f->flow.cells = input->cells;
     f->flow.row_heights = input->row_heights;
+    f->flow.table_spaces = input->table_spaces;
     f->flow.cell_count = input->cells ? f->paragraphs : 0;
     f->flow.row_roles = input->row_roles;
     f->flow.opens_page = input->opens_page;
@@ -4333,23 +4339,6 @@ litryn_text_layout_hyphenation_generation(const struct litryn_hyphenation_liang_
 #endif
 }
 
-/* What glyph geometry reads of a request's frames, which a continuation's request makes again. */
-static void geometry_frames(litryn_glyph_geometry_request *g, const litryn_text_layout_request *q)
-{
-    const bool indents = q->frames && q->frames->indent_count;
-    g->indents = indents ? q->frames->indents : NULL;
-    g->hanging_ends = indents ? q->frames->hanging_ends : NULL;
-    g->indent_count = q->frames ? q->frames->indent_count : 0;
-    g->insets = indents ? q->frames->insets : NULL;
-    g->line_indents = indents ? q->frames->line_indents : NULL;
-    g->cells = q->frames ? q->frames->cells : NULL;
-    g->row_spans = q->frames ? q->frames->row_spans : NULL;
-    g->cell_turns = q->frames ? q->frames->cell_turns : NULL;
-    g->cell_edges = q->frames ? q->frames->cell_edges : NULL;
-    g->anchors = q->frames && q->frames->anchor_count ? q->frames->anchors : NULL;
-    g->nudges = q->frames && q->frames->nudge_count ? q->frames->nudges : NULL;
-}
-
 struct litryn_text_layout_continuation
 {
     litryn_allocator allocator;
@@ -4363,9 +4352,6 @@ struct litryn_text_layout_continuation
      * realization the request states, made again. */
     litryn_typesetting_result *shaping;
     litryn_glyph_geometry_result *glyphs;
-    /* What built glyphs, but for what it read of the request's frames (geometry_frames): its
-     * pending pages are built from it. */
-    litryn_glyph_geometry_request geometry;
     litryn_publishing_flow_result *flow;
     litryn_pagination_result *pages;
     litryn_block_layout_result *blocks;
@@ -4487,14 +4473,10 @@ litryn_result litryn_text_layout_continue(litryn_allocator a, litryn_text_layout
     dq.records = q->records;
     dq.verify = q->verify_reuse;
     dq.exact_pages = q->exact_pages;
-    dq.exact_set = q->exact_set;
-    dq.exact_from = q->exact_from;
-    dq.exact_prefix = q->exact_prefix;
-    dq.exact_pending = q->exact_pending;
     dq.exact_sources = q->exact_sources;
     dq.exact_source_count = q->exact_source_count;
-    dq.exact_spans = q->exact_spans;
     dq.sources_read_later = q->sources_read_later;
+    dq.painted_pages = q->painted_pages;
     dq.local = c->dq.local ? &c->local : NULL;
     /* The realization and graph the layout read are gone with their publication: this
      * request's are the same ones made again, which the shaping, the flow and the signer read
@@ -4509,25 +4491,6 @@ litryn_result litryn_text_layout_continue(litryn_allocator a, litryn_text_layout
         q->observe_phase(q->observe_user, LITRYN_TEXT_LAYOUT_CAPTURE);
     }
     litryn_result s = litryn_text_display_signer_rebind(c->signer, &dq, c->flow);
-    /* The pending pages this capture makes exact are built first. */
-    litryn_glyph_geometry_view built;
-    size_t exact = 0;
-    s = s == LITRYN_OK ? litryn_glyph_geometry_get(c->glyphs, &built) : s;
-    if (s == LITRYN_OK && (built.built_pages < built.page_count || built.pending))
-    {
-        litryn_glyph_geometry_request geometry = c->geometry;
-        geometry_frames(&geometry, q);
-        dq.geometry = c->glyphs;
-        bool *kept = NULL;
-        s = litryn_allocate(a, built.page_count * sizeof(bool), _Alignof(bool), (void **)&kept);
-        if (s == LITRYN_OK)
-        {
-            memset(kept, 0, built.page_count * sizeof(bool));
-            s = litryn_text_display_stop(&dq, &built, &exact, kept);
-        }
-        s = s == LITRYN_OK ? litryn_glyph_geometry_complete(&geometry, c->glyphs, exact, kept) : s;
-        litryn_deallocate(a, kept, kept ? built.page_count * sizeof(bool) : 0, _Alignof(bool));
-    }
     s = s == LITRYN_OK ? litryn_text_display_capture(a, &dq, &r.display) : s;
     (void)litryn_text_display_signer_rebind(c->signer, &c->dq, NULL);
     litryn_text_display_view captured;
@@ -5483,6 +5446,9 @@ shaping:
             .local_paragraph = q->local_paragraph,
             .local_count = q->local_count,
             .local_was = q->local_was,
+            .hold = q->hold,
+            .hold_paragraph = q->hold_paragraph,
+            .hold_measure = q->hold_measure,
             .flow = q->frames ? &frames.flow : NULL,
             .line_oriented = frames.line_oriented,
             .observe_work = q->observe_optimizer,
@@ -5660,6 +5626,12 @@ shaping:
                 r.refusal = LITRYN_TEXT_LAYOUT_REFUSAL_WRAP_ANCHOR;
                 r.logical_start = context.shaped.paragraphs[optimized.paragraph].logical_start;
             }
+            goto cleanup;
+        }
+        r.flow_measure = optimized.flow_measure;
+        if (q->hold && !optimized.held)
+        {
+            r.placement_stopped = true;
             goto cleanup;
         }
         litryn_paragraph_optimizer_view view;
@@ -6158,6 +6130,7 @@ shaping:
             .opens_page = q->frames->opens_page,
             .cells = q->frames->cells,
             .row_heights = q->frames->row_heights,
+            .table_spaces = q->frames->table_spaces,
             .row_roles = q->frames->row_roles,
             .row_spans = q->frames->row_spans,
             .cell_measures = frames.flow.cell_measures,
@@ -6291,7 +6264,7 @@ shaping:
     for (size_t i = 0; i < items.paragraph_count && !placements; ++i)
     {
         const litryn_composition_spec *policy_at = paragraph_policy(&context, i);
-        if ((policy_at && line_placement(policy_at)) || items.paragraphs[i].lone_placement)
+        if (line_placement(&context, policy_at, i) || items.paragraphs[i].lone_placement)
         {
             RUN(litryn_allocate(a, items.paragraph_count, 1, (void **)&placements));
             memset(placements, 0, items.paragraph_count);
@@ -6301,7 +6274,7 @@ shaping:
     for (size_t i = 0; placements && i < items.paragraph_count; ++i)
     {
         const litryn_composition_spec *policy_at = paragraph_policy(&context, i);
-        placements[i] = (unsigned char)((policy_at ? line_placement(policy_at) : 0) |
+        placements[i] = (unsigned char)(line_placement(&context, policy_at, i) |
                                         items.paragraphs[i].lone_placement << 2);
     }
     /* Decorations and the display request come first: with plan identities, a signer reads them
@@ -6425,36 +6398,35 @@ shaping:
     cap_pitches = frames.flow.cap_pitches;
     cap_count = frames.flow.cap_count;
 #endif
-    dq.exact_pages = q->exact_pages;
-    dq.exact_set = q->exact_set;
-    dq.exact_from = q->exact_from;
-    dq.exact_prefix = q->exact_prefix;
-    dq.exact_pending = q->exact_pending;
-    dq.exact_sources = q->exact_sources;
-    dq.exact_source_count = q->exact_source_count;
-    dq.exact_spans = q->exact_spans;
-    dq.sources_read_later = q->sources_read_later;
-    litryn_glyph_geometry_request geometry_request = {
-        .reuse = signer ? litryn_text_display_sign_page : NULL,
-        .reuse_line = signer ? litryn_text_display_sign_line : NULL,
-        .reuse_user = signer,
-        /* Pages past those the capture makes exact are left pending (PUBLISHING "Pending
-         * pages"); the continuation builds them. */
-        .stop = q->exact_pages ? litryn_text_display_stop : NULL,
-        .stop_user = &dq,
-        .pagination = pages.result,
-        .flow = frame_flow,
-        /* Start alignment follows the paragraph's direction with or without a record. */
-        .logical_start = true,
-        .placements = placements,
-        .placement_count = placements ? items.paragraph_count : 0,
-        .cap_lines = cap_lines,
-        .cap_widths = cap_widths,
-        .cap_pitches = cap_pitches,
-        .cap_count = cap_count,
-        .cell_measures = turn_measures};
-    geometry_frames(&geometry_request, q);
-    RUN(litryn_glyph_geometry_build(a, &geometry_request, &glyphs));
+    RUN(litryn_glyph_geometry_build(
+        a,
+        &(litryn_glyph_geometry_request){
+            .reuse = signer ? litryn_text_display_sign_page : NULL,
+            .reuse_line = signer ? litryn_text_display_sign_line : NULL,
+            .reuse_user = signer,
+            .pagination = pages.result,
+            .flow = frame_flow,
+            /* Start alignment follows the paragraph's direction with or without a record. */
+            .logical_start = true,
+            .indents = q->frames && q->frames->indent_count ? q->frames->indents : NULL,
+            .hanging_ends = q->frames && q->frames->indent_count ? q->frames->hanging_ends : NULL,
+            .indent_count = q->frames ? q->frames->indent_count : 0,
+            .insets = q->frames && q->frames->indent_count ? q->frames->insets : NULL,
+            .line_indents = q->frames && q->frames->indent_count ? q->frames->line_indents : NULL,
+            .placements = placements,
+            .placement_count = placements ? items.paragraph_count : 0,
+            .cap_lines = cap_lines,
+            .cap_widths = cap_widths,
+            .cap_pitches = cap_pitches,
+            .cap_count = cap_count,
+            .cells = q->frames ? q->frames->cells : NULL,
+            .row_spans = q->frames ? q->frames->row_spans : NULL,
+            .cell_turns = q->frames ? q->frames->cell_turns : NULL,
+            .cell_edges = q->frames ? q->frames->cell_edges : NULL,
+            .cell_measures = turn_measures,
+            .anchors = q->frames && q->frames->anchor_count ? q->frames->anchors : NULL,
+            .nudges = q->frames && q->frames->nudge_count ? q->frames->nudges : NULL},
+        &glyphs));
     litryn_glyph_geometry_view glyph_view;
     RUN(litryn_glyph_geometry_get(glyphs.result, &glyph_view));
     r.line_usage_count = glyph_view.line_count < LITRYN_COMPOSITION_DIAGNOSTIC_LINES
@@ -6485,6 +6457,11 @@ shaping:
     dq.geometry = glyphs.result;
     dq.signer = signer;
     dq.verify = q->verify_reuse;
+    dq.exact_pages = q->exact_pages;
+    dq.exact_sources = q->exact_sources;
+    dq.exact_source_count = q->exact_source_count;
+    dq.sources_read_later = q->sources_read_later;
+    dq.painted_pages = q->painted_pages;
     RUN(litryn_text_display_capture(a, &dq, &r.display));
     {
         litryn_text_display_view captured;
@@ -6500,7 +6477,6 @@ shaping:
             *continued = (litryn_text_layout_continuation){
                 .allocator = a,
                 .dq = dq,
-                .geometry = geometry_request,
                 .local = display_local,
                 .reuse = q->reuse,
                 .story = q->frames ? q->frames->story : 0,

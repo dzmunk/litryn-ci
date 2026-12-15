@@ -10,7 +10,6 @@ import {
     frameTiming,
     installationEnded,
     markEditable,
-    openingScroll,
     type Publication,
 } from './publication_state';
 import { revealShell } from './shell_reveal';
@@ -113,7 +112,7 @@ async function loaded(p: Publication, candidate: HTMLIFrameElement, url: string,
     await deps.continueVisual();
 }
 
-/** The candidate becomes the shown frame (`openingScroll`). */
+/** The candidate becomes the shown frame at the old one's scroll position. */
 function replaceFrame(
     p: Publication,
     candidate: HTMLIFrameElement,
@@ -122,7 +121,10 @@ function replaceFrame(
     focused: boolean,
 ) {
     const { state, deps } = p;
-    const [x, y] = openingScroll(p, url);
+    const scroll = state.frame.contentWindow;
+    const x = scroll?.scrollX || 0,
+        y = scroll?.scrollY || 0;
+    const view = scroll?.litrynView?.state();
     state.adoptingFrame = true;
     try {
         state.frameResize.unobserve(state.frame);
@@ -137,6 +139,7 @@ function replaceFrame(
         candidate.removeAttribute('style');
         state.frameResize.observe(candidate);
         win.scrollTo(x, y);
+        if (view) win.litrynView?.follow(view);
         // The replaced frame took its input field with it: the new page's takes the keyboard in
         // this same task, typing meanwhile going on to the continuation through it.
         win.litrynPreview?.adopted(win.litrynPreview.publication, focused, true);

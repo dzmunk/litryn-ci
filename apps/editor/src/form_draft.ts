@@ -128,3 +128,21 @@ export function writeRebuilt(
         field.setSelectionRange?.(draft.start, draft.end);
     };
 }
+
+/** Gives `select` the options `entries` (value, label), replacing them only when they differ:
+ * a render that offers the same choices touches none. Its value is kept where still offered. */
+export function offer(select: HTMLSelectElement, entries: readonly (readonly [string, string])[]) {
+    const now = Array.from(select.options);
+    if (
+        now.length === entries.length &&
+        now.every((o, i) => o.value === entries[i]![0] && o.textContent === entries[i]![1])
+    )
+        return;
+    keepChoice(select, () =>
+        select.replaceChildren(
+            ...entries.map(([value, label]) =>
+                Object.assign(document.createElement('option'), { value, textContent: label }),
+            ),
+        ),
+    );
+}

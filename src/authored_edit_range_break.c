@@ -236,7 +236,8 @@ static litryn_result anchored_plan(litryn_allocator allocator,
             (construct.complete && (construct.core_form == LITRYN_AUTHORED_CORE_NOTE ||
                                     construct.core_form == LITRYN_AUTHORED_CORE_REF ||
                                     construct.core_form == LITRYN_AUTHORED_CORE_PAGE_NUMBER ||
-                                    construct.core_form == LITRYN_AUTHORED_CORE_PAGE_COUNT)))
+                                    construct.core_form == LITRYN_AUTHORED_CORE_PAGE_COUNT ||
+                                    construct.core_form == LITRYN_AUTHORED_CORE_TODAY)))
         {
             break; /* The object (or field) itself: the range must be all of it. */
         }
@@ -2403,7 +2404,7 @@ static litryn_result caption_break(litryn_allocator allocator,
     {
         return status;
     }
-    /* The path down to the Text: through a figure, then its caption. */
+    /* The path down to the Text: through a figure or a table, then its caption. */
     break_step figure = {.core = LITRYN_AUTHORED_CORE_NONE}, caption = figure;
     litryn_authored_handle owner = scope.content, caption_body = litryn_authored_handle_null();
     /* An empty caption's caret line is its empty Content, a gap: the path is the file's. */
@@ -2468,7 +2469,8 @@ static litryn_result caption_break(litryn_allocator allocator,
         {
             caption = step;
         }
-        else if (step.core == LITRYN_AUTHORED_CORE_FIGURE &&
+        else if ((step.core == LITRYN_AUTHORED_CORE_FIGURE ||
+                  step.core == LITRYN_AUTHORED_CORE_TABLE) &&
                  caption.core == LITRYN_AUTHORED_CORE_NONE)
         {
             figure = step;
@@ -2498,7 +2500,8 @@ static litryn_result caption_break(litryn_allocator allocator,
         {
             caption_body = content;
         }
-        if (step.core == LITRYN_AUTHORED_CORE_CAPTION || step.core == LITRYN_AUTHORED_CORE_FIGURE)
+        if (step.core == LITRYN_AUTHORED_CORE_CAPTION || step.core == LITRYN_AUTHORED_CORE_FIGURE ||
+            step.core == LITRYN_AUTHORED_CORE_TABLE)
         {
             bool ok = false;
             status = litryn_edit_range_break_interior(

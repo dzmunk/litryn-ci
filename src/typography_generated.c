@@ -1,6 +1,7 @@
 /* Generated text: references and running heads, page reads, contents, counter styles, notes and
  * endnotes, shared text, page numbers and counts, and links. */
 #include "authored_value.h"
+#include "date_names.h"
 #include "litryn/vector.h"
 #include "typography_build.h"
 #include "typography_internal.h"
@@ -358,6 +359,28 @@ litryn_result litryn_typography_reference_shape(builder *b, litryn_authored_hand
     }
     litryn_authored_node_info target;
     TRY(litryn_authored_result_node(b->request->authored, values[0], &target));
+    char command[8] = {0};
+    bool fits = false;
+    if (target.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION && !own_issue(target) &&
+        !target.entry_count)
+    {
+        TRY(litryn_typography_name(b, values[0], command, sizeof(command), &fits));
+    }
+    if (fits && !strcmp(command, "title"))
+    {
+        /* \\ref(\\title): the plain text of the document's first \\title, nothing without one
+         * (LANGUAGE "\\title, \\author"); it has no page, label or number. */
+        for (size_t i = 1; i < 4; ++i)
+        {
+            if (litryn_authored_handle_is_valid(values[i]) && (i > 1 || show != SHOW_TITLE))
+            {
+                return refuse(b, LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE, values[i],
+                              LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
+            }
+        }
+        out->leaf = true;
+        return litryn_typography_generated_text(b, out, "", index_of(b)->title);
+    }
     if (target.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
     {
         if (show == SHOW_PAGE)
@@ -501,6 +524,7 @@ litryn_result litryn_typography_collect_contents(builder *b, litryn_authored_han
         }
         out->contents_depth = (unsigned)q.value.as.scalar.numerator;
     }
+    out->contents_page_numbers = true;
     if (litryn_authored_handle_is_valid(values[3]))
     {
         litryn_authored_node_info v;
@@ -514,24 +538,27 @@ litryn_result litryn_typography_collect_contents(builder *b, litryn_authored_han
         TRY(litryn_authored_result_scalar(b->request->authored, values[3], &truth));
         out->contents_page_numbers = truth != 0;
     }
-    return litryn_typography_contents_paragraph(b, node, NULL, out);
+    return litryn_typography_contents_paragraph(b, node, 0, out);
 }
 
-/* A \contents' paragraph (LANGUAGE §8): its `for: \contents` styles and own style, an authored
- * `style:` (shape.own_style) or a generated one's (own_id), and a tab stop at the line's end for
- * page numbers unless a style places them. */
+/* The paragraph of a \\contents' entries (LANGUAGE §8), of headings of `level` or zero for any: its
+ * `for: \\contents` styles and its own, an authored `style:` (own_style) or a generated one's
+ * (contents_style), over its look: page numbers at the line's end after dots, and 2pt between
+ * entries. */
 litryn_result litryn_typography_contents_paragraph(builder *b, litryn_authored_handle node,
-                                                   const char *own_id, shape *out)
+                                                   unsigned level, shape *out)
 {
     out->leaf = out->paragraph = true;
-    TRY(litryn_typography_collect_for_id(b, "contents", 0, "", node, out->own_style, own_id,
-                                         &out->paragraph_defaults, &out->paragraph_style, NULL));
-    TRY(litryn_typography_indent_after_of(b, node, "contents", 0, "", out->own_style, own_id, out));
+    TRY(litryn_typography_collect_for_id(b, "contents", level, "", node, out->own_style,
+                                         out->contents_style, &out->paragraph_defaults,
+                                         &out->paragraph_style, NULL));
+    TRY(litryn_typography_indent_after_of(b, node, "contents", 0, "", out->own_style,
+                                          out->contents_style, out));
+    litryn_typography_space_look(&out->paragraph_defaults, 0, 36);
     const unsigned stops = 1u << LITRYN_PUBLISHING_TAB_STOPS;
     if (out->contents_page_numbers && !(out->paragraph_defaults.specified & stops))
     {
-        /* Each entry's page number ends at the line's end, unless a style places it. */
-        out->paragraph_defaults.tab_stops = LITRYN_TAB_LIST_LINE_END;
+        out->paragraph_defaults.tab_stops = LITRYN_TAB_LIST_LINE_END_DOTS;
         out->paragraph_defaults.specified |= stops;
     }
     return LITRYN_OK;
@@ -687,9 +714,10 @@ litryn_result litryn_typography_collect_note(builder *b, litryn_authored_handle 
         {
             return LITRYN_OK;
         }
+        out->look = (litryn_typography_look){.size = {17, 20}};
         return litryn_typography_collect_for(b, footnote ? "footnote" : "endnote", 0, "", node,
                                              out->own_style, &out->paragraph_defaults,
-                                             &out->paragraph_style, NULL);
+                                             &out->paragraph_style, out->look_set);
     }
     if (litryn_authored_handle_is_valid(values[5]))
     {
@@ -850,6 +878,107 @@ litryn_result litryn_typography_collect_shared_text(builder *b, litryn_authored_
     }
     out->leaf = true;
     return litryn_typography_generated_bytes(b, out, text, (size_t)n, "");
+}
+
+/* The date \\today and doc.today write (LANGUAGE "\\today"): the document's `date:`, else the
+ * date given to the composition; and its `format`, NULL for none, held in `generated`. Its text
+ * is written once its context's language is known (litryn_typography_today_text). Without a date,
+ * or with a format longer than 64 bytes or naming no part of one, it is refused at `at`. */
+litryn_result litryn_typography_today(builder *b, litryn_authored_handle at, const void *format,
+                                      size_t length, shape *out)
+{
+    litryn_publishing_view view;
+    litryn_u32 date = b->request->baseline.date;
+    if (b->request->publishing &&
+        litryn_publishing_get(b->request->publishing, &view) == LITRYN_OK && view.date)
+    {
+        date = view.date;
+    }
+    if (!litryn_date_valid(date))
+    {
+        return refuse(b, LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE, at,
+                      LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
+    }
+    out->leaf = true;
+    out->today = date;
+    if (!format)
+    {
+        return LITRYN_OK;
+    }
+    char room[1];
+    size_t written = 0;
+    bool named = false;
+    if (length > 64 || litryn_date_text(date, NULL, 0, format, length, room, 0, &written, &named) ==
+                           LITRYN_DATE_TEXT_FORMAT)
+    {
+        return refuse(b, LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE, at,
+                      LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
+    }
+    out->today_format = true;
+    out->today_format_at = b->generated.length;
+    out->today_format_length = length;
+    return litryn_vector_append(&b->generated, format, length);
+}
+
+/* \\today(format) (LANGUAGE "\\today"), its format a String. */
+litryn_result litryn_typography_collect_today(builder *b, litryn_authored_handle node, shape *out)
+{
+    static const char *const keys[] = {"format", NULL};
+    litryn_authored_handle values[1];
+    TRY(litryn_typography_native_options(b, node, out, keys, values, false));
+    if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
+    {
+        return LITRYN_OK;
+    }
+    if (!litryn_authored_handle_is_valid(values[0]))
+    {
+        return litryn_typography_today(b, node, NULL, 0, out);
+    }
+    litryn_authored_node_info format;
+    TRY(litryn_authored_result_node(b->request->authored, values[0], &format));
+    if (format.kind != LITRYN_AUTHORED_STRING_LITERAL)
+    {
+        return refuse(b, LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR, values[0],
+                      LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
+    }
+    bool valid = false;
+    size_t read = 0;
+    litryn_vector spelled;
+    TRY(litryn_vector_init(&spelled, b->result->allocator, 1, 1));
+    litryn_result r = litryn_authored_decode_string(b->request->source, b->request->source_id,
+                                                    b->request->authored, values[0], b->budget,
+                                                    &spelled, &read, &valid);
+    if (r == LITRYN_OK)
+    {
+        r = valid ? litryn_typography_today(b, values[0], spelled.data, spelled.length, out)
+                  : refuse(b, LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE, values[0],
+                           LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
+    }
+    litryn_vector_destroy(&spelled);
+    return r;
+}
+
+/* A \\today's text, in the language of its context: its format's, or that language's long date
+ * (LANGUAGE "\\today"). */
+litryn_result litryn_typography_today_text(builder *b, shape *out, size_t context)
+{
+    const litryn_typography_text language =
+        ((const litryn_typography_context *)b->result->store->contexts.data)[context]
+            .values->language;
+    char text[1024]; /* A 64-byte format's twelve placeholders, each a month's longest name. */
+    size_t length = 0;
+    bool named = false;
+    const char *format =
+        out->today_format ? (const char *)b->generated.data + out->today_format_at : NULL;
+    const litryn_date_text_outcome written = litryn_date_text(
+        out->today, (const char *)b->result->store->text.data + language.offset, language.length,
+        format, out->today_format_length, text, sizeof(text), &length, &named);
+    if (written != LITRYN_DATE_TEXT_OK)
+    {
+        return refuse(b, LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE, litryn_authored_handle_null(),
+                      LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
+    }
+    return litryn_typography_generated_bytes(b, out, text, length, "");
 }
 
 /* A page's label as generated text: its number in its numbering, prefix included. */

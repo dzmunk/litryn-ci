@@ -1428,7 +1428,7 @@ static bool native_headings(void)
         const char *invalid[] = {"\\heading(level: 7){Bad}",
                                  "\\heading(level: 0){Bad}",
                                  "\\heading(level: 2.5){Bad}",
-                                 "\\heading(level: 1, color: red){Unknown option}",
+                                 "\\heading(level: 1, weight: red){Unknown option}",
                                  "\\heading(level: 1, level: 2){Duplicate}",
                                  "\\heading(\"x\", level: 1){String id}",
                                  "\\strong{\\heading(level: 1){Nested}}",
@@ -2068,13 +2068,13 @@ static bool heading_styles(void)
               view.typography, litryn_text_item_get(&view, view.paragraphs[1].first_item).context,
               &two) == LITRYN_OK);
     /* Declared: 30pt italic, and bold from the native look it leaves unset. Level 2 has no style:
-     * bold, 3/2 of 10pt. */
+     * bold, 5/4 of 10pt. */
     CHECK(one.values->font_size.absolute.numerator == 5 &&
           one.values->font_size.absolute.denominator == 12 &&
           one.values->style == LITRYN_TYPOGRAPHY_ITALIC &&
           one.values->weight == LITRYN_TYPOGRAPHY_BOLD);
-    CHECK(two.values->font_size.absolute.numerator == 5 &&
-          two.values->font_size.absolute.denominator == 24 &&
+    CHECK(two.values->font_size.absolute.numerator == 25 &&
+          two.values->font_size.absolute.denominator == 144 &&
           two.values->weight == LITRYN_TYPOGRAPHY_BOLD);
     litryn_document_destroy(report.result);
     litryn_document_report_release(&report);
@@ -4918,9 +4918,11 @@ static bool paragraph_boxes(void)
           ruled->edges.edge[2].line.rgb == 0xb45028u && ruled->paint.paints == 2u &&
           ruled->inset[2].absolute.numerator == 1 && ruled->inset[2].absolute.denominator == 36 &&
           !ruled->inset[0].absolute.numerator);
+    /* A fill insets 4pt each side its record leaves out. */
     CHECK(plain->paint.paints == 1u && plain->width_kind == 2 &&
           plain->width.absolute.numerator == 200 && plain->width.absolute.denominator == 127 &&
-          plain->inset[3].absolute.denominator == 72 && !plain->inset[1].absolute.numerator);
+          plain->inset[3].absolute.denominator == 72 && plain->inset[1].absolute.numerator == 1 &&
+          plain->inset[1].absolute.denominator == 18);
     litryn_document_destroy(report.result);
     litryn_document_report_release(&report);
     litryn_publishing_report_destroy(&graph);
@@ -4932,7 +4934,7 @@ static bool paragraph_boxes(void)
                                 "\n"
                                 "\\block(callout){B}\n"
                                 "\n"
-                                "\\block(fill:black,inset:(top:2pt,right:0pt)){C}}\n";
+                                "\\block(fill:black,inset:(top:2pt,right:4pt)){C}}\n";
     CHECK(story_report(&f, twice, &graph, &report));
     CHECK(report.result);
     CHECK(litryn_text_itemization_get(
@@ -5382,6 +5384,7 @@ static bool evaluate_document(const char *source, evaluated *out)
           out->graph.result);
     litryn_document_request request = document_request(&out->f);
     request.document.publishing = out->graph.result;
+    request.baseline.code_family = "Code";
     /* Numbers and references across what calls generate, as the editor and the CLI read them. */
     out->semantics = NULL;
     if (litryn_document_semantics_collect(litryn_allocator_system(), &request, &out->semantics) ==
@@ -5674,6 +5677,393 @@ static const litryn_table_part *table_row(const litryn_typography_result *r, uns
 {
     const litryn_table *t = litryn_typography_table_at(r, 0);
     return t && k < t->rows ? litryn_typography_table_part_at(r, t->first_row + k + 1) : NULL;
+}
+
+/* A length as its inches and ems ("1/4", "0+1/2em"), "-" where `specified` is false. */
+static bool say_length(spelled *s, const char *name, bool specified, litryn_quantity_length q)
+{
+    if (!specified)
+    {
+        return spell(s, " %s -", name);
+    }
+    return spell(s, " %s %s%llu", name, q.absolute.negative ? "-" : "",
+                 (unsigned long long)q.absolute.numerator) &&
+           (q.absolute.denominator < 2 || !q.absolute.numerator ||
+            spell(s, "/%llu", (unsigned long long)q.absolute.denominator)) &&
+           (!q.em.numerator || spell(s, "+%llu/%lluem", (unsigned long long)q.em.numerator,
+                                     (unsigned long long)q.em.denominator));
+}
+
+/* What the paragraph starting with `text` is set with: its first text's size and weight and its
+ * code face, then its indents, its spaces, its box's inset and the leader of its first stop. */
+static bool say_paragraph(const evaluated *e, const char *text, spelled *s)
+{
+    const litryn_text_itemization_view *v = &e->items;
+    const size_t n = strlen(text);
+    for (size_t k = 0; k < v->paragraph_count; ++k)
+    {
+        const litryn_text_paragraph *q = &v->paragraphs[k];
+        if (q->list_marker || q->logical_length < n || memcmp(v->utf8 + q->logical_start, text, n))
+        {
+            continue;
+        }
+        litryn_typography_context c;
+        CHECK(litryn_typography_get_context(
+                  v->typography, litryn_text_item_get(v, q->first_item).context, &c) == LITRYN_OK);
+        const litryn_publishing_paragraph *d = q->paragraph_defaults;
+        CHECK(say_length(s, "size", true, c.values->font_size) &&
+              (c.values->weight != LITRYN_TYPOGRAPHY_BOLD || spell(s, " bold")));
+        size_t held;
+        const unsigned char *store = litryn_typography_store_text(v->typography->store, &held);
+        const litryn_typography_text family = c.values->font_family;
+        CHECK(family.offset + family.length <= held);
+        if (family.length >= 4 && !memcmp(store + family.offset, "Code", 4))
+        {
+            CHECK(spell(s, " code over %.*s", (int)(family.length - 5),
+                        (const char *)store + family.offset + 5));
+        }
+        const litryn_typography_text features = c.values->features;
+        CHECK(features.offset + features.length <= held &&
+              (!features.length ||
+               spell(s, " %.*s", (int)features.length, (const char *)store + features.offset)));
+        CHECK(say_length(s, "start", d->specified & (1u << LITRYN_PUBLISHING_START_INDENT),
+                         d->start_indent) &&
+              say_length(s, "end", d->specified & (1u << LITRYN_PUBLISHING_END_INDENT),
+                         d->end_indent) &&
+              say_length(s, "before", d->specified & (1u << LITRYN_PUBLISHING_SPACE_BEFORE),
+                         d->lengths[LITRYN_PUBLISHING_SPACE_BEFORE]) &&
+              say_length(s, "after", d->specified & (1u << LITRYN_PUBLISHING_SPACE_AFTER),
+                         d->lengths[LITRYN_PUBLISHING_SPACE_AFTER]));
+        if (d->box)
+        {
+            const litryn_paragraph_box *box = litryn_typography_box_at(v->typography, d->box);
+            static const char *const sides[] = {"inset", ",", ",", ","};
+            for (unsigned side = 0; side < 4; ++side)
+            {
+                CHECK(say_length(s, sides[side], true, box->inset[side]));
+            }
+        }
+        if (d->specified & (1u << LITRYN_PUBLISHING_TAB_STOPS))
+        {
+            CHECK(spell(s, d->tab_stops == LITRYN_TAB_LIST_LINE_END_DOTS ? " dots" : " stops"));
+        }
+        return true;
+    }
+    return spell(s, " no such paragraph");
+}
+
+/* A box's painted edges, top, right, bottom and left, each its width as a share of an inch and its
+ * colour where that is not black. */
+static bool say_edges(const litryn_paragraph_box *box, spelled *s)
+{
+    for (unsigned k = 0; k < 4; ++k)
+    {
+        const bool painted =
+            box->edged ? (box->edges.written & (1u << k)) && box->edges.edge[k].line.painted
+                       : (box->paint.paints & LITRYN_PUBLISHING_STROKED) != 0;
+        const litryn_quantity_length width =
+            box->edged ? box->edges.edge[k].line.width : box->paint.lengths[4];
+        CHECK(painted ? spell(s, " 1/%llu", (unsigned long long)width.absolute.denominator)
+                      : spell(s, " -"));
+        const litryn_u32 rgb = painted && box->edged ? box->edges.edge[k].line.rgb : 0;
+        CHECK(!rgb || spell(s, "#%06x", (unsigned)rgb));
+    }
+    return true;
+}
+
+/* Each element's built-in look (LANGUAGE "Built-in looks"), in a 12pt document, and what its own
+ * options, its style and its `for:` styles replace: the property they write, and no other. */
+static bool built_in_looks(void)
+{
+    static const struct
+    {
+        const char *body, *text, *looks;
+        const char *styles; /* NULL: none. */
+    } cases[] = {
+        {"Plain.", "Plain", " size 1/6 start - end - before - after -", NULL},
+        /* Code: the release's code face over the text's own, smaller, and
+         * its contextual alternates off beside the features of the text around it. */
+        {"\\verbatim{let x}", "let x",
+         " size 17/120 code over Requested Serif -calt start - end - before - after -", NULL},
+        {"\\verb{let x}", "let x",
+         " size 17/120 code over Requested Serif -calt start - end - before - after -", NULL},
+        {"\\verbatim{let x}", "let x",
+         " size 1/6 code over Requested Serif -calt start - end - before - after -",
+         "\\style(for: \\verbatim, font-size: 12pt)"},
+        {"\\verbatim{let x}", "let x", " size 17/120 -calt start - end - before - after -",
+         "\\style(for: \\verbatim, font-family: \"Plain\")"},
+        {"\\verbatim{let x}", "let x",
+         " size 17/120 code over Requested Serif +calt start - end - before - after -",
+         "\\style(for: \\verbatim, features: [\"calt\"])"},
+        {"\\block(features: [\"zero\", \"calt\"]){\\verb{let x}}", "let x",
+         " size 17/120 code over Requested Serif -calt+zero start - end - before - after -", NULL},
+        /* A stand-in's bytes are the text's, no code. */
+        {"\\nowhere{x}", "\\nowhere", " size 1/6 start - end - before - after -",
+         "\\style(for: \\verb, font-size: 20pt)"},
+        /* Notes; a footnote stands its area's gap below the rule. */
+        {"A\\footnote{Note.}", "Note",
+         " size 17/120 start 1/4 end - before - after - inset 1/18 , 0 , 0 , 0", NULL},
+        {"A\\footnote{Note.}", "Note",
+         " size 1/6 start 1/4 end - before - after - inset 1/18 , 0 , 0 , 0",
+         "\\style(for: \\footnote, font-size: 1em)"},
+        {"A\\endnote{Note.}\n\n\\endnotes", "Note", " size 17/120 start 1/4 end - before - after -",
+         NULL},
+        /* A quote, and one in another. */
+        {"\\quote{Said.}", "Said", " size 1/6 start 1/4 end 1/4 before - after -", NULL},
+        {"\\quote{Said.\n\n\\quote{Again.}}", "Again",
+         " size 1/6 start 1/2 end 1/2 before - after -", NULL},
+        {"\\quote{Said.}", "Said", " size 1/6 start 1/4 end 0 before - after -",
+         "\\style(for: \\quote, end-indent: 0pt)"},
+        /* A caption below what it names, and above it. */
+        {"\\figure{\\rectangle(width: 1in, height: 1in)\\caption{Cap.}}", "Figure 1",
+         " size 1/6 start - end - before 1/12 after 1/6", NULL},
+        {"\\figure{\\caption{Cap.}\\rectangle(width: 1in, height: 1in)}", "Figure 1",
+         " size 1/6 start - end - before 1/12 after 1/12", NULL},
+        {"\\table{\\row{a | b}\\caption{Cap.}}", "Table 1",
+         " size 1/6 start - end - before 1/12 after 1/6", NULL},
+        {"\\table{\\row{a | b}\\caption(space-before: 0pt){Cap.}}", "Table 1",
+         " size 1/6 start - end - before 0 after 1/6", NULL},
+        /* Equations. */
+        {"\\equation{x}", "", " size 1/6 start - end - before 1/12 after 1/6 stops", NULL},
+        /* Boxes: a fill insets every edge, a stroke those it draws; a written inset, its edges. */
+        {"\\block(fill: black){B.}", "B.",
+         " size 1/6 start - end - before - after - inset 1/18 , 1/18 , 1/18 , 1/18", NULL},
+        {"\\block(stroke: black){B.}", "B.",
+         " size 1/6 start - end - before - after - inset 1/18 , 1/18 , 1/18 , 1/18", NULL},
+        {"\\block(stroke: (bottom: black)){B.}", "B.",
+         " size 1/6 start - end - before - after - inset 0 , 0 , 1/18 , 0", NULL},
+        {"\\block(stroke: black, inset: (top: 1in)){B.}", "B.",
+         " size 1/6 start - end - before - after - inset 1 , 1/18 , 1/18 , 1/18", NULL},
+        {"\\block(fill: black, inset: 0pt){B.}", "B.",
+         " size 1/6 start - end - before - after - inset 0 , 0 , 0 , 0", NULL},
+        {"\\block(fill: none, stroke: none){B.}", "B.",
+         " size 1/6 start - end - before - after - inset 0 , 0 , 0 , 0", NULL},
+        {"\\quote(fill: black){B.}", "B.",
+         " size 1/6 start 1/4 end 1/4 before - after - inset 1/18 , 1/18 , 1/18 , 1/18", NULL},
+
+    /* Contents: a step in for each level below the first listed, whatever its number. */
+#define HEADINGS "\\heading(level: 2){Two}\\heading(level: 3){Three}\\heading(level: 4){Four}"
+        {"\\contents" HEADINGS, "Two\t", " size 1/6 start - end - before 0 after 1/36 dots", NULL},
+        {"\\contents" HEADINGS, "Three\t", " size 1/6 start 1/4 end - before 0 after 1/36 dots",
+         NULL},
+        {"\\contents" HEADINGS, "Four\t", " size 1/6 start 1/2 end - before 0 after 1/36 dots",
+         NULL},
+        {"\\contents(page-numbers: false)" HEADINGS, "Three",
+         " size 1/6 start 1/4 end - before 0 after 1/36", NULL},
+        {"\\block(start-indent: 1in){\\contents" HEADINGS "}", "Three\t",
+         " size 1/6 start 5/4 end - before 0 after 1/36 dots", NULL},
+        /* The contents' own style, then its level's, then every contents', then the look. */
+        {"\\contents" HEADINGS, "Three\t", " size 1/6 bold start 1 end - before 0 after 1/36 dots",
+         "\\style(for: \\contents(level: 3), font-weight: 700)\n"
+         "\\style(for: \\contents, font-weight: 400, start-indent: 1in)"},
+        {"\\contents" HEADINGS, "Two\t", " size 1/6 start 1 end - before 0 after 1/36 dots",
+         "\\style(for: \\contents(level: 3), font-weight: 700)\n"
+         "\\style(for: \\contents, font-weight: 400, start-indent: 1in)"},
+        {"\\contents(style: own)" HEADINGS, "Three\t",
+         " size 1/6 start 2 end - before 1 after 1/36 stops",
+         "\\style(own, start-indent: 2in, tab-stops: (at: end, align: end))\n"
+         "\\style(for: \\contents(level: 3), start-indent: 3in, space-before: 1in)\n"
+         "\\style(for: \\contents, space-before: 3in)"}};
+#undef HEADINGS
+    bool as_listed = true;
+    for (size_t k = 0; k < sizeof(cases) / sizeof(*cases); ++k)
+    {
+        spelled source = {0}, said = {0};
+        CHECK(spell(&source, "%s\n\\document(font-size: 12pt)\n\\paginate(p){%s}\n",
+                    cases[k].styles ? cases[k].styles : "", cases[k].body));
+        evaluated e;
+        CHECK(evaluate_document(source.text, &e));
+        CHECK(e.report.result && say_paragraph(&e, cases[k].text, &said));
+        if (strcmp(said.text, cases[k].looks))
+        {
+            fprintf(stderr, "look %zu of %s:\n  %s\n  expected\n  %s\n", k, cases[k].body,
+                    said.text, cases[k].looks);
+        }
+        as_listed = as_listed && !strcmp(said.text, cases[k].looks);
+        release_document(&e);
+        free(source.text);
+        free(said.text);
+    }
+    CHECK(as_listed);
+    puts("PASS built-in looks: code, notes, quotes, captions, equations, boxes and contents");
+    return true;
+}
+
+/* A table's built-in lines and its header's (LANGUAGE "Built-in looks"), each property replaced by
+ * itself alone, written in source and built in Lua: the table's edges, the last header row's and
+ * the first's, and which rows are bold. */
+static bool table_looks(void)
+{
+    static const struct
+    {
+        const char *options, *lua, *row, *lua_row, *looks;
+    } cases[] = {
+        {"", "", "", "", " 1/72 - 1/72 - rows - - - - - - - -"},
+        {"(header-rows: 1)", "header_rows = 1, ", "", "",
+         " 1/72 - 1/72 - rows - - 1/144 - bold - - - -"},
+        {"(header-rows: 2)", "header_rows = 2, ", "", "",
+         " 1/72 - 1/72 - rows - - - - bold - - 1/144 - bold"},
+        {"(stroke: none)", "stroke = 'none', ", "", "", " - - - - rows - - - - - - - -"},
+        {"(header-rows: 1, stroke: black)", "header_rows = 1, stroke = 'black', ", "", "",
+         " 1/72 1/72 1/72 1/72 rows - - 1/144 - bold - - - -"},
+        {"(stroke: (width: 2pt))", "stroke = {width = 2 * pt}, ", "", "",
+         " 1/36 1/36 1/36 1/36 rows - - - - - - - -"},
+        {"(stroke: (bottom: black))", "stroke = {bottom = 'black'}, ", "", "",
+         " 1/72 - 1/72 - rows - - - - - - - -"},
+        /* An edge record names the edges it changes; the others keep the look's. */
+        {"(stroke: (bottom: none))", "stroke = {bottom = 'none'}, ", "", "",
+         " 1/72 - - - rows - - - - - - - -"},
+        {"(stroke: (left: (paint: (r: 200, g: 0, b: 0), width: 2pt)))",
+         "stroke = {left = {paint = {r = 200, g = 0, b = 0}, width = 2 * pt}}, ", "", "",
+         " 1/72 - 1/72 1/36#c80000 rows - - - - - - - -"},
+        {"(header-rows: 1)", "header_rows = 1, ",
+         "(stroke: (top: (paint: (r: 200, g: 0, b: 0), width: 2pt)))",
+         "stroke = {top = {paint = {r = 200, g = 0, b = 0}, width = 2 * pt}}, ",
+         " 1/72 - 1/72 - rows 1/36#c80000 - 1/144 - bold - - - -"},
+        {"(header-rows: 1, header-style: plain)", "header_rows = 1, header_style = 'plain', ", "",
+         "", " 1/72 - 1/72 - rows - - 1/144 - - - - -"},
+        {"(header-rows: 1, header-style: ruled)", "header_rows = 1, header_style = 'ruled', ", "",
+         "", " 1/72 - 1/72 - rows 1/72 - 1/144 - bold - - - -"},
+        {"(header-rows: 1)", "header_rows = 1, ", "(stroke: none)", "stroke = 'none', ",
+         " 1/72 - 1/72 - rows - - - - bold - - - -"}};
+
+    bool as_listed = true;
+    for (size_t k = 0; k < sizeof(cases) / sizeof(*cases); ++k)
+    {
+        for (unsigned lua = 0; lua < 2; ++lua)
+        {
+            spelled source = {0}, said = {0};
+            CHECK(spell(&source, "\\style(plain, font-weight: 400)\n"
+                                 "\\style(ruled, stroke: (top: black))\n"));
+            CHECK(lua ? spell(&source,
+                              "\\command(gen, takes: inline, returns: blocks){"
+                              "return doc.table{%sbody = {doc.row{%sbody = {'a', 'b'}}, "
+                              "doc.row{body = {'c', 'd'}}, doc.row{body = {'e', 'f'}}}}}\n"
+                              "\\paginate(p){\\gen{typed}}\n",
+                              cases[k].lua, cases[k].lua_row)
+                      : spell(&source,
+                              "\\paginate(p){\\table%s{\\row%s{a | b}\\row{c | d}\\row{e | f}}}\n",
+                              cases[k].options, cases[k].row));
+            evaluated e;
+            CHECK(evaluate_document(source.text, &e));
+            if (!e.report.result)
+            {
+                fprintf(stderr, "table look %zu: %s refused\n", k, source.text);
+            }
+            CHECK(e.report.result);
+            const litryn_typography_result *r = e.items.typography;
+            const litryn_table *t = litryn_typography_table_at(r, 0);
+            CHECK(t && say_edges(&t->box, &said) && spell(&said, " rows"));
+            static const char *const cells[] = {"a", "c"};
+            for (unsigned row = 0; row < 2; ++row)
+            {
+                CHECK(say_edges(&table_row(r, row)->box, &said));
+                for (size_t p = 0; p < e.items.paragraph_count; ++p)
+                {
+                    const litryn_text_paragraph *q = &e.items.paragraphs[p];
+                    litryn_typography_context c;
+                    if (q->logical_length != 1 ||
+                        e.items.utf8[q->logical_start] != (unsigned char)cells[row][0])
+                    {
+                        continue;
+                    }
+                    CHECK(litryn_typography_get_context(
+                              r, litryn_text_item_get(&e.items, q->first_item).context, &c) ==
+                          LITRYN_OK);
+                    CHECK(c.values->weight != LITRYN_TYPOGRAPHY_BOLD || spell(&said, " bold"));
+                }
+            }
+            if (strcmp(said.text, cases[k].looks))
+            {
+                fprintf(stderr, "table look %zu%s:\n  %s\n  expected\n  %s\n", k,
+                        lua ? " in Lua" : "", said.text, cases[k].looks);
+            }
+            as_listed = as_listed && !strcmp(said.text, cases[k].looks);
+            release_document(&e);
+            free(source.text);
+            free(said.text);
+        }
+    }
+    CHECK(as_listed);
+    puts("PASS a table's lines and its header's look, each replaced by its own property");
+    return true;
+}
+
+/* A cell's inset and edges, written in source and built in Lua: each side of a `cell-inset` record
+ * over the built-in inset, and each side of the cell's own `inset` over its table's. */
+static bool cell_looks(void)
+{
+    static const struct
+    {
+        const char *options, *lua, *cell, *lua_cell, *style, *looks;
+    } cases[] = {
+        {"", "", "(inset: 9pt)", "inset = 9 * pt, ", "",
+         " table 1/36 , 1/18 , 1/36 , 1/18 cell 1/8 , 1/8 , 1/8 , 1/8 edges - - - -"},
+        {"(cell-inset: (top: 9pt))", "cell_inset = {top = 9 * pt}, ", "(inset: (left: 9pt))",
+         "inset = {left = 9 * pt}, ", "",
+         " table 1/8 , 1/18 , 1/36 , 1/18 cell 1/8 , 1/18 , 1/36 , 1/8 edges - - - -"},
+        {"(cell-inset: 6pt)", "cell_inset = 6 * pt, ",
+         "(inset: (top: 0pt), stroke: (top: (paint: (r: 200, g: 0, b: 0), width: 2pt)))",
+         "inset = {top = 0 * pt}, "
+         "stroke = {top = {paint = {r = 200, g = 0, b = 0}, width = 2 * pt}}, ",
+         "",
+         " table 1/12 , 1/12 , 1/12 , 1/12 cell 0 , 1/12 , 1/12 , 1/12 edges 1/36#c80000 - - -"},
+        /* The inset every cell's style writes, over its table's. */
+        {"(cell-inset: 6pt)", "cell_inset = 6 * pt, ", "", "",
+         "\\style(for: \\cell, inset: (right: 9pt))\n",
+         " table 1/12 , 1/12 , 1/12 , 1/12 cell 1/12 , 1/8 , 1/12 , 1/12 edges - - - -"}};
+
+    bool as_listed = true;
+    for (size_t k = 0; k < sizeof(cases) / sizeof(*cases); ++k)
+    {
+        for (unsigned lua = 0; lua < 2; ++lua)
+        {
+            spelled source = {0}, said = {0};
+            CHECK(lua ? spell(&source,
+                              "%s\\command(gen, takes: inline, returns: blocks){return doc.table{"
+                              "%sbody = {doc.row{body = {doc.cell{%sbody = 'a'}, 'b'}}}}}\n"
+                              "\\paginate(p){\\gen{typed}}\n",
+                              cases[k].style, cases[k].lua, cases[k].lua_cell)
+                      : spell(&source, "%s\\paginate(p){\\table%s{\\row{\\cell%s{a} | b}}}\n",
+                              cases[k].style, cases[k].options, cases[k].cell));
+            evaluated e;
+            CHECK(evaluate_document(source.text, &e) && e.report.result);
+            const litryn_typography_result *r = e.items.typography;
+            const litryn_table *t = litryn_typography_table_at(r, 0);
+            const litryn_table_part *cell = NULL;
+            for (size_t at = t->first_row + 2; !cell; ++at)
+            {
+                const litryn_table_part *part = litryn_typography_table_part_at(r, at);
+                CHECK(part);
+                /* Not its row's bare record, which has no ordinal of its own cell. */
+                cell = part->cell && at != table_row(r, 0)->bare ? part : NULL;
+            }
+            static const char *const table[] = {"table", ",", ",", ","};
+            static const char *const own[] = {"cell", ",", ",", ","};
+            for (unsigned side = 0; side < 4; ++side)
+            {
+                CHECK(say_length(&said, table[side], true, t->cell_inset[side]));
+            }
+            CHECK(cell->inset);
+            for (unsigned side = 0; side < 4; ++side)
+            {
+                CHECK(say_length(&said, own[side], true, cell->box.inset[side]));
+            }
+            CHECK(spell(&said, " edges") && say_edges(&cell->box, &said));
+            if (strcmp(said.text, cases[k].looks))
+            {
+                fprintf(stderr, "cell look %zu%s:\n  %s\n  expected\n  %s\n", k,
+                        lua ? " in Lua" : "", said.text, cases[k].looks);
+            }
+            as_listed = as_listed && !strcmp(said.text, cases[k].looks);
+            release_document(&e);
+            free(source.text);
+            free(said.text);
+        }
+    }
+    CHECK(as_listed);
+    puts("PASS a cell's inset keeps its table's, and a table's the built-in, where not written");
+    return true;
 }
 
 /* A refused table: its problem at the bytes `at` of `source`, out of range, the table standing as
@@ -6090,7 +6480,7 @@ int main(int argc, char **argv)
         !endnote_collection() || !label_styles() || !indent_after_paragraphs() ||
         !unknown_label_style_at_its_name() || !caption_separators() || !nobreak_note_marks() ||
         !indent_cascade() || !paragraph_boxes() || !input_kinds() || !shared_contexts() ||
-        !generated_pictures())
+        !generated_pictures() || !built_in_looks() || !table_looks() || !cell_looks())
         return 1;
     puts("PASS explicit source document evaluation");
     return 0;

@@ -1,5 +1,5 @@
 {
-  "payloadLayouts": "885084b10d92a84f",
+  "payloadLayouts": "9156994d97d20d18",
   "identities": {
     "languageVersion": 1,
     "languageMinimum": 1,
@@ -17,8 +17,7 @@
     "count",
     "source_format",
     "typing",
-    "viewport_start",
-    "viewport_end"
+    "viewport"
   ],
   "response": [
     "version",
@@ -363,7 +362,8 @@
     "text_object_set": 116,
     "text_objects": 117,
     "text_object_move": 118,
-    "paragraph_kind": 119
+    "paragraph_kind": 119,
+    "margin_text": 120
   },
   "limits": {
     "problems": 4294967295,
@@ -391,7 +391,8 @@
     "publishing_binding": 120,
     "publishing_font": 8,
     "publishing_input": 144,
-    "publishing_argument": 160
+    "publishing_argument": 160,
+    "publishing_margin": 160
   },
   "compositionFields": [
     "align",
@@ -419,5 +420,109 @@
   "formatFlags": {
     "on": 1,
     "off": 2
-  }
+  },
+  "carriers": [
+    {
+      "fields": [
+        "facts_length"
+      ],
+      "operations": [
+        "layout_facts"
+      ],
+      "when": "answered",
+      "required": true
+    },
+    {
+      "fields": [
+        "schema_length"
+      ],
+      "operations": [
+        "command_schema",
+        "outline",
+        "explain",
+        "library_state",
+        "paragraph_settings",
+        "value_given",
+        "text_objects"
+      ],
+      "when": "answered",
+      "required": true
+    },
+    {
+      "fields": [
+        "resource_length"
+      ],
+      "operations": [
+        "library_get"
+      ],
+      "when": "answered",
+      "required": false
+    },
+    {
+      "fields": [
+        "clipboard_length"
+      ],
+      "operations": [
+        "extract_text"
+      ],
+      "when": "answered",
+      "required": false
+    },
+    {
+      "fields": [
+        "publishing_length"
+      ],
+      "operations": [
+        "publishing_state"
+      ],
+      "when": "answered",
+      "required": true
+    },
+    {
+      "fields": [
+        "preflight_length"
+      ],
+      "operations": [
+        "preflight"
+      ],
+      "when": "answered",
+      "required": true
+    },
+    {
+      "fields": [
+        "proof_length"
+      ],
+      "operations": [
+        "proof_pdf",
+        "proof_svg",
+        "proof_pdfx"
+      ],
+      "when": "answered",
+      "required": true
+    },
+    {
+      "fields": [
+        "refused_file"
+      ],
+      "operations": [
+        "open_with_files"
+      ],
+      "when": "refused",
+      "required": false
+    },
+    {
+      "fields": [
+        "scope_paragraphs",
+        "scope_reserved_4"
+      ],
+      "operations": [
+        "paragraph_settings",
+        "style_settings",
+        "story_settings",
+        "composition_state"
+      ],
+      "when": "answered",
+      "required": false
+    }
+  ]
 }

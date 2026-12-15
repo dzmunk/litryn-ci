@@ -636,7 +636,7 @@ VISUAL leaf of its spelling). Where Lua differs from source:
 | `doc.heading` | `body`; `level` 1–6, default 1 ([heading](#native-heading-content)) |
 | `doc.list` | `body`, a dense sequence of `item`s; without `numbering`, a `for: \list(kind: numbered)` style's |
 | `doc.item`, `doc.caption`, `doc.link`, `doc.nobreak` | `body` (`doc.nobreak` also its list); a link's `target` is an address when it holds a colon, else an id |
-| `doc.ref`, `doc.tab`, `doc.page_count`, `doc.page_number`, `doc.endnotes` | no body ([page number](#native-content-construction)) |
+| `doc.ref`, `doc.tab`, `doc.page_count`, `doc.page_number`, `doc.today`, `doc.endnotes` | no body ([page number](#native-content-construction)) |
 | `doc.figure` | one picture (`doc.image`, a drawn shape, a `doc.group` holding one, or `doc.place{'name', alt = …}`) and at most one `caption`, above when first, as `body` or its list |
 | `doc.verb`, `doc.verbatim` | a string, alone, first or as `body`, never Content; every byte shown |
 | `doc.space`, `doc.newline` | `doc.space()` or `doc.space(kind)`; `doc.newline()` |
@@ -652,7 +652,8 @@ VISUAL leaf of its spelling). Where Lua differs from source:
 A table's, row's or cell's records and lists are Lua tables read as source reads them: a paint an
 RGB record (`{r = 250, g = 245, b = 230}`, whole channels 0 to 255) or a name (a declared colour, a
 gradient for a fill, a built-in, `'none'`); a line a paint's or `\let` line's name or a record of
-parts (`{paint = 'ink', width = 0.5 * pt, dash = {2 * pt, 1 * pt}}`); a stroke a line or a record of
+parts (`{paint = 'ink', width = 0.5 * pt, dash = {2 * pt, 1 * pt}}`, or one length,
+`dash = 2 * pt`); a stroke a line or a record of
 edges; an inset or corner a length or a record (`{top_left = 2 * pt}`). Each value is kept flat at a
 dotted key (`stroke.top.width`; as many as the table writes): an unknown part
 refuses at construction, and every value gets source's admission at realization. CMYK, Lab and spot

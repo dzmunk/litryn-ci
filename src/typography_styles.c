@@ -405,9 +405,63 @@ static litryn_result own_text(builder *b, size_t *text_owner, size_t *text_candi
     return LITRYN_OK;
 }
 
-/* Its `protrusion-amounts` table, held by digest where it is written (an inherited one is). */
+/* Its `align: outside` or `inside` by the side of the page its text stands on (LANGUAGE "Inside
+ * and outside"), which only text set again for each page knows as it is composed: a header's, a
+ * footer's and an artwork's. Running text's, whose pages follow its lines, is not implemented. */
+litryn_result litryn_typography_page_side(builder *b, bool *known, bool *left)
+{
+    litryn_publishing_view view;
+    TRY(litryn_publishing_get(b->request->publishing, &view));
+    const size_t instance = view.stories[b->request->story].instance;
+    *known = instance != 0;
+    *left = instance &&
+            view.pages[view.instances[instance - 1].page].side == LITRYN_PUBLISHING_SIDE_LEFT;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_typography_spine_align(builder *b, litryn_authored_handle value,
+                                            unsigned char *align)
+{
+    if (*align < LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE)
+    {
+        return LITRYN_OK;
+    }
+    bool known = false;
+    bool left = false;
+    TRY(litryn_typography_page_side(b, &known, &left));
+    *align = (*align == LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE) != left ? 2 : 0;
+    return known
+               ? LITRYN_OK
+               : refuse(b, LITRYN_TYPOGRAPHY_ALIGN_SPINE, value, LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
+}
+
+static litryn_result composition_side(builder *b, litryn_composition_resolution *out)
+{
+    litryn_composition_spec *s = &out->spec;
+    if (out->outcome != LITRYN_DOCUMENT_CONFIG_RESOLVED ||
+        (s->placement != LITRYN_COMPOSITION_PLACE_OUTSIDE &&
+         s->placement != LITRYN_COMPOSITION_PLACE_INSIDE))
+    {
+        return LITRYN_OK;
+    }
+    bool known = false;
+    TRY(litryn_typography_page_side(b, &known, &s->left_page));
+    if (known)
+    {
+        return LITRYN_OK;
+    }
+    s->placement = LITRYN_COMPOSITION_PLACE_START;
+    const litryn_authored_handle written = out->values[LITRYN_COMPOSITION_ALIGNMENT];
+    return litryn_authored_handle_is_valid(written)
+               ? refuse(b, LITRYN_TYPOGRAPHY_ALIGN_SPINE, written, LITRYN_TYPOGRAPHY_PROPERTY_COUNT)
+               : LITRYN_OK;
+}
+
+/* Its `protrusion-amounts` table, held by digest where it is written (an inherited one is), and
+ * its page's side. */
 static litryn_result composition_amounts(builder *b, litryn_composition_resolution *out)
 {
+    TRY(composition_side(b, out));
     return out->outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED
                ? litryn_composition_amounts_intern(b->result->allocator, out, b->budget,
                                                    &b->result->store->protrusion)
@@ -987,6 +1041,9 @@ litryn_result litryn_typography_indent_after_of(builder *b, litryn_authored_hand
     return LITRYN_OK;
 }
 
+/* Headings' sizes by level, as ratios of the text's (LANGUAGE "Built-in looks"). */
+static const unsigned char heading_sizes[6][2] = {{3, 2}, {5, 4}, {11, 10}, {1, 1}, {1, 1}, {1, 1}};
+
 /* A heading's styles (LANGUAGE §6): its `for: \\heading` styles, most specific first; the
  * native heading look (bold, a size factor, keep-with-next, no first indent, balanced lines)
  * fills, per property, only what they leave unset, as a built-in style below every declared one.
@@ -995,7 +1052,7 @@ litryn_result litryn_typography_heading_styles(builder *b, litryn_authored_handl
 {
     litryn_publishing_paragraph declared = {0};
     TRY(litryn_typography_collect_for(b, "heading", out->heading_level, "", node, out->own_style,
-                                      &declared, &out->paragraph_style, out->heading_set));
+                                      &declared, &out->paragraph_style, out->look_set));
     const unsigned keep = 1u << LITRYN_PUBLISHING_KEEP_WITH_NEXT;
     if (!(declared.specified & keep))
     {
@@ -1016,7 +1073,8 @@ litryn_result litryn_typography_heading_styles(builder *b, litryn_authored_handl
         declared.specified |= balance;
     }
     out->paragraph_defaults = declared;
-    out->heading_default = true;
+    const unsigned char *size = heading_sizes[out->heading_level - 1];
+    out->look = (litryn_typography_look){.size = {size[0], size[1]}, .bold = true};
     return litryn_typography_indent_after_of(b, node, "heading", out->heading_level, "",
                                              out->own_style, NULL, out);
 }
@@ -1210,51 +1268,146 @@ litryn_result litryn_typography_collect_defaults(builder *b)
     return r;
 }
 
-/* The native heading look for levels 1-6, shared by authored \\heading and generated heading
- * Content: bold and an exact size factor of the inherited size, each where the heading's styles
- * leave it unset, and keep-with-next. */
-static const litryn_u64 heading_numerators[] = {2, 3, 5, 9, 1, 1};
-static const litryn_u64 heading_denominators[] = {1, 2, 4, 8, 1, 1};
-
-litryn_result litryn_typography_heading_defaults(builder *b, unsigned level, size_t parent,
-                                                 litryn_authored_handle supplier, const bool *set)
+void litryn_typography_space_look(litryn_publishing_paragraph *p, unsigned before, unsigned after)
 {
-    if (level < 1 || level > 6 || parent >= b->result->store->contexts.length)
+    const unsigned inch[2] = {before, after};
+    static const unsigned fields[2] = {LITRYN_PUBLISHING_SPACE_BEFORE,
+                                       LITRYN_PUBLISHING_SPACE_AFTER};
+    for (size_t k = 0; k < 2; ++k)
+    {
+        if (!(p->specified & (1u << fields[k])))
+        {
+            p->lengths[fields[k]] = (litryn_quantity_length){
+                .absolute = {inch[k] ? 1 : 0, inch[k] ? inch[k] : 1, false}, .em = {0, 1, false}};
+            p->specified |= 1u << fields[k];
+        }
+    }
+}
+
+/* One text property of a built-in look: a style's below every declared one. */
+static litryn_result look_property(builder *b, litryn_typography_property property,
+                                   litryn_authored_handle supplier, litryn_content_property typed)
+{
+    TRY(litryn_typography_append_candidate(b, property, LITRYN_TYPOGRAPHY_NAMED_CONTRIBUTION,
+                                           supplier, supplier));
+    candidate *c = &((candidate *)b->candidates.data)[b->candidates.length - 1];
+    c->native = true;
+    c->typed = typed;
+    return LITRYN_OK;
+}
+
+/* The host's code family, then the families of the text around it, which set what it lacks; those
+ * alone where it already leads them (code in code). */
+static litryn_result code_family(builder *b, size_t parent, litryn_authored_handle supplier)
+{
+    const char *code = b->request->baseline.code_family;
+    const size_t length = strlen(code);
+    const litryn_typography_text around =
+        ((const litryn_typography_context *)b->result->store->contexts.data)[parent]
+            .values->font_family;
+    const unsigned char *families =
+        (const unsigned char *)b->result->store->text.data + around.offset;
+    if (around.length >= length && !memcmp(families, code, length) &&
+        (around.length == length || families[length] == LITRYN_FONT_FAMILY_SEPARATOR))
+    {
+        return LITRYN_OK;
+    }
+    litryn_vector list;
+    TRY(litryn_vector_init(&list, b->result->allocator, 1, 1));
+    const unsigned char separator = LITRYN_FONT_FAMILY_SEPARATOR;
+    litryn_result s = litryn_vector_append(&list, code, length);
+    s = s == LITRYN_OK ? litryn_vector_append(&list, &separator, 1) : s;
+    s = s == LITRYN_OK ? litryn_vector_append(&list, families, around.length) : s;
+    const char *held = "";
+    s = s == LITRYN_OK ? litryn_held_text_hold(&b->names, list.data, list.length, &held) : s;
+    s = s == LITRYN_OK ? look_property(b, LITRYN_TYPOGRAPHY_FONT_FAMILY, supplier,
+                                       (litryn_content_property){
+                                           .kind = LITRYN_PRESENTATION_FAMILY,
+                                           .as.text = {(const unsigned char *)held, list.length}})
+                       : s;
+    litryn_vector_destroy(&list);
+    return s;
+}
+
+/* The features of the text around code, its contextual alternates off: a code face's join `!=` and
+ * `->` into other signs, and code shows what is typed. */
+static litryn_result code_features(builder *b, size_t parent, litryn_authored_handle supplier)
+{
+    static const unsigned char alternates[LITRYN_PRESENTATION_FEATURE_BYTES] = {'-', 'c', 'a', 'l',
+                                                                                't'};
+    const litryn_typography_text around =
+        ((const litryn_typography_context *)b->result->store->contexts.data)[parent]
+            .values->features;
+    litryn_vector list;
+    TRY(litryn_vector_init(&list, b->result->allocator, 1, 1));
+    litryn_result s = litryn_vector_append(&list, alternates, sizeof(alternates));
+    for (size_t at = 0; s == LITRYN_OK && at < around.length; at += sizeof(alternates))
+    {
+        const unsigned char *entry =
+            (const unsigned char *)b->result->store->text.data + around.offset + at;
+        if (memcmp(entry + 1, alternates + 1, sizeof(alternates) - 1))
+        {
+            s = litryn_vector_append(&list, entry, sizeof(alternates));
+        }
+    }
+    if (s == LITRYN_OK &&
+        !litryn_presentation_features_sort(list.data, list.length / sizeof(alternates)))
+    {
+        s = LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const char *held = "";
+    s = s == LITRYN_OK ? litryn_held_text_hold(&b->names, list.data, list.length, &held) : s;
+    s = s == LITRYN_OK ? look_property(b, LITRYN_TYPOGRAPHY_FEATURES, supplier,
+                                       (litryn_content_property){
+                                           .kind = LITRYN_PRESENTATION_FEATURES,
+                                           .as.text = {(const unsigned char *)held, list.length}})
+                       : s;
+    litryn_vector_destroy(&list);
+    return s;
+}
+
+/* An element's built-in text look (LANGUAGE "Built-in looks"), in source and in generated Content:
+ * each property its options and styles leave unset (`set`), its size of the inherited size. */
+litryn_result litryn_typography_text_look(builder *b, const litryn_typography_look *look,
+                                          size_t parent, litryn_authored_handle supplier,
+                                          const bool *set)
+{
+    if (parent >= b->result->store->contexts.length)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_typography_context *p = b->result->store->contexts.data;
-    const litryn_quantity size = {.kind = LITRYN_QUANTITY_LENGTH,
-                                  .as.length = p[parent].values->font_size};
-    litryn_quantity factor;
-    litryn_quantity scaled;
-    litryn_quantity_outcome outcome;
-    TRY(litryn_quantity_scalar(heading_numerators[level - 1], heading_denominators[level - 1],
-                               false, &outcome, &factor));
-    TRY(litryn_quantity_binary(size, factor, LITRYN_AUTHORED_OPERATOR_MULTIPLY, &outcome, &scaled));
-    if (outcome != LITRYN_QUANTITY_EVALUATED)
+    if (look->bold && !set[LITRYN_TYPOGRAPHY_FONT_WEIGHT])
     {
-        return refuse(b, LITRYN_TYPOGRAPHY_OVERFLOW, supplier, LITRYN_TYPOGRAPHY_FONT_SIZE);
+        TRY(look_property(b, LITRYN_TYPOGRAPHY_FONT_WEIGHT, supplier,
+                          (litryn_content_property){.kind = LITRYN_PRESENTATION_STRONG,
+                                                    .as.choice = LITRYN_TYPOGRAPHY_BOLD}));
     }
-    candidate *c;
-    if (!set[LITRYN_TYPOGRAPHY_FONT_WEIGHT])
+    if (look->code && b->request->baseline.code_family && !set[LITRYN_TYPOGRAPHY_FONT_FAMILY])
     {
-        TRY(litryn_typography_append_candidate(b, LITRYN_TYPOGRAPHY_FONT_WEIGHT,
-                                               LITRYN_TYPOGRAPHY_NAMED_CONTRIBUTION, supplier,
-                                               supplier));
-        c = &((candidate *)b->candidates.data)[b->candidates.length - 1];
-        c->native = true;
-        c->typed = (litryn_content_property){.kind = LITRYN_PRESENTATION_STRONG,
-                                             .as.choice = LITRYN_TYPOGRAPHY_BOLD};
+        TRY(code_family(b, parent, supplier));
     }
-    if (!set[LITRYN_TYPOGRAPHY_FONT_SIZE])
+    if (look->code && !set[LITRYN_TYPOGRAPHY_FEATURES])
     {
-        TRY(litryn_typography_append_candidate(b, LITRYN_TYPOGRAPHY_FONT_SIZE,
-                                               LITRYN_TYPOGRAPHY_NAMED_CONTRIBUTION, supplier,
-                                               supplier));
-        c = &((candidate *)b->candidates.data)[b->candidates.length - 1];
-        c->native = true;
-        c->typed = (litryn_content_property){.kind = LITRYN_PRESENTATION_SIZE, .as.size = scaled};
+        TRY(code_features(b, parent, supplier));
+    }
+    if (look->size[1] && !set[LITRYN_TYPOGRAPHY_FONT_SIZE])
+    {
+        const litryn_typography_context *p = b->result->store->contexts.data;
+        const litryn_quantity size = {.kind = LITRYN_QUANTITY_LENGTH,
+                                      .as.length = p[parent].values->font_size};
+        litryn_quantity factor;
+        litryn_quantity scaled;
+        litryn_quantity_outcome outcome;
+        TRY(litryn_quantity_scalar(look->size[0], look->size[1], false, &outcome, &factor));
+        TRY(litryn_quantity_binary(size, factor, LITRYN_AUTHORED_OPERATOR_MULTIPLY, &outcome,
+                                   &scaled));
+        if (outcome != LITRYN_QUANTITY_EVALUATED)
+        {
+            return refuse(b, LITRYN_TYPOGRAPHY_OVERFLOW, supplier, LITRYN_TYPOGRAPHY_FONT_SIZE);
+        }
+        TRY(look_property(
+            b, LITRYN_TYPOGRAPHY_FONT_SIZE, supplier,
+            (litryn_content_property){.kind = LITRYN_PRESENTATION_SIZE, .as.size = scaled}));
     }
     return LITRYN_OK;
 }

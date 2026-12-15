@@ -102,6 +102,9 @@ typedef struct litryn_text_layout_frames
      * none. */
     const unsigned char *cells;
     const litryn_layout_unit *row_heights;
+    /* Optional with cells, two per input paragraph: the space above the table it opens and below
+     * the one it closes (litryn_paragraph_flow.table_spaces). NULL: none. */
+    const litryn_layout_unit *table_spaces;
     /* Optional with cells, one per input paragraph: its row's part of its table, header or
      * footer rows repeated after every break (litryn_paragraph_flow.row_roles). NULL: none. */
     const unsigned char *row_roles;
@@ -315,6 +318,13 @@ typedef struct litryn_text_layout_request
      * local_was there (litryn_paragraph_optimizer_request.local_edit). */
     bool local_edit;
     size_t local_paragraph, local_count, local_was;
+    /* With reuse and frames, optional: the layout goes on only while the lines of input paragraph
+     * `hold_paragraph` stand as the last ones wherever it is placed
+     * (litryn_paragraph_optimizer_request.hold); otherwise it stops once the lines are chosen,
+     * with no display (the report's placement_stopped). */
+    bool hold;
+    size_t hold_paragraph;
+    litryn_layout_unit hold_measure;
     /* Optional synchronous observational notification; cannot mutate/reenter
      * layout. No pointer retained. The core reads no clock or platform state. */
     void (*observe_phase)(void *, litryn_text_layout_phase);
@@ -341,16 +351,12 @@ typedef struct litryn_text_layout_request
      * (litryn_text_display_request.exact_pages); composition and placement are whole. Zero:
      * every page. */
     size_t exact_pages;
-    /* Optional, with exact_pages: litryn_text_display_request.exact_set and exact_from, and
-     * exact_sources and sources_read_later. */
-    bool exact_set;
-    size_t exact_from;
-    size_t exact_prefix; /* See litryn_text_display_request.exact_prefix. */
-    const bool *exact_pending;
+    /* Optional, with exact_pages: litryn_text_display_request.exact_sources, sources_read_later
+     * and painted_pages. */
     const size_t *exact_sources;
     size_t exact_source_count;
-    size_t exact_spans; /* See litryn_text_display_request.exact_spans. */
     bool sources_read_later;
+    size_t painted_pages;
     /* With exact_pages and a plan store: when the display stops before the last page, the report
      * holds the layout's continuation (litryn_text_layout_continue). */
     bool keep_continuation;
@@ -416,7 +422,12 @@ typedef struct litryn_text_layout_report
     bool optimized;
     bool line_oriented; /* Explicit authored story policy, not a typing fallback. */
     bool configured, justified, unavailable_policy;
-    bool placement_stopped; /* The request's placed said stop (litryn_text_layout_request). */
+    /* The request's placed said stop, or the paragraph it holds changed its lines
+     * (litryn_text_layout_request). */
+    bool placement_stopped;
+    /* With frames, the one measure their text has (litryn_paragraph_optimizer_report); else zero.
+     */
+    litryn_layout_unit flow_measure;
     bool overset;
     /* With overset frames, the logical start of the paragraph holding the text's first unplaced
      * line; SIZE_MAX otherwise. */

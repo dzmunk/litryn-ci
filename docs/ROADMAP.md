@@ -197,7 +197,6 @@ and the maintainer deferred them; every other item LANGUAGE marks not implemente
 | Construct | Design | Until then |
 | --- | --- | --- |
 | Running heads in a text owner's own text | [Layout-dependent fields](#layout-dependent-fields-in-body-text) | Refused, located; in repeated text they work ([LANGUAGE](LANGUAGE.md#link-ref)) |
-| Per-level `entry-style` for `\contents` | [Layout-dependent fields](#layout-dependent-fields-in-body-text) | An unknown option; a `for: \contents` style sets the entries |
 | Citations, bibliography, index and glossary | [Citations](#citations-and-bibliography) | The names `cite`, `bibliography`, `index` and `glossary` are reserved only ([SCRIPTING](SCRIPTING.md#commands)) |
 | Conformance claims for tagged output | [Conformance](#tagged-output-conformance) | The tagged profile exists; no standard is claimed |
 | Input bounds, documentation strings, record and repeated Content inputs | [Signatures](#richer-command-signatures) | No spelling; LANGUAGE's own input types are not this item |
@@ -214,14 +213,13 @@ workspace designs follow with their own dependencies, and PDF/X-1a comes last.
 
 ### Layout-dependent fields in body text
 
-**Design:** running heads in a text owner's own text, and a per-level `entry-style` for `\contents`,
-resolve by the bounded recomposition page references use (`page_references_settle`): a deterministic
-comparison, a width change that alters pagination counting as one iteration, and a document built to
-oscillate reporting nonconvergence and blocking output rather than guessing. Callbacks never query
-final layout. **Initial use:** a running head in a chapter's opening paragraph; a contents list
-styling its level-1 entries apart. **Owner:** `src/semantic_index.c`, `app/publication_compile.c`.
-**Acceptance:** convergence within the bound on the report; output independent of edit history;
-sizing and final passes agree.
+**Design:** running heads in a text owner's own text resolve by the bounded recomposition page
+references use (`page_references_settle`): a deterministic comparison, a width change that alters
+pagination counting as one iteration, and a document built to oscillate reporting nonconvergence and
+blocking output rather than guessing. Callbacks never query final layout. **Initial use:** a running
+head in a chapter's opening paragraph. **Owner:** `src/semantic_index.c`,
+`app/publication_compile.c`. **Acceptance:** convergence within the bound on the report; output
+independent of edit history; sizing and final passes agree.
 
 ### Citations and bibliography
 
@@ -338,24 +336,37 @@ written once published and points to no request, graph or realization: readers a
 - `src/blocks.h` is such a sequence, used by the syntax tree. It sums three numbers and needs more.
 
 **Steps.** Each lands alone, equal to the full recomputation, and makes a letter cheaper by itself.
-The share is of the growth in processor time; the expected time is a letter's at 256 pages once the
-step has landed, on the machine that takes 180 ms now. A step that has landed shows instead what a
-letter at the end of numbered prose measured, in the worker's instructions at 16, 100 and 256 pages,
-before and after it.
+A letter is one at the end of numbered prose, counted in the worker's instructions; the prose's
+paginate writes a 0.75in margin, so that its pages hold what they did before the default became
+1in (at 1in, each paragraph takes a third line and 256 pages become 384). A step's growth
+is what of a letter at 256 pages grows with the document's length, from a profile of 14 letters at
+16 and 256 pages after step 2: about 311 M of 324 M. A step that has landed shows what a letter
+measured at 16, 100 and 256 pages before and after it.
 
-| Step | Share | Expected | Main risk |
+| Step | Growth at 256 pages | Measured | Main risk |
 | --- | --- | --- | --- |
-| 1. The place a source position has in the text is read from the end, past every paragraph whose reach rules it out, not from every mapping (`litryn_text_source_position`) | 3 % | Landed: 31.0, 182.9 and 366.4 to 29.1, 170.8 and 335.7 M (−6, −7 and −8 %) | mappings out of source order: held to the reading of every mapping in `test_text_itemize.c` |
-| 2. The paragraph sequence, under the line composer's results: composition, justification, scaling, tracking, protrusion | 13 % | 152 ms | readers that index lines directly |
-| 3. Itemization, breaks, shaping, hyphenation, realized text, faces, and the questions asked of the whole story | 22 % | 113 ms | a sum missing one kind of text |
-| 4. After exact pages land: the page sequence, under the reply's directory and the units kept between replies | 18 % | 82 ms | a page's state changes while its records do not |
-| 5. Line and glyph geometry, flow and display | 14 % | 57 ms | a number left absolute is wrong only after an edit before it |
-| 6. The scene, and the capture's own tables | 8 % | 43 ms | paint order |
-| 7. Regions, cells, targets and semantic lists | 9 % | 27 ms | records that name each other across paragraphs: a note and its mark, a link over two |
+| 1. The place a source position has in the text is read from the end, past every paragraph whose reach rules it out, not from every mapping (`litryn_text_source_position`) | — | Landed: 31.0, 182.9 and 366.4 to 29.1, 170.8 and 335.7 M (−6, −7 and −8 %) | mappings out of source order: held to the reading of every mapping in `test_text_itemize.c` |
+| 2. The loops of the line composer's results that read every paragraph or line: composition, justification, scaling, tracking, protrusion | 28.6 M left, about 13 M of it the copies that stay | Landed: 29.1, 138.2 and 335.7 to 28.4, 133.8 and 324.4 M (−2, −3 and −3 %) | a check narrowed past a line it must read |
+| 3. The questions asked of the whole document's fonts and maths, answered once for what they depend on; then shaping, itemization, breaks, hyphenation and realized text | 57 M (17 %): the font questions 20, shaping 18, the layout's own loops 8, analysis 5, hyphenation 4 | In part, the font questions: 29.1, 138.5 and 336.2 to 27.3, 126.3 and 304.8 M (−6, −9 and −9 %) | an answer kept past a change to a font or a maths construct: held to the whole document's under verification, and in `test_editor_session_typography.c` |
+| 4. After exact pages land: the page sequence, under the reply's directory and the units kept between replies | 90 M (28 %): serialization 48, the sections reply 42 | — | a page's state changes while its records do not |
+| 5. Line and glyph geometry, flow and display | 56 M (17 %): flow 16, line geometry 15, glyph geometry 15, display 6 | — | a number left absolute is wrong only after an edit before it |
+| 6. The scene, and the capture's own tables | 25 M (8 %) | — | paint order |
+| 7. Regions, cells, targets and semantic lists | 43 M (13 %): edit capture 15, visual targets 12, inspection bands 9, page semantics 8 | — | records that name each other across paragraphs: a note and its mark, a link over two |
 
-The rest, an eighth, is the graph and loops too small to list. At 100 pages the last line is about
-12 ms, against about 60 now. The sequence of step 2 is first compared with arrays copied with their
-tail moved, which change fewer readers but stay proportional to length; the comparison decides.
+The rest, about 20 M, is the preview graph (12 M) and loops too small to list. The order is 3, 5
+and 7; 4 follows exact pages.
+
+**Step 2 keeps copied arrays.** Of a letter's growth in the line composer's stages at 256 pages,
+copying kept paragraphs' records and moving their numbers is about 13 M instructions, 4 % of the
+letter; loops that read every paragraph or line are the rest, which a sequence would not remove by
+itself. A sequence would save at most the copies and change every reader that indexes lines, so
+the arrays stay, copied with their tail moved, and step 2 removes the loops: the fast search's
+check of its spaces reads its own paragraph's lines, and a lazy search measures a paragraph's runs
+when it comes to them, their distances counted from the paragraph's start. The loops left are
+each small and are not pursued: the optimizer's renumbering in its build (2.8 M at 256 pages),
+the check of kept paragraphs' bases and lines (2.9 M), restoring kept plans (1.7 M), protrusion
+(1.7 M), expansion's line bodies (1.4 M), the spacing view (1.2 M) and tracking (1.1 M); about
+8 M of them could go.
 
 **Memory at 256 pages:** the session holds 678 MB idle, and a letter's peak is 85 MB above that. The
 records are most of it and stay as they are. The nodes add about 2 MB. A letter's allocation and peak
@@ -439,6 +450,15 @@ screen coordinate. The editor opens on a view listing recent documents and the e
 returns to it from any document. **Owner:** `apps/editor`. **Acceptance:** a browser journey that
 drags to each target and reads the written source; the starting view by the walkthrough's first
 step.
+
+### Typing in a header or footer on the page
+
+**Design:** as in Word, a double-click on a header or footer puts the caret in that page's copy and
+dims the page's text; Escape or a click in the text goes back. Typing changes the one `header:` or
+`footer:` value that page shows, as one Undo step, and every page showing it follows;
+`\page-number` and running heads stay read-only atoms. **Owner:** `apps/editor` and the editor
+session. **Until then:** the text is written in Properties › Header and footer or in Source
+([STATUS](STATUS.md)).
 
 ### PSD and AI placement
 

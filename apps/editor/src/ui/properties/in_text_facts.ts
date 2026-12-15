@@ -4,7 +4,7 @@
 // group's image), paints for a shape, a wrap for one standing off its line. A document's colours
 // are its paints' swatches.
 import { shownTextObjects, textObjectKey } from '../../commands/text_object_choice';
-import { paintOf } from '../../edits/paint_values';
+import { paintOf, releaseColours } from '../../edits/paint_values';
 import type { EditorState } from '../../state/slices';
 import type { Swatch } from '../kit/colour_well';
 
@@ -38,6 +38,10 @@ function swatchesOf(state: EditorState): Swatch[] {
         { name: 'black', colour: '#000' },
         { name: 'white', colour: '#fff' },
         { name: 'paper', colour: paper },
+        ...releaseColours(graph?.values ?? []).map(({ id, paint }) => ({
+            name: id,
+            colour: paint,
+        })),
         ...own,
     ];
 }

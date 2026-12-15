@@ -804,26 +804,6 @@ EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_target_edge(unsigned generation, 
     return result;
 }
 
-/* The stop at a place another publication of the same text named: text position `logical` of
- * `target`, after its character (1) or before it (0), on `page`. */
-EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_stop_find(unsigned generation, size_t target,
-                                                         size_t logical, unsigned after,
-                                                         size_t page)
-{
-    reader *rd = reader_of(generation);
-    if (!rd || !rd->edit || after > 1)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_result result = litryn_native_edit_stop_find(rd->edit, rd->identity, target, logical,
-                                                        after != 0, page, &rd->edit_hit);
-    if (result == LITRYN_OK)
-    {
-        rd->visits = rd->edit_hit.visits;
-    }
-    return result;
-}
-
 EMSCRIPTEN_KEEPALIVE size_t litryn_edit_unit_end(unsigned generation)
 {
     reader *rd = reader_of(generation);

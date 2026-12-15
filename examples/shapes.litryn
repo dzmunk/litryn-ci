@@ -50,6 +50,6 @@ rectangle the size of the page, filled with a gradient.}
   }
   \group(x: 12mm, y: 36mm, clip: porthole){
     \rectangle(width: 22mm, height: 11mm, fill: sand)
-    \rectangle(x: 0mm, y: 11mm, width: 22mm, height: 11mm, fill: rust)
+    \rectangle(y: 11mm, width: 22mm, height: 11mm, fill: rust)
   }
 }

@@ -2150,7 +2150,7 @@ static litryn_result sign_plan(signer *out, const litryn_text_paragraph *input)
     {
         const litryn_u64 fields[] = {c->optimized,
                                      c->justify,
-                                     (litryn_u64)c->placement,
+                                     (litryn_u64)c->placement | (c->left_page ? 8u : 0u),
                                      c->hyphenation,
                                      (litryn_u64)c->protrusion | (c->protrusion_amounts ? 2u : 0u),
                                      LITRYN_RANGE_STRETCH(c->word_spacing),

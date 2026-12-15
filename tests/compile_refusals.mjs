@@ -847,10 +847,10 @@ try {
         located(2, 29, 'this command has no option of this name'),
     );
     await refuses(
-        'bleed-inside',
-        '\\document(size: a5, bleed: (inside: 3mm))\n\\page(p){}\n',
+        'bleed-sides-mixed',
+        '\\document(size: a5, bleed: (inside: 3mm, left: 3mm))\n\\page(p){}\n',
         3,
-        located(1, 29, 'bleed, slug'),
+        located(1, 28, 'bleed, slug'),
     );
     await refuses(
         'paper-unknown',
@@ -1374,6 +1374,14 @@ try {
         'word '.repeat(400) +
         '}\n';
     await refuses('overset', overset, 7, located(2, 7, 'story s blocks output: overset'));
+    // A header taller than its margin is reported at the option that writes it, by what it is.
+    await refuses(
+        'overset-header',
+        '\\document(size: a6, margin: 0.4in, header: {One\\newline Two\\newline Three\\newline Four})\n' +
+            '\\paginate{Text.}\n',
+        7,
+        located(1, 44, "this header blocks output: taller than its page's margin"),
+    );
     const oversetFile = await file('overset-check.litryn', overset);
     assert.equal(compile(oversetFile, '--check').status, 7);
     for (const extension of ['svg', 'ltf']) {
@@ -1673,6 +1681,28 @@ try {
             ...digests('Latin Modern Math'),
             stix.sha256[release.math.file],
         ]);
+        // Code is set in the release's code face, its faces read only for a document with code,
+        // written or from Lua, which may write maths too: a style for code none uses reads
+        // nothing.
+        for (const [k, [setup, body, coded]] of [
+            ['', 'Run \\verb{tool --help}.', true],
+            ['', '\\verbatim{let x}', true],
+            ['\\command(code, takes: inline){return doc.verb("x")}\n', 'A \\code{b}.', true],
+            ['\\style(for: \\verb, font-size: 12pt)\n', 'Plain.', false],
+            ['\\style(for: \\verb, font-family: "Tinos")\n', 'Plain.', false],
+        ].entries()) {
+            const coding = await file(`code-${k}.litryn`, storySource(setup, body));
+            answer = compile(coding, '--check', '--json', '--evaluate');
+            assert.equal(answer.status, 0, answer.stderr);
+            assert.deepEqual(
+                JSON.parse(answer.stdout).identities.resources.fonts.slice(4),
+                [
+                    ...(coded ? digests('JetBrains Mono') : []),
+                    ...(setup.includes('doc.') ? [stix.sha256[release.math.file]] : []),
+                ],
+                body,
+            );
+        }
         // A family the document declares is its declaration's faces, the catalogue's name or not.
         const shadowed = await file(
             'catalogue-declared.litryn',
