@@ -65,15 +65,13 @@ try {
                     return false;
                 }
             });
-        // An opened document is authorized, or shows 'Trust and run': wait for either.
+        // An opened document is authorized, or shows 'Trust and run'. The page may still show the
+        // document before it: it is waited for until Trust shows exactly while the session's
+        // document is not authorized.
         const authorize = async () => {
-            await b.wait(
-                async () =>
-                    (await state()).authorized ||
-                    (await b.evaluate(
-                        `!document.querySelector(${jsHook('scripts.trust')}).hidden`,
-                    )),
-            );
+            const trustShown = () =>
+                b.evaluate(`!document.querySelector(${jsHook('scripts.trust')}).hidden`);
+            await b.wait(async () => (await state()).authorized !== (await trustShown()));
             if (!(await state()).authorized) await click(hook('scripts.trust'));
             await b.wait(async () => (await state()).authorized);
         };

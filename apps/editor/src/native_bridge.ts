@@ -143,8 +143,6 @@ declare global {
             /** Whether the session answers work (a render, a completion of pages) that leaves the
              * text shown as it is: an edit made meanwhile waits for the page it brings. */
             settling: (frame: Window) => boolean;
-            /** The page's input field left focus. */
-            blurred: (frame: Window) => void;
             ready: (frame: Window) => void;
             /** A key typed on the page, for the editor's typing rest (core/typing_rest.ts). */
             typed: (frame: Window, kind: TypedKind) => void;
