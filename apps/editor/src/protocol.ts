@@ -1320,10 +1320,10 @@ export function parseSnapshot(value: unknown): Snapshot {
         item.refusalProblem !== undefined &&
         item.refusalProblem !== null &&
         (!Number.isSafeInteger(item.refusalProblem) ||
-            Number(item.refusalProblem) < 3000 ||
+            Number(item.refusalProblem) <= 3000 ||
             Number(item.refusalProblem) >= 4000)
     )
-        throw Error('Invalid image refusal');
+        throw Error('Invalid refusal problem');
     if (
         item.refusedFile !== undefined &&
         item.refusedFile !== null &&
