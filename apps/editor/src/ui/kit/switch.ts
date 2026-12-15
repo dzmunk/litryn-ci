@@ -1,7 +1,7 @@
 // A switch: an option on or off (role=switch), shown as a small track. A mixed switch (a multiple
 // selection that is partly on) shows a half track, says so in its name, and a click turns it on.
 import './switch.css';
-import { type Hooked, flag, hooked, make } from './dom';
+import { type Hooked, flag, hooked, make, setAttribute } from './dom';
 import type { Pressed } from './button';
 
 export type KitSwitch = HTMLButtonElement & { checked: Pressed };
@@ -20,9 +20,10 @@ export function switchControl(
         get: () => state,
         set: (value: Pressed) => {
             state = value;
-            s.setAttribute('aria-checked', String(value === true));
+            setAttribute(s, 'aria-checked', String(value === true));
             flag(s, 'mixed', value === 'mixed');
-            s.setAttribute(
+            setAttribute(
+                s,
                 'aria-label',
                 value === 'mixed' ? `${options.label} (mixed)` : options.label,
             );

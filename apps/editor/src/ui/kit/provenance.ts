@@ -1,8 +1,12 @@
 // Provenance: a small mark beside a field saying where its value comes from.
-import './provenance.css';
-import { type Hooked, hooked, make } from './dom';
+import provenanceCss from './provenance.css?text';
+import { adoptSheet } from './adopt_sheet';
+import { type Hooked, hooked, make, setAttribute } from './dom';
 import { type MenuItem, contextMenu } from './menu';
 import { tooltip } from './tooltip';
+
+// Only lazily loaded parts use this, so the shell's style.css does not carry its sheet.
+adoptSheet(provenanceCss);
 
 export type Origin = 'inherited' | 'overridden' | 'default';
 export type KitProvenance = HTMLButtonElement & { set(origin: Origin, source: string): void };
@@ -33,9 +37,9 @@ export function provenance(options: ProvenanceOptions): KitProvenance {
     mark.set = (o, s) => {
         origin = o;
         source = s;
-        mark.dataset.origin = o;
-        mark.setAttribute('aria-label', `${options.field}: ${describe()}`);
-        mark.dataset.tooltip = describe();
+        setAttribute(mark, 'data-origin', o);
+        setAttribute(mark, 'aria-label', `${options.field}: ${describe()}`);
+        setAttribute(mark, 'data-tooltip', describe());
     };
     mark.set(origin, source);
     tooltip(mark, describe());

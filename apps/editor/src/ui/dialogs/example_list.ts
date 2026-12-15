@@ -1,8 +1,12 @@
 // The Examples dialog's list and File → New's starters, each loaded with its catalogue the
 // first time its dialog opens: the catalogues carry their images and fonts, which a first view
 // does not need (docs/EDITOR_APP.md, Loading).
+import exampleListCss from './example_list.css?text';
+import { adoptSheet } from '../kit/adopt_sheet';
 import { examples, type Example } from './example_catalogue';
 import { starters, type Starter } from './starter_catalogue';
+
+adoptSheet(exampleListCss);
 
 export type { Example, Starter };
 
@@ -31,6 +35,7 @@ export function createStarterList(props: { open(starter: Starter): void }) {
     for (const starter of starters) {
         const button = document.createElement('button'),
             description = document.createElement('p');
+        button.className = 'kit-button';
         button.textContent = starter.name;
         button.dataset.starter = starter.id;
         button.dataset.test = 'new.starter';

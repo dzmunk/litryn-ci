@@ -317,7 +317,9 @@ function measureStyle(file, text) {
     }
     if (file.startsWith('ui/') && base !== 'base.css' && base !== 'tokens.css') {
         // A kit control's classes are its name after `kit-` (`.kit-button`, `.kit-button--quiet`).
-        const name = base.replace(/\.css$/, '').replaceAll('_', '-');
+        // A component's sheet for what only lazily loaded parts show, `<component>.<part>.css`,
+        // styles the component's classes.
+        const name = base.replace(/(\.[a-z_]+)?\.css$/, '').replaceAll('_', '-');
         const prefix = file.startsWith('ui/kit/') ? 'kit-' + name : name;
         const selectors = body.replace(/\{[^{}]*\}/g, '{}');
         counts.selectors = [...selectors.matchAll(/\.([a-zA-Z][\w-]*)/g)].filter(

@@ -4,6 +4,7 @@ import { createStore } from '../../state/store';
 import { assert, test } from '../../testing/browser_harness';
 import type { UiContext } from '../shell/context';
 import { createInTextProperties, shownPaint, writtenPaint } from './in_text_properties';
+import type { KitChoice } from '../kit/dropdown';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -15,6 +16,7 @@ const rect: TextObject = {
     free: true,
     inLine: false,
     sized: true,
+    outlined: false,
     source: [0, 60],
     options: [
         ['anchor', 'free', 12],
@@ -24,6 +26,8 @@ const rect: TextObject = {
         ['stroke', '(r: 200, g: 0, b: 16)', 50],
     ],
 };
+// As it is drawn: no paint, its default outline in force.
+const plain: TextObject = { ...rect, figure: 2, outlined: true, options: [] };
 // A visual command's call in its line, which takes no option of its own but where it stands.
 const call: TextObject = {
     ...rect,
@@ -55,7 +59,7 @@ function setup(answer: Outcome) {
     const values = [{ id: 'rust', spelled: '(r: 180, g: 80, b: 40)' }];
     writers.model.set({
         publishing: { key, graph: { values, pages: [{ id: '@page1' }] } as never },
-        textObjects: { key, objects: [rect, call] },
+        textObjects: { key, objects: [rect, call, plain] },
     });
     const select = (o: TextObject) =>
         writers.selection.set({
@@ -73,7 +77,7 @@ function setup(answer: Outcome) {
 const field = (root: HTMLElement, test: string) =>
     root.querySelector<HTMLElement>(`[data-test="${test}"]`)!;
 const control = (root: HTMLElement, test: string) =>
-    field(root, test).querySelector<HTMLInputElement | HTMLSelectElement>('input, select')!;
+    field(root, test).querySelector<HTMLInputElement | KitChoice>('input, .kit-dropdown__trigger')!;
 
 test('a free shape shows its options as written, and a field writes its one option', async (root) => {
     const { ui, ran, select } = setup({ kind: 'ok' });
@@ -104,6 +108,29 @@ test('a free shape shows its options as written, and a field writes its one opti
             ['object.set-in-text', { key: 'body 0', name: 'anchor', value: 'above' }],
         ]),
         'one command per field, in order',
+    );
+    properties.destroy();
+});
+
+test("a shape's default outline shows muted in Stroke, and None takes it away", async (root) => {
+    const { ui, ran, select } = setup({ kind: 'ok' });
+    const properties = createInTextProperties(ui);
+    root.append(properties.root);
+    select(plain);
+    await settle();
+    const fill = field(properties.root, 'in-text.fill');
+    const stroke = field(properties.root, 'in-text.stroke');
+    assert.ok(fill.hasAttribute('data-none'), 'no fill');
+    assert.ok(stroke.hasAttribute('data-in-force'), 'the outline is in force, not written');
+    const well = stroke.querySelector('button')!;
+    assert.equal(well.getAttribute('aria-label'), 'Stroke: black', 'and is named');
+    well.click();
+    stroke.querySelector<HTMLButtonElement>('.kit-colour-well__swatch[data-none]')!.click();
+    await settle();
+    assert.equal(
+        JSON.stringify(ran),
+        JSON.stringify([['object.set-in-text', { key: 'body 2', name: 'stroke', value: 'none' }]]),
+        'None is written',
     );
     properties.destroy();
 });
