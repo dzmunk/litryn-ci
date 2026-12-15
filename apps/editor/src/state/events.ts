@@ -41,6 +41,12 @@ export interface ReferencePick {
     shown: string;
     choose(index: number, shown: string): void;
 }
+/** Insert › Date…: each format as it prints today, and what to do with the person's choice, a
+ * row's index and whether it updates when the document opens. */
+export interface DatePick {
+    rows: readonly string[];
+    choose(index: number, update: boolean): void;
+}
 /** A menu verb for the owner that acts on it, with where to say why it did nothing ('' when
  * it acted). */
 interface Verb<A> {
@@ -70,6 +76,11 @@ type EditorEvents = {
     'open-page-find': boolean;
     /** Opens the Reference dialog on these targets. */
     'pick-reference': ReferencePick;
+    /** Opens the Date dialog on these formats. */
+    'pick-date': DatePick;
+    /** Insert › Header or Footer: Properties' Header and footer section takes the keyboard in the
+     * document's field. */
+    'edit-margin-text': 'header' | 'footer';
 };
 
 export interface Events<E extends Record<string, unknown> = EditorEvents> {

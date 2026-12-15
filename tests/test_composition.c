@@ -3520,7 +3520,7 @@ static bool fit_actions(void)
     snprintf(t.name, sizeof(t.name), "%s", "both");
     CHECK(plan_is(FIT_WITH("wrap:bounds"), &t.q, FIT_WITH("wrap-side: both, wrap:bounds"), NULL));
     snprintf(t.name, sizeof(t.name), "%s", "inside");
-    CHECK(plan_refuses(FIT_WITH("wrap:bounds"), &t.q, LITRYN_PUBLISHING_TREE_GEOMETRY, NULL));
+    CHECK(plan_is(FIT_WITH("wrap:bounds"), &t.q, FIT_WITH("wrap-side: inside, wrap:bounds"), NULL));
     snprintf(t.name, sizeof(t.name), "%s", "largest");
     CHECK(plan_is(FIT_WITH("wrap:bounds,wrap-side:both"), &t.q, FIT_WITH("wrap:bounds"), NULL));
     /* Over a wrap, gap and side its object style gives: the group's own `wrap: none` (its own
@@ -5527,12 +5527,9 @@ static bool written_defaults(void)
                      LITRYN_PUBLISHING_HINT_GROUP_ARRANGE, "2){"));
     CHECK(ready_doc(&d, "\\document(binding:none)\n" BODY("")));
     doc_close(&d);
-    /* Unbound as when left out: sides need a binding. */
-    doc unbound;
-    CHECK(doc_open(&unbound, "\\document(binding:none)\n\\paginate(t,margin:(inside:1in)){x}\n"));
-    graph_first_problem(&unbound.report);
-    CHECK(unbound.report.outcome == no && unbound.report.hint == LITRYN_PUBLISHING_HINT_INSETS);
-    doc_close(&unbound);
+    /* Unbound as when left out: its pages have no side to break to. */
+    CHECK(refused_at("\\document(binding:none)\n\\style(s,break-before:left)\n" BODY(""), no,
+                     LITRYN_PUBLISHING_HINT_SIDE_BREAK, "left)"));
 
 #define ALONG(options) \
     PAGE "{\\frame(f,x:0in,y:0in,along:\\path{\\move(x:0in,y:0in) \\to(x:3in,y:0in)}" options \

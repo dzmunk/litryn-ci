@@ -8,6 +8,7 @@ import * as p from '../edits/picture_source';
 import * as v from '../edits/vocabulary_source';
 import { breakChanges } from '../edits/break_source';
 import type { CommandContext } from './registry';
+import { loadPart } from '../state/code_parts';
 import { formatRefusal } from '../core/visual_formats';
 import { ChangeRefused } from '../core/session_publishing';
 import { refusal, say, shown } from '../messages/say';
@@ -129,6 +130,11 @@ export async function mergeCells(context: CommandContext) {
 export function insertStructure(context: CommandContext, name: string) {
     if (name === 'list' || name === 'numbered-list' || name === 'quote')
         return paragraphKind(context, name);
+    // A title is its own part: the first view draws only Insert's label.
+    if (name === 'title')
+        return loadPart(() => import('../edits/title_source')).then((m) =>
+            editHere(context, m.titleChanges, 'input.vocabulary'),
+        );
     return editHere(context, STRUCTURES[name]!, 'input.vocabulary');
 }
 
