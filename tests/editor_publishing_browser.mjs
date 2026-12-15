@@ -127,7 +127,7 @@ try {
         // controls take the replies at once and render in a microtask.
         const installObservations = () =>
             b.evaluate(
-                `(()=>{window.publishingGestures=[];const log=(event)=>{const t=event.target;if(t.closest?.(${jsHook('properties.panel')})||t.matches?.(${jsHook('properties.toggle')})){publishingGestures.push({type:event.type,trusted:event.isTrusted,id:t.id,value:t.value,key:event.key,disabled:t.disabled,active:document.activeElement?.id});if(publishingGestures.length>64)publishingGestures.shift();}};for(const type of ['pointerdown','click','keydown','input','change','submit'])document.addEventListener(type,log,true);const original=window.fetch;window.publishingRequests=[];window.publishingPending=new Set();let sequence=0;window.fetch=async(...args)=>{const route=String(args[0]),id=++sequence,body=args[1]?.body?JSON.parse(args[1].body):null,log=(phase)=>{publishingRequests.push({id,route,phase,body,ms:performance.now()});if(publishingRequests.length>100)publishingRequests.shift();};if(route==='state')return original(...args);publishingPending.add(id);log('start');try{const response=await original(...args);if(route.endsWith('/update.bin')&&window.holdFrameUpdate){window.holdFrameUpdate=false;await new Promise(resolve=>window.releaseFrameUpdate=resolve);}if(route==='format-state'&&body.revision===window.holdFrameFormatRevision){window.holdFrameFormatRevision=null;window.frameFormatHeld={body};await new Promise(resolve=>window.releaseFrameFormat=resolve);}if(route==='format-state'){const json=response.json.bind(response);response.json=async()=>{const value=await json();log('body');if(body.wrapper===1)window.lastConsumedFormat={...body,ms:performance.now()};if(body.wrapper===2)setTimeout(()=>{installedFormats.push({...body,installedMs:performance.now()});if(installedFormats.length>32)installedFormats.shift();});return value;};}return response;}finally{publishingPending.delete(id);log('complete');}};window.installedFormats=[];window.frameEvents=[];window.frameObserved=new WeakSet();})()`,
+                `(()=>{window.publishingGestures=[];const log=(event)=>{const t=event.target;if(t.closest?.(${jsHook('properties.panel')})||t.matches?.(${jsHook('properties.toggle')})){publishingGestures.push({type:event.type,trusted:event.isTrusted,id:t.id,value:t.value,key:event.key,disabled:t.disabled,active:document.activeElement?.id});if(publishingGestures.length>64)publishingGestures.shift();}};for(const type of ['pointerdown','click','keydown','input','change','submit'])document.addEventListener(type,log,true);const original=window.fetch;window.publishingRequests=[];window.publishingPending=new Set();let sequence=0;window.fetch=async(...args)=>{const route=String(args[0]),id=++sequence,body=args[1]?.body?JSON.parse(args[1].body):null,log=(phase)=>{publishingRequests.push({id,route,phase,body,ms:performance.now()});if(publishingRequests.length>100)publishingRequests.shift();};if(route==='state')return original(...args);publishingPending.add(id);log('start');try{const response=await original(...args);if(route==='render'&&window.holdFrameRender){window.holdFrameRender=false;await new Promise(resolve=>window.releaseFrameUpdate=resolve);}if(route.endsWith('/update.bin')&&window.holdFrameUpdate){window.holdFrameUpdate=false;await new Promise(resolve=>window.releaseFrameUpdate=resolve);}if(route==='format-state'&&body.revision===window.holdFrameFormatRevision){window.holdFrameFormatRevision=null;window.frameFormatHeld={body};await new Promise(resolve=>window.releaseFrameFormat=resolve);}if(route==='format-state'){const json=response.json.bind(response);response.json=async()=>{const value=await json();log('body');if(body.wrapper===1)window.lastConsumedFormat={...body,ms:performance.now()};if(body.wrapper===2)setTimeout(()=>{installedFormats.push({...body,installedMs:performance.now()});if(installedFormats.length>32)installedFormats.shift();});return value;};}return response;}finally{publishingPending.delete(id);log('complete');}};window.installedFormats=[];window.frameEvents=[];window.frameObserved=new WeakSet();})()`,
             );
         let stage = 'startup';
         try {
@@ -770,10 +770,11 @@ try {
             assert.equal(await b.evaluate('frameFormatHeld.body.revision'), held.revision);
             gesture = await framePoint();
             await b.click(gesture.start.x, gesture.start.y);
-            // The press on the handle left standing waits for the query, shown busy on the frame:
-            // it is neither refused nor applied meanwhile.
+            // The press on the handle left standing is neither refused nor applied while the query
+            // runs. It starts at once when the canvas already stood on the Undo's publication as
+            // the query began, and otherwise waits, shown busy on the frame; the record says which.
             const lead = `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-frame="lead"]')`;
-            assert.equal(await b.evaluate(`${lead}.getAttribute('aria-busy')`), 'true');
+            const pressWaited = (await b.evaluate(`${lead}.getAttribute('aria-busy')`)) === 'true';
             assert.equal(
                 await b.evaluate(`document.querySelector(${jsHook('canvas.error')}).textContent`),
                 '',
@@ -786,6 +787,7 @@ try {
                     stage: 'frame-query-wait',
                     route,
                     browser: b.version,
+                    waited: pressWaited,
                     revision: held.revision,
                     publication: held.artifact.publication,
                     query: await b.evaluate('frameFormatHeld.body'),
@@ -810,6 +812,168 @@ try {
             );
             assert.equal((await state()).source, held.source);
             assert.equal((await state()).cursor, held.cursor);
+            // A drag made while the session reads, or while the publication it was made on gives
+            // way to the next, is not lost: not when its button is lifted before the answer, not
+            // when the answer comes between its last move and its release, which moves no more.
+            // Escape gives it up.
+            const moved = composedSource.replace(
+                'x: 1in, y: 1in, width: 3in',
+                'x: 90pt, y: 90pt, width: 3in',
+            );
+            const resized = composedSource.replace(
+                'width: 3in, height: 1in',
+                'width: 234pt, height: 90pt',
+            );
+            const nothingSaid = async () =>
+                assert.equal(
+                    await b.evaluate(
+                        `document.querySelector(${jsHook('canvas.error')}).textContent`,
+                    ),
+                    '',
+                    stage,
+                );
+            // Undoes a nudge, and holds either the read that follows its publication or that
+            // publication on its way to the page, installed in place or (`page`) as a new page
+            // frame, where the pointer cannot be captured again. Whether a press during the read
+            // starts at once or waits for the page depends on whether the canvas stood on that
+            // publication when the read began; each case says which it met, and either way the
+            // drag must land once.
+            const nudgeUndone = async (work) => {
+                const point = await framePoint();
+                await b.click(point.start.x, point.start.y);
+                await b.key('ArrowRight');
+                await b.wait(async () => (await state()).cursor === complete.cursor + 1);
+                await ready();
+                await canvasReady();
+                const revision = String(BigInt((await state()).revision) + 1n);
+                await b.evaluate(
+                    `(()=>{window.frameFormatHeld=window.releaseFrameFormat=window.releaseFrameUpdate=null;window.holdFrameUpdate=${work !== 'page'};window.holdFrameRender=${work === 'page'};window.litrynFullPublication=${work === 'page'};window.holdFrameFormatRevision=${work === 'read' ? JSON.stringify(revision) : 'null'};})()`,
+                );
+                await click(hook('edit.undo'));
+                await b.wait(async () => (await state()).revision === revision);
+                if (work === 'read') {
+                    await releaseCanvasUpdate();
+                    await ready();
+                    await canvasReady(false);
+                    await b.wait(() => b.evaluate('!!window.frameFormatHeld'));
+                } else await b.wait(() => b.evaluate('!!window.releaseFrameUpdate'));
+            };
+            // The new page has the press, still down, and has heard nothing of its pointer. Its
+            // button comes up outside (off the window where the browser lets the pointer go, as
+            // Chrome does; on the shell around the page in Firefox, which drives no pointer off
+            // the window), or another press comes first. Either way the drag lands once or not
+            // at all, and nothing is left pressed: a press there afterwards moves nothing.
+            const carriedEnd = async (end, before, resize, answer) => {
+                await answer();
+                await b.wait(() =>
+                    b.evaluate(
+                        `(()=>{const g=${lead};return !g.hasAttribute('aria-busy')&&g.getAttribute('aria-pressed')==='true'})()`,
+                    ),
+                );
+                if (end === 'outside') {
+                    const out = b.firefox
+                        ? await b.evaluate(
+                              `(()=>{const r=document.querySelector(${jsHook('preview.frame')}).getBoundingClientRect();return r.left>20?{x:r.left/2,y:r.top+r.height/2}:{x:r.left+r.width/2,y:Math.max(2,r.top/2)}})()`,
+                          )
+                        : { x: -40, y: -40 };
+                    await b.holdMove(out);
+                    await b.release(out);
+                }
+                await b.click(gesture.start.x, gesture.start.y);
+                await b.wait(() => b.evaluate('publishingPending.size===0'));
+                await ready();
+                await canvasReady();
+                const settled = await state();
+                const commits = Number(settled.highWater) - Number(before.highWater);
+                if (end === 'second') {
+                    // The other press ends the drag where it went: landed once, exactly.
+                    assert.equal(settled.projection, resize ? resized : moved, stage);
+                    assert.equal(commits, 1, stage);
+                } else assert(commits === 0 || commits === 1, `${stage}: ${commits} commits`);
+                await b.click(gesture.start.x, gesture.start.y);
+                await b.wait(() => b.evaluate('publishingPending.size===0'));
+                await ready();
+                assert.equal(
+                    (await state()).highWater,
+                    settled.highWater,
+                    `${stage}: left pressed`,
+                );
+                assert.equal(await b.evaluate(`${lead}.hasAttribute('aria-busy')`), false, stage);
+                if (commits) {
+                    await undoExact(complete.source, true);
+                    await canvasReady();
+                }
+                await nothingSaid();
+                await b.evaluate('window.litrynFullPublication=false');
+                return commits;
+            };
+            for (const work of ['read', 'publication', 'page'])
+                for (const resize of [false, true])
+                    for (const end of [
+                        ...['released', 'answered', 'escape'],
+                        ...(work === 'page' ? ['outside', 'second'] : []),
+                    ]) {
+                        stage = `canvas-drag-held-${work}-${resize ? 'resize' : 'move'}-${end}`;
+                        await nudgeUndone(work);
+                        const before = await state();
+                        const answer = async () => {
+                            await b.evaluate(
+                                work === 'read' ? 'releaseFrameFormat()' : 'releaseFrameUpdate()',
+                            );
+                            await b.wait(() => b.evaluate('publishingPending.size===0'));
+                            await ready();
+                        };
+                        gesture = await framePoint(resize);
+                        await b.hold(gesture.start);
+                        await b.holdMove(gesture.end);
+                        const waited = await b.evaluate(`${lead}.getAttribute('aria-busy')`);
+                        if (work !== 'read') assert.equal(waited, 'true', stage);
+                        if (end === 'outside' || end === 'second') {
+                            const commits = await carriedEnd(end, before, resize, answer);
+                            console.log(
+                                JSON.stringify({ stage, route, browser: b.version, commits }),
+                            );
+                            continue;
+                        }
+                        if (end === 'answered') {
+                            await answer();
+                            await b.wait(() =>
+                                b.evaluate(
+                                    `(()=>{const g=${lead};return !g.hasAttribute('aria-busy')&&g.getAttribute('aria-pressed')==='true'})()`,
+                                ),
+                            );
+                            assert.equal((await state()).source, before.source, stage);
+                            await b.release(gesture.end);
+                        } else {
+                            if (end === 'escape') await b.key('Escape');
+                            await b.release(gesture.end);
+                            assert.equal((await state()).source, before.source, stage);
+                            assert.equal((await state()).highWater, before.highWater, stage);
+                            await answer();
+                        }
+                        if (end === 'escape') {
+                            await canvasReady();
+                            assert.equal(
+                                await b.evaluate(`${lead}.hasAttribute('aria-busy')`),
+                                false,
+                                stage,
+                            );
+                            assert.equal((await state()).source, before.source, stage);
+                            assert.equal((await state()).highWater, before.highWater, stage);
+                        } else {
+                            const expected = resize ? resized : moved;
+                            await b.wait(async () => (await state()).projection === expected);
+                            await ready();
+                            assert.equal((await state()).cursor, complete.cursor + 1, stage);
+                            await undoExact(complete.source, true);
+                            await canvasReady();
+                        }
+                        await nothingSaid();
+                        await b.evaluate('window.litrynFullPublication=false');
+                        console.log(
+                            JSON.stringify({ stage, route, browser: b.version, waited: !!waited }),
+                        );
+                    }
             stage = 'canvas-frame-keyboard';
             gesture = await framePoint();
             await b.click(gesture.start.x, gesture.start.y);

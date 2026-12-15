@@ -1,7 +1,8 @@
 // An object handle's gestures: a press selects the object and starts a drag (the corner handle a
-// resize), the drag shows its exact displacement, and the release commits it once. A press while
-// the publication is not current waits for the next one (installation.ts `Press`). Enter or a
-// double click edits a frame's text; Delete and Ctrl+D delete and duplicate; the arrows nudge,
+// resize), the drag shows its exact displacement, and the release commits it once. A read in
+// flight changes neither the publication nor the source, so a press starts through it. While the
+// publication is not current a press waits for the next one with the drag made meanwhile
+// (installation.ts `Press`), on the new page too. Enter or a double click edits a frame's text; Delete and Ctrl+D delete and duplicate; the arrows nudge,
 // Alt+arrows resize, Shift takes an eighth of an inch.
 import {
     fittingGroup,
@@ -17,6 +18,9 @@ import { refusal, say, shown } from '../../messages/say';
 import type { Press } from './installation';
 import type { Handles } from './object_handles';
 import { pagePoint } from './svg';
+import { carryPress, elsewhere, watchEscape } from './waiting_press';
+
+type At = { clientX: number; clientY: number };
 
 type ObjectHandle = {
     object: CanvasObject;
@@ -37,16 +41,7 @@ export function bindObject(h: Handles, o: ObjectHandle) {
     });
     h.gestures.starts.set(objectKey(o.object), (waited) => {
         if (h.gestures.drag) inst.report(say('canvas.finish-gesture'));
-        else
-            begin(
-                h,
-                o,
-                waited.pointer,
-                { clientX: waited.x, clientY: waited.y },
-                waited.resize,
-                waited.down,
-                waited.keyboard,
-            );
+        else taken(h, o, waited);
     });
     o.layer.addEventListener('pointermove', (event) => move(h, o, event), { signal });
     o.layer.addEventListener('pointerup', (event) => finish(h, o, event), { signal });
@@ -72,7 +67,7 @@ function press(h: Handles, o: ObjectHandle, event: PointerEvent) {
     if (!event.isTrusted || event.button !== 0) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (!h.inst.current()) wait(h, o, event, event.target === o.handle);
+    if (!h.inst.kept()) wait(h, o, event, event.target === o.handle);
     else if (h.gestures.drag) h.inst.report(say('canvas.finish-gesture'));
     else begin(h, o, event.pointerId, event, event.target === o.handle);
 }
@@ -83,20 +78,65 @@ function begin(
     h: Handles,
     o: ObjectHandle,
     pointer: number,
-    at: { clientX: number; clientY: number },
+    at: At,
     resize: boolean,
-    down = true,
     keyboard = true,
+    carry?: () => void,
 ) {
     h.choose(o.object);
     if (keyboard) o.layer.focus({ preventScroll: true });
-    if (!down) return;
     try {
-        const p = pagePoint(o.page, at);
-        h.gestures.drag = { pointer, frame: o.object, resize, x: p.x, y: p.y, dx: 0, dy: 0 };
+        grab(h, o, pointer, at, resize);
+        if (carry) return void carry();
         o.layer.setPointerCapture(pointer);
         // A pointer released while the press waited takes no gesture.
         if (!o.layer.hasPointerCapture(pointer)) h.gestures.drag = null;
+    } catch (error) {
+        h.gestures.drag = null;
+        h.inst.report(shown(error));
+    }
+}
+
+function grab(h: Handles, o: ObjectHandle, pointer: number, at: At, resize: boolean) {
+    const p = pagePoint(o.page, at);
+    h.gestures.drag = { pointer, frame: o.object, resize, x: p.x, y: p.y, dx: 0, dy: 0 };
+}
+
+// A press that waited, taken by this installation's object, with the way the pointer went
+// meanwhile: still down, the drag goes on from there; released, it is committed.
+function taken(h: Handles, o: ObjectHandle, press: Press) {
+    const at = { clientX: press.x, clientY: press.y };
+    const to = press.to && { clientX: press.to.x, clientY: press.to.y };
+    if (press.down) {
+        const carry = () =>
+            carryPress(
+                h.inst,
+                o.layer.ownerDocument,
+                press,
+                () => h.gestures.drag?.frame === o.object,
+                (e) => move(h, o, e),
+                (e) => finish(h, o, e),
+                (e) => lost(h, o, 'pointercancel', e),
+            );
+        begin(
+            h,
+            o,
+            press.pointer,
+            at,
+            press.resize,
+            press.keyboard,
+            elsewhere(press, o.layer) ? carry : undefined,
+        );
+        if (to && h.gestures.drag) follow(h, o, to);
+        return;
+    }
+    h.choose(o.object);
+    if (press.keyboard) o.layer.focus({ preventScroll: true });
+    if (!to) return;
+    try {
+        grab(h, o, press.pointer, at, press.resize);
+        follow(h, o, to);
+        commit(h, o);
     } catch (error) {
         h.gestures.drag = null;
         h.inst.report(shown(error));
@@ -118,6 +158,7 @@ function wait(h: Handles, o: ObjectHandle, event: PointerEvent, resize: boolean)
         if (event.target !== host) waiting.keyboard = false;
     };
     outside?.addEventListener('focusin', moved, true);
+    const escape = watchEscape(gestures, o.layer);
     const waiting: Press = {
         key: objectKey(o.object),
         shape: treeShape(context.graph),
@@ -135,6 +176,7 @@ function wait(h: Handles, o: ObjectHandle, event: PointerEvent, resize: boolean)
             if (gestures.waiting === waiting) gestures.release(say('editor.still-updating'));
         }, 10000),
         restore() {
+            escape();
             outside?.removeEventListener('focusin', moved, true);
             [o.rect.style.cursor, o.handle.style.cursor] = cursors;
             o.layer.removeAttribute('aria-busy');
@@ -151,17 +193,30 @@ function wait(h: Handles, o: ObjectHandle, event: PointerEvent, resize: boolean)
     }
 }
 
+const waitsFor = (h: Handles, o: ObjectHandle, event: PointerEvent) => {
+    const waiting = h.gestures.waiting;
+    return waiting?.layer === o.layer && waiting.pointer === event.pointerId ? waiting : null;
+};
+
 function move(h: Handles, o: ObjectHandle, event: PointerEvent) {
-    const drag = h.gestures.drag;
-    if (!drag || drag.frame !== o.object || drag.pointer !== event.pointerId) return;
+    const waiting = waitsFor(h, o, event);
+    if (waiting?.down) waiting.to = { x: event.clientX, y: event.clientY };
+    const held = h.gestures.drag;
+    if (!held || held.frame !== o.object || held.pointer !== event.pointerId) return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    follow(h, o, event);
+}
+
+// Takes the drag under way to `to`, drawn there; one it cannot take ends, and says why.
+function follow(h: Handles, o: ObjectHandle, to: At) {
+    const drag = h.gestures.drag!;
     const graph = h.inst.context.graph;
     try {
         if (!h.inst.kept()) throw refusal('editor.changed-meanwhile');
         // The pointer maps back through the object's matrix: an exact delta in the coordinates
         // its source values use.
-        const at = pagePoint(o.page, event);
+        const at = pagePoint(o.page, to);
         const { dx, dy } = localSteps(o.world, drag, at);
         // A move is committed in its parent's coordinates, shown in its own: an image's fitting
         // group's parent's when that group is what moves.
@@ -180,24 +235,36 @@ function move(h: Handles, o: ObjectHandle, event: PointerEvent) {
 }
 
 function finish(h: Handles, o: ObjectHandle, event: PointerEvent) {
-    const { gestures } = h;
-    if (gestures.waiting?.layer === o.layer && gestures.waiting.pointer === event.pointerId)
-        gestures.waiting.down = false;
-    const drag = gestures.drag;
+    const waiting = waitsFor(h, o, event);
+    if (waiting) {
+        waiting.down = false;
+        waiting.to = { x: event.clientX, y: event.clientY };
+    }
+    const drag = h.gestures.drag;
     if (!drag || drag.frame !== o.object || drag.pointer !== event.pointerId) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    gestures.drag = null;
+    commit(h, o, event.pointerId);
+}
+
+// Ends the drag under way and sends where it went, once; one that went nowhere sends nothing.
+function commit(h: Handles, o: ObjectHandle, pointer?: number) {
+    const drag = h.gestures.drag;
+    if (!drag) return;
+    h.gestures.drag = null;
     o.draw();
-    if (o.layer.hasPointerCapture(event.pointerId)) o.layer.releasePointerCapture(event.pointerId);
+    if (pointer !== undefined && o.layer.hasPointerCapture(pointer))
+        o.layer.releasePointerCapture(pointer);
     if (drag.dx || drag.dy) h.publish(o.object, drag.dx, drag.dy, drag.resize);
 }
 
 function lost(h: Handles, o: ObjectHandle, type: string, event: PointerEvent) {
     const { gestures } = h;
-    const waiting = gestures.waiting;
-    if (type === 'pointercancel' && waiting?.layer === o.layer)
-        if (waiting.pointer === event.pointerId) waiting.down = false;
+    const waiting = waitsFor(h, o, event);
+    if (waiting && type === 'pointercancel') {
+        waiting.down = false;
+        delete waiting.to;
+    }
     if (gestures.drag?.frame !== o.object || gestures.drag.pointer !== event.pointerId) return;
     gestures.drag = null;
     o.draw();

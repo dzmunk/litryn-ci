@@ -16,7 +16,7 @@ import { refusal, say, shown } from '../../messages/say';
 import type { PublishingChange, PublishingState } from '../../protocol';
 import { cropView, type CropPart, type CropView } from './crop_view';
 import type { Gestures, Installation, Press } from './installation';
-import { waitPress, waitingEnded } from './waiting_press';
+import { carryPress, elsewhere, waitPress, waitingEnded } from './waiting_press';
 import { pagePoint } from './svg';
 
 type Image = PublishingState['images'][number];
@@ -112,11 +112,13 @@ function begin(
     part: CropPart,
     pointer: number,
     at: { clientX: number; clientY: number },
+    carry?: () => void,
 ) {
     try {
         const p = pagePoint(c.page, at);
         c.gestures.crop = { pointer, x: p.x, y: p.y };
         c.active = part;
+        if (carry) return carry();
         c.view.layer.setPointerCapture(pointer);
         // A pointer released while the press waited takes no gesture here.
         if (!c.view.layer.hasPointerCapture(pointer)) settle(c);
@@ -130,7 +132,27 @@ function begin(
 // released meanwhile, the drag it made is committed here.
 function taken(c: Cropping, part: CropPart, press: Press) {
     if (c.gestures.crop) return c.inst.report(say('canvas.finish-gesture'));
-    if (press.down) return begin(c, part, press.pointer, { clientX: press.x, clientY: press.y });
+    if (press.down) {
+        // Taken on a new page, the pointer is followed there (waiting_press.ts `carryPress`).
+        const carry = () =>
+            carryPress(
+                c.inst,
+                c.view.layer.ownerDocument,
+                press,
+                () => !!c.gestures.crop,
+                (e) => move(c, e),
+                (e) => finish(c, e),
+                (e) => lost(c, e),
+            );
+        const at = { clientX: press.x, clientY: press.y };
+        return begin(
+            c,
+            part,
+            press.pointer,
+            at,
+            elsewhere(press, c.view.layer) ? carry : undefined,
+        );
+    }
     if (!press.to) return;
     try {
         const from = pagePoint(c.page, { clientX: press.x, clientY: press.y });
