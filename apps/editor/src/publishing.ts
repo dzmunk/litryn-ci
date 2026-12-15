@@ -6,7 +6,7 @@ import { EditorView } from '@codemirror/view';
 import type { createLayersPanel } from './layers_panel';
 import { createOutlinePanel } from './outline_panel';
 import { restoredTarget, type Restored } from './edits/history_object';
-import { showRestored, watchChoice } from './ui/canvas/show_object';
+import { showAdded, showRestored, watchChoice } from './ui/canvas/show_object';
 import { objectByKey, objectChange, type CanvasObject } from './edits/object_change';
 import { createCanvasOverlay, type CanvasContext, type CanvasTool } from './ui/canvas/overlay';
 import { $ } from './dom';
@@ -64,7 +64,6 @@ import { refusal, say, shown } from './messages/say';
 import { keepOptions, writeDisabled } from './ui/kit/steady';
 import { base64Encode } from './edits/base64';
 import { loadPart } from './state/code_parts';
-import { marginOverset } from './ui/properties/header_footer_facts';
 
 const frameFields: FrameField[] = ['x', 'y', 'width', 'height', 'inset', 'gutter'];
 // Parse UI quantities exactly. Native schema/planning still owns geometry.
@@ -353,7 +352,7 @@ export function createPublishing(
     // disables that list and would end the gesture). Until it is read, and for text no story ID
     // names (a frame's own), the composer control is off.
     const addressable = (story: string) =>
-        /^@@paginate[1-9][0-9]{0,5}$/.test(story) ||
+        /^@@paginate[1-9][0-9]*$/.test(story) ||
         (story.length < 64 && /^[A-Za-z_][A-Za-z0-9_-]*$/.test(story));
     const composerWanted = () =>
         ports.current && choice.value ? `${sourceKey()}:${choice.value}` : '';
@@ -644,16 +643,14 @@ export function createPublishing(
                     story,
                 ) + ' ';
             if (report.readonly) {
-                label.textContent =
-                    marginOverset(report) ??
-                    say(
-                        report.overset === true
-                            ? 'publishing.repeat-overset'
-                            : report.overset === false
-                              ? 'publishing.repeat-fits'
-                              : 'publishing.repeat-composing',
-                        story,
-                    );
+                label.textContent = say(
+                    report.overset === true
+                        ? 'publishing.repeat-overset'
+                        : report.overset === false
+                          ? 'publishing.repeat-fits'
+                          : 'publishing.repeat-composing',
+                    story,
+                );
                 li.append(label);
                 list.append(li);
                 continue;
@@ -1594,8 +1591,7 @@ export function createPublishing(
         else if (target) await ports.commands.run('object.select-in-text', target.key);
         const page =
             object?.page ?? objects?.find((o) => `${o.story} ${o.figure}` === target?.key)?.page;
-        const doc = ports.frame.contentDocument;
-        if (target && doc) requestAnimationFrame(() => showRestored(doc, target, page ?? null));
+        if (target) requestAnimationFrame(() => showRestored(ports.frame, target, page ?? null));
     }
     const canvas = createCanvasOverlay({
         context: canvasContext,
@@ -3481,9 +3477,10 @@ export function createPublishing(
         $('publishing-canvas-error').textContent || say(key);
     async function addPage() {
         if (!selectedPage) return say('editor.no-document');
-        return (await workspaceChange({ kind: 'page-create', pageId: selectedPage }))
-            ? ''
-            : refusedWith('publishing.page-not-added');
+        const add = () => workspaceChange({ kind: 'page-create', pageId: selectedPage });
+        const read = () => graphOf(sourceKey());
+        const added = await showAdded(() => ports.frame, add, read);
+        return added ? '' : refusedWith('publishing.page-not-added');
     }
     for (const id of ['page-add', 'pages-add'])
         $(id).addEventListener('click', () => void addPage());

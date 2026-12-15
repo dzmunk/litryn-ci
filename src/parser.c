@@ -35,16 +35,6 @@ typedef enum command_flow
     COMMAND_FLOW_PRESENTATION
 } command_flow;
 
-/* Where a `{` opens text as a value: in `header:` and `footer:` of a page's owner (LANGUAGE
- * "Headers and footers"), written there or at a key of their record. */
-typedef enum text_value
-{
-    TEXT_VALUE_NONE,
-    TEXT_VALUE_OPTIONS, /* The next arguments are such an owner's. */
-    TEXT_VALUE_OPTION,  /* The next value is the option's: text, or a record of it by key. */
-    TEXT_VALUE_KEY      /* The next value is that record's key's. */
-} text_value;
-
 /* Recursive activations retain owning node/open offset and Content boundary;
  * this bounded delimiter stack identifies ancestor closers. Binding context is
  * restored on return, so sibling recovery never searches previous nodes. */
@@ -66,8 +56,7 @@ typedef struct parser
     bool inline_text;      /* The innermost open body is inline text. */
     bool neutral_disabled; /* Private matched full-scanner benchmark control. */
     bool value_call;       /* The next construct is a call written as an option value. */
-    text_value text;
-    bool unremembered; /* Private comparison control: look ahead without the memo. */
+    bool unremembered;     /* Private comparison control: look ahead without the memo. */
 } parser;
 
 /* Whether `\\space`'s argument at [start, start + length) names a kind, around trivia. */
@@ -785,24 +774,6 @@ static litryn_syntax_kind literal_name_kind(litryn_parser_cursor cursor)
     return LITRYN_SYNTAX_SYMBOL;
 }
 
-/* Whether `\\document`, `\\paginate` or `\\page` stands at the cursor: a page's owner. */
-static bool page_owner_at(litryn_parser_cursor cursor)
-{
-    return exact_unqualified_command(cursor, "document", NULL) ||
-           exact_unqualified_command(cursor, "paginate", NULL) ||
-           exact_unqualified_command(cursor, "page", NULL);
-}
-
-/* Whether the name at the cursor is `header` or `footer`. */
-static bool text_option_at(litryn_parser_cursor cursor)
-{
-    const size_t start = cursor.position;
-    scan_name(&cursor);
-    const size_t length = cursor.position - start;
-    return litryn_parser_cursor_seek(&cursor, start) == LITRYN_OK && length == 6 &&
-           (litryn_parser_matches(cursor, "header") || litryn_parser_matches(cursor, "footer"));
-}
-
 static size_t parse_binding(parser *p)
 {
     const binding_context previous = p->binding;
@@ -856,7 +827,6 @@ static size_t parse_arguments(parser *p)
 {
     size_t id;
     bool need_separator = false;
-    const bool texts = p->text == TEXT_VALUE_OPTIONS;
     if (!enter(p, &id))
     {
         return id;
@@ -905,10 +875,8 @@ static size_t parse_arguments(parser *p)
             }
         }
         before = p->cursor.position;
-        p->text = TEXT_VALUE_NONE;
         if (named_ahead(p->cursor))
         {
-            p->text = texts && text_option_at(p->cursor) ? TEXT_VALUE_OPTION : TEXT_VALUE_NONE;
             attach(p, id, parse_binding(p));
         }
         else
@@ -940,8 +908,6 @@ static size_t parse_aggregate(parser *p)
     size_t elements = 0;
     size_t first_value = LITRYN_SYNTAX_NONE;
     bool had_comma = false;
-    const text_value text = p->text;
-    const text_value key = text == TEXT_VALUE_OPTION ? TEXT_VALUE_KEY : TEXT_VALUE_NONE;
     if (!enter(p, &id))
     {
         return id;
@@ -995,10 +961,8 @@ static size_t parse_aggregate(parser *p)
             }
         }
         before = p->cursor.position;
-        p->text = TEXT_VALUE_NONE;
         if (named_ahead(p->cursor))
         {
-            p->text = key;
             const size_t field = parse_binding(p);
             attach(p, id, field);
             if (!record)
@@ -1026,7 +990,6 @@ static size_t parse_aggregate(parser *p)
             recover_unit(p, id);
         }
     }
-    p->text = text;
     /* After a failed allocation `id` may name no node: nothing more is decided. */
     if (!list && !record && p->result == LITRYN_OK)
     {
@@ -1065,15 +1028,10 @@ static size_t parse_value_atom(parser *p)
     }
     else if (c == '{')
     {
-        /* Text in braces is no value but a header's or footer's (LANGUAGE §12): elsewhere retained
-         * and located for recovery. */
+        /* Text in braces is no value (LANGUAGE §12): retained and located for recovery. */
         const size_t start = p->cursor.position;
-        const bool text = p->text == TEXT_VALUE_OPTION || p->text == TEXT_VALUE_KEY;
         id = parse_content(p, false);
-        if (!text)
-        {
-            diagnose(p, id, LITRYN_SYNTAX_DIAG_CONTENT_VALUE, start, p->cursor.position - start);
-        }
+        diagnose(p, id, LITRYN_SYNTAX_DIAG_CONTENT_VALUE, start, p->cursor.position - start);
     }
     else if (c == '[' && literal_ahead(p, p->cursor))
     {
@@ -1650,8 +1608,6 @@ static size_t parse_construct(parser *p)
                        exact_unqualified_command(p->cursor, "color", NULL) ||
                        exact_unqualified_command(p->cursor, "nobreak", NULL);
     const content_flow body_flow = command_body_flow(p->cursor);
-    const text_value text = p->text;
-    const text_value options = page_owner_at(p->cursor) ? TEXT_VALUE_OPTIONS : TEXT_VALUE_NONE;
     const bool code_body = code_body_at(p->cursor);
     /* A `|` directly in a \\row's body ends a cell (LANGUAGE §8): by the built-in name only. */
     const bool row_body = exact_unqualified_command(p->cursor, "row", NULL);
@@ -1690,9 +1646,7 @@ static size_t parse_construct(parser *p)
     if (litryn_parser_peek(&look, 0) == '(')
     {
         trivia(p, id, false);
-        p->text = options;
         const size_t args = parse_arguments(p);
-        p->text = text;
         attach(p, id, args);
         space_arguments = args;
         if (lua && p->result == LITRYN_OK)
@@ -1891,15 +1845,15 @@ static size_t parse_prose_escape(parser *p)
     return id;
 }
 
-typedef struct physical_line
+/* The start of a line: its spaces and tabs end at `first_non_h`, and a blank line has nothing
+ * else before its newline (newline_length, 0 at the input's end). */
+typedef struct line_head
 {
     size_t start;
-    size_t content_end;
-    size_t end;
-    size_t newline_length;
     size_t first_non_h;
+    size_t newline_length;
     bool blank;
-} physical_line;
+} line_head;
 
 typedef enum content_block_kind
 {
@@ -1907,31 +1861,21 @@ typedef enum content_block_kind
     CONTENT_BLOCK_BLANK
 } content_block_kind;
 
-static physical_line inspect_line(litryn_parser_cursor cursor)
+/* Reads no further than the first byte that is not a space or tab: a paragraph of many
+ * constructs asks at each, and its lines may be long. */
+static line_head inspect_line(const parser *p, litryn_parser_cursor cursor)
 {
-    physical_line line = {0};
-    litryn_parser_cursor scan = cursor;
-    line.start = cursor.position;
-    while (litryn_parser_peek(&scan, 0) >= 0 && litryn_parser_newline(&scan) == 0)
+    line_head line = {.start = cursor.position};
+    int byte = litryn_parser_peek(&cursor, 0);
+    while (byte == ' ' || byte == '\t')
     {
-        litryn_parser_advance(&scan, 1);
+        litryn_parser_advance(&cursor, 1);
+        byte = litryn_parser_peek(&cursor, 0);
     }
-    line.content_end = scan.position;
-    line.newline_length = litryn_parser_newline(&scan);
-    line.end = line.content_end + line.newline_length;
-    scan = cursor;
-    line.first_non_h = scan.position;
-    while (line.first_non_h < line.content_end)
-    {
-        const int byte = litryn_parser_peek(&scan, 0);
-        if (byte != ' ' && byte != '\t')
-        {
-            break;
-        }
-        litryn_parser_advance(&scan, 1);
-        line.first_non_h = scan.position;
-    }
-    line.blank = line.first_non_h == line.content_end;
+    line.first_non_h = cursor.position;
+    p->tree->line_bytes += line.first_non_h - line.start + 1;
+    line.newline_length = litryn_parser_newline(&cursor);
+    line.blank = byte < 0 || line.newline_length != 0;
     return line;
 }
 
@@ -1949,12 +1893,12 @@ static bool paragraph_end_at(const parser *p)
         }
         litryn_parser_advance(&next, newline);
     }
-    return litryn_parser_peek(&next, 0) >= 0 && inspect_line(next).blank;
+    return litryn_parser_peek(&next, 0) >= 0 && inspect_line(p, next).blank;
 }
 
 static content_block_kind inspect_block(parser *p)
 {
-    return inspect_line(p->cursor).blank ? CONTENT_BLOCK_BLANK : CONTENT_BLOCK_PARAGRAPH;
+    return inspect_line(p, p->cursor).blank ? CONTENT_BLOCK_BLANK : CONTENT_BLOCK_PARAGRAPH;
 }
 
 typedef struct inline_state
@@ -2164,11 +2108,11 @@ static size_t parse_cell_separator(parser *p)
 
 static size_t parse_blank_line(parser *p)
 {
-    const physical_line line = inspect_line(p->cursor);
+    const line_head line = inspect_line(p, p->cursor);
     const size_t id = begin(p, LITRYN_SYNTAX_BLANK_LINE, p->cursor.position);
-    if (line.content_end != p->cursor.position)
+    if (line.first_non_h != p->cursor.position)
     {
-        leaf(p, id, LITRYN_SYNTAX_TRIVIA, line.content_end - p->cursor.position);
+        leaf(p, id, LITRYN_SYNTAX_TRIVIA, line.first_non_h - p->cursor.position);
     }
     if (line.newline_length != 0)
     {
@@ -2232,7 +2176,7 @@ static void skip_comment_lines(litryn_parser_cursor *cursor)
 
 static bool try_standalone(parser *p, size_t *out)
 {
-    const physical_line initial = inspect_line(p->cursor);
+    const line_head initial = inspect_line(p, p->cursor);
     const size_t id = begin(p, LITRYN_SYNTAX_STANDALONE_CONSTRUCT, p->cursor.position);
     if (initial.first_non_h != p->cursor.position)
     {
@@ -2264,8 +2208,8 @@ static bool try_standalone(parser *p, size_t *out)
  * indentation, not one whose flow is inline or presentation. */
 static bool standalone_candidate(const parser *p)
 {
-    const physical_line line = inspect_line(p->cursor);
-    if (line.first_non_h >= line.content_end)
+    const line_head line = inspect_line(p, p->cursor);
+    if (line.blank)
     {
         return false;
     }
@@ -2596,15 +2540,15 @@ static void content_child(parser *p, size_t parent, bool root, size_t start, con
                 break;
         }
     }
-    else if (p->cursor.row && inspect_line(p->cursor).blank)
+    else if (p->cursor.row && inspect_line(p, p->cursor).blank)
     {
         /* The rest of a row's line after its opening brace or a `|`: trivia, never a blank line
          * between paragraphs (LANGUAGE §8). */
-        const physical_line line = inspect_line(p->cursor);
+        const line_head line = inspect_line(p, p->cursor);
         child = begin(p, LITRYN_SYNTAX_TRIVIA, p->cursor.position);
-        if (line.content_end != p->cursor.position)
+        if (line.first_non_h != p->cursor.position)
         {
-            leaf(p, child, LITRYN_SYNTAX_TRIVIA, line.content_end - p->cursor.position);
+            leaf(p, child, LITRYN_SYNTAX_TRIVIA, line.first_non_h - p->cursor.position);
         }
         if (line.newline_length != 0)
         {
@@ -2614,7 +2558,7 @@ static void content_child(parser *p, size_t parent, bool root, size_t start, con
     }
     else
     {
-        child = !compact && inspect_line(p->cursor).blank
+        child = !compact && inspect_line(p, p->cursor).blank
                     ? parse_blank_line(p)
                     : parse_paragraph(p, root, &c.neutral_raw, &c.neutral_ending, owner);
     }
@@ -2650,8 +2594,6 @@ static size_t parse_content_flow(parser *p, bool root, content_flow flow)
     p->cursor.row = !root && p->body_row;
     const bool inline_text = !root && p->body_inline;
     const bool outer_inline = p->inline_text;
-    const text_value outer_text = p->text;
-    p->text = TEXT_VALUE_NONE;
     p->inline_text = inline_text;
     p->body_code = false;
     p->body_row = false;
@@ -2676,7 +2618,6 @@ static size_t parse_content_flow(parser *p, bool root, content_flow flow)
         content_child(p, id, root, start, flow, flow != CONTENT_FLOW_PRESENTATION);
     }
     p->inline_text = outer_inline;
-    p->text = outer_text;
     if (!root)
     {
         close_frame(p, id);
@@ -2780,6 +2721,7 @@ litryn_result litryn_syntax_tree_parse(litryn_syntax_tree *tree, const litryn_so
         staged.publication = tree->publication + 1;
         staged.token_publication = tokens->publication;
         staged.root = 0;
+        staged.test_line_bytes = builder.line_bytes;
         staged.stats = (litryn_incremental_stats){.bytes = staged.source_length,
                                                   .records = staged.records.total[1]};
         staged.stats.primary_publication = staged.records.work;

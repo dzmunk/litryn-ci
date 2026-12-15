@@ -1512,10 +1512,6 @@ static litryn_result collect(builder *b, litryn_authored_handle node, shape *out
         {
             return litryn_typography_collect_quote(b, node, out);
         }
-        if (fits && block && (!strcmp(spelling, "title") || !strcmp(spelling, "author")))
-        {
-            return litryn_typography_collect_title(b, node, spelling[0] == 'a', out);
-        }
         if (!fits || strcmp(spelling, block ? "block" : "format") != 0)
         {
             return structure_error(b, node);
@@ -3680,7 +3676,6 @@ static litryn_result finish_context(builder *b, litryn_authored_handle node, siz
         context->paragraph_scope = *out_context;
         context->paragraph_composition = out_shape->paragraph_composition;
         context->lone_placement = out_shape->align_written ? 0 : out_shape->lone_placement;
-        context->title_after = out_shape->title_after;
         /* Held again in the store, which outlives the graph and the build that named it. */
         context->paragraph_style = "";
         if (out_shape->paragraph_style && out_shape->paragraph_style[0])
@@ -3695,15 +3690,10 @@ static litryn_result finish_context(builder *b, litryn_authored_handle node, siz
         TRY(set_paragraph(b, *out_context, &out_shape->paragraph_defaults));
     }
     /* The paragraph after it takes no inherited first indent where its `indent-after` is false,
-     * a heading's, a title's and an author's unless set (LANGUAGE §4); an element only, never one
-     * its children copy. */
+     * a heading's unless set (LANGUAGE §4); an element only, never one its children copy. */
     ((litryn_typography_context *)b->result->store->contexts.data)[*out_context].unindent_next =
         out_shape->takes_indent_after &&
-        (out_shape->indent_after_set
-             ? !out_shape->indent_after
-             : out_shape->heading_level != 0 ||
-                   out_shape->semantic == LITRYN_TYPOGRAPHY_SEMANTIC_TITLE ||
-                   out_shape->semantic == LITRYN_TYPOGRAPHY_SEMANTIC_AUTHOR);
+        (out_shape->indent_after_set ? !out_shape->indent_after : out_shape->heading_level != 0);
     ((litryn_typography_context *)b->result->store->contexts.data)[*out_context].passed_over =
         out_shape->figure || out_shape->semantic == LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE;
     ((litryn_typography_context *)b->result->store->contexts.data)[*out_context].inner_block =
@@ -3896,59 +3886,6 @@ static litryn_result text_style_scope(builder *b, litryn_authored_handle style, 
     return finish_context(b, style, parent, &scope, out_context);
 }
 
-/* The scope a header's or a footer's text starts in (LANGUAGE "Headers and footers"), under its
- * root context `parent`: its `for: \\header` or `for: \\footer` styles, and what they leave unset
- * 0.85em, centred, or from the start where a paragraph holds a tab, whose first stop centres at
- * the middle and whose second ends at the end. */
-static litryn_result margin_text_scope(builder *b, bool footer, size_t parent, size_t *out_context)
-{
-    if (b->budget == NULL)
-    {
-        b->owner = (litryn_flow_owner){.domain = LITRYN_FLOW_AUTHORED,
-                                       .occurrence = b->result->store->contexts.length};
-    }
-    const litryn_authored_handle none = litryn_authored_handle_null();
-    shape scope = {.body_entry = LITRYN_TYPOGRAPHY_NONE,
-                   .body = none,
-                   .local_composition = none,
-                   .own_style = none,
-                   .label_value = none,
-                   .paragraph = true,
-                   .container = true,
-                   .look = {.size = {17, 20}}};
-    litryn_vector_clear(&b->candidates);
-    b->shape = &scope;
-    b->parent = parent;
-    b->note_key = 0;
-    TRY(litryn_typography_collect_for(b, footer ? "footer" : "header", 0, "", none, none,
-                                      &scope.paragraph_defaults, &scope.paragraph_style,
-                                      scope.look_set));
-    b->shape = NULL;
-    if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
-    {
-        return LITRYN_OK;
-    }
-    if (!scope.align_written)
-    {
-        if (!scope.paragraph_composition.present)
-        {
-            litryn_composition_resolution resolved;
-            TRY(litryn_typography_scope_composition(b, NULL, none, &resolved));
-            scope.paragraph_composition = resolved.spec;
-            scope.paragraph_composition.present = scope.paragraph_composition.optimized = true;
-        }
-        scope.paragraph_composition.justify = false;
-        scope.paragraph_composition.placement = LITRYN_COMPOSITION_PLACE_PARTS;
-        litryn_composition_settle(&scope.paragraph_composition);
-    }
-    if (!(scope.paragraph_defaults.specified & (1u << LITRYN_PUBLISHING_TAB_STOPS)))
-    {
-        scope.paragraph_defaults.specified |= 1u << LITRYN_PUBLISHING_TAB_STOPS;
-        scope.paragraph_defaults.tab_stops = LITRYN_TAB_LIST_EQUATION;
-    }
-    return finish_context(b, b->root_content, parent, &scope, out_context);
-}
-
 litryn_result litryn_typography_contents_entry(builder *b, litryn_authored_handle node, size_t at,
                                                const shape *of, unsigned level, unsigned deep,
                                                size_t *context)
@@ -4035,13 +3972,7 @@ litryn_result litryn_typography_build_authored(builder *b, litryn_authored_handl
         litryn_publishing_view view;
         TRY(litryn_publishing_get(b->request->publishing, &view));
         const litryn_authored_handle style = view.stories[b->request->story].text_style_node;
-        const unsigned char margin_text = view.stories[b->request->story].margin_text;
-        if (margin_text)
-        {
-            TRY(margin_text_scope(b, margin_text == LITRYN_PUBLISHING_FOOTER_TEXT, *out_context,
-                                  out_context));
-        }
-        else if (litryn_authored_handle_is_valid(style))
+        if (litryn_authored_handle_is_valid(style))
         {
             /* Its owner's `text-style:` (LANGUAGE §4, §6): the text's scope, as a \\block of
              * that style round all of it is; what the root's walk enters is this scope. */
@@ -5375,7 +5306,7 @@ static litryn_result native_semantic(builder *b, const litryn_content_value *val
                 out->contents_depth = (unsigned)s.quantity.as.scalar.numerator;
             }
             out->contents_page_numbers =
-                !litryn_content_setting_find(value, node, "page-numbers", &s) || s.boolean;
+                litryn_content_setting_find(value, node, "page-numbers", &s) && s.boolean;
             TRY(litryn_typography_setting_name(b, value, node, "style", &out->contents_style));
             return litryn_typography_contents_paragraph(b, none, 0, out);
         }

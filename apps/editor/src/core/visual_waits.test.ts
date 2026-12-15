@@ -25,10 +25,11 @@ function work() {
     return w;
 }
 
-function setup() {
+function setup(answer?: () => Promise<unknown>) {
     const log: string[] = [],
         messages: string[] = [];
     const w = work();
+    let draws = 0;
     const page = { pending: true, revision: 1 };
     const preview = {
         publication: 'p',
@@ -65,6 +66,7 @@ function setup() {
                 page.pending = false;
             },
             async command(_: string, sent: { text: string; action: number; target: string[] }) {
+                if (answer) return answer();
                 log.push(sent.action ? `delete ${sent.target[0]}` : sent.text);
                 page.revision++;
                 setTimeout(() => void continueVisual(v), 0); // Its page adopted.
@@ -78,9 +80,9 @@ function setup() {
         },
         source: { composing: false },
         message: (text: string) => void messages.push(text),
-        status() {},
+        status: () => void ++draws,
     } as never);
-    return { v, log, messages, end: w.end };
+    return { v, log, messages, end: w.end, drawn: () => draws };
 }
 
 test('a move that reaches a pending page is made once every page is exact, before what follows', async () => {
@@ -115,4 +117,20 @@ test('a press while a move waits for its page drops the move and what follows it
     assert.deepEqual(log, []);
     assert.equal(v.state.continuation.recovery, 'x');
     assert.equal(messages.length, 1);
+});
+
+test('text whose command is lost after its typing ended is kept, before what was typed after it', async () => {
+    let lose = (_: null) => {};
+    const { v, end, drawn } = setup(() => new Promise((resolve) => (lose = resolve)));
+    pendingInput(v, 'text', 'Q');
+    await end();
+    // The person goes on in Source while the Q is in flight; then the engine is lost.
+    interrupt(v, 'source-input');
+    v.state.continuation.recovery = 'later';
+    const before = drawn();
+    lose(null);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(v.state.continuation.recovery, 'Qlater');
+    assert.deepEqual(v.state.continuation.kept, { text: 'Qlater', keys: false });
+    assert(drawn() > before, 'Problems is drawn with it');
 });

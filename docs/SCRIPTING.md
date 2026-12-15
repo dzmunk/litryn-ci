@@ -676,8 +676,9 @@ is its own paragraph scope where block text stands, never inside an item.
 ### Native heading Content
 
 `doc.heading{level = 1, body = content}` is a native block heading at exact integer level 1–6, as
-[`\heading`](LANGUAGE.md#heading) is. It owns one nonempty paragraph (soft breaks and inline
-formatting allowed); empty, multiple-paragraph, nested and inline-only heading realization refuse.
+[`\heading`](LANGUAGE.md#heading) is. It owns one paragraph (soft breaks and inline formatting
+allowed), with no text one read-only line as an empty bare cell is; multiple-paragraph, nested and
+inline-only heading realization refuse.
 It has a source heading's block boundaries, look ([built-in](LANGUAGE.md#built-in-looks) below its
 `for: \heading` styles) and place in the [logical order](LANGUAGE.md#generated-structure).
 

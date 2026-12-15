@@ -496,6 +496,26 @@ try {
     await command('undo');
     await command('undo');
     assert.equal(current.projection, headings);
+    {
+        // Document layers have no ceiling: an artwork drawing on the first and the twentieth
+        // reads back as two parts, the second on that layer.
+        const names = Array.from({ length: 20 }, (_, k) => `l${k + 1}`);
+        const layered =
+            `\\document(layers: [${names.join(', ')}], default-layer: l1)\n` +
+            '\\artwork(stamp){\\group(layer: l1){\\rectangle(x: 1in, y: 1in, width: 1in, ' +
+            'height: 1in)}\n\\group(layer: l20){\\rectangle(x: 2in, y: 1in, width: 1in, ' +
+            'height: 1in)}}\n' +
+            '\\paginate(t, width: 4in, height: 4in, decorations: [stamp]){Text.}\n';
+        current = await post('open', {
+            sequence: String(BigInt(current.highWater) + 1n),
+            bytes: Buffer.from(layered).toString('base64'),
+            name: 'Layers.litryn',
+        });
+        const state = await post('publishing-state');
+        assert.equal(state.status, 0);
+        assert.equal(state.publishing.documentLayers.length, 20);
+        assert(state.publishing.layers.some((layer) => layer.part === 19));
+    }
     current = await post('open', {
         sequence: String(BigInt(current.highWater) + 1n),
         bytes: Buffer.from(named).toString('base64'),
@@ -559,15 +579,6 @@ try {
                 '(decorations: folio)',
             ],
             ['story-style', { story: '@@paginate1', style: 'body' }, '(text-style: body)'],
-            [
-                'margin-text',
-                {
-                    owner: '@paginate1',
-                    field: 'footer',
-                    slots: [{ text: 'Page \\page-number' }, null, null, null, null],
-                },
-                '(footer: {Page \\page-number})',
-            ],
         ];
         for (const [kind, body, written] of steps) {
             await command(kind, body);
@@ -579,46 +590,6 @@ try {
             assert.equal(current.projection, expected, kind);
             await command('undo');
             assert.equal(current.projection, idless, kind);
-        }
-        // The document's header and footer: written by slot, read back as written.
-        await command('margin-text', {
-            owner: '',
-            field: 'header',
-            slots: [null, 'none', null, null, { text: 'Draft' }],
-        });
-        assert.equal(current.status, 0);
-        const margins = (await post('publishing-state')).publishing.margins;
-        assert.equal(margins.length, 1);
-        const [header] = margins;
-        assert.deepEqual([header.owner, header.field], ['document', 'header']);
-        assert.equal(
-            current.projection.slice(header.start, header.start + header.length),
-            '(first: none, rest: {Draft})',
-        );
-        assert.deepEqual(
-            header.slots.map((slot) => slot.kind),
-            ['unset', 'none', 'unset', 'unset', 'text'],
-        );
-        const rest = header.slots[4];
-        assert.equal(current.projection.slice(rest.start, rest.start + rest.length), 'Draft');
-        assert.deepEqual(
-            header.slots.map((slot) => slot.text),
-            ['', '', '', '', 'Draft'],
-        );
-        await command('undo');
-        assert.equal(current.projection, idless);
-        for (const slots of [[null], [{ text: 1 }, null, null, null, null], 'none']) {
-            const previous = host.snapshot();
-            await assert.rejects(
-                post('command', {
-                    kind: 'margin-text',
-                    owner: '',
-                    field: 'footer',
-                    slots,
-                    sequence: String(BigInt(current.highWater) + 1n),
-                }),
-            );
-            assert.equal(host.snapshot().source, previous.source);
         }
         current = await post('open', {
             sequence: String(BigInt(current.highWater) + 1n),
@@ -2405,6 +2376,168 @@ try {
         const styles = (await post('publishing-state')).publishing.styles;
         assert.equal(styles.find((s) => s.id === '#document').paragraph.lengths[0].relative, true);
         assert.equal(styles.find((s) => s.id === 'notice').paragraph.keepWithNext, 0);
+    }
+    {
+        // A rectangle newly drawn in the Blank starter writes no stroke, so a change to its outline
+        // has no text of its own to replace. The rest of the source stays byte for byte.
+        const blank = await fs.readFile('examples/starters/blank.litryn');
+        const text = () => Buffer.from(current.source, 'base64').toString('utf8');
+        current = await post('open', {
+            sequence: String(BigInt(current.highWater) + 1n),
+            bytes: blank.toString('base64'),
+            name: 'Blank.litryn',
+        });
+        // Blank designs no page, and only a designed page's shapes are edited here: one is typed.
+        await command('source', {
+            changes: [
+                {
+                    from: blank.length,
+                    to: blank.length,
+                    text: '\\page(sheet, width: 8in, height: 10in){\n}\n',
+                },
+            ],
+        });
+        const quantity = (numerator) => ({ numerator, denominator: '1', negative: false });
+        await command('graphic-edit', {
+            operation: 'create',
+            graphicId: '',
+            pageId: 'sheet',
+            shape: 'rectangle',
+            lengths: ['1', '1', '3', '2', '0'].map(quantity),
+            rgb: [0, 0, 0],
+        });
+        assert.equal(current.status, 0);
+        const drawn = text();
+        const [head, tail, ...more] = drawn.split('\\rectangle(');
+        assert(head.startsWith(blank.toString('utf8')) && !more.length);
+        const changed = async (change, stroke) => {
+            const state = (await post('publishing-state')).publishing;
+            const told = JSON.stringify(change);
+            const reply = await command('box-edit', {
+                box: `#${state.graphics[0].node}`,
+                ...change,
+            });
+            assert.equal(reply.status, 0, told);
+            assert.equal(text(), `${head}\\rectangle(stroke: ${stroke}, ${tail}`, told);
+            await command('undo');
+            assert.equal(text(), drawn, told);
+        };
+        const edges = ['top', 'right', 'bottom', 'left'];
+        const record = (edge, line) =>
+            `(${edges
+                .filter((e) => e !== edge || line)
+                .map((e) => `${e}: ${e === edge ? line : 'black'}`)
+                .join(', ')})`;
+        for (const edge of edges) {
+            await changed({ field: 'edge-paint', edge, value: 'white' }, record(edge, 'white'));
+            await changed(
+                { field: 'edge-width', edge, value: '2' },
+                record(edge, '(paint: black, width: 2pt)'),
+            );
+            await changed({ field: 'edge-paint', edge, value: 'none' }, record(edge, ''));
+        }
+        await changed({ field: 'stroke', value: 'none' }, 'none');
+    }
+    {
+        // Each field of Stroke on a shape written with no option list: the option goes in a list of
+        // its own after the shape's name, before its body, and Undo gives back every byte.
+        const text = () => Buffer.from(current.source, 'base64').toString('utf8');
+        const fields = [
+            ['width', '2', 'width: 2pt'],
+            ['dash', 'dashed', 'dash: [3pt, 2pt]'],
+            ['cap', 'round', 'cap: round'],
+            ['join', 'round', 'join: round'],
+            ['position', 'inside', 'position: inside'],
+            ['start', 'arrow', 'start: arrow'],
+            ['end', 'arrow', 'end: arrow'],
+        ];
+        // An open path has no inside, and a closed outline no ends.
+        for (const [name, body, refused] of [
+            ['\\dot', '', ['start', 'end']],
+            ['\\path', '{\\to(x: 1in, y: 1in)}', ['position']],
+            ['\\union', '{\\dot \\dot(x: 1in)}', ['start', 'end']],
+        ]) {
+            const head =
+                    '\n\\paginate(text){}\n\\let(dot: \\ellipse(width: 1in, height: 1in))\n' +
+                    `\\page(sheet, width: 8in, height: 10in){\n${name}`,
+                tail = `${body}\n}\n`;
+            current = await post('open', {
+                sequence: String(BigInt(current.highWater) + 1n),
+                bytes: Buffer.from(head + tail).toString('base64'),
+                name: 'Bare.litryn',
+            });
+            for (const [part, value, written] of fields) {
+                const state = (await post('publishing-state')).publishing;
+                const graphic = `#${state.graphics[0].node}`;
+                await command('graphic-line', { graphic, part, value });
+                if (refused.includes(part)) {
+                    assert.notEqual(current.status, 0, `${name} ${part}`);
+                    assert.equal(text(), head + tail, `${name} ${part}`);
+                    continue;
+                }
+                assert.equal(current.status, 0, `${name} ${part}`);
+                assert.equal(text(), `${head}(stroke: (${written}))${tail}`);
+                await command('undo');
+                assert.equal(text(), head + tail, `${name} ${part}`);
+            }
+        }
+    }
+    {
+        // Emptying the width a rectangle in text must have is refused for its reason, and the
+        // session goes on: a reason the host could not read would end it, with its document.
+        const text = () => Buffer.from(current.source, 'base64').toString('utf8');
+        current = await post('open', {
+            sequence: String(BigInt(current.highWater) + 1n),
+            bytes: Buffer.from(
+                '\\paginate(text){\\rectangle(anchor: free, x: 9pt, y: 0pt, width: 1in, height: 1in)Unsaved words}\n',
+            ).toString('base64'),
+            name: 'Blank.litryn',
+        });
+        await command('source', { changes: [{ from: 0, to: 0, text: '\n' }] });
+        current = await post('render', { sections: true });
+        const unsaved = text();
+        const set = (value) =>
+            command('text-object-set', { story: 'text', figure: 0, options: [['width', value]] });
+        await set('');
+        assert.notEqual(current.status, 0);
+        assert.equal(current.refusalProblem, 3014);
+        assert.equal(text(), unsaved);
+        await set('2in');
+        assert.equal(current.status, 0);
+        assert.equal(text(), unsaved.replace('width: 1in', 'width: 2in'));
+        await command('undo');
+        assert.equal(text(), unsaved);
+        // An artwork's use and an image have a size of their own: emptied, the option goes.
+        for (const [call, only] of [
+            ['\\mark(anchor: above, width: 2in)', '\\mark(anchor: above)'],
+            ['\\image("FILE", anchor: above, width: 2in)', '\\image("FILE", anchor: above)'],
+        ]) {
+            current = await post('open', {
+                sequence: String(BigInt(current.highWater) + 1n),
+                bytes: Buffer.from(
+                    '\n\\paginate(text){Words}\n\\artwork(mark){\\rectangle(width: 1in, height: 1in)}\n' +
+                        '\\page(sheet, width: 8in, height: 10in){\n}\n',
+                ).toString('base64'),
+                name: 'Blank.litryn',
+            });
+            await command('image-edit', { ...image, pageId: 'sheet' });
+            assert.equal(current.status, 0);
+            const file = text().match(/images\/[0-9a-f]+\.png/)[0];
+            const at = text().indexOf('Words');
+            await command('source', {
+                changes: [{ from: at, to: at, text: call.replace('FILE', file) + '\n\n' }],
+            });
+            current = await post('render', { sections: true });
+            const sized = text();
+            await set('');
+            assert.equal(current.status, 0, call);
+            assert.equal(
+                text(),
+                sized.replace(call.replace('FILE', file), only.replace('FILE', file)),
+            );
+            await command('undo');
+            assert.equal(text(), sized, call);
+        }
     }
     console.log(
         'PASS portable project capture/Open: matching source/files/profile, explicit trust, no imported history, stale checkpoint refusal and invalid-render source saving',

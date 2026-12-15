@@ -170,7 +170,7 @@ static bool heading_into_paragraph(void)
          GENERAL_ENTER, NULL, GE_HEAD "\\heading(level: 2){The fi}\n\nrket opens.\n\nNext.}\n"},
         {GE_HEAD "Lead te[xt.\n\n\\heading{Ti]tle}\n\nNext.}\n", GENERAL_DELETE, NULL,
          GE_HEAD "Lead tetle\n\nNext.}\n"},
-        {GE_HEAD "\\heading{[H]}\n\nab}\n", GENERAL_DELETE, NULL, GE_HEAD "\\blankline\n\nab}\n"},
+        {GE_HEAD "\\heading{[H]}\n\nab}\n", GENERAL_DELETE, NULL, GE_HEAD "\\heading{}\n\nab}\n"},
         {GE_HEAD "\\heading{One [two}\n\n\\heading(level: 2){Three ]four}\n\nNext.}\n",
          GENERAL_DELETE, NULL, GE_HEAD "\\heading{One four}\n\nNext.}\n"},
         {GE_HEAD "\\heading(intro, level: 2){The 1^{s[t} sur]vey}\n\nNext.}\n", GENERAL_ENTER, NULL,
@@ -341,7 +341,7 @@ static bool blocks_and_lists(void)
         {GE_HEAD "\\block(b){More.[}\n\\heading{H}}\n", GENERAL_FORWARD, NULL,
          GE_HEAD "\\block(b){More.H}}\n"},
         {GE_HEAD "Intro.\n\n\\quote{[Only.]}\n\nEnd.}\n", GENERAL_DELETE, NULL,
-         GE_HEAD "Intro.\n\n\\blankline\n\nEnd.}\n"},
+         GE_HEAD "Intro.\n\n\\quote{}\n\nEnd.}\n"},
         /* A caption holds one paragraph: Enter in it ends the figure there, the rest a paragraph
          * after it. */
         {GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The east [bank.}}\n\nNext.}\n",

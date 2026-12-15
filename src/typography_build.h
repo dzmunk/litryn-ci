@@ -214,7 +214,6 @@ typedef struct litryn_typography_shape
      * styles set its `align`, which then places every line. */
     unsigned char lone_placement;
     bool align_written;
-    bool title_after;   /* Its space after is its look's (litryn_typography_collect_title). */
     bool figure_visual; /* A figure's \image or \group: where a late object is emitted. */
     /* An anchored visual set in its line (`anchor: inline`, the default, LANGUAGE §5): one
      * object item of its paragraph's text, of the object's size and picture. */

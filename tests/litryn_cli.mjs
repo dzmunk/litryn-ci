@@ -321,7 +321,7 @@ const exists = (at) =>
     await write('takers.litryn', '\\paginate(font-weight: 700){x}\n');
     assert.match(
         run(['compile', 'takers.litryn', '--check']).stderr,
-        /; `font-weight` is an option of `\\author`, `\\block`, `\\caption` and others\n/,
+        /; `font-weight` is an option of `\\block`, `\\caption`, `\\cell` and others\n/,
     );
     // A value its option refuses says what the option takes, from its value matrix row.
     await write('takes.litryn', '\\style(s, space-before: -1pt)\n\\paginate{\\block(s){x}}\n');
@@ -544,30 +544,4 @@ const exists = (at) =>
     assert.equal(result.status, 2);
     result = run(['compile', 'watched/main.litryn', '--watch', '-o', '-', '--format', 'pdf']);
     assert.equal(result.status, 2);
-}
-
-// A title block gives the PDF its title and author: the first \title's plain text and every
-// \author joined with ", ", unless \document writes them; `title` and `author` are built-in
-// commands, so no artwork takes either name.
-{
-    const hex = (text) =>
-        `<FEFF${[...text].map((c) => c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')).join('')}>`;
-    const body =
-        '\\paginate(r, header: {\\ref(\\title)}){\\title{The \\emph{Lower} Reach}\n\n' +
-        '\\author{A. Writer}\n\n\\author{B. Other}\n\nText.}\n';
-    await write('titled.litryn', body);
-    let result = run(['compile', 'titled.litryn', '-o', 'titled.pdf']);
-    assert.equal(result.status, 0, result.stderr);
-    let pdf = pdfText(await fs.readFile(path.join(directory, 'titled.pdf')));
-    assert(pdf.includes(`/Title ${hex('The Lower Reach')}`), 'the title as plain text');
-    assert(pdf.includes(`/Author ${hex('A. Writer, B. Other')}`), 'the authors joined');
-    await write('written.litryn', '\\document(title: "Survey")\n' + body);
-    result = run(['compile', 'written.litryn', '-o', 'written.pdf']);
-    assert.equal(result.status, 0, result.stderr);
-    pdf = pdfText(await fs.readFile(path.join(directory, 'written.pdf')));
-    assert(pdf.includes(`/Title ${hex('Survey')}`), "\\document's title wins");
-    await write('named.litryn', '\\artwork(title){\\rectangle(width: 1in, height: 1in)}\n');
-    result = run(['compile', 'named.litryn', '--check']);
-    assert.notEqual(result.status, 0, 'an artwork takes no built-in name');
-    console.log('PASS a title block gives the PDF its title and author');
 }

@@ -1800,7 +1800,10 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
     }
-    TRY(litryn_optimizer_fast_verify(b, &v));
+    /* Only the edited paragraph's lines were searched with a local edit (restore marks the kept
+     * ones), so its spaces alone are checked. */
+    TRY(litryn_optimizer_fast_verify(b, &v, checked_from,
+                                     local ? b->splice_lines[1] : v.line_count));
     if (b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)
     {
         return LITRYN_OK;
@@ -2763,8 +2766,10 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
             search.policy = request->discretionary_policy ? search_policy : NULL;
             search.font_user = search.shape_user = search.policy_user = &b;
         }
-        /* With a store most paragraphs take their plans from it and are never searched. */
-        search.lazy_engine = request->reuse != NULL && !probe;
+        /* With a store holding plans most paragraphs take theirs and are never searched; an empty
+         * one gives none, and every paragraph is searched as without it. */
+        search.lazy_engine =
+            request->reuse != NULL && !probe && litryn_paragraph_reuse_holds(request->reuse);
         status = litryn_compose_evaluator_create(allocator, &search, &b.evaluator);
     }
     if (status == LITRYN_OK && first_lines)

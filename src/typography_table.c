@@ -47,22 +47,6 @@ litryn_result litryn_typography_table_word(builder *b, litryn_authored_handle va
                   LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
 }
 
-static const char *const object_aligns[] = {"start", "center", "end", "outside", "inside", NULL};
-
-litryn_result litryn_typography_align_word(builder *b, litryn_authored_handle value,
-                                           unsigned char *align)
-{
-    TRY(litryn_typography_table_word(b, value, object_aligns, align));
-    return litryn_typography_spine_align(b, value, align);
-}
-
-litryn_result litryn_typography_native_align(builder *b, const litryn_content_setting *s,
-                                             unsigned char *align)
-{
-    TRY(litryn_typography_native_choice(b, s, object_aligns, align));
-    return litryn_typography_spine_align(b, litryn_authored_handle_null(), align);
-}
-
 /* An anchored object's `anchor:` (LANGUAGE §5), one of the words below in that order: those
  * `admits` holds (bit k for word k) are set; the others, among them `inline` and `free` on a
  * figure or table and `top`, `bottom`, `outside` and `inside` on a table, are refused where
@@ -859,7 +843,8 @@ litryn_result litryn_typography_collect_table(builder *b, litryn_authored_handle
     }
     if (litryn_authored_handle_is_valid(values[ALIGN]))
     {
-        TRY(litryn_typography_align_word(b, values[ALIGN], &table.align));
+        static const char *const aligns[] = {"start", "center", "end", NULL};
+        TRY(litryn_typography_table_word(b, values[ALIGN], aligns, &table.align));
     }
     if (litryn_authored_handle_is_valid(values[SPAN]))
     {
@@ -1596,7 +1581,8 @@ litryn_result litryn_typography_native_table(builder *b, const litryn_content_va
     }
     if (litryn_typography_native_find(&o, "align", &s))
     {
-        TRY(litryn_typography_native_align(b, &s, &table.align));
+        static const char *const aligns[] = {"start", "center", "end", NULL};
+        TRY(litryn_typography_native_choice(b, &s, aligns, &table.align));
     }
     if (litryn_typography_native_find(&o, "span", &s))
     {

@@ -4958,7 +4958,7 @@ static bool paper_and_margins(void)
     litryn_publishing_report_destroy(&r);
     destroy(&f);
     /* A paper beside width or height, or no paper by that name; an edge twice, an edge that is
-     * none, or inside beside right. A designed page takes what it does not
+     * none, or inside and outside without a binding. A designed page takes what it does not
      * write of its paper from A4, as a paginate does. */
     CHECK(refused_with_hint("\\paginate(s,size:a4,width:5in){A}\n", LITRYN_PUBLISHING_HINT_SIZE,
                             "a4", "name a paper"));
@@ -4968,9 +4968,10 @@ static bool paper_and_margins(void)
                             LITRYN_PUBLISHING_HINT_INSETS, "top:2in", "a margin, bleed"));
     CHECK(refused_with_hint("\\paginate(s,bleed:(left:1in,left:2in)){A}\n",
                             LITRYN_PUBLISHING_HINT_INSETS, "left:2in", "a margin, bleed"));
-    CHECK(refused_with_hint("\\paginate(s,margin:(inside:1in,right:1in)){A}\n",
-                            LITRYN_PUBLISHING_HINT_INSETS, "(inside:1in,right:1in)",
-                            "never beside them"));
+    CHECK(refused_with_hint("\\document(slug:(outside:1in))\n\\paginate(s){A}\n",
+                            LITRYN_PUBLISHING_HINT_INSETS, "outside:1in", "need a binding"));
+    CHECK(refused_with_hint("\\paginate(s,margin:(inside:1in)){A}\n", LITRYN_PUBLISHING_HINT_INSETS,
+                            "inside:1in", "need a binding"));
     CHECK(outcome("\\page(p,width:4in)\n", LITRYN_PUBLISHING_READY));
     /* The writer edits one edge: inside a record, by a new entry there, or by turning one length
      * into the record of all four. */
@@ -5722,7 +5723,8 @@ static bool graphic_paint_plans(void)
 static bool graphic_line_plans(void)
 {
     const char text[] =
-        "\\let(rust:(r:180,g:80,b:40),side:2pt,fine-rule:(width:0.25pt))\n"
+        "\\let(rust:(r:180,g:80,b:40),side:2pt,fine-rule:(width:0.25pt),"
+        "ring:\\ellipse(width:1in,height:1in))\n"
         "\\page(p1,width:8in,height:10in){\n"
         "\\line(x:1in,y:1in,to:(x:1in,y:1in))\n"
         "\\line(x:1in,y:1in,to:(x:1in,y:1in),stroke:rust)\n"
@@ -5734,15 +5736,18 @@ static bool graphic_line_plans(void)
         "\\path(stroke:black){\\to(x:1in,y:1in)}\n"
         "\\path(fill:rust,stroke:black){\\to(x:1in,y:0in)\\to(x:0in,y:1in)\\close}\n"
         "\\line(x:1in,y:1in,to:(x:1in,y:1in),stroke:(width:side))\n"
+        "\\path{\\to(x:1in,y:1in)}\n"
+        "\\ring\n"
+        "\\union{\\ring \\ring(x:1in)}\n"
         "}\n";
     fixture f = {0};
     litryn_publishing_report r = {0};
     CHECK(prepare(&f, text));
     CHECK(build_named_files(&f, text, &r) && r.result);
     litryn_publishing_view v;
-    CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK && v.graphic_count == 10);
-    char keys[10][24]; /* Each `#N`. */
-    for (size_t i = 0; i < 10; ++i)
+    CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK && v.graphic_count == 13);
+    char keys[13][24]; /* Each `#N`. */
+    for (size_t i = 0; i < 13; ++i)
     {
         snprintf(keys[i], sizeof(keys[i]), "%s", graphic_key(&v, i));
     }
@@ -5801,6 +5806,10 @@ static bool graphic_line_plans(void)
         /* A line with none written gains a record, first in its list. */
         {0, 1, "0.5", false, "\\line(stroke: (width: 0.5pt), x:1in,y:1in,to:(x:1in,y:1in))\n"},
         {0, 1, "0.5", true, "\\line(stroke:(width:0.5pt),x:1in,y:1in,to:(x:1in,y:1in))\n"},
+        /* A shape written with no option list gains one, before its body. */
+        {10, 1, "2", false, "\\path(stroke: (width: 2pt)){\\to(x:1in,y:1in)}\n"},
+        {11, 2, "dashed", true, "\\ring(stroke:(dash:[3pt,2pt]))\n"},
+        {12, 5, "inside", false, "\\union(stroke: (position: inside)){\\ring \\ring(x:1in)}\n"},
         /* A bare paint becomes the record's paint. */
         {1, 2, "dashed", false,
          "\\line(x:1in,y:1in,to:(x:1in,y:1in),stroke:(paint: rust, dash: [3pt, 2pt]))\n"},
@@ -6480,15 +6489,24 @@ static bool edge_edit_plans(void)
         "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust,stroke:(left:fine-rule))\n"
         "\\frame(g,x:1in,y:1in,width:2in,height:1in,stroke:(top:(width:2pt))){G}\n"
         "\\frame(h,x:1in,y:1in,width:2in,height:1in,stroke:fine-rule){H}\n"
+        "\\rectangle(x:1in,y:1in,width:1in,height:1in)\n"
+        "\\rectangle(x:1in,y:1in,width:1in,height:1in,stroke:(left:rust))\n"
+        "\\rectangle(x:1in,y:1in,width:1in,height:1in,stroke:rust)\n"
+        "\\ellipse(x:1in,y:1in,width:1in,height:1in)\n"
+        "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust,stroke:rust)\n"
         "}\n";
     fixture f = {0};
     litryn_publishing_report r = {0};
     CHECK(prepare(&f, text));
     CHECK(build_named_files(&f, text, &r) && r.result);
     litryn_publishing_view v;
-    CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK && v.graphic_count == 1);
-    char key[24]; /* `#N`. */
-    snprintf(key, sizeof(key), "%s", graphic_key(&v, 0));
+    CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK && v.graphic_count == 6);
+    char keys[6][24]; /* Each shape's `#N`, the first named `#` below and the others `1` to `5`. */
+    for (size_t i = 0; i < 6; ++i)
+    {
+        snprintf(keys[i], sizeof(keys[i]), "%s", graphic_key(&v, i));
+    }
+    const char *const key = keys[0];
     char bytes[512] = "untouched";
     litryn_publishing_graphic_plan plan = {0};
 
@@ -6538,14 +6556,22 @@ static bool edge_edit_plans(void)
         const char *box;
         unsigned field;
         const char *value;
-    } same[] = {{"b", 4, "black"}, {"b", 5, "none"}, {"a", 4, "none"},
-                {"c", 8, "1"},     {"c", 4, "rust"}, {"b", 10, "2"}};
+    } same[] = {{"b", 4, "black"},
+                {"b", 5, "none"},
+                {"a", 4, "none"},
+                {"c", 8, "1"},
+                {"c", 4, "rust"},
+                {"b", 10, "2"},
+                /* A shape's default outline is the 1pt black line. */
+                {"1", 4, "black"},
+                {"1", 9, "1"}};
 
     for (size_t i = 0; i < sizeof(same) / sizeof(same[0]); ++i)
     {
         plan.count = 99;
         const litryn_result got = litryn_publishing_box_edit(
-            r.result, f.source, (litryn_source_id){91}, 1, same[i].box, same[i].field,
+            r.result, f.source, (litryn_source_id){91}, 1,
+            same[i].box[0] < 'a' ? keys[same[i].box[0] - '0'] : same[i].box, same[i].field,
             same[i].value, bytes, sizeof(bytes), &plan, false);
         if (got != LITRYN_OK || plan.count)
         {
@@ -6617,7 +6643,23 @@ static bool edge_edit_plans(void)
         {"#", 5, 4, "black", false,
          "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust,stroke:(left:fine-rule, top: "
          "black))\n"},
-        {"#", 5, 7, "none", false, "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust)\n"}};
+        {"#", 5, 7, "none", false, "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust)\n"},
+        /* A shape's default outline (LANGUAGE §5) is a black line, written out by edge as one. */
+        {"1", 8, 4, "rust", false,
+         "\\rectangle(stroke: (top: rust, right: black, bottom: black, left: black), x:1in,y:1in,"
+         "width:1in,height:1in)\n"},
+        {"1", 8, 9, "2", true,
+         "\\rectangle(stroke:(top:black,right:(paint:black,width:2pt),bottom:black,left:black),"
+         "x:1in,y:1in,width:1in,height:1in)\n"},
+        {"1", 8, 7, "none", false,
+         "\\rectangle(stroke: (top: black, right: black, bottom: black), x:1in,y:1in,width:1in,"
+         "height:1in)\n"},
+        /* Without a fill, no stroke is written `none`: left out, the outline would be drawn. */
+        {"1", 8, 1, "none", false, "\\rectangle(stroke: none, x:1in,y:1in,width:1in,height:1in)\n"},
+        {"2", 9, 7, "none", false, "\\rectangle(x:1in,y:1in,width:1in,height:1in,stroke:none)\n"},
+        {"3", 10, 1, "none", false, "\\rectangle(x:1in,y:1in,width:1in,height:1in,stroke:none)\n"},
+        {"4", 11, 1, "none", true, "\\ellipse(stroke:none,x:1in,y:1in,width:1in,height:1in)\n"},
+        {"5", 12, 1, "none", false, "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust)\n"}};
 
     for (size_t i = 0; i < sizeof(planned) / sizeof(planned[0]); ++i)
     {
@@ -6627,8 +6669,10 @@ static bool edge_edit_plans(void)
         CHECK(build_named_files(&g, text, &built) && built.result);
         const litryn_result got = litryn_publishing_box_edit(
             built.result, g.source, (litryn_source_id){91}, 1,
-            planned[i].box[0] == '#' ? key : planned[i].box, planned[i].field, planned[i].value,
-            bytes, sizeof(bytes), &plan, planned[i].compact);
+            planned[i].box[0] == '#'  ? key
+            : planned[i].box[0] < 'a' ? keys[planned[i].box[0] - '0']
+                                      : planned[i].box,
+            planned[i].field, planned[i].value, bytes, sizeof(bytes), &plan, planned[i].compact);
         if (got != LITRYN_OK || !plan.count)
         {
             fprintf(stderr, "edge planned %zu: %d, %zu edits\n", i, (int)got, plan.count);
@@ -7054,178 +7098,6 @@ static bool page_numbering_plans(void)
     litryn_publishing_report_destroy(&r);
     destroy(&f);
     puts("PASS page numbering plans: added, replaced, removed, unchanged and refused");
-    return true;
-}
-
-/* A header's or footer's value as an editor writes it: by slot, kind and text. */
-typedef struct margin_case
-{
-    const char *before, *owner;
-    unsigned field;
-    unsigned char kinds[LITRYN_PUBLISHING_MARGIN_SLOTS];
-    const char *texts[LITRYN_PUBLISHING_MARGIN_SLOTS];
-    const char *after;
-} margin_case;
-
-static litryn_result margin_edit(const fixture *f, const litryn_publishing *p, const margin_case *m,
-                                 char *bytes, size_t capacity, litryn_source_edit *edit)
-{
-    size_t lengths[LITRYN_PUBLISHING_MARGIN_SLOTS];
-    for (size_t k = 0; k < LITRYN_PUBLISHING_MARGIN_SLOTS; ++k)
-    {
-        lengths[k] = m->texts[k] ? strlen(m->texts[k]) : 0;
-    }
-    return litryn_publishing_margin_text_edit(p, f->source, (litryn_source_id){91}, 1, m->owner,
-                                              m->field, m->kinds, m->texts, lengths, bytes,
-                                              capacity, edit);
-}
-
-/* Headers and footers as Properties reads and writes them (LANGUAGE "Headers and footers"). */
-static bool margin_text_plans(void)
-{
-    enum
-    {
-        U = LITRYN_PUBLISHING_MARGIN_UNSET,
-        N = LITRYN_PUBLISHING_MARGIN_NONE,
-        T = LITRYN_PUBLISHING_MARGIN_TEXT
-    };
-
-    {
-        /* Read: each slot's kind, a text's origin between its braces. */
-        const char text[] = "\\document(binding: left, footer: {Page \\page-number},\n"
-                            "  header: (first: none, left: {A \\emph{b}}, rest: {x}))\n"
-                            "\\paginate(t, header: none){A}\n"
-                            "\\page(p, footer: (left: {L}, right: {R})){}\n";
-        fixture f = {0};
-        litryn_publishing_report r = {0};
-        litryn_publishing_view v;
-        CHECK(prepare(&f, text));
-        CHECK(build_named_files(&f, text, &r) && r.result &&
-              litryn_publishing_get(r.result, &v) == LITRYN_OK);
-        const litryn_publishing_margin_written *footer = &v.document_margins[1];
-        CHECK(footer->kinds[0] == T && !footer->kinds[1] && footer->texts[0].length == 17 &&
-              !memcmp(text + footer->texts[0].start, "Page \\page-number", 17));
-        const litryn_publishing_margin_written *header = &v.document_margins[0];
-        CHECK(!header->kinds[0] && header->kinds[1] == N && header->kinds[2] == T &&
-              !header->kinds[3] && header->kinds[4] == T && header->texts[2].length == 10 &&
-              !memcmp(text + header->texts[2].start, "A \\emph{b}", 10));
-        CHECK(header->value.length && text[header->value.start] == '(');
-        const litryn_publishing_sequence *flow = v.sequences;
-        CHECK(v.sequence_count == 1 && flow->margin_written[0].kinds[0] == N &&
-              !flow->margin_written[1].value.length);
-        bool found = false;
-        for (size_t i = 0; i < v.page_count; ++i)
-        {
-            if (!strcmp(v.pages[i].id, "p"))
-            {
-                const litryn_publishing_margin_written *w = &v.pages[i].margin_written[1];
-                found = w->kinds[2] == T && w->kinds[3] == T && text[w->texts[3].start] == 'R' &&
-                        w->texts[3].length == 1;
-            }
-        }
-        CHECK(found);
-        litryn_publishing_report_destroy(&r);
-        destroy(&f);
-    }
-    static const margin_case edits[] = {
-        /* Written, replaced and removed on the document. */
-        {"\\paginate(t){A}\n",
-         "",
-         1,
-         {T},
-         {"\\page-number"},
-         "\\paginate(t){A}\n\\document(footer: {\\page-number})\n"},
-        {"\\document(size: a5)\n\\paginate(t){A}\n",
-         "",
-         0,
-         {T},
-         {"Draft\\tab\\tab x"},
-         "\\document(header:{Draft\\tab\\tab x},size: a5)\n\\paginate(t){A}\n"},
-        {"\\document(footer: {x})\n\\paginate(t){A}\n",
-         "",
-         1,
-         {N},
-         {0},
-         "\\document(footer: none)\n\\paginate(t){A}\n"},
-        {"\\document(size: a5, footer: {x})\n\\paginate(t){A}\n",
-         "",
-         1,
-         {U},
-         {0},
-         "\\document(size: a5)\n\\paginate(t){A}\n"},
-        /* By page: a record of the keys, in their order. */
-        {"\\document(binding: left, footer: {x})\n\\paginate(t){A}\n",
-         "",
-         1,
-         {U, N, T, T, U},
-         {0, 0, "L", "\\tab\\tab R", 0},
-         "\\document(binding: left, footer: (first: none, left: {L}, right: {\\tab\\tab R}))\n"
-         "\\paginate(t){A}\n"},
-        /* On a paginate, and on a designed page. */
-        {"\\paginate(t){A}\n",
-         "t",
-         0,
-         {U, N, U, U, T},
-         {0, 0, 0, 0, "\\ref(\\heading)"},
-         "\\paginate(t,header:(first: none, rest: {\\ref(\\heading)})){A}\n"},
-        {"\\paginate{A}\n\\page(p, width: 4in, height: 4in){}\n",
-         "p",
-         1,
-         {T},
-         {"P"},
-         "\\paginate{A}\n\\page(p,footer:{P}, width: 4in, height: 4in){}\n"},
-    };
-    for (size_t i = 0; i < sizeof(edits) / sizeof(*edits); ++i)
-    {
-        fixture f = {0};
-        litryn_publishing_report r = {0};
-        CHECK(prepare(&f, edits[i].before));
-        CHECK(build_named_files(&f, edits[i].before, &r) && r.result);
-        char bytes[256];
-        litryn_source_edit edit;
-        CHECK(margin_edit(&f, r.result, &edits[i], bytes, sizeof(bytes), &edit) == LITRYN_OK);
-        CHECK(apply_edit(&f, &edit, 1, edits[i].after));
-        litryn_publishing_report_destroy(&r);
-        destroy(&f);
-    }
-    const char text[] = "\\document(footer: {x})\n\\paginate(t){A}\n"
-                        "\\page(p, width: 4in, height: 4in){}\n";
-    fixture f = {0};
-    litryn_publishing_report r = {0};
-    CHECK(prepare(&f, text));
-    CHECK(build_named_files(&f, text, &r) && r.result);
-
-    static const struct
-    {
-        margin_case m;
-        litryn_result expected;
-    } others[] = {
-        {{NULL, "", 1, {T}, {"x"}, 0}, LITRYN_OK}, /* Unchanged: no edit. */
-        {{NULL, "t", 1, {U}, {0}, 0}, LITRYN_OK},  /* None written: nothing to remove. */
-        {{NULL, "", 1, {T}, {"a}b{"}, 0}, LITRYN_ERROR_INVALID_ARGUMENT},
-        {{NULL, "", 1, {T}, {"a\\"}, 0}, LITRYN_ERROR_INVALID_ARGUMENT},
-        {{NULL, "", 1, {T}, {"a\nb"}, 0}, LITRYN_ERROR_INVALID_ARGUMENT},
-        {{NULL, "", 1, {U, U, T}, {0, 0, "L"}, 0}, LITRYN_ERROR_INVALID_ARGUMENT}, /* No binding. */
-        {{NULL, "p", 1, {U, T}, {0, "F"}, 0}, LITRYN_ERROR_INVALID_ARGUMENT}, /* first on a page. */
-        {{NULL, "", 1, {T, T}, {"a", "b"}, 0}, LITRYN_ERROR_INVALID_ARGUMENT},
-        {{NULL, "", 2, {T}, {"a"}, 0}, LITRYN_ERROR_INVALID_ARGUMENT},
-        {{NULL, "@t/1", 1, {T}, {"a"}, 0}, LITRYN_ERROR_INVALID_ARGUMENT},
-        {{NULL, "q", 1, {T}, {"a"}, 0}, LITRYN_ERROR_INVALID_ARGUMENT},
-    };
-
-    for (size_t i = 0; i < sizeof(others) / sizeof(*others); ++i)
-    {
-        char bytes[64] = "untouched";
-        litryn_source_edit edit = {.insert_length = 9};
-        CHECK(margin_edit(&f, r.result, &others[i].m, bytes, sizeof(bytes), &edit) ==
-              others[i].expected);
-        CHECK(others[i].expected != LITRYN_OK || (!edit.insert_length && !edit.delete_length));
-        CHECK(!strcmp(bytes, "untouched"));
-    }
-    litryn_publishing_report_destroy(&r);
-    destroy(&f);
-    puts("PASS headers and footers: read by slot, written as text, none or by page, removed, "
-         "unchanged and refused");
     return true;
 }
 
@@ -8296,14 +8168,14 @@ int main(void)
         !box_edit_plans() || !edge_edit_plans() || !corner_and_styled_plans() ||
         !style_box_plans() || !counter_style_plans() || !empty_body_warnings() ||
         !off_page_warnings() || !semantic_bounds() || !page_numbering_plans() ||
-        !margin_text_plans() || !numbering_formats_whole() || !document_identity() ||
-        !many_non_printing_layers() || !print_colour_plans() || !paper_and_margins() ||
-        !page_box_by_edge() || !written_pages() || !frame_own_text() || !generated_formatting() ||
-        !readable_declarations() || !readable_furniture_and_resources() || !readable_mutations() ||
-        !readable_creation() || !page_creation_restates_nothing() || !extend_restates_nothing() ||
-        !sibling_order() || !language_admission() || !subjects_first() || !flow_geometry() ||
-        !generated_rows() || !flow_edits() || !idless_producer_edits() || !grown_frames() ||
-        !generated_page_objects() || !composer_cascade())
+        !numbering_formats_whole() || !document_identity() || !many_non_printing_layers() ||
+        !print_colour_plans() || !paper_and_margins() || !page_box_by_edge() || !written_pages() ||
+        !frame_own_text() || !generated_formatting() || !readable_declarations() ||
+        !readable_furniture_and_resources() || !readable_mutations() || !readable_creation() ||
+        !page_creation_restates_nothing() || !extend_restates_nothing() || !sibling_order() ||
+        !language_admission() || !subjects_first() || !flow_geometry() || !generated_rows() ||
+        !flow_edits() || !idless_producer_edits() || !grown_frames() || !generated_page_objects() ||
+        !composer_cascade())
     {
         return 1;
     }

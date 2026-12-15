@@ -518,13 +518,21 @@ litryn_result litryn_native_publication_shared_key(const litryn_native_publicati
     return r;
 }
 
+/* Goes from one occurrence of the needle's first byte to the next: a command's `\\` is rare in
+ * text, which is most of a key. */
 static bool mentions(const litryn_vector *key, size_t from, const char *needle)
 {
     const size_t n = strlen(needle);
     const unsigned char *bytes = key->data;
-    for (size_t i = from; i + n <= key->length; ++i)
+    for (size_t i = from; i < key->length && n <= key->length - i; ++i)
     {
-        if (!memcmp(bytes + i, needle, n))
+        const unsigned char *at = memchr(bytes + i, needle[0], key->length - n + 1 - i);
+        if (!at)
+        {
+            return false;
+        }
+        i = (size_t)(at - bytes);
+        if (!memcmp(at, needle, n))
         {
             return true;
         }
@@ -832,8 +840,6 @@ litryn_result litryn_native_publication_story_key(const litryn_native_publicatio
     {
         const size_t page = graph->instances[s->instance - 1].page;
         TRY(key_text(key, page < graph->page_count ? graph->pages[page].label : ""));
-        /* `align: outside` and `inside` read its side. */
-        TRY(key_word(key, page < graph->page_count ? graph->pages[page].side : 0));
         TRY(key_text(key, graph->pages[graph->page_count - 1].label));
         const litryn_semantic_placement *at = placed ? placed->items : NULL;
         for (size_t k = 0; reads_index && placed && k < placed->count; ++k)

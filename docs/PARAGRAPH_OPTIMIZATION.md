@@ -522,16 +522,17 @@ edges, certified and exact edges, and the fitting and prepared-boundary details 
 usage shows) add the sizing passes' work to the final pass's, so an opening reports the search
 its replayed plans came from rather than a replay that searched nothing; a paragraph that is not
 position-free is searched in both passes and counted in each (`opening_reports_its_search`). An
-edit that composes once at the last page counts reports its own search. A composition that reads the
-page values or wraps an earlier one set has a third store, made at its first use and joined to the
-other two (`litryn_paragraph_reuse_join`): a miss in any probes the others, and each keeps its own
-shaping. The paragraphs that show a page value read the same assumption in the first composition
-at each edit and, an edit rarely moving a page, the same pages in the later ones, so a letter in a
-document with a numbered contents searches its own paragraph in each (`page_pass_searches`). The stores of a story share its lifecycle (story
+edit that composes once at the last page counts reports its own search. Both stores of a story share its lifecycle (story
 removal, font-owner replacement, reuse off, New/Open). `tests/editor_flow_plan_reuse.mjs`
 requires all 86 of the 14-page report's paragraphs to hit on the opening's final pass,
 85 after a one-letter edit, an added line or their Undo, and packet, SVG, layout facts and search
 admission equal to reuse off.
+
+`litryn compile` holds the same stores (`app/plan_stores.h`) for the passes of its one compile: sizing,
+production, and each again after a file or a wrap is found. No pass comes back to its own plans, so a
+story has one store there, and all are released before the output is written. Its PDF must equal the one
+with every pass composed cold: `litryn.pdf_writer_fuzz` requires it of the bundled examples its fonts
+and resources compose, and the fuzz target of every source it makes.
 
 A split paragraph's lines (`split`, LANGUAGE §4) have its lane's measure, which is not the
 index's: like a drop cap's or a span's, it is searched by the exact search, and the story's other

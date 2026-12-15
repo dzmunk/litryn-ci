@@ -3192,8 +3192,8 @@ litryn_result litryn_publish_root_configuration(collector *c)
         }
     }
     m->configuration = ref.target;
-    litryn_authored_handle handles[10];
-    for (size_t i = 0; i < 10; ++i)
+    litryn_authored_handle handles[8];
+    for (size_t i = 0; i < 8; ++i)
     {
         handles[i] = litryn_authored_handle_null();
     }
@@ -3351,15 +3351,14 @@ litryn_result litryn_publish_root_configuration(collector *c)
             {
                 continue; /* The document style's (litryn_publish_style_row). */
             }
-            static const char *const producer[] = {"size",   "width",   "height", "margin",
-                                                   "bleed",  "columns", "gutter", "decorations",
-                                                   "header", "footer"};
+            static const char *const producer[] = {"size",  "width",   "height", "margin",
+                                                   "bleed", "columns", "gutter", "decorations"};
             size_t k = 0;
-            while (k < 10 && strcmp(field_name, producer[k]))
+            while (k < 8 && strcmp(field_name, producer[k]))
             {
                 ++k;
             }
-            if (k == 10)
+            if (k == 8)
             {
                 return hinted(c, c->report.origin, LITRYN_PUBLISHING_HINT_UNKNOWN_OPTION);
             }
@@ -3472,10 +3471,6 @@ litryn_result litryn_publish_root_configuration(collector *c)
         TRY(litryn_publish_length(c, handles[6], &d->lengths[LITRYN_PUBLISHING_SEQUENCE_GUTTER]));
     }
     c->document_decorations = handles[7];
-    c->document_margin_texts[0] = handles[8];
-    c->document_margin_texts[1] = handles[9];
-    TRY(litryn_publish_margin_written(c, handles[8], &c->model->document_margins[0]));
-    TRY(litryn_publish_margin_written(c, handles[9], &c->model->document_margins[1]));
     return LITRYN_OK;
 }
 

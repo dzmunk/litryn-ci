@@ -1432,8 +1432,7 @@ static bool native_headings(void)
                                  "\\heading(level: 1, level: 2){Duplicate}",
                                  "\\heading(\"x\", level: 1){String id}",
                                  "\\strong{\\heading(level: 1){Nested}}",
-                                 "\\heading(level: 1){One\n\nTwo}",
-                                 "\\heading(level: 1){}"};
+                                 "\\heading(level: 1){One\n\nTwo}"};
         for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i)
         {
             CHECK(create(&f, invalid[i], mode));
@@ -1491,9 +1490,7 @@ static bool native_headings(void)
     const char *bad[] = {"\\heading(level: 0){X}",
                          "\\heading(level: 7){X}",
                          "\\heading(level: 1pt){X}",
-                         "\\heading(level: 1){}",
                          "\\heading(level: 1){\\blankline()}",
-                         "\\heading(level: 1){\\newline()}",
                          "\\heading(level: 1){X\\blankline()}",
                          "\\heading(level: 1){A\n\nB}",
                          "\\heading(level: 1){\\heading(level: 2){Nested}}"};
@@ -5846,23 +5843,25 @@ static bool built_in_looks(void)
 
     /* Contents: a step in for each level below the first listed, whatever its number. */
 #define HEADINGS "\\heading(level: 2){Two}\\heading(level: 3){Three}\\heading(level: 4){Four}"
-        {"\\contents" HEADINGS, "Two\t", " size 1/6 start - end - before 0 after 1/36 dots", NULL},
-        {"\\contents" HEADINGS, "Three\t", " size 1/6 start 1/4 end - before 0 after 1/36 dots",
-         NULL},
-        {"\\contents" HEADINGS, "Four\t", " size 1/6 start 1/2 end - before 0 after 1/36 dots",
-         NULL},
-        {"\\contents(page-numbers: false)" HEADINGS, "Three",
-         " size 1/6 start 1/4 end - before 0 after 1/36", NULL},
-        {"\\block(start-indent: 1in){\\contents" HEADINGS "}", "Three\t",
+        {"\\contents(page-numbers: true)" HEADINGS, "Two\t",
+         " size 1/6 start - end - before 0 after 1/36 dots", NULL},
+        {"\\contents(page-numbers: true)" HEADINGS, "Three\t",
+         " size 1/6 start 1/4 end - before 0 after 1/36 dots", NULL},
+        {"\\contents(page-numbers: true)" HEADINGS, "Four\t",
+         " size 1/6 start 1/2 end - before 0 after 1/36 dots", NULL},
+        {"\\contents" HEADINGS, "Three", " size 1/6 start 1/4 end - before 0 after 1/36", NULL},
+        {"\\block(start-indent: 1in){\\contents(page-numbers: true)" HEADINGS "}", "Three\t",
          " size 1/6 start 5/4 end - before 0 after 1/36 dots", NULL},
         /* The contents' own style, then its level's, then every contents', then the look. */
-        {"\\contents" HEADINGS, "Three\t", " size 1/6 bold start 1 end - before 0 after 1/36 dots",
+        {"\\contents(page-numbers: true)" HEADINGS, "Three\t",
+         " size 1/6 bold start 1 end - before 0 after 1/36 dots",
          "\\style(for: \\contents(level: 3), font-weight: 700)\n"
          "\\style(for: \\contents, font-weight: 400, start-indent: 1in)"},
-        {"\\contents" HEADINGS, "Two\t", " size 1/6 start 1 end - before 0 after 1/36 dots",
+        {"\\contents(page-numbers: true)" HEADINGS, "Two\t",
+         " size 1/6 start 1 end - before 0 after 1/36 dots",
          "\\style(for: \\contents(level: 3), font-weight: 700)\n"
          "\\style(for: \\contents, font-weight: 400, start-indent: 1in)"},
-        {"\\contents(style: own)" HEADINGS, "Three\t",
+        {"\\contents(style: own, page-numbers: true)" HEADINGS, "Three\t",
          " size 1/6 start 2 end - before 1 after 1/36 stops",
          "\\style(own, start-indent: 2in, tab-stops: (at: end, align: end))\n"
          "\\style(for: \\contents(level: 3), start-indent: 3in, space-before: 1in)\n"

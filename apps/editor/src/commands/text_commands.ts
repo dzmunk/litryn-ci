@@ -69,7 +69,6 @@ const STRUCTURES: Record<string, Maker> = {
     math: v.mathChanges,
     equation: v.equationChanges,
     endnotes: plain(v.endnotesChanges),
-    title: v.titleChanges,
     contents: contents('headings'),
     'table-contents': contents('tables'),
     'figure-contents': contents('figures'),
@@ -140,14 +139,15 @@ export function markCode(context: CommandContext) {
 
 /** Every paragraph the selection touches, on the page or in Source, made a heading of `level`
  * each, or all of them one list or one quote (EDITING "Paragraph kinds"): one native command, the
- * paragraphs' bytes kept, one Undo step. A caret on an empty line or in an empty paragraph takes
- * a skeleton to type over instead. */
+ * paragraphs' bytes kept, one Undo step. A caret on an empty line or in an empty paragraph makes
+ * it an empty one, the caret in it. */
 async function paragraphKind(context: CommandContext, kind: v.ParagraphKind, level = 1) {
     const place = await textPlace(context);
     if (typeof place === 'string') return context.notify(place);
     const { services } = context;
-    const skeleton = v.kindSkeleton(services.source.text(), place.from, place.to, kind, level);
-    if (skeleton) return editAt(context, place, skeleton, undefined, 'input.vocabulary');
+    const empty = v.emptyKind(services.source.text(), place.from, place.to, kind, level);
+    if (empty && !empty.changes.length) return;
+    if (empty) return editAt(context, place, empty.changes, empty.caret, 'input.vocabulary');
     const selection = services.input.selectionCommand(),
         live = services.session.current;
     if (!selection || !live) return context.notify(say('text.no-caret'));

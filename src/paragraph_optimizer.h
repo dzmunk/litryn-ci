@@ -80,10 +80,6 @@ void litryn_paragraph_reuse_identities(litryn_paragraph_reuse *, litryn_u64 base
  * plan found there is the same plan; it keeps its identity, so give the two disjoint identity
  * ranges. Refused (no change) when either already has a partner. Destroying either unpairs them. */
 void litryn_paragraph_reuse_partner(litryn_paragraph_reuse *, litryn_paragraph_reuse *);
-/* Joins `y`, alone until then, to `x` and every store joined to it: a miss in any consults the
- * others' last generations as a partner's, but each keeps a shaping, kept lines and composition of
- * its own. Destroying one parts it from the others. Give each a disjoint identity range. */
-void litryn_paragraph_reuse_join(litryn_paragraph_reuse *x, litryn_paragraph_reuse *y);
 
 /* The story's retained shaping result (litryn_typesetting_request.previous) with its line-break
  * analysis and hyphenation discovery, one set for a store and its partner, made with the store's
@@ -120,6 +116,8 @@ litryn_u64 litryn_paragraph_reuse_first_generation(const litryn_paragraph_reuse 
 litryn_u64 litryn_paragraph_reuse_stamp(const litryn_paragraph_reuse *);
 /* The store's last generation plus one: the shaping its lines followed; zero when it holds none. */
 litryn_u64 litryn_paragraph_reuse_generation(const litryn_paragraph_reuse *);
+/* Whether a search with the store may take a plan: it or its partner holds a generation's. */
+bool litryn_paragraph_reuse_holds(const litryn_paragraph_reuse *);
 
 typedef struct litryn_paragraph_region
 {

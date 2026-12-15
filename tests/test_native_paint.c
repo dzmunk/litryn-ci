@@ -79,7 +79,8 @@ static litryn_result fixed_strut(void *u, const litryn_line_geometry_strut_reque
 {
     (void)u;
     (void)q;
-    *out = (litryn_line_geometry_strut){LITRYN_LAYOUT_ONE_INCH / 8, LITRYN_LAYOUT_ONE_INCH / 24};
+    *out = (litryn_line_geometry_strut){.above_baseline = LITRYN_LAYOUT_ONE_INCH / 8,
+                                        .below_baseline = LITRYN_LAYOUT_ONE_INCH / 24};
     return LITRYN_OK;
 }
 
@@ -3112,7 +3113,7 @@ int main(int argc, char **argv)
                    : 1;
     if (argc == 2 && !strcmp(argv[1], "--plan-reuse"))
         return plan_reuse_pipeline() && plan_reuse_bounds() && plan_reuse_partner() &&
-                       plan_reuse_join() && plan_reuse_generations() && plan_reuse_composition() &&
+                       plan_reuse_generations() && plan_reuse_composition() &&
                        plan_reuse_amounts() && plan_reuse_splice()
                    ? 0
                    : 1;

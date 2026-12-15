@@ -320,8 +320,6 @@ litryn_result litryn_typography_collect_nobreak(builder *b, litryn_authored_hand
 litryn_result litryn_typography_collect_break(builder *b, litryn_authored_handle node, shape *out);
 
 litryn_result litryn_typography_collect_quote(builder *b, litryn_authored_handle node, shape *out);
-litryn_result litryn_typography_collect_title(builder *b, litryn_authored_handle node, bool author,
-                                              shape *out);
 
 litryn_result litryn_typography_value_word(builder *b, litryn_authored_handle value,
                                            char word[WORD_BYTES]);
@@ -416,25 +414,6 @@ litryn_result litryn_typography_collect_caption(builder *b, litryn_authored_hand
 litryn_result litryn_typography_table_integer(builder *b, litryn_authored_handle value,
                                               unsigned limit, unsigned *out);
 
-/* The page a story set on one page stands on: whether it is a left-hand one. Not `known` for
- * running text, whose pages follow its composition. */
-litryn_result litryn_typography_page_side(builder *b, bool *known, bool *left);
-
-/* The words an object's `align:` takes, in this order (LANGUAGE "Anchored objects"). */
-enum
-{
-    LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE = 3,
-    LITRYN_TYPOGRAPHY_ALIGN_INSIDE
-};
-
-/* An object's `align:` read from its word's index: `outside` and `inside` become 0 (start) or 2
- * (end) by the page's side, and are refused at `value` in running text. */
-litryn_result litryn_typography_spine_align(builder *b, litryn_authored_handle value,
-                                            unsigned char *align);
-litryn_result litryn_typography_align_word(builder *b, litryn_authored_handle value,
-                                           unsigned char *align);
-litryn_result litryn_typography_native_align(builder *b, const litryn_content_setting *s,
-                                             unsigned char *align);
 litryn_result litryn_typography_table_word(builder *b, litryn_authored_handle value,
                                            const char *const *words, unsigned char *out);
 

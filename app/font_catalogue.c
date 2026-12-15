@@ -176,23 +176,14 @@ static litryn_result has_code(const litryn_authored_result *authored, const litr
     return LITRYN_OK;
 }
 
-litryn_result litryn_font_catalogue_named(litryn_allocator allocator,
-                                          const litryn_authored_result *authored,
-                                          const litryn_source *document,
-                                          const litryn_library_bank *bank,
-                                          const litryn_publishing_view *declared, const char *code,
-                                          bool *named, bool *any)
+litryn_result litryn_font_catalogue_code(const litryn_authored_result *authored,
+                                         const litryn_source *document,
+                                         const litryn_library_bank *bank, bool *written)
 {
-    static const litryn_document_literal_kind kinds[] = {
-        {"font-family", LITRYN_PRESENTATION_FAMILY}, {"math-font", LITRYN_PRESENTATION_MATH_FONT}};
-    memset(named, 0, FAMILIES * sizeof(*named));
-    naming n = {declared, named, false};
-    litryn_result r =
-        litryn_document_literals(allocator, authored, document, bank, kinds, 2, family_named, &n);
-    bool written = false;
-    r = r == LITRYN_OK && code ? has_code(authored, document, bank, &written) : r;
-    for (size_t i = 0;
-         r == LITRYN_OK && code && !written && bank && i < litryn_library_bank_count(bank); ++i)
+    *written = false;
+    litryn_result r = has_code(authored, document, bank, written);
+    for (size_t i = 0; r == LITRYN_OK && !*written && bank && i < litryn_library_bank_count(bank);
+         ++i)
     {
         const char *path;
         const litryn_library_module *module;
@@ -200,14 +191,115 @@ litryn_result litryn_font_catalogue_named(litryn_allocator allocator,
         if (r == LITRYN_OK && module)
         {
             const litryn_library_view view = litryn_library_module_view(module);
-            r = has_code(view.authored, view.source, bank, &written);
+            r = has_code(view.authored, view.source, bank, written);
         }
     }
-    if (r == LITRYN_OK && written)
+    return r;
+}
+
+/* The kinds the held literals are of: a `font-family` (FAMILY_LITERAL) and a `math-font`. */
+static const litryn_document_literal_kind font_kinds[] = {
+    {"font-family", LITRYN_PRESENTATION_FAMILY},
+    {"math-font", LITRYN_PRESENTATION_MATH_FONT}};
+
+enum
+{
+    FAMILY_LITERAL = 0
+};
+
+/* One literal held: its kind, its length and its bytes. */
+static litryn_result hold_literal(void *user, size_t kind, const unsigned char *bytes,
+                                  size_t length)
+{
+    litryn_vector *held = user;
+    const size_t head[2] = {kind, length};
+    litryn_result r = litryn_vector_append(held, head, sizeof(head));
+    return r == LITRYN_OK ? litryn_vector_append(held, bytes, length) : r;
+}
+
+/* Each held literal in order: kind, bytes and length; false after the last. */
+static bool next_literal(const litryn_vector *held, size_t *at, size_t *kind,
+                         const unsigned char **bytes, size_t *length)
+{
+    size_t head[2];
+    if (*at + sizeof(head) > held->length)
+    {
+        return false;
+    }
+    memcpy(head, (const unsigned char *)held->data + *at, sizeof(head));
+    *kind = head[0];
+    *length = head[1];
+    *bytes = (const unsigned char *)held->data + *at + sizeof(head);
+    *at += sizeof(head) + head[1];
+    return true;
+}
+
+litryn_result litryn_font_catalogue_literals(litryn_allocator allocator,
+                                             const litryn_authored_result *authored,
+                                             const litryn_source *document,
+                                             const litryn_library_bank *bank, litryn_vector *held)
+{
+    litryn_result r = litryn_vector_init(held, allocator, 1, 1);
+    r = r == LITRYN_OK ? litryn_document_literals(allocator, authored, document, bank, font_kinds,
+                                                  2, hold_literal, held)
+                       : r;
+    if (r != LITRYN_OK)
+    {
+        litryn_vector_destroy(held);
+    }
+    return r;
+}
+
+litryn_result litryn_font_catalogue_literals_may_hold(const litryn_authored_result *authored,
+                                                      const litryn_authored_handle *roots,
+                                                      size_t root_count, litryn_vector *stack,
+                                                      bool *may)
+{
+    return litryn_document_literals_may_hold(authored, font_kinds, 2, roots, root_count, stack,
+                                             may);
+}
+
+void litryn_font_catalogue_named_from(const litryn_vector *held, bool written,
+                                      const litryn_publishing_view *declared, const char *code,
+                                      bool *named, bool *any)
+{
+    memset(named, 0, FAMILIES * sizeof(*named));
+    naming n = {declared, named, false};
+    size_t at = 0;
+    size_t kind;
+    const unsigned char *bytes;
+    size_t length;
+    while (next_literal(held, &at, &kind, &bytes, &length))
+    {
+        (void)family_named(&n, kind, bytes, length);
+    }
+    if (code && written)
     {
         name_one(&n, (const unsigned char *)code, strlen(code));
     }
-    *any = r == LITRYN_OK && n.any;
+    *any = n.any;
+}
+
+litryn_result litryn_font_catalogue_named(litryn_allocator allocator,
+                                          const litryn_authored_result *authored,
+                                          const litryn_source *document,
+                                          const litryn_library_bank *bank,
+                                          const litryn_publishing_view *declared, const char *code,
+                                          bool *named, bool *any)
+{
+    litryn_vector held;
+    litryn_result r = litryn_font_catalogue_literals(allocator, authored, document, bank, &held);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    bool written = false;
+    r = code ? litryn_font_catalogue_code(authored, document, bank, &written) : LITRYN_OK;
+    if (r == LITRYN_OK)
+    {
+        litryn_font_catalogue_named_from(&held, written, declared, code, named, any);
+    }
+    litryn_vector_destroy(&held);
     return r;
 }
 
@@ -248,12 +340,8 @@ static litryn_result scan_source(scan *s, const litryn_source *source)
                   : LITRYN_OK;
 }
 
-/* Each distinct `font-family` list the document writes, as bytes, length first. */
-typedef struct listing
-{
-    litryn_vector *lists;
-} listing;
-
+/* A `font-family` list joins the lists, as bytes, length first, unless one of the same bytes is
+ * there. */
 static litryn_result add_list(litryn_vector *lists, const unsigned char *bytes, size_t length)
 {
     const unsigned char *at = lists->data;
@@ -269,12 +357,6 @@ static litryn_result add_list(litryn_vector *lists, const unsigned char *bytes, 
     }
     litryn_result r = litryn_vector_append(lists, &length, sizeof(length));
     return r == LITRYN_OK ? litryn_vector_append(lists, bytes, length) : r;
-}
-
-static litryn_result list_found(void *user, size_t kind, const unsigned char *bytes, size_t length)
-{
-    (void)kind;
-    return add_list(((listing *)user)->lists, bytes, length);
 }
 
 /* Whether a family of the list has a face holding `scalar`: the provider's of that name, else the
@@ -318,24 +400,39 @@ static bool some_list_lacks(const litryn_font_opentype *base, const litryn_vecto
     return false;
 }
 
+litryn_result litryn_font_catalogue_lists_from(litryn_allocator allocator,
+                                               const litryn_vector *held, const char *family,
+                                               size_t family_length, litryn_vector *lists)
+{
+    litryn_result r = litryn_vector_init(lists, allocator, 1, 1);
+    r = r == LITRYN_OK ? add_list(lists, (const unsigned char *)family, family_length) : r;
+    size_t at = 0;
+    size_t kind;
+    const unsigned char *bytes;
+    size_t length;
+    while (r == LITRYN_OK && next_literal(held, &at, &kind, &bytes, &length))
+    {
+        r = kind == FAMILY_LITERAL ? add_list(lists, bytes, length) : r;
+    }
+    if (r != LITRYN_OK)
+    {
+        litryn_vector_destroy(lists);
+    }
+    return r;
+}
+
 litryn_result litryn_font_catalogue_lists(litryn_allocator allocator,
                                           const litryn_authored_result *authored,
                                           const char *family, size_t family_length,
                                           const litryn_source *document,
                                           const litryn_library_bank *bank, litryn_vector *lists)
 {
-    litryn_result r = litryn_vector_init(lists, allocator, 1, 1);
-    r = r == LITRYN_OK ? add_list(lists, (const unsigned char *)family, family_length) : r;
+    litryn_vector held;
+    litryn_result r = litryn_font_catalogue_literals(allocator, authored, document, bank, &held);
     if (r == LITRYN_OK)
     {
-        static const litryn_document_literal_kind kinds[] = {
-            {"font-family", LITRYN_PRESENTATION_FAMILY}};
-        listing l = {lists};
-        r = litryn_document_literals(allocator, authored, document, bank, kinds, 1, list_found, &l);
-    }
-    if (r != LITRYN_OK)
-    {
-        litryn_vector_destroy(lists);
+        r = litryn_font_catalogue_lists_from(allocator, &held, family, family_length, lists);
+        litryn_vector_destroy(&held);
     }
     return r;
 }

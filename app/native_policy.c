@@ -69,7 +69,7 @@ litryn_result litryn_native_strut(void *u, const litryn_line_geometry_strut_requ
     {
         return LITRYN_ERROR_LIMIT;
     }
-    *out = (litryn_line_geometry_strut){above, leading - above};
+    *out = (litryn_line_geometry_strut){.above_baseline = above, .below_baseline = leading - above};
     return LITRYN_OK;
 }
 

@@ -3,6 +3,7 @@
 // insertion is one ordinary Undo step and the result is plain source.
 // Explicit extension: the tests load this module in Node directly.
 import { refusal } from '../messages/say.ts';
+import { levelChanges } from './heading_source.ts';
 /** An id the editor writes: a letter, then letters and digits, hyphens between them. */
 export const label = /^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*$/;
 
@@ -91,21 +92,42 @@ function ownParagraphChanges(start: number, end: number, command: string) {
     return [{ from: start, to: end, insert: command }];
 }
 
-/** What a heading, list or quote starts as on an empty line or an empty paragraph: a word to
- * type over. Text already there becomes one natively (EDITING "Paragraph kinds"). */
-const SKELETONS = {
-    heading: (level: number) =>
-        `${level === 1 ? '\\heading' : `\\heading(level: ${level})`}{Heading}`,
-    list: () => '\\list{\n\\item{Item}\n}',
-    'numbered-list': () => '\\list(kind: numbered){\n\\item{Item}\n}',
-    quote: () => '\\quote{Quotation}',
+/** What an empty paragraph made a heading, list or quote is written as: the bytes before its caret
+ * and after it (EDITING "Empty blocks"). Text already there becomes one natively (EDITING
+ * "Paragraph kinds"). */
+const EMPTY_KINDS = {
+    heading: (level: number) => [level === 1 ? '\\heading{' : `\\heading(level: ${level}){`, '}'],
+    list: () => ['\\list{\n\\item{', '}\n}'],
+    'numbered-list': () => ['\\list(kind: numbered){\n\\item{', '}\n}'],
+    quote: () => ['\\quote{', '}'],
 } as const;
 
-export type ParagraphKind = keyof typeof SKELETONS;
+export type ParagraphKind = keyof typeof EMPTY_KINDS;
 
-/** A caret on an empty line, or in an empty paragraph, replaced by the skeleton of `kind` (a
- * heading of `level`); null when it stands in text or a range is selected. */
-export function kindSkeleton(
+/** The empty heading or quote whose braces hold `at`: its kind, where its command stands and
+ * whether nothing else does in its paragraph; or null. */
+function emptyCall(source: string, at: number) {
+    let body = at,
+        end = at;
+    while (/\s/.test(source[body - 1] ?? '')) --body;
+    while (/\s/.test(source[end] ?? '')) ++end;
+    if (source[body - 1] !== '{' || source[end] !== '}') return null;
+    const { start } = lineBounds(source, body - 1, body - 1);
+    const call = /\\(heading|quote)(?:\([^(){}"\\]*\))?$/.exec(source.slice(start, body - 1));
+    if (!call) return null;
+    const from = start + call.index,
+        to = end + 1;
+    const alone =
+        /(?:^|\{)[ \t]*$/.test(source.slice(start, from)) &&
+        /^[ \t]*(?:\}|$)/.test(source.slice(to, lineBounds(source, to, to).end));
+    return { name: call[1]!, from, to, alone };
+}
+
+/** A caret on an empty line, in an empty paragraph, or in an empty heading or quote, made an
+ * empty one of `kind` (a heading of `level`) with the caret in it; null when it
+ * stands in text or a range is selected. An empty heading made one of another level keeps its other
+ * options; one that already is what is asked changes nothing. */
+export function emptyKind(
     source: string,
     from: number,
     to: number,
@@ -115,10 +137,25 @@ export function kindSkeleton(
     checkRange(source, from, to);
     if (from !== to) return null;
     const line = lineBounds(source, from, to);
-    const place =
-        source.slice(line.start, line.end).trim() === '' ? line : paragraphBounds(source, from);
-    if (place !== line && !emptyParagraph(source.slice(place.start, place.end))) return null;
-    return ownParagraphChanges(place.start, place.end, SKELETONS[kind](level));
+    const call = emptyCall(source, from);
+    if (call && call.name === kind) {
+        const changes = kind === 'heading' ? levelChanges(source, from, to, level) : [];
+        const moved = changes.reduce((n, c) => n + c.insert.length - (c.to - c.from), 0);
+        return { changes, caret: from + moved };
+    }
+    if (call && !call.alone) return null;
+    const place = call
+        ? { start: call.from, end: call.to }
+        : source.slice(line.start, line.end).trim() === ''
+          ? line
+          : paragraphBounds(source, from);
+    if (!call && place !== line && !emptyParagraph(source.slice(place.start, place.end)))
+        return null;
+    const [before, after] = EMPTY_KINDS[kind](level) as [string, string];
+    return {
+        changes: ownParagraphChanges(place.start, place.end, before + after),
+        caret: place.start + before.length,
+    };
 }
 
 /** A table on the caret's empty line, else after its paragraph (LANGUAGE §8): `size` is "columns x rows" (1 to 20 columns, 1 to
@@ -219,7 +256,10 @@ export function contentsChanges(
     of: 'headings' | 'tables' | 'figures' = 'headings',
 ) {
     checkRange(source, from, to);
-    const insert = of === 'headings' ? '\\contents(depth: 3)' : `\\contents(\\${of.slice(0, -1)})`;
+    const insert =
+        of === 'headings'
+            ? '\\contents(depth: 3)'
+            : `\\contents(\\${of.slice(0, -1)}, page-numbers: true)`;
     return blockChanges(source, from, to, insert);
 }
 
@@ -268,47 +308,6 @@ function blockChanges(source: string, from: number, to: number, insert: string) 
     return before
         ? [{ from: start, to: end, insert: before.slice(0, before.length / 2) + insert }]
         : ownParagraphChanges(start, end, insert);
-}
-
-/** Where the body of the text owner round `at` opens: a `\\paginate`'s, a `\\story`'s or a
- * `\\frame`'s own text, the innermost; -1 outside every one. Its options may hold braces, which
- * pair inside their parentheses. */
-function textStart(source: string, at: number) {
-    let depth = 0;
-    for (let i = at - 1; i >= 0; --i) {
-        const c = source[i];
-        if ((c !== '{' && c !== '}') || source[i - 1] === '\\') continue;
-        if (c === '}') {
-            ++depth;
-            continue;
-        }
-        if (depth) {
-            --depth;
-            continue;
-        }
-        let k = i;
-        if (source[k - 1] === ')') {
-            let parens = 0;
-            for (--k; k >= 0; --k) {
-                if (source[k] === ')') ++parens;
-                else if (source[k] === '(' && --parens === 0) break;
-            }
-        }
-        if (/\\(?:paginate|story|frame)$/.test(source.slice(Math.max(0, k - 10), k))) return i + 1;
-    }
-    return -1;
-}
-
-/** `\\title{}` at the start of the text the caret is in, its own paragraph, the caret in it
- * (LANGUAGE "\\title, \\author"). */
-export function titleChanges(source: string, from: number, to: number) {
-    checkRange(source, from, to);
-    const start = textStart(source, from);
-    if (start < 0) throw refusal('edits.title-outside');
-    const eol = source.includes('\r\n') ? '\r\n' : '\n';
-    const at = source.startsWith(eol, start) ? start + eol.length : start;
-    const insert = `\\title{}${eol}${eol}`;
-    return { changes: [{ from: at, to: at, insert }], caret: at + '\\title{'.length };
 }
 
 /** The endnotes of the text written before it, collected in a paragraph of its own. */

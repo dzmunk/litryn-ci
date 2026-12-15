@@ -754,8 +754,10 @@ static litryn_result fonts(litryn_allocator allocator, char **argv,
                                     &native->fonts);
 }
 
+/* `count` changes, then optionally the Source pane's two places (litryn_editor_command.places). */
 static litryn_result source_changes(litryn_allocator allocator, const unsigned char *data,
-                                    size_t length, size_t count, litryn_vector *out)
+                                    size_t length, size_t count, litryn_vector *out,
+                                    litryn_editor_command *command)
 {
     litryn_vector changes = {0};
     litryn_result r = litryn_vector_init(&changes, allocator, sizeof(litryn_editor_source_change),
@@ -790,6 +792,16 @@ static litryn_result source_changes(litryn_allocator allocator, const unsigned c
         const litryn_editor_source_change c = {(size_t)from, (size_t)to, data + at, (size_t)size};
         r = litryn_vector_append(&changes, &c, 1);
         at += (size_t)size;
+    }
+    if (r == LITRYN_OK && length - at == 32)
+    {
+        command->source_places = true;
+        for (size_t i = 0; r == LITRYN_OK && i < 4; ++i, at += 8)
+        {
+            const litryn_u64 place = decode(data + at, 8);
+            command->places[i / 2][i % 2] = (size_t)place;
+            r = place > SIZE_MAX ? LITRYN_ERROR_INVALID_ARGUMENT : r;
+        }
     }
     if (r == LITRYN_OK && at != length)
     {
@@ -996,8 +1008,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
          op != LITRYN_APP_OP_VALUE_GIVEN && op != LITRYN_APP_OP_TABLE_JOIN &&
          op != LITRYN_APP_OP_USE_PLACE && op != LITRYN_APP_OP_FREE_MOVE &&
          op != LITRYN_APP_OP_TEXT_OBJECT_SET && op != LITRYN_APP_OP_TEXT_OBJECTS &&
-         op != LITRYN_APP_OP_TEXT_OBJECT_MOVE && op != LITRYN_APP_OP_PARAGRAPH_KIND &&
-         op != LITRYN_APP_OP_MARGIN_TEXT) ||
+         op != LITRYN_APP_OP_TEXT_OBJECT_MOVE && op != LITRYN_APP_OP_PARAGRAPH_KIND) ||
         !id || count > SIZE_MAX || source_format > 1 || (source_format && !can_format) ||
         (typing && op != LITRYN_APP_OP_SOURCE_EDIT && op != LITRYN_APP_OP_VISUAL_EDIT))
     {
@@ -1529,7 +1540,6 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                     : op == LITRYN_APP_OP_FIGURE_SET        ? LITRYN_EDITOR_FIGURE_SET
                     : op == LITRYN_APP_OP_DOCUMENT_IDENTITY ? LITRYN_EDITOR_DOCUMENT_IDENTITY
                     : op == LITRYN_APP_OP_PAGE_NUMBERING    ? LITRYN_EDITOR_PAGE_NUMBERING
-                    : op == LITRYN_APP_OP_MARGIN_TEXT       ? LITRYN_EDITOR_MARGIN_TEXT
                     : op == LITRYN_APP_OP_COUNTER_STYLE     ? LITRYN_EDITOR_COUNTER_STYLE
                     : op == LITRYN_APP_OP_GRAPHIC_PAINT     ? LITRYN_EDITOR_GRAPHIC_PAINT
                     : op == LITRYN_APP_OP_GRAPHIC_LINE      ? LITRYN_EDITOR_GRAPHIC_LINE
@@ -1567,7 +1577,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         payload_reader body = payload_of(payload, payload_length, &names);
         if (op == LITRYN_APP_OP_SOURCE_EDIT)
         {
-            r = source_changes(allocator, payload, payload_length, (size_t)count, &changes);
+            r = source_changes(allocator, payload, payload_length, (size_t)count, &changes,
+                               &command);
             command.changes = changes.data;
             command.count = changes.length;
         }
@@ -2225,25 +2236,6 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                 command.furniture_field = (unsigned)decode(words, 8);
                 command.text = payload_rest(&body, &command.length);
                 r = decode(words, 8) > 1 ? LITRYN_ERROR_INVALID_ARGUMENT : LITRYN_OK;
-            }
-        }
-        else if (op == LITRYN_APP_OP_MARGIN_TEXT)
-        {
-            /* The page or paginate (empty: the document), the field and the slots' kinds, then
-             * their texts. */
-            const unsigned char *words = NULL;
-            if (count || !(words = payload_named(&body, true, &command.style, 16)))
-            {
-                r = payload_refusal(&body);
-            }
-            else
-            {
-                command.furniture_field = (unsigned)decode(words, 8);
-                command.composition_value = (unsigned)decode(words + 8, 8);
-                command.text = payload_rest(&body, &command.length);
-                r = decode(words, 8) > 1 || decode(words + 8, 8) >= 1u << 10
-                        ? LITRYN_ERROR_INVALID_ARGUMENT
-                        : LITRYN_OK;
             }
         }
         else if (op == LITRYN_APP_OP_DOCUMENT_IDENTITY)

@@ -310,14 +310,14 @@ static litryn_result logical_positions(const litryn_evaluated_snapshot *v, place
     for (size_t i = 0; i < v->paragraph_count; ++i)
     {
         const litryn_text_paragraph *paragraph = &v->paragraphs[i];
-        if (paragraph->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY)
+        if (paragraph->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY || paragraph->transient)
         {
             if (paragraph->identity.occurrence >= v->occurrence_count)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            include(&p[paragraph->identity.occurrence], paragraph->logical_start,
-                    paragraph->logical_start);
+            const size_t caret = paragraph->logical_start + paragraph->logical_length;
+            include(&p[paragraph->identity.occurrence], caret, caret);
         }
     }
     for (size_t i = v->occurrence_count; i-- > 0;)
@@ -449,93 +449,123 @@ static bool holds(litryn_authored_origin outer, litryn_authored_origin inner)
            inner.start - outer.start + inner.length <= outer.length;
 }
 
-/* A transparent scope whose body holds paragraphs of its text owner's flow: a \block, a \quote,
- * a \title or an \author (an inline body holds no blank line, LANGUAGE §12). */
-static bool flow_scope_name(const char *name, size_t length)
+/* A scope whose body holds paragraphs of its text owner's flow: a \block, a \quote, an \item, a
+ * \cell or a \row of bare cells; and a \list or a \table, whose body holds those alone (*holder
+ * false). An inline body holds no blank line (LANGUAGE §12). */
+static bool flow_scope_name(const char *name, size_t length, bool *holder)
 {
-    return (length == 5 && (!memcmp(name, "block", 5) || !memcmp(name, "quote", 5) ||
-                            !memcmp(name, "title", 5))) ||
-           (length == 6 && !memcmp(name, "author", 6));
+    static const char *const names[] = {"list", "table", "row", "block", "quote", "item", "cell"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
+    {
+        if (strlen(names[i]) == length && !memcmp(name, names[i], length))
+        {
+            *holder = i > 1;
+            return true;
+        }
+    }
+    return false;
 }
 
-/* The Content that owns `marker` among `content` and the bodies of \block calls standing in its
- * paragraphs (LANGUAGE §6: a text owner's text may be wrapped in blocks); `content` itself
- * when the marker is not inside one. */
+/* The body of `call`, a flow scope, when it holds `marker`: *found, and whether it is a `holder` of
+ * paragraphs. */
+static litryn_result scope_body(const litryn_source *source, const litryn_authored_result *a,
+                                litryn_authored_handle call, litryn_authored_origin marker,
+                                litryn_authored_handle *body, bool *holder, bool *found)
+{
+    *found = false;
+    litryn_authored_node_info cn;
+    litryn_authored_origin whole;
+    TRY(litryn_authored_result_node(a, call, &cn));
+    if (cn.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+    {
+        return LITRYN_OK;
+    }
+    TRY(node_whole(a, call, &whole));
+    if (!holds(whole, marker))
+    {
+        return LITRYN_OK;
+    }
+    litryn_authored_construct_info info;
+    size_t segments = 0;
+    litryn_authored_origin name;
+    char spelled[6];
+    TRY(litryn_authored_result_construct(a, call, &info));
+    if (!info.has_name ||
+        litryn_authored_result_name_segment_count(a, info.name, &segments) != LITRYN_OK ||
+        segments != 1 || litryn_authored_result_name_segment(a, info.name, 0, &name) != LITRYN_OK ||
+        name.length < 3 || name.length > 6 || name.source_entry != 0 ||
+        litryn_source_copy(source, litryn_source_revision(source), name.start, name.length,
+                           spelled) != LITRYN_OK ||
+        !flow_scope_name(spelled, name.length, holder))
+    {
+        return LITRYN_OK;
+    }
+    for (size_t e = 0; !*found && e < cn.entry_count; ++e)
+    {
+        litryn_authored_entry entry;
+        TRY(litryn_authored_result_entry(a, call, e, &entry));
+        litryn_authored_node_info en;
+        TRY(litryn_authored_result_node(a, entry.target, &en));
+        TRY(node_whole(a, entry.target, &whole));
+        if (en.kind == LITRYN_AUTHORED_CONTENT && holds(whole, marker))
+        {
+            *body = entry.target;
+            *found = true;
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* The Content that owns `marker` among `content` and the bodies of the flow scopes
+ * standing in its paragraphs (LANGUAGE §6: a text owner's text may be wrapped in blocks);
+ * `content` itself when the marker is not inside one. */
 static litryn_result block_content(const litryn_source *source, const litryn_authored_result *a,
                                    litryn_authored_handle content, litryn_authored_origin marker,
                                    litryn_authored_handle *out)
 {
     *out = content;
-    for (unsigned depth = 0; depth < 16; ++depth)
+    litryn_authored_handle at = content;
+    for (unsigned depth = 0; depth < 32; ++depth)
     {
         litryn_authored_node_info n;
-        TRY(litryn_authored_result_node(a, *out, &n));
-        bool deeper = false;
+        TRY(litryn_authored_result_node(a, at, &n));
+        bool deeper = false, holder = false;
+        litryn_authored_handle body = litryn_authored_handle_null();
         for (size_t i = 0; !deeper && i < n.child_count; ++i)
         {
-            litryn_authored_handle paragraph;
+            litryn_authored_handle child;
             litryn_authored_origin whole;
-            TRY(litryn_authored_result_child(a, *out, i, &paragraph));
-            TRY(node_whole(a, paragraph, &whole));
-            litryn_authored_node_info pn;
-            TRY(litryn_authored_result_node(a, paragraph, &pn));
-            if (pn.kind != LITRYN_AUTHORED_PARAGRAPH || !holds(whole, marker))
+            TRY(litryn_authored_result_child(a, at, i, &child));
+            TRY(node_whole(a, child, &whole));
+            if (!holds(whole, marker))
             {
                 continue;
             }
-            for (size_t j = 0; !deeper && j < pn.child_count; ++j)
+            litryn_authored_node_info cn;
+            TRY(litryn_authored_result_node(a, child, &cn));
+            if (cn.kind != LITRYN_AUTHORED_PARAGRAPH)
+            {
+                TRY(scope_body(source, a, child, marker, &body, &holder, &deeper));
+                continue;
+            }
+            for (size_t j = 0; !deeper && j < cn.child_count; ++j)
             {
                 litryn_authored_handle call;
-                TRY(litryn_authored_result_child(a, paragraph, j, &call));
-                litryn_authored_node_info cn;
-                TRY(litryn_authored_result_node(a, call, &cn));
-                TRY(node_whole(a, call, &whole));
-                if (cn.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION || !holds(whole, marker))
-                {
-                    continue;
-                }
-                litryn_authored_construct_info info;
-                size_t segments = 0;
-                litryn_authored_origin name;
-                char spelled[6];
-                TRY(litryn_authored_result_construct(a, call, &info));
-                if (!info.has_name ||
-                    litryn_authored_result_name_segment_count(a, info.name, &segments) !=
-                        LITRYN_OK ||
-                    segments != 1 ||
-                    litryn_authored_result_name_segment(a, info.name, 0, &name) != LITRYN_OK ||
-                    name.length < 4 || name.length > 6 || name.source_entry != 0 ||
-                    litryn_source_copy(source, litryn_source_revision(source), name.start,
-                                       name.length, spelled) != LITRYN_OK ||
-                    !flow_scope_name(spelled, name.length))
-                {
-                    continue;
-                }
-                for (size_t e = 0; e < cn.entry_count; ++e)
-                {
-                    litryn_authored_entry entry;
-                    TRY(litryn_authored_result_entry(a, call, e, &entry));
-                    litryn_authored_node_info en;
-                    TRY(litryn_authored_result_node(a, entry.target, &en));
-                    TRY(node_whole(a, entry.target, &whole));
-                    if (en.kind == LITRYN_AUTHORED_CONTENT && holds(whole, marker))
-                    {
-                        *out = entry.target;
-                        deeper = true;
-                        break;
-                    }
-                }
+                TRY(litryn_authored_result_child(a, child, j, &call));
+                TRY(scope_body(source, a, call, marker, &body, &holder, &deeper));
             }
         }
         if (!deeper)
         {
             return LITRYN_OK;
         }
+        at = body;
+        *out = holder ? body : *out;
     }
     return LITRYN_OK;
 }
 
-/* The body Content of the collected \\endnote whose text an occurrence is in, else null. A mark has
+/* The body Content of the collected note whose text an occurrence is in, else null. A mark has
  * no descendants, so a note among the ancestors is a collected one. */
 static litryn_result note_scope(const litryn_evaluated_snapshot *v,
                                 const litryn_authored_result *authored, size_t occurrence,
@@ -1525,7 +1555,8 @@ litryn_visual_targets_create(litryn_allocator a, const litryn_evaluated_view *vi
         }
         const litryn_text_paragraph *p = &v.paragraphs[i];
         /* A figure's object paragraph shares the record but is never a caret target. */
-        if (read_only || p->kind != LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY || p->object)
+        if (read_only || p->object ||
+            (p->kind != LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY && !p->transient))
         {
             continue;
         }
@@ -1534,29 +1565,24 @@ litryn_visual_targets_create(litryn_allocator a, const litryn_evaluated_view *vi
             s = LITRYN_ERROR_INVALID_ARGUMENT;
             goto done;
         }
-        if (p->transient)
+        const size_t forward = v.occurrences[p->identity.occurrence].forward;
+        const bool root = direct_source && forward == SIZE_MAX &&
+                          v.occurrences[p->identity.occurrence].component == SIZE_MAX;
+        if (!root &&
+            (forward == SIZE_MAX || v.forwards[forward].state != LITRYN_EVALUATED_FORWARD_UNIQUE))
         {
-            /* The story's own Content is the target: a gap, not a source marker. */
-            if (!direct_source || t.targets.length == capacity || blanks == limits.blank_targets)
+            continue;
+        }
+        const size_t authority = root ? v.forward_count : forward;
+        if (p->transient && !p->marker_origin.length)
+        {
+            /* The empty body itself is the target: a gap, not a source marker. */
+            if (t.targets.length == capacity || blanks == limits.blank_targets)
             {
-                if (!direct_source)
-                {
-                    continue;
-                }
                 s = LITRYN_ERROR_LIMIT;
                 goto done;
             }
-            litryn_authored_handle story;
-            s = litryn_visual_authority_content(&t, &v, authored, v.forward_count, &story);
-            if (s != LITRYN_OK)
-            {
-                goto done;
-            }
-            /* The story's Content, or the empty body of the \\block wrapping all of it. */
-            if (litryn_authored_handle_is_valid(p->owner))
-            {
-                story = p->owner;
-            }
+            const litryn_authored_handle story = p->owner;
             litryn_authored_text_edit_request r = request(&v, source, syntax, authored, story);
             r.target_kind = LITRYN_AUTHORED_EDIT_PARAGRAPH_START;
             litryn_authored_paragraph_gap gap;
@@ -1578,9 +1604,9 @@ litryn_visual_targets_create(litryn_allocator a, const litryn_evaluated_view *vi
                 continue;
             }
             const litryn_forward_target target = {
-                .authority = v.forward_count,
+                .authority = authority,
                 .occurrence = p->identity.occurrence,
-                .logical_start = p->logical_start,
+                .logical_start = p->logical_start + p->logical_length,
                 .owner = story,
                 .kind = LITRYN_FORWARD_TARGET_EMPTY_STORY,
                 .paragraph = i,
@@ -1595,25 +1621,22 @@ litryn_visual_targets_create(litryn_allocator a, const litryn_evaluated_view *vi
             ++blanks;
             continue;
         }
-        const size_t forward = v.occurrences[p->identity.occurrence].forward;
-        const bool root = direct_source && forward == SIZE_MAX &&
-                          v.occurrences[p->identity.occurrence].component == SIZE_MAX;
-        if (!root && forward == SIZE_MAX)
-        {
-            continue;
-        }
-        if (!root && v.forwards[forward].state != LITRYN_EVALUATED_FORWARD_UNIQUE)
-        {
-            continue;
-        }
-        const size_t authority = root ? v.forward_count : forward;
         litryn_authored_handle content;
         s = litryn_visual_authority_content(&t, &v, authored, authority, &content);
         if (s != LITRYN_OK)
         {
             goto done;
         }
-        /* A blank line inside the \\block wrapping a story's text is its block's. */
+        /* A blank line in a note's text is its note's, planned on its own, and one inside the
+         * \\block wrapping a story's text is its block's. */
+        litryn_authored_handle noted;
+        s = note_scope(&v, authored, p->identity.occurrence, &t.visits, limits.visits, &noted);
+        if (s != LITRYN_OK)
+        {
+            goto done;
+        }
+        const bool scoped = litryn_authored_handle_is_valid(noted);
+        content = scoped ? noted : content;
         s = block_content(source, authored, content, p->marker_origin, &content);
         if (s != LITRYN_OK)
         {
@@ -1681,9 +1704,11 @@ litryn_visual_targets_create(litryn_allocator a, const litryn_evaluated_view *vi
         }
         const litryn_forward_target target = {.authority = authority,
                                               .occurrence = p->identity.occurrence,
-                                              .logical_start = p->logical_start,
+                                              .logical_start = p->logical_start + p->logical_length,
                                               .owner = p->owner,
                                               .kind = LITRYN_FORWARD_TARGET_BLANKLINE,
+                                              .scope = noted,
+                                              .scoped = scoped,
                                               .paragraph = i,
                                               .marker_origin = origin};
         ((size_t *)t.paragraphs.data)[i] = t.targets.length;
@@ -2052,9 +2077,9 @@ static litryn_result target_plan(
     }
     if (target.scoped)
     {
-        content = target.scope; /* A collected endnote's body, planned on its own. */
+        content = target.scope; /* A collected note's body, planned on its own. */
     }
-    else if (target.kind == LITRYN_FORWARD_TARGET_BLANKLINE && (action <= 1 || block_scope))
+    if (target.kind == LITRYN_FORWARD_TARGET_BLANKLINE && (action <= 1 || block_scope))
     {
         /* Typing is planned in the Content its target was proved in: the \block's body that holds
          * it. Backspace and Delete stay in the story's Content, whose join planner reaches into

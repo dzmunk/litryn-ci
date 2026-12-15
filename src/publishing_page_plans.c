@@ -1319,41 +1319,30 @@ litryn_result litryn_publishing_create_style(const litryn_publishing *p,
     return r;
 }
 
-/* A new page takes its reference page's decorations, header and footer as written, each after a
- * comma: `, decorations: …`. */
-static litryn_result copy_page_paint(const litryn_publishing *p, const litryn_publishing_page *page,
-                                     char *text, size_t capacity, size_t *used)
+/* A new page takes its reference page's decorations as written: `, decorations: …`. */
+static litryn_result copy_decorations(const litryn_publishing *p,
+                                      const litryn_publishing_page *page, char *text,
+                                      size_t capacity, size_t *used)
 {
-    const struct
+    const litryn_authored_origin value = page->decorations_origin;
+    static const char prefix[] = ", decorations: ";
+    if (!value.length)
     {
-        const char *prefix;
-        litryn_authored_origin value;
-    } options[] = {{", decorations: ", page->decorations_origin},
-                   {", header: ", page->margin_text_origins[0]},
-                   {", footer: ", page->margin_text_origins[1]}};
-
-    for (size_t k = 0; k < sizeof(options) / sizeof(*options); ++k)
-    {
-        const litryn_authored_origin value = options[k].value;
-        if (!value.length)
-        {
-            continue;
-        }
-        if (value.source_entry)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT; /* Written in another file of the book. */
-        }
-        const size_t prefix = strlen(options[k].prefix);
-        if (*used + prefix + value.length >= capacity)
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        memcpy(text + *used, options[k].prefix, prefix);
-        *used += prefix;
-        TRY(litryn_source_copy(p->source, p->revision, value.start, value.length,
-                               (unsigned char *)text + *used));
-        *used += value.length;
+        return LITRYN_OK;
     }
+    if (value.source_entry)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT; /* Written in another file of the book. */
+    }
+    if (*used + sizeof(prefix) - 1 + value.length >= capacity)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    memcpy(text + *used, prefix, sizeof(prefix) - 1);
+    *used += sizeof(prefix) - 1;
+    TRY(litryn_source_copy(p->source, p->revision, value.start, value.length,
+                           (unsigned char *)text + *used));
+    *used += value.length;
     return LITRYN_OK;
 }
 
@@ -1370,15 +1359,14 @@ litryn_result litryn_publishing_create_page(const litryn_publishing *p, const li
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     /* A new designed page follows the last declaration, with the reference page's paper; a
-     * generated page's is its paginate's, and it has no decorations, header or footer of its own to
-     * copy. */
+     * generated page's is its paginate's, and it has no decorations of its own to copy. */
     const size_t at = find(&p->pages, reference);
     if (at == SIZE_MAX)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const litryn_publishing_page *page = (const litryn_publishing_page *)p->pages.data + at;
-    char encoded[4096];
+    char encoded[512];
     size_t used = 0;
     TRY(new_page(p, page, compact, encoded, sizeof(encoded), &used));
     litryn_publishing_frame_plan plan = {0};
@@ -1498,7 +1486,7 @@ static litryn_result extend_bleed(const litryn_publishing *p, char *text, size_t
 /* A new page with no id (LANGUAGE §3: nothing names it) on the reference page's paper, its
  * declaration whole in text: its width and height where they are not what a page takes (the
  * document's paper, else A4), its bleed where it is not the document's,
- * and its decorations, header and footer as written. Without one of them it has no options. */
+ * and its decorations as written. Without one of them it has no options. */
 static litryn_result new_page(const litryn_publishing *p, const litryn_publishing_page *page,
                               bool compact, char *text, size_t capacity, size_t *used)
 {
@@ -1519,7 +1507,7 @@ static litryn_result new_page(const litryn_publishing *p, const litryn_publishin
         TRY(extend_length(text, capacity, used, ", height: ", page->height));
     }
     TRY(extend_bleed(p, text, capacity, used, page));
-    TRY(copy_page_paint(p, page, text, capacity, used));
+    TRY(copy_decorations(p, page, text, capacity, used));
     if (*used == open)
     {
         text[--*used] = 0; /* No options: no list. */
@@ -1548,7 +1536,7 @@ static litryn_result new_page(const litryn_publishing *p, const litryn_publishin
 static litryn_result extend_page(const litryn_publishing *p, const litryn_publishing_page *page,
                                  bool compact, litryn_vector *out)
 {
-    char text[4096];
+    char text[512];
     size_t used = 0;
     TRY(new_page(p, page, compact, text, sizeof(text), &used));
     return litryn_vector_append(out, text, used);
@@ -2602,17 +2590,15 @@ litryn_result litryn_publishing_graphic_paint(const litryn_publishing *p,
     /* Its fill, or a line's stroke: the paint written, or a new one where none is. */
     litryn_source_edit edit = {.start = g->color_value.start,
                                .delete_length = g->color_value.length};
-    const char *before = "", *after = "";
+    const char *name = "";
+    litryn_publish_option_place place = {.before = "", .after = ""};
     if (!g->color_value.length)
     {
-        /* A path may have no option list at all: the paint is then a list of its own. */
+        /* First in a line's stroke record, or first of the shape's own options. */
         const bool record = line && g->stroke_value.length;
-        const bool none = !record && !g->whole.length;
-        edit.start = record ? g->stroke_value.start + 1
-                     : none ? g->whole.start
-                            : g->whole.start + 1;
-        before = record ? "paint: " : line ? "stroke: " : none ? "(fill: " : "fill: ";
-        after = none ? ")" : ", ";
+        place = litryn_publish_first_option(record ? g->stroke_value : g->whole, false);
+        edit.start = place.start;
+        name = record ? "paint: " : line ? "stroke: " : "fill: ";
     }
     bool same = false;
     TRY(litryn_publish_source_is(source, revision, g->color_value, color, length, &same));
@@ -2624,7 +2610,7 @@ litryn_result litryn_publishing_graphic_paint(const litryn_publishing *p,
     comment_scan scan = {0};
     TRY(litryn_source_visit(source, revision, g->color_value.start, g->color_value.length,
                             litryn_publish_scan_comment, &scan));
-    const size_t a = strlen(before), z = strlen(after);
+    const size_t b = strlen(place.before), a = b + strlen(name), z = strlen(place.after);
     if (scan.found || length > capacity || a + z > capacity - length)
     {
         return scan.found ? LITRYN_ERROR_INVALID_ARGUMENT : LITRYN_ERROR_LIMIT;
@@ -2632,9 +2618,10 @@ litryn_result litryn_publishing_graphic_paint(const litryn_publishing *p,
     edit.insert = bytes;
     edit.insert_length = a + length + z;
     TRY(litryn_publish_mutation_size(source, &edit, 1));
-    memcpy(bytes, before, a);
+    memcpy(bytes, place.before, b);
+    memcpy(bytes + b, name, a - b);
     memcpy(bytes + a, color, length);
-    memcpy(bytes + a + length, after, z);
+    memcpy(bytes + a + length, place.after, z);
     *out = edit;
     return LITRYN_OK;
 }
@@ -2654,6 +2641,19 @@ static litryn_result scan_separator(void *user, const unsigned char *bytes, size
                     bytes[i] != '\r';
     }
     return LITRYN_OK;
+}
+
+litryn_publish_option_place litryn_publish_first_option(litryn_authored_origin list, bool compact)
+{
+    if (!list.length)
+    {
+        return (litryn_publish_option_place){.start = list.start, .before = "(", .after = ")"};
+    }
+    return (litryn_publish_option_place){.start = list.start + 1,
+                                         .before = "",
+                                         .after = list.length == 2 ? ""
+                                                  : compact        ? ","
+                                                                   : ", "};
 }
 
 litryn_result litryn_publishing_graphic_wrap(const litryn_publishing *p,
@@ -2693,9 +2693,9 @@ litryn_result litryn_publishing_graphic_wrap(const litryn_publishing *p,
     litryn_authored_origin changed[3];
     size_t changes = 0;
     bool styled_none = false;
-    /* A gap or side given where no `wrap:` is written (its object style's wrap): first in the
-     * list, as a new wrap is. */
-    const bool listed = g->whole.length != 0;
+    /* A new `wrap:`, or a gap or side given where none is written (its object style's wrap):
+     * first in the list. */
+    const litryn_publish_option_place place = litryn_publish_first_option(g->whole, false);
     if (field == 0)
     {
         static const char *const kinds[] = {"none", "bounds", "jump", "jump-column", "outline"};
@@ -2737,8 +2737,7 @@ litryn_result litryn_publishing_graphic_wrap(const litryn_publishing *p,
             }
             if (styled_none && !changes)
             {
-                n = snprintf(spelled, sizeof(spelled), "%s",
-                             g->whole.length ? "wrap: none, " : "(wrap: none)");
+                n = snprintf(spelled, sizeof(spelled), "%swrap: none%s", place.before, place.after);
             }
         }
         else if (w->value.length)
@@ -2748,8 +2747,8 @@ litryn_result litryn_publishing_graphic_wrap(const litryn_publishing *p,
         }
         else
         {
-            n = snprintf(spelled, sizeof(spelled), g->whole.length ? "wrap: %s, " : "(wrap: %s)",
-                         value);
+            n = snprintf(spelled, sizeof(spelled), "%swrap: %s%s", place.before, value,
+                         place.after);
         }
     }
     else if (field == 2)
@@ -2762,7 +2761,7 @@ litryn_result litryn_publishing_graphic_wrap(const litryn_publishing *p,
         {
             ++k;
         }
-        if (k == 6 || !w->kind)
+        if (k == 6 || !w->kind || ((k == 3 || k == 4) && !p->binding))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -2782,8 +2781,8 @@ litryn_result litryn_publishing_graphic_wrap(const litryn_publishing *p,
         else if (!w->value.length)
         {
             /* A styled side or wrap: the object's own side, `largest` included. */
-            n = listed ? snprintf(spelled, sizeof(spelled), "wrap-side: %s, ", value)
-                       : snprintf(spelled, sizeof(spelled), "(wrap-side: %s)", value);
+            n = snprintf(spelled, sizeof(spelled), "%swrap-side: %s%s", place.before, value,
+                         place.after);
         }
         else
         {
@@ -2827,8 +2826,8 @@ litryn_result litryn_publishing_graphic_wrap(const litryn_publishing *p,
         else if (!w->value.length)
         {
             /* A styled gap or wrap: the object's own gap, 0 included. */
-            n = listed ? snprintf(spelled, sizeof(spelled), "wrap-gap: %spt, ", value)
-                       : snprintf(spelled, sizeof(spelled), "(wrap-gap: %spt)", value);
+            n = snprintf(spelled, sizeof(spelled), "%swrap-gap: %spt%s", place.before, value,
+                         place.after);
         }
         else if (zero)
         {
@@ -2861,11 +2860,8 @@ litryn_result litryn_publishing_graphic_wrap(const litryn_publishing *p,
     }
     if (!changes)
     {
-        /* A new `wrap:` first in the list; a shape has one. */
         out[0] =
-            (litryn_source_edit){.start = g->whole.length ? g->whole.start + 1 : g->whole.start,
-                                 .insert = bytes,
-                                 .insert_length = (size_t)n};
+            (litryn_source_edit){.start = place.start, .insert = bytes, .insert_length = (size_t)n};
         memcpy(bytes, spelled, (size_t)n);
         *count = 1;
         return LITRYN_OK;
@@ -3342,10 +3338,10 @@ litryn_result litryn_publishing_graphic_overprint(const litryn_publishing *p,
     }
     else
     {
-        /* A new option first in the list; a path may have no list at all. */
-        edit.start = g->whole.length ? g->whole.start + 1 : g->whole.start;
-        n = snprintf(spelled, sizeof(spelled),
-                     g->whole.length ? "overprint: %s, " : "(overprint: %s)", value);
+        const litryn_publish_option_place place = litryn_publish_first_option(g->whole, false);
+        edit.start = place.start;
+        n = snprintf(spelled, sizeof(spelled), "%soverprint: %s%s", place.before, value,
+                     place.after);
     }
     if (n < 0 || (size_t)n > capacity)
     {
@@ -3618,12 +3614,13 @@ litryn_result litryn_publish_line_part_edit(const litryn_publishing *p, const li
     }
     else
     {
-        /* A line with no stroke written: its black stroke gains the part, first in its list. */
-        snprintf(added, sizeof(added), compact ? "stroke:(%s:%s)," : "stroke: (%s: %s), ",
-                 litryn_line_part_name(part), spelled);
+        /* No stroke written: its black stroke gains the part, first of the shape's options. */
+        const litryn_publish_option_place place = litryn_publish_first_option(g->whole, compact);
+        snprintf(added, sizeof(added), compact ? "%sstroke:(%s:%s)%s" : "%sstroke: (%s: %s)%s",
+                 place.before, litryn_line_part_name(part), spelled, place.after);
         TRY(litryn_publish_object_plan_add(plan.edits, &plan.count, 12,
-                                           (litryn_authored_origin){.start = g->whole.start + 1},
-                                           added, strlen(added)));
+                                           (litryn_authored_origin){.start = place.start}, added,
+                                           strlen(added)));
     }
     TRY(litryn_publish_object_plan_finish(source, plan.edits, plan.count, bytes, capacity));
     *out = plan;
@@ -3657,15 +3654,27 @@ litryn_result litryn_publishing_graphic_line(const litryn_publishing *p,
 }
 
 /* A new option `name: spelled` in a command's option list, after its subject, as compact or
- * readable as the caller asks; `scratch` holds its bytes until the plan is finished. */
+ * readable as the caller asks, or in a list of its own where the command has none; `scratch` holds
+ * its bytes until the plan is finished. */
 litryn_result litryn_publish_option_add(const litryn_source *source, litryn_u64 revision,
                                         litryn_authored_origin list, const char *name,
                                         const char *spelled, bool compact, char *scratch,
                                         size_t size, litryn_publishing_graphic_plan *plan)
 {
-    if (!list.length)
+    if (!list.start)
     {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
+        return LITRYN_ERROR_INVALID_ARGUMENT; /* Written nowhere: a list follows its name. */
+    }
+    if (list.length <= 2)
+    {
+        const litryn_publish_option_place place = litryn_publish_first_option(list, compact);
+        const int n = snprintf(scratch, size, compact ? "%s%s:%s%s" : "%s%s: %s%s", place.before,
+                               name, spelled, place.after);
+        return n < 0 || (size_t)n >= size
+                   ? LITRYN_ERROR_LIMIT
+                   : litryn_publish_object_plan_add(plan->edits, &plan->count, 12,
+                                                    (litryn_authored_origin){.start = place.start},
+                                                    scratch, (size_t)n);
     }
     size_t at = list.start + 1;
     bool closing = false;

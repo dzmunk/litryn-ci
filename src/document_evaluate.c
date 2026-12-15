@@ -515,8 +515,6 @@ static litryn_publishing_hint typography_hint(litryn_typography_outcome t)
             return LITRYN_PUBLISHING_HINT_LIST_MARKER;
         case LITRYN_TYPOGRAPHY_LIST_DEPTH:
             return LITRYN_PUBLISHING_HINT_MISPLACED; /* Listed as 2002 where it stands in. */
-        case LITRYN_TYPOGRAPHY_ALIGN_SPINE:
-            return LITRYN_PUBLISHING_HINT_ALIGN_SPINE;
         case LITRYN_TYPOGRAPHY_NOTE_BOX:
             return LITRYN_PUBLISHING_HINT_NOTE_BOX;
         case LITRYN_TYPOGRAPHY_RESOLVED:
@@ -615,8 +613,17 @@ static litryn_result located_refusal(coordinator *c, litryn_authored_handle at)
     {
         return LITRYN_OK;
     }
-    const litryn_typography_outcome t = c->report.realization.typography_outcome;
+    const litryn_content_realize_report *x = &c->report.realization;
+    const litryn_typography_outcome t = x->typography_outcome;
     litryn_publishing_hint hint = typography_hint(t);
+    if (!t && !litryn_authored_handle_is_valid(at) && x->has_occurrence &&
+        x->outcome == LITRYN_CONTENT_REALIZE_UNSUPPORTED_TEXT &&
+        x->subject.owner.domain == LITRYN_FLOW_AUTHORED)
+    {
+        /* Text whose flow refuses it where it stands (a `\\blankline` in a heading): at it. */
+        at = x->subject.authored;
+        hint = LITRYN_PUBLISHING_HINT_MISPLACED;
+    }
     if (!litryn_authored_handle_is_valid(at))
     {
         /* What a call's Lua made, refused where its spelling was read: at the call. */
@@ -2148,15 +2155,6 @@ static litryn_result evaluate(coordinator *c)
             c->report.diagnostic = words;
             c->report.runtime.diagnostic_length = length;
         }
-        return LITRYN_OK;
-    }
-    const litryn_composition_placement at = c->report.composition.spec.placement;
-    if (at == LITRYN_COMPOSITION_PLACE_OUTSIDE || at == LITRYN_COMPOSITION_PLACE_INSIDE)
-    {
-        /* The document's style is running text's. */
-        c->report.outcome = LITRYN_DOCUMENT_COMPOSITION;
-        located(c, c->report.composition.origins[LITRYN_COMPOSITION_ALIGNMENT],
-                LITRYN_PUBLISHING_HINT_ALIGN_SPINE);
         return LITRYN_OK;
     }
     c->result->composition = c->report.composition.spec;

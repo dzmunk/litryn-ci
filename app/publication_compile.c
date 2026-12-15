@@ -190,10 +190,10 @@ litryn_result litryn_publication_declared_fonts(litryn_allocator allocator, litr
 }
 
 static litryn_result stores_get(const litryn_publication_stores *stores,
-                                const litryn_publishing_view *graph,
-                                litryn_publication_store_use use, litryn_paragraph_reuse **out)
+                                const litryn_publishing_view *graph, bool sizing,
+                                litryn_paragraph_reuse **out)
 {
-    return stores->acquire ? stores->acquire(stores->user, graph, use, out) : LITRYN_OK;
+    return stores->acquire ? stores->acquire(stores->user, graph, sizing, out) : LITRYN_OK;
 }
 
 /* Size continuing stories on the minimum graph, then replace it with the resolved
@@ -204,7 +204,7 @@ resolve_flow_with(litryn_allocator allocator, const litryn_publication_compile_r
                   litryn_publishing **minimum, litryn_publication_compile_report *report,
                   litryn_paragraph_reuse **stores)
 {
-    litryn_result r = stores_get(&q->stores, graph, LITRYN_PUBLICATION_STORE_SIZING, stores);
+    litryn_result r = stores_get(&q->stores, graph, true, stores);
     const litryn_native_publication_request sizing = {
         .document = *document,
         .syntax = q->syntax,
@@ -327,12 +327,7 @@ produce_with(litryn_allocator allocator, const litryn_publication_compile_reques
              unsigned *anchors, size_t anchor_count, litryn_native_page_marks *marks,
              bool counts_exact)
 {
-    const litryn_semantic_pages *pages = document->document.pages;
-    const litryn_result r = stores_get(&q->stores, graph,
-                                       (pages && !pages->placed) || q->wraps_provisional
-                                           ? LITRYN_PUBLICATION_STORE_FIRST
-                                           : LITRYN_PUBLICATION_STORE_PLACED,
-                                       stores);
+    const litryn_result r = stores_get(&q->stores, graph, false, stores);
     if (r != LITRYN_OK)
     {
         return r;

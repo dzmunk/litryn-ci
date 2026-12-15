@@ -2258,6 +2258,28 @@
                     Close
                 </button>
             </header>
+            <section
+                data-test="problems.unsent"
+                id="unsent-text"
+                aria-labelledby="unsent-title"
+                hidden
+            >
+                <strong id="unsent-title">Typed on the page, but not in the document</strong>
+                <textarea
+                    data-test="problems.unsent-text"
+                    aria-labelledby="unsent-title"
+                    rows="3"
+                    readonly
+                ></textarea>
+                <p data-test="problems.unsent-not-yet">
+                    Not yet in the document: the engine has not answered. This goes once it lands.
+                </p>
+                <p data-test="problems.unsent-keys">
+                    Deletions or line breaks pressed there were not made either.
+                </p>
+                <button data-test="problems.unsent-copy">Copy Text</button>
+                <button data-test="problems.unsent-dismiss">Dismiss</button>
+            </section>
             <div data-test="problems.list" id="problem-list"></div>
             <button data-test="problems.recovery-bundle" data-run="file.recovery-bundle">
                 Download recovery bundle
