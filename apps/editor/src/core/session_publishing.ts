@@ -6,7 +6,7 @@ import { command } from './session_command';
 import { adopt } from './session_adopt';
 import { finishQuery, pump, sourceBarrier } from './session_queue';
 import { problemText } from './session_queries';
-import { fitRefusal, refusedValue, treeRefusal } from './session_refusals';
+import { fitRefusal, treeRefusal } from './session_refusals';
 import { type Session, inputPending, phase, sectioned } from './session_state';
 
 // The changes that create declarations, written in the editor's declaration format.
@@ -138,6 +138,55 @@ export async function changePublishing(
     if (next?.status && next.refusalProblem)
         throw refusedValue(intention, problemText(next.refusalProblem)!);
     if (!next || next.status) throw new ChangeRefused(say('session.change-refused'));
+}
+
+/** The labels of a paragraph box's line paints, as Properties shows them. */
+const LINE_LABELS: Readonly<Record<string, string>> = {
+    stroke: 'Stroke',
+    'rule-top': 'Rule above',
+    'rule-bottom': 'Rule below',
+};
+
+/** What a change refused with a problem gave: a fill's value (the problem names what a fill
+ * accepts), a field bound to a shared value, an element's style, a line's paint or a first line's
+ * style, a language's hyphenation exceptions, a placed use, a paper, else the image it placed. */
+function refusedValue(intention: PublishingChange, problem: string) {
+    const fill =
+        intention.kind === 'box-edit' && intention.field === 'fill'
+            ? intention.value
+            : intention.kind === 'paragraph-fields' && intention.box?.field === 'fill'
+              ? intention.box.value
+              : undefined;
+    if (fill !== undefined) return refusal('session.fill-refused', { value: fill, problem });
+    if (intention.kind === 'paragraph-fields' && intention.bound)
+        return refusal('session.bound-refused', { ...intention.bound, problem });
+    if (intention.kind === 'paragraph-fields' && intention.counted?.field === 'style')
+        return refusal('session.style-refused', { value: intention.counted.value, problem });
+    // A line's paint, and the style a first line takes, by the field's label.
+    const box = intention.kind === 'paragraph-fields' ? intention.box : undefined;
+    const line = box && LINE_LABELS[box.field];
+    if (line) return refusal('session.field-refused', { field: line, value: box.value, problem });
+    const lined = intention.kind === 'paragraph-fields' ? intention.paragraph : undefined;
+    if (lined?.field === 'first-line-style')
+        return refusal('session.field-refused', {
+            field: 'First line style',
+            value: lined.name ?? '',
+            problem,
+        });
+    if (intention.kind === 'use-place')
+        return refusal('session.use-refused', { artwork: intention.artwork, problem });
+    if (intention.kind === 'hyphenate-exceptions')
+        return refusal('session.field-refused', {
+            field: `Exceptions in ${intention.language}`,
+            value: intention.words,
+            problem,
+        });
+    return refusal(
+        intention.kind === 'flow-set' ? 'session.paper-refused' : 'session.image-refused',
+        {
+            problem,
+        },
+    );
 }
 
 /** The render of one story, or of the whole publication (`story` null). */

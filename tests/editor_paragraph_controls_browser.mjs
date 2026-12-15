@@ -470,18 +470,16 @@ try {
         await choose(fieldControl('style-bar.paragraph'), 'Body');
         await changed(was, source.replace('\\item{Listed', '\\item(style:Body){Listed'));
         assert.equal(await origin('hyphenate'), 'From the style Body');
-        // None removes the style the item names itself; Undo gives it back. Each Undo keeps the
-        // caret where it stood at its step (EDITING "Undo and Redo"), so Properties still shows
-        // the item.
+        // None removes the style the item names itself; Undo gives it back.
         was = await state();
         await choose(fieldControl('style-bar.paragraph'), '');
         await changed(was, source);
         was = await state();
         await click(hook('edit.undo'));
-        await changed(was, source.replace('\\item{Listed', '\\item(style:Body){Listed'));
+        await changed(was, source.replace('\\item{Listed', '\\item(style:Body){Listed'), false);
         was = await state();
         await click(hook('edit.undo'));
-        await changed(was, source);
+        await changed(was, source, false);
         // The list round the item: List writes its marker on the \list, and its mark's Reset
         // removes it, one Undo step each; a bulleted list shows no Numbering.
         stage = 'list';
@@ -501,17 +499,6 @@ try {
             `(()=>{const e=document.querySelector(${JSON.stringify(listField('marker'))});e.focus();e.value='–'})()`,
         );
         await b.key('Enter');
-        await changed(was, source.replace('\\list{', '\\list(marker:"–"){'));
-        assert.equal(await origin('list.marker'), 'Written on this list');
-        // Undo and Redo of the list's option keep the caret in the item, so Properties keeps
-        // showing its list rather than the page.
-        was = await state();
-        await click(hook('edit.undo'));
-        await changed(was, source);
-        assert.ok(await b.evaluate(`!document.querySelector(${jsHook('paragraph.list')}).hidden`));
-        was = await state();
-        await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('edit.redo')}).disabled`));
-        await click(hook('edit.redo'));
         await changed(was, source.replace('\\list{', '\\list(marker:"–"){'));
         assert.equal(await origin('list.marker'), 'Written on this list');
         was = await state();

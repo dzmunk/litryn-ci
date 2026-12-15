@@ -382,9 +382,9 @@ litryn_result litryn_authored_flow_blank_plan(litryn_allocator allocator,
                                               litryn_authored_edit_capability *out_capability,
                                               litryn_authored_edit_measurement *out_measurement);
 
-/* A deletion that leaves a heading, a list item, a caption or a table cell with no text: its body
- * is emptied to `{}`, a bare cell's text to `\cell{}` (LANGUAGE "Empty blocks"). *out_applies is
- * false when text stays or the text is in no such container. */
+/* A deletion that would leave a heading, a list item, a caption or a table cell with no text:
+ * refused (UNSUPPORTED_EMPTY_BLOCK), except a written `\cell(…){…}`, emptied to `{}`. *out_applies
+ * is false when text stays or the text is in no such container. */
 litryn_result litryn_authored_container_delete_plan(
     litryn_allocator allocator, const litryn_authored_text_edit_request *request,
     litryn_authored_handle last_text, litryn_authored_content_scope scope, bool *out_applies,

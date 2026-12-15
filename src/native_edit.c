@@ -1567,11 +1567,9 @@ static litryn_result check_cell(const litryn_native_edit_descriptors *d,
             (unsigned)c->logical_after_word <= LITRYN_NATIVE_WORD_BOTH);
     if (c->kind != LITRYN_NATIVE_EDIT_TEXT_CLUSTER || c->suppressed)
     {
-        /* An empty turned line's caret cell is bent (native_edit_capture). */
+        /* A hard-line cell may be bent: an empty turned line's (native_edit_capture). */
         REQUIRE(!c->logical_before_word && !c->logical_after_word &&
-                (!c->bent || ((c->kind == LITRYN_NATIVE_EDIT_HARDLINE ||
-                               c->kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH) &&
-                              !c->suppressed)));
+                (!c->bent || (c->kind == LITRYN_NATIVE_EDIT_HARDLINE && !c->suppressed)));
     }
     REQUIRE(!c->continuation ||
             (c->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && !c->suppressed && !c->rtl &&
@@ -1585,9 +1583,7 @@ static litryn_result check_cell(const litryn_native_edit_descriptors *d,
     if (c->kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH || c->kind == LITRYN_NATIVE_EDIT_HARDLINE)
     {
         REQUIRE(c->cluster == SIZE_MAX && !c->length && !c->rtl && !c->suppressed &&
-                (c->bent ? c->left < c->right
-                         : c->left >= bounds.left && c->left <= bounds.right &&
-                               c->right == bounds.right) &&
+                c->left >= bounds.left && c->left <= bounds.right && c->right == bounds.right &&
                 !c->singleton_right);
         if (k->blanks == l.blank_cells || k->blanks + k->gaps == l.singleton_stops)
         {
@@ -4803,76 +4799,6 @@ litryn_result litryn_native_edit_target_edge(const litryn_native_edit *v,
             TRY(unit_stop(v, id, at, end, out));
             break;
         }
-    }
-    out->visits = h.visits;
-    return LITRYN_OK;
-}
-
-/* Takes into `out` a stop of cell `index` at the logical position: the wanted side's, else the
- * first found. */
-static litryn_result place_of_cell(const litryn_native_edit *v, litryn_inspection_identity id,
-                                   size_t index, size_t logical, bool after,
-                                   litryn_native_edit_hit *out)
-{
-    const litryn_native_edit_cell c = cell_at(v, index);
-    for (size_t side = 0; side < 2; ++side)
-    {
-        litryn_native_edit_stop stop;
-        if (!litryn_native_edit_has_stop(&c, side != 0))
-        {
-            continue;
-        }
-        TRY(litryn_native_edit_stop_get(v, id, 2 * index + side, &stop));
-        if (stop.logical == logical && (out->outcome != LITRYN_NATIVE_EDIT_CARET ||
-                                        (stop.after == after && out->stop.after != after)))
-        {
-            out->outcome = LITRYN_NATIVE_EDIT_CARET;
-            out->stop = stop;
-        }
-    }
-    return LITRYN_OK;
-}
-
-litryn_result litryn_native_edit_target_place(const litryn_native_edit *v,
-                                              litryn_inspection_identity id, size_t target,
-                                              size_t logical, bool after,
-                                              litryn_native_edit_hit *out)
-{
-    REQUIRE(v && !v->released && out && identity(v->data.identity, id) && target < v->data.targets);
-    litryn_native_edit_hit h = {0};
-    *out = h;
-    const size_t first = v->targets[target];
-    const size_t last = v->targets[target + 1];
-    size_t lo = first;
-    size_t hi = last;
-    while (lo < hi)
-    {
-        TRY(visit(v, &h));
-        const size_t mid = lo + (hi - lo) / 2;
-        if (cell_at(v, order_at(v, mid)).start < logical)
-        {
-            lo = mid + 1;
-        }
-        else
-        {
-            hi = mid;
-        }
-    }
-    /* The cells starting there, then those before that end there. */
-    for (size_t at = lo; at < last && cell_at(v, order_at(v, at)).start == logical; ++at)
-    {
-        TRY(visit(v, &h));
-        TRY(place_of_cell(v, id, order_at(v, at), logical, after, out));
-    }
-    for (size_t at = lo; at-- > first;)
-    {
-        TRY(visit(v, &h));
-        const litryn_native_edit_cell c = cell_at(v, order_at(v, at));
-        if (c.start + c.length < logical)
-        {
-            break;
-        }
-        TRY(place_of_cell(v, id, order_at(v, at), logical, after, out));
     }
     out->visits = h.visits;
     return LITRYN_OK;

@@ -634,10 +634,6 @@ void litryn_text_display_destroy(litryn_text_display *r)
         FREE(line_frames, line_count, size_t);
         FREE(line_boxes, line_count, litryn_line_box);
     }
-    if (r->view.empty_turns)
-    {
-        FREE(empty_turns, empty_turn_count, litryn_glyph_line_turn);
-    }
     if (r->view.line_columns)
     {
         FREE(line_columns, line_count, litryn_line_box);
@@ -3734,8 +3730,27 @@ static litryn_result exact_through_sources(const litryn_text_display_request *q,
     {
         const size_t at = q->exact_sources[t];
         size_t position = 0;
-        const bool written = litryn_text_source_position(&items, at, &position, NULL);
-        for (size_t l = 0; written && l < g->line_count; ++l)
+        bool before = false; /* Some mapping starts at or before it. */
+        bool within = false; /* Some mapping ends at or after it. */
+        size_t cursor = 0;
+        for (size_t i = 0; i < items.mapping_count; ++i)
+        {
+            const litryn_text_mapping m = litryn_text_mapping_at(&items, &cursor, i);
+            if (m.origin.source_entry || !m.origin.length)
+            {
+                continue;
+            }
+            within = within || m.origin.length >= at - smallest(at, m.origin.start);
+            if (m.origin.start > at)
+            {
+                continue;
+            }
+            const size_t into = smallest(at - m.origin.start, m.logical_length);
+            position =
+                before && position > m.logical_start + into ? position : m.logical_start + into;
+            before = true;
+        }
+        for (size_t l = 0; before && within && l < g->line_count; ++l)
         {
             const litryn_glyph_geometry_line *line = &g->lines[l];
             if (line->logical_start <= position &&
@@ -3952,7 +3967,6 @@ litryn_result litryn_text_display_capture(litryn_allocator a, const litryn_text_
                                         .inline_measure = q->inline_measure,
                                         .page_count = g.page_count,
                                         .line_count = g.line_count,
-                                        .empty_turn_count = g.empty_turn_count,
                                         .cluster_count = g.cluster_count,
                                         .draw_count = g.glyph_count,
                                         .mapping_count = mapping_count,
@@ -3981,10 +3995,6 @@ litryn_result litryn_text_display_capture(litryn_allocator a, const litryn_text_
     COPY(pages, page_count, litryn_glyph_geometry_page, g.pages);
     COPY(page_boxes, page_count, litryn_page_box, NULL);
     COPY(lines, line_count, litryn_glyph_geometry_line, g.lines);
-    if (g.empty_turn_count)
-    {
-        COPY(empty_turns, empty_turn_count, litryn_glyph_line_turn, g.empty_turns);
-    }
     COPY(mappings, mapping_count, litryn_line_compose_mapping, c.mappings);
     COPY(display, display_length, unsigned char, c.display_utf8);
     if (s == LITRYN_OK && !c.mappings)

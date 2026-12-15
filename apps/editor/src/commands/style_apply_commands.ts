@@ -124,21 +124,13 @@ export const styleApplySpecs: readonly CommandSpec[] = [
         id: 'text.set-style',
         label: 'Apply Style to Selected Text',
         scope: 'application',
-        shows: false,
         run: styleText,
     },
-    {
-        id: 'story.set-style',
-        label: 'Apply Style to Story',
-        scope: 'application',
-        shows: false,
-        run: styleStory,
-    },
+    { id: 'story.set-style', label: 'Apply Style to Story', scope: 'application', run: styleStory },
     {
         id: 'element.set-style',
         label: 'Apply Style to Heading, List or Figure',
         scope: 'application',
-        shows: false,
         run: styleElement,
     },
 ];

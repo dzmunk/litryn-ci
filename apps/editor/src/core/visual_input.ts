@@ -30,9 +30,6 @@ export interface VisualInputService {
      * after it waiting for its result; one that `joins` runs with those pressed straight before
      * it. Null when it was not run: what was typed before it did not land. */
     inTurn<T>(run: () => Promise<T>, joins?: boolean): Promise<T | null>;
-    /** The command pressed now asks for the page's caret in sight, however late it lands
-     * (EDITOR_APP "The caret"): `always`, or only by a key pressed on the page. */
-    asksCaret(always: boolean): void;
     selectionCommand(): ReturnType<typeof selectionCommand>;
     /** The story the page's caret or range is in, '' when the page holds none. */
     selectionStory(): string;
@@ -62,9 +59,6 @@ export function createVisualInputService(deps: VisualInputDeps): VisualInputServ
         watchInput: () => watchInput(v),
         continueVisual: () => continueVisual(v),
         inTurn: (run, joins) => inTurn(v, run, joins),
-        asksCaret(always) {
-            if (always || state.key) deps.publication.frame.contentWindow?.litrynView?.act();
-        },
         selectionCommand: () => selectionCommand(v),
         selectionKey: () => selectionKey(v),
         selectionStory: () => selectionStory(v),

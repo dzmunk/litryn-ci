@@ -47,7 +47,6 @@ export const layerSpecs: readonly CommandSpec[] = [
         id: 'document.set-layer-printing',
         label: 'Set Layer Printing',
         scope: 'application',
-        shows: false,
         run: setLayerPrinting,
     },
 ];

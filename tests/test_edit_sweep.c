@@ -3,11 +3,9 @@
  * deleted, typed over and replaced by Enter, and Backspace at the later text's first stop. Each
  * edit either commits or is refused for a reason that is not a missing edit; a committed edit's
  * bytes hold no more problems than the bytes before it (an independent full lex, parse and
- * lowering) and evaluate as they did, and Undo gives the bytes back exactly. A paragraph's
- * whole text is deleted too, and Backspace pressed where it stood. A long document is sampled, and
- * the line it prints says so; --edges 0 and --firsts 0 try every boundary and every paragraph.
- * --table prints every refusal by its reason and the structure its selection crosses, the worklist
- * of the general edit; --verbose each refusal with the source around it. */
+ * lowering), and Undo gives the bytes back exactly. --table prints every refusal by its reason
+ * and the structure its selection crosses, the worklist of the general edit; --verbose each
+ * refusal with the source around it. */
 #include "test_editor_session.h"
 
 #include <ctype.h>
@@ -19,7 +17,7 @@ enum
 {
     SWEEP_EDGES = 48, /* Boundaries tried in one document, spread evenly through it. */
     SWEEP_ROWS = 256,
-    SWEEP_FIRSTS = 48, /* Paragraphs emptied, their first stop taking Backspace, likewise. */
+    SWEEP_FIRSTS = 160, /* Paragraphs whose first stop takes Backspace, in one document. */
     SWEEP_ACTIONS = 4,
 };
 
@@ -45,7 +43,7 @@ typedef struct sweep_row
 
 static sweep_row rows[SWEEP_ROWS];
 static size_t row_count;
-static size_t tried, committed, refused_count, failures, first_tried, emptied;
+static size_t tried, committed, refused_count, failures, first_tried;
 static bool verbose; /* --verbose: each refusal with the source around its selection. */
 
 /* The problems of `bytes` lexed, parsed and lowered on their own: syntax diagnostics and lowering
@@ -239,11 +237,6 @@ typedef struct sweep_stop
     size_t id, target;
 } sweep_stop;
 
-typedef struct sweep_first
-{
-    size_t id, logical;
-} sweep_first;
-
 static bool snapshot_target(litryn_editor_session *session, size_t anchor, size_t focus,
                             litryn_live_edit_target *out)
 {
@@ -275,56 +268,6 @@ static bool snapshot_target(litryn_editor_session *session, size_t anchor, size_
                                      .target = stop.target,
                                      .anchor = anchor,
                                      .focus = focus};
-    return true;
-}
-
-/* Whether the session's bytes evaluate and lay out: a document that did before an edit does after
- * it. The caller's failure names the phase it stops in. */
-static bool evaluates(litryn_editor_session *session, litryn_live_phase *phase)
-{
-    litryn_live_report report;
-    const bool ok = litryn_editor_session_prepare(session, &report) == LITRYN_OK;
-    *phase = report.phase;
-    return ok && report.phase == LITRYN_LIVE_READY;
-}
-
-/* One command, committed or not, at the session's revision. */
-static bool sweep_command(litryn_editor_session *session, litryn_editor_command c,
-                          litryn_u64 *sequence, bool *applied)
-{
-    c.sequence = (*sequence)++;
-    c.revision = litryn_editor_session_state(session).revision;
-    litryn_editor_receipt receipt;
-    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
-    *applied = receipt.status == LITRYN_OK && receipt.update.committed;
-    return true;
-}
-
-/* The control of `evaluates`: a document it takes, then the same with Lua that returns nothing,
- * which it must not. */
-static bool evaluates_control(void)
-{
-    static const char text[] = "\\paginate(t, width: 4in, height: 6in, margin: 0.5in){\nOne.\n}\n";
-    static const litryn_editor_source_change lua = {.text = "\\lua{return nil}\n",
-                                                    .length = sizeof("\\lua{return nil}\n") - 1};
-    litryn_live_policy policy = session_policy();
-    litryn_editor_session *session;
-    CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 4128, &policy, text,
-                                                  sizeof(text) - 1, NULL, 0, NULL,
-                                                  &session) == LITRYN_OK);
-    litryn_u64 sequence = 1;
-    litryn_live_phase phase;
-    bool applied;
-    CHECK(evaluates(session, &phase));
-    CHECK(sweep_command(session,
-                        (litryn_editor_command){
-                            .kind = LITRYN_EDITOR_SOURCE_EDIT, .changes = &lua, .count = 1},
-                        &sequence, &applied) &&
-          applied);
-    CHECK(sweep_command(session, (litryn_editor_command){.kind = LITRYN_EDITOR_TRUST}, &sequence,
-                        &applied));
-    CHECK(!evaluates(session, &phase) && phase == LITRYN_LIVE_EVALUATION);
-    litryn_editor_session_destroy(session);
     return true;
 }
 
@@ -378,17 +321,6 @@ static bool sweep_edit(litryn_editor_session *session, const char *example, unsi
             fprintf(stderr, "FAIL %s: %s at stops %zu..%zu wrote %zu problems, %zu before:\n%.*s\n",
                     example, action_names[action], anchor, focus, problems_after, problems_before,
                     (int)after_length, (const char *)after);
-            ok = false;
-        }
-        litryn_live_phase phase;
-        if (!evaluates(session, &phase))
-        {
-            after = litryn_editor_session_bytes(session, &after_length);
-            fprintf(stderr,
-                    "FAIL %s: %s at stops %zu..%zu wrote what does not evaluate (phase %d):\n"
-                    "%.*s\n",
-                    example, action_names[action], anchor, focus, (int)phase, (int)after_length,
-                    (const char *)after);
             ok = false;
         }
         c = (litryn_editor_command){.sequence = (*sequence)++,
@@ -658,15 +590,6 @@ static bool sweep_first_stop(litryn_editor_session *session, const char *example
         }
         const bool lone = !added && !text_removed;
         const bool pictures_kept = read && (pictures[1] == pictures[0] || lone);
-        litryn_live_phase phase;
-        if (!evaluates(session, &phase))
-        {
-            fprintf(stderr,
-                    "FAIL %s: Backspace at a paragraph's first stop %zu wrote what does not "
-                    "evaluate (phase %d)\n",
-                    example, id, (int)phase);
-            ++failures;
-        }
         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK);
         litryn_live_edit_target caret;
         size_t at = 0;
@@ -711,86 +634,7 @@ static bool sweep_first_stop(litryn_editor_session *session, const char *example
     return true;
 }
 
-/* All the text of the paragraph starting at stop `id` deleted, as its selection by triple click
- * is, then Backspace where it stood: each leaves what evaluates, the first a caret, and Undo
- * gives the bytes back. */
-static bool sweep_emptied(litryn_editor_session *session, const char *example, size_t id,
-                          litryn_u64 *sequence)
-{
-    litryn_live_report report;
-    litryn_live_snapshot snap;
-    litryn_native_edit_view geometry;
-    litryn_native_edit_hit first, last;
-    litryn_live_edit_target target;
-    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK);
-    if (report.phase != LITRYN_LIVE_READY ||
-        litryn_editor_session_snapshot(session, &snap) != LITRYN_OK || !snap.interaction ||
-        litryn_native_edit_get(snap.interaction, &geometry) != LITRYN_OK ||
-        litryn_native_edit_unit_range(snap.interaction, geometry.identity, id,
-                                      LITRYN_NATIVE_EDIT_UNIT_PARAGRAPH, &first,
-                                      &last) != LITRYN_OK ||
-        first.outcome != LITRYN_NATIVE_EDIT_CARET || last.outcome != LITRYN_NATIVE_EDIT_CARET ||
-        !snapshot_target(session, first.stop.id, last.stop.id, &target))
-    {
-        return true;
-    }
-    size_t length = 0, after_length = 0;
-    const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
-    unsigned char *before = malloc(length + 1);
-    CHECK(before);
-    memcpy(before, bytes, length);
-    static const char *const names[2] = {"a paragraph's whole text deleted",
-                                         "Backspace where a paragraph's text stood"};
-    size_t undos = 0;
-    for (int step = 0; step < 2; ++step)
-    {
-        bool applied;
-        CHECK(sweep_command(session,
-                            (litryn_editor_command){.kind = LITRYN_EDITOR_VISUAL_EDIT,
-                                                    .target = target,
-                                                    .action = LITRYN_LIVE_EDIT_DELETE_BACKWARD},
-                            sequence, &applied));
-        if (!applied)
-        {
-            break;
-        }
-        ++undos;
-        emptied += !step;
-        litryn_live_phase phase;
-        const bool ok = evaluates(session, &phase);
-        const bool caret = ok && relocated_caret(session, &target);
-        if (!ok || !caret)
-        {
-            bytes = litryn_editor_session_bytes(session, &after_length);
-            size_t head = 0;
-            while (head < length && head < after_length && before[head] == bytes[head])
-            {
-                ++head;
-            }
-            const size_t from = head < 80 ? 0 : head - 80;
-            fprintf(stderr, "FAIL %s: %s, stop %zu, %s (phase %d): [%.*s] became [%.*s]\n", example,
-                    names[step], id, ok ? "left no caret" : "does not evaluate", (int)phase,
-                    (int)(length - from < 240 ? length - from : 240), (const char *)before + from,
-                    (int)(after_length - from < 240 ? after_length - from : 240),
-                    (const char *)bytes + from);
-            ++failures;
-            break;
-        }
-    }
-    for (bool applied; undos; --undos)
-    {
-        CHECK(sweep_command(session, (litryn_editor_command){.kind = LITRYN_EDITOR_UNDO}, sequence,
-                            &applied) &&
-              applied);
-    }
-    bytes = litryn_editor_session_bytes(session, &after_length);
-    CHECK(after_length == length && !memcmp(bytes, before, length));
-    free(before);
-    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK);
-    return true;
-}
-
-static bool sweep_document(const char *path, size_t edges_wanted, size_t firsts_wanted)
+static bool sweep_document(const char *path, size_t edges_wanted)
 {
     FILE *file = fopen(path, "rb");
     CHECK(file);
@@ -856,30 +700,23 @@ static bool sweep_document(const char *path, size_t edges_wanted, size_t firsts_
                       : sweep_edit(session, example, action, from, to, &sequence));
         }
     }
-    /* The paragraphs' first stops, gathered first: Undo gives the same geometry. */
-    sweep_first *firsts = malloc(sizeof(*firsts) * (n ? n : 1));
-    CHECK(firsts);
-    size_t paragraphs = 0, swept = 0;
+    /* Each paragraph's first stop, the stops gathered first: Undo gives the same geometry. */
+    size_t firsts = 0;
     for (size_t i = 0; i < n; ++i)
     {
+        if (i && stops[i].target == stops[i - 1].target)
+        {
+            continue;
+        }
         bool starts = false;
         size_t logical = 0;
-        if ((!i || stops[i].target != stops[i - 1].target) &&
-            paragraph_start(session, stops[i].id, &starts, &logical) && starts)
+        if (paragraph_start(session, stops[i].id, &starts, &logical) && starts &&
+            firsts++ < SWEEP_FIRSTS)
         {
-            firsts[paragraphs++] = (sweep_first){stops[i].id, logical};
+            CHECK(sweep_first_stop(session, example, stops[i].id, logical, &sequence));
         }
     }
-    const size_t stride =
-        paragraphs > firsts_wanted ? (paragraphs + firsts_wanted - 1) / firsts_wanted : 1;
-    for (size_t i = 0; i < paragraphs; i += stride, ++swept)
-    {
-        CHECK(sweep_first_stop(session, example, firsts[i].id, firsts[i].logical, &sequence) &&
-              sweep_emptied(session, example, firsts[i].id, &sequence));
-    }
-    free(firsts);
-    printf("%s: %zu stops, %zu of %zu boundaries, %zu of %zu paragraphs\n", example, n,
-           (edges + step - 1) / step, edges, swept, paragraphs);
+    printf("%s: %zu stops, %zu boundaries\n", example, n, edges);
     free(stops);
     litryn_editor_session_destroy(session);
     return true;
@@ -889,9 +726,9 @@ int main(int argc, char **argv)
 {
     /* Kept to the exit, so its live table stays reachable for the leak check. */
     static test_allocator_state fonts;
-    CHECK(session_fonts(&fonts) && evaluates_control());
+    CHECK(session_fonts(&fonts));
     bool table = false;
-    size_t edges = SWEEP_EDGES, firsts = SWEEP_FIRSTS;
+    size_t edges = SWEEP_EDGES;
     int first = 1;
     for (; first < argc && !strncmp(argv[first], "--", 2); ++first)
     {
@@ -907,14 +744,10 @@ int main(int argc, char **argv)
         {
             edges = strtoul(argv[++first], NULL, 10);
         }
-        else if (!strcmp(argv[first], "--firsts") && first + 1 < argc)
-        {
-            firsts = strtoul(argv[++first], NULL, 10);
-        }
     }
     for (int i = first; i < argc; ++i)
     {
-        CHECK(sweep_document(argv[i], edges ? edges : SIZE_MAX, firsts ? firsts : SIZE_MAX));
+        CHECK(sweep_document(argv[i], edges ? edges : SIZE_MAX));
     }
     size_t missing = 0;
     for (size_t i = 0; i < row_count; ++i)
@@ -933,9 +766,9 @@ int main(int argc, char **argv)
         }
     }
     printf("%s edit sweep: %zu edits, %zu committed, %zu refused, %zu missing edits, %zu first "
-           "stops, %zu paragraphs emptied, %zu failures\n",
+           "stops, %zu failures\n",
            failures || (!table && missing) ? "FAIL" : "PASS", tried, committed, refused_count,
-           missing, first_tried, emptied, failures);
+           missing, first_tried, failures);
     litryn_font_opentype_destroy(session_native.fonts);
     return failures || (!table && missing) ? 1 : 0;
 }

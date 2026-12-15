@@ -167,19 +167,13 @@ try {
         stage = 'formatting';
         await clickPage(0, 2, 0.85);
         await b.key('End');
-        // Bold comes after the six keys and covers what they select (EDITOR_APP "Typing and Undo").
         for (let i = 0; i < 6; i++) await b.key('ArrowLeft', ['Shift']);
+        await b.wait(() => preview(`.selectionState().nativeSelection?.collapsed===false`));
         await b.wait(() =>
             b.evaluate(`!document.querySelector(${jsHook('format.strong')}).disabled`),
         );
         await click(hook('format.strong'));
-        try {
-            await b.wait(async () => (await source()).includes('\\strong{world.}'));
-        } catch (error) {
-            throw Error(
-                `${error.message}: have ${JSON.stringify(await source())}, ${await standing()}`,
-            );
-        }
+        await b.wait(async () => (await source()).includes('\\strong{world.}'));
         await ready();
         await undoTo(inStory('Hello world.\n\nSecond'));
 

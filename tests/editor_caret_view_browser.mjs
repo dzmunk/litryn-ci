@@ -9,7 +9,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import { pause, stillScroll, withEditorBrowser } from './editor_browser_driver.mjs';
+import { pause, withEditorBrowser } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
@@ -153,7 +153,13 @@ try {
         await b.wheel(wheelAt.x, wheelAt.y, 1500);
         await b.wait(async () => (await view()).scroll > still.scroll + 500);
         // The scroll settles; then nothing moves it.
-        const settled = await stillScroll(async () => (await view()).scroll);
+        let settled = (await view()).scroll;
+        for (let i = 0; i < 20; ++i) {
+            await pause(100);
+            const now = (await view()).scroll;
+            if (now === settled) break;
+            settled = now;
+        }
         await pause(1500);
         v = await view();
         assert.equal(v.scroll, settled, `${stage}: the view stays where the wheel put it`);
@@ -185,8 +191,8 @@ try {
         }
         assert((await bytes()).includes('New'), `${stage}: the typing landed`);
 
-        // Undo and Redo pages away from the view: the selection or caret stands where it was before
-        // or after the change (EDITING "Undo and Redo") and the view goes there.
+        // Undo and Redo pages away from the view: the caret stands where the change was
+        // (EDITING "Undo and Redo") and the view goes there.
         stage = 'Undo and Redo of an edit pages away';
         const origin = await key('Home', [ctrl], 'Ctrl+Home');
         const word = await key('ArrowRight', [ctrl, 'Shift'], 'Ctrl+Shift+Right');
@@ -226,246 +232,13 @@ try {
         await b.key('z', [ctrl]);
         await b.wait(async () => (await bytes()) === unchanged);
         await ready();
-        await there('Undo selects the word the typing replaced again, in view', false);
+        await there('Undo puts the caret at the restored word’s end, in view', true);
         far = await awayFrom();
         assert(!inside(far), `${stage}: the change is out of the view again`);
         await b.key('y', [ctrl]);
         await b.wait(async () => (await bytes()) === changed);
         await ready();
         await there('Redo puts the caret after the typing, in view', true);
-        console.log(`PASS ${stage}`);
-
-        // An edit's reply held past what the person does next: the caret's page lands late.
-        await b.evaluate(
-            `(()=>{window.__late=0;window.__latch=false;const original=window.fetch.bind(window);window.fetch=async(...args)=>{const response=await original(...args);if(String(args[0])==='command')while(window.__latch){window.__late++;await new Promise(r=>setTimeout(r,20));}return response;};})()`,
-        );
-        const late = async (act, meanwhile) => {
-            const was = await bytes();
-            await b.evaluate('(window.__late=0,window.__latch=true)');
-            await act();
-            await b.wait(() => b.evaluate('window.__late>0'));
-            const kept = await meanwhile?.();
-            await b.evaluate('window.__latch=false');
-            await b.wait(async () => (await bytes()) !== was);
-            await ready();
-            return kept;
-        };
-        const scrollAway = async () => {
-            const from = (await view()).scroll;
-            await b.wheel(wheelAt.x, wheelAt.y, 1500);
-            await b.wait(async () => (await view()).scroll > from + 500);
-            return stillScroll(async () => (await view()).scroll);
-        };
-        stage = 'typed, then scrolled away, before the page with the caret lands';
-        await key('Home', [ctrl], 'Ctrl+Home');
-        let put = await late(() => b.type('Y'), scrollAway);
-        await pause(500);
-        assert.equal((await view()).scroll, put, `${stage}: the view stays where it was put`);
-        stage = 'typed again: the view comes back to the caret once its page lands';
-        await late(() => b.type('X'));
-        await b.wait(async () => inside(await view()));
-        stage = 'Undo with the change out of view, its page late and nothing scrolled';
-        await scrollAway();
-        assert(!inside(await view()), `${stage}: the change is out of the view`);
-        await late(() => b.key('z', [ctrl]));
-        await b.wait(async () => inside(await view()));
-        stage = 'Undo, then scrolled away, before its page lands';
-        put = await late(() => b.key('z', [ctrl]), scrollAway);
-        await pause(500);
-        assert.equal((await view()).scroll, put, `${stage}: the view stays where it was put`);
-        stage = 'a paste, its page late and nothing scrolled';
-        await key('ArrowRight', [ctrl, 'Shift'], 'Ctrl+Shift+Right');
-        await b.key('c', [ctrl]);
-        await pause(500);
-        await key('End', [ctrl], 'Ctrl+End');
-        await b.wheel(wheelAt.x, wheelAt.y, -1500);
-        await stillScroll(async () => (await view()).scroll);
-        assert(!inside(await view()), `${stage}: the caret is out of the view`);
-        const unpasted = (await bytes()).length;
-        await late(() => b.key('v', [ctrl]));
-        assert((await bytes()).length > unpasted + 1, `${stage}: the word landed`);
-        await b.wait(async () => inside(await view()));
-        stage = 'typed, a caret key carried past the view, its page late and nothing scrolled';
-        await key('Home', [ctrl], 'Ctrl+Home');
-        await late(async () => {
-            await b.type('W');
-            await b.key('End', [ctrl]);
-        });
-        await b.wait(async () => {
-            const now = await view();
-            return inside(now) && now.scroll >= now.end - now.height;
-        });
-        stage = 'typed, scrolled away, then a press in the shell, before its page lands';
-        await key('Home', [ctrl], 'Ctrl+Home');
-        put = await late(
-            () => b.type('V'),
-            async () => {
-                const kept = await scrollAway();
-                const [x, y] = await b.evaluate(
-                    `(()=>{const r=document.querySelector(${jsHook('properties.title')}).getBoundingClientRect();return[r.x+r.width/2,r.y+r.height/2]})()`,
-                );
-                await b.click(x, y);
-                return kept;
-            },
-        );
-        await pause(500);
-        assert.equal((await view()).scroll, put, `${stage}: the view stays where it was put`);
-        // The keyboard on the page with its caret at a line in view, wherever the stage before left
-        // them: a press in the shell may have taken the keyboard, an edit the view.
-        const toPage = async () => {
-            await b.evaluate(`${frame}.contentWindow.scrollTo(0,0)`);
-            await stillScroll(async () => (await view()).scroll);
-            const { x, y } = (await visible()).at(-1);
-            await b.click(x, y);
-            await b.wait(async () => {
-                const now = await view();
-                return now.collapsed === true && inside(now);
-            });
-        };
-        // Each of these stands alone, its caret at the text's start: one that fails is told with
-        // the others at the end.
-        const failed = [];
-        const check = async (name, run) => {
-            stage = name;
-            try {
-                await toPage();
-                await key('Home', [ctrl], 'Ctrl+Home');
-                await run();
-                console.log(`PASS ${name}`);
-            } catch (error) {
-                console.error(`FAIL ${name}: ${error.message}`);
-                failed.push(name);
-                await b.evaluate('window.__latch=false');
-                await ready();
-            }
-        };
-        const press = async (control) => {
-            const was = await bytes();
-            await b.reveal(control);
-            await b.clickElement(control);
-            await b.wait(async () => (await bytes()) !== was);
-            await ready();
-        };
-        const stays = async (at) => {
-            await pause(500);
-            assert.equal((await view()).scroll, at, 'the view stays where it was put');
-        };
-        const follows = async () => {
-            try {
-                await b.wait(async () => inside(await view()));
-            } catch {
-                assert.fail(`the view comes to the caret: ${JSON.stringify(await view())}`);
-            }
-        };
-        const selectWord = () => key('ArrowRight', [ctrl, 'Shift'], 'Ctrl+Shift+Right');
-        // A look changed two ways: a key on the page asks for the caret, a toolbar or menu does not.
-        await check('Strong from the toolbar over a selection scrolled out of view', async () => {
-            await selectWord();
-            const at = await scrollAway();
-            await press(hook('format.strong'));
-            await stays(at);
-        });
-        await check('Heading 1 from the menu on a paragraph scrolled out of view', async () => {
-            await key('ArrowRight');
-            const at = await scrollAway();
-            await press(hook('insert.heading-1'));
-            await stays(at);
-        });
-        await check('Emphasis by its key over a selection scrolled out of view', async () => {
-            await selectWord();
-            await scrollAway();
-            await late(() => b.key('i', [ctrl]));
-            await follows();
-        });
-        // What changes content at the caret asks from anywhere.
-        await check('Undo from its button with the change out of view', async () => {
-            await late(() => b.type('U'));
-            await scrollAway();
-            await press(hook('edit.undo'));
-            await follows();
-        });
-        await check('an insert from the menu with the caret out of view', async () => {
-            await key('ArrowRight');
-            await scrollAway();
-            await press(hook('menu.tab'));
-            await follows();
-        });
-        await check(
-            'an insert from the menu, then scrolled away, before its page lands',
-            async () => {
-                await key('ArrowRight');
-                const at = await late(async () => {
-                    await b.reveal(hook('menu.tab'));
-                    await b.clickElement(hook('menu.tab'));
-                }, scrollAway);
-                await stays(at);
-            },
-        );
-        await check(
-            'typed with the caret out of view, then a zoom, before its page lands',
-            async () => {
-                const width = () =>
-                    b.evaluate(
-                        `${frame}.contentDocument.querySelector('svg.page').getBoundingClientRect().width`,
-                    );
-                await scrollAway();
-                await late(
-                    () => b.type('U'),
-                    async () => {
-                        const was = await width();
-                        await b.key('=', [ctrl]);
-                        await b.wait(async () => (await width()) !== was);
-                    },
-                );
-                await pause(500);
-                assert(!inside(await view()), 'the caret stays out of the view');
-            },
-        );
-        await check('Add Page shows the new page', async () => {
-            await press(hook('page-menu.add'));
-            await b.wait(() =>
-                b.evaluate(
-                    `(()=>{const w=${frame}.contentWindow,r=[...w.document.querySelectorAll('svg.page')].at(-1).getBoundingClientRect();return r.top<w.innerHeight&&r.bottom>0})()`,
-                ),
-            );
-        });
-        assert.deepEqual(failed, [], 'every way of asking for the caret does as it should');
-        console.log(
-            'PASS a late page brings the view to the caret once for what was done, unless the person scrolled since',
-        );
-
-        // Where a group turns a frame, the caret is drawn once the frames' positions are read, a
-        // moment after the page Undo brought: their answer is held while the person scrolls on.
-        stage = 'the view scrolled away before the caret is drawn stays where it was put';
-        const turned = `${source}\\story(aside, through: [note]){Turned words.}
-\\page(last){\\group(x: 1in, y: 1in, rotation: -12deg){\\frame(note, x: 0in, y: 0in, width: 3in, height: 1in)}}
-`;
-        await fs.writeFile(file, turned);
-        await b.files(hook('file.open-input'), [file]);
-        await b.wait(async () => (await bytes()) === turned);
-        await ready();
-        await b.wait(async () => (await view()).top !== null);
-        await toPage();
-        await b.type('Z');
-        await b.wait(async () => (await bytes()) !== turned);
-        await ready();
-        await b.wait(async () => (await view()).top !== null);
-        await b.evaluate(
-            `(()=>{window.__held=0;window.__hold=true;const original=window.fetch.bind(window);window.fetch=async(...args)=>{const response=await original(...args);if(String(args[0])==='publishing-state')while(window.__hold){window.__held++;await new Promise(r=>setTimeout(r,20));}return response;};})()`,
-        );
-        await b.key('z', [ctrl]);
-        await b.wait(async () => (await bytes()) === turned);
-        await b.wait(() => b.evaluate('window.__held>0'));
-        await ready();
-        assert.equal((await view()).top, null, `${stage}: the caret is not drawn yet`);
-        const top0 = (await view()).scroll;
-        await b.wheel(wheelAt.x, wheelAt.y, 1500);
-        await b.wait(async () => (await view()).scroll > top0 + 500);
-        put = await stillScroll(async () => (await view()).scroll);
-        await b.evaluate('window.__hold=false');
-        await b.wait(async () => (await view()).top !== null);
-        await pause(500);
-        assert.equal((await view()).scroll, put, `${stage}: drawing the caret moves nothing`);
         console.log(`PASS ${stage}`);
         console.log(
             `PASS the view follows the caret moved by arrows, Ctrl+End and Ctrl+Home, PageDown and PageUp, typing and Enter, Undo and Redo, and stays after a wheel scroll (${route}, ${browser})`,

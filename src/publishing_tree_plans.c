@@ -435,14 +435,13 @@ static litryn_result tree_set_binding(tree_stage *t, litryn_authored_origin whol
         {
             removed = removed || (planned[i].delete_length && planned[i].start == whole.start);
         }
-        const litryn_publish_option_place place =
-            binding.length ? (litryn_publish_option_place){.before = "", .after = ""}
-                           : litryn_publish_first_option(
-                                 (litryn_authored_origin){.start = whole.start,
-                                                          .length = removed ? 0 : whole.length},
-                                 t->compact);
-        const int n = snprintf(spelled, sizeof(spelled), t->compact ? "%s%s:%s%s" : "%s%s: %s%s",
-                               place.before, field, value, place.after);
+        const bool alone = !binding.length && whole.length == 2 && !removed;
+        const bool none = !binding.length && (!whole.length || removed);
+        const int n = snprintf(spelled, sizeof(spelled),
+                               none                      ? (t->compact ? "(%s:%s)" : "(%s: %s)")
+                               : binding.length || alone ? (t->compact ? "%s:%s" : "%s: %s")
+                                                         : (t->compact ? "%s:%s," : "%s: %s, "),
+                               field, value);
         if (n < 0 || (size_t)n >= sizeof(spelled))
         {
             return LITRYN_ERROR_LIMIT;
@@ -452,7 +451,7 @@ static litryn_result tree_set_binding(tree_stage *t, litryn_authored_origin whol
             TRY(tree_no_comment(t, binding));
             return tree_edit(t, binding.start, binding.length, spelled, (size_t)n);
         }
-        return tree_edit(t, place.start, 0, spelled, (size_t)n);
+        return tree_edit(t, none ? whole.start : whole.start + 1, 0, spelled, (size_t)n);
     }
     if (!binding.length)
     {
@@ -765,16 +764,18 @@ static litryn_result tree_translate_subtree(tree_stage *t, size_t first, litryn_
                 char both[280];
                 TRY(tree_spell_length(t, sum[0], x, sizeof(x)));
                 TRY(tree_spell_length(t, sum[1], y, sizeof(y)));
-                const litryn_publish_option_place place =
-                    litryn_publish_first_option(row->whole, t->compact);
-                const int n =
-                    snprintf(both, sizeof(both), t->compact ? "%sx:%s,y:%s%s" : "%sx: %s, y: %s%s",
-                             place.before, x, y, place.after);
+                /* A path may have no option list: then they are one of their own. */
+                const bool none = !row->whole.length;
+                const int n = snprintf(both, sizeof(both),
+                                       none ? (t->compact ? "(x:%s,y:%s)" : "(x: %s, y: %s)")
+                                            : (t->compact ? "x:%s,y:%s," : "x: %s, y: %s, "),
+                                       x, y);
                 if (n < 0 || (size_t)n >= sizeof(both))
                 {
                     return LITRYN_ERROR_LIMIT;
                 }
-                TRY(tree_edit(t, place.start, 0, both, (size_t)n));
+                TRY(tree_edit(t, none ? row->whole.start : row->whole.start + 1, 0, both,
+                              (size_t)n));
             }
             else
             {
