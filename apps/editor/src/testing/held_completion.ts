@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import type { Registry } from '../commands/registry';
 import { createSessionState, releaseWaits } from '../core/session_state';
-import { inSlot, pump, QUIET, settled, untilSlot } from '../core/session_queue';
+import { inSlot, pump, QUIET, settled, untilFree, untilSlot } from '../core/session_queue';
 import { queryRecoveryFiles } from '../core/session_queries';
 import { createVisualInputService } from '../core/visual_input';
 
@@ -151,6 +151,7 @@ const facade = (s: ReturnType<typeof createSessionState>, command: unknown) => (
     sourceBoundary: 0,
     settled: () => settled(s),
     waitSlot: () => untilSlot(s),
+    turn: () => untilFree(s),
     ask: (run: () => unknown) => run(),
     command,
 });
@@ -281,6 +282,7 @@ export async function completing(commandsOver = noCommands, quiet = false) {
         async end() {
             held.reply();
             s.state.busy = false;
+            releaseWaits(s);
             await this.rest();
         },
     };
