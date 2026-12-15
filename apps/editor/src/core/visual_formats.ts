@@ -155,29 +155,10 @@ function readWhenStanding(v: VisualInput) {
     if (state.caretRead) clearTimeout(state.caretRead);
     state.caretRead = setTimeout(() => {
         state.caretRead = null;
-        trace(v, 'timer');
         if (!deps.rest.typing && !deps.objectChosen() && atCaret(v, selectionCommand(v)))
             void readShown(v);
     }, CARET_STANDS_MS);
 }
-
-const trace = (v: VisualInput, what: string) => {
-    const g = globalThis as unknown as { __fmt?: unknown[] };
-    const log = (g.__fmt ??= []);
-    const { deps, state } = v;
-    log.push([
-        Math.round(performance.now()),
-        what,
-        selectionKey(v).slice(-60),
-        state.formatKey.slice(-60),
-        deps.session.querying,
-        deps.session.busy,
-        deps.publication.upToDate(),
-        deps.source.ready,
-        deps.onPage(),
-    ]);
-    if (log.length > 60) log.shift();
-};
 
 /** Reads the selection's format states in the host slot; the store shows them. A caret's wait
  * until it stands, unless a command asks for them (`now`). */
@@ -186,7 +167,6 @@ export async function refreshFormats(v: VisualInput, now = false) {
     const selection = selectionCommand(v),
         key = selectionKey(v),
         caret = atCaret(v, selection);
-    trace(v, `refresh caret=${caret} now=${now}`);
     if (!selection || !key || (!selection.visual && selection.from === selection.to)) {
         state.formatKey = '';
         deps.showFormats({ state: 'none' }, false);
@@ -205,10 +185,8 @@ async function readShown(v: VisualInput) {
     const { state, deps } = v,
         key = selectionKey(v);
     if (deps.session.querying || deps.session.busy || key === state.formatKey) return;
-    trace(v, 'read');
     try {
         const values = await deps.session.ask(() => readFormats(v, key));
-        trace(v, `read done ${!!values}`);
         if (!values) return;
         state.formats = values;
         state.formatKey = key;
