@@ -339,7 +339,7 @@ try {
             await b.wait(
                 async () =>
                     (await state()).projection ===
-                    composedSource.replace(String.raw`\newline{}Its`, String.raw`\newline{}ZIts`),
+                    composedSource.replace(String.raw`\newline()Its`, String.raw`\newline()ZIts`),
             );
             await ready();
             assert.equal((await state()).cursor, caption.cursor + 1);
@@ -361,7 +361,7 @@ try {
             await b.wait(
                 async () =>
                     (await state()).projection ===
-                    composedSource.replace(String.raw`\newline{}Its`, String.raw`\newline{}ts`),
+                    composedSource.replace(String.raw`\newline()Its`, String.raw`\newline()ts`),
             );
             await ready();
             assert.equal((await state()).cursor, caption.cursor + 1);
@@ -384,7 +384,7 @@ try {
             await b.wait(
                 async () =>
                     (await state()).projection ===
-                    composedSource.replace(String.raw`.\newline{}I`, ''),
+                    composedSource.replace(String.raw`.\newline()I`, ''),
             );
             await ready();
             assert.equal((await state()).cursor, caption.cursor + 1);
@@ -1584,7 +1584,7 @@ try {
             );
             await click(hook('decoration.add'));
             const continuationPage =
-                '\\page(continuation, width: 8in, height: 10in, decorations: [editorial])';
+                '\\page(continuation, width: 8in, height: 10in, decorations: editorial)';
             const banded = parentSource.replace(
                 continuationPage,
                 '\\page(continuation, width: 8in, height: 10in, decorations: [editorial, band])',
@@ -1634,7 +1634,7 @@ try {
             await choose(hook('page-order.choice'), 0, 'opening');
             await click(hook('page-order.later'));
             // A page moves with the body that orders its objects.
-            const p2 = '\\page(continuation, width: 8in, height: 10in, decorations: [editorial])',
+            const p2 = '\\page(continuation, width: 8in, height: 10in, decorations: editorial)',
                 p1 = parentSource.slice(
                     parentSource.indexOf('\\page(opening,'),
                     parentSource.indexOf('}\n' + p2) + 1,
@@ -2270,7 +2270,7 @@ try {
             if (route === 'wasm') {
                 stage = 'resource-recovery-checkpoint';
                 const beforeRecoveryEnable = await state();
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
                 await click(hook('recovery.enabled'));
                 await b.wait(() =>
                     b.evaluate(
@@ -2289,7 +2289,7 @@ try {
                 await ready();
                 await installObservations();
                 await b.evaluate('window.confirm=()=>true');
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
                 await b.wait(() =>
                     b.evaluate(`!!document.querySelector('[data-recovery-id="${recoveryId}"]')`),
                 );
@@ -2302,7 +2302,7 @@ try {
                 assert(recovered.filesGeneration > 0, 'its image file came with it');
                 assert(!recovered.saved);
                 assert(!recovered.exported);
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
                 if (!(await state()).authorized) await click(hook('scripts.trust'));
                 await b.wait(async () => (await state()).authorized);
                 await ready();
@@ -2519,7 +2519,10 @@ try {
             await closeSurface();
             if (route === 'wasm') {
                 stage = 'editorial-recovery';
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
+                await b.wait(() =>
+                    b.evaluate(`!!document.querySelector(${jsHook('recovery.enabled')})`),
+                );
                 assert.equal(
                     await b.evaluate(
                         `document.querySelector(${jsHook('recovery.enabled')}).checked`,
@@ -2541,7 +2544,7 @@ try {
                 await ready();
                 await installObservations();
                 await b.evaluate('window.confirm=()=>true');
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
                 await b.wait(() =>
                     b.evaluate(`!!document.querySelector('[data-recovery-id="${id}"]')`),
                 );
@@ -2551,7 +2554,7 @@ try {
                 assert(!recovered.trusted);
                 assert.equal(recovered.steps, 0);
                 assert(recovered.filesGeneration > 0, 'its image file came with it');
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
                 if (!(await state()).authorized) await click(hook('scripts.trust'));
                 await b.wait(async () => (await state()).authorized);
                 await ready();

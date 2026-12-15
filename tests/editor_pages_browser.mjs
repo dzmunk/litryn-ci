@@ -12,6 +12,7 @@ import fs from 'node:fs/promises';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import {
+    clearDownloads,
     clickExample,
     closeEditStyle,
     openEditStyle,
@@ -109,26 +110,19 @@ try {
                 `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),g=f.contentDocument.querySelector('[data-publishing-object="${id}"] rect');g.scrollIntoView({block:'center'});const r=g.getBoundingClientRect(),fr=f.getBoundingClientRect();return{x:fr.x+r.x+r.width/2,y:fr.y+r.y+r.height/2};})()`,
             );
         };
-        // Narrow windows collapse Pages into an overlay opened from View → Pages.
+        // Narrow windows collapse Pages into an overlay opened from Window › Pages.
         const pagesShown = () =>
             b.evaluate(
                 `getComputedStyle(document.querySelector(${jsHook('pages.panel')})).display!=='none'`,
             );
         const showPages = async () => {
             if (await pagesShown()) return false;
-            await click(hook('menu.view'));
             await click(hook('pages.toggle'));
             await b.wait(pagesShown);
-            if (
-                await b.evaluate(
-                    `document.querySelector(${jsHook('menu.view')}).getAttribute('aria-expanded')==='true'`,
-                )
-            )
-                await click(hook('menu.view'));
             return true;
         };
         const hidePages = async (opened) => {
-            if (opened) await click(hook('pages.close'));
+            if (opened) await click(hook('pages.toggle'));
         };
         const choose = async (selector, value) => {
             await b.reveal(selector);
@@ -208,6 +202,24 @@ try {
             const overlay = await showPages();
             await shot('pages-generated');
             await hidePages(overlay);
+
+            stage = 'page-arrows';
+            // The status bar's arrows scroll the canvas to a page's top and edit nothing.
+            const topAt = (page) =>
+                b.evaluate(
+                    `Math.abs(document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('svg.page')[${page}].getBoundingClientRect().top)<2`,
+                );
+            await b.evaluate(
+                `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('svg.page').scrollIntoView({block:'start'})`,
+            );
+            await b.wait(() => topAt(0));
+            await click(hook('status.next-page'));
+            await b.wait(() => topAt(1));
+            await click(hook('status.next-page'));
+            await b.wait(() => topAt(2));
+            await click(hook('status.previous-page'));
+            await b.wait(() => topAt(1));
+            assert.equal((await state()).revision, opened.revision, 'the arrows edit nothing');
 
             stage = 'type-across-page';
             // Type on the last existing generated page, then continue until a new
@@ -354,11 +366,11 @@ try {
                 b.evaluate(
                     `(()=>{const s=document.querySelector(${jsHook('paginate.size', ' select')});s.value=${JSON.stringify(value)};s.dispatchEvent(new Event("change",{bubbles:true}))})()`,
                 );
-            const written = '\\paginate(guide, width: 6in, height: 9in, decorations: [folios])';
+            const written = '\\paginate(guide, width: 6in, height: 9in, decorations: folios)';
             await length('width', '6.5in');
             const wide = example.replace(
                 written,
-                '\\paginate(guide, width: 6.5in, height: 9in, decorations: [folios])',
+                '\\paginate(guide, width: 6.5in, height: 9in, decorations: folios)',
             );
             await b.wait(async () => (await source()) === wide);
             await ready();
@@ -366,7 +378,7 @@ try {
             await b.wait(
                 async () =>
                     (await source()) ===
-                    example.replace(written, '\\paginate(guide, size: a5, decorations: [folios])'),
+                    example.replace(written, '\\paginate(guide, size: a5, decorations: folios)'),
             );
             await ready();
             assert.equal(
@@ -443,7 +455,7 @@ try {
             if (route === 'wasm') {
                 stage = 'retained-recovery';
                 const beforeRestore = await state();
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
                 await click(hook('recovery.enabled'));
                 const complete =
                     'Array.from(document.querySelectorAll("[data-recovery-id]")).find(e=>e.textContent.startsWith("Continuation.litryn")&&e.textContent.includes("checkpoint with files and matching profile"))?.dataset.recoveryId';
@@ -514,8 +526,7 @@ try {
             }
             await ready();
             await click(hook('export.open'));
-            for (const name of await fs.readdir(b.downloadDir))
-                await fs.rm(path.join(b.downloadDir, name));
+            await clearDownloads(b.downloadDir);
             await click(hook('export.pdf-proof'));
             await b.wait(async () => {
                 const names = await fs.readdir(b.downloadDir);
@@ -703,6 +714,8 @@ try {
                     );
                 await b.wait(async () => (await tints()).length === 4);
                 assert((await tints()).every((v) => v === ''));
+                // Layers loads when its tab first shows.
+                await click(hook('left.layers'));
                 await click(
                     `${hook('document-layers.list')} li[data-document-layer=art] ${hook('layers.visibility')}`,
                 );
@@ -766,7 +779,7 @@ try {
                 await ready();
                 assert(
                     (await source()).includes(
-                        '\\page(next, width: 6in, height: 8.5in, decorations: [furniture]){',
+                        '\\page(next, width: 6in, height: 8.5in, decorations: furniture){',
                     ),
                 );
                 await click(hook('decoration.open'));

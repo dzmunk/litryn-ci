@@ -354,7 +354,7 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
                                           64000000, 10000,  10000,  10000,    false,   false};
     litryn_native_inspection *inspection;
     CHECK(litryn_inspection_capture_bands(a, (litryn_allocator){0}, frame, bounds.data,
-                                          bounds.length, &targets, &gaps, NULL, NULL, 0, il,
+                                          bounds.length, NULL, &targets, &gaps, NULL, NULL, 0, il,
                                           &inspection, NULL) == LITRYN_OK);
     litryn_native_edit_capture capture;
     CHECK(litryn_native_edit_capture_create(a, (litryn_allocator){0}, frame, inspection, &targets,
@@ -391,8 +391,8 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
             litryn_native_inspection *again = NULL;
             litryn_native_edit_capture again_edit = {0};
             litryn_result r = litryn_inspection_capture_bands(
-                c, share ? a : (litryn_allocator){0}, frame, bounds.data, bounds.length, &targets,
-                &gaps, &reuse, NULL, 0, il, &again, NULL);
+                c, share ? a : (litryn_allocator){0}, frame, bounds.data, bounds.length, NULL,
+                &targets, &gaps, &reuse, NULL, 0, il, &again, NULL);
             if (r == LITRYN_OK)
             {
                 r = litryn_native_edit_capture_create(c, share ? a : (litryn_allocator){0}, frame,
@@ -500,7 +500,7 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
         CHECK(litryn_source_length(f->source) < sizeof(original) &&
               litryn_source_copy(f->source, litryn_source_revision(f->source), 0,
                                  litryn_source_length(f->source), original) == LITRYN_OK);
-        const char *body = strstr(original, "\\story(s,through:[first,last]){A\\newline{}B");
+        const char *body = strstr(original, "\\story(s,through:[first,last]){A\\newline()B");
         CHECK(body && current_stops == 2);
         const size_t start = (size_t)(body - original) + strlen("\\story(s,through:[first,last]){");
         for (size_t i = 0; i < edit.count; ++i)
@@ -1873,8 +1873,9 @@ static bool tab_stops_place_text(void)
     {
         CHECK(at[2 * k] == (litryn_layout_unit)k * inch / 4);
     }
-    /* A tab inside \\verbatim is a tab: B at the default stop, where \\tab puts it. */
-    CHECK(tab_draws("tab-stops: []", "A\\tab B", at, width, 32, &n));
+    /* A tab inside \\verbatim is a tab: B at the default stop, where \\tab puts it in text of
+     * code's size. */
+    CHECK(tab_draws("tab-stops: [], font-size: 0.85em", "A\\tab B", at, width, 32, &n));
     CHECK(n == 3 && at[2] > 0);
     const litryn_layout_unit stop = at[2];
     CHECK(tab_draws("tab-stops: []", "\\verbatim{A\tB}", at, width, 32, &n));
@@ -2207,11 +2208,7 @@ static bool cap_layout_with(const char *styles, const char *frame, const char *b
     litryn_composition_spec policy;
     CHECK(litryn_document_composition(document.result, &policy) == LITRYN_OK);
     test_allocator_state fonts_memory = {0};
-    /* Bookkeeping for a story of a few hundred words, not an allowance. */
-    static test_allocation tracked[8192];
-    memset(tracked, 0, sizeof(tracked));
-    test_allocator_state memory = {.tracking = tracked,
-                                   .tracking_capacity = sizeof(tracked) / sizeof(*tracked)};
+    test_allocator_state memory = {0};
     litryn_font_opentype *fonts;
     CHECK(open_fonts(&fonts_memory, &fonts, 0));
     CHECK(litryn_font_opentype_face_metrics(fonts, (litryn_typesetting_face){1}, &out->regular) ==
@@ -3443,7 +3440,7 @@ static bool first_line_styles(void)
     /* A first line ending at a \newline styles the text before it alone. */
     CHECK(styled_layout(lead, "\\frame(f,x:1in,y:1in,width:4in,height:5in,inset:0in,gutter:0in)",
                         "f",
-                        "\\block(opening){Short opening\\newline{}then the rest of a paragraph "
+                        "\\block(opening){Short opening\\newline()then the rest of a paragraph "
                         "long enough to run past the measure of the frame and onto more lines.}",
                         &set) &&
           set.refused == LITRYN_TYPESETTING_SHAPED);
@@ -3585,13 +3582,13 @@ static bool frame_composition_pipeline(void)
         "  \\frame(whole,x:1in,y:3in,width:3in,height:2in,inset:0in,gutter:0in,columns:1)\n"
         "  \\frame(rfirst,x:1in,y:5in,width:1in,height:1in/4,inset:0in,gutter:0in,columns:1)\n"
         "}\n"
-        "\\story(s,through:[first,last]){A\\newline{}B\\newline{}\\letter\\newline{}D\\newline{}"
+        "\\story(s,through:[first,last]){A\\newline()B\\newline()\\letter\\newline()D\\newline()"
         "E}\n"
         "\\story(whole-text,through:[whole]){\\block(composer:line){\\strong{Whole} "
         "\\emph{story.} \\letter \\echo{forwarded}}}\n"
         "\\story(reading,through:[rfirst,rlast]){One two three four five six seven eight nine "
         "ten.}\n"
-        "\\story(blank-text,through:[blank]){\\blankline{}}\n"
+        "\\story(blank-text,through:[blank]){\\blankline()}\n"
         "\n"
         "\n"
         "\n"

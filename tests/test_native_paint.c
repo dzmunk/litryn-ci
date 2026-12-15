@@ -79,7 +79,8 @@ static litryn_result fixed_strut(void *u, const litryn_line_geometry_strut_reque
 {
     (void)u;
     (void)q;
-    *out = (litryn_line_geometry_strut){LITRYN_LAYOUT_ONE_INCH / 8, LITRYN_LAYOUT_ONE_INCH / 24};
+    *out = (litryn_line_geometry_strut){.above_baseline = LITRYN_LAYOUT_ONE_INCH / 8,
+                                        .below_baseline = LITRYN_LAYOUT_ONE_INCH / 24};
     return LITRYN_OK;
 }
 
@@ -290,8 +291,8 @@ static bool inspect_frame(const litryn_render_frame *frame)
     litryn_inspection_limits limits = {200000, 32000000, 1000,  1000000, 1000,
                                        10000,  false,    false, 0};
     CHECK(litryn_inspection_capture_bands(test_allocator_make(&a), (litryn_allocator){0}, frame,
-                                          outlines.data, outlines.length, NULL, NULL, NULL, NULL, 0,
-                                          limits, &v, NULL) == LITRYN_OK);
+                                          outlines.data, outlines.length, NULL, NULL, NULL, NULL,
+                                          NULL, 0, limits, &v, NULL) == LITRYN_OK);
     litryn_vector_destroy(&outlines);
     litryn_inspection_view d;
     litryn_inspection_work work;
@@ -672,7 +673,7 @@ static bool seams(unsigned variant, bool shared)
                          "\\command(f){ return doc.text('f') }\n"
                          "\\command(e){ return doc.text('e') }\n"
                          "\n"
-                         "\\f{}i \\e\xcc\x81";
+                         "\\f()i \\e\xcc\x81";
     if (shared)
         source = "\\style(basic, font-family: \"Tinos\")\n\\document(style: basic)\n"
                  "\n"
@@ -738,7 +739,7 @@ static bool seams(unsigned variant, bool shared)
     litryn_native_inspection *inspection = NULL;
     CHECK(litryn_inspection_capture_bands(
               test_allocator_make(&a), (litryn_allocator){0}, frame, bounds.data, bounds.length,
-              NULL, NULL, NULL, NULL, 0,
+              NULL, NULL, NULL, NULL, NULL, 0,
               (litryn_inspection_limits){10000, 16000000, 100, 100000, 100, 1000, false, false, 0},
               &inspection, NULL) == LITRYN_OK);
     litryn_vector_destroy(&bounds);
@@ -1580,7 +1581,7 @@ static bool empty_paint(void)
         litryn_native_inspection *inspection = NULL;
         CHECK(litryn_inspection_capture_bands(
                   test_allocator_make(&a), (litryn_allocator){0}, frame, bounds.data, bounds.length,
-                  NULL, NULL, NULL, NULL, 0,
+                  NULL, NULL, NULL, NULL, NULL, 0,
                   (litryn_inspection_limits){1000, 1000000, 100, 10000, 100, 100, false, false, 0},
                   &inspection, NULL) == LITRYN_OK);
         litryn_inspection_view descriptors;
@@ -1630,7 +1631,7 @@ static bool empty_paint(void)
         litryn_native_inspection *inspection = NULL;
         CHECK(litryn_inspection_capture_bands(
                   test_allocator_make(&a), (litryn_allocator){0}, frame, bounds.data, bounds.length,
-                  NULL, NULL, NULL, NULL, 0,
+                  NULL, NULL, NULL, NULL, NULL, 0,
                   (litryn_inspection_limits){1000, 1000000, 100, 10000, 100, 100, false, false, 0},
                   &inspection, NULL) == LITRYN_OK);
         litryn_vector_destroy(&bounds);
@@ -1912,7 +1913,7 @@ static bool blank_authority(void)
                  "\n"
                  "\\x{%s}",
                  returns[mode],
-                 mode == 3 ? "\\nested{\\blankline{}}" : "\\blankline{}\n\n\\blankline{}");
+                 mode == 3 ? "\\nested{\\blankline()}" : "\\blankline()\n\n\\blankline()");
         fixture f;
         CHECK(create(&f, source, mode % 3));
         litryn_document_report document;
@@ -1995,7 +1996,7 @@ static bool blank_paint_translation(void)
                  "\\x{A\n"
                  "\n"
                  "%s%sB}",
-                 markers ? "\\blankline{}\n\n" : "", markers == 2 ? "\\blankline{}\n\n" : "");
+                 markers ? "\\blankline()\n\n" : "", markers == 2 ? "\\blankline()\n\n" : "");
         fixture f;
         CHECK(create(&f, source, (unsigned)markers));
         litryn_document_report document;
@@ -2061,8 +2062,8 @@ static bool blank_history(void)
     static const char setup[] = "\\command(x, takes: blocks){ return doc.forward(body) }\n"
                                 "\n"
                                 "\\x{";
-    const char *bodies[] = {"A\n\n\\blankline{}\n\nB", "\\blankline{}",
-                            "\\blankline{}\n\n\\blankline{}"};
+    const char *bodies[] = {"A\n\n\\blankline()\n\nB", "\\blankline()",
+                            "\\blankline()\n\n\\blankline()"};
     test_allocator_state fm = {0};
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fm, &fonts, 0));
@@ -2128,12 +2129,12 @@ static bool blank_history(void)
                     ++blanks;
                     if (chosen == SIZE_MAX)
                         chosen = 2 * i;
-                    /* Page coordinates: a default flow's body starts at its 0.75in
-                     * margin and spans its A4 measure, 1719/254in. */
-                    const litryn_layout_unit margin = LITRYN_LAYOUT_ONE_INCH * 3 / 4;
+                    /* Page coordinates: a default flow's body starts at its 1in
+                     * margin and spans its A4 measure, 796/127in. */
+                    const litryn_layout_unit margin = LITRYN_LAYOUT_ONE_INCH;
                     litryn_layout_unit measure = 0;
                     CHECK(litryn_layout_from_length(
-                              (litryn_quantity_length){.absolute = {1719, 254, false},
+                              (litryn_quantity_length){.absolute = {796, 127, false},
                                                        .em = {0, 1, false}},
                               &measure) == LITRYN_OK);
                     CHECK(c->cluster == SIZE_MAX && !c->length && c->left == margin &&
@@ -2196,6 +2197,86 @@ static bool blank_history(void)
             litryn_live_destroy(session);
             CHECK(!memory.live_count && !memory.metadata_error);
         }
+    litryn_font_opentype_destroy(fonts);
+    CHECK(!fm.live_count && !fm.metadata_error);
+    return true;
+}
+
+/* Typing inside the innermost of 61 nested inline commands, the parser's deepest admitted
+ * nesting, prepares, edits and prepares again in the stack a test has (docs/VALIDATION.md
+ * "Stack"): the caret before `x` inserts `y` into the innermost body. */
+static bool deep_edit(void)
+{
+    enum
+    {
+        LEVELS = 61
+    };
+
+    char text[1024];
+    size_t at = (size_t)snprintf(text, sizeof(text), "Start ");
+    for (unsigned k = 0; k < LEVELS; ++k)
+        at += (size_t)snprintf(text + at, sizeof(text) - at, "\\emph{a ");
+    at += (size_t)snprintf(text + at, sizeof(text) - at, "x");
+    for (unsigned k = 0; k < LEVELS; ++k)
+        at += (size_t)snprintf(text + at, sizeof(text) - at, "}");
+    snprintf(text + at, sizeof(text) - at, " end.");
+    char source[1280];
+    CHECK(story_source(source, sizeof(source), text, NULL));
+    test_allocator_state fm = {0};
+    litryn_font_opentype *fonts = NULL;
+    CHECK(open_fonts(&fm, &fonts, 0));
+    litryn_live_native_policy native = {
+        .fonts = fonts, .hyphenation = TEST_HYPHENATION, .reuse_plans = true, .reuse = NULL};
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = litryn_live_default_policy();
+    policy.native = &native;
+    policy.editable = true;
+    policy.document.baseline.font_family = "Tinos";
+    policy.document.baseline.font_family_length = 5;
+    litryn_live_session *session = NULL;
+    CHECK(litryn_live_create(test_allocator_make(&memory), 97, &policy, source, strlen(source),
+                             &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_live_prepare_story(session, 97, 1, 1, "s", &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    litryn_live_snapshot snap;
+    CHECK(litryn_live_snapshot_get(session, true, &snap) == LITRYN_OK);
+    CHECK(litryn_live_adopt(session, 97, 1, 1, snap.publication) == LITRYN_OK);
+    litryn_evaluated_snapshot view;
+    CHECK(litryn_evaluated_get(snap.view, &view) == LITRYN_OK);
+    litryn_native_edit_view d;
+    CHECK(litryn_native_edit_get(snap.interaction, &d) == LITRYN_OK);
+    /* `x` is the cell after "Start " and LEVELS times "a ". */
+    const size_t x = 6 + 2 * LEVELS;
+    CHECK(d.count > x);
+    const litryn_native_edit_cell cell = test_cell(snap.interaction, x);
+    CHECK(cell.kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER);
+    litryn_live_edit_target target = {97,
+                                      1,
+                                      1,
+                                      snap.attempt,
+                                      snap.publication,
+                                      view.identity.evaluation,
+                                      d.identity.resources,
+                                      cell.target,
+                                      2 * x,
+                                      2 * x};
+    litryn_live_update update;
+    litryn_authored_edit_measurement work;
+    CHECK(litryn_live_edit(session, target, LITRYN_LIVE_EDIT_REPLACE_RANGE, "y", 1, &update,
+                           &work) == LITRYN_OK &&
+          update.committed && update.revision == 2);
+    const size_t length = litryn_source_length(litryn_live_source(session));
+    CHECK(length == strlen(source) + 1);
+    char *edited = calloc(length + 1, 1);
+    CHECK(edited);
+    CHECK(litryn_source_copy(litryn_live_source(session), 2, 0, length, edited) == LITRYN_OK);
+    CHECK(strstr(edited, "\\emph{a yx}"));
+    free(edited);
+    CHECK(litryn_live_prepare_story(session, 97, 2, 2, "s", &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    litryn_live_destroy(session);
+    CHECK(!memory.live_count && !memory.metadata_error);
     litryn_font_opentype_destroy(fonts);
     CHECK(!fm.live_count && !fm.metadata_error);
     return true;
@@ -2299,6 +2380,12 @@ static bool forwarded_pages(void)
                                                    : LITRYN_AUTHORED_EDIT_BEFORE_NEXT));
         const litryn_native_edit_cell cell_value = test_cell(frame.interaction.geometry, i / 2);
         const litryn_native_edit_cell *cell = &cell_value;
+        bool hangs;
+        CHECK(litryn_native_edit_hanging(frame.interaction.geometry, i / 2, &hangs) == LITRYN_OK);
+        if (hangs)
+        {
+            continue; /* No width to point at. */
+        }
         litryn_native_edit_hit caret;
         CHECK(litryn_native_edit_frame_point(
                   frame.interaction.geometry, edit.identity, stop.target, SIZE_MAX, stop.page,
@@ -2439,7 +2526,7 @@ static bool native_edit_retry(litryn_live_edit_action action,
                  "\n"
                  "\\x{A\n"
                  "\n"
-                 "\\blankline{}\n"
+                 "\\blankline()\n"
                  "\n"
                  "B}";
         visible = "AB";
@@ -2449,9 +2536,9 @@ static bool native_edit_retry(litryn_live_edit_action action,
                        "\n"
                        "\\x{A\n"
                        "\n"
-                       "\\blankline{}\n"
+                       "\\blankline()\n"
                        "\n"
-                       "\\blankline{}\n"
+                       "\\blankline\n"
                        "\n"
                        "B}";
             relocated_target = 3;
@@ -2497,7 +2584,7 @@ static bool native_edit_retry(litryn_live_edit_action action,
             expected = "\\command(x, takes: inline){ return "
                        "doc.content({doc.text('P'),doc.forward(body)}) }\n"
                        "\n"
-                       "\\x{\\blankline{}}";
+                       "\\x{\\blankline}";
             visible = "P";
         }
         if (blank == 7)
@@ -2506,7 +2593,7 @@ static bool native_edit_retry(litryn_live_edit_action action,
             source = "\\command(x, takes: inline){ return "
                      "doc.content({doc.text('P'),doc.forward(body)}) }\n"
                      "\n"
-                     "\\x{\\blankline{}}";
+                     "\\x{\\blankline()}";
             visible = "P";
         }
         relocated_target = 0;
@@ -2526,12 +2613,12 @@ static bool native_edit_retry(litryn_live_edit_action action,
                                   "\n"
                                   "\\x{O\n"
                                   "\n"
-                                  "\\blankline{}}"
+                                  "\\blankline}"
                                 : "\\command(x, takes: blocks){ return doc.forward(body) }\n"
                                   "\n"
-                                  "\\x{\\blankline{}\n"
+                                  "\\x{\\blankline\n"
                                   "\n"
-                                  "\\blankline{}}";
+                                  "\\blankline}";
         visible = blank == 8 ? "Od" : blank == 9 ? "O" : "";
         relocated_target = 1;
     }
@@ -2541,7 +2628,7 @@ static bool native_edit_retry(litryn_live_edit_action action,
                  "\n"
                  "\\x{Abc\n"
                  "\n"
-                 "\\blankline{}\n"
+                 "\\blankline()\n"
                  "\n"
                  "deF}";
         expected = blank == 11   ? "\\command(x, takes: blocks){ return doc.forward(body) }\n"
@@ -2557,12 +2644,12 @@ static bool native_edit_retry(litryn_live_edit_action action,
                                    "F}"
                    : blank == 14 ? "\\command(x, takes: blocks){ return doc.forward(body) }\n"
                                    "\n"
-                                   "\\x{\\blankline{}}"
+                                   "\\x{\\blankline}"
                                  : "\\command(x, takes: blocks){ return doc.forward(body) }\n"
                                    "\n"
-                                   "\\x{\\blankline{}\n"
+                                   "\\x{\\blankline\n"
                                    "\n"
-                                   "\\blankline{}}";
+                                   "\\blankline}";
         visible = blank == 11 ? "AXF" : blank < 14 ? "AF" : "";
         relocated_target = blank == 13 || blank == 15 ? 1 : 0;
     }
@@ -2988,6 +3075,8 @@ int main(int argc, char **argv)
 #ifdef LITRYN_TEST_EDITOR
     if (argc == 2 && !strcmp(argv[1], "--edit-retries"))
         return native_edit_retries() ? 0 : 1;
+    if (argc == 2 && !strcmp(argv[1], "--deep-edit"))
+        return deep_edit() ? 0 : 1;
 #endif
 #if defined(LITRYN_TEST_EDITOR) && defined(LITRYN_TEXT_OPTIMIZER)
     if (argc == 3 && !strcmp(argv[1], "--evaluate-flow-capacity"))
@@ -3086,7 +3175,7 @@ int main(int argc, char **argv)
     {
         const litryn_page_box page = word_page_packet(2);
         return capture_word_frame_page(
-                   "alpha beta, é אבג\n\n\\blankline{}\n\n\\blankline{}\n\nbeta!",
+                   "alpha beta, é אבג\n\n\\blankline()\n\n\\blankline()\n\nbeta!",
                    "doc.forward(body)", 1, 0, 0, true, argv[2], argv[3], &page)
                    ? 0
                    : 1;
@@ -3100,7 +3189,7 @@ int main(int argc, char **argv)
                    : 1;
     }
     if (argc == 4 && !strcmp(argv[1], "--word-packet"))
-        return capture_word_frame("alpha beta, fi é אבג\n\n\\blankline{}\n\nbeta!",
+        return capture_word_frame("alpha beta, fi é אבג\n\n\\blankline()\n\nbeta!",
                                   "doc.forward(body)", 1, 0, 0, false, argv[2], argv[3])
                    ? 0
                    : 1;

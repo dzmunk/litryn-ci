@@ -359,6 +359,23 @@ litryn_result litryn_composition_style_writes(const litryn_source *, litryn_sour
                                               const litryn_authored_result *, litryn_flow_budget *,
                                               const litryn_publishing *, const char *style,
                                               bool *out);
+/* The composition properties the graph's style at index `style` and the styles it builds on write,
+ * one bit per top-level litryn_composition_field: an element's styles set its composition per
+ * property, the most specific setting each (LANGUAGE §6 "Resolution"). */
+litryn_result litryn_composition_style_fields(const litryn_source *, litryn_source_id,
+                                              const litryn_authored_result *, litryn_flow_budget *,
+                                              const litryn_publishing *, size_t style,
+                                              litryn_u32 *out);
+/* An element's composition: the document's, or `base` when given (its enclosing scope's), then
+ * the graph's styles `styles`, most specific first, each property from the first that sets it,
+ * then its own options `local`. */
+litryn_result litryn_composition_resolve_styles(litryn_allocator, const litryn_source *,
+                                                litryn_source_id, const litryn_authored_result *,
+                                                litryn_flow_budget *, const litryn_publishing *,
+                                                size_t story, const litryn_composition_spec *base,
+                                                const size_t *styles, size_t count,
+                                                litryn_authored_handle local,
+                                                litryn_composition_resolution *);
 litryn_result litryn_composition_resolve_scope(litryn_allocator, const litryn_source *,
                                                litryn_source_id, const litryn_authored_result *,
                                                litryn_flow_budget *, const litryn_publishing *,
@@ -474,8 +491,9 @@ litryn_result litryn_options_plan(litryn_allocator, const litryn_source *, litry
  * each entry is a u64 left and a u64 right amount, thousandths from 0 to 1000 or
  * LITRYN_PROTRUSION_UNSET (one at least set), a u64 byte length and that many bytes of its
  * characters, strict UTF-8 without control characters, zero padded to a multiple of eight, all
- * words big-endian. `[(characters: ".,", right: 70%), …]`, the characters' `"` and `\` escaped;
- * no entries give no spelling. Anything else refuses, `out` as it was. */
+ * words big-endian. `[(characters: ".,", right: 70%), …]`, one entry alone without brackets, the
+ * characters' `"` and `\` escaped; no entries give no spelling. Anything else refuses, `out` as it
+ * was. */
 litryn_result litryn_protrusion_amounts_spell(const unsigned char *entries, size_t length,
                                               litryn_vector *out);
 

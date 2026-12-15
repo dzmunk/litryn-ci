@@ -565,13 +565,16 @@ static litryn_result edit_point(reader *rd, size_t frame, size_t page, double x,
     s = litryn_native_inspection_frame_hit(rd->view, rd->identity, frame, page, nx, ny, scratch,
                                            rd->output, rd->capacity, &hit);
     size_t work = 0;
+    bool past = false; /* The point is right of the nearest region. */
     if (s == LITRYN_OK && nearest && !hit.region_count)
     {
         bool found = false;
+        const litryn_i64 from = nx;
         s = litryn_native_inspection_frame_nearest(rd->view, rd->identity, frame, page, nx, ny, &nx,
                                                    &ny, &found, &work);
         if (s == LITRYN_OK && found)
         {
+            past = from > nx;
             size_t previous = hit.visits;
             s = litryn_native_inspection_frame_hit(rd->view, rd->identity, frame, page, nx, ny,
                                                    scratch, rd->output, rd->capacity, &hit);
@@ -583,6 +586,11 @@ static litryn_result edit_point(reader *rd, size_t frame, size_t page, double x,
     {
         s = litryn_native_edit_frame_point(rd->edit, rd->identity, hit.edit_target, frame, page, nx,
                                            ny, &h);
+    }
+    if (s == LITRYN_OK && past && h.outcome == LITRYN_NATIVE_EDIT_CARET)
+    {
+        work += h.visits;
+        s = litryn_native_edit_past_line_end(rd->edit, rd->identity, h.stop.id, &h);
     }
     if (s == LITRYN_OK)
     {
@@ -631,6 +639,8 @@ EMSCRIPTEN_KEEPALIVE size_t litryn_edit_stop(unsigned generation)
     return rd && rd->edit ? rd->edit_hit.stop.id : SIZE_MAX;
 }
 
+/* The range from ANCHOR toward FOCUS, its focus kept in its anchor's story
+ * (litryn_native_edit_clamp): the focus taken is litryn_edit_stop's. */
 EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_range(unsigned generation, size_t anchor,
                                                      size_t focus)
 {
@@ -639,10 +649,18 @@ EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_range(unsigned generation, size_t
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-
-    return litryn_native_edit_range(rd->edit, rd->identity, anchor, focus,
-                                    (litryn_inspection_scratch){rd->scratch, rd->capacity},
-                                    rd->output, rd->capacity, &rd->count, &rd->visits);
+    litryn_result result =
+        litryn_native_edit_clamp(rd->edit, rd->identity, anchor, focus, &rd->edit_hit);
+    if (result != LITRYN_OK)
+    {
+        return result;
+    }
+    const size_t clamped = rd->edit_hit.visits;
+    result = litryn_native_edit_range(rd->edit, rd->identity, anchor, rd->edit_hit.stop.id,
+                                      (litryn_inspection_scratch){rd->scratch, rd->capacity},
+                                      rd->output, rd->capacity, &rd->count, &rd->visits);
+    rd->visits += result == LITRYN_OK ? clamped : 0;
+    return result;
 }
 
 EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_adjacent(unsigned generation, size_t stop,

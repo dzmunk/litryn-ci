@@ -59,6 +59,7 @@ assert.deepEqual(q.takeCommand(), { text: 'c', action: 0 });
 q.finish();
 assert(q.begin('3', '2'));
 assert(!q.appendAction(4));
+assert(!q.appendAction(1, true), 'Enter is no deletion by word');
 assert(q.appendAction(2));
 assert(q.append('d'));
 q.interrupt();
@@ -93,6 +94,19 @@ assert.equal(paste.takeCommand().action, 2);
 assert.equal(paste.pendingBytes, 0);
 paste.finish();
 assert(!paste.appendPaste('late'));
+
+// Shift+Enter while an edit lands: a line break, a command of its own between the typing.
+const broken = new VisualContinuation();
+assert(broken.begin('1', '1'));
+assert(broken.append('ab'));
+assert(broken.appendBreak());
+assert(broken.append('cd'));
+assert(!broken.append('\n'), 'a typed newline is no line break');
+assert.deepEqual(broken.takeCommand(), { text: 'ab', action: 0 });
+assert.deepEqual(broken.takeCommand(), { text: '\n', action: 0, paste: true });
+assert.deepEqual(broken.takeCommand(), { text: 'cd', action: 0 });
+broken.finish();
+assert(!broken.appendBreak());
 assert(paste.begin('1', '2'));
 for (const invalid of ['', '\r', '\0', '\x01', '\x0b', '\x7f', '\ud800'])
     assert(!paste.appendPaste(invalid));
@@ -122,12 +136,23 @@ assert(moves.appendAction(2));
 assert(moves.appendMove({ key: 'End', shift: false, unit: false }));
 assert(moves.appendAction(2));
 for (const invalid of [
-    { key: 'PageUp', shift: false, unit: false },
+    { key: 'PageUp', shift: false, unit: true },
     { key: 'a', shift: false, unit: false },
-    { key: 'Home', shift: false, unit: true },
     null,
 ])
     assert(!moves.appendMove(invalid));
+// PageDown and PageUp, and Ctrl+Home and Ctrl+End to the story's edges, are carried too.
+{
+    const pages = new VisualContinuation();
+    assert(pages.begin('4', '1'));
+    for (const move of [
+        { key: 'PageDown', shift: true, unit: false },
+        { key: 'End', shift: false, unit: true },
+    ]) {
+        assert(pages.appendMove(move));
+        assert.deepEqual(pages.takeCommand().move, move);
+    }
+}
 assert.deepEqual(moves.takeCommand(), { text: 'ab', action: 0 });
 assert.deepEqual(moves.takeCommand().move, { key: 'ArrowLeft', shift: true, unit: true });
 assert.deepEqual(moves.takeCommand(), { text: 'c', action: 0 });
@@ -138,13 +163,59 @@ assert.equal(moves.takeCommand().move.key, 'End');
 assert(moves.appendMove({ key: 'ArrowDown', shift: false, unit: false }));
 assert(moves.append('d'));
 moves.moved = true;
+// What waits is told before it is interrupted and after, for a Save without the session.
+const unsent = { text: 'd', keys: true };
+assert.deepEqual(moves.unsent, unsent);
+assert.equal(moves.kept, null);
 moves.interrupt();
+assert.deepEqual(moves.unsent, unsent);
+// Kept until it is dismissed, which lets typing be carried again.
+assert.deepEqual(moves.kept, unsent);
+assert(!moves.begin('1', '2'));
 assert.equal(moves.recovery, 'd');
 assert.deepEqual(moves.recoveryActions, [
     { text: '', action: 2 },
     { text: 'd', action: 0 },
 ]);
 assert(!moves.moved);
+moves.forgetKept();
+assert.equal(moves.kept, null);
+assert.deepEqual(moves.unsent, { text: '', keys: false });
+assert(moves.begin('1', '2'));
 console.log(
-    'PASS caret keys carried in order between typing and deletions, never recovered as text',
+    'PASS caret keys and line breaks carried in order between typing and deletions, never recovered as text',
 );
+
+// What a Save left out while the engine might still answer: shown, not yet in the document, until
+// it lands; replaced by the text kept once the session is lost; gone in another document.
+{
+    const save = new VisualContinuation();
+    const sent = { unanswered: { text: 'Q' }, document: '1' };
+    assert.equal(save.shown(sent), null);
+    save.leftOut({ text: 'Q', keys: false }, '1');
+    assert.deepEqual(save.shown(sent), { text: 'Q', keys: false, notYet: true });
+    assert.deepEqual(save.shown(sent), { text: 'Q', keys: false, notYet: true });
+    assert.equal(save.shown({ unanswered: null, document: '1' }), null, 'it landed');
+    assert.equal(save.shown(sent), null, 'and stays gone');
+
+    save.leftOut({ text: 'Q', keys: false }, '1');
+    save.recovery = 'Q';
+    assert.deepEqual(save.shown({ unanswered: null, document: '1' }), {
+        text: 'Q',
+        keys: false,
+        notYet: false,
+    });
+    save.forgetKept();
+    assert.equal(save.shown(sent), null, 'the session was lost: the text kept took its place');
+
+    save.leftOut({ text: 'Q', keys: false }, '1');
+    assert.equal(save.shown({ ...sent, document: '2' }), null, 'another document');
+    save.leftOut({ text: 'Q', keys: false }, '1');
+    save.forgetKept();
+    assert.equal(save.shown(sent), null, 'dismissed');
+    save.leftOut({ text: '', keys: false }, '1');
+    assert.equal(save.shown(sent), null, 'nothing left out');
+    console.log(
+        'PASS what a Save left out while the engine may answer is shown until it lands, the session is lost, it is dismissed or another document opens',
+    );
+}

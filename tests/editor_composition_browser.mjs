@@ -12,7 +12,12 @@ import path from 'node:path';
 import { createNativePublishing, nextCommand } from '../apps/publishing/native.mjs';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import { openComposition, withEditorBrowser, awaitShownPage } from './editor_browser_driver.mjs';
+import {
+    openComposition,
+    withEditorBrowser,
+    awaitShownPage,
+    openLayers,
+} from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 import { pdfText } from './pdf_streams.mjs';
@@ -228,14 +233,19 @@ try {
             b.evaluate(
                 `(()=>{const e=document.querySelector(${JSON.stringify(row(key))});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height*${where}}})()`,
             );
-        const gripPoint = (key) =>
-            b.evaluate(
+        // A drag starts in Layers: its tab opens first if another shows.
+        const gripPoint = async (key) => {
+            await b.reveal(row(key));
+            return b.evaluate(
                 `(()=>{const e=document.querySelector(${JSON.stringify(row(key) + ` ${hook('layers.grip')}`)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`,
             );
-        const chipPoint = (id) =>
-            b.evaluate(
+        };
+        const chipPoint = async (id) => {
+            await b.reveal(hook('layers.sources'));
+            return b.evaluate(
                 `(()=>{const e=document.querySelector(${JSON.stringify(`${hook('layers.source')}[data-source=${id}] ${hook('layers.source-grip')}`)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`,
             );
+        };
 
         // The row is reached once pressed: scrolling to it would leave a grip point computed earlier
         // stale on a shorter viewport.
@@ -262,6 +272,7 @@ try {
         await awaitShownPage(b);
         await open(document_);
         await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
+        await openLayers(b);
         await click(`${hook('pages.list')} button`);
 
         stage = 'place an image';
@@ -872,7 +883,7 @@ try {
                 ['art', false],
             ]);
             await click(`[data-document-layer=notes] ${hook('document-layers.non-printing')}`);
-            await until(bytes.replace(', non-printing: [notes]', ''));
+            await until(bytes.replace(', non-printing: notes', ''));
             await undo(bytes);
             // The cropped river has no id: it is the page's back-most image, so its row is the
             // last image row in Layers, front first, keyed `#N` as the canvas keys it.

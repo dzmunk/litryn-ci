@@ -330,9 +330,6 @@ static const char *const litryn_command_options[][2] = {
     {"equation", "start"},
     {"figure", "align"},
     {"figure", "anchor"},
-    {"figure", "clip"},
-    {"figure", "fit"},
-    {"figure", "height"},
     {"figure", "id"},
     {"figure", "indent-after"},
     {"figure", "kind"},
@@ -340,7 +337,6 @@ static const char *const litryn_command_options[][2] = {
     {"figure", "numbering"},
     {"figure", "span"},
     {"figure", "start"},
-    {"figure", "width"},
     {"font", "family"},
     {"font", "file"},
     {"font", "font-weight"},
@@ -632,8 +628,8 @@ static const char *const litryn_command_options[][2] = {
     {"link", "slant"},
     {"link", "strike"},
     {"link", "swash"},
+    {"link", "target"},
     {"link", "text-stroke"},
-    {"link", "to"},
     {"link", "tracking"},
     {"link", "underline"},
     {"link", "vertical-scale"},
@@ -826,7 +822,7 @@ static const char *const litryn_command_options[][2] = {
     {"rectangle", "x"},
     {"rectangle", "y"},
     {"ref", "show"},
-    {"ref", "to"},
+    {"ref", "target"},
     {"row", "min-height"},
     {"space", "kind"},
     {"spread", "arrange"},
@@ -1000,7 +996,21 @@ static const char *const litryn_command_options[][2] = {
     {"verbatim", "vertical-scale"},
 };
 
-static const char *const litryn_built_in_colours[] = {"black", "white", "paper", "registration"};
+/* clang-format off */
+static const char *const litryn_built_in_colours[] = {
+    "black",
+    "white",
+    "paper",
+    "registration",
+    "red",
+    "green",
+    "blue",
+    "cyan",
+    "magenta",
+    "yellow",
+    "gray",
+};
+/* clang-format on */
 
 /* The value matrix contexts each built-in command's options are read in, nearest first: what an
  * option whose value is refused takes is its row's Expected in the first that has it. */
@@ -1034,13 +1044,13 @@ static const char *const litryn_command_contexts[][2] = {
     {"endnote", "endnote"},
     {"equation", "equation"},
     {"figure", "figure"},
-    {"figure", "figure picture"},
     {"font", "font"},
     {"footnote", "footnote"},
     {"format", "text"},
     {"format", "named text"},
     {"frame", "frame"},
     {"group", "group"},
+    {"group", "figure picture"},
     {"heading", "heading"},
     {"heading", "text"},
     {"heading", "named text"},

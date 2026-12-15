@@ -1,6 +1,7 @@
 // Show in Source and Show on Page: the worker maps the page's selection to its exact source
 // range, or the source selection to its place on the page; generated material and ambiguous
 // placements have none. The place shown is the result: nothing else is said.
+import { revealInText } from './text_object_commands';
 import { refusal, say, shown } from '../messages/say';
 import type { Snapshot } from '../protocol';
 import type { CommandContext } from './registry';
@@ -59,19 +60,21 @@ async function ask(context: CommandContext, visual: boolean) {
     const { document, revision } = session.current!;
     input.formatKey = '';
     services.showFormats({ state: 'busy' });
-    const result = await session.ask(() =>
-        services.post('reveal', {
-            document,
-            revision,
-            kind: 'format',
-            visual,
-            component,
-            target,
-            from: selected.from,
-            to: selected.to,
-            wrapper: 0,
-            state: 0,
-        }),
+    const result = await session.ask(
+        () =>
+            services.post('reveal', {
+                document,
+                revision,
+                kind: 'format',
+                visual,
+                component,
+                target,
+                from: selected.from,
+                to: selected.to,
+                wrapper: 0,
+                state: 0,
+            }),
+        { document, revision },
     );
     const current = session.current!;
     if (
@@ -96,7 +99,7 @@ async function ask(context: CommandContext, visual: boolean) {
  * every page first, then asks again. */
 export async function reveal(context: CommandContext, visual: boolean) {
     const { services } = context;
-    if (visual && services.revealSubject()) return;
+    if (visual && (revealInText(context) || services.revealSubject())) return;
     const blocked = await settle(services, 'page');
     if (blocked) return context.notify(blocked);
     try {

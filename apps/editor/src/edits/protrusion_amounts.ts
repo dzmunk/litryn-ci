@@ -98,12 +98,16 @@ function readEntry(s: Scanner): AmountEntry | null {
         : null;
 }
 
-/** The entries of a list as Source writes it, `[(characters: ".,", right: 70%), …]`, or null for
- * any other spelling. */
+/** The entries of a list as Source writes it, `[(characters: ".,", right: 70%), …]` or one entry
+ * alone without brackets, or null for any other spelling. */
 export function readAmounts(text: string): AmountEntry[] | null {
     const s = new Scanner(text);
     const entries: AmountEntry[] = [];
-    if (!s.take('[')) return null;
+    if (!s.take('[')) {
+        const entry = readEntry(s);
+        s.space();
+        return entry && s.at === text.length ? [entry] : null;
+    }
     while (!s.take(']')) {
         if (entries.length && !s.take(',')) return null;
         if (s.take(']')) break;
@@ -127,16 +131,18 @@ const quoted = (text: string) =>
         )
         .join('')}"`;
 
-/** The entries as Source writes them; none is `[]`. */
-export const spellAmounts = (entries: readonly AmountEntry[]) =>
-    `[${entries
+/** The entries as Source writes them: one alone, several in brackets, none `[]`. */
+export const spellAmounts = (entries: readonly AmountEntry[]) => {
+    const spelled = entries
         .map(
             (e) =>
                 `(characters: ${quoted(e.characters)}${e.left === undefined ? '' : `, left: ${e.left}`}${
                     e.right === undefined ? '' : `, right: ${e.right}`
                 })`,
         )
-        .join(', ')}]`;
+        .join(', ');
+    return entries.length === 1 ? spelled : `[${spelled}]`;
+};
 
 /** The entries a field's committed list writes, or why it writes none. */
 export function amountsValue(typed: string): readonly AmountEntry[] | string {

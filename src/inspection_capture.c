@@ -1,6 +1,7 @@
 #include "inspection_capture.h"
 #include "litryn/vector.h"
 #include "turn_map.h"
+#include <stdint.h>
 #include <string.h>
 
 #define TRY(x) \
@@ -10,6 +11,15 @@
         if (s_ != LITRYN_OK) \
             return s_; \
     } while (0)
+
+/* Where the last line found its regions (line_passing): the next line of the last display
+ * usually starts where they end. */
+typedef struct passing_hint
+{
+    bool valid;
+    size_t line, segment, end;
+    litryn_inspection_segment g;
+} passing_hint;
 
 typedef struct capture
 {
@@ -45,7 +55,40 @@ typedef struct capture
     size_t run_first, run_end, run_lines, run_page;
     size_t run_line, run_cluster, run_component, run_target;
     litryn_i64 run_x, run_y;
+    passing_hint hint; /* line_passing's, for the next moved line. */
+    /* The glyph outlines: by draw, or with outline_lines from each line's start (UINT32_MAX for a
+     * line that holds none). */
+    const litryn_inspection_outline *outlines;
+    size_t outline_count;
+    const litryn_u32 *outline_lines;
+    bool lines_held; /* outline_lines given, even with no line. */
 } capture;
+
+/* The outline of draw `draw`, on display line `line`. */
+static litryn_result outline_at(const capture *b, const litryn_text_display_view *d, size_t line,
+                                size_t draw, litryn_inspection_outline *out)
+{
+    size_t at = draw;
+    if (b->lines_held)
+    {
+        if (line >= d->exact_lines || b->outline_lines[line] == UINT32_MAX)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        const litryn_glyph_geometry_line *l = &d->lines[line];
+        if (draw < l->first_glyph || draw - l->first_glyph >= l->glyph_count)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        at = b->outline_lines[line] + (draw - l->first_glyph);
+    }
+    if (at >= b->outline_count || draw >= d->draw_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out = b->outlines[at];
+    return LITRYN_OK;
+}
 
 /* A region's 32-bit index; at or past UINT32_MAX marks the capture for refusal
  * (LITRYN_ERROR_LIMIT) instead of being truncated into a result. */
@@ -503,12 +546,32 @@ static litryn_result piece_regions(capture *b, const litryn_evaluated_snapshot *
         TRY(charge(b)); \
     }
 
+/* The end of line ml's regions starting at region `at` of g, by the chunk's line table when it
+ * keeps one (*run set, *ran true), else by reading their lines. */
+static size_t line_end(const litryn_inspection_segment *g, size_t at, size_t ml,
+                       litryn_inspection_line_run *run, bool *ran)
+{
+    *ran = at < g->region_count && litryn_inspection_segment_line(g, at) == ml &&
+           litryn_inspection_segment_line_run(g, at, run);
+    if (*ran)
+    {
+        return run->end;
+    }
+    size_t end = at;
+    while (end < g->region_count && litryn_inspection_segment_line(g, end) == ml)
+    {
+        ++end;
+    }
+    return end;
+}
+
 /* Whether moved line li's regions pass on from the last capture (pass_regions): when they do,
- * the segment holding them and their range there. o and in are the last display and inspection. */
+ * the segment holding them and their range there. o and in are the last display and inspection.
+ * Optional h: where the last call found its line's, updated. */
 static litryn_result line_passing(capture *b, const litryn_text_display_view *d,
                                   const litryn_text_display_view *o,
                                   const litryn_inspection_view *in,
-                                  const litryn_inspection_reuse *u, size_t li,
+                                  const litryn_inspection_reuse *u, size_t li, passing_hint *h,
                                   litryn_inspection_segment *out, size_t *out_from, size_t *out_at,
                                   size_t *out_end, bool *passes)
 {
@@ -525,10 +588,27 @@ static litryn_result line_passing(capture *b, const litryn_text_display_view *d,
     {
         return LITRYN_OK;
     }
-    /* The last capture's segments of line ml's page, then the one holding the line's regions. */
+    /* The last capture's segments of line ml's page, then the one holding the line's regions;
+     * first where the last line's ended. */
     size_t lo = 0;
     size_t hi = in->segment_count;
     litryn_inspection_segment g = {0};
+    size_t at = 0;
+    size_t end = 0;
+    bool found = false;
+    size_t k = 0;
+    litryn_inspection_line_run run = {0};
+    bool ran = false;
+    if (h && h->valid && h->line + 1 == ml && h->end < h->g.region_count &&
+        litryn_inspection_segment_line(&h->g, h->end) == ml && h->g.page == was->page)
+    {
+        g = h->g;
+        k = h->segment + 1;
+        at = h->end;
+        end = line_end(&g, at, ml, &run, &ran);
+        found = true;
+        lo = hi;
+    }
     while (lo < hi)
     {
         CHARGE(b);
@@ -543,11 +623,7 @@ static litryn_result line_passing(capture *b, const litryn_text_display_view *d,
             hi = mid;
         }
     }
-    size_t at = 0;
-    size_t end = 0;
-    bool found = false;
-    size_t k = lo;
-    for (; k < in->segment_count && !found; ++k)
+    for (k = found ? k : lo; k < in->segment_count && !found; ++k)
     {
         TRY(litryn_native_inspection_segment(u->inspection, k, &g));
         if (g.page != was->page)
@@ -560,7 +636,7 @@ static litryn_result line_passing(capture *b, const litryn_text_display_view *d,
         {
             CHARGE(b);
             const size_t mid = at + (end - at) / 2;
-            if (litryn_inspection_segment_region(&g, mid).line < ml)
+            if (litryn_inspection_segment_line(&g, mid) < ml)
             {
                 at = mid + 1;
             }
@@ -569,12 +645,12 @@ static litryn_result line_passing(capture *b, const litryn_text_display_view *d,
                 end = mid;
             }
         }
-        end = at;
-        while (end < g.region_count && litryn_inspection_segment_region(&g, end).line == ml)
-        {
-            ++end;
-        }
+        end = line_end(&g, at, ml, &run, &ran);
         found = end > at;
+    }
+    if (h)
+    {
+        *h = (passing_hint){.valid = found, .line = ml, .segment = k - 1, .end = end, .g = g};
     }
     if (!found)
     {
@@ -586,18 +662,28 @@ static litryn_result line_passing(capture *b, const litryn_text_display_view *d,
         litryn_inspection_segment next;
         TRY(litryn_native_inspection_segment(u->inspection, k, &next));
         if (next.page == was->page && next.region_count &&
-            litryn_inspection_segment_region(&next, 0).line == ml)
+            litryn_inspection_segment_line(&next, 0) == ml)
         {
             return LITRYN_OK;
         }
     }
-    for (size_t i = at; i < end; ++i)
+    const unsigned passable =
+        1u << (unsigned)LITRYN_INSPECTION_CELL | 1u << (unsigned)LITRYN_INSPECTION_OUTLINE;
+    if (ran && ((run.kinds & ~passable) || (run.targets && !(m->have & 2u)) ||
+                (run.contributors && !(m->have & 1u))))
+    {
+        return LITRYN_OK;
+    }
+    for (size_t i = at; !ran && i < end; ++i)
     {
         CHARGE(b);
-        const litryn_inspection_region r = litryn_inspection_segment_region(&g, i);
-        if ((r.kind != LITRYN_INSPECTION_CELL && r.kind != LITRYN_INSPECTION_OUTLINE) ||
-            (r.edit_state == LITRYN_INSPECTION_EDIT_TARGET && !(m->have & 2u)) ||
-            (r.contributor_count && !(m->have & 1u)))
+        const litryn_inspection_chunk_region *r = &g.regions[i];
+        const unsigned kind = r->kind & 7u;
+        if ((kind != (unsigned)LITRYN_INSPECTION_CELL &&
+             kind != (unsigned)LITRYN_INSPECTION_OUTLINE) ||
+            ((unsigned)r->kind >> 3 == (unsigned)LITRYN_INSPECTION_EDIT_TARGET &&
+             !(m->have & 2u)) ||
+            (r->contributor_count && !(m->have & 1u)))
         {
             return LITRYN_OK;
         }
@@ -631,7 +717,7 @@ static litryn_result pass_regions(capture *b, const litryn_text_display_view *d,
     size_t at = 0;
     size_t end = 0;
     bool passes = false;
-    TRY(line_passing(b, d, &o, &in, u, li, &g, &from, &at, &end, &passes));
+    TRY(line_passing(b, d, &o, &in, u, li, &b->hint, &g, &from, &at, &end, &passes));
     if (!passes)
     {
         return LITRYN_OK;
@@ -843,15 +929,71 @@ static litryn_result place_bands(capture *b, const litryn_text_display_view *d, 
     return LITRYN_OK;
 }
 
-static litryn_result build(capture *b, const litryn_text_display_view *d,
-                           const litryn_evaluated_snapshot *s,
-                           const litryn_inspection_outline *outlines,
-                           const litryn_inspection_reuse *reuse, litryn_native_inspection **out)
+/* The whole line box of an empty paragraph, or of the number or label an empty body's caret stands
+ * after (litryn_text_paragraph.transient): its line's one blank region, after its clusters'. With a
+ * turned line's `end`, an outline: the square the first letter typed goes in, turned as that
+ * letter is. */
+static litryn_result caret_region(capture *b, const litryn_text_display_view *d,
+                                  const litryn_evaluated_snapshot *s, size_t line_id,
+                                  const litryn_text_line_end *end)
 {
-    if (d->draw_count && !outlines)
+    const litryn_glyph_geometry_line *physical = &d->lines[line_id];
+    const litryn_text_paragraph *p = &s->paragraphs[physical->paragraph];
+    if (p->identity.occurrence >= s->occurrence_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    const litryn_evaluated_occurrence *o = &s->occurrences[p->identity.occurrence];
+    b->scratch.length = 0;
+    if (o->component != SIZE_MAX)
+    {
+        TRY(append(b, &b->scratch, &o->component, 1));
+    }
+    size_t target =
+        b->targets ? ((const size_t *)b->targets->paragraphs.data)[physical->paragraph] : SIZE_MAX;
+    litryn_inspection_edit_state state =
+        o->component == SIZE_MAX ? LITRYN_INSPECTION_EDIT_NONE : LITRYN_INSPECTION_EDIT_READONLY;
+    if (o->forward != SIZE_MAX &&
+        s->forwards[o->forward].state == LITRYN_EVALUATED_FORWARD_REPEATED)
+    {
+        state = LITRYN_INSPECTION_EDIT_REPEATED;
+    }
+    if (target != SIZE_MAX)
+    {
+        state = LITRYN_INSPECTION_EDIT_TARGET;
+    }
+    litryn_inspection_region r = {
+        .left = (d->framed ? d->line_boxes[line_id].left : d->page_boxes[physical->page].body_left),
+        .right =
+            (d->framed ? d->line_boxes[line_id].right : d->page_boxes[physical->page].body_right),
+        .top = boxed_top(d, line_id, physical->block_start),
+        .bottom = physical->block_end,
+        .page = narrow(b, physical->page),
+        .line = narrow(b, line_id),
+        .cluster = SIZE_MAX,
+        .kind = LITRYN_INSPECTION_BLANK,
+        .ordinary = o->component == SIZE_MAX,
+        .direct_source = direct_source(b, state, target),
+        .edit_state = state,
+        .edit_target = target == SIZE_MAX ? 0 : target};
+    if (end)
+    {
+        int64_t box[4];
+        TRY(litryn_turn_bounds(end->turn.axes, end->turn.place, end->turn.anchor, end->inline_at,
+                               r.top, end->inline_at + (r.bottom - r.top), r.bottom, box));
+        r.left = box[0];
+        r.top = box[1];
+        r.right = box[2];
+        r.bottom = box[3];
+        r.kind = LITRYN_INSPECTION_OUTLINE;
+    }
+    return region(b, r);
+}
+
+static litryn_result build(capture *b, const litryn_text_display_view *d,
+                           const litryn_evaluated_snapshot *s, const litryn_inspection_reuse *reuse,
+                           litryn_native_inspection **out)
+{
     for (size_t i = 0; i < s->component_count; ++i)
     {
         litryn_inspection_component c = {s->components[i].parent, s->components[i].end};
@@ -904,8 +1046,8 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
              * (litryn_glyph_turn) and bounded outward by a unit past its four corners, then its
              * glyphs' turned outlines, all with the contributors and edit target an upright
              * cell's would have (an outline, as a turned cell is no part of its line's unturned
-             * box). A cluster with no glyph has no turn and no region; a line with none holds a
-             * blank region granting nothing (an empty line on a path takes no caret), so every
+             * box), then its empty body's caret (caret_region). A cluster with no glyph has no
+             * turn and no region; a line with none holds a blank region granting nothing, so every
              * line has a region. */
             size_t regions = 0;
             while (
@@ -1002,11 +1144,8 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
                 for (size_t j = g->first_glyph; j < g->first_glyph + g->glyph_count; ++j)
                 {
                     TRY(charge(b));
-                    if (j >= d->draw_count || !outlines)
-                    {
-                        return LITRYN_ERROR_INVALID_ARGUMENT;
-                    }
-                    const litryn_inspection_outline o = outlines[j];
+                    litryn_inspection_outline o;
+                    TRY(outline_at(b, d, line_id, j, &o));
                     if (o.empty)
                     {
                         continue;
@@ -1017,6 +1156,19 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
                     r.bottom = o.bottom;
                     TRY(region(b, r));
                 }
+            }
+            const litryn_text_paragraph *p = physical->paragraph < s->paragraph_count
+                                                 ? &s->paragraphs[physical->paragraph]
+                                                 : NULL;
+            litryn_text_line_end end;
+            if (p &&
+                (p->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY ||
+                 litryn_text_paragraph_caret_line(p, physical->logical_start,
+                                                  physical->logical_length)) &&
+                litryn_text_display_line_end(d, line_id, &end))
+            {
+                TRY(caret_region(b, d, s, line_id, &end));
+                ++regions;
             }
             if (!regions)
             {
@@ -1049,48 +1201,11 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
         const litryn_text_paragraph *p = &s->paragraphs[physical->paragraph];
         if (p->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY)
         {
-            if (physical->cluster_count || physical->glyph_count ||
-                p->identity.occurrence >= s->occurrence_count)
+            if (physical->cluster_count || physical->glyph_count)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            const litryn_evaluated_occurrence *o = &s->occurrences[p->identity.occurrence];
-            b->scratch.length = 0;
-            if (o->component != SIZE_MAX)
-            {
-                TRY(append(b, &b->scratch, &o->component, 1));
-            }
-            size_t target = b->targets
-                                ? ((const size_t *)b->targets->paragraphs.data)[physical->paragraph]
-                                : SIZE_MAX;
-            litryn_inspection_edit_state state = o->component == SIZE_MAX
-                                                     ? LITRYN_INSPECTION_EDIT_NONE
-                                                     : LITRYN_INSPECTION_EDIT_READONLY;
-            if (o->forward != SIZE_MAX &&
-                s->forwards[o->forward].state == LITRYN_EVALUATED_FORWARD_REPEATED)
-            {
-                state = LITRYN_INSPECTION_EDIT_REPEATED;
-            }
-            if (target != SIZE_MAX)
-            {
-                state = LITRYN_INSPECTION_EDIT_TARGET;
-            }
-            const litryn_inspection_region r = {
-                .left = (d->framed ? d->line_boxes[line_id].left
-                                   : d->page_boxes[physical->page].body_left),
-                .right = (d->framed ? d->line_boxes[line_id].right
-                                    : d->page_boxes[physical->page].body_right),
-                .top = boxed_top(d, line_id, physical->block_start),
-                .bottom = physical->block_end,
-                .page = narrow(b, physical->page),
-                .line = narrow(b, line_id),
-                .cluster = SIZE_MAX,
-                .kind = LITRYN_INSPECTION_BLANK,
-                .ordinary = o->component == SIZE_MAX,
-                .direct_source = direct_source(b, state, target),
-                .edit_state = state,
-                .edit_target = target == SIZE_MAX ? 0 : target};
-            TRY(region(b, r));
+            TRY(caret_region(b, d, s, line_id, NULL));
         }
         /* An empty composed hard line has a real native line box but no glyph.
          * Its adjoining break supplies provenance; geometry alone grants nothing. */
@@ -1213,11 +1328,8 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
             for (size_t j = g->first_glyph; j < g->first_glyph + g->glyph_count; ++j)
             {
                 TRY(charge(b));
-                if (j >= d->draw_count || !outlines)
-                {
-                    return LITRYN_ERROR_INVALID_ARGUMENT;
-                }
-                const litryn_inspection_outline o = outlines[j];
+                litryn_inspection_outline o;
+                TRY(outline_at(b, d, g->line, j, &o));
                 if (o.empty)
                 {
                     continue;
@@ -1229,6 +1341,11 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
                 r.kind = LITRYN_INSPECTION_OUTLINE;
                 TRY(region(b, r));
             }
+        }
+        if (physical->cluster_count &&
+            litryn_text_paragraph_caret_line(p, physical->logical_start, physical->logical_length))
+        {
+            TRY(caret_region(b, d, s, line_id, NULL));
         }
         while (b->gaps && gap_cursor < b->gaps->placements.length &&
                ((const litryn_native_gap_placement *)b->gaps->placements.data)[gap_cursor].line ==
@@ -1319,6 +1436,7 @@ litryn_result litryn_inspection_passing_lines(const litryn_inspection_reuse *u, 
     litryn_inspection_work work;
     TRY(litryn_text_display_get(u->previous_display, &o));
     TRY(litryn_native_inspection_get(u->inspection, &in, &work));
+    passing_hint hint = {0};
     for (size_t li = 0; li < d.exact_lines; ++li)
     {
         litryn_inspection_segment g;
@@ -1327,7 +1445,7 @@ litryn_result litryn_inspection_passing_lines(const litryn_inspection_reuse *u, 
         size_t end;
         if (u->lines[li].from != SIZE_MAX)
         {
-            TRY(line_passing(NULL, &d, &o, &in, u, li, &g, &from, &at, &end, &passes[li]));
+            TRY(line_passing(NULL, &d, &o, &in, u, li, &hint, &g, &from, &at, &end, &passes[li]));
         }
     }
     return LITRYN_OK;
@@ -1335,10 +1453,10 @@ litryn_result litryn_inspection_passing_lines(const litryn_inspection_reuse *u, 
 
 litryn_result litryn_inspection_capture_bands(
     litryn_allocator a, litryn_allocator records, const litryn_render_frame *frame,
-    const litryn_inspection_outline *outlines, size_t count, const litryn_forward_targets *targets,
-    const litryn_native_gap_placements *gaps, const litryn_inspection_reuse *reuse,
-    const litryn_inspection_band *bands, size_t band_count, litryn_inspection_limits limits,
-    litryn_native_inspection **out, size_t *capture_visits)
+    const litryn_inspection_outline *outlines, size_t count, const litryn_vector *outline_lines,
+    const litryn_forward_targets *targets, const litryn_native_gap_placements *gaps,
+    const litryn_inspection_reuse *reuse, const litryn_inspection_band *bands, size_t band_count,
+    litryn_inspection_limits limits, litryn_native_inspection **out, size_t *capture_visits)
 {
     if (!out || !frame || (!outlines && count) || !limits.records || !limits.storage_bytes ||
         !limits.query_visits || (band_count && !bands))
@@ -1352,7 +1470,10 @@ litryn_result litryn_inspection_capture_bands(
     if ((reuse &&
          (!reuse->pages || !reuse->bases || !reuse->previous_bases || !reuse->previous_display ||
           !reuse->inspection || reuse->display != litryn_render_frame_display(frame))) ||
-        (gaps && (!targets || gaps->frame != frame)) || count != d.draw_count ||
+        (gaps && (!targets || gaps->frame != frame)) ||
+        (outline_lines ? count > d.draw_count || outline_lines->length != d.exact_lines ||
+                             outline_lines->element_size != sizeof(litryn_u32)
+                       : count != d.draw_count) ||
         (targets && (targets->view != litryn_render_frame_semantics(frame) ||
                      targets->mappings.length != s.mapping_count ||
                      targets->paragraphs.length != s.paragraph_count)))
@@ -1368,7 +1489,11 @@ litryn_result litryn_inspection_capture_bands(
                  .gaps = gaps,
                  .bands = bands,
                  .band_count = band_count,
-                 .staged_cluster = SIZE_MAX};
+                 .staged_cluster = SIZE_MAX,
+                 .outlines = outlines,
+                 .outline_count = count,
+                 .outline_lines = outline_lines ? outline_lines->data : NULL,
+                 .lines_held = outline_lines != NULL};
     /* Building visits each cluster, draw, mapping and component a bounded number of times, so its
      * budget grows with them (DEVELOPMENT "No artificial limits"); one query's bound alone would
      * refuse a large story. */
@@ -1393,7 +1518,7 @@ litryn_result litryn_inspection_capture_bands(
     TRY(litryn_vector_init(&b.sources, a, sizeof(const litryn_native_inspection *),
                            _Alignof(const litryn_native_inspection *)));
     TRY(litryn_vector_init(&b.from, a, sizeof(size_t), _Alignof(size_t)));
-    const litryn_result status = build(&b, &d, &s, outlines, reuse, out);
+    const litryn_result status = build(&b, &d, &s, reuse, out);
     const litryn_inspection_chunk *const *built = b.built.data;
     for (size_t i = 0; i < b.built.length; ++i)
     {

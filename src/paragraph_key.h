@@ -2,10 +2,10 @@
 #define LITRYN_PARAGRAPH_KEY_H
 #include "linebreak.h"
 #include "litryn/vector.h"
-/* Exact normalized current input values, appended while the vector stays within `cap` bytes.
- * No source handles, padding, owner pointers or placement; callers add policy/resource
- * identity. A `protrusion-amounts` table is written whole, read from the paragraph's typography or,
- * for `defaults`, from `tables`. */
+/* Exact normalized current input values, appended while the vector stays within `cap` bytes, each
+ * distinct style of the paragraph written once and then named. No source handles, padding, owner
+ * pointers or placement; callers add policy/resource identity. A `protrusion-amounts` table is
+ * written whole, read from the paragraph's typography or, for `defaults`, from `tables`. */
 litryn_result litryn_paragraph_input_key(litryn_vector *, size_t cap,
                                          const litryn_linebreak_result *, size_t,
                                          const litryn_composition_spec *defaults,

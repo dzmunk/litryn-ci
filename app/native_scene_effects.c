@@ -1080,7 +1080,7 @@ static litryn_result shade_copies(paint_stream *t, size_t slot,
             REQUIRE(!copy.scope.mask ||
                     (copy.scope.mask <= defined && renamed[copy.scope.mask - 1]));
             copy.scope.mask = copy.scope.mask ? renamed[copy.scope.mask - 1] : 0;
-            copy.scope.figure = copy.scope.figure_story = copy.scope.free = 0;
+            copy.scope.figure = copy.scope.figure_story = copy.scope.object = copy.scope.free = 0;
             memset(copy.scope.figure_story_id, 0, sizeof(copy.scope.figure_story_id));
             if (!inside)
             {

@@ -6,10 +6,13 @@ import type { Exchange } from '../transport';
 import type { Events } from '../state/events';
 import type { SourceFormat } from '../state/slices';
 import type { PublicationService } from './publication';
+import type { SourceAtoms } from './source_atoms';
 import { RenderSchedule } from './render_schedule';
 import { type SessionPhase, sessionPhase } from './session_phase';
+import type { Places } from './source_queue';
 import type { StageTiming } from './stage_timing';
 import type { MessageKind } from '../messages/say';
+import { revealShell } from './shell_reveal';
 
 /** A source intention, queued until the worker acknowledges it. */
 export type Intent = {
@@ -20,6 +23,7 @@ export type Intent = {
     group: string;
     // The typing run of typed text, else 0 (EDITOR_APP "Typing and Undo").
     typing: number;
+    places?: Places;
 };
 
 /** The source projection as the session drives it: the worker's changes, never the person's. */
@@ -42,6 +46,8 @@ export interface SessionSource {
     /** The main selection's range. */
     selection(): { from: number; to: number };
     showProblems(problems: Problem[]): void;
+    /** Draws the acknowledged source's atoms, the text now being that source's projection. */
+    showAtoms(atoms: SourceAtoms): void;
     /** Scrolls the source to `from`. */
     reveal(from: number): void;
     focus(): void;
@@ -101,6 +107,11 @@ export interface SessionState {
     busy: boolean;
     disconnected: boolean;
     pending: Intent[];
+    /** The snapshot the source shown was last joined to, once a later one could not be. */
+    unjoined: Snapshot | null;
+    /** The change sent and not answered, and the text it typed: whether it is made is not known.
+     * Once its answer is lost, typed text is the page's input to keep (VisualContinuation). */
+    unanswered: { readonly text: string } | null;
     pendingBytes: number;
     wantedRender: boolean;
     readonly renderSchedule: RenderSchedule;
@@ -150,6 +161,8 @@ export function createSessionState(deps: SessionDeps, eligible: (s: Session) => 
             busy: false,
             disconnected: false,
             pending: [],
+            unjoined: null,
+            unanswered: null,
             pendingBytes: 0,
             wantedRender: false,
             renderSchedule: new RenderSchedule(
@@ -246,6 +259,8 @@ export function disconnect(s: Session, text: string, retire = true) {
     state.disconnected = true;
     if (retire) deps.publication.retire();
     deps.message(text);
+    // A session that could not open, or was lost, shows the shell saying so.
+    revealShell();
     releaseWaits(s);
     deps.status();
 }

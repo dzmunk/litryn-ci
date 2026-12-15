@@ -146,24 +146,67 @@ static void refer(writer *w, const unsigned char *bytes, size_t length, size_t b
 litryn_result litryn_section_unit_create(litryn_allocator a, const unsigned char *bytes,
                                          size_t length, litryn_section_unit **out)
 {
-    if (length > SIZE_MAX - sizeof(litryn_section_unit))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
     litryn_section_unit *u = NULL;
-    const litryn_result made =
-        litryn_allocate(a, sizeof(*u) + length, _Alignof(litryn_section_unit), (void **)&u);
+    litryn_result made = litryn_allocate(a, sizeof(*u), _Alignof(litryn_section_unit), (void **)&u);
     if (made != LITRYN_OK)
     {
         return made;
     }
     *u = (litryn_section_unit){.allocator = a, .references = 1, .length = length};
-    if (length)
+    made = litryn_section_unit_restore(u, bytes, length);
+    if (made != LITRYN_OK)
     {
-        memcpy(u + 1, bytes, length);
+        litryn_deallocate(a, u, sizeof(*u), _Alignof(litryn_section_unit));
+        return made;
     }
     *out = u;
     return LITRYN_OK;
+}
+
+litryn_result litryn_section_unit_create_released(litryn_allocator a, size_t length,
+                                                  litryn_section_unit **out)
+{
+    litryn_section_unit *u = NULL;
+    const litryn_result made =
+        litryn_allocate(a, sizeof(*u), _Alignof(litryn_section_unit), (void **)&u);
+    if (made == LITRYN_OK)
+    {
+        *u = (litryn_section_unit){.allocator = a, .references = 1, .length = length};
+        *out = u;
+    }
+    return made;
+}
+
+litryn_result litryn_section_unit_restore(litryn_section_unit *u, const unsigned char *bytes,
+                                          size_t length)
+{
+    if (u->bytes || length != u->length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (!length) /* None is no storage: an empty unit's bytes are a place holding none. */
+    {
+        static const unsigned char none[1];
+        u->bytes = (unsigned char *)none;
+        return LITRYN_OK;
+    }
+    void *storage = NULL;
+    const litryn_result made = litryn_allocate(u->allocator, length, 1, &storage);
+    if (made == LITRYN_OK)
+    {
+        memcpy(storage, bytes, length);
+        u->bytes = storage;
+    }
+    return made;
+}
+
+void litryn_section_unit_release(litryn_section_unit *u)
+{
+    if (u && u->bytes && u->length)
+    {
+        litryn_deallocate(u->allocator, u->bytes, u->length, 1);
+        u->bytes = NULL;
+    }
 }
 
 void litryn_section_unit_hold(litryn_section_unit *u)
@@ -175,7 +218,8 @@ void litryn_section_unit_drop(litryn_section_unit *u)
 {
     if (u && !--u->references)
     {
-        litryn_deallocate(u->allocator, u, sizeof(*u) + u->length, _Alignof(litryn_section_unit));
+        litryn_section_unit_release(u);
+        litryn_deallocate(u->allocator, u, sizeof(*u), _Alignof(litryn_section_unit));
     }
 }
 
@@ -367,14 +411,24 @@ static void packet_text(writer *w, const litryn_native_html_parts *native, bool 
     for (size_t unit = 0; unit < units && w->status == LITRYN_OK; ++unit)
     {
         const size_t end = native->packet_ends ? native->packet_ends[unit] : length;
+        /* A retained unit whose bytes are released (litryn_section_unit_release) has none here:
+         * its piece names none until they are made again. */
         const litryn_native_html_kept_unit *kept =
-            native->packet_reuse && native->packet_reuse[unit].bytes ? &native->packet_reuse[unit]
-                                                                     : NULL;
+            native->packet_reuse &&
+                    (native->packet_reuse[unit].bytes || native->packet_reuse[unit].external)
+                ? &native->packet_reuse[unit]
+                : NULL;
         const unsigned char *data = kept ? kept->bytes : bytes + i - absent;
         const size_t count = kept ? kept->length : end - i;
         if (kept && kept->absent)
         {
             absent += end - i;
+        }
+        /* Released bytes stand only as a piece, or where nothing is written. */
+        if (!data && count && (!binary || (!w->skip && !(w->pieces && kept->external))))
+        {
+            w->status = w->status == LITRYN_OK ? LITRYN_ERROR_INVALID_ARGUMENT : w->status;
+            break;
         }
         if (!binary)
         {
@@ -1144,6 +1198,14 @@ static void unit_end(writer *w)
     unit_begin(w);
 }
 
+/* Whether an owner's origins are source positions: authored text's and source trivia's. A
+ * generated origin is none (semantic_flow.h): a unit writes it as it is, never relative to its
+ * chunk's source base, which it takes no part in. */
+static bool positioned(litryn_flow_domain domain)
+{
+    return domain == LITRYN_FLOW_AUTHORED || domain == LITRYN_FLOW_SOURCE_TRIVIA;
+}
+
 typedef struct chunk_bases
 {
     litryn_u64 source;
@@ -1184,7 +1246,9 @@ static chunk_bases chunk_bases_of(const litryn_evaluated_snapshot *v, size_t c, 
             const litryn_text_mapping m = litryn_text_mapping_at(&v->records, &at, i);
             const litryn_u64 start =
                 (litryn_u64)m.origin.start + (litryn_u64)(m.origin.length ? shift : 0);
-            b.source = start < b.source && !m.origin.source_entry ? start : b.source;
+            b.source = start < b.source && !m.origin.source_entry && positioned(m.owner.domain)
+                           ? start
+                           : b.source;
             b.occurrence = m.owner.occurrence < b.occurrence ? m.owner.occurrence : b.occurrence;
             b.construction =
                 m.owner.construction < b.construction ? m.owner.construction : b.construction;
@@ -1277,9 +1341,9 @@ static void chunk_data(writer *w, const litryn_evaluated_snapshot *v,
         raw(w, ",");
         /* An included file's text has no range of this document's bytes (LANGUAGE §7). */
         const bool foreign = m.source.origin.source_entry != 0;
-        integer(w, foreign ? 0
-                           : (litryn_u64)m.source.origin.start +
-                                 (litryn_u64)(m.source.origin.length ? w->shift : 0) - b->source);
+        const litryn_u64 start =
+            (litryn_u64)m.source.origin.start + (litryn_u64)(m.source.origin.length ? w->shift : 0);
+        integer(w, foreign ? 0 : positioned(m.source.owner.domain) ? start - b->source : start);
         raw(w, ",");
         integer(w, foreign ? 0 : (litryn_u64)m.source.origin.length);
         raw(w, ",");
@@ -1394,7 +1458,9 @@ static bool chunk_equal(const litryn_evaluated_snapshot *x, const chunk_range *x
                 s->owner.construction - xb.construction !=
                     t->owner.construction - yb.construction ||
                 s->context - xb.context != t->context - yb.context ||
-                (litryn_u64)s->origin_base - xb.source != (litryn_u64)t->origin_base - yb.source)
+                (positioned(s->owner.domain) ? (litryn_u64)s->origin_base - xb.source !=
+                                                   (litryn_u64)t->origin_base - yb.source
+                                             : s->origin_base != t->origin_base))
             {
                 return false;
             }
@@ -1430,8 +1496,10 @@ static bool chunk_equal(const litryn_evaluated_snapshot *x, const chunk_range *x
             m->source.owner.construction - xb.construction !=
                 n->source.owner.construction - yb.construction ||
             m->source.context - xb.context != n->source.context - yb.context ||
-            (litryn_u64)m->source.origin.start - xb.source !=
-                (litryn_u64)n->source.origin.start - yb.source ||
+            (positioned(m->source.owner.domain)
+                 ? (litryn_u64)m->source.origin.start - xb.source !=
+                       (litryn_u64)n->source.origin.start - yb.source
+                 : m->source.origin.start != n->source.origin.start) ||
             m->source.origin.length != n->source.origin.length ||
             m->source.generated_start != n->source.generated_start ||
             m->source.generated_length != n->source.generated_length)

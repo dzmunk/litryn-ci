@@ -1,6 +1,7 @@
 #include "publication_compile.h"
 #include "library.h"
 #include "native_policy.h"
+#include "platform.h"
 #include "preview_policy.h"
 #include <string.h>
 
@@ -86,8 +87,7 @@ litryn_result litryn_publication_fonts(litryn_allocator allocator, const char *f
     *failed = SIZE_MAX;
     for (size_t i = 0; r == LITRYN_OK && i < LITRYN_PUBLICATION_FAMILY_FACES; ++i)
     {
-        struct stat metadata;
-        r = litryn_native_read_file(allocator, paths[i], SIZE_MAX, files + i, &metadata);
+        r = litryn_platform_read_file(allocator, paths[i], SIZE_MAX, files + i, NULL);
         if (r != LITRYN_OK)
         {
             *failed = i;
@@ -377,7 +377,9 @@ produce_with(litryn_allocator allocator, const litryn_publication_compile_reques
         .marks = marks,
         .wraps_settling = q->wraps_settling,
         .wraps_provisional = q->wraps_provisional,
-        .counts_exact = counts_exact};
+        .counts_exact = counts_exact,
+        .hold_measures = q->first_pages ? q->first_pages->measures.data : NULL,
+        .hold_measure_count = q->first_pages ? q->first_pages->measures.length : 0};
     litryn_native_publication_report_release(&report->produced);
     return litryn_native_publication_create(allocator, &request, publication, &report->produced);
 }
@@ -604,7 +606,7 @@ static bool speculate(litryn_allocator allocator, const litryn_publication_compi
     {
         r = LITRYN_ERROR_OUT_OF_MEMORY;
     }
-    if (r == LITRYN_OK && !exact && estimated &&
+    if (r == LITRYN_OK && !exact && estimated && !q->first_pages &&
         memcmp(estimate, q->expected_counts, count * sizeof(unsigned)))
     {
         again = true;
@@ -834,6 +836,10 @@ compose_once(litryn_allocator allocator, const litryn_publication_compile_reques
         {
             return LITRYN_OK;
         }
+        if (q->first_pages)
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
     }
     litryn_publishing_report minimum = {0};
     litryn_result r = LITRYN_OK;
@@ -921,6 +927,10 @@ compose_once(litryn_allocator allocator, const litryn_publication_compile_reques
     /* A verified speculation that failed is reported only when the complete route composes: a
      * document that route refuses is refused there, located as a cold compile locates it. */
     document.document.publishing = graph_owner;
+    if (r == LITRYN_OK && q->first_pages && (report->continuing || graph.text_uses))
+    {
+        r = LITRYN_ERROR_LIMIT; /* Held only at the last counts (litryn_publication_compile). */
+    }
     if (r == LITRYN_OK && report->continuing)
     {
         r = resolve_flow(allocator, q, &document, &graph, &graph_owner, report);
@@ -1118,6 +1128,113 @@ static void unlabelled(const litryn_semantic_page *reads, size_t count,
     }
 }
 
+void litryn_publication_first_pages_release(litryn_publication_first_pages *x)
+{
+    if (x)
+    {
+        litryn_vector_destroy(&x->pages);
+        litryn_vector_destroy(&x->measures);
+        litryn_held_text_destroy(&x->names);
+        *x = (litryn_publication_first_pages){0};
+    }
+}
+
+/* Keeps the first pass's pages as `out`, its own copies; none when that pass composed beside wraps
+ * or there is no room. */
+static void first_pages_keep(litryn_allocator allocator, const litryn_publication_compiled *made,
+                             const litryn_publishing_view *graph,
+                             const litryn_semantic_pages *pages, unsigned wrap_passes,
+                             litryn_publication_first_pages *out)
+{
+    litryn_publication_first_pages_release(out);
+    litryn_held_text_init(&out->names, allocator);
+    litryn_result r = wrap_passes == 1
+                          ? litryn_vector_init(&out->pages, allocator, sizeof(litryn_semantic_page),
+                                               _Alignof(litryn_semantic_page))
+                          : LITRYN_ERROR_LIMIT;
+    r = r == LITRYN_OK ? litryn_vector_init(&out->measures, allocator, sizeof(litryn_layout_unit),
+                                            _Alignof(litryn_layout_unit))
+                       : r;
+    r = r == LITRYN_OK ? litryn_native_publication_flow_measures(
+                             made->publication, graph->source_story_count, &out->measures)
+                       : r;
+    for (size_t i = 0; r == LITRYN_OK && i < pages->count; ++i)
+    {
+        litryn_semantic_page page = {0};
+        r = litryn_held_text_copy(&out->names, pages->items[i].label, &page.label);
+        r = r == LITRYN_OK ? litryn_held_text_copy(&out->names, pages->items[i].page, &page.page)
+                           : r;
+        r = r == LITRYN_OK ? litryn_vector_append(&out->pages, &page, 1) : r;
+    }
+    out->known = r == LITRYN_OK;
+    if (!out->known)
+    {
+        litryn_publication_first_pages_release(out);
+    }
+}
+
+static bool first_pages_equal(const litryn_publication_first_pages *x,
+                              const litryn_publication_first_pages *y)
+{
+    const litryn_semantic_page *a = x->pages.data;
+    const litryn_semantic_page *b = y->pages.data;
+    bool equal = x->known && y->known && x->pages.length == y->pages.length;
+    for (size_t i = 0; equal && i < x->pages.length; ++i)
+    {
+        equal = !strcmp(a[i].label, b[i].label) && !strcmp(a[i].page, b[i].page);
+    }
+    return equal;
+}
+
+/* Verify's check of pages held: the first pass of the same publication compiled cold, with no
+ * store, retained story or earlier result, sets them too. It changes nothing the route keeps. */
+/* What first_pages_check holds apart from the stack of the compile that calls it, which it calls
+ * in turn. */
+typedef struct first_pages_cold
+{
+    litryn_publication_compile_request cold;
+    litryn_publication_compiled made;
+    litryn_publication_compile_report report;
+} first_pages_cold;
+
+static litryn_result first_pages_check(litryn_allocator allocator,
+                                       const litryn_publication_compile_request *q,
+                                       const litryn_publication_first_pages *held)
+{
+    first_pages_cold *c = NULL;
+    litryn_result r =
+        litryn_allocate(allocator, sizeof(*c), _Alignof(first_pages_cold), (void **)&c);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    memset(c, 0, sizeof(*c));
+    c->cold = (litryn_publication_compile_request){.document = q->document,
+                                                   .syntax = q->syntax,
+                                                   .publication = q->publication,
+                                                   .fonts = q->fonts,
+                                                   .shaping = q->shaping,
+                                                   .hyphenation = q->hyphenation,
+                                                   .projection = q->projection,
+                                                   .storage_bytes = q->storage_bytes,
+                                                   .resources = q->resources,
+                                                   .resource_count = q->resource_count,
+                                                   .authored_lineage = q->authored_lineage,
+                                                   .faces_kept = q->faces_kept,
+                                                   .queries_elsewhere = q->queries_elsewhere,
+                                                   .libraries = q->libraries};
+    c->report.flow.failed = SIZE_MAX;
+    r = litryn_publication_compile(allocator, &c->cold, &c->made, &c->report);
+    if (r == LITRYN_OK && !first_pages_equal(held, &c->report.first_pages))
+    {
+        r = LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_publication_compiled_destroy(&c->made);
+    litryn_publication_compile_report_release(&c->report);
+    litryn_deallocate(allocator, c, sizeof(*c), _Alignof(first_pages_cold));
+    return r;
+}
+
 /* Page references settle (LANGUAGE §12): the first composition reads the fixed assumption,
  * never an earlier publication's values, so the result is a function of the source alone; each
  * next one reads where the last set every target, until all read what they were set with. Text
@@ -1152,7 +1269,25 @@ litryn_result litryn_publication_compile(litryn_allocator allocator,
     }
     litryn_semantic_pages pages = {0};
     litryn_publication_compile_request stopped = *q;
-    for (unsigned pass = 1;; ++pass)
+    size_t searches = 0;
+    /* An edit inside one paragraph that moves no line of the first pass leaves the pages it set
+     * as they were, so the second is composed with them alone (PUBLISHING "The first pass's
+     * pages"). Whether it does shows before anything is placed; then both run, the retained
+     * story results as they were. Under verify the pages held must be the ones a cold compile's
+     * first pass sets. */
+    const litryn_publication_first_pages *holding = NULL;
+    litryn_publication_first_pages first_pages = {0};
+    litryn_story_store_mark *mark = NULL;
+    stopped.first_pages = NULL;
+    if (q->first_pages && q->first_pages->known && q->local.stated && q->local.edited &&
+        q->stores.reuse && q->stories && !q->expected_wraps && !q->paragraph_edits_full &&
+        litryn_story_store_mark_create(q->stories, &mark) == LITRYN_OK)
+    {
+        holding = stopped.first_pages = q->first_pages;
+        pages = (litryn_semantic_pages){
+            .items = holding->pages.data, .count = holding->pages.length, .placed = true};
+    }
+    for (unsigned pass = holding ? 2 : 1;; ++pass)
     {
         r = compile_once(allocator, &stopped, &pages, out, report);
         /* A story stopped at fewer pages than another's sources asked for (PUBLISHING "Pending
@@ -1169,7 +1304,38 @@ litryn_result litryn_publication_compile(litryn_allocator allocator,
             stopped.exact_pages = ++stopped.stop_passes < 3 ? highest : 0;
             r = compile_once(allocator, &stopped, &pages, out, report);
         }
+        if (holding && pass == 2)
+        {
+            const bool held = r == LITRYN_OK;
+            if (held && q->pages == LITRYN_PUBLICATION_REUSE_VERIFY)
+            {
+                r = first_pages_check(allocator, q, holding);
+                if (r != LITRYN_OK)
+                {
+                    litryn_publication_compiled_destroy(out);
+                    break;
+                }
+            }
+            stopped = *q;
+            stopped.first_pages = NULL;
+            if (!held)
+            {
+                litryn_publication_compiled_destroy(out);
+                litryn_publication_compile_report_release(report);
+                *report = (litryn_publication_compile_report){.flow = {.failed = SIZE_MAX}};
+                r = litryn_story_store_restore(q->stories, mark);
+                if (r != LITRYN_OK)
+                {
+                    break;
+                }
+                holding = NULL;
+                pages = (litryn_semantic_pages){0};
+                pass = 0;
+                continue;
+            }
+        }
         report->page_passes = pass;
+        report->page_pass_searches = searches;
         if (r != LITRYN_OK)
         {
             break;
@@ -1199,6 +1365,11 @@ litryn_result litryn_publication_compile(litryn_allocator allocator,
         const litryn_semantic_pages set = {
             .items = next->data, .count = next->length, .placed = true};
         const size_t first = unsettled(reads, count, &set);
+        if (pass == 1)
+        {
+            /* Not keeping them only loses the next compile's. */
+            first_pages_keep(allocator, out, &graph, &set, report->wrap_passes, &first_pages);
+        }
         if (first == SIZE_MAX)
         {
             unlabelled(reads, count, &set, report);
@@ -1219,10 +1390,18 @@ litryn_result litryn_publication_compile(litryn_allocator allocator,
             r = LITRYN_ERROR_INVALID_ARGUMENT;
             break;
         }
+        const size_t searched = report->produced.total.layout.reuse_misses;
+        searches = searched > SIZE_MAX - searches ? SIZE_MAX : searches + searched;
         litryn_publication_compiled_destroy(out);
         litryn_publication_compile_report_release(report);
         pages = set;
     }
+    if (mark)
+    {
+        litryn_story_store_mark_release(q->stories, mark);
+    }
+    report->first_pages = first_pages;
+    report->first_pages_held = r == LITRYN_OK && holding;
     litryn_vector_destroy(&tables[0]);
     litryn_vector_destroy(&tables[1]);
     litryn_held_text_destroy(&keys[0]);
@@ -1353,6 +1532,7 @@ void litryn_publication_compile_report_release(litryn_publication_compile_report
         litryn_native_flow_report_release(&report->flow);
         litryn_native_publication_report_release(&report->produced);
         litryn_publication_pictures_release(&report->pictures);
+        litryn_publication_first_pages_release(&report->first_pages);
         litryn_held_text_destroy(&report->text);
         report->dependency = (litryn_publishing_dependency){0};
     }

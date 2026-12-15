@@ -303,7 +303,9 @@ static bool features_property(void)
         {"\\format(features: [\"zero\", \"-zero\"]){x}", LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE,
          "[\"zero\", \"-zero\"]"},
         {"\\format(features: [zero]){x}", LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR, "zero"},
-        {"\\format(features: \"zero\"){x}", LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR, "\"zero\""},
+        /* One tag alone is the list of it, refused as that tag would be. */
+        {"\\format(features: \"liga\"){x}", LITRYN_TYPOGRAPHY_OWNED_FEATURE, "\"liga\""},
+        {"\\format(features: zero){x}", LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR, "zero"},
     };
 
     for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i)
@@ -837,7 +839,7 @@ static bool refusals(void)
         {"\\format(font-size: 12pt, font-size: 10pt){x}", LITRYN_TYPOGRAPHY_AMBIGUOUS_CONTRIBUTION},
         {"\\format(font-weight: 700, font-weight: 700){x}",
          LITRYN_TYPOGRAPHY_AMBIGUOUS_CONTRIBUTION},
-        {"\\format(color: red){x}", LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR},
+        {"\\format(color: plum){x}", LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR},
         {"\\format(shadow: red){x}", LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE},
         {"\\format(name: true){x}", LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE},
         {"\\format(target: true){x}", LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE},
@@ -1220,7 +1222,7 @@ static bool baseline_validation_and_projection(void)
           text_equal(result.result, local.values->language, "da"));
     litryn_typography_destroy(result.result);
     destroy(&f);
-    CHECK(create(&f, "é\\.\\space{}  b\nc\\newline{}d", 2));
+    CHECK(create(&f, "é\\.\\space()  b\nc\\newline()d", 2));
     CHECK(resolved(&f, &result));
     size_t logical = 0;
     const litryn_authored_text_fragment_kind kinds[] = {

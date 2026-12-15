@@ -111,8 +111,13 @@ void litryn_paragraph_reuse_keep_lines(litryn_paragraph_reuse *, litryn_paragrap
  * made for them starts there (litryn_typesetting_request.first_generation), so a generation names
  * one shaping across all of theirs. */
 litryn_u64 litryn_paragraph_reuse_first_generation(const litryn_paragraph_reuse *);
+/* Raised each time the store or its partner gives up or takes a shaping or kept lines, and when
+ * they are partnered or parted: while it stays the same, what they held stands as it was. */
+litryn_u64 litryn_paragraph_reuse_stamp(const litryn_paragraph_reuse *);
 /* The store's last generation plus one: the shaping its lines followed; zero when it holds none. */
 litryn_u64 litryn_paragraph_reuse_generation(const litryn_paragraph_reuse *);
+/* Whether a search with the store may take a plan: it or its partner holds a generation's. */
+bool litryn_paragraph_reuse_holds(const litryn_paragraph_reuse *);
 
 typedef struct litryn_paragraph_region
 {
@@ -359,6 +364,10 @@ typedef struct litryn_paragraph_flow
     const unsigned char *cells;
     const litryn_layout_unit *row_heights;
     size_t cell_count;
+    /* Optional with cells, two per input paragraph: on the one opening a table the space above it,
+     * none at its region's top, and on the one closing it the space below it, both cut at their
+     * region's end as any spacing is. NULL: none. */
+    const litryn_layout_unit *table_spaces;
     /* Optional with cells, one per input paragraph: its row's part of its table,
      * LITRYN_FLOW_ROW_*; NULL: every row a body row. A table breaks between keep groups of rows:
      * a body row after a body row that opens in another region continues the table there, below
@@ -628,6 +637,10 @@ typedef struct litryn_paragraph_optimizer_request
      * signature is equal has them keyed afresh too and compared, refusing on a difference. The
      * check that the signature holds every input the key reads. */
     bool reuse_verify;
+    /* With reuse, optional: the stamp of a composition the store held (as the display a capture
+     * reads was made from), which the composition keeps a patch from, composed across the builds
+     * since (litryn_line_compose_request.reach). */
+    litryn_u64 reuse_reach;
     /* With reuse, optional: the caller proved that only input paragraphs [local_paragraph,
      * local_paragraph + local_count) changed since the build the store's last generation made,
      * where that build had [local_paragraph, local_paragraph + local_was) (PUBLISHING "The
@@ -637,9 +650,18 @@ typedef struct litryn_paragraph_optimizer_request
      * (litryn_paragraph_splice). */
     bool local_edit;
     size_t local_paragraph, local_count, local_was;
+    /* With reuse and a flow, optional: says in the report (`held`) whether the lines of input
+     * paragraph `hold_paragraph` stand as the store's last generation set them wherever it is
+     * placed: every other paragraph has that generation's plan inputs, the breaks of this one are
+     * its measure's alone, that measure is `hold_measure`, and it has as many lines, each as high
+     * above and below its baseline. Placement reads nothing else of a paragraph. */
+    bool hold;
+    size_t hold_paragraph;
+    litryn_layout_unit hold_measure;
     /* With reuse, optional: the report of the shaping `linebreak` follows. When it was patched
      * from the shaping the store's last generation followed, the paragraphs it kept take their
-     * plans from that generation by place. */
+     * plans from that generation by place. Its `front` and `back` count only those whose automatic
+     * candidates are that generation's too (litryn_hyphenation_work). */
     const litryn_typesetting_report *shaped;
     const unsigned char *reuse_identity;
     size_t reuse_identity_length;
@@ -992,6 +1014,9 @@ typedef struct litryn_paragraph_optimizer_report
     litryn_paragraph_optimizer_result *result;
     size_t paragraph, line_start, boundary;
     litryn_paragraph_splice splice; /* See litryn_paragraph_optimizer_request.local_edit. */
+    bool held;                      /* See litryn_paragraph_optimizer_request.hold. */
+    /* The measure every region of the flow has, none shaped or beside a wrap; else zero. */
+    litryn_layout_unit flow_measure;
     litryn_line_compose_outcome composition;
     litryn_line_reconstruct_outcome reconstruction;
     litryn_line_discretionary_outcome discretionary;

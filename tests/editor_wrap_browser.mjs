@@ -23,7 +23,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { clickExample, withEditorBrowser } from './editor_browser_driver.mjs';
+import { clickExample, withEditorBrowser, openLayers } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome'] = process.argv.slice(2);
@@ -515,6 +515,7 @@ try {
         const beside = await besideLighthouse();
         assert(Math.abs(beside.y - 135) < 3, `a line beside the lighthouse at ${beside.y}mm`);
         await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
+        await openLayers(b);
         await click(`${hook('pages.list')} button`);
         // Front first: the lighthouse is the page's frontmost group.
         await b.wait(() =>
