@@ -2,9 +2,8 @@
 // that opens the document's swatches, None where the paint may be absent, and a hex field. The
 // value is what the document writes: a swatch's name or `#rrggbb`; null is None. Mixed (a
 // selection whose paints differ) shows a split well and says so in its name.
-import { writeDisabled } from './steady';
 import './colour_well.css';
-import { type Hooked, flag, hooked, make, setAttribute, uid } from './dom';
+import { type Hooked, flag, hooked, make, uid } from './dom';
 import { tooltip } from './tooltip';
 
 /** A paint the document names: `name` as written, `colour` a CSS colour to show it. */
@@ -15,16 +14,13 @@ type WellOptions = Hooked & {
     kind: WellKind;
     value?: string | null;
     swatches?: Swatch[];
-    /** None is a choice: the paint may be absent; a function is asked as the well opens. */
-    none?: boolean | (() => boolean);
+    /** None is a choice: the paint may be absent. */
+    none?: boolean;
     onChange?: (value: string | null) => void;
 };
 type KitColourWell = HTMLElement & {
     value: string | null;
     setSwatches(swatches: Swatch[]): void;
-    /** The paint in force while none is written: shown muted (its part imports
-     * `./colour_well_in_force`), and None is then a change. */
-    setInForce(paint: string | null): void;
     setMixed(mixed: boolean): void;
     setDisabled(disabled: boolean): void;
 };
@@ -104,10 +100,8 @@ function popover(options: WellOptions, choose: (value: string | null) => void) {
     gridKeys(grid);
     const hex = hexEntry(options.label, choose);
     pop.append(grid, hex.input, hex.message);
-    // Without a value, as for a paint in force, no swatch is the chosen one.
-    const fill = (swatches: Swatch[], value: string | null | undefined) => {
-        const offered = typeof options.none === 'function' ? options.none() : options.none;
-        const none = offered ? [swatchButton('None', null, null)] : [];
+    const fill = (swatches: Swatch[], value: string | null) => {
+        const none = options.none ? [swatchButton('None', null, null)] : [];
         const named = swatches.map((s) => swatchButton(s.name, s.colour, s.name));
         grid.replaceChildren(...none, ...named);
         const all = [...grid.children] as HTMLButtonElement[];
@@ -159,55 +153,37 @@ function wellButton(label: string, kind: WellKind) {
     return well;
 }
 
-/** Shows `paint`, its CSS colour or the mark of None, and names it on the well. */
-function showPaint(
-    root: HTMLElement,
-    well: HTMLButtonElement,
-    label: string,
-    paint: string | null,
-    { colour, mixed, muted }: { colour: string | null; mixed: boolean; muted: boolean },
-) {
-    // Written only when it changes: Chrome restyles and repaints for a same-value write.
-    if (root.style.getPropertyValue('--kit-paint') !== (colour ?? ''))
-        if (colour) root.style.setProperty('--kit-paint', colour);
-        else root.style.removeProperty('--kit-paint');
-    flag(root, 'none', !mixed && !colour);
-    flag(root, 'mixed', mixed);
-    flag(root, 'in-force', muted);
-    const said = `${label}: ${mixed ? 'Mixed' : (paint ?? 'None')}`;
-    setAttribute(well, 'aria-label', said);
-    setAttribute(well, 'data-tooltip', said);
-}
-
 export function colourWell(options: WellOptions): KitColourWell {
     const root = hooked(make('div', 'kit-colour-well'), options.test);
     root.dataset.kind = options.kind;
     const well = wellButton(options.label, options.kind);
     let value = options.value ?? null;
     let swatches = options.swatches ?? [];
-    let inForce: string | null = null;
     let mixed = false;
-    const show = () =>
-        showPaint(root, well, options.label, value ?? inForce, {
-            colour: shown(value ?? inForce, swatches),
-            mixed,
-            muted: !mixed && value === null && inForce !== null,
-        });
+    const show = () => {
+        const colour = shown(value, swatches);
+        if (colour) root.style.setProperty('--kit-paint', colour);
+        else root.style.removeProperty('--kit-paint');
+        flag(root, 'none', !mixed && !colour);
+        flag(root, 'mixed', mixed);
+        const said = `${options.label}: ${mixed ? 'Mixed' : (value ?? 'None')}`;
+        well.setAttribute('aria-label', said);
+        well.dataset.tooltip = said;
+    };
     const set = (next: string | null) => {
         mixed = false;
-        inForce = null;
         value = next;
         show();
     };
     const { pop, grid, hex, fill } = popover(options, (next) => {
         close(true);
-        const changed = mixed || next !== value || inForce !== null;
+        const changed = mixed || next !== value;
         set(next);
         if (changed) options.onChange?.(next);
     });
     well.setAttribute('aria-controls', pop.id);
     const close = anchored(root, well, pop, () => {
-        fill(swatches, mixed ? null : inForce === null ? value : undefined);
+        fill(swatches, mixed ? null : value);
         (grid.querySelector<HTMLButtonElement>('[tabindex="0"]') ?? hex).focus();
     });
     root.append(well, pop);
@@ -217,17 +193,13 @@ export function colourWell(options: WellOptions): KitColourWell {
             swatches = list;
             show();
         },
-        setInForce(paint: string | null) {
-            inForce = value === null ? paint : null;
-            show();
-        },
         setMixed(on: boolean) {
             mixed = on;
             show();
         },
         setDisabled(disabled: boolean) {
             close(false);
-            writeDisabled(well, disabled);
+            well.disabled = disabled;
             flag(root, 'disabled', disabled);
         },
     };

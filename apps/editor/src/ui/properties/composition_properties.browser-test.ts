@@ -4,7 +4,6 @@ import { createStore } from '../../state/store';
 import { assert, test } from '../../testing/browser_harness';
 import type { UiContext } from '../shell/context';
 import { createCompositionProperties } from './composition_properties';
-import type { KitChoice } from '../kit/dropdown';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const settings = {
@@ -52,7 +51,7 @@ test('the fields show the settings read at the current revision', async (root) =
     const section = createCompositionProperties(ui);
     root.append(section.root);
     const form = section.root.querySelector<HTMLElement>('[data-test="composition.form"]')!;
-    const align = control<KitChoice>(form, 'typography.alignment', '.kit-dropdown__trigger');
+    const align = control<HTMLSelectElement>(form, 'typography.alignment', 'select');
     assert.ok(align.disabled, 'nothing to edit before a reading');
     read('4');
     await settle();
@@ -63,12 +62,8 @@ test('the fields show the settings read at the current revision', async (root) =
     assert.equal(max.value, '150', 'a range part in percent');
     const desired = form.querySelector('[data-test="typography.glyph-scaling-desired"]')!;
     assert.equal(desired.textContent, '100%', 'desired glyph scaling is shown');
-    const hyphenation = control<KitChoice>(
-        form,
-        'typography.hyphenation',
-        '.kit-dropdown__trigger',
-    );
-    assert.ok(hyphenation.choices[1]!.disabled, 'Auto is unavailable in this engine');
+    const hyphenation = control<HTMLSelectElement>(form, 'typography.hyphenation', 'select');
+    assert.ok(hyphenation.options[1]!.disabled, 'Auto is unavailable in this engine');
     section.destroy();
 });
 
@@ -130,7 +125,7 @@ test('a starting set runs as one command; a refused reading says why', async (ro
     const error = section.root.querySelector('[data-test="typography.error"]')!;
     assert.equal(error.textContent, 'The composition settings could not be read.', 'why');
     assert.ok(
-        control<KitChoice>(section.root, 'typography.alignment', '.kit-dropdown__trigger').disabled,
+        control<HTMLSelectElement>(section.root, 'typography.alignment', 'select').disabled,
         'nothing to edit',
     );
     section.destroy();

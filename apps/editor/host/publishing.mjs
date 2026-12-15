@@ -577,17 +577,6 @@ export function decodePublishing(bytes, sourceLength) {
             paint: bounded(at + 112, 0xffffffff),
         });
     }
-    // A paint as a field shows it: none, one not written as a name, or a built-in or shared name.
-    const nodePaint = (at) => {
-        const n = bounded(at, 1 + BUILT_IN_PAINTS.length + values);
-        return n === 0
-            ? { kind: 'none' }
-            : n === 1
-              ? { kind: 'written' }
-              : n < 2 + BUILT_IN_PAINTS.length
-                ? { kind: 'named', name: BUILT_IN_PAINTS[n - 2] }
-                : { kind: 'named', value: n - 2 - BUILT_IN_PAINTS.length };
-    };
     // A drawn shape's stroke (LANGUAGE §5): whether it paints, how it is written (none, a
     // paint, a record, a line's name or by edge), its width, and its parts' words; its dash as
     // the editor's presets name it, `custom` for any other pattern.
@@ -604,17 +593,10 @@ export function decodePublishing(bytes, sourceLength) {
         if (parts >> 48n || width.numerator === '0' || (line && !painted && form === 'none'))
             invalid();
         const heads = ['none', 'arrow', 'triangle', 'circle', 'bar'];
-        // Its paint and colour (a line's are the shape's own, `fill` and `rgb`), and whether the
-        // shape writes that paint and the width, or they are the default line's or a style's.
-        const said = bounded(at + 272, 0x7ffffff);
         const stroke = {
             painted,
             form,
             width,
-            paint: nodePaint(at + 264),
-            rgb: [(said >> 16) & 255, (said >> 8) & 255, said & 255],
-            paintWritten: !!(said & (line ? 1 << 24 : 1 << 25)),
-            widthWritten: !!(said & (1 << 26)),
             cap: part(0, ['butt', 'round', 'square']),
             join: part(1, ['miter', 'round', 'bevel']),
             position: part(2, ['center', 'inside', 'outside']),
@@ -622,8 +604,7 @@ export function decodePublishing(bytes, sourceLength) {
             end: part(4, heads),
             dash: part(5, ['solid', 'dashed', 'dotted', 'custom']),
         };
-        if (line && (stroke.position !== 'center' || stroke.paint.kind !== 'none')) invalid();
-        if (!line && painted !== (stroke.paint.kind !== 'none')) invalid();
+        if (line && stroke.position !== 'center') invalid();
         return stroke;
     };
     // Print colour (LANGUAGE §5): which paints overprint, its fill's ink space (a line's
@@ -706,9 +687,6 @@ export function decodePublishing(bytes, sourceLength) {
             rgb: Array.from({ length: 3 }, (_, j) => bounded(at + 136 + 8 * j, 255)),
             paint: bounded(at + 160, 0xffffffff),
             node: index(at + 168, nodes),
-            // What `rgb` holds, a fill or a line's stroke, and whether the shape writes it.
-            fill: nodePaint(at + 256),
-            fillWritten: !!(bounded(at + 272, 0x7ffffff) & (1 << 24)),
             stroke: graphicStroke(at, line),
             ...graphicInk(at),
         });
@@ -804,6 +782,16 @@ export function decodePublishing(bytes, sourceLength) {
             },
         });
     }
+    const nodePaint = (at) => {
+        const n = bounded(at, 1 + BUILT_IN_PAINTS.length + values);
+        return n === 0
+            ? { kind: 'none' }
+            : n === 1
+              ? { kind: 'written' }
+              : n < 2 + BUILT_IN_PAINTS.length
+                ? { kind: 'named', name: BUILT_IN_PAINTS[n - 2] }
+                : { kind: 'named', value: n - 2 - BUILT_IN_PAINTS.length };
+    };
     // A box's stroke by edge (LANGUAGE §12), top, right, bottom and left: how each edge is
     // written, its paint, and its width when it paints; null when its stroke is not by edge.
     const nodeEdges = (at) => {

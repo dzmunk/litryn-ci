@@ -111,7 +111,7 @@ try {
         }
         await b.wait(() =>
             b.evaluate(
-                `/^4 warnings$/.test(document.querySelector(${jsHook('problems.toggle')}).textContent)`,
+                `/^Problems · 4 warnings$/.test(document.querySelector(${jsHook('problems.toggle')}).textContent)`,
             ),
         );
         const warned = await b.evaluate(

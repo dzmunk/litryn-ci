@@ -5,15 +5,14 @@ import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import {
     awaitEditorLoaded,
-    awaitPublication,
-    chooseValue,
+    commitChoice,
     compositionReady,
-    openAdvanced,
     openComposition,
     queriesQuiet,
     withEditorBrowser,
+    awaitPublication,
 } from './editor_browser_driver.mjs';
-import { fieldControl, hook, jsFieldControl, jsHook } from './editor_hooks.mjs';
+import { fieldControl, hook, jsHook } from './editor_hooks.mjs';
 import { installExchangeHold } from './editor_exchange_hold.mjs';
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -303,7 +302,7 @@ try {
         const dragFrom = await point(1, 6);
         await queriesQuiet(b);
         await b.drag(dragFrom, await point(3, 7));
-        // A drawn rectangle has no id and no paint written (LANGUAGE §3, §5). One never drawn says what
+        // A drawn rectangle has no id, and is filled (LANGUAGE §3, §5). One never drawn says what
         // the editor said instead.
         await b
             .wait(async () => /\\rectangle\(\n    x: /.test(await source()))
@@ -319,7 +318,7 @@ try {
                 );
             });
         await ready();
-        await openAdvanced(b);
+        await click(`${hook('properties.advanced')}>summary`);
         await pageClick(2, 6.5);
         assert.equal(
             await b.evaluate(`document.querySelector(${jsHook('properties.title')}).textContent`),
@@ -343,60 +342,9 @@ try {
         );
         assert(
             await b.evaluate(
-                `document.querySelector(${jsHook('properties.graphic')}).getBoundingClientRect().height>0`,
+                `document.querySelector(${jsHook('graphic.controls')}).getBoundingClientRect().height>0`,
             ),
         );
-        // Drawn with neither a fill nor a stroke, it shows no fill, and black at 1pt as the outline
-        // in force. A fill chosen is written and takes that outline away; None, the first in Colour's
-        // list, takes the fill out of the source and brings the outline back, and so does Undo.
-        const paints = () =>
-            b.evaluate(
-                `(()=>{const f=(e)=>({value:e.value,muted:e.value?'':e.placeholder});return {fill:f(document.querySelector(${jsFieldControl('graphic.fill')})),stroke:f(document.querySelector(${jsFieldControl('graphic.stroke-paint')})),width:f(document.querySelector(${jsFieldControl('graphic.line-width')}))}})()`,
-            );
-        const shows = (expected) =>
-            b
-                .wait(async () => JSON.stringify(await paints()) === JSON.stringify(expected))
-                .catch(async (error) => {
-                    throw Error(`the shape's paints: ${JSON.stringify(await paints())}`, {
-                        cause: error,
-                    });
-                });
-        const asDrawn = {
-            fill: { value: 'none', muted: '' },
-            stroke: { value: '', muted: 'black' },
-            width: { value: '', muted: '1' },
-        };
-        await shows(asDrawn);
-        const unfilled = await source();
-        const steps = (await state()).steps;
-        await click(fieldControl('graphic.fill'));
-        await b.key('a', ['Control']);
-        await b.type('white');
-        await b.key('Enter');
-        await b.wait(async () => /\\rectangle\([^)]*fill: white/.test(await source()));
-        await ready();
-        assert.equal((await state()).steps, steps + 1, 'one Undo step');
-        const filled = {
-            fill: { value: 'white', muted: '' },
-            stroke: { value: 'none', muted: '' },
-            width: { value: '', muted: '1' },
-        };
-        await shows(filled);
-        const white = await source();
-        await click(hook('graphic.fill') + ' .kit-paint-field__list button');
-        await b.key('Enter');
-        await b.wait(async () => (await source()) === unfilled);
-        await ready();
-        assert.equal((await state()).steps, steps + 2, 'None is one more Undo step');
-        await shows(asDrawn);
-        await click(hook('edit.undo'));
-        await b.wait(async () => (await source()) === white);
-        await ready();
-        await shows(filled);
-        await click(hook('edit.undo'));
-        await b.wait(async () => (await source()) === unfilled);
-        await ready();
-        await shows(asDrawn);
         if (process.env.LITRYN_AUTHORING_SCREENSHOTS)
             await b.screenshot(
                 path.join(
@@ -417,7 +365,8 @@ try {
             null,
         );
         await compositionReady(b, alignment);
-        await chooseValue(b, alignment, '1');
+        await b.evaluate(`document.querySelector(${JSON.stringify(alignment)}).value='1'`);
+        await commitChoice(b, alignment);
         await b.wait(async () => /align:\s*justify/.test(await source()));
         await ready();
 
