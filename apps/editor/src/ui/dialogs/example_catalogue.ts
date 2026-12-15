@@ -35,7 +35,6 @@ import taggedPublication from '../../../../../examples/tagged-publication.litryn
 import pageNumbers from '../../../../../examples/page-numbers.litryn';
 import runningHeads from '../../../../../examples/running-heads.litryn';
 import pageReferences from '../../../../../examples/page-references.litryn';
-import dates from '../../../../../examples/dates.litryn';
 import problems from '../../../../../examples/problems.litryn';
 import tabs from '../../../../../examples/tabs.litryn';
 // Its bytes exactly: a text import would turn the bytes that are not UTF-8 into U+FFFD.
@@ -436,13 +435,6 @@ export const examples: Example[] = [
         source: runningHeads,
         tryThis:
             'Page 2’s head shows its chapter and the first section that begins on it, read from the headings. Choose Page → Decorations…, the artwork head and its frame section, set Heading level to 2 and Which heading to Last on the page and press Insert running head: each head adds the last section on its page.',
-    },
-    {
-        name: 'Dates',
-        filename: 'Dates.litryn',
-        source: dates,
-        tryThis:
-            'Each date is today’s, the long one in its text’s language: English, Danish, French. In Source write date: "2026-12-14" in \\document and every date becomes that day. Click after “Dear Ms Ward,” and choose Insert › Date…: the formats show today; Insert writes it as text, and with Update when the document opens it writes \\today.',
     },
     {
         name: 'Page references',

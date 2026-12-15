@@ -291,7 +291,6 @@ litryn_result litryn_publish_instance_rows(collector *c)
         story.composition = litryn_authored_handle_null();
         story.text_wrapper = litryn_authored_handle_null();
         story.text_style_node = item->text_style;
-        story.margin_text = item->margin_text;
         story.notes = m->document_notes;
         /* A decoration's text is `@page/artwork/item`; a use, which has no id, is the k-th use of
          * its artwork on its page, `@page/artwork:k/item`: those in its tree first, then each
@@ -337,8 +336,6 @@ litryn_result litryn_publish_instance_rows(collector *c)
                                                  : placements[instance->placement].node,
                                          .instance = i + 1,
                                          .wrap_ignore = instance->in_text,
-                                         .vertical_align = item->vertical_align,
-                                         .align_value = item->align_value,
                                          .whole = item->whole};
         frame.id = frame.story_id = story.id;
         frame.page_id = pages[instance->page].id;

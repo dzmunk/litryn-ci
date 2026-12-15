@@ -736,8 +736,8 @@ control. No external preflight has run (STATUS) and no press certification is cl
 - **Not written:** link annotations (links stay tagged, outlines stay), MathML files,
   `/Interpolate true`. Every font is in the file.
 
-**Refusals.** Export writes nothing and lists every reason, located: no `cmyk-profile:` (3225), or no
-title, from `title:` or a `\title` (3227), at `\document`; a profile not an output profile of 2 or 4.0 to 4.4 (3226); a
+**Refusals.** Export writes nothing and lists every reason, located: no `cmyk-profile:` (3225) or
+`title:` (3227), at `\document`; a profile not an output profile of 2 or 4.0 to 4.4 (3226); a
 control character in a metadata field (3228); a page past 14,400 units (200 inches) a side with
 bleed and slug (3232, at its `\page` or once at its `\paginate`); an image's profile newer than 4.4
 (3233; version 5 is refused on reading in every export; one sRGB by colorimetry is written as the

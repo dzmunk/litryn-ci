@@ -577,13 +577,13 @@ static litryn_layout_unit optical_allowance(const litryn_prose_margins *m, const
 static litryn_optical_fitting_allowance paragraph_fitting(const litryn_prose_margins *m)
 {
     const litryn_composition_spec *s = m ? m->spec : NULL;
-    const litryn_composition_placement at =
-        s ? litryn_composition_line_placement(s, m->right_to_left) : LITRYN_COMPOSITION_PLACE_START;
     return (litryn_optical_fitting_allowance){
         .justify = s && s->justify,
-        .placement = at == LITRYN_COMPOSITION_PLACE_CENTER ? LITRYN_OPTICAL_FITTING_CENTER
-                     : at == LITRYN_COMPOSITION_PLACE_END  ? LITRYN_OPTICAL_FITTING_END
-                                                           : LITRYN_OPTICAL_FITTING_START};
+        .placement = !s ? LITRYN_OPTICAL_FITTING_START
+                     : s->placement == LITRYN_COMPOSITION_PLACE_CENTER
+                         ? LITRYN_OPTICAL_FITTING_CENTER
+                     : s->placement == LITRYN_COMPOSITION_PLACE_END ? LITRYN_OPTICAL_FITTING_END
+                                                                    : LITRYN_OPTICAL_FITTING_START};
 }
 
 static edge_cluster intrinsic_edge(const litryn_tracking_intrinsic_cluster *c)
