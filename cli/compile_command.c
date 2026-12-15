@@ -3343,6 +3343,15 @@ static int check(job *j)
         }
     }
     const litryn_semantic_index *semantics = litryn_publication_semantics(&j->compiled);
+    const litryn_semantic_entry *entries = semantics->entries.data;
+    for (size_t i = 0; semantics->pictureless && i < semantics->entries.length; ++i)
+    {
+        if (entries[i].generated && entries[i].pictureless)
+        {
+            report_in(j, entries[i].origin, "warning: %s",
+                      litryn_publishing_warning_message(LITRYN_PUBLISHING_WARNING_NO_PICTURE));
+        }
+    }
     const litryn_semantic_issue *issues = semantics->issues.data;
     for (size_t i = 0; i < semantics->issues.length; ++i)
     {

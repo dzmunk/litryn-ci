@@ -938,12 +938,16 @@ composed one. Overset is line-based. No guess-and-clip route exists.
 
 ### Figures and placed images
 
-A figure is text with a caption, id and number and no position; an `\image` is a page-tree child with
+A figure follows text and can have a caption, id and number; an `\image` is a page-tree child with
 exact geometry and no caption. The inspector says which ("Follows text in story X", "Stays on page P
 (page N of F)"); neither converts to the other, since that would invent geometry or discard caption,
 id and references.
 
-A figure's body is its picture: a group whose box is the figure's
+A figure without a picture keeps its semantic entry and counter. Its caption, if present, is
+an ordinary editable caption. No object paragraph or artwork is manufactured. The graph warns
+once at the figure (4601), or evaluation at the call that produced it.
+
+A figure's picture may be a group whose box is the figure's
 (`\group(width:, height:, fit:, content-align:, clip: bounds, alt:){\image("file")}`, or
 `{\name}` painting an artwork from the box's top-left), or a bare `\image` or artwork use at its
 natural size or scaled in proportion by one length. Its layout size is that `width` and `height`, else

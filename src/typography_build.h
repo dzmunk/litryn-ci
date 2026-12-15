@@ -212,7 +212,8 @@ typedef struct litryn_typography_shape
     const char *contents_kind;  /* Held in its builder's names; NULL or "" for the default. */
     const char *contents_style; /* A generated one's `style`, held as its kind is; NULL none. */
     bool contents_page_numbers; /* Each entry with its page (LANGUAGE §12). */
-    bool figure;                /* \figure: emits its block object paragraph. */
+    bool figure;                /* A figure or anchored object. */
+    bool pictureless;           /* A figure with no picture has no object paragraph. */
     bool figure_keep;           /* Keep the object with the caption written after its picture. */
     bool figure_late;           /* The caption is written first: the object follows it. */
     /* A caption (LANGUAGE §8): 1 + where its paragraph's only line sits, its figure's or table's

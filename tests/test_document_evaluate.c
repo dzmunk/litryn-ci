@@ -3020,8 +3020,8 @@ static bool generated_vocabulary(void)
         {"c.list{kind='lettered',body={}}", LITRYN_CONTENT_INVALID_INPUT},
         {"c.ref{}", LITRYN_CONTENT_INVALID_INPUT},
         {"c.ref{target='x',show='page'}", LITRYN_CONTENT_INVALID_INPUT},
-        /* A figure holds one picture and at most one caption; its old keys are no options. */
-        {"c.figure{c.caption{body=t('x')}}", LITRYN_CONTENT_INVALID_INPUT},
+        /* A figure allows at most one picture and at most one caption. */
+        {"c.figure{c.caption{body=t('x')},c.caption{body=t('y')}}", LITRYN_CONTENT_INVALID_INPUT},
         {"c.figure{c.image{file='pic.png'},c.place{'a'}}", LITRYN_CONTENT_INVALID_INPUT},
         {"c.figure{c.image{file='pic.png'},t('x')}", LITRYN_CONTENT_INVALID_INPUT},
         {"c.figure{start=0,body=c.image{file='pic.png'}}", LITRYN_CONTENT_INVALID_INPUT},

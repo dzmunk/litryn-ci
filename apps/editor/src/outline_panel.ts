@@ -9,9 +9,7 @@ import type { OutlineTree } from './ui/pages/outline_tree';
 import { whenShown } from './ui/kit/dom';
 import { loadPart } from './state/code_parts';
 
-// Read-only navigation over the native semantic index. Ranges are revision-bound
-// reveal positions: they grant no edit authority and nothing here inverts generated
-// text. Every change goes through a checked native planner.
+// Native outline ranges only reveal their source revision. Only checked planners edit it.
 type OutlineEntry = {
     kind: 'heading' | 'figure' | 'table';
     level: number;
@@ -24,6 +22,7 @@ type OutlineEntry = {
     generated: boolean;
     source: [number, number];
     reveal: [number, number];
+    pictureless?: boolean;
     file?: string;
     width?: string;
     height?: string;
@@ -32,6 +31,13 @@ type OutlineEntry = {
     align?: string;
     span?: string;
 };
+function entryLabel(e: OutlineEntry) {
+    if (e.pictureless)
+        return [e.number, e.title, say('outline.no-picture')].filter(Boolean).join(' · ');
+    const kind =
+        e.kind === 'figure' ? e.alt || 'Figure' : e.kind === 'table' ? 'Table' : 'Untitled';
+    return [e.number, e.title || kind].filter(Boolean).join(' ');
+}
 type OutlineReference = {
     kind: 'ref' | 'link';
     label: string;
@@ -200,12 +206,6 @@ export function createOutlinePanel(ports: Ports) {
         const outcome = await ports.commands.run('outline.reference', target);
         if (outcome.kind === 'refused') error.textContent = outcome.reason;
     }
-    function entryLabel(e: OutlineEntry) {
-        // Its label as its numbering writes it: "1.2", "Figure 3", "Plate IV".
-        const kind =
-            e.kind === 'figure' ? e.alt || 'Figure' : e.kind === 'table' ? 'Table' : 'Untitled';
-        return [e.number, e.title || kind].filter(Boolean).join(' ');
-    }
     function render() {
         list?.show(outline.entries.map((e) => ({ ...e, label: entryLabel(e) })));
         note.textContent = !outline.available
@@ -235,7 +235,9 @@ export function createOutlinePanel(ports: Ports) {
     function showClicked() {
         const [id, index] = clicked.split(' ');
         clicked = '';
-        const figures = outline.entries.filter((e) => e.kind === 'figure' && e.story === id);
+        const figures = outline.entries.filter(
+            (e) => e.kind === 'figure' && !e.pictureless && e.story === id,
+        );
         if (figures[Number(index)]) reveal(figures[Number(index)]);
     }
     /** The innermost semantic owner under the current source selection. */
@@ -278,7 +280,7 @@ export function createOutlinePanel(ports: Ports) {
             owner?.kind === 'figure'
                 ? outline.entries.filter((e) => e.kind === 'figure').indexOf(owner)
                 : -1;
-        figureForm.hidden = figure < 0;
+        figureForm.hidden = figure < 0 || !!owner?.pictureless;
         {
             /* A field the user has edited keeps its text while this figure and its value are
              * unchanged (form_draft.ts). */
@@ -287,10 +289,8 @@ export function createOutlinePanel(ports: Ports) {
             writeField(figureWidth, key, owner?.width ?? '');
             writeField(figureHeight, key, owner?.height ?? '');
             writeField(figureAlt, key, owner?.alt ? JSON.parse(owner.alt) : '');
-            // Unwritten, a figure stands above, at its column's start (LANGUAGE §5).
             writeField(figureAnchor, key, owner?.anchor ?? 'above');
             writeField(figureAlign, key, owner?.align ?? 'center');
-            // Unwritten, a figure spans no columns: its own column (LANGUAGE §5).
             writeField(figureSpan, key, owner?.span ?? '');
         }
         // Numbering applies to every heading of the owner's level, or every figure (LANGUAGE §8).

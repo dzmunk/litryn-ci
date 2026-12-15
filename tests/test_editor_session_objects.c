@@ -16,6 +16,8 @@ static bool figure_caption_typing(void)
          DOT "\\paginate(s){\\figure{\\group(width:1in,height:1in){\\dot}\n\\caption{aXb}}}\n"},
         {DOT "\\paginate(s){\\figure{\\caption{ab}\n\\group(width:1in,height:1in){\\dot}}}\n",
          DOT "\\paginate(s){\\figure{\\caption{aXb}\n\\group(width:1in,height:1in){\\dot}}}\n"},
+        {"\\paginate(s){\\figure{\n\\caption{ab}\n}}\n",
+         "\\paginate(s){\\figure{\n\\caption{aXb}\n}}\n"},
         /* A picture written directly: an artwork's use, before and after its caption. */
         {DOT "\\paginate(s){\\figure{\\dot(alt:\"d\")\n\\caption{ab}}}\n",
          DOT "\\paginate(s){\\figure{\\dot(alt:\"d\")\n\\caption{aXb}}}\n"},

@@ -199,8 +199,10 @@ part of a name. `\house.note` is one qualified generic call; [a `\use`
 declaration](LANGUAGE.md#project-local-libraries) gives two segments their meaning.
 
 ```ebnf
-command = "\\", qualified-name, arguments?, input? ;  (* parts directly adjacent *)
-input = content | literal ;
+command = "\\", qualified-name, arguments?, input? ;
+input = body-gap, content | literal ;
+body-gap = horizontal*, (newline, horizontal*)? ;
+horizontal = " " | "\t" ;
 content = "{", authored-body, "}" ;
 literal = "[", level, "[", payload, "]", level, "]" ;  (* both levels equal *)
 level = "="* ;
@@ -213,12 +215,13 @@ binding = name, T, ":", T, value ;
 ```
 
 `T` is spaces, tabs, physical newlines and comments; opened arguments may hold blank lines, so
-long declarations wrap inside `(...)`. Arguments and the input attach only when directly
-adjacent: `\name(`, `)` to `{` or a literal opener. Whitespace, a newline or a comment ends the
-command and what follows belongs to the surrounding flow: `A\newline (Aside)` and
-`A\newline()(Aside)` keep the parenthesised text as prose, and in `\strong{A} {B}` the second group
-is a bare group. A compact command needs its input, so `\strong {x}` is diagnosed as missing `{`
-and `{x}` as a bare group.
+long declarations wrap inside `(...)`. Arguments touch the name. A braced body can follow the name or
+arguments across spaces, tabs and at most one physical newline (LF, CRLF or CR). Only a successful
+brace match takes this gap as command trivia. Thus `\strong {x}` prints just the bold x, and
+`\format(font-size: 14pt)` may put its opening brace on the next line. A blank line or comment
+prevents attachment. Otherwise the surrounding flow keeps the whitespace, so `A\newline (Aside)`
+and `A\newline()(Aside)` keep their parenthesised text. Literal openers still touch the name or
+arguments, and scripts require `^{` or `_{`.
 
 One options list precedes at most one body, braced or a literal group (LANGUAGE §12); anything
 after the body is text, so in `\pair{A}{B}` the `{B}` is a bare group. An option value is never
@@ -440,7 +443,7 @@ that parses every look ahead afresh is the memo's oracle. Presentation wrappers 
 paragraph flow; blank lines can split flow inside a wrapper.
 
 The command-gap scanner commits only a found suffix. Checkpoints keep positive and negative
-lookahead dependencies, including through comments, so editing a later opener or barrier
+lookahead dependencies through the first non-gap byte, so editing a later opener or barrier
 restarts the earlier owner whose decision depended on it.
 
 ### Publication and limits

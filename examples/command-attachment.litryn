@@ -1,12 +1,8 @@
--- Where a command ends. Its options and inputs attach only when directly adjacent, and the first
--- whitespace, newline or comment ends it. Each paragraph shows one boundary.
---
--- `\strong {x}` is diagnosed, not shown here: a compact command needs its input directly after
--- its name, so that spelling reports a missing `{`, and `{x}`, a group no command takes, too.
+-- A braced body can start on the next line. A blank line or comment ends the command.
 \document(font-size: 11pt)
 
 \paginate(boundaries){
-An adjacent input attaches: \strong{bold}, then \strong{bold again}.
+A space before the brace adds no text. Here is \strong {bold}, then \strong{bold again}.
 
 A command takes one body, and braces no command takes are written escaped: \strong{bold} \{plain\}.
 
@@ -15,8 +11,8 @@ Parentheses after Content are prose: \emph{slanted}(not options), and they read 
 A spacing command takes an optional empty list, and a space ends it: one\newline (a new line and
 these parentheses are prose), then two\newline()(the same again, directly after the list).
 
-Options come first and attach to the name: \format(font-size: 14pt){larger}, then the input attaches
-to the closing parenthesis.
+Options touch the name. The brace can start on the next line, as in \format(font-size: 14pt)
+  {larger} text.
 
-A literal group attaches like a braced one: \verb[[\strong{literal} -- stays as written]].
+A literal group touches the command, as in \verb[[\strong{literal} -- stays as written]].
 }

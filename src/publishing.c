@@ -1606,7 +1606,15 @@ static litryn_result collect(collector *c)
     {
         TRY(litryn_publish_warn(c, LITRYN_PUBLISHING_WARNING_EMPTY_BODY, empty[i]));
     }
-    if (m->semantics.empty_bodies.length)
+    const litryn_semantic_entry *entries = m->semantics.entries.data;
+    for (size_t i = 0; m->semantics.pictureless && i < m->semantics.entries.length; ++i)
+    {
+        if (entries[i].pictureless)
+        {
+            TRY(litryn_publish_warn(c, LITRYN_PUBLISHING_WARNING_NO_PICTURE, entries[i].origin));
+        }
+    }
+    if (m->semantics.empty_bodies.length || m->semantics.pictureless)
     {
         litryn_publish_sort_warnings(m);
     }

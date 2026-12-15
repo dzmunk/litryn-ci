@@ -52,8 +52,8 @@ Inline math \(a^2 + b^2 = c^2\), and H_{2}O, m^{2} or 1^{st} in ordinary text.
 
 - A command's subject is written first, without its name; every other value is named
   ([the command rule](#names)). Options are unordered and optional; a duplicate is an error. At
-  most one body (or literal group) follows directly after the name or the options; anything after
-  it is text.
+  most one body follows. Spaces, tabs and one line break may precede its opening brace, as in
+  `\strong {word}`. Options must touch the name and a literal group must touch the name or options.
 - A declared name is used by writing it as a command, `\edition`, `\tag(x: 5mm){Methods}`; in
   option values it stays bare, `fill: rust` ([Names](#names)).
 - Values: lengths (`15mm`, `11pt`), percentages, angles (`8deg`), numbers, strings, booleans,
@@ -3081,7 +3081,7 @@ bytes while the rest composes ([Problems and their stand-ins](#problems-and-thei
 
 | Command | Options | Meaning |
 | --- | --- | --- |
-| `\figure` + `\caption` | subject `id`, `kind, numbering, start, label-style, contents, anchor, span, align, x, y, style, indent-after`; a caption `label-separator, style`, paragraph properties | A picture anchored in its text, with a caption above or below; each `kind` has its own counter. |
+| `\figure` + `\caption` | subject `id`, `kind, numbering, start, label-style, contents, anchor, span, align, x, y, style, indent-after`; a caption `label-separator, style`, paragraph properties | A numbered place in the text for a picture, a caption or both; each `kind` has its own counter. |
 
 <!-- options: figure, figure picture, caption -->
 | Context | Option | Takes | Default | Basis | Inherits |
@@ -3101,7 +3101,13 @@ bytes while the rest composes ([Problems and their stand-ins](#problems-and-thei
 | caption | `label-separator` | a String of at most 15 bytes with no control character: the text between its label and its text, as ": " | `". "` | — | its style, then for: \caption |
 <!-- options:end -->
 
-A figure is a picture with an optional caption that moves with its text, numbered by its kind.
+A figure moves with its text and is numbered by its kind. A picture may stand alone.
+You can also reserve a number before adding a picture. Both `\figure{}` and
+`\figure{\caption{The river at dusk.}}` give **warning 4601** at the figure. The warning
+allows export. A caption prints with its label, and an empty figure draws nothing and reserves
+no picture space. Both keep their place in the counter and can be named by `\ref`. A figure with
+no picture or caption has no placed line of its own for a page reference. A missing image file
+is still an error.
 
 ```litryn
 \figure(river){
@@ -3121,7 +3127,7 @@ options](#numbering-logical-order-and-the-outline). A figure's style, its own or
 sets only its numbering. `anchor`, `span`, `align`, `x` and `y` place it as [anchored
 objects](#anchored-objects) are placed.
 
-**Its body** holds one picture and at most one `\caption`, in either order, with only layout
+**Its body** holds at most one picture and at most one `\caption`, in either order, with only layout
 whitespace and comments between them. A block as the body (`\verbatim`, a short frame) is not
 implemented. The picture is never a page object; it is one of:
 
@@ -3251,7 +3257,7 @@ Each is refused where written, at the option or value unless the table says othe
 | Problem | Code | When |
 | --- | --- | --- |
 | A figure's style setting text | 3058 | a figure's style, or `for: \figure`, setting more than `numbering:` |
-| A body with no picture | 3035 | at the figure; a second picture or caption, text or another command where it stands; a group holding anything but one image or one bare use |
+| Invalid figure content | 3035 | a second picture or caption, text or another command where it stands; a group holding anything but one image or one bare use |
 | A box on one side | 3062 | `width` or `height` alone on a group, or a fit, `content-align` or `clip` without both |
 | Both `width` and `height` | 3013 | on a bare `\image` or a use, at the second |
 | A picture with no size of its own | 3310 | an artwork or a drawn shape drawing nothing right of and below its origin (a straight line across or down: hold it in a `\group(width:, height:)`) |
@@ -3872,7 +3878,7 @@ formats, `\verb` and `\verbatim`.
 
 **Option classes.** Every option is a *property* (styles may set it, and the cascade resolves it), *identifying* (it selects the element in `for:` and is written on the element: `\heading(level)`, `\list(kind, level)`, `\figure(kind)`) or *element-only* (identity, structure, placement and content: `id`, `x`, `y`, `width`, `height`, `area`, `through`, `anchor`, `alt`, `layer`, `file`, `start`, `header-rows`, …). The reference marks each option. A style that sets an identifying or element-only option is an error.
 
-**Tokens** ([FRONTEND](FRONTEND.md#grammar) owns their exact form). A command name is letters, digits and hyphens, starting with a letter; a hyphen continues it only when a letter or digit follows. Dotted segments qualify a name (`house.body`, `\tide.round`) or read a record field (`card.width`). Options attach only directly after the name: in `\ref(wall) (above)` the second parenthesis is text. At most one body or literal group follows, directly after the name or the options; anything after it is text. Ordinary spaces next to `\tab`, `\newline` or `\space` merge into it; next to any other command they are kept. Parentheses hold options and braces hold content. A command written without options or a body ends at a space, punctuation or a line end; before a letter, a digit, `(`, a hyphen that a letter or digit follows, or a dot that a letter follows, it ends with
+**Tokens** ([FRONTEND](FRONTEND.md#grammar) owns their exact form). A command name is letters, digits and hyphens, starting with a letter; a hyphen continues it only when a letter or digit follows. Dotted segments qualify a name (`house.body`, `\tide.round`) or read a record field (`card.width`). Options attach only directly after the name: in `\ref(wall) (above)` the second parenthesis is text. At most one body follows the name or options. Before its `{`, spaces and tabs may surround at most one line ending (LF, CRLF or CR). These bytes stay in the source and produce no text. A blank line or a comment ends the command. A literal opener must touch the name or options. After the body the surrounding text resumes. Ordinary spaces next to `\tab`, `\newline` or `\space` merge into it; next to any other command they are kept. Parentheses hold options and braces hold content. A command written without options or a body ends at a space, punctuation or a line end; before a letter, a digit, `(`, a hyphen that a letter or digit follows, or a dot that a letter follows, it ends with
 empty options `()` (the editor writes them before any hyphen, which typing could extend, and keeps a sentence's dot bare, `\tab.`, ending the name before it when a letter comes after it): `\page-number()th`, `\page-number()(draft)`. `()` is accepted after any command and means nothing (`\strong(){word}` is `\strong{word}`); after a command whose options are required it is that command's missing-option problem. `{}` is always a body: after a command that takes none it is the takes-no-body problem, and on a content command it formats nothing. Escapes: `\\`, `\{`, `\}`, `\^`, `\_` and `\|` write those characters; `\(` starts inline maths and `\)` ends it; `\-` is a discretionary hyphen; `\--` writes two hyphens; a backslash before any other punctuation writes it.
 
 **Names in use.** A declared name written as a command uses it. An artwork is placed: `\tag(x: 5mm){Methods}`, with a use's options (`x`, `y`, `anchor`, `layer`, `style`, `alt` and the wrap options) and the artwork's inputs, its body shown at `\body`. A `\let` string or number is shown as text: `\edition`. A `\let` outline is drawn, with placement and paint options only: `\badge(x: 5mm, fill: sand)`; it joins a `\union`, `\intersect` or `\subtract` the same way. A `\command` is called. A value of any other kind written as a command is an error. In option values names stay bare, `fill: rust`, `decorations: [folio]`, and a call is written only to give inputs: `[\header(tone: rust){Results}]`.

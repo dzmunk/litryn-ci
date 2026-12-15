@@ -346,6 +346,12 @@ Open **Technical article**.
    level 1. **Insert Contents**, the third icon under the Outline, writes one at an empty Source line;
    **Insert → List of Tables** and **List of Figures** write those lists.
 
+To draft a figure before adding a picture, open **File → Examples → Figure drafts** and
+expand **Figures** in **Outline**. Figures 1 and 2 say **No picture**. Edit Figure 2’s caption directly on the
+page. In Source, copy the `\rectangle(…)` from Figure 3 into the empty braces of
+`\figure(route){}`. Figure 1’s warning clears and the references keep their numbers. Undo and
+export a PDF. Figure 1 leaves no picture box, and Figure 2 prints its caption.
+
 Rules: [\list](LANGUAGE.md#list-item), [\link, \ref](LANGUAGE.md#link-ref),
 [\figure](LANGUAGE.md#figure-caption), [\contents](LANGUAGE.md#contents),
 [blocks inside a paragraph](LANGUAGE.md#blocks-inside-a-paragraph).
@@ -368,13 +374,13 @@ Rules: [\verb, \verbatim](LANGUAGE.md#literal-text).
 
 #### Where a command ends
 
-Open **Command attachment**: each paragraph shows one place a command ends, with its source
-beside it in the source pane.
+Open **Command attachment** and compare the source with the page.
 
-1. Read each paragraph against its source: a command takes one body, braces no command takes are
-   written `\{` and `\}`, parentheses after text are prose, and a space ends a spacing command.
-2. In Source change `\strong{bold again}` to `\strong {bold again}`: Problems locates the missing
-   input and the group no command takes, and the bytes stay as written. Undo.
+1. Find `\strong {bold}` and the line break after `\format(font-size: 14pt)`. Both bodies keep
+   their formatting. The space and line break before the braces produce no text.
+2. In Source put the opening brace of `\strong{bold again}` on the next line and indent it.
+   The page stays the same. Add a blank line there. Problems now reports the missing input
+   and the separate group. Undo and check that the bold text returns.
 
 Rules: [Syntax in one screen](LANGUAGE.md#2-syntax-in-one-screen).
 
@@ -469,8 +475,9 @@ Open **Tables**. A `\table` holds `\row`s, a row's cells separated by `|`.
    painted again at the top of each part. Change its `Time` to `Hour` in Source: every repetition
    follows. Undo.
 6. In Table 5, put the Source caret in “Inner basin” and choose **Type → Turn Table Cell…**, `0`:
-   the heading stands upright. Undo. Click in “North pier” and type: the caret lies turned with
-   the text.
+   the heading stands upright. Undo. Click between the letters of “North pier”, then “Inner basin”.
+   In both directions the caret lies across the text. Type a letter, check that it appears
+   where the caret stood and Undo.
 7. Click in “High water at the outer wall” and choose **Center** for **Properties › Paragraph ›
    Alignment**: Source writes `\cell(align:center){…}`, the cell's own option.
 8. Click after `outer wall.` in Table 1's caption, below its rows, and press Enter: an empty

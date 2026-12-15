@@ -404,8 +404,8 @@ static bool configuration_updates(void)
         "Before.\n\nAfter.",
     };
     const size_t counts[] = {0, 1, 1, 1, 1, 2, 1, 1, 1, 0, 1, 0};
-    const bool valid[] = {false, true,  true, true,  false, false,
-                          false, false, true, false, true,  false};
+    const bool valid[] = {false, true,  true,  true,  false, false,
+                          false, false, false, false, true,  false};
     fixture f;
     CHECK(build_fixture(&f, states[0], strlen(states[0]), litryn_allocator_system()));
     for (size_t i = 1; i < sizeof(states) / sizeof(states[0]); ++i)
@@ -1372,7 +1372,7 @@ static bool content_argument_updates(void)
                                                        litryn_authored_result_root(f.result),
                                                        &configuration) == LITRYN_OK);
             CHECK(configuration.declaration_count == 1 &&
-                  configuration.structurally_valid == (i == 10 || i == 11));
+                  configuration.structurally_valid == (i == 10));
         }
     }
     destroy_fixture(&f);

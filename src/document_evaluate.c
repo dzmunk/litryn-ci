@@ -1760,6 +1760,7 @@ static litryn_result collect_generated(coordinator *c, const litryn_assembly_eve
         }
         return s == LITRYN_OK ? litryn_vector_append(pass->pictures, &record, 1) : s;
     }
+    bool pictureless = node.kind == LITRYN_CONTENT_FIGURE;
     for (size_t i = 0; node.kind == LITRYN_CONTENT_FIGURE && s == LITRYN_OK && i < node.child_count;
          ++i)
     {
@@ -1772,6 +1773,7 @@ static litryn_result collect_generated(coordinator *c, const litryn_assembly_eve
         }
         if (s == LITRYN_OK && part.kind == LITRYN_CONTENT_VISUAL)
         {
+            pictureless = false;
             pass->figure_picture = child;
         }
     }
@@ -1844,6 +1846,7 @@ static litryn_result collect_generated(coordinator *c, const litryn_assembly_eve
                                                      : LITRYN_SEMANTIC_CAPTION,
         /* Generated headings, tables and figures are listed, as in source. */
         .listed = heading || table || node.kind == LITRYN_CONTENT_FIGURE,
+        .pictureless = pictureless,
         .node = litryn_authored_handle_null(),
         .origin = calling.whole,
         .story = pass->story,

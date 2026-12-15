@@ -18,13 +18,15 @@ static const char *const written_atoms[] = {
     "\\newline" LITRYN_EDIT_NAME_END, "\\blankline" LITRYN_EDIT_NAME_END,
     "\\space" LITRYN_EDIT_NAME_END, "\\tab" LITRYN_EDIT_NAME_END};
 
-/* Whether the bytes end with an atom the planners write, `()` included, and not an escaped
- * backslash's text: its `()` the byte after it decides, and a `{` after it would be its body. */
-static bool ends_written_atom(const unsigned char *bytes, size_t length)
+/* Before the spelling is finalized each atom ends with `()`. A join must also recognise
+ * the bare spelling. An escaped backslash is text in either case. */
+static bool ends_written_atom(const unsigned char *bytes, size_t length, bool finalized)
 {
+    const size_t end = sizeof(LITRYN_EDIT_NAME_END) - 1;
+    const bool bare = finalized && length && bytes[length - 1] != ')';
     for (size_t a = 0; a < sizeof(written_atoms) / sizeof(written_atoms[0]); ++a)
     {
-        const size_t n = strlen(written_atoms[a]);
+        const size_t n = strlen(written_atoms[a]) - (bare ? end : 0);
         if (length >= n && memcmp(bytes + length - n, written_atoms[a], n) == 0)
         {
             size_t slashes = 0;
@@ -285,14 +287,32 @@ static int command_peek(void *state, size_t ahead)
     return byte;
 }
 
-/* The bytes after a command's end that the parser attaches: `{` or a literal opener. */
-static bool command_input_ahead(const command_stream *stream)
+/* Only a brace can attach across spaces, tabs and one physical line ending.
+ * Read the prospective bytes across edits as the parser will see them. */
+static bool command_input_ahead(const command_stream *stream, bool can_take_body)
 {
     command_stream ahead = *stream;
-    const int first = command_next(&ahead);
-    if (first != '[')
+    int byte = command_next(&ahead);
+    if (byte != '[')
     {
-        return first == '{';
+        if (!can_take_body)
+        {
+            return byte == '{';
+        }
+        bool newline = false;
+        while (byte == ' ' || byte == '\t' || (!newline && (byte == '\r' || byte == '\n')))
+        {
+            const bool cr = byte == '\r';
+            newline = newline || cr || byte == '\n';
+            byte = command_next(&ahead);
+            ++stream->work->context_bytes_inspected;
+            if (cr && byte == '\n')
+            {
+                byte = command_next(&ahead);
+                ++stream->work->context_bytes_inspected;
+            }
+        }
+        return byte == '{';
     }
     int next = command_next(&ahead);
     ++stream->work->context_bytes_inspected;
@@ -420,12 +440,11 @@ litryn_result litryn_edit_command_join(const litryn_source *source,
             ++slashes;
         }
     }
-    /* A written atom's `()` before a `{` would make it the atom's body, as a closing wrapper's
-     * `}` would make it a call's. */
-    if (edit->insert_length != 0 &&
-        ((slashes % 2 == 0 &&
-          ((const unsigned char *)edit->insert)[edit->insert_length - 1] == '}') ||
-         ends_written_atom(edit->insert, edit->insert_length)))
+    /* A brace can attach to a generated atom even after an intervening gap. A completed
+     * wrapper already owns its body, so only check the immediate delimiter there. */
+    const bool written = ends_written_atom(edit->insert, edit->insert_length, true);
+    if (written || (edit->insert_length && slashes % 2 == 0 &&
+                    ((const unsigned char *)edit->insert)[edit->insert_length - 1] == '}'))
     {
         command_stream after = {.edits = edits,
                                 .count = count,
@@ -437,7 +456,7 @@ litryn_result litryn_edit_command_join(const litryn_source *source,
         {
             return status;
         }
-        if (command_input_ahead(&after))
+        if (command_input_ahead(&after, written))
         {
             *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
             return LITRYN_OK;
@@ -545,7 +564,7 @@ litryn_result litryn_edit_command_join(const litryn_source *source,
         const int next = command_peek(&stream, 0);
         const bool extends_name =
             bare && litryn_edit_name_needs_end(next, next == '.' ? command_peek(&stream, 1) : -1);
-        if (command_input_ahead(&stream))
+        if (command_input_ahead(&stream, byte != '}'))
         {
             *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
         }
@@ -1761,7 +1780,7 @@ litryn_result litryn_edit_end_atoms_at(const litryn_source *source, litryn_u64 r
         return LITRYN_ERROR_REVISION_MISMATCH;
     }
     /* The source is read only for an atom at the end of the bytes. */
-    const bool last = ends_written_atom(bytes, *length);
+    const bool last = ends_written_atom(bytes, *length, false);
     /* The byte after the next only behind a dot, which it decides. */
     int next[2] = {-1, -1};
     for (size_t i = 0; last && i < 2 && (i == 0 || next[0] == '.') && position + i < source_length;

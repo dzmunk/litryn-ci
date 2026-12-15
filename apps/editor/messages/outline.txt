@@ -7,6 +7,7 @@ outline.generated-reference A generated entry has no source of its own to refer 
 # Pages › Outline: the list itself.
 outline.unavailable The outline shows once the problems listed under Problems are fixed.
 outline.empty No headings or figures.
+outline.no-picture No picture
 
 # Pages › Outline: an entry's id, its numbering and a figure's options, refused.
 outline.rename-refused Use an id that starts with a letter and that nothing else declares.

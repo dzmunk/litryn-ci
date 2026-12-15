@@ -637,7 +637,7 @@ VISUAL leaf of its spelling). Where Lua differs from source:
 | `doc.list` | `body`, a dense sequence of `item`s; without `numbering`, a `for: \list(kind: numbered)` style's |
 | `doc.item`, `doc.caption`, `doc.link`, `doc.nobreak` | `body` (`doc.nobreak` also its list); a link's `target` is an address when it holds a colon, else an id |
 | `doc.ref`, `doc.tab`, `doc.page_count`, `doc.page_number`, `doc.today`, `doc.endnotes` | no body ([page number](#native-content-construction)) |
-| `doc.figure` | one picture (`doc.image`, a drawn shape, a `doc.group` holding one, or `doc.place{'name', alt = …}`) and at most one `caption`, above when first, as `body` or its list |
+| `doc.figure` | at most one picture (`doc.image`, a drawn shape, a `doc.group` holding one, or `doc.place{'name', alt = …}`) and at most one `caption`, above when first, as `body` or its list. Without a picture the call gets warning 4601, and any caption is set |
 | `doc.verb`, `doc.verbatim` | a string, alone, first or as `body`, never Content; every byte shown |
 | `doc.space`, `doc.newline` | `doc.space()` or `doc.space(kind)`; `doc.newline()` |
 | `doc.math` | a notation string, alone, first or as `body`, parsed as [`\( … \)`](LANGUAGE.md#maths) when the call returns (a problem in it refuses the call) |

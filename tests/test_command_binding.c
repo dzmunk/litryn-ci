@@ -44,7 +44,7 @@ static bool binding_cases(void)
         {"\\versus(separator: \"x\", separator: \"y\"){A}", LITRYN_COMMAND_DUPLICATE_INPUT},
         {"\\versus\n\n{A}", LITRYN_COMMAND_INPUT_COUNT},
         {"\\versus ()\n-- [gap] \n {A\n\nB} {C}", LITRYN_COMMAND_INPUT_COUNT},
-        {"\\versus {A}", LITRYN_COMMAND_INPUT_COUNT},
+        {"\\versus {A}", LITRYN_COMMAND_BOUND},
         {"\\versus(separator: \"x\"", LITRYN_COMMAND_INVALID_INVOCATION},
         /* Mid-line -- is prose: the call has no attached inputs. */
         {"\\versus () --[[gap]]\n {A\n\nB} {C}", LITRYN_COMMAND_INPUT_COUNT}};

@@ -217,16 +217,17 @@ publication. Only necessary bytes change; newly exposed punctuation may need a s
 footprint, and line endings, BOM and stored bytes are never repaired.
 
 Retained command boundaries are checked against the whole proposed batch by CST atom identity and
-the parser's adjacency rule: unwrapping `a\space\strong{word}` gives `a\space()word`, and
+the parser's attachment rules: unwrapping `a\space\strong{word}` gives `a\space()word`, and
 `a\newline\strong{word}` keeps its break. A shield goes only at a retained atom's end; attaching a
 body or literal group, or losing argument-list comments, refuses. An exposed `{` or literal opener
 at a command's end refuses as UNSUPPORTED_STRUCTURED_BOUNDARY unless a source-preserving route
 proves it; `{}` is always its command's one body, so a later `{` is a bare group (`BARE_GROUP`):
 Strong ON for `A` in `A[[B]]` refuses, in `A [[B]]` gives `\strong{A} [[B]]`. A generated
 `\space` suffix, shields included, must not attach a surviving Content sibling or literal group:
-in `a {b}` a space at 2/AFTER_PREVIOUS refuses, at 1/BEFORE_NEXT gives `a\space {b}`; deleting X
-from `a X {b}` refuses, from `a X{b}` gives `a {b}`. Text, formatting commands, escaped braces,
-opaque owners, EOF, closers and any retained gap are safe.
+in `a {b}` a space at 2/AFTER_PREVIOUS or 1/BEFORE_NEXT refuses. Spaces, tabs and one
+physical line ending still allow a brace to attach. A gap before a literal opener, a blank
+line or a comment prevents attachment. Deleting X from `a X {b}` refuses, from `a X{b}`
+gives `a {b}`. Text, formatting commands, escaped braces, opaque owners and EOF are safe.
 
 ### Formatting
 

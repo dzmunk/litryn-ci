@@ -268,6 +268,7 @@ export const MESSAGES = Object.freeze({
     "outline.empty": "No headings or figures.",
     "outline.figure-refused": "A size is one length such as 3in or 72pt: a bare image or an artwork placed directly takes a width or a height, not both. A figure in a margin takes no align, span or caption; a span is all columns or 2 or more of them, and a span already written is removed in Source.",
     "outline.generated-reference": "A generated entry has no source of its own to refer to.",
+    "outline.no-picture": "No picture",
     "outline.not-on-page": "This entry has no place on the page.",
     "outline.numbering-refused": "A numbering format writes the number as {n}, or {n:i}, {n:I}, {n:a}, {n:A} or {n:*}, the heading numbers as {1} to {6}, and no other braces.",
     "outline.reference-caret": "Put the caret where the reference belongs, with nothing selected.",
@@ -786,6 +787,7 @@ export interface MessageValues {
     "outline.empty": {};
     "outline.figure-refused": {};
     "outline.generated-reference": {};
+    "outline.no-picture": {};
     "outline.not-on-page": {};
     "outline.numbering-refused": { "n": string | number };
     "outline.reference-caret": {};

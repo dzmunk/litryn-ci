@@ -3891,7 +3891,7 @@ static bool visual_result(lua_State *state)
 
 /* doc.figure{…} (LANGUAGE §8, §9): `\\figure(id, kind, numbering, start, anchor, align, span,
  * style){picture \\caption{…}}`. Its body, `body = {…}` beside its options or the table's own
- * list, holds one visual (doc.image, doc.group or doc.place) and at most one doc.caption, in the
+ * list, holds at most one visual (doc.image, doc.group or doc.place) and one doc.caption, in the
  * order written, so a caption written first is set above the picture. The picture is held as its
  * source spelling, which typography reads with the source readers. */
 static int figure_call(lua_State *state)
@@ -3958,7 +3958,7 @@ static int figure_call(lua_State *state)
             lua_replace(state, list);
         }
     }
-    if (numbered != (has_body ? 0 : lua_objlen(state, 1)) || !parts || parts > 2)
+    if (numbered != (has_body ? 0 : lua_objlen(state, 1)) || parts > 2)
     {
         return content_error(state, LITRYN_CONTENT_INVALID_INPUT);
     }

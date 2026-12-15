@@ -1051,7 +1051,7 @@ native_outcome(const litryn_content_builder *b, litryn_content_kind kind,
         {
             return LITRYN_CONTENT_INVALID_INPUT;
         }
-        /* A figure holds one picture and at most one caption, above or below it as written. */
+        /* A figure holds at most one picture and one caption, above or below it as written. */
         pictures += child == LITRYN_CONTENT_VISUAL;
     }
     /* `numbering:` is read as source reads it (LANGUAGE §8). A generated list's items stand
@@ -1129,7 +1129,7 @@ native_outcome(const litryn_content_builder *b, litryn_content_kind kind,
             break;
         case LITRYN_CONTENT_FIGURE:
             first = setting_named(settings, count, "start");
-            if (pictures != 1 || child_count > 2 ||
+            if (pictures > 1 || child_count - pictures > 1 ||
                 (first && (first->quantity.kind != LITRYN_QUANTITY_SCALAR ||
                            first->quantity.as.scalar.negative ||
                            first->quantity.as.scalar.denominator != 1 ||

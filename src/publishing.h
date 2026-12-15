@@ -649,6 +649,8 @@ typedef enum litryn_publishing_warning_kind
      * "Inline and paragraph scope"), which formats nothing: at the whole command, whose removal
      * is its fix (4600). */
     LITRYN_PUBLISHING_WARNING_EMPTY_BODY = 600,
+    /* A figure with no picture, at the figure or the call that made it (4601). */
+    LITRYN_PUBLISHING_WARNING_NO_PICTURE = 601,
 } litryn_publishing_warning_kind;
 
 /* The effective resolution below which a placed picture is warned of. */

@@ -208,6 +208,31 @@ static bool semantics(const char *text, size_t entries, size_t issues, const cha
     return true;
 }
 
+/* One warning per unfinished figure. A picture without a caption is complete. */
+static bool pictureless_figures(void)
+{
+    const char source[] = IN_STORY("\\figure(a){}\n\n\\figure(b){\n\\caption{test}\n}\n\n"
+                                   "\\figure(c){\\rectangle(width:1in,height:1in,fill:black)}\n\n"
+                                   "See \\ref(a), \\ref(b) and \\ref(c).");
+    test_allocator_state memory = {0};
+    litryn_editor_session *s = NULL;
+    litryn_live_report report;
+    CHECK(compose(source, &memory, &s, &report) == LITRYN_OK);
+    CHECK(report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    litryn_editor_problem problems[4];
+    CHECK(litryn_editor_session_problems_from(s, &report, 0, problems, 4) == 2);
+    const char *const drafts[] = {"\\figure(a){}", "\\figure(b){\n\\caption{test}\n}"};
+    for (size_t i = 0; i < 2; ++i)
+    {
+        CHECK(problems[i].code == 4601);
+        CHECK(problems[i].from == (size_t)(strstr(source, drafts[i]) - source));
+        CHECK(problems[i].to == problems[i].from + strlen(drafts[i]));
+    }
+    litryn_editor_session_destroy(s);
+    CHECK(!memory.live_count);
+    return true;
+}
+
 static bool composes(const char *source)
 {
     test_allocator_state memory = {0};
@@ -1367,8 +1392,8 @@ static bool figure_forms(void)
     CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f, alt:\"A\"){\\group(width:1in,height:1in){"
                                          "\\dot}}\n"),
                      "alt:"));
-    /* No picture: the figure; a second picture or caption, text or another command: itself. */
-    CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f){\\caption{C.}}\n"), "\\figure"));
+    CHECK(pictureless_figures());
+    /* A second picture or caption, text or another command is refused where written. */
     CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in){\\dot}"
                                          "\\group(width:2in,height:1in){\\dot}}\n"),
                      "\\group(width:2in"));
@@ -3714,7 +3739,8 @@ int main(void)
     CHECK(refuses(IN_STORY("\\link{No target.}\n")));
     CHECK(refuses(IN_STORY("\\link(\"a\",target:b){Both.}\n")));
     CHECK(composes(IN_STORY("Page \\page-number().\n")));
-    CHECK(refuses(IN_STORY("\\figure{}\n")));
+    CHECK(refuses(IN_STORY("\\figure{\\caption{one}\\caption{two}}\n")));
+    CHECK(refuses(IN_STORY("\\figure{unattached words}\n")));
     CHECK(refuses(IN_STORY("\\figure{" FIGURE_IMAGE("", "\"images/absent.png\"") "}\n")));
     CHECK(refuses(IN_STORY("\\heading(level:7){Bad level.}\n")));
     puts("PASS native semantic vocabulary");

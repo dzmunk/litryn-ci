@@ -508,13 +508,13 @@ static bool header_ownership(void)
         {"\\brand() (2026)", LITRYN_SYNTAX_CONSTRUCT, 8, 1},
         {"\\brand (2026)", LITRYN_SYNTAX_CONSTRUCT, 6, 0},
         {"\\brand{A}", LITRYN_SYNTAX_CONSTRUCT, 9, 0},
-        {"\\brand {A}", LITRYN_SYNTAX_CONSTRUCT, 6, 0},
+        {"\\brand {A}", LITRYN_SYNTAX_CONSTRUCT, 10, 0},
         {"\\brand\n-- [header] \n{A}", LITRYN_SYNTAX_CONSTRUCT, 6, 0},
         {"\\brand --[[header]]\n{A}", LITRYN_SYNTAX_CONSTRUCT, 6, 0},
         {"\\strong(){A} tail", LITRYN_SYNTAX_STRONG, 12, 1},
         {"\\strong\n()\n{A} tail", LITRYN_SYNTAX_STRONG, 7, 0},
-        {"\\strong {A}", LITRYN_SYNTAX_STRONG, 7, 0},
-        {"\\strong() {A}", LITRYN_SYNTAX_STRONG, 9, 1},
+        {"\\strong {A}", LITRYN_SYNTAX_STRONG, 11, 0},
+        {"\\strong() {A}", LITRYN_SYNTAX_STRONG, 13, 1},
         {"\\strong\n\n{A}", LITRYN_SYNTAX_STRONG, 7, 0},
         {"\\strong()\n\n{A}", LITRYN_SYNTAX_STRONG, 9, 1},
         {"\\strong\n\t", LITRYN_SYNTAX_STRONG, 7, 0},
@@ -555,8 +555,8 @@ static bool header_ownership(void)
 }
 
 /* An edit next to a command keeps full-parse equality and leaves unrelated commands
- * reusable, whether the inserted opener attaches (adjacent) or stays prose (behind a
- * comment or whitespace). This witness bounds the reparsed region as the surrounding
+ * reusable, whether the inserted opener attaches or stays prose (behind a
+ * comment or blank line). This witness bounds the reparsed region as the surrounding
  * document grows: to 1001 copies of the pattern, or with `fewer` to 101. */
 static bool suffix_locality(const char *pattern, const char *insert, bool fewer)
 {
@@ -655,6 +655,8 @@ static bool construct_lines_linear(void)
 static bool header_locality(void)
 {
     CHECK(suffix_locality("\\brandx\n\n", "()", false));
+    CHECK(suffix_locality("\\pair \t\r\n  x\n\n", "{B}", false));
+    CHECK(suffix_locality("\\strong()\n  x\n\n", "{B}", false));
     CHECK(suffix_locality("\\pair{}x\n\n", "{B}", false));
     CHECK(suffix_locality("\\brand\n-- comment\nx\n\n", "()", false));
     CHECK(suffix_locality("\\component\n-- comment\nx\n\n", "()", false));
@@ -686,9 +688,8 @@ static bool header_locality(void)
     return true;
 }
 
-/* Every header part attaches only when adjacent. The empty gap attaches; any other
- * gap ends the command, so the suffix stays prose or nested Content, and a command
- * that requires a body (compact formatting, Lua, style) is diagnosed. */
+/* Options touch the name. A braced body also attaches across horizontal
+ * whitespace and one line ending, but never across a comment or blank line. */
 static bool command_headers(void)
 {
     const char *const names[] = {"space",  "newline", "blankline",       "strong", "emph",
@@ -714,12 +715,10 @@ static bool command_headers(void)
                     snprintf(text, sizeof(text), "\\%s%s%s%s%s", names[n], args ? gaps[g] : "",
                              args ? "(\n\n)" : "", *body ? gaps[g] : "", body);
                 CHECK(count > 0 && (size_t)count < sizeof(text));
-                const bool attached = g == 0;
+                const bool options = args && g == 0;
+                const bool attached = (!args || options) && g < 5;
                 const bool requires_body = n >= 3 && n != 6 && n != 7;
-                const bool separated = !attached && (args || *body);
-                /* Attached empty options are an empty option list (LANGUAGE §12 "Tokens"). */
-                const bool error = separated && requires_body;
-                const revision_case item = {text, error, "ARGUMENTS", attached ? args : 0,
+                const revision_case item = {text, !attached && requires_body, "ARGUMENTS", options,
                                             n == 8 && attached ? "return '}'" : NULL};
                 valid = check_case(&item) && prefix_history(&item) && valid;
             }
@@ -735,18 +734,22 @@ static bool command_headers(void)
         {"\\newline\n(", false, "ARGUMENTS", 0, NULL},
         {"\\strong(weight: 2){A}", true, "STRONG", 1, NULL},
         {"\\strong\n(weight: 2)\n{A}", true, "ARGUMENTS", 0, NULL},
-        {"\\strong {A}", true, "STRONG", 1, NULL},
+        {"\\strong {A}", false, "STRONG", 1, NULL},
+        {"\\strong() \t\r\n  {A}", false, "STRONG", 1, NULL},
+        {"\\emph\t\r {A}", false, "EMPHASIS", 1, NULL},
+        {"\\strong [[A]]", true, "STRONG", 1, NULL},
+        {"\\strong\n-- note\n{A}", true, "STRONG", 1, NULL},
         {"\\space(1)", true, "SPACE", 1, NULL},
         {"\\space\n(1)", false, "SPACE", 1, NULL},
         {"\\newline(){A}", true, "SPACE", 1, NULL},
-        {"\\newline()\n{A}", false, "SPACE", 1, NULL},
+        {"\\newline()\n{A}", true, "SPACE", 1, NULL},
         {"\\brand() (2026)", false, "ARGUMENTS", 1, NULL},
         {"\\brand (2026)", false, "ARGUMENTS", 0, NULL},
         {"A\\newline (Aside)", false, "ARGUMENTS", 0, NULL},
         {"A\\newline()(Aside)", false, "ARGUMENTS", 1, NULL},
         {"\\blanklineTest \\newlinetest \\stronger", false, "ARGUMENTS", 0, NULL},
         {"= \\strong{A}", false, "STRONG", 1, NULL},
-        {"= \\strong\n{A}", true, "STRONG", 1, NULL},
+        {"= \\strong\n{A}", false, "STRONG", 1, NULL},
         {"- \\newline()", false, "ARGUMENTS", 1, NULL},
         {"- \\newline\n()", false, "ARGUMENTS", 0, NULL},
         {"> \\newline()", false, "ARGUMENTS", 1, NULL},
@@ -768,6 +771,11 @@ static bool content_argument_ownership(void)
     } rows[] = {
         {"\\pair", 0, 5, 0, 0},
         {"\\pair()", 0, 7, 0, 1},
+        {"\\pair \t\r\n  {A}", 0, 14, 1, 0},
+        {"\\pair()\n{A}", 0, 11, 1, 1},
+        {"\\pair() \t\n \n{A}", 0, 7, 0, 1},
+        {"\\pair \t\n  [[A]]", 0, 5, 0, 0},
+        {"\\pair\n-- note\n{A}", 0, 5, 0, 0},
         {"\\pair{}{B}", 0, 7, 1, 0}, /* One body; {B} is text. */
         {"\\pair(){}{} ", 0, 9, 1, 1},
         {"\\pair{A}\n\n{B}", 0, 8, 1, 0},

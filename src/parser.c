@@ -1595,22 +1595,39 @@ static size_t parse_brace_literal(parser *p)
     return finish(p, id);
 }
 
+/* Only a braced body can reach across spaces, tabs and one physical line ending.
+ * A failed probe leaves those bytes in the surrounding text. Remember the tested
+ * boundary so an edit there reconsiders the command even across a checkpoint. */
+static bool braced_body_ahead(parser *p, litryn_parser_cursor cursor)
+{
+    const int first = litryn_parser_peek(&cursor, 0);
+    if (!horizontal(first) && first != '\n' && first != '\r')
+    {
+        return first == '{';
+    }
+    scan_horizontal(&cursor);
+    const size_t newline = litryn_parser_newline(&cursor);
+    if (newline)
+    {
+        litryn_parser_advance(&cursor, newline);
+        scan_horizontal(&cursor);
+    }
+    lookahead_dependency(p, cursor.position);
+    return litryn_parser_peek(&cursor, 0) == '{';
+}
+
 static size_t content_arguments(parser *p, size_t owner, content_flow flow, size_t count,
                                 size_t limit, bool lua, bool code, bool brace_literal, bool row,
                                 bool inline_text)
 {
-    while (p->result == LITRYN_OK)
+    while (p->result == LITRYN_OK && (limit == 0 || count < limit))
     {
         litryn_parser_cursor look = p->cursor;
         const bool literal =
             !(lua && count == 0) && litryn_parser_peek(&look, 0) == '[' && literal_ahead(p, look);
-        if (litryn_parser_peek(&look, 0) != '{' && !literal)
+        if (!literal && !braced_body_ahead(p, look))
         {
             break;
-        }
-        if (limit != 0 && count >= limit)
-        {
-            break; /* Its one body is taken: what follows is text. */
         }
         trivia(p, owner, false);
         p->body_code = code && !literal && !brace_literal && !(lua && count == 0);
@@ -2023,7 +2040,7 @@ static size_t parse_formatting(parser *p, litryn_syntax_kind kind, litryn_parser
             --p->depth;
             return finish(p, id);
         }
-        if (litryn_parser_peek(&open_end, 0) != '{')
+        if (!braced_body_ahead(p, open_end))
         {
             missing(p, id, LITRYN_SYNTAX_EXPECT_BYTE, '{');
             missing(p, id, LITRYN_SYNTAX_EXPECT_CONTENT, 0);

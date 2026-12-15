@@ -121,7 +121,7 @@ const litrynCaret = (() => {
         el.style.transition = glide ? 'transform 60ms cubic-bezier(0, 0, 0.2, 1)' : 'none';
         el.style.width = `${width}px`;
         el.style.height = `${height}px`;
-        el.style.transform = `translate(${x}px, ${y}px)${upright ? '' : ` rotate(${-to.angle}deg)`}`;
+        el.style.transform = `translate(${x}px, ${y}px)${upright ? '' : ` rotate(${to.angle}deg)`}`;
         el.dataset.paper = to.dark ? 'dark' : 'light';
         settings();
         el.hidden = false;

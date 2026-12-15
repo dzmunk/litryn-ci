@@ -1241,6 +1241,7 @@ static litryn_result visit(walker *w, litryn_authored_handle node, unsigned dept
             if (construct.core_form == LITRYN_AUTHORED_CORE_FIGURE)
             {
                 TRY(litryn_semantic_figure_visual(w->authored, node, &w->picture));
+                entry.pictureless = !litryn_authored_handle_is_valid(w->picture);
                 litryn_authored_origin kind_at;
                 TRY(symbol_option(w, node, "kind", &entry.figure_kind, &kind_at));
                 if (!strcmp(entry.figure_kind, "figure"))
@@ -1803,6 +1804,7 @@ static litryn_result finish(litryn_semantic_index *x, bool defer_missing,
         heading_reset[k] = reset_of(x, &plain_heading, 1);
     }
     litryn_semantic_entry *entries = x->entries.data;
+    x->pictureless = false;
     x->by_node.length = x->by_label.length = x->by_occurrence.length = 0;
     /* An endnote is set where an \\endnotes after it in its own text stands (a text's entries are
      * one stretch, in its order): the first one none collects is an issue. */
@@ -1878,6 +1880,7 @@ static litryn_result finish(litryn_semantic_index *x, bool defer_missing,
         }
         else if (e->kind == LITRYN_SEMANTIC_FIGURE)
         {
+            x->pictureless |= e->pictureless;
             /* Figures are numbered unless `numbering: none`: "Figure {n}". */
             litryn_semantic_numbering n = numbering_of(x, e, 2);
             n.style = n.style ? n.style : LITRYN_COUNTER_ARABIC;

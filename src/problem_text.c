@@ -328,6 +328,7 @@ static const struct
     {4067u, "this Han text's language names no region, so it is set in the Simplified Chinese face by default: give it a language (ja, ko, zh-Hans, zh-Hant or zh-HK) so its characters take their region's forms", LITRYN_PROBLEM_CLASS_NONE},
     {4068u, "this editor has been updated: save, then reload to continue with the new version", LITRYN_PROBLEM_CLASS_NONE},
     {4600u, "this formats nothing, since nothing is written in its braces: remove it", LITRYN_PROBLEM_CLASS_NONE},
+    {4601u, "this figure has no picture: add a picture or keep the figure as a draft", LITRYN_PROBLEM_CLASS_NONE},
 };
 
 /* The row holding `code`, or the table's length. */

@@ -59,6 +59,7 @@ import endnotes from '../../../../../examples/endnotes.litryn';
 import footnotes from '../../../../../examples/footnotes.litryn';
 import desiredSpacing from '../../../../../examples/desired-spacing.litryn';
 import tables from '../../../../../examples/tables.litryn';
+import figureDrafts from '../../../../../examples/figure-drafts.litryn';
 import anchoredObjects from '../../../../../examples/anchored-objects.litryn';
 import textWrap from '../../../../../examples/text-wrap.litryn';
 import shapedFrames from '../../../../../examples/shaped-frames.litryn';
@@ -215,7 +216,7 @@ export const examples: Example[] = [
         filename: 'Command attachment.litryn',
         source: commandAttachment,
         tryThis:
-            'Each paragraph shows one place a command ends, its source beside it. In Source change \\strong{bold again} to \\strong {bold again}: Problems locates the missing input, and the bytes stay as written. Undo.',
+            'Move the opening brace of \\strong{bold again} to the next line. The words stay bold. Add a blank line there, check Problems, then Undo.',
     },
     {
         name: 'House style: report',
@@ -550,6 +551,13 @@ export const examples: Example[] = [
         source: desiredSpacing,
         tryThis:
             'The justified and the ragged paragraphs both set their spaces at 90%; only the justified one widens them. In File → Document Settings, set Composition › Word spacing Desired to 100: every paragraph breaks again.',
+    },
+    {
+        name: 'Figure drafts',
+        filename: 'Figure drafts.litryn',
+        source: figureDrafts,
+        tryThis:
+            'Open Outline. Figures 1 and 2 say No picture. Edit the caption of Figure 2 on the page. In Source, copy the rectangle from Figure 3 into the empty braces of Figure 1. Its warning clears and the numbers stay the same. Undo and export a PDF to see which parts of each figure appear.',
     },
     {
         name: 'Anchored objects',

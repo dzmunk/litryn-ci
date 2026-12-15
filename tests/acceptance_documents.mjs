@@ -1592,17 +1592,15 @@ async function fixedCapacity() {
 }
 
 async function conciseExamples() {
-    // Command attachment: every boundary in the example composes with no evaluation, and the
-    // spelling its comment warns about really is diagnosed, located at the name.
     const attachment = await fs.readFile('examples/command-attachment.litryn', 'utf8');
     assert(!attachment.includes('\\lua'));
     await compiled(Buffer.from(attachment));
     const written = Buffer.from(
-        attachment.replace('\\strong{bold again}', '\\strong {bold again}'),
+        attachment.replace('\\strong{bold again}', '\\strong\n\n{bold again}'),
     );
     const diagnosed = await compile(written, { format: 'check' });
     assert.equal(diagnosed.status, 3, 'a detached input is diagnosed');
-    const detached = written.toString().indexOf('\\strong {bold again}');
+    const detached = written.toString().indexOf('\\strong\n\n{bold again}');
     const before = written.toString().slice(0, detached);
     assert.match(
         diagnosed.stderr,
@@ -1611,16 +1609,34 @@ async function conciseExamples() {
     assert.match(
         diagnosed.stderr,
         new RegExp(
-            `saved\\.litryn:${before.split('\n').length}:[0-9]+: braces open no command's body here`,
+            `saved\\.litryn:${before.split('\n').length + 2}:[0-9]+: braces open no command's body here`,
         ),
         'the detached group is a group no command takes',
     );
     // Equivalent spellings by the rule, painted identically to the words written plainly.
     const prose = (body) => Buffer.from(`\\paginate(s){${body}}\n`);
     const pdf = (bytes) => compiled(bytes, { format: 'pdf' });
+    for (const [head, body] of [
+        ['\\strong', 'bold'],
+        ['\\emph()', 'italic'],
+        ['\\format(font-size: 14pt)', 'larger'],
+        ['\\verb', '\\strong{literal}'],
+        ['\\figure', '\\caption {test}'],
+    ]) {
+        const inline = (gap) => prose(`Before ${head}${gap}{${body}} after.`);
+        const reference = await pdf(inline(''));
+        for (const gap of [' ', ' \t\r\n  ']) {
+            assert(reference.equals(await pdf(inline(gap))), `${head} preserves the page`);
+        }
+    }
+    const lua = await compiled(
+        Buffer.from('\\command(label)\n  {return doc.text("text")}\n\\paginate(s){\\label}\n'),
+        { format: 'pdf', flags: ['--evaluate'] },
+    );
+    assert(lua.equals(await pdf(prose('text'))), 'the Lua body starts at the brace');
     // A space ends a spacing command, with or without its list; the parentheses are prose.
     assert(
-        (await pdf(prose('one\\newline (a)'))).equals(await pdf(prose('one\\newline (a)'))),
+        (await pdf(prose('one\\newline (a)'))).equals(await pdf(prose('one\\newline()(a)'))),
         'an optional empty list attaches only when adjacent',
     );
     // A group after a command's one body is no second input but a group no command takes: a

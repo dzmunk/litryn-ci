@@ -986,7 +986,7 @@ static litryn_result enter(builder *b, frame *f)
         }
         TRY(status);
     }
-    else if (f->shape.figure)
+    else if (f->shape.figure && !f->shape.pictureless)
     {
         litryn_authored_origin whole_origin = {0};
         for (size_t i = 0; i < f->shape.info.origin_count; ++i)

@@ -308,8 +308,8 @@ litryn_result litryn_content_sequence(litryn_content_builder *builder,
                                       const litryn_content_handle *children, size_t count,
                                       litryn_content_outcome *outcome, litryn_content_handle *out);
 /* Native semantic vocabulary with the forms and types source has: HEADING (level, label, numbered),
- * LIST of ITEM children (ordered, start), ITEM, LINK (url or to), REF (to, show), FIGURE (resource
- * or artwork, width, height, alt, label, numbered) with at most one CAPTION child, CAPTION, TABLE
+ * LIST of ITEM children (ordered, start), ITEM, LINK (url or to), REF (to, show), FIGURE
+ * with at most one VISUAL and one CAPTION in either order, CAPTION, TABLE
  * (LANGUAGE §8) of ROW children and at most one CAPTION first or last, ROW of cells (each a CELL
  * or the inline Content of a bare cell), CELL of one body. A table's, row's or cell's record and
  * list options are flat dotted keys (`stroke.top.width`, `corner.top-left`, `column-widths.2`). An

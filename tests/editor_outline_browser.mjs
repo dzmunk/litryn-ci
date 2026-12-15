@@ -390,6 +390,29 @@ try {
             await b.wait(() => app.snapshot().projection === callouts);
             await current();
         }
+        // A figure keeps its place in the Outline before its picture is supplied. The only
+        // painted figure here is the third one. Its click must still select its own entry.
+        await click(hook('file.examples'));
+        await clickExample(b, 'Figure drafts');
+        await b.wait(() => app.snapshot().projection.includes('\\figure(route){}'));
+        await current();
+        await click(hook('left.outline'));
+        await click(`${hook('outline.entry')}[data-test-key="figures"] .kit-tree__disclosure`);
+        await b.wait(async () => !!(await outline('Figure 1 · No picture')));
+        check(
+            await outline('Figure 2 · The east bank at low tide. · No picture'),
+            'A caption stays in its Outline entry while the picture is missing',
+        );
+        const paper = () =>
+            b.evaluate(
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),boxes=f.contentDocument.querySelectorAll('[data-figure]');if(boxes.length!==1)return null;const p=boxes[0];p.scrollIntoView({block:'center'});const r=p.getBoundingClientRect(),a=f.getBoundingClientRect();return {x:a.left+r.left+r.width/2,y:a.top+r.top+r.height/2}})()`,
+            );
+        await b.wait(paper);
+        const box = await paper();
+        await b.click(box.x, box.y);
+        await b.wait(async () =>
+            (await text(hook('structure.subject'))).includes('Water level at the jetty'),
+        );
         check(!b.errors.length, JSON.stringify(b.errors));
         if (shot) await b.screenshot(shot);
         console.log(JSON.stringify({ browser: b.version, outlineNavigation: true }));

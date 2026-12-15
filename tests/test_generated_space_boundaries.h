@@ -178,18 +178,18 @@ static bool generated_space_text_boundaries(void)
         const char *insert, *result; /* NULL means non-destructive refusal. */
         size_t caret, group_before, group_after;
     } cases[] = {
-        {"a {b}", 1, 0, " ", false, "\\space", "a\\space {b}", 7, 2, 8},
+        {"a {b}", 1, 0, " ", false, NULL, NULL, 0, 2, 0},
         {"a {b}", 2, 0, " ", true, NULL, NULL, 0, 2, 0},
         {"a {b}", 2, 0, "  ", true, NULL, NULL, 0, 2, 0},
-        {"a {b}", 1, 0, "x  ", false, "x\\space\\space", "ax\\space\\space {b}", 14, 2, 15},
-        {"a {b}", 0, 1, "x ", false, "x\\space", "x\\space {b}", 7, 2, 8},
+        {"a {b}", 1, 0, "x  ", false, NULL, NULL, 0, 2, 0},
+        {"a {b}", 0, 1, "x ", false, NULL, NULL, 0, 2, 0},
         {"a X{b}", 2, 1, "  ", false, NULL, NULL, 0, 3, 0},
         {"a X{b}", 2, 1, "Y  ", false, NULL, NULL, 0, 3, 0},
-        {"aX {b}", 1, 1, " ", false, "\\space", "a\\space {b}", 7, 3, 8},
+        {"aX {b}", 1, 1, " ", false, NULL, NULL, 0, 3, 0},
         {"a X {b}", 2, 1, "", false, NULL, NULL, 0, 4, 0},
-        {"a      {b}", 1, 0, " ", false, "\\space", "a\\space      {b}", 7, 7, 13},
+        {"a      {b}", 1, 0, " ", false, NULL, NULL, 0, 7, 0},
         {"a      {b}", 7, 0, " ", true, NULL, NULL, 0, 7, 0},
-        {"a \t \t {b}", 1, 0, " ", false, "\\space", "a\\space \t \t {b}", 7, 6, 12},
+        {"a \t \t {b}", 1, 0, " ", false, NULL, NULL, 0, 6, 0},
         {"a X{b}", 2, 1, "", false, "", "a {b}", 2, 3, 2},
         {"a {b}", 1, 0, " x", false, " x", "a x {b}", 3, 2, 4},
         {"a {b}", 2, 0, " x", true, "\\space()x", "a \\space()x{b}", 11, 2, 11},
@@ -207,14 +207,14 @@ static bool generated_space_text_boundaries(void)
          SIZE_MAX, SIZE_MAX},
         {"a \\foo(\"{b}\")", 2, 0, " ", true, "\\space", "a \\space\\foo(\"{b}\")", 8, SIZE_MAX,
          SIZE_MAX},
-        {"a \n{b}", 2, 0, " ", true, "\\space", "a \\space\n{b}", 8, 3, 9},
-        {"a \r\n{b}", 2, 0, " ", true, "\\space", "a \\space\r\n{b}", 8, 4, 10},
-        {"a \r{b}", 2, 0, " ", true, "\\space", "a \\space\r{b}", 8, 3, 9},
+        {"a \n{b}", 2, 0, " ", true, NULL, NULL, 0, 3, 0},
+        {"a \r\n{b}", 2, 0, " ", true, NULL, NULL, 0, 4, 0},
+        {"a \r{b}", 2, 0, " ", true, NULL, NULL, 0, 3, 0},
         {"a {b}", 2, 0, "\\space()", true, "\\\\space()", "a \\\\space(){b}", 11, 2, 11},
         {"a\n    {b}", 6, 0, " ", true, NULL, NULL, 0, 6, 0},
         {"a\r\n    {b}", 7, 0, " ", true, NULL, NULL, 0, 7, 0},
         {"a\r    {b}", 6, 0, " ", true, NULL, NULL, 0, 6, 0},
-        {"a\n    {b}", 1, 0, " ", false, "\\space", "a\\space\n    {b}", 7, 6, 12},
+        {"a\n    {b}", 1, 0, " ", false, NULL, NULL, 0, 6, 0},
     };
 
     for (size_t i = 0; i < COUNT(cases); ++i)
@@ -386,11 +386,12 @@ static bool generated_space_boundary_failures(void)
         CHECK(test_text_plan_create(test_allocator_make(&baseline), &request, &plan, &disposition,
                                     &capability, &work) == LITRYN_OK);
         /* Safe: the byte after the written `\\space`, which ends its name, and the bytes beside
-         * the edit that the `\\-` and comment checks read. Unsafe: refused before generating,
+         * the edit that the `\\-` and comment checks read, including the six spaces
+         * checked for a following body. Unsafe: refused before generating,
          * the brace after the written `\\space()`, which would be its body, read once to decide
          * its `()` and once by the join. */
         CHECK(work.generated_boundary_bytes_inspected == (unsafe ? 0u : 1u));
-        CHECK(work.context_bytes_inspected == (unsafe ? 8u : 11u));
+        CHECK(work.context_bytes_inspected == (unsafe ? 8u : 17u));
         CHECK(disposition ==
               (unsafe ? LITRYN_AUTHORED_EDIT_UNSUPPORTED : LITRYN_AUTHORED_EDIT_PREPARED));
         CHECK(capability == (unsafe ? LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY

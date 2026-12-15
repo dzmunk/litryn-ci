@@ -1888,7 +1888,8 @@ static bool bare_groups(void)
         {"\\x{\\y{A}{B}}", 1, 8, 3, 1},
         {"\\x{\\y{A} {B}}", 1, 9, 3, 1},
         {"\\x{\\strong{A}{B}}", 1, 13, 3, 1},
-        {"\\x{\\strong {x}}", 1, 11, 3, 3},
+        {"\\x{\\strong {x}}", 0, 0, 0, 0},
+        {"\\x{\\strong\n\n{x}}", 1, 12, 3, 3},
         {"\\x{^{a}{b}}", 1, 7, 3, 1},
         {"\\x{a {b {c} d} e}", 2, 5, 9, 2},
         {"\\x{a {b", 1, 5, 2, 3}, /* And a missing `}` for each group. */

@@ -4464,11 +4464,12 @@ static bool inline_format_fragmented_boundaries(void)
                 /* Three or four of the bytes are beside the two edits, read by the `\\-` and
                  * comment checks: text in a body is checked by its line's start, one byte more. */
                 /* The format range reads 22 bytes more than the edits' neighbourhood, whatever
-                 * the word or the scope, the same over one piece per byte. */
+                 * the word or the scope. With a declaration it also checks the second newline
+                 * that stops a body attaching. The count holds over one piece per byte. */
                 CHECK(disposition == LITRYN_AUTHORED_EDIT_PREPARED &&
                       capability == LITRYN_AUTHORED_EDIT_CAPABLE &&
                       work.context_bytes_inspected ==
-                          word_length + widths[kind] + 9 + 6 * body + 22);
+                          word_length + widths[kind] + 9 + 7 * body + 22);
                 litryn_source_edit a;
                 litryn_source_edit b;
                 litryn_authored_edit_post_selection post;
@@ -5860,13 +5861,14 @@ static bool content_attachment_edit_boundaries(void)
     /* A generated closer may not touch a literal group, which would become its input. */
     CHECK(strong_unsupported("A[[B]]", 0, 0, 1, LITRYN_AUTHORED_EDIT_WRAPPER_ON,
                              LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY));
-    /* Deleting the only separator would attach the following group to the retained atom. */
-    const char *const separated_groups[] = {"a\\space {b}", "a\\space [[b]]", "a\\space() {b}",
-                                            "a\\space() [[b]]"};
-    for (size_t i = 0; i < COUNT(separated_groups); ++i)
+    /* The space before a brace belongs to the command header, outside editable text.
+     * Deleting the separator before a literal group would attach it to the retained atom. */
+    const char *const groups[] = {"a\\space {b}", "a\\space [[b]]", "a\\space() {b}",
+                                  "a\\space() [[b]]"};
+    for (size_t i = 0; i < COUNT(groups); ++i)
     {
         fixture f;
-        const char *source = separated_groups[i];
+        const char *source = groups[i];
         CHECK(boundary_fixture(&f, source, strlen(source), 1));
         litryn_authored_handle text;
         CHECK(find_text_at(&f, 0, &text));
@@ -5874,7 +5876,10 @@ static bool content_attachment_edit_boundaries(void)
         const litryn_authored_text_edit_request request = planner_request(
             &f, LITRYN_AUTHORED_EDIT_TEXT, text, space, 1, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
             LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, NULL, 0);
-        CHECK(expect_unsupported(&request, LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY));
+        CHECK(expect_unsupported(&request,
+                                 source[space + 1] == '{'
+                                     ? LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION
+                                     : LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY));
         CHECK(source_is(f.source, source, strlen(source)));
         destroy_fixture(&f);
     }

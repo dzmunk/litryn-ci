@@ -1429,6 +1429,10 @@ static bool figure_constructors(void)
         const char *name, *source, *lua, *before, *after, *paginate;
     } figures[] = {
         /* A bare image at its natural size, by one length, and its caption either side. */
+        {"no-picture", "\\figure{}", "doc.figure{}", NULL, NULL, NULL},
+        {"only-caption", "\\figure(plate){\\caption{On the river.}}",
+         "doc.figure{id = 'plate', doc.caption{body = 'On the river.'}}", NULL, "See \\ref(plate).",
+         NULL},
         {"natural", "\\figure{\\image(\"river.png\")}", "doc.figure{doc.image{file = 'river.png'}}",
          NULL, NULL, NULL},
         {"width",
@@ -1523,11 +1527,11 @@ static bool figure_constructors(void)
                       figures[i].after ? figures[i].after : "After.",
                       figures[i].paginate ? figures[i].paginate : "s", 0));
     }
-    /* Refused at the call (line 9 of each document): no picture, two, a shape a figure would have
-     * to move, a caption beside a margin note, an anchor in its line, an image file the project
-     * lacks, an unknown style and a key \\figure lacks. */
+    /* Refused at the call (line 9 of each document): two captions, two pictures, a shape a figure
+     * would have to move, a caption beside a margin note, an anchor in its line, an image file the
+     * project lacks, an unknown style and a key \\figure lacks. */
     static const char *const refused[] = {
-        "doc.figure{doc.caption{body = 'x'}}",
+        "doc.figure{doc.caption{body = 'x'}, doc.caption{body = 'y'}}",
         "doc.figure{doc.image{file = 'river.png'}, doc.image{file = 'river.png'}}",
         "doc.figure{doc.rectangle{x = 0 * mm, y = 0 * mm, width = 5 * mm, height = 5 * mm}}",
         "doc.figure{anchor = 'outside', body = {doc.place{'chart'}, doc.caption{body = 'x'}}}",

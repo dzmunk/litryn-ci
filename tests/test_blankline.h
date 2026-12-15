@@ -129,7 +129,7 @@ static bool blankline_syntax(void)
         {"\\blankline(count: 3)", 1, 0, 1, true},
         {"\\blankline(]", 1, 0, 1, true},
         {"\\blankline{kept}", 1, 1, 1, true},
-        {"\\blankline() {kept}", 1, 1, 2, false},
+        {"\\blankline() {kept}", 1, 1, 1, true},
         {"\\strong{\\blankline{kept}}", 1, 1, 1, true},
         {"\\strong{\\blankline()}", 1, 0, 1, false},
         {"\\namespace.blankline", 0, 0, 1, false},

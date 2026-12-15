@@ -31,7 +31,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import { clickExample, withEditorBrowser, openSourcePane } from './editor_browser_driver.mjs';
+import {
+    clickExample,
+    withEditorBrowser,
+    openSourcePane,
+    closeSourcePane,
+} from './editor_browser_driver.mjs';
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 
@@ -80,6 +85,11 @@ try {
             await ready();
             const now = await state();
             assert.equal(now.renderStatus, 0, now.diagnostic);
+        };
+        // A caret can already enable the button. Wait for the range and its format queries.
+        const selectionReady = async () => {
+            await b.wait(() => preview('.selectionState().nativeSelection?.collapsed===false'));
+            await ready();
         };
         const click = async (selector) => {
             await b.reveal(selector);
@@ -329,6 +339,7 @@ try {
             .filter((c) => c.target === table[5].target)
             .sort((x, y) => x.start - y.start);
         await b.drag(glyphs[0].at, glyphs[4].at);
+        await selectionReady();
         await b.wait(() =>
             b.evaluate(
                 `(()=>{const e=document.querySelector(${jsHook('format.strong')});return !e.disabled&&e.getAttribute('aria-pressed')==='false'})()`,
@@ -522,7 +533,7 @@ try {
 
             stage = 'a turned heading takes a turned caret';
             {
-                await openSourcePane(b);
+                await closeSourcePane(b);
                 await ready();
                 // Table 5 stands on its own page: its first row of four upright cells is the
                 // First row, under the header row whose gauge names are turned.
@@ -540,14 +551,14 @@ try {
                     assert(fours.length, 'Table 5 on the fourth page');
                     return fours[0].sort((x, y) => x.left - y.left);
                 };
-                // Inside "North pier"'s first letter, read up its column from the header row's
-                // foot: from its painted glyph's matrix (origin on the baseline, turned a quarter),
+                // Inside the first letter of “North pier” or the fourth of “Inner basin”, read from the
+                // painted glyph’s matrix (origin on the baseline, turned a quarter),
                 // a little along its baseline and up from it, so the caret stands before it.
                 // Scrolled into the middle of the view to be clicked.
-                const pier = async () => {
+                const pier = async (down = false) => {
                     const row = await firstRow();
                     return b.evaluate(
-                        `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,p=w.litrynPreview,g=w.litrynPreviewInstallation.glyphs(p.publication).filter(g=>g.page===${page}&&g.matrix[0]===0&&g.matrix[1]<0&&Math.abs(g.matrix[4]-${row[1].left})<0.25&&g.matrix[5]<${row[1].top});g.sort((a,b)=>b.matrix[5]-a.matrix[5]);const m=g[0].matrix,n=Math.hypot(m[0],m[1]),tx=m[0]/n,ty=m[1]/n,x=m[4]+0.02*tx+0.06*ty,y=m[5]+0.02*ty-0.06*tx,r=f.getBoundingClientRect(),s=w.document.querySelectorAll('svg.page')[${page}],q=new w.DOMPoint(x,y).matrixTransform(s.getScreenCTM());return{x:r.x+q.x,y:r.y+q.y};})()`,
+                        `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,p=w.litrynPreview,g=w.litrynPreviewInstallation.glyphs(p.publication).filter(g=>g.page===${page}&&g.matrix[0]===0&&g.matrix[1]*${down ? 1 : -1}>0&&Math.abs(g.matrix[4]-${row[down ? 3 : 1].left})<0.25&&g.matrix[5]<${row[1].top});g.sort((a,b)=>(b.matrix[5]-a.matrix[5])*${down ? -1 : 1});const m=g[${down ? 3 : 0}].matrix,n=Math.hypot(m[0],m[1]),tx=m[0]/n,ty=m[1]/n,x=m[4]+0.02*tx+0.06*ty,y=m[5]+0.02*ty-0.06*tx,r=f.getBoundingClientRect(),s=w.document.querySelectorAll('svg.page')[${page}],q=new w.DOMPoint(x,y).matrixTransform(s.getScreenCTM());return{x:r.x+q.x,y:r.y+q.y};})()`,
                     );
                 };
                 let at = await pier();
@@ -564,6 +575,29 @@ try {
                     `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),r=f.getBoundingClientRect(),s=f.contentWindow.document.querySelectorAll('svg.page')[${page}];return [...s.querySelectorAll('foreignObject[data-glyphs]')].some((e)=>{const q=e.getBoundingClientRect();return r.x+q.left<=${at.x}&&${at.x}<=r.x+q.right&&r.y+q.top<=${at.y}&&${at.y}<=r.y+q.bottom;});})()`,
                 );
                 assert(inked, `ink at the turned heading: ${JSON.stringify(at)}`);
+                // The SVG line is invisible. Its painted layer must cover the same segment
+                // in either direction, including inside the downward heading “Inner basin”.
+                const onLine = () =>
+                    b.evaluate(`(()=>{
+                        const d=document.querySelector(${jsHook('preview.frame')}).contentDocument;
+                        const line=d.querySelector('[data-native-edit=caret]');
+                        const layer=d.querySelector('[data-native-edit=caret-layer]')?.getBoundingClientRect();
+                        if(!line||!layer||layer.width<=4*layer.height)return false;
+                        // Firefox includes the stroke in the bounding rectangle. Use the actual endpoints.
+                        const matrix=line.getScreenCTM();
+                        const end=n=>new DOMPoint(line['x'+n].baseVal.value,line['y'+n].baseVal.value).matrixTransform(matrix);
+                        const a=end(1),b=end(2),y=(layer.top+layer.bottom)/2;
+                        return Math.abs(Math.min(a.x,b.x)-layer.left)<0.25&&Math.abs(Math.max(a.x,b.x)-layer.right)<0.25&&
+                               Math.abs(a.y-y)<0.25&&Math.abs(b.y-y)<0.25;
+                    })()`);
+                const inner = await pier(true);
+                await b.click(inner.x, inner.y);
+                await b.wait(onLine);
+                await b.type('Q');
+                await until(before.replace('{Inner basin}', '{InnQer basin}'));
+                await click(hook('edit.undo'));
+                await until(before);
+                at = await pier();
                 await b.click(at.x, at.y);
                 // A quarter turn: the caret lies across the page, as its text runs up it.
                 const across = () =>
@@ -577,6 +611,7 @@ try {
                         `a caret across the turned heading: ${error.message}; ${JSON.stringify(await preview('?.selectionState()'))}`,
                     );
                 }
+                await b.wait(onLine);
                 await b.type('X');
                 await b.wait(async () => (await source()) !== before);
                 const typed = await source();
@@ -699,6 +734,7 @@ try {
                 await b.wait(async () => !!(await across()));
                 await b.key('Home');
                 await b.key('End', ['Shift']);
+                await selectionReady();
                 await b.wait(() =>
                     b.evaluate(
                         `(()=>{const e=document.querySelector(${jsHook('format.strike')});return !e.disabled&&e.getAttribute('aria-pressed')==='false'})()`,

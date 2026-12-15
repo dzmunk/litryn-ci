@@ -320,4 +320,5 @@ export const problemTexts: Readonly<Record<number, string>> = Object.freeze({
     4067: "This Han text's language names no region, so it is set in the Simplified Chinese face by default: give it a language (ja, ko, zh-Hans, zh-Hant or zh-HK) so its characters take their region's forms",
     4068: "This editor has been updated: save, then reload to continue with the new version",
     4600: "This formats nothing, since nothing is written in its braces: remove it",
+    4601: "This figure has no picture: add a picture or keep the figure as a draft",
 });

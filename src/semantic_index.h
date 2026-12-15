@@ -64,6 +64,7 @@ typedef struct litryn_semantic_entry
     /* Built by a call: node is null, occurrence is its realization ordinal in this story, and
      * origin is the calling invocation, the only real source it has. */
     bool generated;
+    bool pictureless; /* A figure with no visual, still numbered and addressable. */
     size_t occurrence;
     /* Its id, `style:` and figure `kind:` (LANGUAGE §8), NUL-ended and held in its index's text
      * as its title is, "" for none (a NULL reads as ""). */
@@ -181,7 +182,8 @@ typedef struct litryn_semantic_index
     /* The plain text of the first \\title read, and of every \\author read joined with ", ",
      * held in its text; "" for none (LANGUAGE "\\title, \\author"). */
     const char *title, *authors;
-    bool calls; /* Some story may generate entries or targets. */
+    bool calls;       /* Some story may generate entries or targets. */
+    bool pictureless; /* At least one figure without a picture. */
 } litryn_semantic_index;
 
 /* One story's Content in logical order. calls says it holds an invocation that could

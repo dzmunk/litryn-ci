@@ -600,7 +600,7 @@ static litryn_result outline_figure(const litryn_editor_session *s,
     static const char *const keys[] = {"anchor", "align", "span", "file", "width", "height", "alt"};
     litryn_authored_handle visual = litryn_authored_handle_null();
     litryn_result r = litryn_semantic_figure_visual(authored, e->node, &visual);
-    for (size_t k = 0; r == LITRYN_OK && litryn_authored_handle_is_valid(visual) &&
+    for (size_t k = 0; r == LITRYN_OK && (k < 3 || litryn_authored_handle_is_valid(visual)) &&
                        k < sizeof(keys) / sizeof(keys[0]);
          ++k)
     {
@@ -874,6 +874,10 @@ litryn_result litryn_editor_session_outline(litryn_editor_session *s, litryn_u64
             {
                 r = json_origin(s, revision, &v, cap, "reveal",
                                 e->text_origin.length ? e->text_origin : e->origin);
+            }
+            if (r == LITRYN_OK && e->pictureless)
+            {
+                r = json_put(&v, cap, ",\"pictureless\":true");
             }
             if (r == LITRYN_OK && figure && !e->generated)
             {

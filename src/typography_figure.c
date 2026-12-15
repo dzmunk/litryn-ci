@@ -309,7 +309,7 @@ typedef struct figure_parts
     bool caption_first;
 } figure_parts;
 
-/* A figure's body: one picture and at most one \\caption, in either order, between layout
+/* A figure's body: at most one picture and one \\caption, in either order, between layout
  * whitespace. Anything else is refused where it stands. */
 static litryn_result figure_body(builder *b, litryn_authored_handle body, figure_parts *parts)
 {
@@ -1426,12 +1426,11 @@ litryn_result litryn_typography_collect_figure(builder *b, litryn_authored_handl
     {
         return LITRYN_OK;
     }
-    if (!litryn_authored_handle_is_valid(parts.visual))
+    out->pictureless = !litryn_authored_handle_is_valid(parts.visual);
+    if (!out->pictureless)
     {
-        return refuse(b, LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE, node,
-                      LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
+        TRY(litryn_typography_collect_figure_visual(b, parts.visual, out, false));
     }
-    TRY(litryn_typography_collect_figure_visual(b, parts.visual, out, false));
     /* Its nudge (LANGUAGE §5), as an anchored visual's: its picture painted from where its
      * anchor places it, unwritten 0. */
     out->object_nudged = false;
@@ -1467,8 +1466,8 @@ litryn_result litryn_typography_collect_figure(builder *b, litryn_authored_handl
         return LITRYN_OK;
     }
     out->style = out->figure = true;
-    out->figure_late = caption && parts.caption_first;
-    out->figure_keep = caption && !parts.caption_first;
+    out->figure_late = !out->pictureless && caption && parts.caption_first;
+    out->figure_keep = !out->pictureless && caption && !parts.caption_first;
     return LITRYN_OK;
 }
 
@@ -1854,6 +1853,16 @@ litryn_result litryn_typography_generated_figure(builder *b, const litryn_conten
         return refuse(b, LITRYN_TYPOGRAPHY_ANCHOR_MARGIN_CAPTION, none,
                       LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
     }
+    out->semantic = LITRYN_TYPOGRAPHY_SEMANTIC_FIGURE;
+    TRY(litryn_typography_setting_name(b, value, node, "id", &out->semantic_label));
+    out->style = out->figure = true;
+    if (!picture)
+    {
+        out->pictureless = true;
+        return LITRYN_OK;
+    }
+    out->figure_late = caption && caption_first;
+    out->figure_keep = caption && !caption_first;
     static const char head[] = "\\figure{", tail[] = "}";
     if (picture_length > SIZE_MAX - sizeof(head) - sizeof(tail))
     {
@@ -1966,17 +1975,7 @@ litryn_result litryn_typography_generated_figure(builder *b, const litryn_conten
         }
     }
     litryn_library_fragment_destroy(&fragment);
-    TRY(status);
-    if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
-    {
-        return LITRYN_OK;
-    }
-    out->semantic = LITRYN_TYPOGRAPHY_SEMANTIC_FIGURE;
-    TRY(litryn_typography_setting_name(b, value, node, "id", &out->semantic_label));
-    out->style = out->figure = true;
-    out->figure_late = caption && caption_first;
-    out->figure_keep = caption && !caption_first;
-    return LITRYN_OK;
+    return status;
 }
 
 /* A visual Lua set in text (LANGUAGE §5, §9): the spelling a doc constructor built, read as

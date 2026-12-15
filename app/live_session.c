@@ -3987,6 +3987,18 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
                 memcpy(report->warnings, placed.warnings,
                        report->warning_count * sizeof(*report->warnings));
             }
+            /* The graph warned of authored figures. A generated one belongs to its call. */
+            const litryn_semantic_entry *entries = semantics->entries.data;
+            for (size_t i = 0; semantics->pictureless && i < semantics->entries.length &&
+                               report->warning_count < 16;
+                 ++i)
+            {
+                if (entries[i].generated && entries[i].pictureless)
+                {
+                    report->warnings[report->warning_count++] = (litryn_publishing_warning){
+                        .kind = LITRYN_PUBLISHING_WARNING_NO_PICTURE, .origin = entries[i].origin};
+                }
+            }
             /* Pictures placed past what their pixels print sharply, found in the scene; one a
              * file, at the \image naming it (a figure's alone is listed in Dependencies). */
             const litryn_native_scene *scene =
