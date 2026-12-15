@@ -14,6 +14,7 @@ export interface VisualInputDeps {
         SessionService,
         | 'current'
         | 'busy'
+        | 'disconnected'
         | 'pending'
         | 'querying'
         | 'sourceBoundary'
@@ -124,6 +125,16 @@ export function settling(v: VisualInput) {
     );
 }
 
+/** A command that carried `text` in `document` was not taken: the text is kept, ahead of what was
+ * typed after it, also when the continuation that sent it has ended meanwhile, as when the person
+ * went on in Source while it was in flight. */
+export function notTaken(v: VisualInput, reason: string, text: string, document: string) {
+    const { continuation } = v.state;
+    if (continuation.open) return interrupt(v, reason, text);
+    if (text && v.deps.session.current?.document === document)
+        continuation.recovery = text + continuation.recovery;
+}
+
 /** What ends a continuation when the person does it, not when a command in its turn does. */
 const OWN = ['source-input', 'selection-changed'];
 
@@ -139,7 +150,6 @@ export function interrupt(v: VisualInput, reason: string, uncertain = '') {
     // Once that ownership ends, remove it without cancelling the replacement.
     const p = preview(v);
     if (p && !p.isActive()) p.retire(p.publication);
-    if (continuation.recovery || continuation.recoveryActions.length)
-        v.deps.message(say('input.text-kept'));
+    if (continuation.kept) v.deps.message(say('input.text-kept'));
     else if (dropped) v.deps.message(say('input.command-again'));
 }

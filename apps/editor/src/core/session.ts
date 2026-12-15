@@ -39,6 +39,8 @@ type Fields = Pick<
     | 'current'
     | 'busy'
     | 'disconnected'
+    | 'unjoined'
+    | 'unanswered'
     | 'pending'
     | 'pendingBytes'
     | 'wantedRender'
@@ -137,6 +139,8 @@ async function connect(s: Session, takeover: boolean) {
         state.current = await deps.post('lease', { takeover });
         await licenseEmbedding(s, loadLicences(browserStorage()));
         state.disconnected = false;
+        state.unjoined = null;
+        state.unanswered = null;
         deps.source.create(state.current.projection);
         deps.input.watchInput();
         // Every document opens on its canvas; a reconnection never replaces the person's view.
@@ -207,6 +211,8 @@ function fields(state: SessionState): Fields {
         'current',
         'busy',
         'disconnected',
+        'unjoined',
+        'unanswered',
         'pending',
         'pendingBytes',
         'wantedRender',
