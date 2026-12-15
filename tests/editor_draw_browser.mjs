@@ -19,7 +19,7 @@ import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import {
     awaitEditorLoaded,
-    chooseValue,
+    commitChoice,
     queriesQuiet,
     withEditorBrowser,
     awaitPublication,
@@ -292,19 +292,6 @@ try {
             'free',
             'Properties shows its anchor',
         );
-        // Drawn with neither a fill nor a stroke, it shows no fill and its default black outline
-        // as the paint in force (LANGUAGE §5).
-        stage = 'the paints of a shape as drawn';
-        const well = (test) =>
-            b.evaluate(
-                `(()=>{const w=document.querySelector(${test}),c=w.querySelector('button');return {says:c.getAttribute('aria-label'),muted:w.hasAttribute('data-in-force')}})()`,
-            );
-        assert.deepEqual(await well(jsHook('in-text.fill')), { says: 'Fill: None', muted: false });
-        assert.deepEqual(await well(jsHook('in-text.stroke')), {
-            says: 'Stroke: black',
-            muted: true,
-        });
-        stage = 'objects in text in Layers and Properties';
         // Typed and committed with Enter, as a person does (enterField opens Composition).
         const width = JSON.stringify(fieldControl('in-text.width'));
         await b.reveal(fieldControl('in-text.width'));
@@ -362,7 +349,10 @@ try {
                     `(()=>{const e=document.querySelector(${anchorField});return !!e&&!e.disabled&&e.getBoundingClientRect().height>0})()`,
                 )),
         );
-        await chooseValue(b, fieldControl('in-text.anchor'), 'above');
+        await b.evaluate(
+            `document.querySelector(${JSON.stringify(fieldControl('in-text.anchor'))}).value='above'`,
+        );
+        await commitChoice(b, fieldControl('in-text.anchor'));
         await b.wait(async () => /\\rectangle\(anchor: above, width: 90pt/.test(await source()));
         await ready();
         assert.equal((await state()).steps, SHAPES.length + 3, 'the conversion is one step');

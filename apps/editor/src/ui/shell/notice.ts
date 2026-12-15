@@ -6,10 +6,13 @@
 import type { MessageKind } from '../../messages/say';
 
 /** Where the person works: the page's caret, else the selected object's handles, in the page
- * frame's window; or the caret in `source`, Source's pane. */
-export function placeOf(frame: HTMLIFrameElement, page: boolean, source: Element): DOMRect | null {
+ * frame's window; or Source's caret (`cursor`). */
+export function placeOf(
+    frame: HTMLIFrameElement,
+    page: boolean,
+    cursor: Element | null,
+): DOMRect | null {
     if (!page) {
-        const cursor = source.querySelector('.cm-cursor-primary, .cm-cursor');
         const r = cursor?.getBoundingClientRect();
         return r && r.height ? r : null;
     }
@@ -32,28 +35,12 @@ export function placeOf(frame: HTMLIFrameElement, page: boolean, source: Element
     return new DOMRect(box.left + left, box.top + top, right - left, bottom - top);
 }
 
-/** From `pane`'s left to its right, less the side panels, which stand over it in a narrow window. */
-function clearOfPanels(pane: Element) {
-    let { left, right } = pane.getBoundingClientRect();
-    const middle = (left + right) / 2;
-    const workspace = pane.closest('#authoring-workspace');
-    for (const panel of workspace?.querySelectorAll('#pages-panel, #publishing-panel') ?? []) {
-        const r = panel.getBoundingClientRect();
-        if (!r.width) continue;
-        if (r.left > middle) right = Math.min(right, r.left);
-        else left = Math.max(left, r.right);
-    }
-    return { left, right };
-}
-
-/** Shows `text` as a message of `kind`, beside `at` for a refusal that has a place, within the
- * pane that holds it (`pane`): never over the side panels, whose controls it would cover. */
+/** Shows `text` as a message of `kind`, beside `at` for a refusal that has a place. */
 export function showNotice(
     notice: HTMLElement,
     text: string,
     kind: MessageKind,
     at: DOMRect | null,
-    pane: Element,
 ) {
     notice.textContent = text;
     notice.title = text;
@@ -66,10 +53,9 @@ export function showNotice(
         return;
     }
     const gap = 6,
-        { left, right } = clearOfPanels(pane),
-        width = Math.min(360, right - left - 16);
+        width = Math.min(360, window.innerWidth - 16);
     notice.style.maxWidth = `${width}px`;
-    notice.style.left = `${Math.max(left + 8, Math.min(at!.left, right - width - 8))}px`;
+    notice.style.left = `${Math.max(8, Math.min(at!.left, window.innerWidth - width - 8))}px`;
     // Below the place, or above it when the window ends first.
     const below = at!.bottom + gap;
     notice.style.top = `${below + 60 > window.innerHeight ? Math.max(8, at!.top - gap - 48) : below}px`;

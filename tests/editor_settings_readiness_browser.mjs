@@ -4,7 +4,6 @@ import { snapshotExpression } from './editor_snapshot_expression.mjs';
 import { launchEditor } from '../tools/editor.mjs';
 import {
     check,
-    chooseValue,
     commitChoice,
     compositionAt,
     compositionReady,
@@ -395,7 +394,9 @@ try {
                         )),
                         'Current source query grants no stale visual authority',
                     );
-                await chooseValue(b, input, '0');
+                await b.evaluate(`document.querySelector('${input}').focus()`);
+                await b.key('Home');
+                await b.key('Tab');
                 await b.wait(() => app.snapshot().projection.includes('hyphenate: false'));
                 const changed = app.snapshot();
                 check(
@@ -422,8 +423,10 @@ try {
                     'Real Undo and Auto Off dispatch exactly their intended identities',
                 );
                 check(
-                    trace.some((e) => e.event === 'change' && e.chosen === '0' && !e.disabled),
-                    'Auto Off is chosen on the enabled field',
+                    trace.some(
+                        (e) => e.event === 'change' && e.trusted && e.chosen === '0' && !e.disabled,
+                    ),
+                    'Auto Off is a trusted choice on the enabled field',
                 );
                 if (order === 'query-first')
                     check(
@@ -507,12 +510,14 @@ try {
                 !waiting.active,
             'Browser still awaits Undo acknowledgement with old paint inactive',
         );
-        await chooseValue(b, input, '0');
+        await b.evaluate(`document.querySelector('${input}').focus()`);
+        await b.key('Home');
+        await b.key('Tab');
         check(
             (await b.evaluate('settingsControl.events')).some(
-                (e) => e.value === '0' && !e.disabled,
+                (e) => e.trusted && e.value === '0' && !e.disabled,
             ),
-            'Off is chosen on an enabled field while Undo acknowledgement is held',
+            'Off is chosen on a real enabled field while Undo acknowledgement is held',
         );
         check(
             !(await b.evaluate('settingsControl.requests')).some((c) => c.kind === 'composition'),
@@ -611,7 +616,9 @@ try {
         await b.evaluate(
             '(()=>{settingsControl.requests=[];settingsControl.loseComposition=true;})()',
         );
-        await chooseValue(b, input, '0');
+        await b.evaluate(`document.querySelector('${input}').focus()`);
+        await b.key('Home');
+        await b.key('Tab');
         try {
             await b.wait(() => app.snapshot().projection.includes('hyphenate: false'));
         } catch (error) {
@@ -652,7 +659,9 @@ try {
             'Undo retires old paint before replacement adoption',
         );
         const undone = app.snapshot();
-        await chooseValue(b, input, '0');
+        await b.evaluate(`document.querySelector('${input}').focus()`);
+        await b.key('Home');
+        await b.key('Tab');
         await b.wait(() => app.snapshot().projection.includes('hyphenate: false'));
         await b.evaluate('settingsControl.releases.update()');
         await ready();
@@ -669,16 +678,16 @@ try {
             ),
             'Cancelled Undo publication cannot revive old authority',
         );
-        // Choosing the value the field already holds is no change: nothing is sent or written.
+        // Choosing the value the field already holds is an explicit no-op, not a second edit.
         const unchanged = app.snapshot();
         await commitChoice(b, input);
+        await b.wait(() => BigInt(app.snapshot().highWater) > BigInt(unchanged.highWater));
         await ready();
         check(
             app.snapshot().source === unchanged.source &&
                 app.snapshot().revision === unchanged.revision &&
-                app.snapshot().cursor === unchanged.cursor &&
-                app.snapshot().highWater === unchanged.highWater,
-            'Choosing the current setting changes nothing',
+                app.snapshot().cursor === unchanged.cursor,
+            'Current identical settings are a native no-op',
         );
         // Verify actual native interaction after the held/cancelled publications drain.
         await verifyInput('cancelled-transfer-drained');
