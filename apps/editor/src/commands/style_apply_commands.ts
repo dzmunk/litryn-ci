@@ -57,7 +57,7 @@ function styleText(context: CommandContext, arg: unknown) {
 
 /** The story of the page's caret, else of the selected text frame, else the one the session
  * shows (Show story), else the only story. */
-function storyOf(context: CommandContext): string | null {
+export function storyOf(context: CommandContext): string | null {
     const graph = context.state().model.publishing?.graph;
     if (!graph) return null;
     const known = (id: string | null | undefined) =>
