@@ -303,7 +303,8 @@ turned line is never signed or moved.
 - A point is in a turned cell only inside its quadrilateral (signed 128-bit cross products), its
   nearer edge along the turned block axis; at a shared boundary the earlier cluster's end wins.
 - A turned cell's first region equals its turned bounds (`litryn_turn_bounds`), checked at decoding.
-  An empty path line holds no caret; Up and Down use the unturned x.
+  An empty turned line has one caret and an outline region with no cluster, which a click takes; Up
+  and Down use the unturned x.
 
 ### Graphemes of several cells
 
@@ -331,7 +332,8 @@ classified again. `litryn_edit_unit(stop, unit)`
 (`litryn_native_edit_unit_range`) answers the word (0), sentence (1) or paragraph (2): a word keeps
 to its target (broken across lines, it is one), a sentence or paragraph crosses targets; generated
 text is never selected. `litryn_edit_unit_step` gives Ctrl+Down and Ctrl+Up,
-`litryn_edit_target_edge` a target's first or last stop for Ctrl+A. Each is O(unit + log n) charged
+`litryn_edit_target_edge` a target's first or last stop for Ctrl+A, `litryn_edit_target_place` the
+stop at a logical position of a target, for a press that waits for an edit. Each is O(unit + log n) charged
 visits without allocation.
 
 Oracles: `tests/native_inspection_wasm.mjs`, `tests/native_edit_wasm.mjs`,
@@ -678,7 +680,7 @@ PDF/UA or another certification; no validator has run.
 | Document | `Document`; `/Lang`, `/MarkInfo << /Marked true >>`, `/StructTreeRoot` |
 | `\document(title:, author:, description:, keywords:)` | Info `/Title`, `/Author`, `/Subject`, `/Keywords`; with a title `/DisplayDocTitle true` |
 | Page numbering | `/PageLabels` ranges where style or prefix changes or the count jumps; none for 1, 2, 3 |
-| Headings | `H1` to `H6`; each read heading a bookmark (`/Outlines`) titled with its plain text, nested under the nearest earlier lower level, open, `/XYZ` to its first line; none overset, non-printing or under an empty clip |
+| Headings | `H1` to `H6`; each read heading a bookmark (`/Outlines`) titled with its plain text, nested under the nearest earlier lower level, open, `/XYZ` to its first line; none overset, non-printing, under an empty clip or with no text |
 | Prose, `\block`, `\contents` entries | `P`, `/Lang` where it differs |
 | Text after a block inside its paragraph ([LANGUAGE](LANGUAGE.md#blocks-inside-a-paragraph)) | A sibling `P` whose user property `Continues` is true (`/MarkInfo` adds `/UserProperties true`); ordinary after a block opening its paragraph |
 | `\verbatim`; `\quote` | `Code`; `BlockQuote` |

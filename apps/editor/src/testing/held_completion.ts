@@ -10,10 +10,13 @@ import { createVisualInputService } from '../core/visual_input';
 
 Object.assign(globalThis, { window: globalThis, location: { href: 'http://editor.test/' } });
 
-/** The page shown: its revision, its publication, whether pages are pending and whether its
- * selection is a range. */
+/** A press on the page: the name of the text it is on, and whether that text has gone. */
+type Press = { on: string; gone?: boolean };
+
+/** The page shown: its revision, its publication, whether pages are pending, whether its
+ * selection is a range, and the text last pressed. */
 function shownPage() {
-    const shown = { pending: true, publication: 1, revision: 1, range: false };
+    const shown = { pending: true, publication: 1, revision: 1, range: false, at: '' };
     const snapshot = () => ({
         document: 'd',
         revision: String(shown.revision),
@@ -28,8 +31,10 @@ function shownPage() {
     const win = {
         litrynPreview: {
             // A caret key carried: Ctrl+A makes the range, another leaves a caret.
-            moveCaret: (_: string, move: { key: string }) => {
-                shown.range = move.key === 'a';
+            moveCaret: (_: string, move: { key: string; shift: boolean; press?: Press }) => {
+                if (move.press?.gone) return false;
+                if (move.press) shown.at = move.press.on;
+                shown.range = move.key === 'a' || (!!move.press && move.shift);
                 return true;
             },
             get publication() {
@@ -127,6 +132,8 @@ const facade = (s: ReturnType<typeof createSessionState>, command: unknown) => (
     disconnected: false,
     wantedRender: false,
     pending: s.state.pending,
+    following: s.state.following,
+    follow() {},
     sourceBoundary: 0,
     settled: () => settled(s),
     waitSlot: () => untilSlot(s),
@@ -144,7 +151,7 @@ function answering({ shown, snapshot }: Page, s: Session, landed: string[], adop
         const typed = sent.action
             ? `action ${sent.action} ${sent.target?.[5] ?? ''}`.trim()
             : sent.text || 'nothing';
-        const done = kind === 'visual' ? typed : kind;
+        const done = (kind === 'visual' ? typed : kind) + (shown.at && ` at ${shown.at}`);
         landed.push(shown.range && kind !== 'undo' ? `over the range: ${done}` : done);
         s.state.busy = true;
         await pause(5);
@@ -173,6 +180,30 @@ async function reading(s: Session, revision: number) {
     await Promise.all([panel, queryRecoveryFiles(s, 'd', String(revision))]);
     await pause(60);
 }
+
+/** Edits as the page sends them. */
+const sending = ({ win, target }: Page) => ({
+    /** A key: handed over while the editor says so, else submitted. */
+    type(text: string, action = 0) {
+        const bridge = window.litrynEditorFrame!;
+        if (bridge.continuing(win) || bridge.settling(win))
+            bridge.pending(win, action ? 'action' : 'text', action || text);
+        else void bridge.submit(win, target(), action, text, true);
+    },
+    /** A press on the page while what is typed lands. */
+    press(on: string, shift = false, gone = false) {
+        window.litrynEditorFrame!.pending(win, 'move', {
+            key: 'press',
+            shift,
+            unit: false,
+            press: { on, gone },
+        });
+    },
+    /** A paste, a line break or a deletion by word, submitted. */
+    submit(text: string, action = 0, word = false) {
+        void window.litrynEditorFrame!.submit(win, target(), action, text, !!action, word);
+    },
+});
 
 /** The page with its completion in flight, or with `quiet` nothing in flight. */
 export async function completing(commandsOver = noCommands, quiet = false) {
@@ -217,20 +248,19 @@ export async function completing(commandsOver = noCommands, quiet = false) {
         commands,
         input,
         win,
+        target,
         bridge: window.litrynEditorFrame!,
-        // An edit as the page sends it: handed over while the editor says so, else submitted.
-        type(text: string, action = 0) {
-            const bridge = window.litrynEditorFrame!;
-            if (bridge.continuing(win) || bridge.settling(win))
-                bridge.pending(win, action ? 'action' : 'text', action || text);
-            else void bridge.submit(win, target(), action, text, true);
-        },
+        ...sending(page),
         read: () => reading(s, shown.revision),
+        // Nothing typed waits any longer.
+        async rest() {
+            for (let i = 0; i < 40 && (i < 4 || input.continuation.open); ++i) await pause(20);
+        },
         // The completion answered, then every page that brings.
         async end() {
             held.reply();
             s.state.busy = false;
-            for (let i = 0; i < 40 && (i < 4 || input.continuation.open); ++i) await pause(20);
+            await this.rest();
         },
     };
 }

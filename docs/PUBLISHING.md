@@ -1360,7 +1360,10 @@ the paragraph-local edit again.
   Under verify its records are built as well and a piece or base differing from theirs refuses. Its
   cells and regions are taken, moved by one difference per kind, when the line is
   proved to read the same chunks at the same places with equal cluster count and logical length, its
-  block start, baseline and end moved by one amount. Taken regions and cells stand as ranges of the
+  block start, baseline and end moved by one amount. So are the lines of a page that matched the last
+  display's while its semantic signature did not, each against the line at its place there
+  (`litryn_line_moves_add_pages`): the page after a paragraph being typed in reads that paragraph's
+  end, and only its first line is new. Taken regions and cells stand as ranges of the
   last capture's chunks, one range for consecutive lines moved alike, admitted by each range's
   extent and line boxes (moved with it, or a column holding its cells' height) rather than record
   by record; the indexes count the records they still read (`checked_regions`, `checked_cells`). Gap placements, empty paragraphs and
@@ -1397,7 +1400,8 @@ the paragraph-local edit again.
 The common keystroke, a character typed or deleted inside one paragraph, or a paragraph split or
 two joined, is taken without visiting other paragraphs' records when the paragraphs it replaced,
 [p, p + m) of the last build, became [p, p + n) of this one (one character: m = n = 1; Enter
-inside a paragraph: m = 1, n = 2; Backspace at a paragraph's start: m = 2, n = 1) and their lines
+inside a paragraph: m = 1, n = 2; Backspace at a paragraph's start: m = 2, n = 1; paragraphs added
+or taken away whole: an unchanged one beside them is in the range on both sides) and their lines
 keep their count and places. Two exact proofs; when either fails the full build runs unchanged:
 
 1. *Structural*: every paragraph outside the range has the last build's records, at its index
@@ -1432,9 +1436,9 @@ mark to a later paragraph, and the lists past it are the last ones with each tag
 logical position moved. A link or span reaching either end, or a language read past the range
 that changed, collects them whole. The snapshot's `paragraphEdits` counts each story's outcome
 (`litryn_paragraph_edit_outcome`: none, taken, or the first failed part), the composer's
-(`litryn_paragraph_splice`) and each stage that took it (`litryn_paragraph_stage`). A Text's kept
-admission answer is no authority: a text edit re-runs the scoped query when planned, and verify
-queries every Text.
+(`litryn_paragraph_splice`), each stage that took it (`litryn_paragraph_stage`) and the paragraphs
+whose semantic lists were made rather than moved. A Text's kept admission answer is no authority: a
+text edit re-runs the scoped query when planned, and verify queries every Text.
 
 The compile builds one graph (`litryn_publication_compile_request.counted`). When the last ready
 composition continued a flow, grew a frame or placed text written in text, stood no object with a
@@ -1549,9 +1553,10 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   The packet units' bytes are the publication's inspection and interaction records encoded, so the
   worker keeps only their lengths: a new unit is made without its bytes, those of a kept unit go once
   the response is written, a reference needs none, and a unit written literally is encoded again
-  from the current publication's records sixteen pages at a time as the writer reaches it
-  (`litryn_native_publication_piece_bytes`), the previous sixteen pages' let go, so the packet never
-  stands whole in memory. A repainted page's paint becomes its retained unit as the SVG writer
+  from the current publication's records as the writer reaches it
+  (`litryn_native_publication_piece_bytes`): with the rest of its page, or, where the writer reads on
+  from page to page, with up to sixteen pages at a time. The last call's are let go, so the packet
+  never stands whole in memory. A repainted page's paint becomes its retained unit as the SVG writer
   finishes the page and is taken out of the SVG then (`litryn_text_svg_paging.take`), so the SVG
   never holds every page's paint beside those units. A unit's bytes, kept or encoded again,
   are only ever its own publication's: a render is never replayed, and a render of an older

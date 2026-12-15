@@ -932,6 +932,151 @@ static bool sections_refer_to_retained_units(void)
     return true;
 }
 
+/* Pieces of the snapshot standing with bytes now. */
+static size_t pieces_held(const litryn_live_snapshot *snap)
+{
+    size_t held = 0;
+    for (size_t k = 0; k < snap->piece_count; ++k)
+    {
+        held += snap->pieces[k].bytes != NULL;
+    }
+    return held;
+}
+
+/* A packet unit read alone is encoded with the rest of its page and no other page, however long
+ * the document; a whole output read in order is encoded several pages at a time. Either way the
+ * bytes are the same. */
+static bool unit_read_encodes_its_page(void)
+{
+    static const size_t lengths[2] = {150, 600};
+    size_t alone[2] = {0};
+    for (size_t d = 0; d < 2; ++d)
+    {
+        size_t n = (size_t)snprintf(source, CAP, "\\paginate(body){");
+        for (size_t p = 0; p < lengths[d]; ++p)
+        {
+            n += (size_t)snprintf(source + n, CAP - n,
+                                  "Paragraph %03zu of the body has enough words to wrap across "
+                                  "several lines of its generated page, and then a few more.\n\n",
+                                  p);
+        }
+        n += (size_t)snprintf(source + n, CAP - n, "}\n");
+        session t = {0};
+        t.native = session_native;
+        t.native.reuse_plans = true;
+        t.native.update_sections = true;
+        t.native.publication_reuse = LITRYN_PUBLICATION_REUSE_ON;
+        t.native.retention_allocator = litryn_allocator_system();
+        t.policy = session_policy();
+        t.policy.native = &t.native;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t.memory), 8, &t.policy,
+                                                      source, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+              t.report.phase == LITRYN_LIVE_READY);
+        litryn_live_snapshot snap;
+        CHECK(litryn_editor_session_snapshot(t.s, &snap) == LITRYN_OK);
+        const size_t held = pieces_held(&snap);
+        /* In order: every piece's bytes, kept to compare. */
+        unsigned char *whole = malloc(snap.sections_length);
+        CHECK(whole);
+        size_t first = SIZE_MAX, last = 0;
+        for (size_t k = 0; k < snap.piece_count; ++k)
+        {
+            first = !snap.pieces[k].bytes && first == SIZE_MAX ? k : first;
+            last = snap.pieces[k].bytes ? last : k;
+        }
+        size_t calls = 0, released = 0, most = 0;
+        for (size_t k = 0; k < snap.piece_count; ++k)
+        {
+            if (!snap.pieces[k].bytes)
+            {
+                ++calls;
+                CHECK(litryn_live_snapshot_piece_bytes(&snap, k) == LITRYN_OK);
+                const size_t made = pieces_held(&snap) - held;
+                most = made > most ? made : most;
+                released += made;
+            }
+            CHECK(snap.pieces[k].bytes);
+            memcpy(whole + snap.pieces[k].at, snap.pieces[k].bytes, snap.pieces[k].length);
+        }
+        litryn_native_edit_view set;
+        CHECK(litryn_native_edit_get(snap.interaction, &set) == LITRYN_OK);
+        const size_t pages = set.pages;
+        CHECK(released && pages > 4 && calls < pages);
+        /* The first page's, far from the last read, then the last page's last: each with the rest
+         * of its own page and nothing of another. */
+        CHECK(litryn_live_snapshot_piece_bytes(&snap, first) == LITRYN_OK);
+        alone[d] = pieces_held(&snap) - held;
+        CHECK(alone[d] > 2 && alone[d] < most);
+        CHECK(litryn_live_snapshot_piece_bytes(&snap, last) == LITRYN_OK);
+        CHECK(pieces_held(&snap) - held == 1);
+        for (size_t k = 0; k < snap.piece_count; ++k)
+        {
+            CHECK(!snap.pieces[k].bytes ||
+                  !memcmp(whole + snap.pieces[k].at, snap.pieces[k].bytes, snap.pieces[k].length));
+        }
+        printf(
+            "  %zu paragraphs, %zu pages: %zu units, read in order in %zu calls; one alone %zu\n",
+            lengths[d], pages, released, calls, alone[d]);
+        free(whole);
+        session_close(&t);
+    }
+    CHECK(alone[0] == alone[1]);
+    puts("PASS a unit read alone encodes its page alone, at two document lengths");
+    return true;
+}
+
+static size_t reuse_tuple(litryn_editor_session *s, const char *name, size_t *out, size_t count);
+
+/* An edit makes the semantic lists of the paragraphs it changes alone: none for a letter, which
+ * moves the last ones, and for a paragraph added or taken away whole its own and the one beside
+ * it, whatever the document's length. */
+static bool an_edit_collects_its_paragraphs(void)
+{
+    static const size_t lengths[2] = {40, 200};
+    for (size_t d = 0; d < 2; ++d)
+    {
+        size_t n = (size_t)snprintf(source, CAP, "\\paginate(body){");
+        for (size_t p = 0; p < lengths[d]; ++p)
+        {
+            n += (size_t)snprintf(source + n, CAP - n,
+                                  "Paragraph %03zu of the body has enough words to wrap across "
+                                  "several lines of its generated page, and then a few more.\n\n",
+                                  p);
+        }
+        n += (size_t)snprintf(source + n, CAP - n, "End.}\n");
+        session t = {0};
+        t.native = session_native;
+        t.native.reuse_plans = true;
+        t.native.update_sections = true;
+        t.native.publication_reuse = LITRYN_PUBLICATION_REUSE_ON;
+        t.native.retention_allocator = litryn_allocator_system();
+        t.policy = session_policy();
+        t.policy.native = &t.native;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t.memory), 8, &t.policy,
+                                                      source, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+              t.report.phase == LITRYN_LIVE_READY);
+        size_t counts[22];
+        CHECK(reuse_tuple(t.s, "paragraphEdits", counts, 22) == 22 && counts[21] == lengths[d] + 1);
+        const size_t letter = offset_of(t.s, "Paragraph 020") + 13;
+        CHECK(session_edit(&t, letter, letter, "x"));
+        CHECK(reuse_tuple(t.s, "paragraphEdits", counts, 22) == 22 && counts[21] == 0);
+        static const char added[] = "One more.\n\n";
+        const size_t at = offset_of(t.s, "Paragraph 030");
+        CHECK(session_edit(&t, at, at, added));
+        CHECK(reuse_tuple(t.s, "paragraphEdits", counts, 22) == 22 && counts[21] == 2);
+        CHECK(equals_cold(t.s, &t.report));
+        CHECK(session_edit(&t, at, at + sizeof(added) - 1, ""));
+        CHECK(reuse_tuple(t.s, "paragraphEdits", counts, 22) == 22 && counts[21] == 1);
+        CHECK(equals_cold(t.s, &t.report));
+        session_close(&t);
+        CHECK(!t.memory.live_count && !t.memory.metadata_error);
+    }
+    puts("PASS an edit makes the semantic lists of its own paragraphs, at two document lengths");
+    return true;
+}
+
 /* The units of `kind` in a whole sections output, in directory order: [start, end) pairs. */
 static bool kind_units(const litryn_vector *whole, unsigned kind, litryn_vector *out)
 {
@@ -960,8 +1105,6 @@ static bool kind_units(const litryn_vector *whole, unsigned kind, litryn_vector 
     CHECK(at == whole->length - directory);
     return true;
 }
-
-static size_t reuse_tuple(litryn_editor_session *s, const char *name, size_t *out, size_t count);
 
 /* A paragraph inserted changes the snapshot's typography context units of its own contexts and no
  * other: each other unit keeps its bytes as written before, a piece of the output rather than
@@ -1647,6 +1790,14 @@ static bool elsewhere_pages(void)
                                                   text, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
     CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
           t.report.phase == LITRYN_LIVE_READY);
+    /* A letter ending each paragraph: one that ends its page is read by the next page too. */
+    for (int p = 1; p < 60; ++p)
+    {
+        char next[32];
+        (void)snprintf(next, sizeof(next), "\n\nParagraph %d ", p);
+        const size_t end = offset_of(t.s, next);
+        CHECK(session_edit(&t, end, end, "z"));
+    }
     CHECK(session_edit(&t, offset_of(t.s, "Paragraph 30 "), offset_of(t.s, "Paragraph 30 "), "x"));
     CHECK(
         session_edit(&t, offset_of(t.s, "Paragraph 31 "), offset_of(t.s, "Paragraph 31 ") + 1, ""));
@@ -1690,7 +1841,7 @@ static bool elsewhere_pages(void)
     CHECK(equals_cold(t.s, &t.report));
     session_close(&t);
     CHECK(!t.memory.live_count && !t.memory.metadata_error);
-    printf("PASS pages passed through elsewhere: four edits cold-equal, %zu allocation failures "
+    printf("PASS pages passed through elsewhere: 62 edits cold-equal, %zu allocation failures "
            "leave no leak\n",
            sites);
     return true;
@@ -2921,6 +3072,49 @@ static bool page_references_settle(void)
     CHECK(!memory.live_count && !memory.metadata_error);
     puts("PASS page references settle: one source, one layout, across a gained page; an "
          "oscillation is located");
+    return true;
+}
+
+/* A change of hyphenation's word rules alone breaks the lines again, in text with one plan store (a
+ * story in a fixed frame is never sized): shaping reads no such rule and keeps every paragraph. */
+static bool hyphenation_rules_follow_edits(void)
+{
+    static const char text[] =
+        "\\style(body, align: justify, hyphenate: true, hyphenate-min-word: 5)\n"
+        "\\story(s, text-style: body, through: [f]){Extraordinary communications concerning "
+        "international organizations demonstrate considerable misunderstanding regarding "
+        "institutional responsibilities.\n\nThe river widens below the weir.}\n"
+        "\\page(p, size: a6){\\frame(f, x: 10mm, y: 10mm, width: 38mm, height: 100mm)}\n";
+
+    static const struct
+    {
+        const char *before, *text;
+        size_t removed;
+    } edits[] = {{"hyphenate-min-word: ", "15", 1},
+                 {"hyphenate-min-word: ", "5", 2},
+                 {"hyphenate-min-word: 5", ", hyphenate-after: 6", 0},
+                 {"hyphenate-after: 6", ", hyphenate-before: 6", 0},
+                 {"concerning", "x", 0}};
+
+    session t;
+    CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
+    size_t hyphens = SIZE_MAX;
+    for (size_t i = 0; i < sizeof(edits) / sizeof(*edits); ++i)
+    {
+        const size_t at = offset_of(t.s, edits[i].before);
+        CHECK(at != SIZE_MAX);
+        const size_t from = at + strlen(edits[i].before);
+        CHECK(session_edit(&t, from, from + edits[i].removed, edits[i].text));
+        if (t.report.automatic_candidates == hyphens && i + 1 < sizeof(edits) / sizeof(*edits))
+        {
+            fprintf(stderr, "edit %zu left %zu candidates\n", i, hyphens);
+            CHECK(false);
+        }
+        CHECK(t.report.status == LITRYN_OK);
+        hyphens = t.report.automatic_candidates;
+    }
+    session_close(&t);
+    puts("PASS a change of hyphenation's word rules alone breaks a fixed frame's lines again");
     return true;
 }
 
@@ -6158,7 +6352,8 @@ int main(int argc, char **argv)
                     retained_blank_keeps_marker() && shared_values_invalidate() &&
                     value_functions_invalidate() && lua_arguments_read_values() &&
                     resources_invalidate() && cache_off() && retained_story_edits() &&
-                    sections_refer_to_retained_units() && moved_lines_keep_their_paint_units() &&
+                    sections_refer_to_retained_units() && unit_read_encodes_its_page() &&
+                    an_edit_collects_its_paragraphs() && moved_lines_keep_their_paint_units() &&
                     inserted_paragraph_keeps_other_context_units() &&
                     pending_pages_keep_their_paint() && pending_pages_copy_no_line() &&
                     pending_pages_keep_their_pictures() &&
@@ -6173,15 +6368,15 @@ int main(int argc, char **argv)
                     use_inputs_follow_the_inspector() && uses_placed_from_the_page() &&
                     lua_valued_options_follow_edits() && lua_text_stroke_follows_edits() &&
                     named_lists_follow_edits() && running_heads_by_owner() && reference_shows() &&
-                    page_references_settle() && page_references_across_stories() &&
-                    region_tops_follow_edits() && paginate_opening_tops() &&
-                    balanced_columns_follow_edits() && balanced_columns_mixed() &&
-                    split_lanes_follow_edits() && many_columns() && span_bands_follow_edits() &&
-                    span_chapters_follow_edits() && breaks_end_keeps() &&
-                    break_atoms_follow_edits() && balanced_lines_follow_edits() &&
-                    orphans_and_widows_default() && widows_end_a_column_early() &&
-                    hyphens_across_follow_edits() && endnotes_follow_edits() &&
-                    grid_follows_edits() && tabs_follow_direction() &&
+                    hyphenation_rules_follow_edits() && page_references_settle() &&
+                    page_references_across_stories() && region_tops_follow_edits() &&
+                    paginate_opening_tops() && balanced_columns_follow_edits() &&
+                    balanced_columns_mixed() && split_lanes_follow_edits() && many_columns() &&
+                    span_bands_follow_edits() && span_chapters_follow_edits() &&
+                    breaks_end_keeps() && break_atoms_follow_edits() &&
+                    balanced_lines_follow_edits() && orphans_and_widows_default() &&
+                    widows_end_a_column_early() && hyphens_across_follow_edits() &&
+                    endnotes_follow_edits() && grid_follows_edits() && tabs_follow_direction() &&
                     repeated_rows_follow_edits() && repeated_rows_never_fit() &&
                     footnotes_follow_edits() && footnoted_pages_follow_edits() &&
                     drop_caps_follow_direction() && anchored_wraps() &&

@@ -208,9 +208,12 @@ try {
                 `(()=>{const p=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)};})()`,
             ),
         );
-        const resumedPoint = await b.evaluate(
-            `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=await ${snapshotExpression('w')},v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),q=o=>Number(v.getBigInt64(o,true))/4294967296,base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if(n(at+32)!==8||(n(at+80)&2))continue;const svg=w.document.querySelectorAll('svg.page')[n(at+8)],p=new w.DOMPoint(q(at+48)+(q(at+64)-q(at+48))*.2,(q(at+56)+q(at+72))/2).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};}throw Error('Missing restored native location');})()`,
-        );
+        // Just past the story's eighth character, wherever it stands now.
+        const resumePoint = () =>
+            b.evaluate(
+                `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=await ${snapshotExpression('w')},v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),q=o=>Number(v.getBigInt64(o,true))/4294967296,base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if(n(at+32)!==8||(n(at+80)&2))continue;const svg=w.document.querySelectorAll('svg.page')[n(at+8)],p=new w.DOMPoint(q(at+48)+(q(at+64)-q(at+48))*.2,(q(at+56)+q(at+72))/2).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};}throw Error('Missing restored native location');})()`,
+            );
+        const resumedPoint = await resumePoint();
         await b.click(resumedPoint.x, resumedPoint.y);
         await b.wait(() =>
             b.evaluate(
@@ -220,9 +223,26 @@ try {
         await b.type('Q');
         await b.wait(() => app.snapshot().projection === inStory('XabcdefYQHello world.'));
         for (const letter of 'rst') await b.type(letter);
+        // Going to Source moves no caret of the page's: what still waits lands there.
         await click('.cm-content');
-        // The host's publication can be current before the page adopts the reply that made it
-        // (EDITOR_APP "Rendering ahead"): the page shows that revision's publication too.
+        await b.wait(() => app.snapshot().projection === inStory('XabcdefYQrstHello world.'));
+        await b.wait(() => app.snapshot().preview === 'current');
+        await b.wait(() =>
+            b.evaluate(
+                `(()=>{const p=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)};})()`,
+            ),
+        );
+        check(
+            await b.evaluate('!!document.activeElement.closest(".cm-editor")'),
+            'the letters landing leave the keyboard in Source',
+        );
+        const again = await resumePoint();
+        await b.click(again.x, again.y);
+        await b.type('u');
+        await b.wait(() => app.snapshot().projection === inStory('XabcdefYuQrstHello world.'));
+        for (const letter of 'vwx') await b.type(letter);
+        // Escape gives up what still waits.
+        await b.key('Escape');
         await b.wait(() => app.snapshot().preview === 'current');
         await b.wait(() =>
             b.evaluate(
@@ -235,10 +255,20 @@ try {
             ),
         );
         check(
-            app.snapshot().projection === inStory('XabcdefYQHello world.'),
+            app.snapshot().projection === inStory('XabcdefYuQrstHello world.'),
             'Interrupted continuation does not redirect queued text',
         );
         await click(hook('problems.toggle'));
+        // What could not be placed is there to read and copy, until it is dismissed (below).
+        const kept = () =>
+            b.evaluate(
+                `(()=>{const at=(name)=>document.querySelector('[data-test="problems.'+name+'"]');return{shown:at('unsent').getClientRects().length>0,text:at('unsent-text').value,keys:!at('unsent-keys').hidden}})()`,
+            );
+        check(
+            JSON.stringify(await kept()) ===
+                JSON.stringify({ shown: true, text: 'vwx', keys: false }),
+            'Problems shows the interrupted text',
+        );
         await click(hook('problems.recovery-bundle'));
         await b.wait(async () => {
             try {
@@ -272,8 +302,14 @@ try {
             'Recovery keeps exact acknowledged source',
         );
         check(
-            recovery.unsentVisualText === 'rst',
+            recovery.unsentVisualText === 'vwx',
             'Recovery retains each interrupted literal exactly once',
+        );
+        await click(hook('problems.unsent-dismiss'));
+        await b.wait(async () => !(await kept()).shown);
+        check(
+            await b.evaluate(`document.querySelector(${jsHook('status.notice')}).hidden`),
+            'Dismissed typing is not mentioned again',
         );
         await b.screenshot(
             `/tmp/litryn-editor-continuation-${b.firefox ? 'firefox' : 'chrome'}.png`,
