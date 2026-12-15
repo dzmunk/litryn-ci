@@ -106,10 +106,11 @@ static inline litryn_result litryn_native_edit_source_read(litryn_native_edit_so
     return LITRYN_OK;
 }
 
-/* Whether two captures' first `count` stop sources are equal, stop by stop, each holding at least
- * that many. */
-bool litryn_native_edit_sources_equal(const litryn_native_edit_capture *,
-                                      const litryn_native_edit_capture *, size_t count);
+/* Whether two edit captures hold equal cells and stop sources on the pages x's display `view`
+ * makes exact (NULL: every page, and as many of each), x holding none on another page. */
+bool litryn_native_edit_captures_equal(const litryn_native_edit_capture *x,
+                                       const litryn_native_edit_capture *y,
+                                       const litryn_text_display_view *view);
 
 /* What a page's inspection regions and editing cells read beyond its display records: the items
  * and mappings over its bytes (with their components, forwards, targets, authorities and source

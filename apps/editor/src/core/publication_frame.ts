@@ -10,6 +10,7 @@ import {
     frameTiming,
     installationEnded,
     markEditable,
+    openingScroll,
     type Publication,
 } from './publication_state';
 import { revealShell } from './shell_reveal';
@@ -112,7 +113,7 @@ async function loaded(p: Publication, candidate: HTMLIFrameElement, url: string,
     await deps.continueVisual();
 }
 
-/** The candidate becomes the shown frame at the old one's scroll position. */
+/** The candidate becomes the shown frame (`openingScroll`). */
 function replaceFrame(
     p: Publication,
     candidate: HTMLIFrameElement,
@@ -121,10 +122,8 @@ function replaceFrame(
     focused: boolean,
 ) {
     const { state, deps } = p;
-    const scroll = state.frame.contentWindow;
-    const x = scroll?.scrollX || 0,
-        y = scroll?.scrollY || 0;
-    const view = scroll?.litrynView?.state();
+    const [x, y] = openingScroll(p, url);
+    const view = state.frame.contentWindow?.litrynView?.state();
     state.adoptingFrame = true;
     try {
         state.frameResize.unobserve(state.frame);

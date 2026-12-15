@@ -1228,7 +1228,7 @@ try {
             assert.equal((await state()).steps, 0);
             if (!(await state()).authorized) await click(hook('scripts.trust'));
             await b.wait(async () => (await state()).authorized);
-            await ready();
+            await ready(true);
             const paragraphOriginal = await state();
             stage = 'current-proof';
             await openExport();
@@ -1890,7 +1890,7 @@ try {
             assert(!(await state()).trusted);
             if (!(await state()).authorized) await click(hook('scripts.trust'));
             await b.wait(async () => (await state()).authorized);
-            await ready();
+            await ready(true);
             const graphicOriginal = await state();
             const graphicFacts = () =>
                 b.evaluate(
