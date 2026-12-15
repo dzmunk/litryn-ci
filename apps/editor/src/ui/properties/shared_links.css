@@ -1,0 +1,12 @@
+.shared-links {
+    display: inline-flex;
+    align-items: center;
+    color: var(--c-accent);
+}
+.shared-links[hidden] {
+    display: none;
+}
+.shared-links svg {
+    width: var(--icon-xs);
+    height: var(--icon-xs);
+}
