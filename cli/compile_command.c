@@ -1891,7 +1891,8 @@ static int load_release_fonts(job *j)
     {
         memset(faces, 0, slots * sizeof(*faces));
         r = litryn_font_catalogue_named(j->allocator, j->authored, j->source, j->libraries,
-                                        view.font_count ? &view : NULL, named, &any);
+                                        view.font_count ? &view : NULL,
+                                        LITRYN_PUBLICATION_CODE_FAMILY, named, &any);
     }
     bool fallback = false;
     if (r == LITRYN_OK)
@@ -3005,6 +3006,7 @@ static int compose(job *j)
     j->policy = litryn_preview_policy(j->source, j->authored);
     j->policy.baseline.font_family = LITRYN_PUBLICATION_BASELINE_FAMILY;
     j->policy.baseline.font_family_length = strlen(LITRYN_PUBLICATION_BASELINE_FAMILY);
+    j->policy.baseline.code_family = j->fonts ? LITRYN_PUBLICATION_CODE_FAMILY : NULL;
     litryn_result r = compile_route(j);
     /* A file only Lua in text names is found missing once that Lua has run (LANGUAGE §9): each
      * round reads those the composed graph lists, or the one that stopped it, each tried once,
@@ -3252,6 +3254,17 @@ static bool pdfx_time(int64_t *out)
     return *epoch >= '0' && *epoch <= '9' && !*end && !errno && seconds <= 253402300799LL;
 }
 
+/* "header" or "footer" for the text of a page's header or footer, whose story ids end in the
+ * frame `@headerN` or `@footerN` that sets it; NULL for any other. */
+static const char *margin_story(const char *id)
+{
+    const char *last = strrchr(id, '/');
+    last = last ? last + 1 : id;
+    return strncmp(last, "@header", 7) == 0   ? "header"
+           : strncmp(last, "@footer", 7) == 0 ? "footer"
+                                              : NULL;
+}
+
 static int check(job *j)
 {
     const litryn_native_scene *scene = litryn_native_publication_scene(j->compiled.publication);
@@ -3276,7 +3289,15 @@ static int check(job *j)
     for (size_t i = 0; i < j->preflight.stories; ++i)
     {
         const unsigned f = j->preflight.flags[i] & ~(unsigned)LITRYN_NATIVE_PROOF_SEMANTIC;
-        if (f)
+        const char *margin = margin_story(view.stories[i].id);
+        if (f && margin)
+        {
+            report_in(j, view.stories[i].whole,
+                      "this %s blocks output: taller than its page's margin; shorten it, or "
+                      "enlarge the margin",
+                      margin);
+        }
+        else if (f)
         {
             report_in(j, view.stories[i].whole, "story %s blocks output:%s%s%s", view.stories[i].id,
                       f & LITRYN_NATIVE_PROOF_OVERSET ? " overset" : "",

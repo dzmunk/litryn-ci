@@ -88,3 +88,47 @@ test('numbering is written on its owner; a book says where its settings are', as
     );
     assert.deepEqual(book, { kind: 'refused', reason: 'In a book, front is chapter.litryn’s' });
 });
+
+test('Insert › Page Number writes the footer, or ends each text of the one there with the number', async () => {
+    const margins: unknown[] = [];
+    const events: unknown[] = [];
+    const { context, changes } = setup();
+    Object.assign(context, {
+        state: () => ({ model: { publishing: { graph: { outcome: 0, margins } } } }),
+        events: { emit: (...e: unknown[]) => events.push(e) },
+    });
+    const spec = (id: string) => pagePropertySpecs.find((s) => s.id === id)!;
+    await spec('insert.page-number').run!(context);
+    margins.push({
+        owner: 'document',
+        field: 'footer',
+        slots: [
+            { kind: 'unset', text: '' },
+            { kind: 'none', text: '' },
+            { kind: 'unset', text: '' },
+            { kind: 'unset', text: '' },
+            { kind: 'text', text: 'Draft' },
+        ],
+    });
+    await spec('insert.page-number').run!(context);
+    // A footer already written takes Properties' field; an unwritten header is written empty.
+    await spec('insert.footer').run!(context);
+    await spec('insert.header').run!(context);
+    const footer = { kind: 'margin-text', owner: '', field: 'footer' };
+    assert.deepEqual(changes, [
+        { ...footer, slots: [{ text: '\\page-number' }, null, null, null, null] },
+        { ...footer, slots: [null, 'none', null, null, { text: 'Draft \\page-number' }] },
+        {
+            kind: 'margin-text',
+            owner: '',
+            field: 'header',
+            slots: [{ text: '' }, null, null, null, null],
+        },
+    ]);
+    assert.deepEqual(events, [
+        ['show-document'],
+        ['edit-margin-text', 'footer'],
+        ['show-document'],
+        ['edit-margin-text', 'header'],
+    ]);
+});

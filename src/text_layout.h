@@ -20,6 +20,8 @@ void litryn_text_layout_reuse_destroy(litryn_paragraph_reuse *);
 void litryn_text_layout_reuse_identities(litryn_paragraph_reuse *, litryn_u64 base, litryn_u64 end);
 /* See litryn_paragraph_reuse_partner. */
 void litryn_text_layout_reuse_partner(litryn_paragraph_reuse *, litryn_paragraph_reuse *);
+/* See litryn_paragraph_reuse_join. */
+void litryn_text_layout_reuse_join(litryn_paragraph_reuse *, litryn_paragraph_reuse *);
 #endif
 
 typedef enum litryn_text_layout_phase
@@ -102,6 +104,9 @@ typedef struct litryn_text_layout_frames
      * none. */
     const unsigned char *cells;
     const litryn_layout_unit *row_heights;
+    /* Optional with cells, two per input paragraph: the space above the table it opens and below
+     * the one it closes (litryn_paragraph_flow.table_spaces). NULL: none. */
+    const litryn_layout_unit *table_spaces;
     /* Optional with cells, one per input paragraph: its row's part of its table, header or
      * footer rows repeated after every break (litryn_paragraph_flow.row_roles). NULL: none. */
     const unsigned char *row_roles;
@@ -315,6 +320,13 @@ typedef struct litryn_text_layout_request
      * local_was there (litryn_paragraph_optimizer_request.local_edit). */
     bool local_edit;
     size_t local_paragraph, local_count, local_was;
+    /* With reuse and frames, optional: the layout goes on only while the lines of input paragraph
+     * `hold_paragraph` stand as the last ones wherever it is placed
+     * (litryn_paragraph_optimizer_request.hold); otherwise it stops once the lines are chosen,
+     * with no display (the report's placement_stopped). */
+    bool hold;
+    size_t hold_paragraph;
+    litryn_layout_unit hold_measure;
     /* Optional synchronous observational notification; cannot mutate/reenter
      * layout. No pointer retained. The core reads no clock or platform state. */
     void (*observe_phase)(void *, litryn_text_layout_phase);
@@ -412,7 +424,12 @@ typedef struct litryn_text_layout_report
     bool optimized;
     bool line_oriented; /* Explicit authored story policy, not a typing fallback. */
     bool configured, justified, unavailable_policy;
-    bool placement_stopped; /* The request's placed said stop (litryn_text_layout_request). */
+    /* The request's placed said stop, or the paragraph it holds changed its lines
+     * (litryn_text_layout_request). */
+    bool placement_stopped;
+    /* With frames, the one measure their text has (litryn_paragraph_optimizer_report); else zero.
+     */
+    litryn_layout_unit flow_measure;
     bool overset;
     /* With overset frames, the logical start of the paragraph holding the text's first unplaced
      * line; SIZE_MAX otherwise. */

@@ -1,6 +1,6 @@
--- A plain report: one paginated text. Replace this text and keep typing; pages are
--- added as the text grows. Delete this comment whenever you like.
-\document(font-size: 11pt)
+-- A plain report: one paginated text, each page numbered at its foot. Replace this text and
+-- keep typing; pages are added as the text grows. Delete this comment whenever you like.
+\document(font-size: 11pt, footer: {\page-number})
 
 \style(heading-1, for: \heading(level: 1), font-size: 20pt, leading: 24pt, space-after: 8pt,
   composer: line)

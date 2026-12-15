@@ -219,10 +219,7 @@ export function contentsChanges(
     of: 'headings' | 'tables' | 'figures' = 'headings',
 ) {
     checkRange(source, from, to);
-    const insert =
-        of === 'headings'
-            ? '\\contents(depth: 3)'
-            : `\\contents(\\${of.slice(0, -1)}, page-numbers: true)`;
+    const insert = of === 'headings' ? '\\contents(depth: 3)' : `\\contents(\\${of.slice(0, -1)})`;
     return blockChanges(source, from, to, insert);
 }
 

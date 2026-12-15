@@ -163,7 +163,11 @@ struct litryn_live_session
                                   limits": no table). */
 
     litryn_publication_retention *retention;
-    litryn_story_store *stories;  /* Retained story results; created with plan reuse. */
+    litryn_story_store *stories; /* Retained story results; created with plan reuse. */
+    /* The pages the first pass of a compile set at that revision; zero when none are known
+     * (litryn_publication_compile_request.first_pages). */
+    litryn_publication_first_pages first_pages;
+    litryn_u64 first_pages_revision;
     litryn_effect_cache *effects; /* Kept shadows and glows; created with plan reuse. */
 
     const litryn_font_opentype *story_fonts;

@@ -2822,15 +2822,17 @@ static bool use_in_tree(const lower_context *context, size_t construct)
 }
 
 /* Whether call `syntax_node` stands in a story's text (LANGUAGE §5): its nearest enclosing
- * declaration is a paginate's, a story's or a frame's text, or an artwork use's body
- * (use_in_tree), through native scopes only; never inside a visual, a page, an artwork or another
- * call's body or argument. */
+ * declaration is a paginate's, a story's or a frame's text, a header's or footer's, or an artwork
+ * use's body (use_in_tree), through native scopes only; never inside a visual, a page, an artwork
+ * or another call's body or argument. */
 static bool text_site(const lower_context *context, size_t syntax_node)
 {
     static const char *const texts[] = {"paginate", "story", "frame"};
+    bool braced = false; /* Between the call and the construct reached, some text in braces. */
     for (size_t from = syntax_node, at = context->nodes[syntax_node].parent;
          at != LITRYN_SYNTAX_NONE; from = at, at = context->nodes[at].parent)
     {
+        braced = braced || context->nodes[from].info.kind == LITRYN_SYNTAX_CONTENT;
         if (at == 0 && context->region_content)
         {
             return true; /* A story body's changed paragraphs, lowered alone (authored_update). */
@@ -2841,8 +2843,11 @@ static bool text_site(const lower_context *context, size_t syntax_node)
         }
         if (context->nodes[from].info.kind != LITRYN_SYNTAX_CONTENT)
         {
-            return false; /* In an option's value, not a body: a clip, mask or shape value. */
+            /* In an option's value, not a body: a clip, mask or shape value is no text; a header's
+             * or footer's text, the one value in braces, is. */
+            return braced;
         }
+        braced = false;
         const size_t owner = child_of_kind(context, at, LITRYN_SYNTAX_QUALIFIED_NAME, 0);
         if (owner == LITRYN_SYNTAX_NONE)
         {

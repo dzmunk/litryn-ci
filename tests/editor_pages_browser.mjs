@@ -21,7 +21,7 @@ import {
     styleField,
     withEditorBrowser,
 } from './editor_browser_driver.mjs';
-import { hook, hookKey, jsHook } from './editor_hooks.mjs';
+import { hook, hookKey, jsHook, jsHookKey } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 import { pdfText } from './pdf_streams.mjs';
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
@@ -585,6 +585,38 @@ try {
                 await b.wait(async () => (await source()) === retained);
                 await ready();
                 await hidePages(opened);
+            }
+            // Headers and footers (LANGUAGE "Headers and footers"): Insert › Page Number writes the
+            // document's footer, which every page then shows; Insert › Header writes an empty
+            // header and puts the keyboard in its field in Properties, whose text is the header.
+            stage = 'header-footer';
+            {
+                const frame = `document.querySelector(${jsHook('preview.frame')}).contentDocument`;
+                const shown = (text) =>
+                    b.evaluate(
+                        `[...${frame}.querySelectorAll('svg.page')].every(p=>p.textContent.includes(${JSON.stringify(text)}))`,
+                    );
+                await click(hook('menu.insert'));
+                await click(hook('menu.page-number'));
+                await b.wait(async () => /footer: ?\{\\page-number\}/.test(await source()));
+                await ready();
+                await click(hook('menu.insert'));
+                await click(hook('menu.header'));
+                await b.wait(async () => /header: ?\{\}/.test(await source()));
+                const field = jsHookKey('header-footer.header', 0, ' input');
+                await b.wait(() =>
+                    b.evaluate(`document.activeElement===document.querySelector(${field})`),
+                );
+                await b.type('The Lower Reach');
+                await b.key('Enter');
+                await b.wait(async () => /header: ?\{The Lower Reach\}/.test(await source()));
+                await ready();
+                assert(await shown('The Lower Reach'), 'every page shows the header');
+                await shot('header-footer');
+                for (let i = 0; i < 3; ++i) await click(hook('edit.undo'));
+                await b.wait(async () => (await source()) === retained);
+                await ready();
+                console.log(JSON.stringify({ stage }));
             }
             // Sides (LANGUAGE §7): Facing pages starts each chapter on a right page, so page 2
             // is a blank page and page 3 is opened by the break. The chapter style's Break before

@@ -12,7 +12,9 @@
 enum
 {
     LITRYN_TAB_LIST_NONE,     /* No explicit stops: the default ones only. */
-    LITRYN_TAB_LIST_LINE_END, /* Text ending at the line's end: a contents page number's. */
+    LITRYN_TAB_LIST_LINE_END, /* Text ending at the line's end. */
+    /* The same after dots, ". " repeated: a contents page number's. */
+    LITRYN_TAB_LIST_LINE_END_DOTS,
     /* A displayed equation's: its maths centred on half the measure, its number ending at the
      * end. */
     LITRYN_TAB_LIST_EQUATION,

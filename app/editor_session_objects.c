@@ -319,6 +319,72 @@ litryn_result litryn_editor_session_page_numbering_command(litryn_editor_session
     return r;
 }
 
+/* A page producer's or the document's `header:` or `footer:` (LANGUAGE "Headers and footers"):
+ * one source edit, one Undo step. */
+litryn_result litryn_editor_session_margin_text_command(litryn_editor_session *s,
+                                                        const litryn_editor_command *c,
+                                                        litryn_live_update *out)
+{
+    unsigned char kinds[LITRYN_PUBLISHING_MARGIN_SLOTS];
+    const char *texts[LITRYN_PUBLISHING_MARGIN_SLOTS];
+    size_t lengths[LITRYN_PUBLISHING_MARGIN_SLOTS];
+    const char *at = (const char *)c->text;
+    const char *end = at ? at + c->length : at;
+    for (size_t k = 0; k < LITRYN_PUBLISHING_MARGIN_SLOTS; ++k)
+    {
+        kinds[k] = (unsigned char)(c->composition_value >> (2 * k) & 3u);
+        const char *stop = at;
+        while (stop && stop < end && *stop)
+        {
+            ++stop;
+        }
+        if (!at || (stop == end) != (k + 1 == LITRYN_PUBLISHING_MARGIN_SLOTS))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        texts[k] = at;
+        lengths[k] = (size_t)(stop - at);
+        at = stop + (stop < end);
+    }
+    if (c->composition_value >> (2 * LITRYN_PUBLISHING_MARGIN_SLOTS) || !c->style)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_publishing_report report = {0};
+    litryn_result r = litryn_editor_session_publishing(s, c->revision, &report);
+    litryn_publishing_view view;
+    if (r == LITRYN_OK)
+    {
+        r = report.outcome == LITRYN_PUBLISHING_READY ? litryn_publishing_get(report.result, &view)
+                                                      : LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    /* Room for the value: its texts, the keys and the owner's new list, however long. */
+    litryn_spelling room;
+    litryn_spelling_init(&room, s->allocator);
+    char *bytes = NULL;
+    size_t capacity = 0;
+    r = r != LITRYN_OK ? r
+        : c->length > SIZE_MAX / 2
+            ? LITRYN_ERROR_OVERFLOW
+            : litryn_editor_session_edit_room(&room, c->length, 256, &bytes, &capacity);
+    litryn_source_edit edit = {0};
+    if (r == LITRYN_OK)
+    {
+        r = litryn_publishing_margin_text_edit(
+            report.result, litryn_live_source(s->live), view.source_id, c->revision, c->style,
+            c->furniture_field, kinds, texts, lengths, bytes, capacity, &edit);
+    }
+    litryn_publishing_report_destroy(&report);
+    if (r == LITRYN_OK)
+    {
+        const litryn_live_state state = litryn_live_get(s->live);
+        r = litryn_live_apply_structural(s->live, state.epoch, c->revision, &edit,
+                                         edit.delete_length || edit.insert_length ? 1 : 0, out);
+    }
+    litryn_spelling_destroy(&room);
+    return r;
+}
+
 /* A running head or the page count at the end of an artwork frame's text: one source edit, one
  * Undo step. */
 litryn_result litryn_editor_session_decoration_field_command(litryn_editor_session *s,

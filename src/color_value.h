@@ -80,8 +80,19 @@ litryn_result litryn_gradient_evaluate(litryn_allocator allocator, const litryn_
                                        litryn_flow_budget *budget, litryn_stop_table *stops,
                                        litryn_gradient *gradient, litryn_color_evaluation *out);
 
-/* Whether `name` is a built-in colour, a word every paint takes; its preview and ink. */
+/* Whether `name` is a built-in colour that is a word, which every paint takes and no `\\let`
+ * names (LANGUAGE §3 "Names"); its preview and ink. */
 bool litryn_color_builtin(const char *name, litryn_u32 *rgb, litryn_ink *ink);
+
+/* Whether `name`, which nothing the reader can name declares, is a colour: a word above, or one
+ * the release itself declares (red, green, blue, cyan, magenta, yellow, gray). */
+bool litryn_color_release(const char *name, litryn_u32 *rgb, litryn_ink *ink);
+
+/* How many of the built-in colours are words, and how many there are. litryn_color_release_at is
+ * a name's place among them, the words first, or SIZE_MAX. */
+#define LITRYN_COLOR_WORDS 4u
+#define LITRYN_COLOR_NAMES 11u
+size_t litryn_color_release_at(const char *name);
 
 litryn_result litryn_color_evaluate(litryn_allocator allocator, const litryn_source *source,
                                     litryn_source_id id, const litryn_authored_result *authored,

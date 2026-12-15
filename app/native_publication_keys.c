@@ -458,6 +458,7 @@ static litryn_result shared_key_holes(const litryn_native_publication_request *q
     const litryn_typography_baseline *b = &q->document.baseline;
     TRY(key_bytes(key, b->font_family, b->font_family_length));
     TRY(key_bytes(key, b->language, b->language_length));
+    TRY(key_bytes(key, b->code_family, b->code_family ? strlen(b->code_family) : 0));
     TRY(key_length(key, b->font_size));
     TRY(key_word(key, b->weight));
     TRY(key_word(key, b->style));
@@ -831,6 +832,8 @@ litryn_result litryn_native_publication_story_key(const litryn_native_publicatio
     {
         const size_t page = graph->instances[s->instance - 1].page;
         TRY(key_text(key, page < graph->page_count ? graph->pages[page].label : ""));
+        /* `align: outside` and `inside` read its side. */
+        TRY(key_word(key, page < graph->page_count ? graph->pages[page].side : 0));
         TRY(key_text(key, graph->pages[graph->page_count - 1].label));
         const litryn_semantic_placement *at = placed ? placed->items : NULL;
         for (size_t k = 0; reads_index && placed && k < placed->count; ++k)

@@ -447,6 +447,14 @@ export type PublishingChange =
     // One language's hyphenation exceptions (LANGUAGE §6), the words as typed: none removes it.
     | { kind: 'hyphenate-exceptions'; language: string; words: string }
     | { kind: 'page-numbering'; owner: string; field: 'numbering' | 'start'; value: string }
+    | {
+          kind: 'margin-text';
+          /** A page or paginate; empty for the document. */
+          owner: string;
+          field: 'header' | 'footer';
+          /** The value, then first, left, right and rest: null unwritten. */
+          slots: MarginSlot[];
+      }
     // A running head or the page count at the end of an artwork frame's text (LANGUAGE §8);
     // frame '' is the artwork's first text frame, level 0 any heading.
     | {
@@ -559,6 +567,8 @@ type ShadeValues = {
     blur: SignedInches;
     opacity: SignedInches;
 };
+/** One slot of a header or footer as written (LANGUAGE "Headers and footers"). */
+export type MarginSlot = null | 'none' | { text: string };
 type FigureField = 'width' | 'height' | 'alt' | 'label' | 'anchor' | 'align' | 'span';
 export type IdentityField =
     | 'title'
@@ -861,6 +871,22 @@ export type PublishingState = {
     // What each use gives its artwork's inputs: the use's node, the input's row, the value's
     // bytes in source and its text, '' when too long to edit here.
     useArguments: { node: number; input: number; start: number; length: number; text: string }[];
+    /** Each header and footer this file writes (LANGUAGE "Headers and footers"): its owner, the
+     * value's bytes, then by slot (the value, first, left, right, rest) its kind and, for text,
+     * the bytes between its braces. */
+    margins: {
+        owner: 'document' | 'flow' | 'page';
+        index: number; // The flow's or page's row; 0 for the document.
+        field: 'header' | 'footer';
+        start: number;
+        length: number;
+        slots: {
+            kind: 'unset' | 'none' | 'text' | 'other';
+            start: number;
+            length: number;
+            text: string; // A text's bytes as written; empty for another.
+        }[];
+    }[];
 };
 type GroupValues = {
     position: SignedInches[] | null;

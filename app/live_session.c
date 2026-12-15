@@ -40,13 +40,33 @@ struct font_set
     unsigned char *release;
 };
 
-/* A story's plan stores, by id: its final pass and its sizing pass, partners of each other. */
+/* A story's plan stores, by id. */
 typedef struct reuse_slot
 {
     char *id; /* Its story's, whole, in id_bytes allocated bytes; NULL while the slot is free. */
     size_t id_bytes;
-    litryn_paragraph_reuse *store, *sizing;
+    /* By litryn_publication_store_use, each made at its first use: the sizing one the first one's
+     * partner, the placed one joined to them. */
+    litryn_paragraph_reuse *stores[LITRYN_PUBLICATION_STORE_USES];
 } reuse_slot;
+
+static void stores_drop(reuse_slot *slot)
+{
+    for (size_t i = 0; i < LITRYN_PUBLICATION_STORE_USES; ++i)
+    {
+        litryn_text_layout_reuse_destroy(slot->stores[i]);
+        slot->stores[i] = NULL;
+    }
+}
+
+/* Nothing the last publication composed is of use to the next: an input it reads beside the source
+ * changed, or it did not compose. */
+static void flow_drop(litryn_live_session *s)
+{
+    s->flow_valid = false;
+    s->flow_ready = false;
+    s->first_pages_revision = 0;
+}
 
 static void faces_drop(litryn_live_session *);
 static bool faces_edit_kept(const litryn_live_session *, litryn_u64 revision,
@@ -511,6 +531,7 @@ litryn_result litryn_live_trust(litryn_live_session *s)
     if (r == LITRYN_OK)
     {
         s->trusted = true;
+        s->first_pages_revision = 0; /* Values Lua computes are inputs of every page. */
         memcpy(s->trusted_lua, s->lua, sizeof(s->lua));
     }
     return r;
@@ -673,8 +694,7 @@ static litryn_result library_supply(litryn_live_session *s, const char *path, co
         r = recompose(s);
         /* Library bytes are a publication input with no source revision of their own:
          * sized occurrences are stale and the next prepare resolves afresh. */
-        s->flow_valid = false;
-        s->flow_ready = false;
+        flow_drop(s);
     }
     return r;
 }
@@ -707,8 +727,7 @@ litryn_result litryn_live_book_context(litryn_live_session *s, const char *book,
     drop_snapshot(&s->candidate);
     drop_snapshot(&s->good);
     s->book_valid = false;
-    s->flow_valid = false;
-    s->flow_ready = false;
+    flow_drop(s);
     return recompose(s);
 }
 
@@ -1618,13 +1637,13 @@ void litryn_live_destroy(litryn_live_session *s)
     litryn_publication_retention_destroy(s->retention);
     litryn_document_semantics_release(s->composed);
     litryn_story_store_destroy(s->stories);
+    litryn_publication_first_pages_release(&s->first_pages);
     litryn_effect_cache_destroy(s->effects);
     litryn_text_layout_reuse_destroy(s->reuse);
     reuse_slot *slots = s->story_reuse.data;
     for (size_t i = 0; i < s->story_reuse.length; ++i)
     {
-        litryn_text_layout_reuse_destroy(slots[i].store);
-        litryn_text_layout_reuse_destroy(slots[i].sizing);
+        stores_drop(&slots[i]);
         litryn_deallocate(s->allocator, slots[i].id, slots[i].id_bytes, 1);
     }
     litryn_vector_destroy(&s->story_reuse);
@@ -2457,8 +2476,7 @@ static litryn_result apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 
         }
         if (committed)
         {
-            s->flow_valid = false;
-            s->flow_ready = false;
+            flow_drop(s);
         }
         staged_close(s, staged);
     }
@@ -2762,8 +2780,6 @@ static void native_report_copy(litryn_live_session *s, litryn_live_report *repor
 }
 
 #ifdef LITRYN_TEXT_OPTIMIZER
-/* Fills `out` with each story's final-pass store, or with its sizing-pass store
- * when `sizing` is set. Both follow one slot lifecycle. */
 /* Each store this session makes numbers its paragraphs in its own range, so an identity names
  * one store's paragraph wherever its results meet: 2^40 identities a store, a width no session
  * reaches (a store past it only gives none). */
@@ -2788,8 +2804,9 @@ static bool slot_is(const reuse_slot *slot, const char *id)
     return slot->id && !strcmp(slot->id, id);
 }
 
+/* Fills `out` with each story's store for `use`. A story's all follow one slot lifecycle. */
 static litryn_result story_stores(litryn_live_session *s, const litryn_publishing_view *graph,
-                                  bool sizing, litryn_paragraph_reuse **out)
+                                  litryn_publication_store_use use, litryn_paragraph_reuse **out)
 {
     if (!s->story_reuse.element_size)
     {
@@ -2800,6 +2817,7 @@ static litryn_result story_stores(litryn_live_session *s, const litryn_publishin
             return r;
         }
     }
+    const litryn_publication_store_use first = LITRYN_PUBLICATION_STORE_FIRST;
     reuse_slot *slots = s->story_reuse.data;
     for (size_t i = 0; i < s->story_reuse.length; ++i)
     {
@@ -2810,9 +2828,7 @@ static litryn_result story_stores(litryn_live_session *s, const litryn_publishin
         }
         if (!retained || s->story_fonts != s->fonts || !s->policy.native->reuse_plans)
         {
-            litryn_text_layout_reuse_destroy(slots[i].store);
-            litryn_text_layout_reuse_destroy(slots[i].sizing);
-            slots[i].store = slots[i].sizing = NULL;
+            stores_drop(&slots[i]);
             litryn_deallocate(s->allocator, slots[i].id, slots[i].id_bytes, 1);
             slots[i].id = NULL;
             slots[i].id_bytes = 0;
@@ -2829,7 +2845,7 @@ static litryn_result story_stores(litryn_live_session *s, const litryn_publishin
         slots = s->story_reuse.data;
         for (size_t i = 0; i < s->story_reuse.length; ++i)
         {
-            if (slots[i].store && slot_is(&slots[i], graph->stories[j].id))
+            if (slots[i].stores[first] && slot_is(&slots[i], graph->stories[j].id))
             {
                 slot = i;
                 break;
@@ -2839,7 +2855,7 @@ static litryn_result story_stores(litryn_live_session *s, const litryn_publishin
         {
             for (size_t i = 0; i < s->story_reuse.length; ++i)
             {
-                if (!slots[i].store)
+                if (!slots[i].stores[first])
                 {
                     slot = i;
                     break;
@@ -2861,7 +2877,7 @@ static litryn_result story_stores(litryn_live_session *s, const litryn_publishin
             litryn_result r = litryn_allocate(s->allocator, bytes, 1, (void **)&id);
             if (r == LITRYN_OK)
             {
-                r = litryn_text_layout_reuse_create(s->allocator, &slots[slot].store);
+                r = litryn_text_layout_reuse_create(s->allocator, &slots[slot].stores[first]);
                 if (r != LITRYN_OK)
                 {
                     litryn_deallocate(s->allocator, id, bytes, 1);
@@ -2871,25 +2887,36 @@ static litryn_result story_stores(litryn_live_session *s, const litryn_publishin
             {
                 return r;
             }
-            identities(s, slots[slot].store);
+            identities(s, slots[slot].stores[first]);
             memcpy(id, graph->stories[j].id, bytes);
             litryn_deallocate(s->allocator, slots[slot].id, slots[slot].id_bytes, 1);
             slots[slot].id = id;
             slots[slot].id_bytes = bytes;
         }
-        if (sizing && !slots[slot].sizing)
+        litryn_paragraph_reuse **stores = slots[slot].stores;
+        if (!stores[use])
         {
-            litryn_result r = litryn_text_layout_reuse_create(s->allocator, &slots[slot].sizing);
+            litryn_result r = litryn_text_layout_reuse_create(s->allocator, &stores[use]);
             if (r != LITRYN_OK)
             {
                 return r;
             }
-            identities(s, slots[slot].sizing);
-            /* The final pass finds what sizing searched, and sizing what the final passes did,
-             * since the two keys of a position-free paragraph are equal (disjoint identities). */
-            litryn_text_layout_reuse_partner(slots[slot].store, slots[slot].sizing);
+            identities(s, stores[use]);
+            if (use == LITRYN_PUBLICATION_STORE_SIZING)
+            {
+                /* The first composition finds what sizing searched, and sizing what the
+                 * compositions did, since the two keys of a position-free paragraph are equal
+                 * (disjoint identities). */
+                litryn_text_layout_reuse_partner(stores[first], stores[use]);
+            }
+            else
+            {
+                /* A later composition reads the pages and wraps the first one set, which edits
+                 * rarely move: its plans stay here while the first one's stay there. */
+                litryn_text_layout_reuse_join(stores[first], stores[use]);
+            }
         }
-        out[j] = sizing ? slots[slot].sizing : slots[slot].store;
+        out[j] = stores[use];
     }
     return LITRYN_OK;
 }
@@ -2968,7 +2995,8 @@ litryn_result litryn_live_release_uses(const litryn_live_session *s,
     if (r == LITRYN_OK)
     {
         r = litryn_font_catalogue_named(s->allocator, document_authored(s), s->source, s->libraries,
-                                        graph->font_count ? graph : NULL, named, &any);
+                                        graph->font_count ? graph : NULL,
+                                        s->policy.document.baseline.code_family, named, &any);
     }
     if (r == LITRYN_OK && s->release_base)
     {
@@ -3195,8 +3223,8 @@ static litryn_result release_fonts(litryn_live_session *s, const litryn_publishi
         if (r == LITRYN_OK)
         {
             r = litryn_font_catalogue_named(s->allocator, document_authored(s), s->source,
-                                            s->libraries, graph->font_count ? graph : NULL, named,
-                                            &any);
+                                            s->libraries, graph->font_count ? graph : NULL,
+                                            s->policy.document.baseline.code_family, named, &any);
         }
         bool fallback = false;
         if (r == LITRYN_OK)
@@ -3534,10 +3562,10 @@ static litryn_typesetting_harfbuzz_cache *session_shaping(litryn_live_session *s
     return s->shaping;
 }
 
-static litryn_result session_stores(void *user, const litryn_publishing_view *graph, bool sizing,
-                                    litryn_paragraph_reuse **out)
+static litryn_result session_stores(void *user, const litryn_publishing_view *graph,
+                                    litryn_publication_store_use use, litryn_paragraph_reuse **out)
 {
-    return story_stores(user, graph, sizing, out);
+    return story_stores(user, graph, use, out);
 }
 
 /* The session's half of a complete publication: the shared route composes, and this
@@ -3795,7 +3823,11 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         .minimum = s->font_graph.result && s->policy.native->reuse_plans && !s->font_counted
                        ? &s->font_graph
                        : NULL,
-        .counted = s->font_graph.result && s->font_counted ? &s->font_graph : NULL};
+        .counted = s->font_graph.result && s->font_counted ? &s->font_graph : NULL,
+        .first_pages =
+            s->first_pages_revision && s->local.stated && s->local.since == s->first_pages_revision
+                ? &s->first_pages
+                : NULL};
     expected_fields(s, &q);
     litryn_publication_compiled compiled = {0};
     /* The session holds the compile report (about 30 KB): a frame stays within its budget. */
@@ -3806,7 +3838,17 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
     s->local = (litryn_document_local_edit){
         .stated = true, .since = request.revision, .revision = request.revision};
     report->page_passes = c->page_passes;
+    report->page_pass_searches = c->page_pass_searches;
     report->wrap_passes = c->wrap_passes;
+    report->first_pages_held = c->first_pages_held;
+    /* The first pass's pages at this revision: the ones it was given, still, or its own. */
+    if (r == LITRYN_OK && (c->first_pages.known || !c->first_pages_held))
+    {
+        litryn_publication_first_pages_release(&s->first_pages);
+        s->first_pages = c->first_pages;
+        c->first_pages = (litryn_publication_first_pages){0};
+    }
+    s->first_pages_revision = r == LITRYN_OK && s->first_pages.known ? request.revision : 0;
     litryn_publishing_report_destroy(&s->font_graph);
     s->font_graph = (litryn_publishing_report){0};
     s->composed_missing_revision = 0;
@@ -4137,14 +4179,12 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         }
         else if (c->sized)
         {
-            s->flow_valid = false;
-            s->flow_ready = false;
+            flow_drop(s);
         }
     }
     else
     {
-        s->flow_valid = false;
-        s->flow_ready = false;
+        flow_drop(s);
     }
     if (c->stage < LITRYN_PUBLICATION_COMPILE_PRODUCE)
     {

@@ -2432,7 +2432,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
         /* A table needs its keep chain and spacing (litryn_paragraph_flow.cells). */
         if ((flow->cell_count && (!flow->cells || !flow->row_heights || !flow->keep_count ||
                                   flow->cell_count != flow->keep_count)) ||
-            ((flow->row_roles || flow->row_spans) && !flow->cell_count))
+            ((flow->row_roles || flow->row_spans || flow->table_spaces) && !flow->cell_count))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -2440,6 +2440,8 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
         {
             if ((flow->cells[i] && flow->cells[i] < LITRYN_FLOW_CELL_TOP) ||
                 flow->row_heights[i] < 0 ||
+                (flow->table_spaces &&
+                 (flow->table_spaces[2 * i] < 0 || flow->table_spaces[2 * i + 1] < 0)) ||
                 ((flow->cells[i] & LITRYN_FLOW_ROW_OPENS) &&
                  !(flow->cells[i] & LITRYN_FLOW_CELL_OPENS)) ||
                 (flow->row_roles && flow->row_roles[i] > LITRYN_FLOW_ROW_FOOTER))
@@ -2817,6 +2819,8 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
     if (status == LITRYN_OK && b.report.outcome == LITRYN_PARAGRAPH_OPTIMIZER_READY && !probe)
     {
         status = litryn_optimizer_reuse_seal(&b);
+        b.report.held = b.request->hold && litryn_optimizer_lines_held(&b);
+        b.report.flow_measure = b.uniform_flow ? b.request->flow->regions[0].measure : 0;
     }
     if (!probe)
     {

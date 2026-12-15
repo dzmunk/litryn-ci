@@ -193,7 +193,10 @@ typedef enum litryn_typography_outcome
     LITRYN_TYPOGRAPHY_NOTE_BOX,
     /* An object at the top or bottom of its column written in a table's cell, which is not
      * implemented: it stands at its anchor line (LANGUAGE "Where blocks stand"). */
-    LITRYN_TYPOGRAPHY_ANCHOR_CELL_SITE
+    LITRYN_TYPOGRAPHY_ANCHOR_CELL_SITE,
+    /* `align: outside` or `inside` in running text, which is not implemented: it stands at the
+     * start (LANGUAGE "Inside and outside"). At the value. */
+    LITRYN_TYPOGRAPHY_ALIGN_SPINE
 } litryn_typography_outcome;
 
 typedef struct litryn_typography_baseline
@@ -206,6 +209,9 @@ typedef struct litryn_typography_baseline
     litryn_typography_weight weight;
     litryn_typography_style style;
     litryn_u32 decoration;
+    /* The family `\\verb` and `\\verbatim` are set in where nothing else says (LANGUAGE "Built-in
+     * looks"), NUL-terminated; NULL: the text's own. */
+    const char *code_family;
     litryn_u64 origin_id; /* Caller-defined baseline identity, never a source origin. */
 } litryn_typography_baseline;
 
@@ -539,6 +545,9 @@ typedef struct litryn_table
     /* Its start and end indents, absolute (LANGUAGE §6 step 4): its own or the enclosing
      * scope's, a list item's included; it stands in the measure they leave. */
     litryn_quantity_length indent[2];
+    /* The space after a paragraph where it stands, absolute: its own or inherited, layout's 6pt
+     * where nothing writes one. */
+    litryn_quantity_length space_after;
 } litryn_table;
 
 /* One cell of a table's row, as its row is read (LANGUAGE §8): the column it starts in (its row's

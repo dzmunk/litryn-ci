@@ -47,6 +47,22 @@ litryn_result litryn_typography_table_word(builder *b, litryn_authored_handle va
                   LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
 }
 
+static const char *const object_aligns[] = {"start", "center", "end", "outside", "inside", NULL};
+
+litryn_result litryn_typography_align_word(builder *b, litryn_authored_handle value,
+                                           unsigned char *align)
+{
+    TRY(litryn_typography_table_word(b, value, object_aligns, align));
+    return litryn_typography_spine_align(b, value, align);
+}
+
+litryn_result litryn_typography_native_align(builder *b, const litryn_content_setting *s,
+                                             unsigned char *align)
+{
+    TRY(litryn_typography_native_choice(b, s, object_aligns, align));
+    return litryn_typography_spine_align(b, litryn_authored_handle_null(), align);
+}
+
 /* An anchored object's `anchor:` (LANGUAGE §5), one of the words below in that order: those
  * `admits` holds (bit k for word k) are set; the others, among them `inline` and `free` on a
  * figure or table and `top`, `bottom`, `outside` and `inside` on a table, are refused where
@@ -843,8 +859,7 @@ litryn_result litryn_typography_collect_table(builder *b, litryn_authored_handle
     }
     if (litryn_authored_handle_is_valid(values[ALIGN]))
     {
-        static const char *const aligns[] = {"start", "center", "end", NULL};
-        TRY(litryn_typography_table_word(b, values[ALIGN], aligns, &table.align));
+        TRY(litryn_typography_align_word(b, values[ALIGN], &table.align));
     }
     if (litryn_authored_handle_is_valid(values[SPAN]))
     {
@@ -1021,7 +1036,7 @@ litryn_result litryn_typography_collect_table(builder *b, litryn_authored_handle
     }
     out->box_set &= (1u << LITRYN_PUBLISHING_BOX_FILL) | (1u << LITRYN_PUBLISHING_BOX_STROKE) |
                     (1u << LITRYN_PUBLISHING_BOX_CORNER);
-    TRY(litryn_typography_box_read(b, out, &table.box));
+    TRY(litryn_typography_box_read(b, out, NULL, LITRYN_TYPOGRAPHY_BOX_TABLE, NULL, &table.box));
     out->box_set = 0;
     if (litryn_authored_handle_is_valid(values[ALTERNATE_FILL]))
     {
@@ -1031,7 +1046,8 @@ litryn_result litryn_typography_collect_table(builder *b, litryn_authored_handle
         out->box[LITRYN_PUBLISHING_BOX_FILL] = values[ALTERNATE_FILL];
         out->box_set = 1u << LITRYN_PUBLISHING_BOX_FILL;
         out->box_library = 0;
-        const litryn_result read = litryn_typography_box_read(b, out, &table.alternate);
+        const litryn_result read = litryn_typography_box_read(
+            b, out, NULL, LITRYN_TYPOGRAPHY_BOX_PLAIN, NULL, &table.alternate);
         out->box[LITRYN_PUBLISHING_BOX_FILL] = kept;
         out->box_library = library;
         out->box_set = 0;
@@ -1041,6 +1057,12 @@ litryn_result litryn_typography_collect_table(builder *b, litryn_authored_handle
     b->header_style = values[HEADER_STYLE];
     b->header_style_id = "";
     return table_finish(b, &table, first_row, out);
+}
+
+/* Table `at`'s `cell-inset`, which a cell keeps on each side its own inset leaves out. */
+static const litryn_quantity_length *table_inset(const builder *b, size_t at)
+{
+    return ((const litryn_table *)b->result->tables.data)[at].cell_inset;
 }
 
 /* Whether `for: \\cell` styles apply here: then a row's bare cells, written between `|` with no
@@ -1084,7 +1106,8 @@ static litryn_result bare_cells(builder *b, size_t at, shape *out)
     cell.inset = (out->box_set & (1u << LITRYN_PUBLISHING_BOX_INSET)) != 0;
     if (r == LITRYN_OK && b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED)
     {
-        r = litryn_typography_box_read(b, out, &cell.box);
+        r = litryn_typography_box_read(b, out, NULL, LITRYN_TYPOGRAPHY_BOX_PLAIN,
+                                       table_inset(b, cell.table), &cell.box);
     }
     *out = kept;
     b->candidates.length = candidates;
@@ -1142,6 +1165,14 @@ litryn_result litryn_typography_bare_cell(builder *b, litryn_authored_handle nod
     return LITRYN_OK;
 }
 
+/* The box a row has where it writes none: below a table's last header row, the header's edge. */
+static litryn_typography_box_look header_look(const litryn_table *table,
+                                              const litryn_table_part *row)
+{
+    return row->header && row->ordinal + 1 == table->header_rows ? LITRYN_TYPOGRAPHY_BOX_HEADER
+                                                                 : LITRYN_TYPOGRAPHY_BOX_PLAIN;
+}
+
 /* \\row(fill, stroke, min-height, style){cells}: its style, else for a header row the table's
  * `header-style`, gives its cells text and paragraph properties and the row its box. */
 litryn_result litryn_typography_collect_row(builder *b, litryn_authored_handle node, shape *out)
@@ -1168,7 +1199,8 @@ litryn_result litryn_typography_collect_row(builder *b, litryn_authored_handle n
                      : row->header                              ? b->header_style
                                                                 : litryn_authored_handle_null();
     TRY(litryn_typography_collect_for(b, "row", 0, "", node, out->own_style,
-                                      &out->paragraph_defaults, &out->paragraph_style, NULL));
+                                      &out->paragraph_defaults, &out->paragraph_style,
+                                      out->look_set));
     for (size_t k = 0; k < 2; ++k)
     {
         if (litryn_authored_handle_is_valid(values[k]))
@@ -1180,10 +1212,11 @@ litryn_result litryn_typography_collect_row(builder *b, litryn_authored_handle n
     }
     out->box_set &= (1u << LITRYN_PUBLISHING_BOX_FILL) | (1u << LITRYN_PUBLISHING_BOX_STROKE);
     litryn_paragraph_box box;
-    TRY(litryn_typography_box_read(b, out, &box));
+    TRY(litryn_typography_box_read(b, out, NULL, header_look(table, row), NULL, &box));
     out->box_set = 0;
     row = (litryn_table_part *)b->result->table_parts.data + at;
     row->box = box;
+    out->look.bold = row->header;
     TRY(bare_cells(b, at, out));
     /* Its `|` separators, which count its cells as typography reaches them. */
     litryn_authored_node_info body;
@@ -1299,7 +1332,8 @@ litryn_result litryn_typography_collect_cell(builder *b, litryn_authored_handle 
     out->box_set &= (1u << LITRYN_PUBLISHING_BOX_FILL) | (1u << LITRYN_PUBLISHING_BOX_STROKE) |
                     (1u << LITRYN_PUBLISHING_BOX_CORNER) | (1u << LITRYN_PUBLISHING_BOX_INSET);
     cell.inset = (out->box_set & (1u << LITRYN_PUBLISHING_BOX_INSET)) != 0;
-    TRY(litryn_typography_box_read(b, out, &cell.box));
+    TRY(litryn_typography_box_read(b, out, NULL, LITRYN_TYPOGRAPHY_BOX_PLAIN,
+                                   table_inset(b, cell.table), &cell.box));
     out->box_set = 0;
     if (b->result->table_parts.length >= UINT32_MAX - 1)
     {
@@ -1562,8 +1596,7 @@ litryn_result litryn_typography_native_table(builder *b, const litryn_content_va
     }
     if (litryn_typography_native_find(&o, "align", &s))
     {
-        static const char *const aligns[] = {"start", "center", "end", NULL};
-        TRY(litryn_typography_native_choice(b, &s, aligns, &table.align));
+        TRY(litryn_typography_native_align(b, &s, &table.align));
     }
     if (litryn_typography_native_find(&o, "span", &s))
     {
@@ -1695,14 +1728,15 @@ litryn_result litryn_typography_native_table(builder *b, const litryn_content_va
                                [LITRYN_PUBLISHING_BOX_STROKE] = "stroke",
                                [LITRYN_PUBLISHING_BOX_CORNER] = "corner"}};
     TRY(native_box_set(b, &o, &own));
-    TRY(litryn_typography_box_read_with(b, out, &own, &table.box));
+    TRY(litryn_typography_box_read(b, out, &own, LITRYN_TYPOGRAPHY_BOX_TABLE, NULL, &table.box));
     out->box_set = 0;
     if (litryn_typography_native_find(&o, "alternate-fill", &s))
     {
         /* Every other body row's fill, read as `fill` is. */
         native_box alternate = {.keys = {[LITRYN_PUBLISHING_BOX_FILL] = "alternate-fill"}};
         TRY(native_box_set(b, &o, &alternate));
-        TRY(litryn_typography_box_read_with(b, out, &alternate, &table.alternate));
+        TRY(litryn_typography_box_read(b, out, &alternate, LITRYN_TYPOGRAPHY_BOX_PLAIN, NULL,
+                                       &table.alternate));
         table.alternating = true;
     }
     out->semantic = LITRYN_TYPOGRAPHY_SEMANTIC_TABLE;
@@ -1746,18 +1780,19 @@ litryn_result litryn_typography_native_row(builder *b, const litryn_content_valu
     {
         style = b->header_style_id ? b->header_style_id : "";
     }
-    TRY(litryn_typography_collect_for_id(b, "row", 0, "", litryn_authored_handle_null(),
-                                         litryn_authored_handle_null(), style,
-                                         &out->paragraph_defaults, &out->paragraph_style, NULL));
+    TRY(litryn_typography_collect_for_id(
+        b, "row", 0, "", litryn_authored_handle_null(), litryn_authored_handle_null(), style,
+        &out->paragraph_defaults, &out->paragraph_style, out->look_set));
     out->box_set &= (1u << LITRYN_PUBLISHING_BOX_FILL) | (1u << LITRYN_PUBLISHING_BOX_STROKE);
     native_box own = {
         .keys = {[LITRYN_PUBLISHING_BOX_FILL] = "fill", [LITRYN_PUBLISHING_BOX_STROKE] = "stroke"}};
     TRY(native_box_set(b, &o, &own));
     litryn_paragraph_box box;
-    TRY(litryn_typography_box_read_with(b, out, &own, &box));
+    TRY(litryn_typography_box_read(b, out, &own, header_look(table, row), NULL, &box));
     out->box_set = 0;
     row = (litryn_table_part *)b->result->table_parts.data + at;
     row->box = box;
+    out->look.bold = row->header;
     /* Its bare cells, those a script gives no doc.cell, share one record as a source row's. */
     TRY(bare_cells(b, at, out));
     litryn_vector_clear(&b->separators);
@@ -1844,7 +1879,8 @@ litryn_result litryn_typography_native_cell(builder *b, const litryn_content_val
                                [LITRYN_PUBLISHING_BOX_INSET] = "inset"}};
     TRY(native_box_set(b, &o, &own));
     cell.inset = ((out->box_set | own.set) & (1u << LITRYN_PUBLISHING_BOX_INSET)) != 0;
-    TRY(litryn_typography_box_read_with(b, out, &own, &cell.box));
+    TRY(litryn_typography_box_read(b, out, &own, LITRYN_TYPOGRAPHY_BOX_PLAIN,
+                                   table_inset(b, cell.table), &cell.box));
     out->box_set = 0;
     if (b->result->table_parts.length >= UINT32_MAX - 1)
     {
