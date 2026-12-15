@@ -1,0 +1,51 @@
+-- Boxes: corners, and a frame's own paint. corner: rounds a \rectangle or a \frame, one length for
+-- every corner or a record of the ones it names, (top-left:, top-right:, bottom-right:,
+-- bottom-left:), the others square. A radius larger than half the shorter side is drawn at half
+-- of it, so the arcs stay circles. A rounded rectangle is geometry: as a value it is an outline,
+-- and clip: takes it. A frame has its own fill:, stroke: (a line, as a shape's) and corner:,
+-- painted behind its text, fill first; its inset keeps the text off the edge. The frame's paint
+-- never passes to its text.
+--
+-- A box's stroke may also be a record of its edges, (top:, right:, bottom:, left:), each a line;
+-- an edge not written is not stroked. Neighbouring edges that paint alike are drawn as one line
+-- meeting at its corners, so three alike edges make a bracket; four alike are the box's own
+-- stroke. On a rounded box an edge's line runs along its corners' arcs. Corner and edge records
+-- may be named with \let, as leaf and ruled are, and read as if written in place.
+\let(ink: (r: 32, g: 40, b: 52), rust: (r: 180, g: 80, b: 40), sand: (r: 222, g: 203, b: 164),
+  paper-tone: (r: 248, g: 241, b: 228))
+\let(card: \rectangle(width: 36mm, height: 24mm, corner: 6mm),
+  hairline: (paint: ink, width: 0.75pt))
+\let(leaf: (top-left: 12mm, bottom-right: 12mm), ruled: (top: hairline, bottom: hairline))
+
+\document(font-size: 11pt)
+
+\page(plate, size: a6){
+  \rectangle(x: 12mm, y: 12mm, width: 36mm, height: 24mm, corner: 4mm, fill: sand,
+    stroke: (paint: rust, width: 1.5pt))
+  \rectangle(x: 58mm, y: 12mm, width: 36mm, height: 24mm,
+    corner: (top-left: 12mm, bottom-right: 12mm), fill: rust)
+  \group(x: 12mm, y: 44mm, clip: card){
+    \rectangle(width: 36mm, height: 12mm, fill: ink)
+    \rectangle(x: 0mm, y: 12mm, width: 36mm, height: 12mm, fill: sand)
+  }
+  \rectangle(x: 58mm, y: 44mm, width: 36mm, height: 24mm, corner: 30mm,
+    stroke: (paint: ink, width: 2pt, position: inside))
+  \frame(note, x: 12mm, y: 78mm, width: 81mm, height: 52mm, inset: 4mm, fill: paper-tone,
+    stroke: (paint: rust, width: 1pt), corner: 3mm){A boxed note. The frame's fill and
+stroke paint behind its text, with rounded corners; the inset keeps the words off the edge.
+Select the frame: its inspector shows its fill, stroke, stroke width and corner, and each
+change is one edit of this \verb{\frame}.}
+}
+
+\page(rules, size: a6){
+  \frame(quote, x: 12mm, y: 14mm, width: 81mm, height: 26mm, inset: 4mm,
+    stroke: (top: hairline, bottom: hairline)){A pull quote, ruled above and below:
+a frame's stroke by edge. Select it, choose Edge Left, then Edge stroke rust.}
+  \rectangle(x: 12mm, y: 52mm, width: 36mm, height: 24mm, fill: paper-tone,
+    stroke: (bottom: (paint: rust, width: 1.5pt, dash: [3pt, 2pt])))
+  \rectangle(x: 58mm, y: 52mm, width: 36mm, height: 24mm, fill: sand,
+    stroke: (top: (paint: rust, width: 2pt, position: inside), right: (paint: rust, width: 2pt,
+    position: inside), bottom: (paint: rust, width: 2pt, position: inside)))
+  \rectangle(x: 12mm, y: 86mm, width: 36mm, height: 24mm, fill: sand, corner: leaf)
+  \rectangle(x: 58mm, y: 86mm, width: 36mm, height: 24mm, fill: paper-tone, stroke: ruled)
+}
