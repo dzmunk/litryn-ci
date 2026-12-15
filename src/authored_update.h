@@ -1,0 +1,75 @@
+#ifndef LITRYN_AUTHORED_UPDATE_H
+#define LITRYN_AUTHORED_UPDATE_H
+#include "authored_lower.h"
+#include "authored_reuse.h"
+
+typedef struct litryn_syntax_evidence litryn_syntax_evidence;
+
+/* Private authored-update editor metadata. Querying a result never needs this object.
+ * The sidecar is paired with one immutable result, one syntax publication, and
+ * one supported active Content owner. It owns no result/source/CST/history.
+ * Destroy it with the matching allocator. */
+typedef struct litryn_authored_sidecar litryn_authored_sidecar;
+
+typedef enum litryn_authored_update_reason
+{
+    LITRYN_AUTHORED_UPDATE_LOCAL,
+    LITRYN_AUTHORED_UPDATE_INITIAL,
+    LITRYN_AUTHORED_UPDATE_NO_EVIDENCE,
+    LITRYN_AUTHORED_UPDATE_PARSER_FULL,
+    LITRYN_AUTHORED_UPDATE_NO_REUSABLE_STATE,
+    LITRYN_AUTHORED_UPDATE_UNSUPPORTED,
+    LITRYN_AUTHORED_UPDATE_BOUNDARY,
+    LITRYN_AUTHORED_UPDATE_ROOT_ISSUES,
+    LITRYN_AUTHORED_UPDATE_CONTRACT
+} litryn_authored_update_reason;
+
+typedef struct litryn_authored_update_measurement
+{
+    litryn_authored_update_reason reason;
+    size_t full_lower_calls, reusable_initializations;
+    size_t sidecar_entries, owner_queries, eligibility_records;
+    size_t evidence_regions, normalized_regions, merged_regions;
+    size_t old_children, new_children;
+    /* A splice inside one story's text (body_spliced): root child body_story's body items
+     * [body_first, body_first + body_count) were replaced by body_made items made from the new
+     * bytes, every other node keeping its handle (PUBLISHING "The paragraph-local
+     * edit"). */
+    bool body_spliced;
+    size_t body_story, body_first, body_count, body_made;
+    litryn_authored_lower_measurement lowering, full_lowering;
+    litryn_authored_reuse_measurement storage;
+} litryn_authored_update_measurement;
+
+/* Both outputs change together only on success, including full fallback.
+ * The caller owns both outputs. Full rebuild never needs old syntax evidence. */
+litryn_result litryn_authored_update_initialize(
+    litryn_allocator allocator, const litryn_source *source, const litryn_syntax_tree *syntax,
+    litryn_source_id source_id, litryn_authored_result **out_result,
+    litryn_authored_sidecar **out_sidecar, litryn_authored_update_measurement *measurement);
+litryn_result litryn_authored_update(
+    const litryn_authored_result *old_result, const litryn_authored_sidecar *old_sidecar,
+    const litryn_source *source, const litryn_syntax_tree *syntax, litryn_source_id source_id,
+    const litryn_text_transition *transition, const litryn_syntax_evidence *evidence,
+    litryn_authored_result **out_result, litryn_authored_sidecar **out_sidecar,
+    litryn_authored_update_measurement *measurement);
+void litryn_authored_sidecar_destroy(litryn_authored_sidecar *sidecar);
+bool litryn_authored_sidecar_reusable(const litryn_authored_sidecar *sidecar);
+
+/* Optional private phase boundary for measurement and staging. Inputs stay alive
+ * and immutable until plan destruction. Every phase rechecks associations.
+ * No plan or borrowed input is retained by the published result/sidecar. */
+typedef struct litryn_authored_update_plan litryn_authored_update_plan;
+litryn_result litryn_authored_update_plan_create(
+    const litryn_authored_result *old_result, const litryn_authored_sidecar *old_sidecar,
+    const litryn_source *source, const litryn_syntax_tree *syntax, litryn_source_id source_id,
+    const litryn_text_transition *transition, const litryn_syntax_evidence *evidence,
+    litryn_authored_update_plan **out_plan);
+litryn_result litryn_authored_update_plan_lower(litryn_authored_update_plan *plan);
+litryn_result litryn_authored_update_plan_publish(litryn_authored_update_plan *plan,
+                                                  litryn_authored_result **out_result,
+                                                  litryn_authored_sidecar **out_sidecar);
+litryn_authored_update_measurement
+litryn_authored_update_plan_measure(const litryn_authored_update_plan *plan);
+void litryn_authored_update_plan_destroy(litryn_authored_update_plan *plan);
+#endif

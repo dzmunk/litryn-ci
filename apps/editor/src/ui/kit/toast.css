@@ -1,0 +1,28 @@
+.kit-toast__region {
+    position: fixed;
+    right: var(--s-5);
+    bottom: calc(var(--h-control) + var(--s-5));
+    z-index: 70;
+    display: grid;
+    justify-items: end;
+    gap: var(--s-3);
+    pointer-events: none;
+}
+.kit-toast {
+    display: flex;
+    align-items: center;
+    gap: var(--s-4);
+    max-width: var(--toast-max);
+    padding: var(--s-2) var(--s-2) var(--s-2) var(--s-5);
+    border-radius: var(--r-2);
+    background: var(--c-popover);
+    box-shadow: var(--shadow-pop);
+    font-size: var(--fs-sm);
+    pointer-events: auto;
+}
+.kit-toast__text {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
