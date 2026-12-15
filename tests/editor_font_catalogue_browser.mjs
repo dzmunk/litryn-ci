@@ -77,6 +77,7 @@ try {
         const started = await state();
         const code = path.join(b.downloadDir, 'code.litryn');
         fs.writeFileSync(code, '\\paginate(t){Run \\verb{make}.}\n');
+        const tCode = Date.now();
         await b.files(hook('file.open-input'), [code]);
         const coded = await settled(
             (s) => s.document !== started.document && s.preview === 'current' && s.phase === 0,
@@ -85,11 +86,28 @@ try {
             !coded.problems.length && same(facesAsked(), stems('JetBrains Mono')),
             `Opening a document with code fetches the code face alone: ${facesAsked()}`,
         );
+        console.log(`TIMING code open to current ${Date.now() - tCode} ms`);
 
         await b.clickElement(hook('menu.file'));
         await b.clickElement(hook('file.examples'));
+        const tExample = Date.now();
         await clickExample(b, 'Font catalogue');
-        const opened = await settled((s) => s.preview === 'current' && s.phase === 0);
+        const tClicked = Date.now();
+        let tLeft = 0;
+        await b.wait(async () => {
+            const s = await state();
+            if (!tLeft && (s.document !== coded.document || s.preview !== 'current' || s.phase !== 0))
+                tLeft = Date.now();
+            return s.document !== coded.document;
+        });
+        const tDocument = Date.now();
+        // The code document's state is current too: the example's is a document of its own.
+        const opened = await settled(
+            (s) => s.document !== coded.document && s.preview === 'current' && s.phase === 0,
+        );
+        console.log(
+            `TIMING example click ${tClicked - tExample} ms, state left the code document's current ${tLeft - tExample} ms, new document ${tDocument - tExample} ms, its current ${Date.now() - tExample} ms`,
+        );
         const named = [
             'EB Garamond',
             'Literata',
