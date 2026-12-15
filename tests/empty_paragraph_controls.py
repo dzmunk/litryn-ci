@@ -29,7 +29,11 @@ def main():
             "correction_boundary_start(",
             "*start = position;",
             "*start = position + record->as.node.length;",
-            "case 1027: committed",
+            # Delete the final empty paragraph after nested inline formatting. The mutant
+            # leaves one newline between the last wrapper and the end of the paginate.
+            "case 1039: committed (0, reason 0)\n"
+            "  want [\\paginate(s){\\strong{\\emph{A}}}\n]\n"
+            "  got  [\\paginate(s){\\strong{\\emph{A}}\n}\n]",
         ),
         (
             "separation",
@@ -37,14 +41,19 @@ def main():
             "litryn_authored_paragraph_correction_stage(",
             "if (need_separator)",
             "if (false && need_separator)",
-            "case 1031: committed",
+            # Backspace at the marker between A and B must leave two paragraphs.
+            "case 1046: committed (0, reason 0)\n"
+            "  want [\\paginate(s){A\n\nB}\n]\n"
+            "  got  [\\paginate(s){AB}\n]",
         ),
         (
             "target-role",
             "authored_edit_structure.c",
             "litryn_authored_paragraph_correction_stage(",
             "kind = LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START;",
-            "kind = LITRYN_AUTHORED_EDIT_POST_TEXT;",
+            # An emptied story accepts a collapsed text caret at its gap. A blank-line
+            # target instead requires an actual marker, which the deletion removed.
+            "kind = LITRYN_AUTHORED_EDIT_POST_BLANKLINE;",
             "case 1026: the caret after the edit is not where it ended",
         ),
     ]
@@ -80,7 +89,7 @@ def main():
             )
             if result.returncode != 1 or assertion not in result.stderr:
                 raise RuntimeError(f"{name}: unexpected exit {result.returncode}\n{result.stderr}")
-            print(f"{name}: ordinary exit 1 at {assertion}")
+            print(f"{name}: ordinary exit 1 at {assertion.splitlines()[0]}")
 
 
 if __name__ == "__main__":
