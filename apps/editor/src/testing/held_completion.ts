@@ -195,6 +195,18 @@ async function reading(s: Session, revision: number) {
     await pause(60);
 }
 
+/** Reads of the page `shown`: a panel's, and one that holds the session, once it has its turn,
+ * until the function it gives lets go. */
+const reads = (s: Session, shown: { revision: number }) => ({
+    read: () => reading(s, shown.revision),
+    holding() {
+        let go = () => {};
+        const gone = new Promise<void>((resolve) => (go = resolve));
+        void inSlot(s, () => gone);
+        return go;
+    },
+});
+
 /** Edits as the page sends them. */
 const sending = ({ win, target }: Page) => ({
     /** A key: handed over while the editor says so, else submitted. */
@@ -216,7 +228,6 @@ const stillEditor = {
     takePage() {},
     moved() {},
     status() {},
-    showFormats() {},
 };
 
 /** The messages the editor shows, confirmations left out. */
@@ -243,11 +254,14 @@ export async function completing(commandsOver = noCommands, quiet = false) {
     );
     const shared = { session, publication, onPage: () => true, post },
         chosen = { object: false },
+        // The format states the shell shows: none, being read, or read.
+        formats = { shown: 'none' },
         source = { ready: true, composing: false };
     const input = createVisualInputService({
         ...shared,
         source,
         ...stillEditor,
+        showFormats: (next: { state: string }) => void (formats.shown = next.state),
         objectChosen: () => chosen.object,
         history: (redo: boolean) => void commands.run(redo ? 'edit.redo' : 'edit.undo'),
         message,
@@ -264,6 +278,7 @@ export async function completing(commandsOver = noCommands, quiet = false) {
         messages,
         shown,
         chosen,
+        formats,
         /** The format states asked of the worker so far. */
         reads: () => held.reads,
         commands,
@@ -272,7 +287,7 @@ export async function completing(commandsOver = noCommands, quiet = false) {
         target,
         bridge: window.litrynEditorFrame!,
         ...sending(page),
-        read: () => reading(s, shown.revision),
+        ...reads(s, shown),
         // Nothing typed waits any longer.
         async rest() {
             for (let i = 0; i < 40 && (i < 4 || input.continuation.open); ++i) await pause(20);

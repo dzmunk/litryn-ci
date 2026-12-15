@@ -1,7 +1,6 @@
 // The options of a named style the Edit Style dialog writes (LANGUAGE §6), by section: each
 // field's name (the option's, or the composition field's), its label, what it takes, and which
 // change writes it. Literal data only.
-import type { ParagraphField, TextStyleField } from '../protocol';
 import { MOST_COLUMNS } from './pages';
 
 /** What a field takes: an exact length, a whole number in a range, one of its choices, true or
@@ -49,7 +48,7 @@ const ALIGNMENTS = [
 ].map((label, i) => ({ value: String(i), label }));
 
 const text = (
-    name: TextStyleField,
+    name: string,
     label: string,
     placeholder = '',
     section = 'Character',
@@ -63,7 +62,7 @@ const text = (
 });
 const paragraph = (
     section: string,
-    name: ParagraphField,
+    name: string,
     label: string,
     kind: StyleFieldKind,
     extra: Partial<StyleField> = {},

@@ -89,7 +89,10 @@ try {
         await b.clickElement(hook('menu.file'));
         await b.clickElement(hook('file.examples'));
         await clickExample(b, 'Font catalogue');
-        const opened = await settled((s) => s.preview === 'current' && s.phase === 0);
+        // The code document's state is current too: the example's is a document of its own.
+        const opened = await settled(
+            (s) => s.document !== coded.document && s.preview === 'current' && s.phase === 0,
+        );
         const named = [
             'EB Garamond',
             'Literata',

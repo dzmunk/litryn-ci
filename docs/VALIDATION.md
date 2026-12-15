@@ -549,7 +549,10 @@ A test makes its scratch directories with `temporaryDirectory(prefix)`
 (`tests/temporary_directory.mjs`), named `litryn-…` under `os.tmpdir()` and removed when the
 process exits however it ends: success, a thrown error, `process.exit`, or SIGINT, SIGTERM or
 SIGHUP (what `timeout` sends). A browser a test launches gets one of these as its TMPDIR
-(`browserEnvironment()`), so Chrome's `com.google.Chrome.*` and Firefox's `tmp-*.xpi` go with it.
+(`browserEnvironment()`), so Chrome's `com.google.Chrome.*` and Firefox's `tmp-*.xpi` go with it,
+and as its HOME and XDG config, cache and data folders, with Firefox's crash reporter off: a test's
+browser touches nothing of the user's (no `~/.config/mozilla` crash reports or pings, no user
+fonts), on a developer's machine as in CI.
 `validate.py` runs every CTest selection and every Node test with a TMPDIR of the lane's own; a
 `litryn-*` directory, `com.google.Chrome.*` or `tmp-*.xpi` left in it fails the lane and is named. Only a
 test killed outright (SIGKILL, as a CTest timeout) can leave one, and that test has failed anyway.

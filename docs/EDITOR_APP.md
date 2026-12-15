@@ -110,16 +110,7 @@ their own and a merge of both gets a third. A change to a payload's layout that 
 otherwise show runs `tools/editor_protocol.py --new-payload-layouts`, which gives the file's
 `payloadLayouts` token a fresh random value; a merge conflict on that token or on the generated
 constants is resolved by running it again. Every request and response carries the version in its
-first word, and the worker, the host's reader and the asset manifest each refuse any other. Its
-`carriers` name the response fields only some operations carry (a section's length, a refused
-file, a paragraph's scopes): each run of fields, the operations that carry it, answered or refused,
-and whether an answered one always does. The worker's encoder (`litryn_app_field_carried`) and the
-host's reader (`CARRIERS`) both take them from the generated constants, so neither keeps a list of
-its own; any other field may be in any operation's response. The same generator reads the names a response or a
-publishing record gives by number from their owners (the engine's refusal, outcome, kind, fit and
-blend enumerations, its property registry, the file's composition fields) into the constants and
-a type declaration (`protocol_constants.d.mts`) the page reads, so neither keeps a copy and
-`--check` fails when an owner changes until they are regenerated. Payload layouts are
+first word, and the worker, the host's reader and the asset manifest each refuse any other. Payload layouts are
 the worker's decoder's (`app/editor_worker.c`) and the host's encoder's
 (`apps/editor/host/session.mjs`); `apps/editor/host/protocol.mjs` decodes bodies,
 `apps/editor/src/protocol.ts` validates browser types and authority fields, and
@@ -953,7 +944,8 @@ Save and Download of the source need no engine, and wait for nothing before they
 is refused only while a character is being composed (`commands/document_commands.ts`). With the
 session well the file holds the session's own export, made once the keys typed on the page have
 been sent. When the connection is lost, or that and the export do not answer in ten seconds, the
-page writes the text it holds (`apps/editor/src/core/kept_source.ts`): the bytes the session last
+page writes the text it holds (`apps/editor/src/core/kept_source.ts`, its bytes `kept_bytes.ts`,
+which Node runs alone in the hosts' tests): the bytes the session last
 acknowledged with every edit Source shows since, so a byte no edit touched is the file's own. The
 message says so, and quotes or names what that text lacks: letters typed on the page that no reply
 confirmed, deletions and line breaks made there, a command whose answer was lost. Problems keeps

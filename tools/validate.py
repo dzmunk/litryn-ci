@@ -678,7 +678,6 @@ FORMAT_GENERATED = {
     "src/hyphenation_liang_languages.h",
     "app/font_catalogue_faces.h",
     "apps/editor/host/protocol_constants.mjs",
-    "apps/editor/host/protocol_constants.d.mts",
     "src/problem_text.c",
     "src/problem_text.h",
     "app/command_options.h",

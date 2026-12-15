@@ -106,3 +106,42 @@ test('a standing caret is read once, and not while an object is chosen', async (
     await new Promise((resolve) => setTimeout(resolve, 200));
     assert.equal(c.reads(), read);
 });
+
+test('a range read before is read again once another one was being read', async () => {
+    const c = await completing(commandsOver, true);
+    const choose = async (range: boolean, caret: number) => {
+        c.shown.range = range;
+        c.shown.caret = caret;
+        c.bridge.selection(c.win);
+        await Promise.resolve();
+    };
+    // A range read, then a caret, which shows what was read last.
+    await choose(true, 4);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(c.formats.shown, 'ready');
+    await choose(false, 4);
+    // A range being read when the person goes back to the first, as Shift+arrows do.
+    await choose(true, 5);
+    assert.equal(c.formats.shown, 'busy');
+    await choose(true, 4);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(c.formats.shown, 'ready');
+});
+
+test('Emphasis at a caret pressed while a read holds the session goes with the next text, whatever reads next', async () => {
+    const c = await completing(commandsOver, true);
+    // A panel reads the page; the command waits for it, and behind the command another read waits
+    // (the standing caret's own format states). The other takes the session as the first ends,
+    // before the command reads the states it needs.
+    const first = c.holding();
+    const made = c.commands.run('format.emphasis');
+    c.type('b');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const second = c.holding();
+    first();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    second();
+    assert.deepEqual(await made, { kind: 'ok' });
+    await c.end();
+    assert.deepEqual([c.landed, c.messages], [[`b in formats ${EMPHASIS}`], []]);
+});

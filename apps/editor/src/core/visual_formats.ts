@@ -161,7 +161,8 @@ function readWhenStanding(v: VisualInput) {
 }
 
 /** Reads the selection's format states in the host slot; the store shows them. A caret's wait
- * until it stands, unless a command asks for them (`now`). */
+ * until it stands, unless a command asks for them (`now`): its read waits its turn for the slot,
+ * whatever read took it first, never skipped. */
 export async function refreshFormats(v: VisualInput, now = false) {
     const { state, deps } = v;
     const selection = selectionCommand(v),
@@ -176,15 +177,19 @@ export async function refreshFormats(v: VisualInput, now = false) {
         if (key !== state.formatKey) readWhenStanding(v);
         return;
     }
-    if (deps.session.querying || deps.session.busy || key === state.formatKey) return;
-    if (!caret) deps.showFormats({ state: 'busy' }, false);
-    await readShown(v);
+    if (key === state.formatKey || (!now && (deps.session.querying || deps.session.busy))) return;
+    // What is shown is no longer the states read last: a read of them again is not skipped.
+    if (!caret) {
+        state.formatKey = '';
+        deps.showFormats({ state: 'busy' }, false);
+    }
+    await readShown(v, now);
 }
 
-async function readShown(v: VisualInput) {
+async function readShown(v: VisualInput, now = false) {
     const { state, deps } = v,
         key = selectionKey(v);
-    if (deps.session.querying || deps.session.busy || key === state.formatKey) return;
+    if (key === state.formatKey || (!now && (deps.session.querying || deps.session.busy))) return;
     try {
         const values = await deps.session.ask(() => readFormats(v, key));
         if (!values) return;

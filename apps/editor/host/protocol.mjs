@@ -4,6 +4,56 @@ import { Pieces } from './source_pieces.mjs';
 import { Buffer } from 'buffer';
 import { base64Encode } from './project.mjs';
 import { compositionPartValue } from './composition_values.mjs';
+// litryn_live_edit_refusal, in value order.
+const EDIT_REFUSALS = [null, 'cell-boundary', 'profile', 'source', 'caption', 'problem'];
+// litryn_publishing_tree_refusal, in value order.
+const TREE_REFUSALS = [
+    null,
+    'unknown',
+    'derived',
+    'not-group',
+    'cross-owner',
+    'cycle',
+    'not-siblings',
+    'noncontiguous',
+    'ancestor',
+    'duplicate',
+    'depth',
+    'referenced',
+    'name-invalid',
+    'name-taken',
+    'comment',
+    'geometry',
+    'empty',
+    'stale',
+    'effect',
+    'coordinates',
+    'not-shared',
+    'relationship',
+    'value-invalid',
+    'no-fit',
+    'included',
+    'not-copyable',
+    'decoration-order',
+    'layered',
+    'spread',
+];
+// litryn_frame_fit_outcome, in value order.
+const FIT_OUTCOMES = [
+    'ready',
+    'unchanged',
+    'no-frame',
+    'generated',
+    'no-text',
+    'no-room',
+    'page-bound',
+    'page-ceiling',
+    'composition',
+    'unauthorized',
+    'source',
+    'work',
+    'stale',
+];
 import {
     FIELD,
     RESPONSE_WORDS,
@@ -12,11 +62,6 @@ import {
     RECORD,
     OP,
     COMPOSITION_FIELD,
-    CARRIERS,
-    EDIT_REFUSALS,
-    TREE_REFUSALS,
-    FIT_OUTCOMES,
-    FLOW_OUTCOMES,
 } from './protocol_constants.mjs';
 const COMPOSITION_FIELDS = Object.keys(COMPOSITION_FIELD).length;
 // One justification range from its three two's-complement words, each its exact source value.
@@ -28,31 +73,14 @@ const range = (fields, word, name) =>
             return [part, compositionPartValue(`${name}.min`, v)];
         }),
     );
-const FIELD_NAMES = Object.keys(FIELD);
-// Whether operation `op`'s response, answered (status 0) or refused, may carry `field`: the
-// protocol's `carriers` (protocol/editor_app.json) name the fields only some operations carry.
-const carries = (field, op, answered) => {
-    const run = CARRIERS.find(({ first, last }) => field >= first && field <= last);
-    return !run || (run.operations.includes(op) && run.answered === answered);
-};
-// A field one of those operations always carries when answered.
-const required = (field, op) =>
-    CARRIERS.some(
-        ({ first, last, operations, required }) =>
-            required && field >= first && field <= last && operations.includes(op),
-    );
-// Every field only some operations carry is in no other's response, and in each answered one of
-// those that always carry it.
-function checkCarriers(fields, op) {
-    const answered = fields[FIELD.status] === 0n;
-    const invalid = (i) =>
-        Error(`Invalid ${FIELD_NAMES[i].replaceAll('_', ' ')} for its operation`);
-    for (const { first, last } of CARRIERS)
-        for (let i = first; i <= last; i++)
-            if (fields[i] !== 0n && !carries(i, op, answered)) throw invalid(i);
-    for (const { first } of CARRIERS)
-        if (answered && required(first, op) && fields[first] === 0n) throw invalid(first);
-}
+const jsonQuery = (op) =>
+    op === OP.command_schema ||
+    op === OP.outline ||
+    op === OP.explain ||
+    op === OP.library_state ||
+    op === OP.paragraph_settings ||
+    op === OP.value_given ||
+    op === OP.text_objects;
 // The reply's atoms, three numbers each (unit, first byte, length): those it carries, between the
 // ones it keeps of `base`'s at the start and, moved by the change in units and bytes, at the end
 // (EDITOR_APP "Source replacements"). Each atom stands on a unit of the projection and within the
@@ -103,8 +131,6 @@ function replacedAtoms(fields, records, count, base, bytes, text) {
 export function decodeResponse(b, { protocol, op, sections = false, base = null }) {
     if (b.length < HEADER) throw Error('Truncated worker header');
     const fields = Array.from({ length: RESPONSE_WORDS }, (_, i) => b.readBigUInt64BE(i * 8));
-    if (fields[FIELD.version] === BigInt(protocol) && fields[FIELD.operation] === BigInt(op))
-        checkCarriers(fields, op);
     const source = Number(fields[FIELD.source_length]),
         projection = Number(fields[FIELD.projection_length]),
         atomCount = Number(fields[FIELD.atom_count]),
@@ -123,13 +149,14 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         preflightLength = Number(fields[FIELD.preflight_length]),
         proofLength = Number(fields[FIELD.proof_length]),
         flowOutcome = Number(fields[FIELD.flow_outcome]);
+    const proofOperation = op === OP.proof_pdf || op === OP.proof_svg || op === OP.proof_pdfx;
     if (
         fields[FIELD.version] !== BigInt(protocol) ||
         fields[FIELD.operation] !== BigInt(op) ||
-        flowOutcome >= FLOW_OUTCOMES.length ||
+        flowOutcome > 2 ||
         fields[FIELD.flow_unplaced] > BigInt(Number.MAX_SAFE_INTEGER) ||
         fields[FIELD.fit_result] >= 1n << 24n ||
-        fields[FIELD.fit_result] % 256n >= BigInt(FIT_OUTCOMES.length) ||
+        fields[FIELD.fit_result] % 256n > 13n ||
         source > Number.MAX_SAFE_INTEGER ||
         projection > Number.MAX_SAFE_INTEGER ||
         atomCount > Math.floor(0xffffffff / RECORD.atom) ||
@@ -139,12 +166,20 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         filesGeneration > Number.MAX_SAFE_INTEGER ||
         factsLength >
             Number.MAX_SAFE_INTEGER - html - publishingLength - clipboardLength - resourceLength ||
-        (factsLength && factsLength < 56) ||
+        (factsLength &&
+            (op !== OP.layout_facts || fields[FIELD.status] !== 0n || factsLength < 56)) ||
+        (op === OP.layout_facts && fields[FIELD.status] === 0n && !factsLength) ||
         schemaLength >
             Number.MAX_SAFE_INTEGER - html - publishingLength - clipboardLength - resourceLength ||
+        (schemaLength && (!jsonQuery(op) || fields[FIELD.status] !== 0n)) ||
+        (jsonQuery(op) && fields[FIELD.status] === 0n && !schemaLength) ||
         resourceLength > Number.MAX_SAFE_INTEGER - html - publishingLength - clipboardLength ||
-        (resourceLength && resourceLength <= 32) ||
+        (resourceLength &&
+            (op !== OP.library_get || fields[FIELD.status] !== 0n || resourceLength <= 32)) ||
         clipboardLength > Number.MAX_SAFE_INTEGER - html - publishingLength ||
+        (clipboardLength && (op !== OP.extract_text || fields[FIELD.status] !== 0n)) ||
+        (op === OP.publishing_state && fields[FIELD.status] === 0n && !publishingLength) ||
+        (publishingLength && (op !== OP.publishing_state || fields[FIELD.status] !== 0n)) ||
         preflightLength >
             Number.MAX_SAFE_INTEGER -
                 html -
@@ -152,7 +187,9 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
                 clipboardLength -
                 resourceLength -
                 factsLength ||
-        (preflightLength && preflightLength < 32) ||
+        (preflightLength &&
+            (op !== OP.preflight || fields[FIELD.status] !== 0n || preflightLength < 32)) ||
+        (op === OP.preflight && fields[FIELD.status] === 0n && !preflightLength) ||
         proofLength >
             Number.MAX_SAFE_INTEGER -
                 html -
@@ -161,7 +198,8 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
                 resourceLength -
                 factsLength -
                 preflightLength ||
-        (proofLength && proofLength < 8) ||
+        (proofLength && (!proofOperation || fields[FIELD.status] !== 0n || proofLength < 8)) ||
+        (proofOperation && fields[FIELD.status] === 0n && !proofLength) ||
         problemCount > LIMIT.problems ||
         notesLength > Number.MAX_SAFE_INTEGER ||
         notesLength % 8 !== 0 ||
@@ -414,9 +452,12 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         bytes,
         text,
     );
+    const scoped =
+        op === OP.paragraph_settings || op === OP.style_settings || op === OP.story_settings;
     for (let i = FIELD.scope_paragraphs; i <= FIELD.scope_reserved_4; i++) {
         const v = fields[i];
         if (
+            (!scoped && v !== 0n) ||
             (i >= FIELD.scope_reserved_3 && v !== 0n) ||
             // A field's supplier: 0 engine, 1 document, 3 paragraph style, 4 local, 5 enclosing.
             (i >= FIELD.scope_field_0 && (v > 5n || v === 2n)) ||
@@ -448,8 +489,11 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
     if (fields[FIELD.composition_direction] > 2n) throw Error('Invalid composition direction');
     // 0 paragraph, 1 line (LANGUAGE §6).
     if (fields[FIELD.composition_composer] > 1n) throw Error('Invalid composition composer');
-    // A refused file is one more than its index in the request.
-    if (fields[FIELD.refused_file] > BigInt(Number.MAX_SAFE_INTEGER))
+    // Only a refused Open with files names a file: one more than its index in the request.
+    if (
+        fields[FIELD.refused_file] > BigInt(Number.MAX_SAFE_INTEGER) ||
+        (fields[FIELD.refused_file] && (op !== OP.open_with_files || fields[FIELD.status] === 0n))
+    )
         throw Error('Invalid refused file');
     for (let i = FIELD.score_reserved_0; i <= FIELD.score_reserved_4; i++)
         if (fields[i] !== 0n) throw Error('Invalid composition scoring');
@@ -597,7 +641,7 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
     const reply = {
         // Automatic continuation of the reported publication.
         flow: {
-            outcome: FLOW_OUTCOMES[flowOutcome],
+            outcome: ['ready', 'unplaceable', 'limit'][flowOutcome],
             failed:
                 fields[FIELD.flow_failed] === 0xffffffffffffffffn
                     ? null
@@ -631,9 +675,8 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
                   bytes: base64Encode(b.subarray(b.length - resourceLength + 32)),
               }
             : null,
-        // An answered text extraction carries its text, however short.
         clipboard:
-            fields[FIELD.status] === 0n && carries(FIELD.clipboard_length, op, true)
+            op === OP.extract_text && fields[FIELD.status] === 0n
                 ? decode(b.subarray(b.length - clipboardLength))
                 : null,
         commandCpuUs: Number(fields[FIELD.command_cpu_us]),
