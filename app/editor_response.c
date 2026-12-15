@@ -1007,8 +1007,10 @@ static bool write_publishing(const litryn_publishing_report *graph,
         if (box)
         {
             /* Its corners: top-left at 608, then top-right, bottom-right and
-             * bottom-left from 832, 24 bytes each, when a corner is written; at 904, what it
-             * takes from its object style: bit 0 its fill, 1 its stroke, 2 its corner. */
+             * bottom-left from 832, 24 bytes each, when a corner is written; at 904, each part
+             * it takes from its object style (LITRYN_PUBLISHING_STYLED_PART_*): bit 0 its fill,
+             * 1 and 2 its stroke's paint and width, 3 + k and 7 + k edge k's paint and width,
+             * 11 + k corner k's radius. */
             const litryn_publishing_corner *corner = &box_parts.corner->corner;
             encode(record + 600, 8, corner->form);
             if (corner->form)
@@ -1019,7 +1021,7 @@ static bool write_publishing(const litryn_publishing_report *graph,
                     quantity(record + 832 + 24 * (k - 1), corner->radius[k]);
                 }
             }
-            encode(record + 904, 8, box->styled_options);
+            encode(record + 904, 8, box->styled_parts);
         }
         if (box && box->edges && box->edges <= view->box_edge_count)
         {

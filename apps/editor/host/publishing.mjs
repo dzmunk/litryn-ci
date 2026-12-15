@@ -822,10 +822,11 @@ export function decodePublishing(bytes, sourceLength) {
         )
             invalid();
         // Its four corners, top-left at 608 and the others from 832, when a
-        // corner is written; at 904 what it takes from its object style.
+        // corner is written; at 904 each part it takes from its object style: its fill, its
+        // stroke's paint and width, each edge's paint, each edge's width, each corner.
         const styled = word(at + 904);
         if (
-            styled > 7n ||
+            styled >= 1n << 15n ||
             (corner === 'none' && bytes.subarray(at + 832, at + 904).some((n) => n !== 0))
         )
             invalid();
@@ -841,10 +842,13 @@ export function decodePublishing(bytes, sourceLength) {
             corner,
             radius: radii ? radii[0] : null,
             radii,
-            styled: {
+            fromStyle: {
                 fill: (styled & 1n) !== 0n,
-                stroke: (styled & 2n) !== 0n,
-                corner: (styled & 4n) !== 0n,
+                paint: (styled & 2n) !== 0n,
+                width: (styled & 4n) !== 0n,
+                edgePaint: [0, 1, 2, 3].map((k) => ((styled >> BigInt(3 + k)) & 1n) !== 0n),
+                edgeWidth: [0, 1, 2, 3].map((k) => ((styled >> BigInt(7 + k)) & 1n) !== 0n),
+                corners: [0, 1, 2, 3].map((k) => ((styled >> BigInt(11 + k)) & 1n) !== 0n),
             },
             edges,
         };

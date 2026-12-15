@@ -817,26 +817,67 @@ try {
             await click(hook('edit.undo'));
             await b.wait(() => text() === styled && app.snapshot().preview === 'current');
             await b.wait(ready);
-            // A value the frame takes from its style (Styles step 7): the
-            // inspector says so, and a stroke width written there is the style's line with that
-            // width on the frame alone.
+            // The parts the frame takes from its style (Styles, steps 5 and 6): the inspector says
+            // so and shows them as the style's; a width written there is the frame's own part,
+            // which merges with the style's line, and emptied it goes; None is written as the
+            // frame's fill, and Clear takes it away.
+            const fromStyle = (id) =>
+                `document.querySelector(${jsHook(id)}).hasAttribute('data-from-style')`;
             await b.wait(() =>
                 b.evaluate(
-                    `/From its style: fill, stroke, corner/.test(document.querySelector(${jsHook('frame.styled')}).textContent)`,
+                    `/From its style: fill, stroke, corner/.test(document.querySelector(${jsHook('frame.styled')}).textContent)&&${fromStyle('frame.stroke-width')}&&${fromStyle('frame.fill')}`,
                 ),
             );
-            await b.evaluate(
-                `(()=>{const e=document.querySelector(${jsHook('frame.stroke-width')});e.value='2';e.dispatchEvent(new Event('change'))})()`,
+            // A corner chosen alone is the style's too, as its four are.
+            check(await b.evaluate(fromStyle('frame.corner')), 'the corners are the style’s');
+            await choose(hook('frame.corner-which'), 'top-left');
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${jsHook('frame.corner-which')}).value==='top-left'&&${fromStyle('frame.corner')}`,
+                ),
             );
+            await choose(hook('frame.corner-which'), 'all');
+            const typeWidth = (value) =>
+                b.evaluate(
+                    `(()=>{const e=document.querySelector(${jsHook('frame.stroke-width')});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change'))})()`,
+                );
+            await typeWidth('2');
             await b.wait(
                 () =>
                     text() ===
                         styled.replace(
                             '\\frame(note, x: 3in',
-                            '\\frame(note, stroke: (paint: (r: 40, g: 70, b: 120), width: 2pt), x: 3in',
+                            '\\frame(note, stroke: (width: 2pt), x: 3in',
                         ) && app.snapshot().preview === 'current',
             );
             await b.wait(ready);
+            await b.wait(() => b.evaluate(`!${fromStyle('frame.stroke-width')}`));
+            await typeWidth('');
+            await b.wait(() => text() === styled && app.snapshot().preview === 'current');
+            await b.wait(ready);
+            await b.wait(() => b.evaluate(fromStyle('frame.stroke-width')));
+            await choose(hook('frame.fill'), 'none');
+            await b.wait(
+                () =>
+                    text() ===
+                        styled.replace(
+                            '\\frame(note, x: 3in',
+                            '\\frame(note, fill: none, x: 3in',
+                        ) && app.snapshot().preview === 'current',
+            );
+            await b.wait(ready);
+            await choose(hook('frame.fill'), '-');
+            await b.wait(() => text() === styled && app.snapshot().preview === 'current');
+            await b.wait(ready);
+            for (let undo = 0; undo < 3; ++undo) await click(hook('edit.undo'));
+            await b.wait(
+                () =>
+                    text() ===
+                        styled.replace(
+                            '\\frame(note, x: 3in',
+                            '\\frame(note, stroke: (width: 2pt), x: 3in',
+                        ) && app.snapshot().preview === 'current',
+            );
             await click(hook('edit.undo'));
             await b.wait(() => text() === styled && app.snapshot().preview === 'current');
             await b.wait(ready);

@@ -22,6 +22,8 @@ const id = (value) => {
 const frameFields = ['x', 'y', 'width', 'height', 'inset', 'gutter'];
 // Composition intentions name one settable source field; records are not values.
 const COMPOSITION_RECORDS = ['word-spacing', 'glyph-scaling', 'letter-spacing', 'scoring'];
+// A box inset's sides, each written alone (LANGUAGE §6).
+const INSET_SIDES = ['inset-top', 'inset-right', 'inset-bottom', 'inset-left'];
 const compositionField = (name) => {
     if (
         typeof name !== 'string' ||
@@ -1768,6 +1770,7 @@ export async function createEditorHost({
                                   'rule-top-width',
                                   'rule-bottom',
                                   'rule-bottom-width',
+                                  ...INSET_SIDES,
                               ].indexOf(body.box?.field);
                 if (
                     !Array.isArray(body.target) ||
@@ -2144,7 +2147,8 @@ export async function createEditorHost({
                                     ...(style ? ['inset', 'box-width'] : []),
                                 ].indexOf(body.field);
                 // One corner: 33 + k of a frame or rectangle, 37 + k of a
-                // style's box, k clockwise from the top left.
+                // style's box, k clockwise from the top left; 41 + k side k of a style's box
+                // inset, top, right, bottom, left.
                 const corner = ['top-left', 'top-right', 'bottom-right', 'bottom-left'].indexOf(
                     body.corner,
                 );
@@ -2153,16 +2157,21 @@ export async function createEditorHost({
                         ? body.field !== 'corner' || corner < 0 || body.edge !== undefined
                             ? -1
                             : (style ? 37 : 33) + corner
-                        : own < 0
-                          ? -1
-                          : style
-                            ? own + 16
-                            : own;
+                        : INSET_SIDES.includes(body.field)
+                          ? style && body.edge === undefined
+                              ? 41 + INSET_SIDES.indexOf(body.field)
+                              : -1
+                          : own < 0
+                            ? -1
+                            : style
+                              ? own + 16
+                              : own;
                 if (
                     field < 0 ||
                     typeof body.value !== 'string' ||
-                    // A frame's shape may be `along:` a declared outline (text on a path).
-                    !/^(?:along:[A-Za-z_][A-Za-z0-9_-]{0,56}|[A-Za-z_][A-Za-z0-9_-]{0,62}|[0-9]{1,4}(?:\.[0-9]{1,4})?)$/.test(
+                    // A frame's shape may be `along:` a declared outline (text on a path);
+                    // empty takes the box's own part away.
+                    !/^(?:along:[A-Za-z_][A-Za-z0-9_-]{0,56}|[A-Za-z_][A-Za-z0-9_-]{0,62}|[0-9]{1,4}(?:\.[0-9]{1,4})?)?$/.test(
                         body.value,
                     )
                 )

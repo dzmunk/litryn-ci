@@ -587,9 +587,14 @@ Open **Styles**. Every element takes its properties from its own options, then i
 4. On page 2, choose **Select objects** and click the note frame: **Object style** shows
    **boxed**, the style giving it fill, stroke and corner. Choose **None** and press **Apply
    style**: the frame turns plain. Undo.
-5. Set the frame's **Stroke width (pt)** to `2`: Source writes boxed's stroke on the frame with
-   that width, and the style and the rectangle that also uses it stay as they were. Undo.
-6. Click the small square: it takes its fill, its wrap and its gap from `clear`, so the frame's
+5. The frame's **Fill**, **Stroke** and **Stroke width (pt)** show in grey italics: they are
+   boxed's. Set **Stroke width (pt)** to `2`: Source writes `stroke: (width: 2pt)` on the frame,
+   which merges with boxed's stroke, so the line keeps boxed's paint, and the width shows as the
+   frame's own. The style and the rectangle that also uses it stay as they were. Empty the field
+   and press Enter: the frame's own width goes, and boxed's shows again.
+6. Choose **None** in **Fill**: Source writes `fill: none` on the frame, standing over boxed's
+   fill. Choose **Clear**: the frame's own fill goes and boxed's returns. Undo four times.
+7. Click the small square: it takes its fill, its wrap and its gap from `clear`, so the frame's
    text goes round it. Choose **None** under **Object style** and **Apply style**: the text runs
    straight. Undo.
 
@@ -1649,6 +1654,10 @@ one. The long callout breaks to the next page, open where it breaks.
 3. Pick `tag` and type `column` in **Box width**: its box spans the column. Undo.
 4. In Source write `corner: 2mm` into the `ruled` style: its rule turns down into the rounded
    corners. Undo.
+5. Pick `callout` again and choose **Top** beside **Inset**: the field shows the top side's 3mm,
+   written on this style. Type `6pt`: Source writes `inset: (top: 6pt, right: 3mm, bottom: 3mm,
+   left: 3mm)` and only the callouts' first lines move down. Undo. In **Properties** a paragraph
+   shows each side from the nearest writer: a side it writes is its own, the others the style's.
 
 Rules: [the paragraph box](LANGUAGE.md#the-paragraph-box).
 

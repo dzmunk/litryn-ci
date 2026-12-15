@@ -283,3 +283,44 @@ test('reopened on another style before the last one’s reading arrives, it show
     assert.equal((dialog.root as HTMLElement).dataset.revision, '', 'nothing read for it yet');
     dialog.destroy();
 });
+
+test('the inset shows by side: each side from its nearest writer, written alone', async (root) => {
+    const { ui, ran, read } = setup();
+    const dialog = createEditStyle(ui);
+    root.append(dialog.root);
+    read({ written: { Quote: { inset: '(top: 2pt)' }, Body: { inset: '6pt' } } });
+    await settle();
+    const field = (name: string) =>
+        dialog.root.querySelector<HTMLElement>(
+            `[data-test="edit-style.field"][data-test-key="${name}"]`,
+        )!;
+    const side = dialog.root.querySelector<HTMLSelectElement>(
+        '[data-test="edit-style.inset-side"]',
+    )!;
+    assert.ok(!field('inset').hidden && field('inset-top').hidden, 'All shows the inset whole');
+    assert.ok(field('inset').contains(side), 'the choice beside it');
+    side.value = 'inset-top';
+    side.dispatchEvent(new Event('change'));
+    assert.ok(field('inset').hidden && !field('inset-top').hidden, 'Top shows the top side');
+    assert.ok(field('inset-top').contains(side), 'the choice moves with it');
+    assert.equal(control<HTMLInputElement>(dialog.root, 'inset-top').value, '2pt', 'its own side');
+    assert.equal(origin(dialog.root, 'inset-top').dataset.origin, 'overridden', 'this style');
+    assert.equal(control<HTMLInputElement>(dialog.root, 'inset-left').value, '6pt', 'its base’s');
+    assert.equal(origin(dialog.root, 'inset-left').dataset.tooltip, 'From the style Body', 'Body');
+    // A reading again keeps the side chosen.
+    read({ written: { Quote: { inset: '(top: 3pt)' }, Body: { inset: '6pt' } } });
+    await settle();
+    assert.ok(field('inset').hidden && !field('inset-top').hidden, 'Top stays chosen');
+    side.value = 'inset-left';
+    side.dispatchEvent(new Event('change'));
+    const left = control<HTMLInputElement>(dialog.root, 'inset-left');
+    left.value = '1';
+    left.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    for (let i = 0; i < 3; i++) await settle();
+    assert.equal(
+        JSON.stringify(ran.map((r) => [r.id, r.arg.field, r.arg.value])),
+        JSON.stringify([['style.set', 'inset-left', '1']]),
+        'the side written alone',
+    );
+    dialog.destroy();
+});

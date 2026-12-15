@@ -1801,7 +1801,8 @@ try {
     for (let i = 0; i < 6; ++i) await command('undo');
     assert.equal(current.source, Buffer.from(source).toString('base64'));
     // A box's stroke by edge (LANGUAGE §12): one line written out as its four edges with one
-    // changed, an edge removed, an edge's width merged into it, each one Undo step and reported
+    // changed, an edge written `none`, an edge's width merged into it and an edge taken away by an
+    // empty value, each one Undo step and reported
     // back on the node; the whole-stroke options refuse on a stroke by edge, and an edge field
     // needs its edge.
     await command('source', {
@@ -1822,10 +1823,11 @@ try {
     });
     await command('box-edit', { box: 'edged', field: 'edge-paint', edge: 'left', value: 'none' });
     await command('box-edit', { box: 'edged', field: 'edge-width', edge: 'bottom', value: '2' });
+    await command('box-edit', { box: 'edged', field: 'edge-paint', edge: 'right', value: '' });
     assert.equal(current.status, 0);
     assert(
         boxText().includes(
-            'stroke:(top: white, right: white, bottom: (paint: black, width: 2pt))){Edged}',
+            'stroke:(top: white, bottom: (paint: black, width: 2pt), left: none)){Edged}',
         ),
         boxText(),
     );
@@ -1836,9 +1838,9 @@ try {
         edgedNode.box.edges.map((e) => [e.edge, e.form, e.paint.name ?? e.paint.kind]),
         [
             ['top', 'paint', 'white'],
-            ['right', 'paint', 'white'],
+            ['right', 'none', 'none'],
             ['bottom', 'record', 'black'],
-            ['left', 'none', 'none'],
+            ['left', 'paint', 'none'],
         ],
     );
     assert.deepEqual(edgedNode.box.edges[2].width, {
@@ -1861,7 +1863,7 @@ try {
     await assert.rejects(
         command('box-edit', { box: 'edged', field: 'stroke', edge: 'top', value: 'black' }),
     );
-    for (let i = 0; i < 4; ++i) await command('undo');
+    for (let i = 0; i < 5; ++i) await command('undo');
     assert.equal(current.source, Buffer.from(source).toString('base64'));
     // A style's paragraph box (LANGUAGE §6): its fill, a rule above, its inset and box-width,
     // each one edit of the style's declaration, reported on its record and undone exactly; a
@@ -1893,16 +1895,26 @@ try {
         (style) => style.id === 'aside',
     );
     assert.deepEqual(boxedStyle.box, ['fill', 'stroke', 'inset', 'box-width']);
+    // One side of the inset: the one length becomes the record of the four sides, and Reset of
+    // a side takes it away; a side is a style's only.
+    await command('box-edit', { box: 'aside', field: 'inset-top', value: '6', style: true });
+    await command('box-edit', { box: 'aside', field: 'inset-left', value: '', style: true });
+    assert(boxText().includes('inset: (top: 6pt, right: 4.5pt, bottom: 4.5pt), stroke'), boxText());
+    await assert.rejects(command('box-edit', { box: 'edged', field: 'inset-top', value: '2' }));
+    await command('undo');
+    await command('undo');
+    // `column` is written as typed, standing over what a base style gives.
     await command('box-edit', { box: 'aside', field: 'box-width', value: 'column', style: true });
-    assert(!boxText().includes('box-width'), boxText());
-    // Edit Style's Reset: each option's removing value takes it away.
-    await command('box-edit', { box: 'aside', field: 'inset', value: '0', style: true });
-    await command('box-edit', { box: 'aside', field: 'fill', value: 'none', style: true });
+    assert(boxText().includes('\\style(aside,box-width: column, inset'), boxText());
+    // Edit Style's Reset: an empty value takes each option the style writes away.
+    await command('box-edit', { box: 'aside', field: 'box-width', value: '', style: true });
+    await command('box-edit', { box: 'aside', field: 'inset', value: '', style: true });
+    await command('box-edit', { box: 'aside', field: 'fill', value: '', style: true });
     await command('box-edit', {
         box: 'aside',
         field: 'edge-paint',
         edge: 'top',
-        value: 'none',
+        value: '',
         style: true,
     });
     assert(/\\style\(aside,\s*font-size:9pt\)/.test(boxText()), boxText());
@@ -1918,7 +1930,7 @@ try {
     await assert.rejects(
         command('box-edit', { box: 'aside', field: 'fill', value: 'white', style: 'yes' }),
     );
-    for (let i = 0; i < 8; ++i) await command('undo');
+    for (let i = 0; i < 9; ++i) await command('undo');
     assert.equal(host.snapshot().source, declared);
     await command('undo');
     assert.equal(current.source, Buffer.from(source).toString('base64'));
@@ -2523,17 +2535,15 @@ try {
         };
         const edges = ['top', 'right', 'bottom', 'left'];
         const record = (edge, line) =>
-            `(${edges
-                .filter((e) => e !== edge || line)
-                .map((e) => `${e}: ${e === edge ? line : 'black'}`)
-                .join(', ')})`;
+            `(${edges.map((e) => `${e}: ${e === edge ? line : 'black'}`).join(', ')})`;
         for (const edge of edges) {
             await changed({ field: 'edge-paint', edge, value: 'white' }, record(edge, 'white'));
             await changed(
                 { field: 'edge-width', edge, value: '2' },
                 record(edge, '(paint: black, width: 2pt)'),
             );
-            await changed({ field: 'edge-paint', edge, value: 'none' }, record(edge, ''));
+            // `none` is written: the edge's own, standing over what a style gives.
+            await changed({ field: 'edge-paint', edge, value: 'none' }, record(edge, 'none'));
         }
         await changed({ field: 'stroke', value: 'none' }, 'none');
     }

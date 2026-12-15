@@ -101,7 +101,7 @@ test('a paragraph box length is written in points', () => {
     assert.equal(parts(top).edge, 'top');
 });
 
-test('Reset removes the style’s own option, a box option by the value that removes it', () => {
+test('Reset removes the style’s own option, a box option or a part of its line by an empty value', () => {
     assert.deepEqual(styleReset('Body', field('leading')), {
         kind: 'style-paragraph',
         style: 'Body',
@@ -119,11 +119,29 @@ test('Reset removes the style’s own option, a box option by the value that rem
         assert.equal(typeof change, 'object', name);
         return parts(change).value;
     };
+    // `none`, `0` and `column` are values a style writes; Reset takes its own away.
+    const names = ['fill', 'stroke', 'stroke-width', 'rule-top', 'rule-top-width', 'rule-bottom'];
+    names.push('corner', 'inset', 'inset-top', 'inset-left', 'box-width');
     assert.deepEqual(
-        ['fill', 'stroke', 'rule-top', 'rule-bottom', 'corner', 'inset', 'box-width'].map(removal),
-        ['none', 'none', 'none', 'none', '0', '0', 'column'],
+        names.map(removal),
+        names.map(() => ''),
     );
-    assert.equal(typeof styleReset('Body', field('stroke-width')), 'string', 'part of the line');
+    // A side of the inset is its own field, sent by its name.
+    assert.deepEqual(styleChange('Body', field('inset-right'), '2pt'), {
+        kind: 'box-edit',
+        box: 'Body',
+        field: 'inset-right',
+        value: '2',
+        style: true,
+    });
+    assert.deepEqual(styleReset('Body', field('rule-top-width')), {
+        kind: 'box-edit',
+        box: 'Body',
+        field: 'edge-width',
+        value: '',
+        style: true,
+        edge: 'top',
+    });
 });
 
 test('each option kind travels as its intention', () => {

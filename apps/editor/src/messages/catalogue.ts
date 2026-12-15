@@ -309,6 +309,8 @@ export const MESSAGES = Object.freeze({
     "publishing.choose-page": "Choose a page.",
     "publishing.choose-shape": "Choose a rectangle, an ellipse or a line.",
     "publishing.choose-story": "Choose a story first.",
+    "publishing.clear-from-style": "That comes from the box's object style: change it in the style, or choose a value to write on this box.",
+    "publishing.clear-refused": "This box doesn't write that itself, so there is nothing here to clear: choose a value to write on it.",
     "publishing.cmyk-refused": "A shape drawn from an artwork takes its colour there, and a stroke named by \\let is changed at its \\let.",
     "publishing.cmyk-values": "Enter each of C, M, Y and K as a percentage from 0 to 100, to at most two decimals.",
     "publishing.colour-refused": "A shape drawn from an artwork takes its colour there, and a paint written as a value is changed under Shared values.",
@@ -826,6 +828,8 @@ export interface MessageValues {
     "publishing.choose-page": {};
     "publishing.choose-shape": {};
     "publishing.choose-story": {};
+    "publishing.clear-from-style": {};
+    "publishing.clear-refused": {};
     "publishing.cmyk-refused": {};
     "publishing.cmyk-values": {};
     "publishing.colour-refused": {};

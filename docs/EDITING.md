@@ -333,7 +333,9 @@ and box option, is written on each paragraph the selection touches, among its ow
 in a new `\block` round it, as for one paragraph. Every change is checked together: the result must
 parse as cleanly as the source and a bound value must be of the field's kind, else nothing is
 written; all of it is one transaction and one Undo step. Reset removes the field from each paragraph
-touched. The style bar's style, Clear Overrides, Update Style from Selection and New Style from
+touched; on a box it takes away only the part the paragraph writes (a line's paint or width, an
+edge, a corner), its record with its last part, leaving what the style gives, while `none` and `0`
+are written as values that stand over the style's. The style bar's style, Clear Overrides, Update Style from Selection and New Style from
 Selection act on one paragraph, and refuse a selection of several.
 
 ### Ranges

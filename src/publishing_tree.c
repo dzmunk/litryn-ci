@@ -717,8 +717,9 @@ static litryn_result group_blend(collector *c, litryn_authored_handle h,
     return hinted(c, spelled, LITRYN_PUBLISHING_HINT_BLEND);
 }
 
-/* `shadow:` or `glow:` (LANGUAGE §5): a paint, or a record of parts merged over the defaults.
- * Each part is located where it is refused. */
+/* `shadow:` or `glow:` (LANGUAGE §5): a paint, or a record of parts merged over the defaults, or
+ * over the shade already present, a style's under it (LANGUAGE "Records and lines"). Each part is
+ * located where it is refused. */
 static litryn_result group_shade(collector *c, litryn_authored_handle h,
                                  litryn_authored_handle value, unsigned which,
                                  litryn_publishing_effect *e)
@@ -729,7 +730,10 @@ static litryn_result group_shade(collector *c, litryn_authored_handle h,
     }
     const bool glow = which == LITRYN_PUBLISHING_GLOW;
     litryn_publishing_shade *s = &e->shade[which];
-    *s = litryn_publishing_shade_default(which);
+    if (!s->present)
+    {
+        *s = litryn_publishing_shade_default(which);
+    }
     s->present = true;
     TRY(litryn_publish_field_binding(c, h, glow ? "glow" : "shadow", &s->value, &s->binding));
     static const char *const parts[4] = {"paint", "offset", "blur", "opacity"};
@@ -798,6 +802,7 @@ static litryn_result group_shade(collector *c, litryn_authored_handle h,
         else
         {
             col = (litryn_color_evaluation){0};
+            s->gradient = (litryn_gradient){0}; /* A colour over a gradient under it. */
             litryn_authored_node_info shape;
             TRY(node(c, given[0], &shape));
             if (shape.kind == LITRYN_AUTHORED_RECORD)
@@ -879,6 +884,38 @@ static litryn_result group_shade(collector *c, litryn_authored_handle h,
         return hinted(c, s->paint_at, LITRYN_PUBLISHING_HINT_EFFECT_PAINT);
     }
     return litryn_publish_fixed_ratio(s->opacity, &s->opacity_fixed);
+}
+
+/* What a group's styles give its shadow or glow (`which`, option `at` of `stack`'s) under the value
+ * it takes (litryn_publish_object_layers): each merged by name over the one under it, a library's
+ * whole as its library read it. */
+static litryn_result group_shade_under(collector *c, litryn_authored_handle h,
+                                       const litryn_publish_object_stack *stack, size_t at,
+                                       const char *name, unsigned which,
+                                       litryn_publishing_effect *e)
+{
+    litryn_vector layers;
+    TRY(litryn_vector_init(&layers, c->model->allocator, sizeof(litryn_publish_layer),
+                           _Alignof(litryn_publish_layer)));
+    litryn_result status = litryn_publish_object_layers(c, stack, at, name, &layers);
+    const litryn_publish_layer *under = layers.data;
+    for (size_t i = 0; status == LITRYN_OK && i < layers.length; ++i)
+    {
+        if (under[i].library != SIZE_MAX)
+        {
+            const litryn_publishing_style *style =
+                (const litryn_publishing_style *)c->model->styles.data + under[i].library;
+            e->shade[which] = ((const litryn_publishing_style_object *)
+                                   c->model->style_objects.data)[style->object - 1]
+                                  .effect.shade[which];
+        }
+        else
+        {
+            status = group_shade(c, h, under[i].value, which, e);
+        }
+    }
+    litryn_vector_destroy(&layers);
+    return status;
 }
 
 /* `feather:` (LANGUAGE §5): a positive length, materialized once. */
@@ -1081,11 +1118,13 @@ static litryn_result tree_group(collector *c, litryn_authored_handle h)
     /* Its effects' bindings are read from its own options: what its style gives has none. */
     litryn_u64 styled = 0;
     size_t objects[27];
-    TRY(litryn_publish_object_style(c, h, "group", names, 27, 22, v, &styled, NULL, objects));
+    litryn_publish_object_stack stack;
+    TRY(litryn_publish_object_style(c, h, "group", names, 27, 22, v, &styled, NULL, objects,
+                                    &stack));
     /* A group on a page wraps what its children show. */
     litryn_publishing_wrap wrapped;
     TRY(litryn_publish_styled_wrap_options(c, h, v[15], v[16], v[17], objects + 15,
-                                           litryn_publish_wrap_reaches(c), &wrapped));
+                                           litryn_publish_wrap_reaches(c), &stack, 16, &wrapped));
     litryn_authored_handle body;
     TRY(litryn_publish_declaration_body(c, h, &body));
     if (!litryn_authored_handle_is_valid(body))
@@ -1109,8 +1148,11 @@ static litryn_result tree_group(collector *c, litryn_authored_handle h)
     TRY(group_box(c, h, v + 10, &effect));
     TRY(group_effect(c, h, v, v[9], &effect));
     TRY(group_blend(c, h, v[14], &effect));
-    TRY(group_shade(c, h, v[18], LITRYN_PUBLISHING_SHADOW, &effect));
-    TRY(group_shade(c, h, v[19], LITRYN_PUBLISHING_GLOW, &effect));
+    for (unsigned k = 0; k < LITRYN_PUBLISHING_SHADES; ++k)
+    {
+        TRY(group_shade_under(c, h, &stack, 18 + k, names[18 + k], k, &effect));
+        TRY(group_shade(c, h, v[18 + k], k, &effect));
+    }
     TRY(group_feather(c, h, v[20], &effect));
     library_effect(c, objects, &effect);
     size_t at;
@@ -1289,12 +1331,14 @@ static litryn_result tree_use(collector *c, litryn_authored_handle h, const char
         const litryn_publishing_report held = c->report;
         litryn_u64 styled = 0;
         size_t objects[8];
-        litryn_result read_wrap =
-            litryn_publish_object_style(c, h, artwork, names, 8, 7, v, &styled, NULL, objects);
+        litryn_publish_object_stack stack;
+        litryn_result read_wrap = litryn_publish_object_style(c, h, artwork, names, 8, 7, v,
+                                                              &styled, NULL, objects, &stack);
         if (read_wrap == LITRYN_OK)
         {
-            read_wrap = litryn_publish_styled_wrap_options(
-                c, h, v[4], v[5], v[6], objects + 4, litryn_publish_wrap_reaches(c), &wrapped);
+            read_wrap = litryn_publish_styled_wrap_options(c, h, v[4], v[5], v[6], objects + 4,
+                                                           litryn_publish_wrap_reaches(c), &stack,
+                                                           5, &wrapped);
         }
         if (read_wrap == LITRYN_ERROR_INVALID_ARGUMENT && c->report.outcome != held.outcome)
         {

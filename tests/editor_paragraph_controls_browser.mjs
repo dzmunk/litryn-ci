@@ -43,7 +43,7 @@ Another paragraph.
 
 \block(align:end){\table(stroke:none){\row{Tabled | Celled}}}
 }
-\style(Body,hyphenate:true,stroke:(top:black),box-width:0.5in)
+\style(Body,hyphenate:true,stroke:(top:black),box-width:0.5in,inset:(top:2pt))
 \artwork(dot){\rectangle(x:0in,y:0in,width:0.5in,height:0.25in,fill:(r:1,g:2,b:3))}
 \style(Lead,caps:small)
 `;
@@ -310,13 +310,13 @@ try {
         // A rule below and its width: the paragraph's own stroke, one Undo step each.
         await type('rule-bottom', 'black');
         await type('rule-bottom-width', '2pt');
-        // Body draws the rule above: the paragraph's stroke is a copy of Body's with the rule
-        // below, the list's own spacing followed.
+        // Body draws the rule above: the paragraph's stroke writes the rule below alone, which
+        // merges with Body's, the list's own spacing followed.
         assert.equal(
             (await state()).projection,
             source.replace(
                 '\\block(Body',
-                '\\block(Body,stroke:(top:black,bottom:(paint:black,width:2pt)),font-size:0.2in,keep-together:true,fill:white',
+                '\\block(Body,stroke:(bottom:(paint:black,width:2pt)),font-size:0.2in,keep-together:true,fill:white',
             ),
         );
         assert.equal(
@@ -331,9 +331,7 @@ try {
         await reset('rule-bottom-width');
         await b.wait(async () => (await state()).revision !== wide.revision);
         await ready();
-        assert(
-            (await state()).projection.includes('\\block(Body,stroke:(top:black,bottom:black),'),
-        );
+        assert((await state()).projection.includes('\\block(Body,stroke:(bottom:black),'));
         for (let i = 0; i < 6; i++) {
             const old = (await state()).revision;
             await click(hook('edit.undo'));
@@ -341,6 +339,38 @@ try {
             await ready();
         }
         assert.equal((await state()).projection, source);
+        // The inset by side (LANGUAGE §6): Top shows Body's side, as Body's; Left, typed, is the
+        // paragraph's own side, written alone, which merges with Body's; one Undo step.
+        stage = 'inset-sides';
+        const visible = (name) =>
+            b.evaluate(
+                `!document.querySelector(${JSON.stringify(hookKey('paragraph.field', name))}).hidden`,
+            );
+        assert(await visible('inset'));
+        assert(!(await visible('inset-top')));
+        await choose(hook('paragraph.inset-side'), 'inset-top');
+        assert(await visible('inset-top'));
+        assert(!(await visible('inset')));
+        assert.equal(
+            await b.evaluate(`document.querySelector(${JSON.stringify(own('inset-top'))}).value`),
+            '2pt',
+        );
+        assert.equal(await origin('inset-top'), 'From the style Body');
+        await choose(hook('paragraph.inset-side'), 'inset-left');
+        assert.equal(await origin('inset-left'), "Default: the document's or the engine's");
+        await type('inset-left', '3');
+        assert.equal(
+            (await state()).projection,
+            source.replace('\\block(Body', '\\block(Body,inset:(left:3pt)'),
+        );
+        assert.equal(await origin('inset-left'), 'Written on this paragraph');
+        assert.equal(await origin('inset-top'), 'From the style Body');
+        const sided = (await state()).revision;
+        await click(hook('edit.undo'));
+        await b.wait(async () => (await state()).revision !== sided);
+        await ready();
+        assert.equal((await state()).projection, source);
+        await choose(hook('paragraph.inset-side'), 'inset');
         // The first line's style, chosen among the named styles: one the line cannot take (Body,
         // which sets the paragraph's box) is refused, Lead is written on the paragraph.
         // Undo left the caret where its last change was: it is placed in this paragraph.

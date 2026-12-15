@@ -116,7 +116,7 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
         if (!c->format_visual || c->furniture_field > LITRYN_LIVE_PARAGRAPH_NO_STYLE ||
             (set ? c->frame_fields < 1 || c->frame_fields > 8 : c->frame_fields) ||
             (c->frame_fields >= 7 && (c->frame_columns || !c->length)) ||
-            (c->frame_fields == 3 ? c->frame_columns > 9 || (c->length && !c->text) ||
+            (c->frame_fields == 3 ? c->frame_columns > 13 || (c->length && !c->text) ||
                                         (c->length && memchr(c->text, 0, c->length))
              /* A `protrusion-amounts` list's entries are words and bytes, NULs among them. */
              : c->frame_fields == 8 ? !c->text

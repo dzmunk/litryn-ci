@@ -731,6 +731,7 @@ litryn_publishing_hint litryn_publishing_lowering_hint(litryn_u32 code);
 typedef struct litryn_publishing_corner
 {
     unsigned char form;
+    unsigned char written; /* Bit k: corner k is written, every one by one length. */
     litryn_quantity_length radius[4];
 } litryn_publishing_corner;
 
@@ -754,6 +755,22 @@ typedef struct litryn_publishing_stroke_edges
     unsigned char written; /* Bit k: edge k (top, right, bottom, left) is written. */
     litryn_publishing_stroke_edge edge[4];
 } litryn_publishing_stroke_edges;
+
+/* A box's or shape's stroke as one layer of its merge (LANGUAGE "Records and lines"): one line for
+ * the whole box (`edged` false: `line.line`, its parts' origins in `line`) or edges. */
+typedef struct litryn_publishing_stroke_layer
+{
+    bool edged;
+    litryn_publishing_stroke_edge line;
+    litryn_publishing_stroke_edges edges;
+} litryn_publishing_stroke_layer;
+
+/* `over` laid on `under`, as a record merges by name with the one it overrides: a short form is
+ * written out first, so a line for the whole box is that line on every edge when either is
+ * edges; an edge or line `over` writes merges by part with `under`'s, and one it leaves out keeps
+ * `under`'s. */
+void litryn_publishing_stroke_over(litryn_publishing_stroke_layer *under,
+                                   const litryn_publishing_stroke_layer *over);
 
 typedef enum litryn_publishing_shape_kind
 {
@@ -1734,6 +1751,9 @@ typedef struct litryn_publishing_graphic
      * this paint's row as written there, in the publication's own styled paints, from which an
      * editor writes the object's own option (litryn_publishing_box_edit); zero for none. */
     unsigned char styled_options;
+    /* Each part it takes from its object style, one bit each (LITRYN_PUBLISHING_STYLED_PART_*),
+     * for an editor to show it as the style's: the parts its own options leave to the style. */
+    unsigned short styled_parts;
     size_t styled;
 } litryn_publishing_graphic;
 
@@ -1742,6 +1762,19 @@ enum
     LITRYN_PUBLISHING_STYLED_FILL = 1u,
     LITRYN_PUBLISHING_STYLED_STROKE = 2u,
     LITRYN_PUBLISHING_STYLED_CORNER = 4u
+};
+
+/* litryn_publishing_graphic's styled_parts: its fill; its stroke's paint and width written as one
+ * line; edge k's paint (top, right, bottom, left) and its width; corner k's radius (top-left,
+ * top-right, bottom-right, bottom-left). */
+enum
+{
+    LITRYN_PUBLISHING_STYLED_PART_FILL = 1u,
+    LITRYN_PUBLISHING_STYLED_PART_PAINT = 2u,
+    LITRYN_PUBLISHING_STYLED_PART_WIDTH = 4u,
+    LITRYN_PUBLISHING_STYLED_PART_EDGE_PAINT = 8u,   /* << k */
+    LITRYN_PUBLISHING_STYLED_PART_EDGE_WIDTH = 128u, /* << k */
+    LITRYN_PUBLISHING_STYLED_PART_CORNER = 2048u     /* << k */
 };
 
 /* How a group fits its children into its box (LANGUAGE §5). */
@@ -1899,35 +1932,37 @@ typedef enum litryn_publishing_unit
 bool litryn_publishing_paint_named(const litryn_publishing *, const char *name);
 
 /* A paragraph's own box option (LANGUAGE §6) as it writes it: option 0 its fill, a paint by
- * name or `none`; 1 its corner and 2 its inset, in points or `0`; 3 its box-width, `column`,
- * `text` or points; an empty value removes it. *name is the option's; the spelling is appended
- * to `spelling`, nothing when it removes the option. */
+ * name or `none`; 1 its corner and 2 its inset, in points or `0` (written `0pt`); 3 its
+ * box-width, `column`, `text` or points. Each is written as typed, standing over what a style
+ * gives; an empty value removes the paragraph's own option. *name is the option's; the spelling is
+ * appended to `spelling`, nothing when it removes the option. */
 litryn_result litryn_publishing_box_spelling(const litryn_publishing *, unsigned option,
                                              const char *value, const char **name,
                                              litryn_spelling *spelling);
 
-/* A box's own paint and corners (LANGUAGE §5), one option at a time: `box` is a source frame's
+/* A box's own paint and corners (LANGUAGE §5), one part at a time: `box` is a source frame's
  * id, a rectangle's `#N` for its corner and edges, or a rectangle's or an ellipse's `#N` for its
  * stroke's paint (field 1); with `field` 16 + f, `box` names a style (none of a
  * library's) and option f is its paragraph box's (LANGUAGE §6), the fields below plus 12, its
- * inset as one length in points (`0` removes it), and 13, its box-width: `column` (removing it),
- * `text` or a positive length in points. `field` 0 is a frame's `fill:` and 1 its stroke's
- * paint, each a colour declared with \\let (or a gradient) or a built-in colour by name,
- * or `none`, which removes the option; the paint merges into a written stroke as the shape
- * inspector's parts do (replaced, or added first in a record without one). 2 is a frame's stroke
- * width in points, as litryn_publishing_graphic_line's part 1. 3 is `corner:`, one radius in
- * points written as a width is, `0` removing it; a corner reading a shared value is the
+ * inset as one length in points, and 13, its box-width: `column`, `text` or a positive length in
+ * points. `field` 0 is a frame's `fill:` and 1 its stroke's paint, each a colour declared with
+ * \\let (or a gradient) or a built-in colour by name, or `none`; the paint merges into a written
+ * stroke as the shape inspector's parts do (replaced, or added first in a record without one). 2
+ * is a frame's stroke width in points, as litryn_publishing_graphic_line's part 1. 3 is
+ * `corner:`, one radius in points written as a width is; a corner reading a shared value is the
  * relationship's. 4 + k is edge k's paint (top, right, bottom, left; a colour or `none`) and
  * 8 + k its width in points, on a frame or a rectangle (LANGUAGE §12): an edge record's edge
- * changes as a stroke does, `none` removing the edge (the stroke with its last edge) and a paint
- * adding an edge not written; a stroke that is one line becomes the record of its four edges,
- * each that line as written and the chosen one changed; a stroke painting nothing becomes the
- * record of that edge. A width needs the edge painted. A stroke by edge refuses fields 1 and 2;
- * corners and edges go together (an edge's line runs along a rounded corner's arc). A comment in
- * what changes refuses;
- * an unchanged value is no edit. A shape without a fill draws the default line where no stroke is
- * written (LANGUAGE §5): its edges are written from that line as `black`, and a change that leaves
- * no stroke writes `stroke: none`. */
+ * changes as a stroke does, and an edge not written is added; a stroke that is one line becomes
+ * the record of its four edges, each that line as written and the chosen one changed; with no
+ * stroke written, the stroke is the record of that edge. 33 + k is corner k's radius (37 + k a
+ * style's). `none` and `0` are written as values (`0pt`), standing over what a style gives;
+ * where the box takes a value from its object style, only the part changed is written, merging
+ * by name with the style's (LANGUAGE "Records and lines"). An empty value takes the box's own part
+ * away, its record with its last part, and refuses where the box does not write that part. A
+ * stroke by edge refuses fields 1 and 2; corners and edges go together (an edge's line runs along
+ * a rounded corner's arc). A comment in what changes refuses; an unchanged value is no edit. A
+ * shape without a fill draws the default line where no stroke is written (LANGUAGE §5): its edges
+ * are written from that line as `black`. */
 litryn_result litryn_publishing_box_edit(const litryn_publishing *, const litryn_source *,
                                          litryn_source_id, litryn_u64 revision, const char *box,
                                          unsigned field, const char *value, char *bytes,
@@ -1937,10 +1972,11 @@ litryn_result litryn_publishing_box_edit(const litryn_publishing *, const litryn
 /* A paragraph's own box stroke (LANGUAGE §6): `scope` is the \\block, heading, item or caption
  * holding the paragraph, with an options list, and `style` the style it takes, or NULL. `field` is
  * litryn_publishing_box_edit's 1, 2 or 4 to 11 (the stroke's paint and width, an edge's paint and
- * width), its value as there. The stroke written on the scope changes as a frame's does; one its
- * style draws and the scope does not is written on the scope as the style's, changed, so the
- * style's other edges stay. A library's style refuses, as does a comment in what changes; an
- * unchanged value is no edit. */
+ * width), its value as there, empty taking the scope's own part away. The stroke written on the
+ * scope changes as a frame's does; over one
+ * its style draws and the scope does not, the scope writes only the part changed, which merges by
+ * name with the style's (LANGUAGE "Records and lines"). A library's style refuses, as does a
+ * comment in what changes; an unchanged value is no edit. */
 litryn_result litryn_publishing_scope_box_edit(const litryn_publishing *, const litryn_source *,
                                                litryn_source_id, litryn_u64 revision,
                                                litryn_authored_handle scope, const char *style,

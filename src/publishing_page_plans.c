@@ -1554,7 +1554,7 @@ static litryn_result extend_page(const litryn_publishing *p, const litryn_publis
     return litryn_vector_append(out, text, used);
 }
 
-litryn_result litryn_publish_copied_byte(copied_value *v, char c)
+static litryn_result copied_byte(copied_value *v, char c)
 {
     const bool white = c == ' ' || c == '\t' || c == '\r' || c == '\n';
     if (!v->quoted && white)
@@ -1585,11 +1585,11 @@ litryn_result litryn_publish_copied_byte(copied_value *v, char c)
     return litryn_vector_append(v->out, &c, 1);
 }
 
-litryn_result litryn_publish_copied_chunk(void *user, const unsigned char *bytes, size_t count)
+static litryn_result copied_chunk(void *user, const unsigned char *bytes, size_t count)
 {
     for (size_t i = 0; i < count; ++i)
     {
-        TRY(litryn_publish_copied_byte(user, (char)bytes[i]));
+        TRY(copied_byte(user, (char)bytes[i]));
     }
     return LITRYN_OK;
 }
@@ -1622,8 +1622,7 @@ static litryn_result copied_option(const litryn_publishing *p, litryn_authored_o
     TRY(litryn_vector_append(out, name, strlen(name)));
     TRY(litryn_vector_append(out, compact ? ":" : ": ", compact ? 1 : 2));
     copied_value v = {.out = out, .compact = compact, .last = '('};
-    return litryn_source_visit(p->source, p->revision, value.start, value.length,
-                               litryn_publish_copied_chunk, &v);
+    return litryn_source_visit(p->source, p->revision, value.start, value.length, copied_chunk, &v);
 }
 
 /* The new frame's paint as the tail writes it (LANGUAGE §5): its own fill, stroke, corner,
@@ -3469,12 +3468,15 @@ litryn_result litryn_publish_option_binding(const litryn_source *source, litryn_
 }
 
 /* One part of the stroke of a drawn shape, a frame's own paint or a style's or a paragraph's box
- * `g`, its line `lp` (litryn_publishing_graphic_line); the caller has found it written. */
+ * `g`, its line `lp` (litryn_publishing_graphic_line); the caller has found it written. A value
+ * equal to the part's default takes the part away, except a width with `kept`, which is written as
+ * any other (it then stands over what a style gives); an empty value takes the part away. */
 litryn_result litryn_publish_line_part_edit(const litryn_publishing *p, const litryn_source *source,
                                             litryn_u64 revision, const litryn_publishing_graphic *g,
                                             const litryn_publishing_line_part *lp, unsigned part,
                                             const char *value, char *bytes, size_t capacity,
-                                            litryn_publishing_graphic_plan *out, bool compact)
+                                            litryn_publishing_graphic_plan *out, bool compact,
+                                            bool kept)
 {
     if (g->whole.source_entry)
     {
@@ -3505,16 +3507,20 @@ litryn_result litryn_publish_line_part_edit(const litryn_publishing *p, const li
     }
     /* The word: its spelling, and whether it is the default the part then returns to. */
     litryn_line_value next = lp->line;
-    char spelled[64];
+    char spelled[64] = {0};
     bool fallback = false;
-    if (part == 1)
+    if (!value[0])
+    {
+        fallback = true;
+    }
+    else if (part == 1)
     {
         litryn_u64 tenths = 0;
         if (!litryn_publish_points_word(value, &tenths))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        fallback = tenths == 10000;
+        fallback = tenths == 10000 && !kept;
         snprintf(spelled, sizeof(spelled), "%spt", value);
     }
     else
@@ -3573,7 +3579,8 @@ litryn_result litryn_publish_line_part_edit(const litryn_publishing *p, const li
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        if (written.length && litryn_publishing_reads_value(p, written))
+        /* Taking a part away leaves the value it reads as it is. */
+        if (value[0] && written.length && litryn_publishing_reads_value(p, written))
         {
             return LITRYN_ERROR_RELATIONSHIP;
         }
@@ -3592,7 +3599,7 @@ litryn_result litryn_publish_line_part_edit(const litryn_publishing *p, const li
         TRY(litryn_publish_object_plan_add(plan.edits, &plan.count, 12, written, spelled,
                                            strlen(spelled)));
     }
-    else if (written.length && parts == 1 && paint.length)
+    else if (written.length && part && parts == 1 && paint.length)
     {
         /* Its last part beside its paint: the record becomes that paint. */
         TRY(litryn_publish_object_plan_add(
@@ -3606,7 +3613,7 @@ litryn_result litryn_publish_line_part_edit(const litryn_publishing *p, const li
                                          stroke.start + stroke.length - paint.start - paint.length},
             NULL, 0));
     }
-    else if (written.length && parts == 1)
+    else if (written.length && (part ? parts == 1 : !parts))
     {
         /* A line's record with nothing left: the line's own default stroke. */
         litryn_authored_origin whole, gone;
@@ -3684,7 +3691,7 @@ litryn_result litryn_publishing_graphic_line(const litryn_publishing *p,
         return LITRYN_ERROR_INVALID_ARGUMENT; /* No object of the tree draws it. */
     }
     return litryn_publish_line_part_edit(p, source, revision, g, parts_of(p, g).line, part, value,
-                                         bytes, capacity, out, compact);
+                                         bytes, capacity, out, compact, false);
 }
 
 /* A new option `name: spelled` in a command's option list, after its subject, as compact or

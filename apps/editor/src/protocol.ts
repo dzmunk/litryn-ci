@@ -279,7 +279,10 @@ export type ParagraphBoxField =
     | 'rule-top'
     | 'rule-top-width'
     | 'rule-bottom'
-    | 'rule-bottom-width';
+    | 'rule-bottom-width'
+    | InsetSide;
+/** A box inset's side, written alone (LANGUAGE §6). */
+type InsetSide = 'inset-top' | 'inset-right' | 'inset-bottom' | 'inset-left';
 export type PublishingChange =
     | {
           kind: 'style-create';
@@ -948,10 +951,21 @@ export type BoxValues = {
     corner: 'none' | 'length' | 'record';
     radius: SignedInches | null;
     // Each corner's radius, top-left, top-right, bottom-right, bottom-left, when one is written,
-    // and what the box takes from its object style (§6), not written on it.
+    // and each part the box takes from its object style (§6), not written on it: its fill, its
+    // stroke's paint and width, each edge's paint and width and each corner, in that order.
     radii: SignedInches[] | null;
-    styled: { fill: boolean; stroke: boolean; corner: boolean };
+    fromStyle: BoxFromStyle;
     edges: EdgeValues[] | null;
+};
+/** Which parts of a box its object style gives (LANGUAGE §6): edges top, right, bottom, left;
+ * corners clockwise from the top left. */
+type BoxFromStyle = {
+    fill: boolean;
+    paint: boolean;
+    width: boolean;
+    edgePaint: boolean[];
+    edgeWidth: boolean[];
+    corners: boolean[];
 };
 /** A box's corners, clockwise from the top left (LANGUAGE §5). */
 export type BoxCorner = 'top-left' | 'top-right' | 'bottom-right' | 'bottom-left';
@@ -965,6 +979,7 @@ export type BoxField =
     | 'edge-paint'
     | 'edge-width'
     | 'inset'
+    | InsetSide
     | 'box-width'
     | 'shape'
     | 'path-side'

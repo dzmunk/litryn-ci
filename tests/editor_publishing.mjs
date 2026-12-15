@@ -1947,7 +1947,14 @@ console.log(
                     { numerator: '0', denominator: '1', negative: false },
                     { numerator: '0', denominator: '1', negative: false },
                 ],
-                styled: { fill: false, stroke: false, corner: false },
+                fromStyle: {
+                    fill: false,
+                    paint: false,
+                    width: false,
+                    edgePaint: [false, false, false, false],
+                    edgeWidth: [false, false, false, false],
+                    corners: [false, false, false, false],
+                },
                 edges: [
                     {
                         edge: 'top',

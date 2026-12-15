@@ -2990,6 +2990,133 @@ litryn_result litryn_options_read(const litryn_source *source, litryn_source_id 
     return r;
 }
 
+litryn_result litryn_options_edge_side(const litryn_source *source, litryn_source_id id,
+                                       litryn_u64 revision, const litryn_authored_result *authored,
+                                       litryn_authored_handle call, const char *name, unsigned side,
+                                       const char *spelled, bool compact, litryn_vector *record,
+                                       litryn_option_change *out)
+{
+    static const char *const sides[] = {"top", "right", "bottom", "left"};
+    if (!source || !authored || !name || side > 3 || !record || record->element_size != 1 || !out ||
+        (spelled && !*spelled))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out = (litryn_option_change){0};
+    record->length = 0;
+    litryn_vector options = {0}, parts = {0};
+    litryn_result r = litryn_vector_init(&options, record->allocator, sizeof(litryn_option_written),
+                                         _Alignof(litryn_option_written));
+    r = r == LITRYN_OK
+            ? litryn_vector_init(&parts, record->allocator, sizeof(litryn_option_written),
+                                 _Alignof(litryn_option_written))
+            : r;
+    r = r == LITRYN_OK ? litryn_options_read(source, id, authored, call, &options) : r;
+    const litryn_option_written *own = options.data;
+    const litryn_option_written *edges = NULL;
+    for (size_t i = 0; r == LITRYN_OK && i < options.length; ++i)
+    {
+        edges = !strcmp(own[i].name, name) ? &own[i] : edges;
+    }
+    litryn_authored_node_info value = {0};
+    r = r == LITRYN_OK && edges ? litryn_authored_result_node(authored, edges->value_node, &value)
+                                : r;
+    const size_t length = spelled ? strlen(spelled) : 0;
+    if (r != LITRYN_OK)
+    {
+        /* Refused as read. */
+    }
+    else if (!edges || value.kind == LITRYN_AUTHORED_RECORD)
+    {
+        /* Its part, written, added or taken away: the record of that side when none is written. */
+        const litryn_option_written *part = NULL, *read = NULL;
+        bool mirrored = false;
+        r = edges ? litryn_options_read(source, id, authored, edges->value_node, &parts) : r;
+        read = parts.data;
+        for (size_t i = 0; r == LITRYN_OK && i < parts.length; ++i)
+        {
+            part = !strcmp(read[i].name, sides[side]) ? &read[i] : part;
+            mirrored |= !strcmp(read[i].name, "inside") || !strcmp(read[i].name, "outside");
+        }
+        bool same = false;
+        if (r == LITRYN_OK && ((!spelled && !part) || (mirrored && side % 2)))
+        {
+            r = LITRYN_ERROR_INVALID_ARGUMENT; /* Not written here, or no side of this record. */
+        }
+        else if (r == LITRYN_OK && spelled && part && part->value.length == length)
+        {
+            r = litryn_vector_reserve(record, length);
+            r = r == LITRYN_OK
+                    ? litryn_source_copy(source, revision, part->value.start, length, record->data)
+                    : r;
+            same = r == LITRYN_OK && !memcmp(record->data, spelled, length);
+        }
+        if (r == LITRYN_OK && !same)
+        {
+            *out =
+                (litryn_option_change){name, sides[side], (const unsigned char *)spelled, length};
+        }
+    }
+    else if (value.kind != LITRYN_AUTHORED_NUMBER_LITERAL)
+    {
+        /* A name or an expression: edited where the value it reads is. */
+        r = value.kind == LITRYN_AUTHORED_STRING_LITERAL ||
+                    value.kind == LITRYN_AUTHORED_BOOLEAN_LITERAL ||
+                    value.kind == LITRYN_AUTHORED_SENTINEL_LITERAL ||
+                    value.kind == LITRYN_AUTHORED_SEQUENCE
+                ? LITRYN_ERROR_INVALID_ARGUMENT
+                : LITRYN_ERROR_RELATIONSHIP;
+    }
+    else
+    {
+        /* One length: the record of the four sides, the others as written. */
+        const litryn_authored_origin all = edges->value;
+        unsigned char *written = NULL;
+        r = length > SIZE_MAX - 64 || all.length > (SIZE_MAX - 64 - length) / 8
+                ? LITRYN_ERROR_OVERFLOW
+                : litryn_vector_reserve(record, 8 * all.length + length + 64);
+        if (r == LITRYN_OK)
+        {
+            written = (unsigned char *)record->data + 7 * all.length + length + 64;
+            r = litryn_source_copy(source, revision, all.start, all.length, written);
+        }
+        const bool same =
+            r == LITRYN_OK && spelled && all.length == length && !memcmp(written, spelled, length);
+        /* The record is written before the length copied, in room for `(`, four sides with their
+         * names and three separators, and `)`. */
+        unsigned char *at = record->data;
+        size_t used = 0;
+        const char *colon = compact ? ":" : ": ";
+        for (size_t k = 0; r == LITRYN_OK && !same && k < 5; ++k)
+        {
+            if (k == 4)
+            {
+                at[used++] = ')';
+                record->length = used;
+                *out = (litryn_option_change){name, NULL, record->data, used};
+                break;
+            }
+            if (k == side && !spelled)
+            {
+                continue;
+            }
+            const char *before = used ? (compact ? "," : ", ") : "(";
+            const char *const pieces[] = {before, sides[k], colon};
+            for (size_t i = 0; i < 3; ++i)
+            {
+                memcpy(at + used, pieces[i], strlen(pieces[i]));
+                used += strlen(pieces[i]);
+            }
+            memcpy(at + used, k == side ? (const unsigned char *)spelled : written,
+                   k == side ? length : all.length);
+            used += k == side ? length : all.length;
+        }
+    }
+    litryn_vector_destroy(&parts);
+    litryn_vector_destroy(&options);
+    return r;
+}
+
 /* Whether code bytes hold a `--` comment outside a string (FRONTEND "Comments and Lua"). */
 static bool code_comment(const unsigned char *bytes, size_t length)
 {

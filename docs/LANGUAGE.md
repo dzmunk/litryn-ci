@@ -1204,6 +1204,10 @@ Per property, the first that applies:
    the document style ([\document](#document)), by [the inheritance rule](#the-inheritance-rule);
 5. the default.
 
+A record that merges by name (an inset, corner, stroke, wrap gap, shadow or glow) is laid over every
+value under it in that order, each part from the first that writes it
+([Records and lines](#12-rules)).
+
 **Own options.** Step 1 admits any property on `\heading`, `\list`, `\item`, `\caption` and `\quote`
 (`\heading(level: 1, align: center){…}`); on a `\cell` its paragraphs' text, paragraph and
 composition properties (its `fill`, `stroke`, `corner` and `inset` being the cell's own box, and its
@@ -1244,8 +1248,8 @@ its own text) names the style its text starts in with `text-style: name`, as if 
 The `style:` of a frame, a drawn shape, a group, and in a page's or an artwork's tree an image and
 an artwork's use names its object style; `for: \frame` (likewise a drawn shape, `\group`, `\image`)
 styles every one. Per property an object takes its own option, then its `style:` chain, then its
-`for:` styles; one built on another refines it, and two others setting one property on one
-object are refused at the object (3169). An object style holds the properties whose
+`for:` styles, a record merging by name with each one under it; one built on another refines it,
+and two others setting one property on one object are refused at the object (3169). An object style holds the properties whose
 rows say "its object style" (an image's and a use's only ones are the wrap options), each value
 refused at the style's value where the object reads it. A styled wrap applies as its rows say; the
 object's own `wrap: none` turns it off. An image or use written in text
@@ -1403,8 +1407,9 @@ line. An explanation names the keep that moved a paragraph.
 
 ##### The paragraph box
 
-A paragraph's box is set on its style or as a `\block`'s own options: the block's own first, then
-its style, then its `for:` styles, each property on its own. It never inherits, and a `\block` with
+A paragraph's box is set on its style or as a `\block`'s own options: the block's own over its
+style, over its `for:` styles, each record merging with the ones under it
+([Records and lines](#12-rules)). It never inherits, and a `\block` with
 a box draws one box round every paragraph inside it; adjacent paragraphs with the same box share
 one, so a callout or sidebar in flowing text is a style
 ([PUBLISHING](PUBLISHING.md#the-paragraph-box)). A `box-width` length is measured from the column's
@@ -3868,7 +3873,7 @@ formats, `\verb` and `\verbatim`.
 - A literal group `[[…]]` is recognised only as a body (directly after a command name or its options) or as an option value; in prose `[[` is ordinary text. In a value `[[` always opens a literal group, so a list whose first element is a list is written with a space: `[ [1, 2], [3] ]`.
 - In Lua, lengths and percentages are exact quantity objects. A plain Lua number combined with a quantity is first converted to the nearest decimal with nine fractional digits, a tie going to the even last digit, so `(180 - 10) / 3 * mm` gives the same length everywhere.
 
-**Records and lines.** Records hold values whose parts mean nothing alone (colours, points) and edges, corners, lines and ranges. Every record merges by name with the one it overrides, so `shadow: (blur: 3mm)` in a style changes only the blur and `word-spacing: (max: 150%)` only the widest word space. A line is a paint, or a record of `paint`, `width`, `dash`, `cap`, `join`, `position`, `start`, `end`, `offset` and `skip`; each line option lists the parts it accepts, and a bare paint is `(paint: …)`. On a box (a frame, shape, table, row, cell or the paragraph box), `stroke` may also be an edge record `(top:, bottom:, left:, right:)` whose edges are lines; paragraph rules are edges of the paragraph box.
+**Records and lines.** Records hold values whose parts mean nothing alone (colours, points) and edges, corners, lines and ranges. A colour or a point is one value, and so is a list. Every other record merges by name with the one it overrides, a style's or a built-in value: write out what a short form stands for, then merge by name. A length is every side or corner, a bare paint is `(paint: …)`, and a line for the whole box is that line on each of its four edges; a name not written keeps the value under it, and `0` or `none` takes it away. So `shadow: (blur: 3mm)` changes only the blur and `word-spacing: (max: 150%)` only the widest word space; over a style's `stroke: (paint: black, width: 2pt)`, `stroke: rust` is a 2pt rust box and `stroke: (top: rust)` a 2pt black box with a rust top; over `stroke: (bottom: (paint: black, width: 2pt))`, `stroke: rust` is a rust box 2pt at the bottom and 1pt elsewhere. A line is a paint, or a record of `paint`, `width`, `dash`, `cap`, `join`, `position`, `start`, `end`, `offset` and `skip`; each line option lists the parts it accepts, and a bare paint is `(paint: …)`. On a box (a frame, shape, table, row, cell or the paragraph box), `stroke` may also be an edge record `(top:, bottom:, left:, right:)` whose edges are lines; paragraph rules are edges of the paragraph box.
 
 **Option classes.** Every option is a *property* (styles may set it, and the cascade resolves it), *identifying* (it selects the element in `for:` and is written on the element: `\heading(level)`, `\list(kind, level)`, `\figure(kind)`) or *element-only* (identity, structure, placement and content: `id`, `x`, `y`, `width`, `height`, `area`, `through`, `anchor`, `alt`, `layer`, `file`, `start`, `header-rows`, …). The reference marks each option. A style that sets an identifying or element-only option is an error.
 

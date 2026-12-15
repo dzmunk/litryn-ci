@@ -150,60 +150,79 @@ static unsigned object_part(const char *name)
  * *library is its row (fill, stroke and corner, read in the library's names, are its merged
  * `paint_box`, merge_style_paint; its other object properties its merged `object`,
  * merge_style_object), else SIZE_MAX. */
+/* The value the style `at` itself gives `name` (not a style it builds on): *out its handle, or
+ * *library `at` when it is a library's that sets it (chain_value); else null and SIZE_MAX. */
+static litryn_result style_value(collector *c, size_t at, const char *name,
+                                 litryn_authored_handle *out, size_t *library)
+{
+    *out = litryn_authored_handle_null();
+    *library = SIZE_MAX;
+    const litryn_publishing_style *s = (const litryn_publishing_style *)c->model->styles.data + at;
+    static const unsigned box[3] = {LITRYN_PUBLISHING_BOX_FILL, LITRYN_PUBLISHING_BOX_STROKE,
+                                    LITRYN_PUBLISHING_BOX_CORNER};
+    const unsigned slot = paint_slot(name);
+    if (s->library && slot < 3 && s->paint_box && (s->library->box_set & (1u << box[slot])))
+    {
+        *library = at;
+        return LITRYN_OK;
+    }
+    const unsigned part = object_part(name);
+    if (s->library && slot == 3 && part < LITRYN_PUBLISHING_OBJECT_PARTS && s->object &&
+        (((const litryn_publishing_style_object *)c->model->style_objects.data)[s->object - 1].set &
+         (1u << part)))
+    {
+        *library = at;
+        return LITRYN_OK;
+    }
+    if (s->library || !litryn_authored_handle_is_valid(s->call))
+    {
+        return LITRYN_OK;
+    }
+    litryn_authored_node_info call;
+    TRY(node(c, s->call, &call));
+    for (size_t i = 0; i < call.entry_count; ++i)
+    {
+        litryn_authored_entry e;
+        litryn_authored_node_info target;
+        TRY(litryn_authored_result_entry(c->authored, s->call, i, &e));
+        if (omitted(c, e.target))
+        {
+            continue; /* Left out: as if not written. */
+        }
+        TRY(node(c, e.target, &target));
+        if (e.kind != LITRYN_AUTHORED_ENTRY_ARGUMENT || target.kind != LITRYN_AUTHORED_BINDING)
+        {
+            continue;
+        }
+        const char *key = "";
+        TRY(litryn_publish_option_key(c, e.target, &key));
+        if (!strcmp(key, name))
+        {
+            return litryn_publish_binding_value(c, e, LITRYN_AUTHORED_ENTRY_ARGUMENT, out);
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* The value the style `at` or a style it builds on gives `name`, nearest first, or null. A
+ * library's styles hold no handle into this source: where the nearest that sets `name` is one,
+ * *library is its row (fill, stroke and corner, read in the library's names, are its merged
+ * `paint_box`, merge_style_paint; its other object properties its merged `object`,
+ * merge_style_object), else SIZE_MAX. */
 static litryn_result chain_value(collector *c, size_t at, const char *name,
                                  litryn_authored_handle *out, size_t *library)
 {
     *out = litryn_authored_handle_null();
     *library = SIZE_MAX;
     const litryn_publishing_style *styles = c->model->styles.data;
-    static const unsigned box[3] = {LITRYN_PUBLISHING_BOX_FILL, LITRYN_PUBLISHING_BOX_STROKE,
-                                    LITRYN_PUBLISHING_BOX_CORNER};
-    const unsigned slot = paint_slot(name);
     for (size_t steps = 0; at != SIZE_MAX && steps < c->model->styles.length; ++steps)
     {
-        const litryn_publishing_style *s = styles + at;
-        if (s->library && slot < 3 && s->paint_box && (s->library->box_set & (1u << box[slot])))
+        TRY(style_value(c, at, name, out, library));
+        if (litryn_authored_handle_is_valid(*out) || *library != SIZE_MAX)
         {
-            *library = at;
             return LITRYN_OK;
         }
-        const unsigned part = object_part(name);
-        if (s->library && slot == 3 && part < LITRYN_PUBLISHING_OBJECT_PARTS && s->object &&
-            (((const litryn_publishing_style_object *)c->model->style_objects.data)[s->object - 1]
-                 .set &
-             (1u << part)))
-        {
-            *library = at;
-            return LITRYN_OK;
-        }
-        if (!s->library && litryn_authored_handle_is_valid(s->call))
-        {
-            litryn_authored_node_info call;
-            TRY(node(c, s->call, &call));
-            for (size_t i = 0; i < call.entry_count; ++i)
-            {
-                litryn_authored_entry e;
-                litryn_authored_node_info target;
-                TRY(litryn_authored_result_entry(c->authored, s->call, i, &e));
-                if (omitted(c, e.target))
-                {
-                    continue; /* Left out: as if not written. */
-                }
-                TRY(node(c, e.target, &target));
-                if (e.kind != LITRYN_AUTHORED_ENTRY_ARGUMENT ||
-                    target.kind != LITRYN_AUTHORED_BINDING)
-                {
-                    continue;
-                }
-                const char *key = "";
-                TRY(litryn_publish_option_key(c, e.target, &key));
-                if (!strcmp(key, name))
-                {
-                    return litryn_publish_binding_value(c, e, LITRYN_AUTHORED_ENTRY_ARGUMENT, out);
-                }
-            }
-        }
-        at = s->base_id[0] ? find(&c->model->styles, s->base_id) : SIZE_MAX;
+        at = styles[at].base_id[0] ? find(&c->model->styles, styles[at].base_id) : SIZE_MAX;
     }
     return LITRYN_OK;
 }
@@ -281,9 +300,18 @@ bool litryn_publish_wrap_family(const char *key)
     return !strcmp(key, "wrap") || !strcmp(key, "wrap-gap") || !strcmp(key, "wrap-side");
 }
 
+/* Whether option `name` is a record of named parts, or a short form of one, that merges by name
+ * with a style's (LANGUAGE "Records and lines"); every other option takes the nearest value. */
+static bool merges_by_name(const char *name)
+{
+    return !strcmp(name, "stroke") || !strcmp(name, "corner") || !strcmp(name, "wrap-gap") ||
+           !strcmp(name, "shadow") || !strcmp(name, "glow");
+}
+
 /* A wrap option a document style's chain from `at` gives an object that wraps (styled_wrap kept
- * it): the option as written that supplied it is read (style_warnings), as chain_value finds it. A
- * wrap only an object written in text or a figure takes is read by none, so no use applies it. */
+ * it): the option as written that supplied it is read (style_warnings), as chain_value finds it,
+ * and every one under it of an option merging by name. A wrap only an object written in text or a
+ * figure takes is read by none, so no use applies it. */
 static litryn_result wrap_supplied(collector *c, size_t at, const char *name)
 {
     TRY(litryn_publish_style_mark_room(c));
@@ -317,7 +345,11 @@ static litryn_result wrap_supplied(collector *c, size_t at, const char *name)
             {
                 ((unsigned char *)c->style_marks.data +
                  ((const size_t *)c->style_offsets.data)[at])[i] = 1;
-                return LITRYN_OK;
+                if (!merges_by_name(name))
+                {
+                    return LITRYN_OK;
+                }
+                break;
             }
         }
         at = s->base_id[0] ? find(&c->model->styles, s->base_id) : SIZE_MAX;
@@ -330,11 +362,104 @@ static litryn_result wrap_supplied(collector *c, size_t at, const char *name)
  * `for: \\command` styles' (the document's, a later declaration first; one built on another
  * refines it, two unrelated ones setting it are problem 3169). Bit k of *styled says names[k]
  * came from a style: its value is the style's, located there, and no editor writes it in place. */
+/* The `for:` style of `command` giving option `name` (LANGUAGE §9): the document's, then a
+ * library's below them; the most derived of those that do, two unrelated ones refused at the
+ * object. *chosen is its row, else SIZE_MAX; *value and *supplied as chain_value's. */
+static litryn_result for_style(collector *c, litryn_authored_handle h, const char *command,
+                               const char *name, size_t *chosen, litryn_authored_handle *value,
+                               size_t *supplied)
+{
+    const litryn_publishing_style *styles = c->model->styles.data;
+    *chosen = SIZE_MAX;
+    *value = litryn_authored_handle_null();
+    *supplied = SIZE_MAX;
+    for (int pass = 0; pass < 2 && *chosen == SIZE_MAX; ++pass)
+    {
+        for (size_t i = c->model->styles.length; i-- > 0;)
+        {
+            if (strcmp(styles[i].for_command, command) || !styles[i].library != !pass)
+            {
+                continue;
+            }
+            litryn_authored_handle found;
+            size_t from;
+            TRY(chain_value(c, i, name, &found, &from));
+            if (!litryn_authored_handle_is_valid(found) && from == SIZE_MAX)
+            {
+                continue;
+            }
+            if (*chosen == SIZE_MAX || style_derives(c, i, *chosen))
+            {
+                *chosen = i;
+                *value = found;
+                *supplied = from;
+            }
+            else if (!style_derives(c, *chosen, i))
+            {
+                litryn_authored_origin at;
+                TRY(litryn_publish_whole(c, h, &at));
+                return hinted(c, at, LITRYN_PUBLISHING_HINT_STYLES_CONFLICT);
+            }
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* Every value the style `at` or a style it builds on gives `name`, appended to `out`
+ * (litryn_publish_layer) farthest first. */
+static litryn_result chain_values(collector *c, size_t at, const char *name, litryn_vector *out)
+{
+    const litryn_publishing_style *styles = c->model->styles.data;
+    const size_t first = out->length;
+    for (size_t steps = 0; at != SIZE_MAX && steps < c->model->styles.length; ++steps)
+    {
+        litryn_publish_layer layer;
+        TRY(style_value(c, at, name, &layer.value, &layer.library));
+        if (litryn_authored_handle_is_valid(layer.value) || layer.library != SIZE_MAX)
+        {
+            TRY(litryn_vector_append(out, &layer, 1));
+        }
+        at = styles[at].base_id[0] ? find(&c->model->styles, styles[at].base_id) : SIZE_MAX;
+    }
+    litryn_publish_layer *layers = out->data;
+    for (size_t i = first, j = out->length; i + 1 < j; ++i, --j)
+    {
+        const litryn_publish_layer swap = layers[i];
+        layers[i] = layers[j - 1];
+        layers[j - 1] = swap;
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_publish_object_layers(collector *c, const litryn_publish_object_stack *stack,
+                                           size_t k, const char *name, litryn_vector *out)
+{
+    litryn_vector_clear(out);
+    if (k >= 64)
+    {
+        return LITRYN_OK;
+    }
+    if (stack->chosen[k] != SIZE_MAX)
+    {
+        TRY(chain_values(c, stack->chosen[k], name, out));
+    }
+    if (stack->own != SIZE_MAX)
+    {
+        TRY(chain_values(c, stack->own, name, out));
+    }
+    if (!((stack->own_written >> k) & 1u) && out->length)
+    {
+        --out->length; /* The value the object takes. */
+    }
+    return LITRYN_OK;
+}
+
 litryn_result litryn_publish_object_style(collector *c, litryn_authored_handle h,
                                           const char *command, const char *const *names,
                                           size_t count, size_t style_slot,
                                           litryn_authored_handle *v, litryn_u64 *styled,
-                                          size_t library[3], size_t *objects)
+                                          size_t library[3], size_t *objects,
+                                          litryn_publish_object_stack *stack)
 {
     *styled = 0;
     if (library)
@@ -371,11 +496,23 @@ litryn_result litryn_publish_object_style(collector *c, litryn_authored_handle h
         }
     }
     const litryn_publishing_style *styles = c->model->styles.data;
-    size_t supplier[64];
+    size_t supplier[64], under[64];
+    if (stack)
+    {
+        stack->own = own;
+        stack->own_written = 0;
+    }
     for (size_t k = 0; k < count && k < 64; ++k)
     {
-        supplier[k] = SIZE_MAX;
-        if (litryn_authored_handle_is_valid(v[k]) || !litryn_publish_object_property(names[k]))
+        supplier[k] = under[k] = SIZE_MAX;
+        const bool written = litryn_authored_handle_is_valid(v[k]);
+        const bool merges = stack && merges_by_name(names[k]);
+        if (stack)
+        {
+            stack->chosen[k] = SIZE_MAX;
+            stack->own_written |= (litryn_u64)written << k;
+        }
+        if ((written && !merges) || !litryn_publish_object_property(names[k]))
         {
             continue;
         }
@@ -385,38 +522,32 @@ litryn_result litryn_publish_object_style(collector *c, litryn_authored_handle h
         {
             TRY(chain_value(c, own, names[k], &found, &from_library));
         }
-        /* The document's `for:` styles, then a library's, below them (LANGUAGE §9). */
+        /* The document's `for:` styles, then a library's, below them (LANGUAGE §9): what the
+         * object takes when nothing nearer gives it, and what a record merging by name lies
+         * over. */
         size_t chosen = SIZE_MAX, chosen_library = SIZE_MAX;
-        for (int pass = 0; pass < 2 && chosen == SIZE_MAX; ++pass)
+        litryn_authored_handle given = litryn_authored_handle_null();
+        if (merges || (!litryn_authored_handle_is_valid(found) && from_library == SIZE_MAX))
         {
-            for (size_t i = c->model->styles.length;
-                 !litryn_authored_handle_is_valid(found) && from_library == SIZE_MAX && i-- > 0;)
-            {
-                if (strcmp(styles[i].for_command, command) || !styles[i].library != !pass)
-                {
-                    continue;
-                }
-                litryn_authored_handle value;
-                size_t supplied;
-                TRY(chain_value(c, i, names[k], &value, &supplied));
-                if (!litryn_authored_handle_is_valid(value) && supplied == SIZE_MAX)
-                {
-                    continue;
-                }
-                if (chosen == SIZE_MAX || style_derives(c, i, chosen))
-                {
-                    chosen = i;
-                    v[k] = value;
-                    chosen_library = supplied;
-                }
-                else if (!style_derives(c, chosen, i))
-                {
-                    litryn_authored_origin at;
-                    TRY(litryn_publish_whole(c, h, &at));
-                    return hinted(c, at, LITRYN_PUBLISHING_HINT_STYLES_CONFLICT);
-                }
-            }
+            TRY(for_style(c, h, command, names[k], &chosen, &given, &chosen_library));
         }
+        if (stack)
+        {
+            stack->chosen[k] = chosen;
+        }
+        if (merges)
+        {
+            under[k] = own != SIZE_MAX &&
+                               (litryn_authored_handle_is_valid(found) || from_library != SIZE_MAX)
+                           ? own
+                           : SIZE_MAX;
+        }
+        if (written)
+        {
+            continue; /* The object's own, over what its styles give (litryn_publish_object_layers).
+                       */
+        }
+        v[k] = given;
         supplier[k] = chosen;
         if (litryn_authored_handle_is_valid(found) || from_library != SIZE_MAX)
         {
@@ -452,10 +583,23 @@ litryn_result litryn_publish_object_style(collector *c, litryn_authored_handle h
                         c->model->id.value != 0x76697375u;
     for (size_t k = 0; judged && k < count && k < 64; ++k)
     {
-        if (supplier[k] != SIZE_MAX && litryn_publish_wrap_family(names[k]) &&
-            ((*styled >> k) & 1u))
+        if (!litryn_publish_wrap_family(names[k]))
+        {
+            continue;
+        }
+        if (supplier[k] != SIZE_MAX && ((*styled >> k) & 1u))
         {
             TRY(wrap_supplied(c, supplier[k], names[k]));
+        }
+        /* A style's record under the object's, or under a nearer style's, merges with it. */
+        const bool merged = stack && ((stack->own_written >> k) & 1u || ((*styled >> k) & 1u));
+        if (merged && under[k] != SIZE_MAX && under[k] != supplier[k])
+        {
+            TRY(wrap_supplied(c, under[k], names[k]));
+        }
+        if (merged && stack->chosen[k] != SIZE_MAX && stack->chosen[k] != supplier[k])
+        {
+            TRY(wrap_supplied(c, stack->chosen[k], names[k]));
         }
     }
     return LITRYN_OK;
@@ -478,6 +622,92 @@ static void unstyle(collector *c, litryn_authored_origin *origins, size_t count)
             }
         }
     }
+}
+
+/* Whether any of `count` bindings is written. */
+static bool written_any(const litryn_authored_origin *bindings, size_t count)
+{
+    bool any = false;
+    for (size_t k = 0; k < count; ++k)
+    {
+        any |= bindings[k].length != 0;
+    }
+    return any;
+}
+
+/* Whether a line written `value` with its record's `bindings` writes its paint: a part of its
+ * record, or a bare paint. */
+static bool writes_paint(litryn_authored_origin value, const litryn_authored_origin *bindings)
+{
+    return written_any(bindings, LITRYN_LINE_PARTS) ? bindings[0].length != 0 : value.length != 0;
+}
+
+/* The parts of `g` its style gives (litryn_publishing_graphic's styled_parts): what `written`, its
+ * paint with every origin, writes and `g`, its own after unstyle, does not. */
+static unsigned short styled_parts_of(const litryn_publishing *m,
+                                      const litryn_publishing_graphic *written,
+                                      const litryn_publishing_graphic *g)
+{
+    const litryn_publishing_part_view had = parts_of(m, written), own = parts_of(m, g);
+    unsigned bits = 0;
+    if (written->color_value.length && !g->color_value.length)
+    {
+        bits |= LITRYN_PUBLISHING_STYLED_PART_FILL;
+    }
+    if (written->edges && g->edges)
+    {
+        const litryn_publishing_stroke_edge *was =
+            ((const litryn_publishing_stroke_edges *)m->box_edges.data)[written->edges - 1].edge;
+        const litryn_publishing_stroke_edge *is =
+            ((const litryn_publishing_stroke_edges *)m->box_edges.data)[g->edges - 1].edge;
+        for (unsigned k = 0; k < 4; ++k)
+        {
+            if (!was[k].binding.length)
+            {
+                continue;
+            }
+            const bool whole = !is[k].binding.length;
+            if (whole || (writes_paint(was[k].value, was[k].bindings) &&
+                          !writes_paint(is[k].value, is[k].bindings)))
+            {
+                bits |= LITRYN_PUBLISHING_STYLED_PART_EDGE_PAINT << k;
+            }
+            if (whole || (was[k].bindings[1].length && !is[k].bindings[1].length))
+            {
+                bits |= LITRYN_PUBLISHING_STYLED_PART_EDGE_WIDTH << k;
+            }
+        }
+    }
+    else if (written->stroke_value.length)
+    {
+        const bool whole = !g->stroke_value.length;
+        if (whole || (writes_paint(written->stroke_value, had.line->bindings) &&
+                      !writes_paint(g->stroke_value, own.line->bindings)))
+        {
+            bits |= LITRYN_PUBLISHING_STYLED_PART_PAINT;
+        }
+        if (whole || (had.line->bindings[1].length && !own.line->bindings[1].length))
+        {
+            bits |= LITRYN_PUBLISHING_STYLED_PART_WIDTH;
+        }
+    }
+    if (had.corner->value.length)
+    {
+        /* A corner its own record leaves out, which the style's record or one length gives. */
+        const litryn_publishing_corner_part *is = own.corner;
+        const bool record = written_any(is->bindings, 4);
+        for (unsigned k = 0; k < 4; ++k)
+        {
+            const litryn_quantity_length r = is->corner.radius[k];
+            if (!is->value.length ||
+                (record && !is->bindings[k].length &&
+                 (had.corner->bindings[k].length || r.absolute.numerator || r.em.numerator)))
+            {
+                bits |= LITRYN_PUBLISHING_STYLED_PART_CORNER << k;
+            }
+        }
+    }
+    return (unsigned short)bits;
 }
 
 /* unstyle over every origin a drawn shape's or frame's paint keeps (its parts' rows made), first
@@ -551,6 +781,9 @@ litryn_result litryn_publish_unstyle_graphic(collector *c, litryn_publishing_gra
                              : 0u) |
                         (corner_written && !corner->value.length ? LITRYN_PUBLISHING_STYLED_CORNER
                                                                  : 0u));
+    g->styled_parts = styled_parts_of(
+        c->model, (const litryn_publishing_graphic *)c->model->styled_paints.data + g->styled - 1,
+        g);
     return LITRYN_OK;
 }
 
@@ -576,6 +809,7 @@ litryn_result litryn_publish_library_paint(collector *c, litryn_authored_handle 
         parts->gradients.fill = parts_of(c->model, from).gradients->fill;
         g->fill_name = 0;
         g->styled_options |= LITRYN_PUBLISHING_STYLED_FILL;
+        g->styled_parts |= LITRYN_PUBLISHING_STYLED_PART_FILL;
     }
     if (library[1])
     {
@@ -603,13 +837,226 @@ litryn_result litryn_publish_library_paint(collector *c, litryn_authored_handle 
         parts->line.named = false;
         g->stroke_name = 0;
         g->styled_options |= LITRYN_PUBLISHING_STYLED_STROKE;
+        g->styled_parts |=
+            from.edges ? 0x7f8u /* Every edge's paint and width. */
+                       : LITRYN_PUBLISHING_STYLED_PART_PAINT | LITRYN_PUBLISHING_STYLED_PART_WIDTH;
     }
     if (library[2])
     {
         parts->corner.corner = parts_of(c->model, rows + library[2] - 1).corner->corner;
         g->styled_options |= LITRYN_PUBLISHING_STYLED_CORNER;
+        g->styled_parts |= 0x7800u; /* Every corner. */
     }
     return LITRYN_OK;
+}
+
+/* A stroke as read, `g` with `parts` (`line` a line's, whose stroke is its fill's), as one layer of
+ * its merge; edges from the graph's row g->edges. */
+static void stroke_layer_of(const litryn_publishing *m, const litryn_publishing_graphic *g,
+                            const litryn_publishing_parts *parts, bool line,
+                            litryn_publishing_stroke_layer *out)
+{
+    *out = (litryn_publishing_stroke_layer){.edged = g->edges != 0};
+    if (g->edges)
+    {
+        out->edges = ((const litryn_publishing_stroke_edges *)m->box_edges.data)[g->edges - 1];
+        return;
+    }
+    litryn_publishing_stroke_edge *l = &out->line;
+    l->line = parts->line.line;
+    l->line.painted = (g->paints & LITRYN_PUBLISHING_STROKED) != 0;
+    const unsigned *rgb = line ? g->rgb : g->stroke_rgb;
+    l->line.rgb = (litryn_u32)(rgb[0] << 16 | rgb[1] << 8 | rgb[2]);
+    l->line.ink = line ? g->ink : g->stroke_ink;
+    l->line.gradient = line ? parts->gradients.fill : parts->gradients.stroke;
+    l->line.width = g->lengths[4];
+    memcpy(l->bindings, parts->line.bindings, sizeof(l->bindings));
+    memcpy(l->parts, parts->line.parts, sizeof(l->parts));
+    l->value = g->stroke_value;
+    l->named = parts->line.named;
+    l->paint_name = g->stroke_name;
+}
+
+/* One value under an object's stroke (litryn_publish_object_layers) as a layer of its merge: a
+ * document style's read as the object reads its own, a library style's as its library read it. */
+static litryn_result stroke_under(collector *c, const litryn_publish_layer *under,
+                                  unsigned accepted, bool line, bool box,
+                                  litryn_publishing_stroke_layer *out)
+{
+    if (under->library != SIZE_MAX)
+    {
+        const litryn_publishing_style *style =
+            (const litryn_publishing_style *)c->model->styles.data + under->library;
+        const litryn_publishing_graphic *row =
+            (const litryn_publishing_graphic *)c->model->frame_paints.data + style->paint_box - 1;
+        const litryn_publishing_part_view view = parts_of(c->model, row);
+        const litryn_publishing_parts parts = {
+            .gradients = *view.gradients, .line = *view.line, .corner = *view.corner};
+        if (row->edges && !box)
+        {
+            return hinted(c, c->report.origin, LITRYN_PUBLISHING_HINT_EDGE);
+        }
+        stroke_layer_of(c->model, row, &parts, false, out);
+        if (line && !row->edges)
+        {
+            /* A line's stroke is its paint: the library read it as a box's. */
+            out->line.line.rgb = (litryn_u32)(row->stroke_rgb[0] << 16 | row->stroke_rgb[1] << 8 |
+                                              row->stroke_rgb[2]);
+        }
+        return LITRYN_OK;
+    }
+    const litryn_quantity_length zero = {.absolute = {0, 1, false}, .em = {0, 1, false}};
+    litryn_publishing_graphic g = {
+        .id = "",
+        .page_id = "",
+        .page = SIZE_MAX,
+        .sequence = SIZE_MAX,
+        .shape = SIZE_MAX,
+        .kind = LITRYN_PUBLISHING_RECTANGLE,
+        .lengths = {zero,
+                    zero,
+                    zero,
+                    zero,
+                    {.absolute = {1, LITRYN_PUBLISHING_STROKE_WIDTH_DENOMINATOR, false},
+                     .em = {0, 1, false}}}};
+    litryn_publishing_parts parts = {0};
+    const size_t rows = c->model->box_edges.length;
+    TRY(litryn_publish_shape_paint(c, litryn_authored_handle_null(), under->value, accepted, line,
+                                   box, &g, &parts));
+    stroke_layer_of(c->model, &g, &parts, line, out);
+    c->model->box_edges.length = rows; /* Its edges are copied into the layer. */
+    return LITRYN_OK;
+}
+
+/* One value under an object's corner as a corner part: read as the object reads its own, or as a
+ * library read it. */
+static litryn_result corner_under(collector *c, const litryn_publish_layer *under,
+                                  litryn_publishing_corner_part *out)
+{
+    *out = (litryn_publishing_corner_part){0};
+    if (under->library != SIZE_MAX)
+    {
+        const litryn_publishing_style *style =
+            (const litryn_publishing_style *)c->model->styles.data + under->library;
+        out->corner =
+            parts_of(c->model, (const litryn_publishing_graphic *)c->model->frame_paints.data +
+                                   style->paint_box - 1)
+                .corner->corner;
+        return LITRYN_OK;
+    }
+    return litryn_publish_corner_field(c, under->value, out);
+}
+
+/* `over`'s written corners laid on `under`'s, with their origins. */
+static void corner_over(litryn_publishing_corner_part *under,
+                        const litryn_publishing_corner_part *over)
+{
+    for (size_t k = 0; k < 4; ++k)
+    {
+        if (over->corner.written & (1u << k))
+        {
+            under->corner.radius[k] = over->corner.radius[k];
+            under->bindings[k] = over->bindings[k];
+            under->parts[k] = over->parts[k];
+        }
+    }
+    under->corner.written |= over->corner.written;
+    under->corner.form = under->corner.written == 15u && over->corner.form == 1 ? 1 : 2;
+    under->value = over->value;
+}
+
+litryn_result litryn_publish_paint_under(collector *c, const litryn_publish_object_stack *stack,
+                                         size_t stroke, size_t corner, unsigned accepted, bool line,
+                                         bool box, litryn_publishing_graphic *g,
+                                         litryn_publishing_parts *parts, bool *merged)
+{
+    *merged = false;
+    litryn_vector layers;
+    TRY(litryn_vector_init(&layers, c->model->allocator, sizeof(litryn_publish_layer),
+                           _Alignof(litryn_publish_layer)));
+    litryn_result status = litryn_publish_object_layers(c, stack, stroke, "stroke", &layers);
+    if (status == LITRYN_OK && layers.length)
+    {
+        /* Each from the farthest, the object's (read in g and parts) last. */
+        const litryn_publish_layer *under = layers.data;
+        litryn_publishing_stroke_layer acc, next;
+        for (size_t i = 0; status == LITRYN_OK && i < layers.length; ++i)
+        {
+            status = stroke_under(c, &under[i], accepted, line, box, i ? &next : &acc);
+            if (status == LITRYN_OK && i)
+            {
+                litryn_publishing_stroke_over(&acc, &next);
+            }
+        }
+        if (status == LITRYN_OK)
+        {
+            stroke_layer_of(c->model, g, parts, line, &next);
+            litryn_publishing_stroke_over(&acc, &next);
+            g->paints &= (unsigned char)~LITRYN_PUBLISHING_STROKED;
+            if (acc.edged)
+            {
+                for (size_t k = 0; k < 4; ++k)
+                {
+                    const bool drawn =
+                        (acc.edges.written & (1u << k)) && acc.edges.edge[k].line.painted;
+                    g->paints |= drawn ? LITRYN_PUBLISHING_STROKED : 0u;
+                }
+                status = litryn_vector_append(&c->model->box_edges, &acc.edges, 1);
+                g->edges = c->model->box_edges.length;
+                /* Edges, as an edge record reads: no line for the whole box. */
+                parts->line = (litryn_publishing_line_part){0};
+                parts->gradients.stroke = (litryn_gradient){0};
+                memset(g->stroke_rgb, 0, sizeof(g->stroke_rgb));
+                g->stroke_ink = (litryn_ink){0};
+                g->stroke_name = 0;
+                g->lengths[4] = (litryn_quantity_length){
+                    .absolute = {1, LITRYN_PUBLISHING_STROKE_WIDTH_DENOMINATOR, false},
+                    .em = {0, 1, false}};
+            }
+            else
+            {
+                const litryn_line_value *l = &acc.line.line;
+                parts->line.line = *l;
+                memcpy(parts->line.bindings, acc.line.bindings, sizeof(acc.line.bindings));
+                memcpy(parts->line.parts, acc.line.parts, sizeof(acc.line.parts));
+                unsigned *rgb = line ? g->rgb : g->stroke_rgb;
+                for (size_t i = 0; i < 3; ++i)
+                {
+                    rgb[i] = (l->rgb >> (16 - 8 * i)) & 0xffu;
+                }
+                *(line ? &g->ink : &g->stroke_ink) = l->ink;
+                *(line ? &parts->gradients.fill : &parts->gradients.stroke) = l->gradient;
+                g->lengths[4] = l->width;
+                g->paints |= l->painted ? LITRYN_PUBLISHING_STROKED : 0u;
+            }
+            *merged = true;
+        }
+    }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_publish_object_layers(c, stack, corner, "corner", &layers);
+    }
+    if (status == LITRYN_OK && layers.length)
+    {
+        const litryn_publish_layer *under = layers.data;
+        litryn_publishing_corner_part acc, next;
+        for (size_t i = 0; status == LITRYN_OK && i < layers.length; ++i)
+        {
+            status = corner_under(c, &under[i], i ? &next : &acc);
+            if (status == LITRYN_OK && i)
+            {
+                corner_over(&acc, &next);
+            }
+        }
+        if (status == LITRYN_OK)
+        {
+            corner_over(&acc, &parts->corner);
+            parts->corner = acc;
+            *merged = true;
+        }
+    }
+    litryn_vector_destroy(&layers);
+    return status;
 }
 
 /* `grow:` (LANGUAGE §5): `down` or `up`, only on a rectangular frame (no `shape`, `along` or
@@ -660,7 +1107,9 @@ litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h)
     TRY(litryn_publish_fields(c, h, names, 31, 0, v));
     litryn_u64 styled = 0;
     size_t library[3], objects[28];
-    TRY(litryn_publish_object_style(c, h, "frame", names, 28, 26, v, &styled, library, objects));
+    litryn_publish_object_stack stack;
+    TRY(litryn_publish_object_style(c, h, "frame", names, 28, 26, v, &styled, library, objects,
+                                    &stack));
     if (!litryn_authored_handle_is_valid(v[0]) && !litryn_authored_handle_is_valid(v[8]))
     {
         /* Only a story's `through:` list can give it text, and that list names it. */
@@ -910,7 +1359,9 @@ litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h)
             TRY(litryn_publish_field_binding(c, h, names[3 + k], &unused, &f.size_bindings[k]));
         }
     }
-    TRY(litryn_publish_frame_paint(c, h, v + 11, library, f.node, &f.paint_box));
+    bool merged = false;
+    TRY(litryn_publish_frame_paint(c, h, v + 11, library, &stack, 12, f.node, &f.paint_box,
+                                   &merged));
     TRY(litryn_publish_column_rule(c, v[25], f.node, &f.rule_box));
     if (litryn_authored_handle_is_valid(v[25]))
     {
@@ -921,6 +1372,9 @@ litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h)
         /* What its style gives is the style's: an editor writes the frame's own option. */
         unstyle(c, f.origins, LITRYN_PUBLISHING_FRAME_LENGTHS);
         unstyle(c, &f.columns_origin, 1);
+    }
+    if (styled || merged)
+    {
         if (f.paint_box)
         {
             TRY(litryn_publish_unstyle_graphic(
@@ -1657,6 +2111,75 @@ static litryn_result edge_record(collector *c, litryn_authored_handle stroke,
     return LITRYN_OK;
 }
 
+/* `over`'s written parts laid on `under`'s, with the origins of the parts it writes: a line that
+ * writes no part is a bare paint, `(paint: …)`. */
+static void edge_over(litryn_publishing_stroke_edge *under,
+                      const litryn_publishing_stroke_edge *over)
+{
+    litryn_line_value line = over->line;
+    line.written = line.written ? line.written : LITRYN_LINE_PAINT;
+    for (size_t part = 0; part < LITRYN_LINE_PARTS; ++part)
+    {
+        if (line.written & (1u << part))
+        {
+            under->bindings[part] = over->bindings[part];
+            under->parts[part] = over->parts[part];
+        }
+    }
+    if (line.written & LITRYN_LINE_PAINT)
+    {
+        under->paint_name = over->paint_name;
+    }
+    litryn_line_over(&under->line, &line);
+    under->value = over->value;
+    under->binding = over->binding;
+    under->named = over->named;
+}
+
+/* A line for the whole box written out as that line on each of its four edges. */
+static void every_edge(litryn_publishing_stroke_layer *layer)
+{
+    if (layer->edged)
+    {
+        return;
+    }
+    for (size_t k = 0; k < 4; ++k)
+    {
+        layer->edges.edge[k] = layer->line;
+    }
+    layer->edges.written = 15u;
+    layer->edged = true;
+}
+
+void litryn_publishing_stroke_over(litryn_publishing_stroke_layer *under,
+                                   const litryn_publishing_stroke_layer *over)
+{
+    if (!under->edged && !over->edged)
+    {
+        edge_over(&under->line, &over->line);
+        return;
+    }
+    litryn_publishing_stroke_layer written = *over;
+    every_edge(under);
+    every_edge(&written);
+    for (size_t k = 0; k < 4; ++k)
+    {
+        if (!(written.edges.written & (1u << k)))
+        {
+            continue;
+        }
+        if (under->edges.written & (1u << k))
+        {
+            edge_over(&under->edges.edge[k], &written.edges.edge[k]);
+        }
+        else
+        {
+            under->edges.edge[k] = written.edges.edge[k];
+        }
+    }
+    under->edges.written |= written.edges.written;
+}
+
 /* A drawn shape's or a frame's paint (LANGUAGE §5): `fill:` a paint, and `stroke:` a paint, a
  * line's name or a line record of the parts `accepted`, merging by part with the default line:
  * 1pt, black, solid, butt caps, mitred joins, centred, no heads; on a `box`, also a record of its
@@ -1796,6 +2319,7 @@ litryn_result litryn_publish_corner_field(collector *c, litryn_authored_handle h
     {
         TRY(corner_radius(c, h, &corner.radius[0]));
         corner.radius[1] = corner.radius[2] = corner.radius[3] = corner.radius[0];
+        corner.written = 15u;
         *out = corner;
         return LITRYN_OK;
     }
@@ -1831,6 +2355,7 @@ litryn_result litryn_publish_corner_field(collector *c, litryn_authored_handle h
             return hinted(c, at, LITRYN_PUBLISHING_HINT_CORNER);
         }
         seen[k] = true;
+        corner.written |= (unsigned char)(1u << k);
         TRY(corner_radius(c, part, &corner.radius[k]));
         if (!named)
         {
@@ -1962,12 +2487,62 @@ static litryn_result wrap_options(collector *c, litryn_authored_handle h,
 /* wrap_options with a library style's wrap, gap or side (litryn_publish_style_object; objects[0] to
  * [2], each a row of style_objects or SIZE_MAX, from litryn_publish_object_style, which kept a
  * styled gap or side only beside a wrap) laid over what the object reads. */
-litryn_result litryn_publish_styled_wrap_options(collector *c, litryn_authored_handle h,
-                                                 litryn_authored_handle wrap,
-                                                 litryn_authored_handle gap,
-                                                 litryn_authored_handle side,
-                                                 const size_t objects[3], bool admitted,
-                                                 litryn_publishing_wrap *out)
+/* `over`'s written edges laid on `under`'s. */
+static void edges_over(litryn_publishing_edges *under, const litryn_publishing_edges *over)
+{
+    for (size_t e = 0; e < 6; ++e)
+    {
+        if ((over->set >> e) & 1u)
+        {
+            under->v[e] = over->v[e];
+        }
+    }
+    under->set |= over->set;
+}
+
+/* `wrap-gap:` over the values its styles give under it (litryn_publish_object_layers, option
+ * `gap_at` of `stack`'s): each merged by name with the one under it, the object's (`out`, read)
+ * last. */
+static litryn_result gap_under(collector *c, const litryn_publish_object_stack *stack,
+                               size_t gap_at, litryn_publishing_edges *out)
+{
+    litryn_vector layers;
+    TRY(litryn_vector_init(&layers, c->model->allocator, sizeof(litryn_publish_layer),
+                           _Alignof(litryn_publish_layer)));
+    litryn_result status = litryn_publish_object_layers(c, stack, gap_at, "wrap-gap", &layers);
+    litryn_publishing_edges merged = {0};
+    const litryn_publish_layer *under = layers.data;
+    for (size_t i = 0; status == LITRYN_OK && i < layers.length; ++i)
+    {
+        litryn_publishing_wrap one = {0};
+        if (under[i].library != SIZE_MAX)
+        {
+            const litryn_publishing_style *style =
+                (const litryn_publishing_style *)c->model->styles.data + under[i].library;
+            one.gap = ((const litryn_publishing_style_object *)
+                           c->model->style_objects.data)[style->object - 1]
+                          .wrap.gap;
+        }
+        else
+        {
+            status =
+                litryn_publish_wrap_parts(c, under[i].value, litryn_authored_handle_null(), &one);
+        }
+        edges_over(&merged, &one.gap);
+    }
+    if (status == LITRYN_OK && layers.length)
+    {
+        edges_over(&merged, out);
+        *out = merged;
+    }
+    litryn_vector_destroy(&layers);
+    return status;
+}
+
+litryn_result litryn_publish_styled_wrap_options(
+    collector *c, litryn_authored_handle h, litryn_authored_handle wrap, litryn_authored_handle gap,
+    litryn_authored_handle side, const size_t objects[3], bool admitted,
+    const litryn_publish_object_stack *stack, size_t gap_at, litryn_publishing_wrap *out)
 {
     const litryn_publishing_style_object *rows = c->model->style_objects.data;
     if (objects[0] == SIZE_MAX)
@@ -1994,6 +2569,10 @@ litryn_result litryn_publish_styled_wrap_options(collector *c, litryn_authored_h
     if (objects[2] != SIZE_MAX)
     {
         out->side = rows[objects[2]].wrap.side;
+    }
+    if (stack && out->kind && (litryn_authored_handle_is_valid(gap) || objects[1] != SIZE_MAX))
+    {
+        TRY(gap_under(c, stack, gap_at, &out->gap));
     }
     return LITRYN_OK;
 }
@@ -2090,11 +2669,18 @@ litryn_result litryn_publish_graphic(collector *c, litryn_authored_handle h, con
     }
     litryn_u64 styled = 0;
     size_t library[3], objects[sizeof(boxed) / sizeof(boxed[0]) + 3], from[SLOTS];
+    litryn_publish_object_stack stack;
+    size_t stroke_at = SIZE_MAX, corner_at = SIZE_MAX;
     {
         /* A drawn outline is styled as a path is; a boolean by its own name. */
         const char *styled_as = outline != SIZE_MAX ? "path" : command;
         TRY(litryn_publish_object_style(c, h, styled_as, names, count, style_slot, got, &styled,
-                                        library, objects));
+                                        library, objects, &stack));
+        for (size_t k = 0; k < count; ++k)
+        {
+            stroke_at = slots[k] == STROKE ? k : stroke_at;
+            corner_at = slots[k] == CORNER ? k : corner_at;
+        }
     }
     for (size_t i = 0; i < SLOTS; ++i)
     {
@@ -2229,6 +2815,9 @@ litryn_result litryn_publish_graphic(collector *c, litryn_authored_handle h, con
         TRY(litryn_publish_corner_field(c, v[CORNER], &parts.corner));
     }
     TRY(litryn_publish_library_paint(c, h, library, box, &g, &parts));
+    bool merged = false;
+    TRY(litryn_publish_paint_under(c, &stack, stroke_at, corner_at, accepted, line, box, &g, &parts,
+                                   &merged));
     if (!line && !library[1] && !litryn_authored_handle_is_valid(v[STROKE]) &&
         !(g.paints & LITRYN_PUBLISHING_FILLED) && !parts.gradients.fill.count)
     {
@@ -2238,15 +2827,20 @@ litryn_result litryn_publish_graphic(collector *c, litryn_authored_handle h, con
         litryn_color_builtin("black", NULL, &g.stroke_ink);
     }
     TRY(litryn_publish_part_rows(c->model, &parts, &g));
-    if (styled)
+    if (styled || merged)
     {
         TRY(litryn_publish_unstyle_graphic(c, &g)); /* An editor writes the shape's own option. */
     }
     /* A rectangle, ellipse, line, path or drawn outline on a page wraps text, in
      * groups too. */
     litryn_publishing_wrap wrap;
+    size_t gap_at = SIZE_MAX;
+    for (size_t k = 0; k < count; ++k)
+    {
+        gap_at = slots[k] == WRAP_GAP ? k : gap_at;
+    }
     TRY(litryn_publish_styled_wrap_options(c, h, v[WRAP], v[WRAP_GAP], v[WRAP_SIDE], from + WRAP,
-                                           litryn_publish_wrap_reaches(c), &wrap));
+                                           litryn_publish_wrap_reaches(c), &stack, gap_at, &wrap));
     TRY(litryn_publish_wrap_row(c->model, &wrap, &g.wrap));
     if (path)
     {
@@ -2937,7 +3531,9 @@ litryn_result litryn_publish_image(collector *c, litryn_authored_handle h)
     /* Its object style gives it its wrap (a leaf takes no effect, LANGUAGE §5). */
     litryn_u64 styled = 0;
     size_t objects[13];
-    TRY(litryn_publish_object_style(c, h, "image", names, 13, 12, v, &styled, NULL, objects));
+    litryn_publish_object_stack stack;
+    TRY(litryn_publish_object_style(c, h, "image", names, 13, 12, v, &styled, NULL, objects,
+                                    &stack));
     TRY(litryn_publish_leaf_effect(c, h));
     litryn_publishing_image g = {.page_id = "",
                                  .id = "",
@@ -3001,7 +3597,7 @@ litryn_result litryn_publish_image(collector *c, litryn_authored_handle h)
         return hinted(c, g.bindings[height_last ? 3 : 2], LITRYN_PUBLISHING_HINT_PICTURE_SCALE);
     }
     TRY(litryn_publish_styled_wrap_options(c, h, v[9], v[10], v[11], objects + 9,
-                                           litryn_publish_wrap_reaches(c), &g.wrap));
+                                           litryn_publish_wrap_reaches(c), &stack, 10, &g.wrap));
     c->report.origin = spelled;
     TRY(litryn_publish_declaration_origins(c, h, &g.whole, &g.declaration));
     return litryn_vector_append(&c->model->images, &g, 1);
