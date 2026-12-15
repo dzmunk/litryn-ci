@@ -4,7 +4,6 @@ import { createStore } from '../../state/store';
 import { assert, test } from '../../testing/browser_harness';
 import type { UiContext } from '../shell/context';
 import { createEditStyle } from './edit_style';
-import type { KitChoice } from '../kit/dropdown';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const composition = {
@@ -103,7 +102,7 @@ test('Edit Style shows the style’s own values, its base’s and where each com
     assert.equal(origin(dialog.root, 'align').dataset.origin, 'overridden', 'composition own');
     assert.equal(origin(dialog.root, 'hyphenate').dataset.tooltip, 'From the document', 'document');
     assert.equal(
-        control<KitChoice>(dialog.root, 'align', '.kit-dropdown__trigger').value,
+        control<HTMLSelectElement>(dialog.root, 'align', 'select').value,
         '1',
         'justified',
     );
@@ -111,11 +110,11 @@ test('Edit Style shows the style’s own values, its base’s and where each com
     assert.equal(control<HTMLInputElement>(dialog.root, 'rule-top-width').value, '1.5pt', 'width');
     assert.equal(origin(dialog.root, 'rule-top').dataset.origin, 'overridden', 'in its stroke');
     assert.equal(control<HTMLInputElement>(dialog.root, 'stroke-width').value, '', 'no line');
-    const chooser = dialog.root.querySelector<KitChoice>(
-        '[data-test="edit-style.style"] .kit-dropdown__trigger',
+    const chooser = dialog.root.querySelector<HTMLSelectElement>(
+        '[data-test="edit-style.style"] select',
     )!;
     assert.equal(
-        chooser.choices.map((o) => o.value).join(','),
+        [...chooser.options].map((o) => o.value).join(','),
         '#document,Body,Quote,house.body',
         'the document, then every style',
     );
@@ -138,7 +137,7 @@ test('a field and Reset run their commands; a refusal shows under the field', as
     const leading = control<HTMLInputElement>(dialog.root, 'leading');
     leading.value = '12';
     leading.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-    const align = control<KitChoice>(dialog.root, 'align', '.kit-dropdown__trigger');
+    const align = control<HTMLSelectElement>(dialog.root, 'align', 'select');
     align.value = '0';
     align.dispatchEvent(new Event('change'));
     origin(dialog.root, 'start-indent').click();
@@ -269,8 +268,8 @@ test('reopened on another style before the last one’s reading arrives, it show
     root.append(dialog.root);
     read();
     await settle();
-    const chooser = dialog.root.querySelector<KitChoice>(
-        '[data-test="edit-style.style"] .kit-dropdown__trigger',
+    const chooser = dialog.root.querySelector<HTMLSelectElement>(
+        '[data-test="edit-style.style"] select',
     )!;
     assert.equal(chooser.value, 'Quote', 'the style shown');
     // An edit lands: the style is read again at its revision, and the dialog closes first.

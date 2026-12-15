@@ -1680,9 +1680,7 @@ typedef struct litryn_publishing_graphic
     /* What a frame or a drawn shape takes from its object style (LANGUAGE §6), whose origins
      * are empty here: LITRYN_PUBLISHING_STYLED_FILL, _STROKE and _CORNER; and one more than
      * this paint's row as written there, in the publication's own styled paints, from which an
-     * editor writes the object's own option (litryn_publishing_box_edit); zero for none. Where the
-     * object writes its own fill or stroke over one a style gives, LITRYN_PUBLISHING_COVERED_FILL
-     * or _STROKE: taken out, its own would bring the style's back. */
+     * editor writes the object's own option (litryn_publishing_box_edit); zero for none. */
     unsigned char styled_options;
     size_t styled;
 } litryn_publishing_graphic;
@@ -1691,10 +1689,7 @@ enum
 {
     LITRYN_PUBLISHING_STYLED_FILL = 1u,
     LITRYN_PUBLISHING_STYLED_STROKE = 2u,
-    LITRYN_PUBLISHING_STYLED_CORNER = 4u,
-    LITRYN_PUBLISHING_STYLED = 7u, /* The three. */
-    LITRYN_PUBLISHING_COVERED_FILL = 8u,
-    LITRYN_PUBLISHING_COVERED_STROKE = 16u
+    LITRYN_PUBLISHING_STYLED_CORNER = 4u
 };
 
 /* How a group fits its children into its box (LANGUAGE §5). */
@@ -1880,7 +1875,7 @@ litryn_result litryn_publishing_box_spelling(const litryn_publishing *, unsigned
  * what changes refuses;
  * an unchanged value is no edit. A shape without a fill draws the default line where no stroke is
  * written (LANGUAGE §5): its edges are written from that line as `black`, and a change that leaves
- * no stroke writes `stroke: none`, as one that uncovers a style's fill or stroke writes `none`. */
+ * no stroke writes `stroke: none`. */
 litryn_result litryn_publishing_box_edit(const litryn_publishing *, const litryn_source *,
                                          litryn_source_id, litryn_u64 revision, const char *box,
                                          unsigned field, const char *value, char *bytes,
@@ -3762,8 +3757,7 @@ litryn_result litryn_publishing_counter_style(const litryn_publishing *, const l
  * gradient, or a built-in colour, or is a CMYK record as source writes it, `(c: 80%, m: 10%, y:
  * 0%, k: 20%)`, each share a whole or at most two decimals from 0 to 100; written as the whole
  * `fill:` of a rectangle, ellipse or shape, or the paint of a line's `stroke:`, added where none is
- * written. `none` takes a shape's own fill out, or is written where a style would give one; a line
- * refuses it. The shape is its `#N`. An unchanged value is no edit. */
+ * written. The shape is its `#N`. An unchanged value is no edit. */
 litryn_result litryn_publishing_graphic_paint(const litryn_publishing *, const litryn_source *,
                                               litryn_source_id, litryn_u64 revision,
                                               const char *graphic, const char *color, char *bytes,

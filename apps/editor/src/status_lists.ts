@@ -1,6 +1,6 @@
 // The Problems list and the Diagnostics line select, each drawn again only for what it shows: a
 // key typed where neither changes touches neither.
-import { problemName, problemTextsReady } from './core/problem_names';
+import { problemName } from './core/problem_names';
 import { problemHelp } from './edits/problem_help';
 import { say } from './messages/say';
 import type { Snapshot } from './protocol';
@@ -38,8 +38,7 @@ export function statusLists(
         /** Shows `current`'s problems, with their rows when `listed` (no edit on its way). */
         show(current: Snapshot, listed: boolean) {
             const words = said(current);
-            const ready = problemTextsReady(current.problems, ports.redraw);
-            const rows = listed && ready ? current.problems || [] : [];
+            const rows = listed ? current.problems || [] : [];
             // While it has rows, what their notes and fixes are made from is part of what it
             // shows: the source, the help once loaded and the commands the document declares.
             const key = JSON.stringify([

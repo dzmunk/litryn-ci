@@ -13,7 +13,6 @@ const rect: TextObject = {
     free: true,
     inLine: false,
     sized: true,
-    outlined: false,
     source: [6, 40],
     options: [['anchor', 'free', 18]],
 };
