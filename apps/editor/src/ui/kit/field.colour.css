@@ -1,0 +1,14 @@
+/* A colour field's picker beside its #rrggbb text. */
+.kit-field__swatch {
+    flex: 0 0 var(--h-control);
+    width: var(--h-control);
+    height: var(--h-control);
+    padding: var(--s-1);
+    border: var(--line-width) solid var(--c-line);
+    border-radius: var(--r-1);
+    background: var(--c-panel);
+}
+.kit-field__swatch:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-inset);
+}
