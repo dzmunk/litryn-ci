@@ -6,9 +6,9 @@ import type { ExactInches, LengthUnit, PublishingState } from '../protocol';
 /** A page producer's name for display: its id, or for one written without an id (LANGUAGE §3,
  * `@paginateN`, `@pageN`) Paginate N, or the page's number in page order. */
 export function producerName(graph: PublishingState, id: string) {
-    const flow = /^@paginate([1-9][0-9]*)$/.exec(id);
+    const flow = /^@paginate([1-9][0-9]{0,5})$/.exec(id);
     if (flow) return `Paginate ${flow[1]}`;
-    if (/^@page[1-9][0-9]*$/.test(id)) {
+    if (/^@page[1-9][0-9]{0,5}$/.test(id)) {
         const index = graph.pages.findIndex((page) => page.id === id);
         return index < 0 ? 'Page' : `Page ${index + 1}`;
     }

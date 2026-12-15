@@ -2761,10 +2761,8 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
             search.policy = request->discretionary_policy ? search_policy : NULL;
             search.font_user = search.shape_user = search.policy_user = &b;
         }
-        /* With a store holding plans most paragraphs take theirs and are never searched; an empty
-         * one gives none, and every paragraph is searched as without it. */
-        search.lazy_engine =
-            request->reuse != NULL && !probe && litryn_paragraph_reuse_holds(request->reuse);
+        /* With a store most paragraphs take their plans from it and are never searched. */
+        search.lazy_engine = request->reuse != NULL && !probe;
         status = litryn_compose_evaluator_create(allocator, &search, &b.evaluator);
     }
     if (status == LITRYN_OK && first_lines)

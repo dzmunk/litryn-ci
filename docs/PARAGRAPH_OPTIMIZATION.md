@@ -526,12 +526,6 @@ requires all 86 of the 14-page report's paragraphs to hit on the opening's final
 85 after a one-letter edit, an added line or their Undo, and packet, SVG, layout facts and search
 admission equal to reuse off.
 
-`litryn compile` holds the same stores (`app/plan_stores.h`) for the passes of its one compile: sizing,
-production, and each again after a file or a wrap is found. No pass comes back to its own plans, so a
-story has one store there, and all are released before the output is written. Its PDF must equal the one
-with every pass composed cold: `litryn.pdf_writer_fuzz` requires it of the bundled examples its fonts
-and resources compose, and the fuzz target of every source it makes.
-
 A split paragraph's lines (`split`, LANGUAGE §4) have its lane's measure, which is not the
 index's: like a drop cap's or a span's, it is searched by the exact search, and the story's other
 paragraphs keep the uniform route. Its lane's measure is one wherever it stands (its identity

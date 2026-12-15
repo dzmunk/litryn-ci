@@ -182,7 +182,7 @@ export function decodePublishing(bytes, sourceLength) {
     };
     // The blank page before a root spread, `@blankN`, a name no source can spell.
     const blankId = (name) => {
-        if (!/^@blank[1-9][0-9]*$/.test(name)) invalid();
+        if (!/^@blank[1-9][0-9]{0,5}$/.test(name)) invalid();
         return name;
     };
     const id = (name, generated = false, qualified = false, unnamed = false, own = false) => {
@@ -191,7 +191,7 @@ export function decodePublishing(bytes, sourceLength) {
         // is its `@paginateN`.
         if (generated) {
             const match =
-                /^@(@paginate[1-9][0-9]*|[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)\/([1-9][0-9]*)$/.exec(
+                /^@(@paginate[1-9][0-9]{0,5}|[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)\/([1-9][0-9]{0,3})$/.exec(
                     name,
                 );
             if (!match) invalid();
@@ -199,7 +199,7 @@ export function decodePublishing(bytes, sourceLength) {
         }
         // A `for:` style with no name of its own: `#N`, or `library.#N` from a library; the
         // document's style, `\document`'s own options, is `#document`.
-        if (unnamed && /^(?:[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*\.)?#[0-9]+$/.test(name))
+        if (unnamed && /^(?:[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*\.)?#[0-9]{1,6}$/.test(name))
             return name;
         if (unnamed && name === '#document') return name;
         // A frame's own text is the story `@` and its frame's id.
@@ -208,7 +208,7 @@ export function decodePublishing(bytes, sourceLength) {
         // `@paginateN` or `@pageN`, a name no source can spell (an id-less paginate's text is
         // `@@paginateN`).
         // An artwork no declaration names, a one-off mask or a shape in text, is `@artworkN`.
-        if (/^@(?:frame|paginate|page|artwork)[1-9][0-9]*$/.test(bare)) return name;
+        if (/^@(?:frame|paginate|page|artwork)[1-9][0-9]{0,5}$/.test(bare)) return name;
         if (
             !(
                 qualified
@@ -223,7 +223,7 @@ export function decodePublishing(bytes, sourceLength) {
     };
     // A flow body's object on one occurrence: @F/N/id, derived from its declared row.
     const placedId = (name) =>
-        /^@[A-Za-z_][A-Za-z_0-9-]*\/[1-9][0-9]*\/[A-Za-z_][A-Za-z_0-9-]*$/.test(name)
+        /^@[A-Za-z_][A-Za-z_0-9-]*\/[1-9][0-9]{0,3}\/[A-Za-z_][A-Za-z_0-9-]*$/.test(name)
             ? name
             : id(name);
     const optionalId = (name, qualified = false) => (name ? id(name, false, qualified) : '');
@@ -421,7 +421,7 @@ export function decodePublishing(bytes, sourceLength) {
                       ],
                   }
                 : null,
-            paint: bounded(at + 32, 0xffffffff),
+            paint: bounded(at + 32, 65535),
             node: index(at + 208, nodes, true),
             // x and y may be negative, as any object's.
             lengths: Array.from({ length: 6 }, (_, j) => quantity(at + 40 + j * 24, j < 2)),
@@ -560,7 +560,7 @@ export function decodePublishing(bytes, sourceLength) {
             page,
             item,
             lengths,
-            paint: bounded(at + 112, 0xffffffff),
+            paint: bounded(at + 112, 65535),
         });
     }
     // A drawn shape's stroke (LANGUAGE §5): whether it paints, how it is written (none, a
@@ -671,7 +671,7 @@ export function decodePublishing(bytes, sourceLength) {
                     : (['', '', 'union', 'intersect', 'subtract'][outlined] ?? ''),
             lengths,
             rgb: Array.from({ length: 3 }, (_, j) => bounded(at + 136 + 8 * j, 255)),
-            paint: bounded(at + 160, 0xffffffff),
+            paint: bounded(at + 160, 65535),
             node: index(at + 168, nodes),
             stroke: graphicStroke(at, line),
             ...graphicInk(at),
@@ -709,7 +709,7 @@ export function decodePublishing(bytes, sourceLength) {
             parent,
             window: Array.from({ length: 4 }, (_, j) => quantity(at + 176 + 24 * j, true)),
             placed: Array.from({ length: 4 }, (_, j) => quantity(at + 272 + 24 * j, true)),
-            paint: bounded(at + 160, 0xffffffff),
+            paint: bounded(at + 160, 65535),
             node: index(at + 168, nodes),
         });
     }
@@ -1049,7 +1049,7 @@ export function decodePublishing(bytes, sourceLength) {
     for (let i = 0; i < layers; ++i, at += RECORD.publishing_layer) {
         // Bits 8 up: one more than the document layer of an artwork's part, zero for all of it.
         const kindWord = word(at + 32);
-        if ((kindWord & 0xffn) > 6n || kindWord >> 8n > BigInt(Number.MAX_SAFE_INTEGER)) invalid();
+        if ((kindWord & 0xffn) > 6n || kindWord >> 8n > 16n) invalid();
         const kind = LAYER_KINDS[Number(kindWord & 0xffn)],
             part = Number(kindWord >> 8n);
         if (part && kind !== 'instance' && kind !== 'item') invalid();
@@ -1069,7 +1069,7 @@ export function decodePublishing(bytes, sourceLength) {
             object,
             kind,
             depth: bounded(at + 40, 17),
-            paint: bounded(at + 48, 0xffffffff),
+            paint: bounded(at + 48, 65535),
             source: word(at + 56) === NONE ? null : bounded(at + 56, bytes.length),
             part: part ? part - 1 : null,
         });

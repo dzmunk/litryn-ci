@@ -39,11 +39,7 @@ back nor overwrites the file you opened.
    cancels): it is the name a save suggests, and no file is renamed.
 3. **File → Save** (Ctrl+S) asks where to save, then saves there, where the browser can (Chrome);
    elsewhere it is **Download Source**. **File → Download Project** keeps the document with its
-   images, fonts and libraries. Save works even when the editor's engine has stopped (end the
-   `litryn_editor_worker` process to see it): the message says the file was written from this page
-   and quotes anything typed on the page that did not reach the text. **Problems** keeps that text,
-   with **Copy Text**, until you press **Dismiss** or open another document. If the engine was only
-   slow, the text is marked not yet in the document and goes from Problems once it lands.
+   images, fonts and libraries.
 4. Source shows the file's bytes, and every byte you did not edit is saved as it was: comments,
    a BOM and line endings included. **File → Document Info…** names the encoding and line endings.
 5. **Help → About Litryn** names the build the editor runs.
@@ -236,7 +232,7 @@ Open **Headings**.
    another level changes it. Undo, then drag from `A native heading` into `Source editing` and
    press Ctrl+Alt+3: all three paragraphs are level-3 headings, the heading among them changing
    only its level, one Undo step. In Source the same works from a caret, a selection or a
-   heading's header line, and on an empty line it writes an empty heading, the caret in it.
+   heading's header line, and on an empty line it writes a heading to type over.
 2. Choose **Type → Edit Style…** and pick **for \heading(level: 2)**. Type `20pt` in
    **Character › Size** and press Enter: every level-2 heading grows, and the others do not.
 3. Click in **Recoverable writing**, right-click **aside** in the Styles dock and choose **Apply to
@@ -268,15 +264,8 @@ Open **Bell Street**.
    paragraph before, whose style it takes, as Word does. Press Ctrl+Z, then press Enter at the
    quote's end: an empty paragraph follows inside the quote, in its style. Where an edit cannot be
    made, the status bar says why and nothing changes.
-5. Select all of the heading's text and press Delete: the caret stays on the heading's empty line,
-   as tall as it was, and Source shows `\heading{}`. Type a letter: nothing around it moves.
-   Delete it and press Enter: an empty paragraph follows the empty heading. Press Ctrl+Z, then
-   Delete: the heading goes, and the caret stands at the start of the text after it.
-6. Press Ctrl+Z until the heading's text is back, select all of it and press Enter: the text goes,
-   the heading stays, empty, with its level and style, and a plain empty paragraph after it takes
-   the caret, as Enter at the heading's end gives. One Ctrl+Z brings the text back.
 
-Rules: [Enter](EDITING.md#enter), [empty blocks](EDITING.md#empty-blocks), [joins](EDITING.md#joins),
+Rules: [Enter](EDITING.md#enter), [joins](EDITING.md#joins),
 [refusals](EDITING.md#planners-and-admission).
 
 #### Selections across headings, blocks and cells

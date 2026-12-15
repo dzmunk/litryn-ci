@@ -1034,19 +1034,14 @@ static litryn_result construct(litryn_native_inspection *v, litryn_inspection_de
                                                                   r.line,
                                                                   SIZE_MAX};
         REQUIRE(box.page == r.page);
-        /* A blank line, a gap, or an empty turned line's outline. */
-        const bool unclustered = r.kind == LITRYN_INSPECTION_BLANK ||
-                                 r.kind == LITRYN_INSPECTION_GAP ||
-                                 (r.kind == LITRYN_INSPECTION_OUTLINE && r.cluster == SIZE_MAX);
         /* A cell may stand at one place: an object in its line that shows nothing there. */
         REQUIRE((r.kind == LITRYN_INSPECTION_CELL ? r.left <= r.right : r.left < r.right) &&
                 r.top < r.bottom && r.page < d->pages && r.line < d->lines &&
-                (unclustered
+                ((r.kind == LITRYN_INSPECTION_BLANK || r.kind == LITRYN_INSPECTION_GAP)
                      ? r.cluster == SIZE_MAX && !r.layout_generated &&
-                           (r.kind == LITRYN_INSPECTION_GAP
-                                ? r.edit_state == LITRYN_INSPECTION_EDIT_TARGET && !r.ordinary
-                                : r.kind == LITRYN_INSPECTION_OUTLINE ||
-                                      (r.left == box.left && r.right == box.right))
+                           (r.kind == LITRYN_INSPECTION_BLANK
+                                ? r.left == box.left && r.right == box.right
+                                : r.edit_state == LITRYN_INSPECTION_EDIT_TARGET && !r.ordinary)
                      : r.cluster < d->clusters) &&
                 r.first_contributor == at && r.contributor_count <= d->contributor_count - at &&
                 (r.kind == LITRYN_INSPECTION_CELL || r.kind == LITRYN_INSPECTION_OUTLINE ||
@@ -1076,17 +1071,17 @@ static litryn_result construct(litryn_native_inspection *v, litryn_inspection_de
         {
             floor = i ? highest : SIZE_MAX;
         }
-        if (!unclustered)
+        if (r.kind != LITRYN_INSPECTION_BLANK && r.kind != LITRYN_INSPECTION_GAP)
         {
             REQUIRE(floor == SIZE_MAX || r.cluster > floor);
             highest = highest == SIZE_MAX || r.cluster > highest ? r.cluster : highest;
         }
         previous_page = r.page;
         REQUIRE((v->line_pages[r.line] == SIZE_MAX || v->line_pages[r.line] == r.page) &&
-                (unclustered || v->cluster_lines[r.cluster] == SIZE_MAX ||
-                 v->cluster_lines[r.cluster] == r.line));
+                (r.kind == LITRYN_INSPECTION_BLANK || r.kind == LITRYN_INSPECTION_GAP ||
+                 v->cluster_lines[r.cluster] == SIZE_MAX || v->cluster_lines[r.cluster] == r.line));
         v->line_pages[r.line] = r.page;
-        if (!unclustered)
+        if (r.kind != LITRYN_INSPECTION_BLANK && r.kind != LITRYN_INSPECTION_GAP)
         {
             v->cluster_lines[r.cluster] = r.line;
         }

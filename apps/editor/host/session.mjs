@@ -102,32 +102,32 @@ const objectId = (value, empty = false) => {
 // name of its own, or `#document`, the document's style. A story's style is always a name.
 const styleId = (value) =>
     typeof value === 'string' &&
-    (value === '#document' || /^(?:[A-Za-z_][A-Za-z0-9_-]*\.)?#[0-9]+$/.test(value))
+    (value === '#document' || /^(?:[A-Za-z_][A-Za-z0-9_-]*\.)?#[0-9]{1,6}$/.test(value))
         ? wireName(value)
         : objectId(value);
 // A drawn shape or an image: `#N` for node N of this revision (neither has an id); a new one has
 // none.
 const leafId = (value, create = false) => {
-    if (typeof value !== 'string' || (create ? value !== '' : !/^#[0-9]+$/.test(value)))
+    if (typeof value !== 'string' || (create ? value !== '' : !/^#[0-9]{1,6}$/.test(value)))
         throw Error('Invalid publication object key');
     return wireName(value);
 };
 // A page or a paginate: its id, or `@pageN` or `@paginateN` when it has none (a name no source
 // can spell; the native owner resolves it in the request's revision).
 const producerId = (value) =>
-    typeof value === 'string' && /^@(?:page|paginate)[1-9][0-9]*$/.test(value)
+    typeof value === 'string' && /^@(?:page|paginate)[1-9][0-9]{0,5}$/.test(value)
         ? wireName(value)
         : objectId(value);
 // A paginate's text: its id, or `@@paginateN` for a paginate without one.
 const storyId = (value) =>
-    typeof value === 'string' && /^@@paginate[1-9][0-9]*$/.test(value)
+    typeof value === 'string' && /^@@paginate[1-9][0-9]{0,5}$/.test(value)
         ? wireName(value)
         : objectId(value);
 // Pages also include generated occurrences: @flow/N (derived, never source), an id-less flow's
 // @@paginateN/N.
 const pageId = (value) =>
     typeof value === 'string' &&
-    /^@(?:@paginate[1-9][0-9]*|[A-Za-z_][A-Za-z0-9_-]*)\/[1-9][0-9]*$/.test(value)
+    /^@(?:@paginate[1-9][0-9]{0,5}|[A-Za-z_][A-Za-z0-9_-]*)\/[1-9][0-9]{0,3}$/.test(value)
         ? wireName(value)
         : producerId(value);
 const frameLengths = (values) => {
@@ -290,7 +290,7 @@ export const imagePayload = (body) => {
     if (
         operation === 0
             ? body.imageId !== ''
-            : typeof body.imageId !== 'string' || !/^#[0-9]+$/.test(body.imageId)
+            : typeof body.imageId !== 'string' || !/^#[0-9]{1,6}$/.test(body.imageId)
     )
         throw Error('Invalid image');
     const key = leafId(body.imageId, operation === 0);
@@ -2371,7 +2371,7 @@ export async function createEditorHost({
             } else if (route === 'format-state') throw Error('Invalid command query');
             else if (body.kind === 'source') {
                 op = 2;
-                payload = encodeChanges(body.changes, body.places);
+                payload = encodeChanges(body.changes);
                 count = body.changes.length;
             } else if (body.kind === 'undo') op = 4;
             else if (body.kind === 'redo') op = 5;
@@ -2663,7 +2663,7 @@ export async function createEditorHost({
                 body.story !== null &&
                 (typeof body.story !== 'string' ||
                     // A frame's own text is the story `@` and the frame's id.
-                    !/^@?[A-Za-z_][A-Za-z_0-9-]*$|^@@(?:frame|paginate)[1-9][0-9]*$/.test(
+                    !/^@?[A-Za-z_][A-Za-z_0-9-]*$|^@@(?:frame|paginate)[1-9][0-9]{0,5}$/.test(
                         body.story,
                     ) ||
                     body.story.includes('--') ||

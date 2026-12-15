@@ -11,7 +11,6 @@
 #include "live_session.h"
 #include "math_parse.h"
 #include "native_policy.h"
-#include "plan_stores.h"
 #include "platform.h"
 #include "preview_policy.h"
 #include "problem_text.h"
@@ -246,7 +245,6 @@ typedef struct job
     bool graph_built;
     litryn_publication_compiled compiled;
     litryn_publication_compile_report report;
-    litryn_plan_stores plans; /* Until the document is composed (compose). */
     litryn_document_request policy;
     litryn_native_preflight preflight;
     litryn_library_bank *libraries;
@@ -2976,16 +2974,6 @@ static int route_refusal(job *j, litryn_result r)
     return EXIT_LANGUAGE;
 }
 
-/* Each pass of this compile takes the plans of the one before: one store a story for both sizing
- * and production, since neither comes back to its own (litryn_publication_stores.acquire). */
-static litryn_result job_stores(void *user, const litryn_publishing_view *graph, bool sizing,
-                                litryn_paragraph_reuse **out)
-{
-    (void)sizing;
-    job *j = user;
-    return litryn_plan_stores_take(&j->plans, graph, j->fonts, false, out);
-}
-
 static litryn_result compile_route(job *j)
 {
     /* The declared graph is the composition's minimum graph: the same source, authored result,
@@ -3005,7 +2993,6 @@ static litryn_result compile_route(job *j)
         .resources = j->resource_count ? j->resources : NULL,
 #endif
         .resource_count = j->resource_count,
-        .stores = {.user = j, .acquire = job_stores, .reuse = true},
         .libraries = j->libraries,
         .minimum = minimum.result ? &minimum : NULL};
     const litryn_result r = litryn_publication_compile(j->allocator, &q, &j->compiled, &j->report);
@@ -3874,10 +3861,7 @@ static int run(job *j)
     }
     if (status == EXIT_DONE)
     {
-        litryn_plan_stores_init(&j->plans, j->allocator);
         status = compose(j);
-        /* Nothing composes again: the output is written without their memory. */
-        litryn_plan_stores_destroy(&j->plans);
     }
     if (status == EXIT_DONE)
     {

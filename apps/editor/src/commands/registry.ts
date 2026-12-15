@@ -57,11 +57,6 @@ export interface CommandSpec {
      * the keys typed there (EDITOR_APP "One keyboard owner"); `joins` those pressed straight
      * before it, each taking the step the last one left. */
     turn?: 'waits' | 'joins';
-    /** Whether the page shows the caret wherever it is pressed (EDITOR_APP "The caret"): true for
-     * what puts in, takes out, joins or moves content, or shows a place; false for what turns what
-     * is there into something else, sets how it looks or edits nothing, which shows it only by a
-     * key pressed on the page where it acts at the caret (`turn`). Every command answers. */
-    shows: boolean | ((arg: unknown) => boolean);
     /** Whether its controls are enabled. A key still runs it: the session waits out a busy
      * queue for Undo, as it does for a key pressed while a render is running. */
     available?(state: EditorState): Availability;
@@ -146,8 +141,6 @@ export function createRegistry(
     return {
         async run(id, arg) {
             const spec = known(id);
-            const shows = typeof spec.shows === 'function' ? spec.shows(arg) : spec.shows;
-            if (spec.turn || shows) context.services.input.asksCaret(shows);
             if (!spec.turn) return record(id, await attempt(spec, arg));
             const outcome = await context.services.input.inTurn(
                 () => attempt(spec, arg),

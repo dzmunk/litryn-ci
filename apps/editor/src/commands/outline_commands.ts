@@ -88,19 +88,17 @@ async function showEntry(context: CommandContext, arg: unknown): Promise<Outcome
 }
 
 export const outlineSpecs: readonly CommandSpec[] = [
-    { id: 'outline.show', label: 'Show Entry', scope: 'application', shows: true, run: showEntry },
+    { id: 'outline.show', label: 'Show Entry', scope: 'application', run: showEntry },
     {
         id: 'outline.reference',
         label: 'Insert Reference',
         scope: 'application',
-        shows: true,
         run: insertReference,
     },
     {
         id: 'outline.list-option',
         label: 'Set List Option',
         scope: 'application',
-        shows: false,
         run: setListOption,
     },
 ];

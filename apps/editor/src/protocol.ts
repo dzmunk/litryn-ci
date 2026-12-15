@@ -30,7 +30,7 @@ export function declaredArtwork(id: string) {
 
 /** A story for people: an id-less paginate's text `@@paginateN` is "Paginate N text". */
 export function storyName(id: string) {
-    const text = /^@@paginate([1-9][0-9]*)$/.exec(id);
+    const text = /^@@paginate([1-9][0-9]{0,5})$/.exec(id);
     return text ? `Paginate ${text[1]} text` : id;
 }
 /**

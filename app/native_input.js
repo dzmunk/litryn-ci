@@ -134,13 +134,6 @@ window.litrynNativeInput = ({
         clear();
         resync(report);
     };
-    // A composition ended by something else than the person's Escape (a press, the field left, the
-    // caret moved): what it had composed is not written, and that is said.
-    const abandon = () => {
-        const lost = intent !== null && !!(candidate || tail || terminal);
-        cancel();
-        if (lost) refused();
-    };
     const idle = () => {
         state = 'IDLE';
         intent = null;
@@ -160,7 +153,6 @@ window.litrynNativeInput = ({
         const bytes = payload(value);
         if (!['COMPOSING', 'FINALIZING'].includes(state) || !bytes || !intent || !holds()) {
             cancel();
-            if (bytes) refused();
             return;
         }
         const captured = intent,
@@ -249,7 +241,7 @@ window.litrynNativeInput = ({
     listen(compositionTarget, 'compositionupdate', (event) => {
         if (!event.isTrusted || state !== 'COMPOSING') return;
         if (!holds()) {
-            abandon();
+            cancel();
             return;
         }
         if (event.data === '' || payload(event.data)) {
@@ -297,10 +289,8 @@ window.litrynNativeInput = ({
             return;
         }
         if (!event.isTrusted || state !== 'COMPOSING') return;
-        const bytes = payload(event.data);
-        if (!bytes || !holds()) {
+        if (!payload(event.data) || !holds()) {
             cancel();
-            if (bytes) refused();
             return;
         }
         // An end can mean cancellation. Retain only a bounded pending final;
@@ -314,8 +304,6 @@ window.litrynNativeInput = ({
         // Observed Chrome/Anthy protocol, not a buffer diff or end-only policy.
         // Every update is uncommitted until update -> empty formats -> trusted end.
         listen(context, 'textupdate', (event) => {
-            // An input method's text may come with no key and no `beforeinput`.
-            window.litrynView?.act();
             renew();
             const { updateRangeStart: from, updateRangeEnd: to, text } = event;
             if (orphan) return;
@@ -390,7 +378,7 @@ window.litrynNativeInput = ({
             sink.ownerDocument,
             type,
             () => {
-                if (intent) abandon();
+                if (intent) cancel();
             },
             true,
         );
@@ -527,30 +515,16 @@ window.litrynNativeInput = ({
     listen(sink, 'paste', (event) => {
         event.preventDefault();
         renew();
-        // A composition still open, not one whose words are already written.
-        const conflicted = intent !== null;
+        const conflicted = state === 'COMPOSING' || state === 'FINALIZING';
         cancel();
-        if (!event.isTrusted || !event.cancelable) return;
-        if (conflicted) {
-            report(
-                'Paste refused',
-                'A word was still being composed: neither it nor the paste was written.',
-            );
-            return;
-        }
+        if (!event.isTrusted || !event.cancelable || conflicted) return;
         // Pasted while an edit lands: the continuation takes it, bounded and normalized there.
         if (forwarding()) {
             const raw = event.clipboardData?.getData('text/plain');
             forward('paste', typeof raw === 'string' ? raw : '');
             return;
         }
-        if (!current() || !selection()) {
-            report(
-                'Paste refused',
-                'No current native caret: click in the text, then paste again.',
-            );
-            return;
-        }
+        if (!current() || !selection()) return;
         const captured = selection();
         const raw = event.clipboardData?.getData('text/plain');
         // Bound before normalization; only clipboard transport normalizes endings.
@@ -573,7 +547,7 @@ window.litrynNativeInput = ({
     // Leaving the field (a menu, a command, another pane) may move the caret: the field starts
     // again empty when the keyboard comes back.
     const lostFocus = () => {
-        if (state === 'COMPOSING' || state === 'FINALIZING') abandon();
+        if (state === 'COMPOSING' || state === 'FINALIZING') cancel();
         else resync();
     };
     listen(sink, 'blur', lostFocus);
@@ -584,18 +558,18 @@ window.litrynNativeInput = ({
         // A composition whose words go to the continuation does not depend on the selection;
         // a finished sequence holds none.
         selectionChanged: () => {
-            if (intent !== null && !forwarded()) abandon();
+            if (intent !== null && !forwarded()) cancel();
         },
         // The caret placed or moved other than by this keyboard (a tap, a find, a command): the
         // field starts again empty, and a composition at the old caret ends unwritten.
         moved: () => {
-            if (intent !== null && !forwarded()) abandon();
+            if (intent !== null && !forwarded()) cancel();
             else if (state !== 'COMPOSING') resync();
         },
         keydown: (event) => {
             if (!event.isTrusted) return true;
             if (event.key === 'Tab' && intent) {
-                abandon();
+                cancel();
                 return false;
             }
             if (event.key === 'Escape') {

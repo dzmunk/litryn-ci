@@ -143,6 +143,8 @@ declare global {
             /** Whether the session answers work (a render, a completion of pages) that leaves the
              * text shown as it is: an edit made meanwhile waits for the page it brings. */
             settling: (frame: Window) => boolean;
+            /** The page's input field left focus. */
+            blurred: (frame: Window) => void;
             ready: (frame: Window) => void;
             /** A key typed on the page, for the editor's typing rest (core/typing_rest.ts). */
             typed: (frame: Window, kind: TypedKind) => void;
@@ -168,18 +170,6 @@ declare global {
         /** The last page in the preview's viewport plus one, 0 before a page is shown
          * (app/evaluated_preview.js). */
         litrynViewportEnd?: () => number;
-        /** Whether the view still owes the person their caret: each thing they do asks for it, a
-         * scroll or zoom after that ends it (app/evaluated_preview.js). */
-        litrynView?: {
-            act(): void;
-            leave(): void;
-            /** Whether the person scrolled or zoomed since they last asked for the caret. */
-            left(): boolean;
-            /** The editor itself moved the view. */
-            placed(): void;
-            state(): number[];
-            follow(state: number[]): void;
-        };
         /** The page's caret layer (app/native_caret.js). */
         litrynCaret?: {
             typed(kind: TypedKind): void;

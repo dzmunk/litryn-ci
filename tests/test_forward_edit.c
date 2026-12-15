@@ -1135,13 +1135,28 @@ static bool vacant_scope(void)
                     litryn_authored_edit_capability cap;
                     const litryn_result gap_status =
                         litryn_authored_content_gap_query(&r, scope, 0, &gap, &cap, &gap_work);
-                    /* A body of spaces takes text before them, where its first letter shows; one
-                     * of line endings after them. */
-                    const bool spaces = ti == 1 || ti == 2;
+                    if (ti == 1 || ti == 2)
+                    {
+                        litryn_authored_node_info info;
+                        CHECK(litryn_authored_result_node(f.authored, body.reference.content,
+                                                          &info) == LITRYN_OK &&
+                              info.child_count == 1);
+                        CHECK(gap_status == LITRYN_OK && gap.slot_count == 2 &&
+                              cap == LITRYN_AUTHORED_EDIT_UNSUPPORTED_CREATION_BOUNDARY);
+                        litryn_authored_text_edit_plan *denied = NULL;
+                        litryn_authored_edit_disposition disposition;
+                        CHECK(litryn_authored_content_structure_plan_create(
+                                  litryn_allocator_system(), &r, scope,
+                                  (litryn_authored_content_action)action, &denied, &disposition,
+                                  &cap, NULL) == LITRYN_OK &&
+                              !denied && disposition == LITRYN_AUTHORED_EDIT_UNSUPPORTED);
+                        litryn_command_binding_destroy(bound.result);
+                        destroy(&f);
+                        continue;
+                    }
                     CHECK(gap_status == LITRYN_OK && cap == LITRYN_AUTHORED_EDIT_CAPABLE &&
                           gap.slot == 0 && gap.slot_count == 1);
-                    CHECK(gap.position ==
-                          (size_t)(strchr(original, spaces ? '{' : '}') - original) + spaces);
+                    CHECK(gap.position == (size_t)(strchr(original, '}') - original));
                     r.selection = (litryn_authored_edit_selection){
                         gap.position, 0, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
                         LITRYN_AUTHORED_EDIT_BEFORE_NEXT};
@@ -1198,8 +1213,7 @@ static bool vacant_scope(void)
                                          : action == LITRYN_AUTHORED_CONTENT_BREAK ? "\\blankline"
                                                                                    : "";
                     snprintf(expected, sizeof(expected),
-                             "\xef\xbb\xbf\\identity{%s%s%s}\r\n-- outside",
-                             spaces ? "" : trivia[ti], insert, spaces ? trivia[ti] : "");
+                             "\xef\xbb\xbf\\identity{%s%s}\r\n-- outside", trivia[ti], insert);
                     CHECK(litryn_source_copy(f.source, litryn_source_revision(f.source), 0,
                                              litryn_source_length(f.source), actual) == LITRYN_OK);
                     if (strcmp(actual, expected))

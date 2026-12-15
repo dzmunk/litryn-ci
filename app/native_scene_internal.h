@@ -57,10 +57,7 @@ struct litryn_native_scene
     bool evaluated_semantics;
     size_t evaluated_issues;
     litryn_inspection_identity identity;
-    litryn_vector children, lines, graphics, images;
-    /* litryn_native_scene_ref: whose each of the scene's cells is. Empty when the scene is its one
-     * story's (borrowed): cell k is that story's cell k. */
-    litryn_vector cells;
+    litryn_vector children, lines, cells, graphics, images;
     /* scene_bent: the turned cells taken (take_cells), by their number among the scene's cells. */
     litryn_vector bent;
     litryn_vector paths; /* The graph's resolved geometry: paint records outlive the graph. */

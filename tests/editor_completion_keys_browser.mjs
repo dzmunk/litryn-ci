@@ -4,18 +4,13 @@
 // the page keeps showing the same text, each key waits for the page the completion brings, and all
 // land in order at the caret, none refused and nothing said. Commands take their turn among them:
 // Strong, Undo, Cut, Ctrl+Backspace, Ctrl+Delete and Ctrl+A pressed between keys leave the bytes
-// they leave when each is pressed once the one before it shows. What the person did since stands: a
-// view scrolled away stays where it was put, and a caret taken away stays away.
+// they leave when each is pressed once the one before it shows. A caret the person took away
+// meanwhile stays away.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import {
-    awaitPublication,
-    pause,
-    stillScroll,
-    withEditorBrowser,
-} from './editor_browser_driver.mjs';
+import { awaitPublication, pause, withEditorBrowser } from './editor_browser_driver.mjs';
 import { documentSource, paragraph } from './editor_prose_fixtures.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 
@@ -95,30 +90,6 @@ try {
         await reads('NParagraph', 'the first key');
         await awaitPublication(b);
         await whole();
-
-        stage = 'a view scrolled away while pages complete stays where it was put';
-        await completing(() => b.key('Enter'), 'N\n\nParagraph');
-        const scroll = () => b.evaluate(`document.querySelector(${frame}).contentWindow.scrollY`);
-        const caretShown = () =>
-            b.evaluate(
-                `(()=>{const d=document.querySelector(${frame}).contentDocument,c=d.querySelector('[data-native-edit=caret]')?.getBoundingClientRect();return!!c&&c.bottom>0&&c.top<d.documentElement.clientHeight})()`,
-            );
-        assert(await caretShown(), `${stage}: the caret starts in view`);
-        const at = await b.evaluate(
-            `(()=>{const r=document.querySelector(${frame}).getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`,
-        );
-        await b.wheel(at.x, at.y, 3000);
-        await b.wait(async () => !(await caretShown()));
-        const put = await stillScroll(scroll);
-        await release('N\n\nParagraph', 'N\n\nParagraph', 'no key');
-        await pause(500);
-        assert.equal(await scroll(), put, `${stage}: their completion moves nothing`);
-        await b.key('z', [process.platform === 'darwin' ? 'Meta' : 'Control']);
-        await reads('NParagraph', 'Undo');
-        await awaitPublication(b);
-        await whole();
-
-        stage = 'text, Backspace and Enter typed while pages complete';
         await completing(() => b.key('Enter'), 'N\n\nParagraph');
         await b.type('ab');
         await b.key('Backspace');
@@ -277,7 +248,7 @@ try {
         await pause(300);
         assert.ok(await settings(), `${stage}: Properties still shows the document, no caret back`);
         console.log(
-            `PASS keys typed while pending pages complete (${browser}): text, Backspace, Enter and text over a selection waited for the page and landed in order, and Strong, Undo, Cut, deletion by word and Ctrl+A took their turn among them, none refused; a view scrolled away meanwhile stayed, and Document Settings kept its panel`,
+            `PASS keys typed while pending pages complete (${browser}): text, Backspace, Enter and text over a selection waited for the page and landed in order, and Strong, Undo, Cut, deletion by word and Ctrl+A took their turn among them, none refused; Document Settings kept its panel`,
         );
     });
 } catch (error) {

@@ -84,7 +84,6 @@ struct litryn_syntax_tree
     litryn_u64 token_publication;      /* Input token publication used by this ledger. */
     size_t test_ledger_retain_failure; /* Test hook: the ledger retain that fails (zero: none). */
     size_t test_neutral_retain_failure;
-    size_t test_line_bytes; /* Read by a whole parse to find how lines begin (parser.c). */
     size_t root;
     litryn_incremental_stats stats;
     litryn_syntax_neutral_work neutral_work;
@@ -141,7 +140,6 @@ typedef struct litryn_syntax_builder
     litryn_vector lookahead;
     size_t lookahead_count;
     size_t source_length, root;
-    size_t line_bytes; /* Read to find how lines begin. */
     litryn_u64 source_revision;
 } litryn_syntax_builder;
 

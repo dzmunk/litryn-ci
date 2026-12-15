@@ -135,8 +135,8 @@ typedef struct litryn_native_html_parts
      * then by how each one's composition took it (litryn_paragraph_splice, in order), then by each
      * stage that took the rest of the story from its last capture (litryn_paragraph_stage), then
      * whether the session took its face selection from the last one, then whether the compile
-     * built no minimum graph, then the paragraphs whose semantic lists were made, not moved. */
-    size_t paragraph_edits[22];
+     * built no minimum graph. */
+    size_t paragraph_edits[21];
     /* Pages left pending (PUBLISHING "Pending pages"): compositions made again because a story
      * stopped short of another's stop, then stories made whole instead of stopping, by cause
      * (litryn_native_stop_refusal from 1: repeated footer rows, a page with no last paint), then

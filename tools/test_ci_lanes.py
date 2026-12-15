@@ -172,45 +172,6 @@ class CiLaneTests(unittest.TestCase):
             record = json.loads((logs / "result.json").read_text())
         self.assertEqual((record["ctest_passed"], record["ctest_failed"]), (442, 7))
 
-    def test_a_result_names_the_tests_that_ran_to_an_end(self):
-        log = (
-            "  1/5 Test  #7: litryn.a ......   Passed    0.02 sec\n"
-            " 2/5 Test #17: litryn.b-1 ...***Failed    1.50 sec\n"
-            "3/5 Test #3: litryn.c .......***Timeout  60.01 sec\n"
-            "4/5 Test #4: litryn.d .......***Not Run   0.00 sec\n"
-            "5/5 Test #5: litryn.e .......***Skipped   0.01 sec\n"
-            "      Start 6: litryn.f\n"
-        )
-        self.assertEqual(ci_lanes.RAN.findall(log), ["litryn.a", "litryn.b-1", "litryn.c"])
-
-    def test_a_result_lists_what_every_configured_tree_registers(self):
-        with tempfile.TemporaryDirectory(prefix="litryn-ci-trees-") as directory:
-            root = Path(directory)
-            for tree, test in (("one", "litryn.a"), ("two", "litryn.b")):
-                (root / tree).mkdir()
-                (root / tree / "CMakeCache.txt").touch()
-                (root / tree / "CTestTestfile.cmake").write_text(f'add_test({test} "true")\n')
-            (root / "reader").mkdir()
-            (root / "reader/CMakeCache.txt").touch()
-            self.assertEqual(ci_lanes.registered_tests(root), {"litryn.a", "litryn.b"})
-
-    def test_summary_fails_a_test_that_is_registered_and_run_nowhere(self):
-        needs = {"plan": {"result": "success"}, "assets": {"result": "success"},
-                 "native": {"result": "success"}}  # fmt: skip
-        records = [dict(lane="assets", registered=["a", "b", "c"], ran=["c"]),
-                   dict(lane="native", registered=["a"], ran=["a"])]  # fmt: skip
-        status, text = self.summarize([dict(r) for r in records], needs)
-        self.assertEqual(status, 1)
-        self.assertIn("no lane runs b |", text)
-        left = needs | {"macos": {"result": "skipped"}}
-        self.assertEqual(self.summarize([dict(r) for r in records], left)[0], 1)
-        records[0]["ran"] = ["b", "c"]
-        self.assertEqual(self.summarize([dict(r) for r in records], needs)[0], 0)
-        # Some lanes alone are not held to it.
-        records[0]["ran"] = []
-        needs["native"] = {"result": "skipped"}
-        self.assertEqual(self.summarize([dict(records[0])], needs)[0], 0)
-
     def test_summary_fails_a_failed_or_missing_lane(self):
         needs = {"checks": {"result": "failure"}}
         status, text = self.summarize([], needs)

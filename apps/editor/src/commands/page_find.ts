@@ -179,22 +179,11 @@ function pageFindClose(context: CommandContext): Outcome {
 }
 
 export const pageFindSpecs: readonly CommandSpec[] = [
-    {
-        id: 'find.page',
-        label: 'Find on the Page',
-        scope: 'application',
-        // Typing in the find bar marks the matches; a step or Replace goes to one.
-        shows: (arg) => {
-            const { step, replace } = arg as PageFindRequest;
-            return !!(step || replace);
-        },
-        run: pageFind,
-    },
+    { id: 'find.page', label: 'Find on the Page', scope: 'application', run: pageFind },
     {
         id: 'find.page-close',
         label: 'Close Find on the Page',
         scope: 'application',
-        shows: false,
         run: pageFindClose,
     },
 ];

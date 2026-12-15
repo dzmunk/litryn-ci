@@ -32,8 +32,6 @@ typedef struct litryn_line_geometry_strut_request
 typedef struct litryn_line_geometry_strut
 {
     litryn_layout_unit above_baseline, below_baseline; /* Nonnegative, positive sum. */
-    /* The extents of the face typed text takes, where no text is yet: the line's content. */
-    litryn_layout_unit ascent, descent;
 } litryn_line_geometry_strut;
 
 typedef litryn_result (*litryn_line_geometry_strut_fn)(void *,

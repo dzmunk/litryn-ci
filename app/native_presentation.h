@@ -423,7 +423,6 @@ typedef struct litryn_native_presentation
     /* Per input paragraph, what the lists held after it (collect_semantics), so an edit's range
      * is made again alone. */
     litryn_vector semantic_marks;
-    size_t semantic_paragraphs; /* How many paragraphs those lists were made from, not moved. */
     /* Paragraph boxes: the boxes its runs draw (litryn_paragraph_box), the runs
      * (litryn_native_box_run) and, per display line, one more than its run or zero. Empty when
      * no paragraph has a box. A line standing apart from the boxes (an object at its column's top

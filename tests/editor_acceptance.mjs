@@ -77,7 +77,6 @@ for (const name of [
     'editor_paragraph_composition',
     'editor_paragraph_mutation',
     'editor_publishing_host',
-    'editor_object_edits',
     'editor_flow_host',
     'publishing_sdk',
     'publishing_typography',
