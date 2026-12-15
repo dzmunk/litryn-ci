@@ -18,7 +18,9 @@ export function inTurn<T>(v: VisualInput, run: () => Promise<T>, joins = false):
     const { state } = v,
         { continuation } = state;
     const waits = continuation.open;
-    if (!waits && !(keyboardOnPage(v) && beginHere(v))) return run();
+    const ae = document.activeElement;
+    ((globalThis as any).__trail ??= []).push(['inTurn', performance.now() | 0, waits, keyboardOnPage(v), ae?.tagName, ae?.id, continuation.pending, v.deps.session.busy]);
+    if (!waits && !(keyboardOnPage(v) && beginHere(v))) return (((globalThis as any).__trail ??= []).push(['runs-at-once']), run());
     return new Promise((resolve, reject) => {
         const turn: Turn = {
             joins,
