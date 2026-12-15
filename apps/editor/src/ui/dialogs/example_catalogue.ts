@@ -373,14 +373,14 @@ export const examples: Example[] = [
         filename: 'Swatches.litryn',
         source: swatches,
         tryThis:
-            'Colours are named once with \\let and used by name. Select the rust marker and press the sand swatch in Properties: Source writes fill: sand; under Shared values change rust and press Change for all readers, and every reader follows.',
+            'Colours are named once with \\let and used by name. Select the rust marker and choose sand from the list of Colour in Properties: Source writes fill: sand; under Shared values change rust and press Change for all readers, and every reader follows.',
     },
     {
         name: 'Shapes',
         filename: 'Shapes.litryn',
         source: shapes,
         tryThis:
-            'Choose Draw ellipse and drag on the page: Source writes an \\ellipse(…) that draws its black outline; press the rust swatch in Properties and it writes fill: rust, a plain rust ellipse. In Pages → Layers, under Shapes and artwork, rename leaf and press Rename: the \\let and both leaves follow.',
+            'Choose Draw ellipse and drag on the page: Source writes an \\ellipse(…) that draws its black outline; choose rust from the list of Colour in Properties and it writes fill: rust, a plain rust ellipse. In Pages → Layers, under Shapes and artwork, rename leaf and press Rename: the \\let and both leaves follow.',
     },
     {
         name: 'Lines',
@@ -408,7 +408,7 @@ export const examples: Example[] = [
         filename: 'Print colour.litryn',
         source: printColour,
         tryThis:
-            'With Select objects, click the clay disc and press the shallow swatch: Source writes fill: shallow. Type C 0, M 60, Y 80, K 10 and press Use CMYK, then choose Fill for Overprint: the PDF prints it over the water, while the screen is an sRGB preview. With nothing selected, Choose File… under Properties › Paper and output › CMYK profile names an ICC profile for the PDF.',
+            'With Select objects, click the clay disc and choose shallow from the list of Colour: Source writes fill: shallow. Type 0 60 80 10 in CMYK, then choose Fill for Overprint: the PDF prints it over the water, while the screen is an sRGB preview. With nothing selected, Choose File… under Properties › Paper and output › CMYK profile names an ICC profile for the PDF.',
     },
     {
         name: 'Print-ready',
@@ -708,7 +708,7 @@ export const examples: Example[] = [
         filename: 'Master pages.litryn',
         source: masterPages,
         tryThis:
-            'Select page 2, choose Page 1 in Pages’ Master page and press Apply to this page: its picture, caption and column are copied in, and the story runs on into the copy. Select the blue picture, choose fade in Mask and press Apply mask: it paints through the ellipse.',
+            'Select page 1, choose Page › Decorations…, furniture and Detach a copy: the rule and the folio become the page’s own. Select the blue picture, choose fade in Mask and press Apply mask: it paints through the ellipse.',
     },
     {
         name: 'Paragraph keeps (development)',

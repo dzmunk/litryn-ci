@@ -2582,13 +2582,14 @@ litryn_result litryn_publishing_graphic_paint(const litryn_publishing *p,
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const size_t length = strlen(color);
+    const bool none = !strcmp(color, "none");
     const size_t named = find(&p->values, color);
     const litryn_publishing_value *values = p->values.data;
     const bool gradient =
         named != SIZE_MAX && values[named].kind == LITRYN_PUBLISHING_VALUE_GRADIENT;
     const bool known = named != SIZE_MAX
                            ? values[named].kind == LITRYN_PUBLISHING_VALUE_COLOR || gradient
-                           : litryn_color_release(color, NULL, NULL) || cmyk_record(color);
+                           : none || litryn_color_release(color, NULL, NULL) || cmyk_record(color);
     const size_t at = litryn_publish_leaf_named(p, LITRYN_PUBLISHING_NODE_GRAPHIC, graphic);
     if (!known || at == SIZE_MAX || !length)
     {
@@ -2605,6 +2606,10 @@ litryn_result litryn_publishing_graphic_paint(const litryn_publishing *p,
     {
         return LITRYN_ERROR_INVALID_ARGUMENT; /* A derived row is its source shape's to change. */
     }
+    if (line && none)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT; /* A line has no fill, and is its stroke. */
+    }
     if (line && parts_of(p, g).line->named)
     {
         return LITRYN_ERROR_RELATIONSHIP; /* A line's name is the whole line: edit its \\let. */
@@ -2614,6 +2619,23 @@ litryn_result litryn_publishing_graphic_paint(const litryn_publishing *p,
                                .delete_length = g->color_value.length};
     const char *name = "";
     litryn_publish_option_place place = {.before = "", .after = ""};
+    const bool covers = (g->styled_options & LITRYN_PUBLISHING_COVERED_FILL) != 0;
+    if (none && !covers && !(g->styled_options & LITRYN_PUBLISHING_STYLED_FILL))
+    {
+        /* No style gives it a fill: its own, if it has one, goes. */
+        litryn_publishing_graphic_plan plan = {0};
+        char scratch[1];
+        TRY(litryn_publish_box_option(source, revision, g->whole, "fill", g->color_value, color,
+                                      true, false, scratch, sizeof(scratch), &plan));
+        TRY(litryn_publish_mutation_size(source, plan.edits, plan.count));
+        *out = plan.count ? plan.edits[0] : (litryn_source_edit){0};
+        return LITRYN_OK;
+    }
+    if (none && !covers && !(g->paints & LITRYN_PUBLISHING_FILLED))
+    {
+        *out = (litryn_source_edit){0}; /* Its style's fill is none. */
+        return LITRYN_OK;
+    }
     if (!g->color_value.length)
     {
         /* First in a line's stroke record, or first of the shape's own options. */
@@ -3781,7 +3803,7 @@ litryn_result litryn_publish_box_option(const litryn_source *source, litryn_u64 
         TRY(litryn_publish_value_is(source, revision, written, "", &same));
         litryn_authored_origin binding, gone;
         TRY(litryn_publish_option_binding(source, revision, name, written, &binding));
-        TRY(litryn_publish_binding_removal(source, revision, binding, &gone));
+        TRY(litryn_publish_option_removal(source, revision, binding, &gone));
         return litryn_publish_object_plan_add(plan->edits, &plan->count, 12, gone, NULL, 0);
     }
     if (!written.length)
