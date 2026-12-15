@@ -16,8 +16,23 @@ const graph = {
     version: 1 as const,
     outcome: 0,
     pages: [
-        { id: 'cover', flow: null, side: null, opening: null },
-        { id: '@guide/1', flow: 0, side: null, opening: null },
+        {
+            id: 'cover',
+            flow: null,
+            written: null,
+            side: null,
+            opening: null,
+            shows: { header: { level: 'document', slot: 0 }, footer: null },
+        },
+        // The paginate's first page: its own footer's `first`.
+        {
+            id: '@guide/1',
+            flow: 0,
+            written: null,
+            side: null,
+            opening: null,
+            shows: { header: { level: 'document', slot: 0 }, footer: { level: 'owner', slot: 1 } },
+        },
     ],
     flows: [{ id: 'guide' }],
     margins: [
@@ -60,7 +75,7 @@ function setup() {
     const key = { document: '1', revision: '1', publication: '1' };
     writers.model.set({ publishing: { key, graph: graph as never } });
     writers.selection.set({ ...store.get().selection, page: '@guide/1' });
-    return { ui, ran, events };
+    return { ui, ran };
 }
 const input = (root: HTMLElement, field: string, key: number) =>
     root.querySelector<HTMLInputElement>(
@@ -121,14 +136,11 @@ test('the document’s header and a paginate’s footer by page, each written as
     properties.destroy();
 });
 
-test('Different first page splits a value inherited, and Insert takes the field the page shows', async (root) => {
-    const { ui, ran, events } = setup();
+test('Different first page splits a value inherited', async (root) => {
+    const { ui, ran } = setup();
     const properties = createHeaderFooterProperties(ui);
     root.append(properties.root);
     await opened(root);
-    const owner = root.querySelector<HTMLSelectElement>(
-        '[data-test="header-footer.owner"] select',
-    )!;
     root.querySelector<HTMLButtonElement>('[data-test="header-footer.first-page"]')!.click();
     await settle();
     // The document's header splits; its footer, unwritten and inheriting none, stays unwritten.
@@ -136,17 +148,6 @@ test('Different first page splits a value inherited, and Insert takes the field 
         ran.map((r) => r.arg),
         [{ owner: '', field: 'header', slots: [null, 'none', null, null, { text: 'Book' }] }],
     );
-    owner.value = '1';
-    owner.dispatchEvent(new Event('change'));
-    await settle();
-    events.emit('edit-margin-text', 'header');
-    await settle();
-    assert.equal(owner.value, '0', 'the document’s, the header the page shows');
-    assert.equal(document.activeElement, input(root, 'header', 0), 'its header field');
-    // The paginate writes the footer the page shows: Insert › Footer takes its field.
-    events.emit('edit-margin-text', 'footer');
-    await settle();
-    assert.equal(owner.value, '1', 'the paginate’s');
     properties.destroy();
 });
 

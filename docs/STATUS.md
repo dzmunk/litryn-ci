@@ -329,7 +329,7 @@ The editor is a canvas-first page editor over one authoritative source and journ
 | Capability | State | Contract | Pending, refused or broken |
 | --- | --- | --- | --- |
 | Workspace shell | works | [EDITOR_APP](EDITOR_APP.md#workspace-rebuild) | not built: the dock's other tabs, the tools rail, the Review workspace, the palette |
-| Typing in a header or footer on the page | not built | [EDITOR_APP](EDITOR_APP.md#gui-controls) | its text takes no caret on the page; it is written in Properties › Header and footer or in Source |
+| Typing in a header or footer on the page | works | [EDITING](EDITING.md#headers-and-footers-on-the-page), [EDITOR_APP](EDITOR_APP.md#gui-controls) | refused: a value another file of a book writes, or one written as a call or a name; IME composition in a margin showing none (the caret held there takes the first key only) |
 | Workspace rebuild | partial | [EDITOR_APP](EDITOR_APP.md#workspace-rebuild) | not built: the rest of Properties, the left panels, Review, the dialogs, the finish; the second review not held |
 | Properties with nothing selected | partial | [EDITOR_APP](EDITOR_APP.md#workspace-rebuild) | the page's numbering and paginate page box, the document, paper and output, composition and layers; not built: decorations and page order |
 | Properties for text | partial | [EDITOR_APP](EDITOR_APP.md#workspace-rebuild), [GUI controls](EDITOR_APP.md#gui-controls) | sections by task, Enabled switches; not built: box switch, number fields; several paragraphs read, not written; refused: a scope holding other paragraphs, a fill naming no colour (3325), a numbering style setting nothing (3280); a caret in markup shows none |

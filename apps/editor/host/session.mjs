@@ -2254,6 +2254,23 @@ export async function createEditorHost({
                     head,
                     Buffer.from(texts.join('\0'), 'utf8'),
                 ]);
+            } else if (body.kind === 'margin-typed' && route === 'command') {
+                // Text typed on a page whose header or footer shows none or nothing: the field,
+                // the page's index, then the text.
+                const field = ['header', 'footer'].indexOf(body.field);
+                if (
+                    field < 0 ||
+                    !Number.isSafeInteger(body.index) ||
+                    body.index < 0 ||
+                    typeof body.text !== 'string' ||
+                    !body.text
+                )
+                    throw Error('Invalid typed header or footer');
+                const head = Buffer.alloc(16);
+                head.writeBigUInt64BE(BigInt(field));
+                head.writeBigUInt64BE(BigInt(body.index), 8);
+                op = OP.margin_typed;
+                payload = Buffer.concat([head, Buffer.from(body.text, 'utf8')]);
             } else if (body.kind === 'decoration-field' && route === 'command') {
                 // A running head or the page count at the end of an artwork frame's text
                 // (LANGUAGE §8): its heading level (0 any), which and what it shows.

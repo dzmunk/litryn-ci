@@ -368,7 +368,7 @@ try {
         assert.equal(await origin('inset-top'), 'From the style Body');
         await choose(hook('paragraph.inset-side'), 'inset-left');
         assert.equal(await origin('inset-left'), "Default: the document's or the engine's");
-        await type('inset-left', '3');
+        await type('inset-left', '3pt');
         assert.equal(
             (await state()).projection,
             source.replace('\\block(Body', '\\block(Body,inset:(left:3pt)'),

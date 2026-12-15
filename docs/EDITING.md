@@ -724,6 +724,34 @@ and same-Text suffix extents, folding ordinary whitespace through Strong/Emphasi
 HardBreak projects one LF and ends an ordinary sequence at each line edge; break-only content is
 populated.
 
+### Headers and footers on the page
+
+A header's or footer's text ([LANGUAGE](LANGUAGE.md#headers-and-footers)) is one value repeated on
+every page showing it, each page's copy an instance story. That copy takes the caret with
+MARGIN_TEXT authority, beside DIRECT_STORY: its targets plan in the value's Content as story text
+does, so an edit there changes the one `header:` or `footer:` value and every page showing it
+follows. The admission (`litryn_visual_targets_create`) takes it only where
+`litryn_publishing_margin_text_written` proves the page shows that value written as text at the
+level and key it reads (`litryn_publishing_margin_shown`: the document, the paginate a page is
+written in, or the page's owner; the value, `first`, `left`, `right` or `rest`), in the session's
+own file. The relocated caret stays on the page typed on (`typed_page` in `app/live_session.c`), the
+copy there preferred among the copies of the same text. `\page-number`, `\page-count` and running
+heads are fields ([Stops](#stops)). The page's target names its field (`header` or `footer`), which
+the page uses to dim the rest of the page and to keep caret keys in that copy.
+
+A copy is read-only, with no caret, where the value is another file's in a book, where it is not
+text as written (a call or a name, `LITRYN_PUBLISHING_MARGIN_OTHER`), and on a blank page, which
+shows none.
+
+Where a page shows none or empty text, the first character typed writes it
+(`LITRYN_EDITOR_MARGIN_TYPED`, `litryn_publishing_margin_text_typed`), as typing writes text
+(`litryn_authored_edit_encode_typed`): into the value the page shows, `none` or `{}` taking the
+text; with none shown, into the document's, its key the page's kind (`first` on a page opening its
+text or a break, else `rest`) where the document writes keys. It is one source edit and one Undo
+step, with the caret after the text in that page's copy. It refuses a page showing text (typed
+into in place), a blank page, a value another file writes or one written otherwise than as text or
+`none`, and text holding NUL, CR, LF or malformed UTF-8.
+
 ## Forwarded editing
 
 ### Forward lenses

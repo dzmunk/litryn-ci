@@ -6,6 +6,7 @@ import type { MarginSlot } from '../protocol';
 import { headerFooterFacts, type MarginField, marginOwner } from '../edits/header_footer_facts';
 import { change, refused } from './property_commands';
 import type { CommandContext } from './registry';
+import { preview } from './text_place';
 
 /** A header or footer as Properties writes it (LANGUAGE "Headers and footers"): its owner (empty
  * for the document) and by slot (the value, then first, left, right, rest) none or its text. */
@@ -26,6 +27,27 @@ export function setMarginText(context: CommandContext, arg: unknown) {
             );
         },
         () => say('pages.margin-text'),
+    );
+}
+
+/** Text typed on a page whose header or footer shows none or nothing (EDITING "Headers and
+ * footers on the page"): written into the value that page shows, one Undo step, and the caret
+ * after it in that page's copy. */
+export function typeMarginText(context: CommandContext, arg: unknown) {
+    const { page, field, text } = arg as { page: number; field: MarginField; text: string };
+    const { session } = context.services;
+    return change(
+        context,
+        async () => {
+            const live = session.current;
+            if (!live) throw refusal('editor.no-document');
+            await session.changePublishing(
+                { kind: 'margin-typed', index: page, field, text },
+                live.document,
+                live.revision,
+            );
+        },
+        () => say('pages.margin-typed'),
     );
 }
 
@@ -64,20 +86,19 @@ export function insertPageNumber(context: CommandContext) {
     return setMarginText(context, { owner: owner.id, field: 'footer', slots });
 }
 
-/** Insert › Header or Footer: the one the current page shows, the document's written empty where
- * no owner writes one, and its field in Properties takes the keyboard. */
-export async function insertMarginText(context: CommandContext, field: MarginField) {
-    const owner = shownOwner(context, field);
-    if (!owner) return refused(say('pages.margin-text-none'));
-    const written = owner.value?.some((slot) => slot !== null) ?? true;
-    const outcome = written
-        ? undefined
-        : await setMarginText(context, {
-              owner: owner.id,
-              field,
-              slots: [{ text: '' }, null, null, null, null],
-          });
+/** Insert › Header or Footer: the caret in the current page's header or footer, as a double click
+ * there puts it (EDITING "Headers and footers on the page"): at the start of its text, or held in
+ * its margin where it shows none, for the first key typed to write it. */
+export function insertMarginText(context: CommandContext, field: MarginField) {
+    const state = context.state(),
+        graph = state.model.publishing?.graph;
+    if (!graph || graph.outcome !== 0) return refused(say('pages.margin-text-none'));
+    const page = Math.max(
+        0,
+        graph.pages.findIndex((p) => p.id === state.selection.page),
+    );
+    const p = preview(context);
+    if (!p?.marginAt?.(p.publication, page, field)) return refused(say('pages.margin-typed'));
     context.events.emit('show-document');
-    context.events.emit('edit-margin-text', field);
-    return outcome;
+    return { kind: 'ok' } as const;
 }

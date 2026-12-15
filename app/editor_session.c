@@ -2072,6 +2072,10 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
     {
         receipt.status = litryn_editor_session_margin_text_command(s, c, &receipt.update);
     }
+    else if (c->kind == LITRYN_EDITOR_MARGIN_TYPED)
+    {
+        receipt.status = litryn_editor_session_margin_typed_command(s, c, &receipt.update);
+    }
     else if (c->kind == LITRYN_EDITOR_COUNTER_STYLE)
     {
         receipt.status = litryn_editor_session_counter_style_command(s, c, &receipt.update);

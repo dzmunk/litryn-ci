@@ -305,8 +305,10 @@ export function decodePublishing(bytes, sourceLength) {
         if ((sequence !== null && written) || (inherits && !written)) invalid();
         // Its side, then what a break made of it: opened by a `break-before` page
         // break, or a blank page a side break (a generated page) or a spread (no flow) inserted;
-        // bit 16 a page of a spread, bit 17 its first.
-        const sided = bounded(at + 64, 0x302ff),
+        // bit 16 a page of a spread, bit 17 its first; bits 24 to 27 and 28 to 31 the header and
+        // the footer it shows: the level writing it (document, the paginate it is written in, its
+        // owner) and its slot, zero where none writes one.
+        const sided = bounded(at + 64, 0xff0302ff),
             side = [null, 'left', 'right'][sided & 0xff],
             opening = [null, 'opened', 'blank'][(sided >> 8) & 0xff],
             spread = sided & 0x20000 ? 'first' : sided & 0x10000 ? 'next' : null;
@@ -314,9 +316,17 @@ export function decodePublishing(bytes, sourceLength) {
             (sided & 0xff) > 2 ||
             ((sided >> 8) & 0xff) > 2 ||
             (sided & 0x30000) === 0x20000 ||
-            (opening === 'opened' && sequence === null)
+            (opening === 'opened' && sequence === null) ||
+            sided & 0xfc0000
         )
             invalid();
+        const shown = (v) =>
+            v
+                ? {
+                      level: ['document', 'paginate', 'owner'][Math.floor((v - 1) / 5)],
+                      slot: (v - 1) % 5,
+                  }
+                : null;
         // Its producer's numbering as written (LANGUAGE §7): a style, or a format of a prefix and
         // a style, and start: (zero for none).
         const written_style = bounded(at + 112, 15),
@@ -351,6 +361,7 @@ export function decodePublishing(bytes, sourceLength) {
             height: quantity(at + 24),
             bleed: [72, 128, 152, 176].map((k) => quantity(at + k)),
             slug: [200, 224, 248, 272].map((k) => quantity(at + k)),
+            margins: [296, 320, 344, 368].map((k) => quantity(at + k)),
             flow: sequence,
             occurrence,
             written: written ? written - 1 : null,
@@ -358,6 +369,7 @@ export function decodePublishing(bytes, sourceLength) {
             side,
             opening,
             spread,
+            shows: { header: shown((sided >>> 24) & 0xf), footer: shown(sided >>> 28) },
             label,
             numbering,
             start: bounded(at + 120, 4294967295) || null,

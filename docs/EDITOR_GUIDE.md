@@ -1205,18 +1205,25 @@ Open **Page numbers** again. A header and a footer are text in the page's margin
    empty, and **Header, other pages**, which keeps the document's text. Source writes
    `header:(first: none, rest: {The Lower Reach})` on the paginate, and the chapter's opening page
    has no header. Undo twice.
-4. On a new **Blank** document choose **Insert → Page Number**: Source writes
-   `\document(footer: {\page-number})` and the page shows 1 at its foot. **Insert → Header**
-   writes an empty header and puts the keyboard in its field. Undo. In the **Continuous pages**
-   example (**File → Examples…**), whose guide writes its own footer with the number, Page Number
-   on a page of the guide says that footer already holds it; on the cover it writes the
-   document's, which the cover and the back page show.
-5. In Source write `\style(for: \footer, align: end)`: the numbers move to the right edge. In a
+4. Double-click the footer of a chapter page: the caret goes into that page's footer and the rest
+   of the page dims, as in Word. Press Home and type `Folio `: every chapter page's footer reads
+   Folio Page … of 2, and Source writes it into the chapter's `footer:`. The numbers are atoms:
+   the caret stands either side of each, never inside. Press Escape, or click in the text, to go
+   back. Undo.
+5. On a new **Blank** document choose **Insert → Page Number**: Source writes
+   `\document(footer: {\page-number})` and the page shows 1 at its foot. Choose **Insert →
+   Header**: the caret waits at the top of the page, which dims. Type `Draft`: the first letter
+   writes `\document(header: {D})` and the rest follows, the caret in the header; a double-click
+   in an empty top margin does the same. Undo. In the **Continuous pages** example (**File →
+   Examples…**), whose guide writes its own footer with the number, Page Number on a page of the
+   guide says that footer already holds it; on the cover it writes the document's, which the cover
+   and the back page show.
+6. In Source write `\style(for: \footer, align: end)`: the numbers move to the right edge. In a
    document with a `binding`, `align: outside` puts them at each page's outer edge.
 
 A cover leaves out what the document writes with `\page(cover, header: none, footer: none)` in
-Source. Text is changed in Properties' fields or in Source; it takes no caret on the page. A header
-too tall for its margin is a problem and moves nothing.
+Source. A header written in another file of a book takes no caret here; it is typed in that file.
+A header too tall for its margin is a problem and moves nothing.
 
 #### Title and author
 

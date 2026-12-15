@@ -7288,9 +7288,21 @@ static bool margin_text_plans(void)
                 const litryn_publishing_margin_written *w = &v.pages[i].margin_written[1];
                 found = w->kinds[2] == T && w->kinds[3] == T && text[w->texts[3].start] == 'R' &&
                         w->texts[3].length == 1;
+                /* What it shows: the document's header by its side, left or else rest, and its
+                 * own footer's side (1 + level * slots + slot). */
+                const bool left = v.pages[i].side == 1;
+                found = found && v.pages[i].side &&
+                        litryn_publishing_margin_shown(&v, i, 0) == (left ? 3u : 5u) &&
+                        litryn_publishing_margin_shown(&v, i, 1) == (left ? 13u : 14u);
+            }
+            else
+            {
+                /* The paginate's own `none`, and the document's whole footer. */
+                CHECK(v.pages[i].sequence == 0 && litryn_publishing_margin_shown(&v, i, 0) == 11 &&
+                      litryn_publishing_margin_shown(&v, i, 1) == 1);
             }
         }
-        CHECK(found);
+        CHECK(found && !litryn_publishing_margin_shown(&v, v.page_count, 0));
         litryn_publishing_report_destroy(&r);
         destroy(&f);
     }

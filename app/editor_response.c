@@ -369,10 +369,14 @@ static bool write_publishing(const litryn_publishing_report *graph,
          * inserted. */
         /* Its side, what a break made of it, and (bits 16 and 17) whether it is a page of a
          * spread and the first one (LANGUAGE §7). */
+        /* Bits 24 to 27 and 28 to 31 the header and the footer it shows
+         * (litryn_publishing_margin_shown). */
         encode(record + 64, 8,
                (litryn_u64)page->side | (litryn_u64)page->opening << 8 |
                    (page->in_spread ? 1u << 16 : 0u) |
-                   (page->in_spread && page->spread.length ? 1u << 17 : 0u));
+                   (page->in_spread && page->spread.length ? 1u << 17 : 0u) |
+                   (litryn_u64)litryn_publishing_margin_shown(view, i, 0) << 24 |
+                   (litryn_u64)litryn_publishing_margin_shown(view, i, 1) << 28);
         quantity(record + 72, page->bleed[0]);
         encode(record + 96, 8, page->sequence == SIZE_MAX ? UINT64_MAX : page->sequence);
         encode(record + 104, 8, page->occurrence);
@@ -388,6 +392,11 @@ static bool write_publishing(const litryn_publishing_report *graph,
         for (size_t k = 0; k < 4; ++k)
         {
             quantity(record + 200 + k * 24, page->slug[k]);
+        }
+        /* Its margins, top to left, each from the trim on its side (LANGUAGE §7). */
+        for (size_t k = 0; k < 4; ++k)
+        {
+            quantity(record + 296 + k * 24, page->margins[k]);
         }
         if (!write(user, record, LITRYN_APP_RECORD_PUBLISHING_PAGE))
         {

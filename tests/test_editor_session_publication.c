@@ -140,6 +140,167 @@ static bool page_number_typing(void)
     return true;
 }
 
+/* A header typed into on the page (EDITING "Headers and footers on the page"): its text on the
+ * second page takes a caret and keys, each written in the one `header:` value both pages show, the
+ * caret staying on the page typed on; equal to a cold compile, one Undo step each. A footer keyed
+ * by page is typed into at the key its page shows. */
+static bool header_typing(void)
+{
+    static const struct
+    {
+        const char *margin;
+        size_t nth; /* Of the stories with a stop at logical 1: the body's first. */
+        const char *typed, *undone;
+    } cases[] = {
+        {"header: {Head \\page-number}", 2, "header: {HXYead \\page-number}",
+         "header: {HXead \\page-number}"},
+        /* Both pages are first ones: the second opened by its heading's page break. */
+        {"footer: (first: {Foot}, rest: none)", 2, "footer: (first: {FXYoot}, rest: none)",
+         "footer: (first: {FXoot}, rest: none)"},
+    };
+
+    litryn_live_native_policy worker = session_native;
+    worker.reuse_plans = worker.update_sections = worker.glyph_runs = true;
+    worker.publication_reuse = LITRYN_PUBLICATION_REUSE_ON;
+    worker.retention_allocator = litryn_allocator_system();
+    worker.queries_elsewhere = true;
+    for (size_t k = 0; k < 2 * sizeof(cases) / sizeof(cases[0]); ++k)
+    {
+        char source[256];
+        snprintf(source, sizeof(source),
+                 "\\style(new-page, break-before: page)\n\\document(%s)\n"
+                 "\\paginate(body){Alpha beta.\n\n\\heading(two, style: new-page){Two}\n\nEnd.}\n",
+                 cases[k / 2].margin);
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        policy.editable = true;
+        policy.native = k % 2 ? &worker : policy.native;
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1961, &policy,
+                                                      source, strlen(source), NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        litryn_live_edit_target caret;
+        CHECK(caret_nth(session, 1, cases[k / 2].nth, &caret));
+        static const char keys[] = "XY";
+        for (size_t i = 0; i < 2; ++i)
+        {
+            litryn_editor_command c = {.sequence = 1 + i,
+                                       .revision = litryn_editor_session_state(session).revision,
+                                       .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                       .target = caret,
+                                       .action = LITRYN_LIVE_EDIT_REPLACE_RANGE,
+                                       .text = keys + i,
+                                       .length = 1};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK && receipt.update.committed);
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+            /* After the key, on the second page's copy: the stop after it or the one before the
+             * next letter there (stops are two to a cell). */
+            litryn_live_edit_target there;
+            CHECK(settled_caret(session, &caret) &&
+                  caret_nth(session, 2 + i, cases[k / 2].nth, &there) &&
+                  caret.focus == caret.anchor && there.anchor - caret.anchor <= 1);
+        }
+        CHECK(session_holds(session, cases[k / 2].typed));
+        CHECK(equals_cold(session, &report));
+        litryn_editor_command undo = {.sequence = 3,
+                                      .revision = litryn_editor_session_state(session).revision,
+                                      .kind = LITRYN_EDITOR_UNDO};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &undo, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        CHECK(session_holds(session, cases[k / 2].undone));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    puts("PASS a header typed into on its second page: one value written, the caret kept on that "
+         "page, equal to cold, one Undo step a key; a footer by page at the key its page shows");
+    return true;
+}
+
+/* Text typed on a page whose header or footer shows none or nothing (EDITING "Headers and footers
+ * on the page"): written where the page reads it, the caret after it in that page's copy, one
+ * Undo step; a page showing text, a line break and a NUL refuse with the source unchanged. */
+static bool margin_typed(void)
+{
+    static const struct
+    {
+        const char *document;
+        unsigned field;
+        const char *text, *typed;
+        litryn_result status;
+    } cases[] = {
+        {"", 0, "Hi", "\\document(header: {Hi})", LITRYN_OK},
+        {"\\document(header: {})\n", 0, "H{i", "\\document(header: {H\\{i})", LITRYN_OK},
+        /* Both pages are first ones: the second opened by its heading's page break. */
+        {"\\document(header: (first: none, rest: {R}))\n", 0, "Hi",
+         "\\document(header: (first: {Hi}, rest: {R}))", LITRYN_OK},
+        {"\\document(footer: none)\n", 1, "Hi", "\\document(footer: {Hi})", LITRYN_OK},
+        {"\\document(header: {Head})\n", 0, "Hi", NULL, LITRYN_ERROR_INVALID_ARGUMENT},
+        {"", 0, "H\ni", NULL, LITRYN_ERROR_INVALID_ARGUMENT},
+    };
+
+    for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); ++k)
+    {
+        char source[256];
+        snprintf(source, sizeof(source),
+                 "\\style(new-page, break-before: page)\n%s"
+                 "\\paginate(body){Alpha beta.\n\n\\heading(two, style: new-page){Two}\n\nEnd.}\n",
+                 cases[k].document);
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        policy.editable = true;
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1961, &policy,
+                                                      source, strlen(source), NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        const litryn_editor_command c = {.sequence = 1,
+                                         .revision = litryn_editor_session_state(session).revision,
+                                         .kind = LITRYN_EDITOR_MARGIN_TYPED,
+                                         .furniture_field = cases[k].field,
+                                         .from = 1,
+                                         .text = cases[k].text,
+                                         .length = strlen(cases[k].text)};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+              receipt.status == cases[k].status);
+        if (cases[k].status != LITRYN_OK)
+        {
+            CHECK(!receipt.update.committed && session_holds(session, source));
+            litryn_editor_session_destroy(session);
+            CHECK(!memory.live_count);
+            continue;
+        }
+        CHECK(receipt.update.committed && session_holds(session, cases[k].typed));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        CHECK(equals_cold(session, &report));
+        /* After the text, in the second page's copy: the body's stop first, then each page's. */
+        litryn_live_edit_target caret, there;
+        CHECK(settled_caret(session, &caret) && caret_nth(session, 0, 2, &there) &&
+              caret.target == there.target && caret.anchor > there.anchor);
+        litryn_editor_command undo = {.sequence = 2,
+                                      .revision = litryn_editor_session_state(session).revision,
+                                      .kind = LITRYN_EDITOR_UNDO};
+        CHECK(litryn_editor_session_execute(session, &undo, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed &&
+              session_holds(session, source));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    puts("PASS text typed on a page showing no header or footer: written where that page reads "
+         "it, the caret after it there, one Undo step; text shown, a line break refused");
+    return true;
+}
+
 /* The `data-image` attributes of a session's whole sections, one record per painted image. */
 static size_t painted_images(litryn_editor_session *session)
 {
@@ -2364,6 +2525,8 @@ static bool publication_cases(case_selection *selection)
     SESSION_CASE(named_selection_journal(false));
     SESSION_CASE(named_selection_journal(true));
     SESSION_CASE(page_number_typing());
+    SESSION_CASE(header_typing());
+    SESSION_CASE(margin_typed());
     SESSION_CASE(deleted_page_object_repaints());
     SESSION_CASE(inspection_parts_typing());
     SESSION_CASE(decorations_by_page());

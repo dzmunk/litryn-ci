@@ -283,6 +283,8 @@ export type ParagraphBoxField =
     | InsetSide;
 /** A box inset's side, written alone (LANGUAGE §6). */
 type InsetSide = 'inset-top' | 'inset-right' | 'inset-bottom' | 'inset-left';
+/** Where a page's header or footer is written: a level and its slot. */
+type MarginShown = { level: 'document' | 'paginate' | 'owner'; slot: number };
 export type PublishingChange =
     | {
           kind: 'style-create';
@@ -458,6 +460,9 @@ export type PublishingChange =
           /** The value, then first, left, right and rest: null unwritten. */
           slots: MarginSlot[];
       }
+    // Text typed on the page at `index` whose header or footer shows none or nothing: written
+    // into the value that page shows, the caret after it there.
+    | { kind: 'margin-typed'; index: number; field: 'header' | 'footer'; text: string }
     // A running head or the page count at the end of an artwork frame's text (LANGUAGE §8);
     // frame '' is the artwork's first text frame, level 0 any heading.
     | {
@@ -630,6 +635,8 @@ export type PublishingState = {
         // Each edge from the trim, top, right, bottom, left (LANGUAGE §7).
         bleed: ExactInches[];
         slug: ExactInches[];
+        // Its margins, top, right, bottom, left, each on its side.
+        margins: ExactInches[];
         // Generated occurrence `occurrence` of `flow`; null/0 for declared pages.
         flow: number | null;
         occurrence: number;
@@ -645,6 +652,11 @@ export type PublishingState = {
         // A page of a spread (LANGUAGE §7): its first, or one after it; the canvas shows a
         // spread's pages side by side.
         spread: 'first' | 'next' | null;
+        // The header and the footer it shows (LANGUAGE "Headers and footers"): the level
+        // writing it, the document, the paginate a page is written in or its owner (its own
+        // \page, or the paginate making it), and the slot there (MarginSlot's order); null where
+        // none writes one.
+        shows: Record<'header' | 'footer', MarginShown | null>;
         // Its label (LANGUAGE §7), and its producer's numbering: and start: as written.
         label: string;
         numbering: string | null;

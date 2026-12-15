@@ -2109,6 +2109,11 @@ static void target_entry(writer *w, const litryn_evaluated_snapshot *v,
         raw(w, "null,");
         hex(w, (const unsigned char *)"story", 5);
     }
+    else if (authority.kind == LITRYN_VISUAL_MARGIN_TEXT)
+    {
+        raw(w, "null,");
+        hex(w, (const unsigned char *)(authority.footer ? "footer" : "header"), 6);
+    }
     else
     {
         const litryn_evaluated_forward f = v->forwards[authority.scope.forward];
@@ -2845,7 +2850,8 @@ static litryn_result target_check(const litryn_evaluated_view *v,
                     return LITRYN_ERROR_INVALID_ARGUMENT;
                 }
             }
-            else if (authority.kind == LITRYN_VISUAL_DIRECT_STORY)
+            else if (authority.kind == LITRYN_VISUAL_DIRECT_STORY ||
+                     authority.kind == LITRYN_VISUAL_MARGIN_TEXT)
             {
                 if (!story_id || !snapshot.story_source)
                 {

@@ -117,7 +117,7 @@ static bool direct_source(const capture *b, litryn_inspection_edit_state state, 
     }
     const litryn_visual_authority_kind kind =
         ((const litryn_visual_authority *)b->targets->authorities.data)[t->authority].kind;
-    return kind == LITRYN_VISUAL_DIRECT_STORY;
+    return kind == LITRYN_VISUAL_DIRECT_STORY || kind == LITRYN_VISUAL_MARGIN_TEXT;
 }
 
 static litryn_result append(capture *b, litryn_vector *v, const void *p, size_t n)

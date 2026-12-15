@@ -1,6 +1,7 @@
 import type { CaretMove } from './core/visual_continuation';
 import type { TypedKind } from './core/typing_rest';
 import type { FrameTextState } from './edits/geometry';
+import type { MarginField } from './edits/header_footer_facts';
 import type { ProblemMark } from './protocol';
 // Private native preview bridge. Dynamic Wasm observations stay at this boundary.
 export type NativePreview = {
@@ -43,6 +44,9 @@ export type NativePreview = {
     /** The keyboard to the page's caret, or a caret placed at the first editable text when
      * there is none; with `take` false the caret shows without the keyboard. */
     focusOwner: (token: string, take?: boolean) => boolean;
+    /** The caret at the start of page `page`'s header or footer text, or held in its margin
+     * where the page shows none (EDITING "Headers and footers on the page"). */
+    marginAt?: (token: string, page: number, field: MarginField) => boolean;
     /** The text position under client point (x, y) as a collapsed edit target of this
      * publication, with the drop caret drawn there and the selection left as it is; null (no
      * point, or no editable text there) takes the drop caret away. */
@@ -71,6 +75,15 @@ export type NativePreview = {
         sourceCaret: () => number | null,
         boxes?: readonly MarkBox[],
     ) => number;
+};
+/** A page's width and height and its margins, inches. */
+export type PageMargins = {
+    width: number;
+    height: number;
+    top: number;
+    right: number;
+    bottom: number;
+    left: number;
 };
 /** A problem's box on the page (protocol's ProblemMark), with the UTF-8 range of the source its
  * problem names, [start, length], which a click on it offers. */
@@ -150,6 +163,10 @@ declare global {
             typed: (frame: Window, kind: TypedKind) => void;
             /** A problem's mark clicked at a client point: its UTF-8 source range. */
             problem: (frame: Window, invocation: [number, number], x: number, y: number) => void;
+            /** Page `page`'s size and margins, inches; null before the editor read them. */
+            margins: (frame: Window, page: number) => PageMargins | null;
+            /** Text typed on page `page` whose header or footer shows none or nothing. */
+            marginTyped: (frame: Window, page: number, field: MarginField, text: string) => void;
         };
         showSaveFilePicker?: (options: unknown) => Promise<{
             name?: string;

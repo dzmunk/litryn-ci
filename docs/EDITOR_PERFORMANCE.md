@@ -573,7 +573,20 @@ adds a line costs 350 ms and sends 5.9 MB, because every later page is composed,
 again. Leaving the pages past the viewport pending ([ROADMAP](ROADMAP.md#proportionate-publication))
 does the first case's work plus the edited pages' composition, and sends those pages alone.
 
-### Typing beside a problem
+### A letter in a header
+
+A letter typed in a header changes the one value every page shows
+([EDITING](EDITING.md#headers-and-footers-on-the-page)), so no story's paragraph-local proof takes
+it: every page's copy is composed, captured and sent again. Through the native worker alone, a
+document of 1,000 plain paragraphs on 330 pages with `header:` and `footer:` on the document, a
+letter in the header and one in the 500th paragraph interleaved, each a source edit and its render
+(laptop, load 7 to 9, six pairs after two to warm up, medians): the body letter 408 ms [352..588]
+wall and 400 ms of the worker's CPU, the header letter 2,796 ms [2,698..4,217] and 2,290 ms. At 33
+pages 41 and 253 ms. The header letter costs the full build. Both miss the 100 / 200 ms target
+until the pages past the viewport are left pending
+([ROADMAP](ROADMAP.md#proportionate-publication)), which for a header leaves the visible pages'
+copies alone to compose.
+
 
 A problem in text stands in where it is and the document composes ([LANGUAGE](LANGUAGE.md)
 "Problems and their stand-ins"); only the paragraph holding it is shaped again, its stand-in a run

@@ -468,8 +468,8 @@ static bool native_scene_checks(const char *html_path, const char *proof_path)
     litryn_publishing_report_destroy(&graph);
     destroy(&f);
     litryn_native_report serialized = {0};
-    CHECK(litryn_native_publication_serialize(detached, false, 16000000, NULL, &serialized, NULL) ==
-          LITRYN_OK);
+    CHECK(litryn_native_publication_serialize(detached, false, 16000000, NULL, SIZE_MAX,
+                                              &serialized, NULL) == LITRYN_OK);
     litryn_native_publication_destroy(detached);
     CHECK(litryn_native_scene_stop(scene, view.identity, first[0], &sentinel) == LITRYN_OK);
     litryn_native_scene_destroy(scene);

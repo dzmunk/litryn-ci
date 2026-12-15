@@ -2878,6 +2878,7 @@ console.log('PASS a picture drawn while a background read is under way is placed
         slug: [0, 0, 0, 0].map(exact),
         opening: null,
         spread: null,
+        shows: { header: null, footer: null },
     });
     const flowOf = (id, story, occurrences, firstPage) => ({
         id,

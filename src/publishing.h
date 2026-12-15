@@ -967,6 +967,9 @@ typedef struct litryn_publishing_margin_written
     const char *spelled[LITRYN_PUBLISHING_MARGIN_SLOTS];
 } litryn_publishing_margin_written;
 
+/* The header (field 0) or footer (1) page `page` shows (LANGUAGE "Headers and footers"), as
+ * litryn_publishing_owner's margin_shown: the level writing it and its slot, a slot holding `none`
+ * among them; zero where no level writes one, or on a blank page. */
 /* Pages in resolved page order. A generated page is occurrence N (1-based) of
  * flow `sequence`; its derived ID is @flow/N and it has no source record. */
 typedef struct litryn_publishing_page
@@ -2550,6 +2553,11 @@ typedef struct litryn_publishing_owner
      * artwork's nodes, each read with those inputs where its names stand. It shares the declared
      * artwork's id, which owns it, and no source names it. */
     bool instance;
+    /* A page's or a paginate's header (0) and footer (1) by page class (a bit of a node's `on`):
+     * zero where no level writes one, else 1 + level * LITRYN_PUBLISHING_MARGIN_SLOTS + slot, the
+     * level the document (0), the paginate a page is written in (1) or the owner itself (2), and
+     * the slot of that level's litryn_publishing_margin_written. */
+    unsigned char margin_shown[2][6];
 } litryn_publishing_owner;
 
 /* A drawn picture's key: '*', which starts no name, and the first 31 bytes of the SHA-256 of the
@@ -2912,6 +2920,16 @@ typedef struct litryn_publishing_view
     litryn_source_id source_id;
     litryn_u64 revision;
 } litryn_publishing_view;
+
+/* The header (field 0) or footer (1) page `page` shows (LANGUAGE "Headers and footers"), as
+ * litryn_publishing_owner's margin_shown: the level writing it and its slot, a slot holding `none`
+ * among them; zero where no level writes one, or on a blank page. */
+unsigned litryn_publishing_margin_shown(const litryn_publishing_view *, size_t page,
+                                        unsigned field);
+/* Whether repeated text story `story` is the header or footer its page shows written in braces at
+ * that `header:` or `footer:` (or at its key there) itself, which typing on the page edits (EDITING
+ * "Headers and footers on the page"); not one a name stands for, or a shared value. */
+bool litryn_publishing_margin_text_written(const litryn_publishing_view *, size_t story);
 
 typedef struct litryn_publishing_report
 {
@@ -3823,6 +3841,19 @@ litryn_result litryn_publishing_margin_text_edit(
     const litryn_publishing *, const litryn_source *, litryn_source_id, litryn_u64 revision,
     const char *owner, unsigned field, const unsigned char *kinds, const char *const *texts,
     const size_t *lengths, char *bytes, size_t capacity, litryn_source_edit *out);
+
+/* Text typed on page `page` where its header (field 0) or footer (1) shows none or nothing
+ * (EDITING "Headers and footers on the page"): `text`, typed text as source spells it, becomes the
+ * value that page shows, written where it shows `none` (the value or the key), else on the
+ * document, at the key of the page's kind (first or rest) where the document writes keys. The other
+ * keys keep their values; one written otherwise than as text or `none` refuses, as does a page
+ * showing text.
+ * `*at` is the source position after the text once edited. */
+litryn_result litryn_publishing_margin_text_typed(const litryn_publishing *, const litryn_source *,
+                                                  litryn_source_id, litryn_u64 revision,
+                                                  size_t page, unsigned field, const char *text,
+                                                  size_t length, char *bytes, size_t capacity,
+                                                  litryn_source_edit *out, size_t *at);
 
 /* Write a page producer's `numbering:` (field 0: arabic, roman, upper-roman, alpha, upper-alpha,
  * symbols, none, or a page format such as `A-{n}`) or `start:` (field 1: a whole number from 1).

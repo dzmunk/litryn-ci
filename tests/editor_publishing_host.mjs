@@ -639,6 +639,32 @@ try {
         );
         await command('undo');
         assert.equal(current.projection, idless);
+        // Typed on its page where none shows: the document's, written after the last
+        // declaration; the page's margins read for the caret held there (EDITING "Headers and
+        // footers on the page").
+        const [page] = (await post('publishing-state')).publishing.pages;
+        assert.equal(page.margins.length, 4);
+        assert(page.margins.every((m) => BigInt(m.numerator) > 0n));
+        await command('margin-typed', { index: 0, field: 'header', text: 'Hi' });
+        assert.equal(current.status, 0);
+        assert.equal(current.projection, `${idless}\\document(header: {Hi})\n`);
+        await command('undo');
+        assert.equal(current.projection, idless);
+        for (const body of [
+            { index: 0, field: 'side', text: 'Hi' },
+            { index: -1, field: 'header', text: 'Hi' },
+            { index: 0, field: 'header', text: '' },
+        ]) {
+            const previous = host.snapshot();
+            await assert.rejects(
+                post('command', {
+                    kind: 'margin-typed',
+                    ...body,
+                    sequence: String(BigInt(current.highWater) + 1n),
+                }),
+            );
+            assert.equal(host.snapshot().source, previous.source);
+        }
         for (const slots of [[null], [{ text: 1 }, null, null, null, null], 'none']) {
             const previous = host.snapshot();
             await assert.rejects(

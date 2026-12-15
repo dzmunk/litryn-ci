@@ -1,11 +1,13 @@
 /* Commands on the document's objects: pages, frames, threads, graphics, images, free objects and
  * objects in text, tables, figures, values, fonts and the page tree. */
+#include "authored_edit.h"
 #include "document_config.h"
 #include "editor_session_internal.h"
 #include "library.h"
 #include "litryn/vector.h"
 #include "preview_policy.h"
 #include "table_edit.h"
+#include "utf8.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -382,6 +384,72 @@ litryn_result litryn_editor_session_margin_text_command(litryn_editor_session *s
                                          edit.delete_length || edit.insert_length ? 1 : 0, out);
     }
     litryn_spelling_destroy(&room);
+    return r;
+}
+
+/* Text typed on a page whose header or footer shows none or nothing (EDITING "Headers and footers
+ * on the page"): written as typing writes it into the value that page shows, one source edit and
+ * one Undo step, and the caret after it in that page's copy. */
+litryn_result litryn_editor_session_margin_typed_command(litryn_editor_session *s,
+                                                         const litryn_editor_command *c,
+                                                         litryn_live_update *out)
+{
+    const unsigned char *typed = c->text;
+    litryn_utf8_decoder decoder = {.valid = true};
+    for (size_t i = 0; typed && i < c->length && decoder.valid; ++i)
+    {
+        decoder.valid = typed[i] && typed[i] != '\r' && typed[i] != '\n';
+        (void)litryn_utf8_decode_byte(&decoder, typed[i]);
+    }
+    size_t width = 0;
+    if (!typed || !c->length || c->furniture_field > 1 || !decoder.valid || decoder.need ||
+        !litryn_authored_edit_encode_typed(NULL, &width, typed, c->length, false, false, false))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_publishing_report report = {0};
+    litryn_result r = litryn_editor_session_publishing(s, c->revision, &report);
+    litryn_publishing_view view;
+    if (r == LITRYN_OK)
+    {
+        r = report.outcome == LITRYN_PUBLISHING_READY ? litryn_publishing_get(report.result, &view)
+                                                      : LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    /* Room for the text as written, and for the value and the declaration it stands in. */
+    litryn_spelling spelled, room;
+    litryn_spelling_init(&spelled, s->allocator);
+    litryn_spelling_init(&room, s->allocator);
+    char *text = NULL;
+    r = r == LITRYN_OK ? litryn_spelling_extend(&spelled, width, &text) : r;
+    size_t written = 0;
+    if (r == LITRYN_OK)
+    {
+        (void)litryn_authored_edit_encode_typed((unsigned char *)text, &written, typed, c->length,
+                                                false, false, false);
+    }
+    char *bytes = NULL;
+    size_t capacity = 0;
+    r = r == LITRYN_OK ? litryn_editor_session_edit_room(&room, width, 256, &bytes, &capacity) : r;
+    litryn_source_edit edit = {0};
+    size_t at = SIZE_MAX;
+    if (r == LITRYN_OK)
+    {
+        r = litryn_publishing_margin_text_typed(
+            report.result, litryn_live_source(s->live), view.source_id, c->revision, c->from,
+            c->furniture_field, text, width, bytes, capacity, &edit, &at);
+    }
+    litryn_publishing_report_destroy(&report);
+    if (r == LITRYN_OK)
+    {
+        const litryn_live_state state = litryn_live_get(s->live);
+        r = litryn_live_apply_structural(s->live, state.epoch, c->revision, &edit, 1, out);
+    }
+    if (r == LITRYN_OK && out->committed)
+    {
+        litryn_live_typed_caret(s->live, out->revision, at, c->from);
+    }
+    litryn_spelling_destroy(&room);
+    litryn_spelling_destroy(&spelled);
     return r;
 }
 

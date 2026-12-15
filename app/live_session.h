@@ -384,6 +384,11 @@ void litryn_live_restored_caret(litryn_live_session *session, litryn_u64 revisio
 /* The selection the last committed edit left for its publication to place, as that edit's planner
  * gave it (source_id 0: none). */
 litryn_authored_edit_post_selection litryn_live_post(const litryn_live_session *session);
+/* The caret after text typed where a page showed no header or footer, at source position `at` of
+ * `revision`: the next publication places it in that page's copy (EDITING "Headers and footers on
+ * the page"). */
+void litryn_live_typed_caret(litryn_live_session *session, litryn_u64 revision, size_t at,
+                             size_t page);
 /* After litryn_live_restored_caret: the place beside the step, which the publication takes first
  * where it still has a stop. */
 void litryn_live_restored_place(litryn_live_session *session,

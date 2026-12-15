@@ -2,6 +2,8 @@
 // (its continuation), which the page hands what is typed meanwhile, and the format states of the
 // selection (EDITOR_APP "Typing and Undo").
 import type { FormatInfo } from '../protocol';
+import type { PageMargins } from '../native_bridge';
+import type { MarginField } from '../edits/header_footer_facts';
 import type { Formats } from '../state/slices';
 import type { PublicationService } from './publication';
 import type { TypingRest } from './typing_rest';
@@ -41,6 +43,11 @@ export interface VisualInputDeps {
     shortcut(event: KeyboardEvent): boolean;
     /** Undo, or Redo, as the page asks. */
     history(redo: boolean): void;
+    /** Page `page`'s size and margins, from the publishing graph read; null before. */
+    pageMargins(page: number): PageMargins | null;
+    /** Text typed on page `page` whose header or footer shows none or nothing: written there
+     * (EDITING "Headers and footers on the page"). */
+    marginTyped(page: number, field: MarginField, text: string): Promise<unknown>;
     /** A problem's mark was clicked on the page (core/problem_marks.ts). */
     problem(invocation: readonly [number, number], x: number, y: number): void;
     post: SessionDeps['post'];

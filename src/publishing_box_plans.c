@@ -1802,7 +1802,8 @@ static const litryn_publishing_margin_written *margin_owner(const litryn_publish
 /* The value litryn_publishing_margin_text_edit writes: `{text}`, `none`, or a record of the keys.
  */
 static litryn_result margin_spelling(litryn_spelling *out, const unsigned char *kinds,
-                                     const char *const *texts, const size_t *lengths, bool keyed)
+                                     const char *const *texts, const size_t *lengths, bool keyed,
+                                     size_t mark_slot, size_t *mark)
 {
     static const char *const keys[LITRYN_PUBLISHING_MARGIN_SLOTS] = {"", "first", "left", "right",
                                                                      "rest"};
@@ -1829,25 +1830,22 @@ static litryn_result margin_spelling(litryn_spelling *out, const unsigned char *
         {
             r = r == LITRYN_OK ? litryn_spelling_add(out, "{") : r;
             r = r == LITRYN_OK ? litryn_spelling_append(out, texts[k], lengths[k]) : r;
+            *mark = k == mark_slot ? out->length : *mark;
             r = r == LITRYN_OK ? litryn_spelling_add(out, "}") : r;
         }
     }
     return r == LITRYN_OK && keyed ? litryn_spelling_add(out, ")") : r;
 }
 
-litryn_result litryn_publishing_margin_text_edit(const litryn_publishing *p,
-                                                 const litryn_source *source, litryn_source_id id,
-                                                 litryn_u64 revision, const char *owner,
-                                                 unsigned field, const unsigned char *kinds,
-                                                 const char *const *texts, const size_t *lengths,
-                                                 char *bytes, size_t capacity,
-                                                 litryn_source_edit *out)
+/* As litryn_publishing_margin_text_edit, and `*mark` the source position after slot `mark_slot`'s
+ * text once edited (SIZE_MAX for none: no such text, or no edit). */
+static litryn_result margin_text_edit(const litryn_publishing *p, const litryn_source *source,
+                                      litryn_u64 revision, const char *owner, unsigned field,
+                                      const unsigned char *kinds, const char *const *texts,
+                                      const size_t *lengths, char *bytes, size_t capacity,
+                                      litryn_source_edit *out, size_t mark_slot, size_t *mark)
 {
-    if (!litryn_publish_mutation_source(p, source, id, revision) || !owner || field > 1 || !kinds ||
-        !texts || !lengths || !bytes || !out)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
+    *mark = SIZE_MAX;
     litryn_authored_origin record = {0};
     bool page = false;
     const litryn_publishing_margin_written *now = margin_owner(p, owner, field, &record, &page);
@@ -1892,7 +1890,8 @@ litryn_result litryn_publishing_margin_text_edit(const litryn_publishing *p,
     }
     litryn_spelling spelling;
     litryn_spelling_init(&spelling, p->allocator);
-    litryn_result r = margin_spelling(&spelling, kinds, texts, lengths, keyed);
+    size_t marked = SIZE_MAX;
+    litryn_result r = margin_spelling(&spelling, kinds, texts, lengths, keyed, mark_slot, &marked);
     /* Unchanged is no edit. */
     bool same = false;
     if (r == LITRYN_OK && now->value.length == spelling.length)
@@ -1932,8 +1931,108 @@ litryn_result litryn_publishing_margin_text_edit(const litryn_publishing *p,
                 : r;
         litryn_spelling_destroy(&declaration);
     }
+    /* The value stands once in what is inserted: the mark is that far into it. */
+    const char *inserted = r == LITRYN_OK ? out->insert : NULL;
+    for (size_t i = 0; inserted && marked != SIZE_MAX && i + spelling.length <= out->insert_length;
+         ++i)
+    {
+        if (!memcmp(inserted + i, spelling.bytes, spelling.length))
+        {
+            *mark = out->start + i + marked;
+            break;
+        }
+    }
     litryn_spelling_destroy(&spelling);
     return r;
+}
+
+litryn_result litryn_publishing_margin_text_edit(const litryn_publishing *p,
+                                                 const litryn_source *source, litryn_source_id id,
+                                                 litryn_u64 revision, const char *owner,
+                                                 unsigned field, const unsigned char *kinds,
+                                                 const char *const *texts, const size_t *lengths,
+                                                 char *bytes, size_t capacity,
+                                                 litryn_source_edit *out)
+{
+    if (!litryn_publish_mutation_source(p, source, id, revision) || !owner || field > 1 || !kinds ||
+        !texts || !lengths || !bytes || !out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    size_t mark;
+    return margin_text_edit(p, source, revision, owner, field, kinds, texts, lengths, bytes,
+                            capacity, out, SIZE_MAX, &mark);
+}
+
+litryn_result litryn_publishing_margin_text_typed(const litryn_publishing *p,
+                                                  const litryn_source *source, litryn_source_id id,
+                                                  litryn_u64 revision, size_t page, unsigned field,
+                                                  const char *text, size_t length, char *bytes,
+                                                  size_t capacity, litryn_source_edit *out,
+                                                  size_t *at)
+{
+    litryn_publishing_view v;
+    if (!litryn_publish_mutation_source(p, source, id, revision) || field > 1 || !text || !length ||
+        !bytes || !out || !at || litryn_publishing_get(p, &v) != LITRYN_OK ||
+        page >= v.page_count || v.pages[page].opening == LITRYN_PUBLISHING_PAGE_BLANK)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_publishing_page *on = &v.pages[page];
+    const unsigned shown = litryn_publishing_margin_shown(&v, page, field);
+    const unsigned level = shown ? (shown - 1u) / LITRYN_PUBLISHING_MARGIN_SLOTS : 0u;
+    /* The owner writing what the page shows (litryn_publishing_margin_shown's level): the paginate
+     * it is written in, its own (its \\page or the paginate making it); else the document. */
+    const litryn_publishing_sequence *flow = NULL;
+    const bool own_page = shown && level == 2 && on->sequence == SIZE_MAX;
+    if (shown && level == 1)
+    {
+        if (!on->inserted || on->inserted > v.sequence_count)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        flow = &v.sequences[on->inserted - 1];
+    }
+    else if (shown && level == 2 && !own_page)
+    {
+        flow = &v.sequences[on->sequence];
+    }
+    const char *owner = flow ? flow->id : own_page ? on->id : "";
+    const litryn_publishing_margin_written *w = flow       ? &flow->margin_written[field]
+                                                : own_page ? &on->margin_written[field]
+                                                           : &v.document_margins[field];
+    size_t slot = shown ? (shown - 1u) % LITRYN_PUBLISHING_MARGIN_SLOTS : 0;
+    if (!shown)
+    {
+        /* Keys written and none of them the page's: the key of its kind. */
+        const bool keyed = w->kinds[1] || w->kinds[2] || w->kinds[3] || w->kinds[4];
+        const bool first = on->occurrence == 1 || on->opening == LITRYN_PUBLISHING_PAGE_OPENED;
+        slot = !keyed ? 0 : first ? 1 : 4;
+    }
+    unsigned char kinds[LITRYN_PUBLISHING_MARGIN_SLOTS];
+    const char *texts[LITRYN_PUBLISHING_MARGIN_SLOTS];
+    size_t lengths[LITRYN_PUBLISHING_MARGIN_SLOTS];
+    for (size_t k = 0; k < LITRYN_PUBLISHING_MARGIN_SLOTS; ++k)
+    {
+        if (w->kinds[k] == LITRYN_PUBLISHING_MARGIN_OTHER)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        kinds[k] = w->kinds[k];
+        texts[k] = w->spelled[k] ? w->spelled[k] : "";
+        lengths[k] = strlen(texts[k]);
+    }
+    /* Text shown is typed into where it stands. */
+    if (kinds[slot] == LITRYN_PUBLISHING_MARGIN_TEXT && lengths[slot])
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    kinds[slot] = LITRYN_PUBLISHING_MARGIN_TEXT;
+    texts[slot] = text;
+    lengths[slot] = length;
+    TRY(margin_text_edit(p, source, revision, owner, field, kinds, texts, lengths, bytes, capacity,
+                         out, slot, at));
+    return *at == SIZE_MAX ? LITRYN_ERROR_INVALID_ARGUMENT : LITRYN_OK;
 }
 
 litryn_result litryn_publishing_document_identity(const litryn_publishing *p,

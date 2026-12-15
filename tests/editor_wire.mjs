@@ -302,10 +302,10 @@ const withContinuation = (old, placed) => {
     // (a name on the wire), numbering unset, no prefix (a name on the wire).
     const label = Buffer.alloc(128);
     label.write('1', 0);
-    // Then its bleed's right, bottom and left and its slug by edge: seven exact
+    // Then its bleed's right, bottom and left, its slug and its margins by edge: eleven exact
     // zeros (zero over one).
-    const edges = Buffer.alloc(168);
-    for (let k = 0; k < 7; ++k) edges.writeBigUInt64BE(1n, k * 24 + 8);
+    const edges = Buffer.alloc(264);
+    for (let k = 0; k < 11; ++k) edges.writeBigUInt64BE(1n, k * 24 + 8);
     return old.length >= 104 + 176
         ? Buffer.concat([b.subarray(0, 344), label, edges, b.subarray(344)])
         : b;
@@ -386,7 +386,7 @@ const NAMED_RECORDS = [
     // generated), flows, styles, furniture, instances, graphics, images, owners, nodes, layers,
     // shapes, fonts, values, bindings. A page's are its id, its label and its format's prefix
     // (48 bytes as authored).
-    [[32], 472, [0, 176, [256, 48]]],
+    [[32], 568, [0, 176, [256, 48]]],
     [[40], 88, [0]],
     [[48, 104], 328, [0]],
     [[96], 376, [0]],
@@ -669,7 +669,7 @@ assert.deepEqual(graph.styles, [
     // and box-width; no sixth.
     const boxed = (bits) => {
         const b = graphResponse(graphFixture());
-        b.writeBigUInt64BE(BigInt(bits), 2040 + 1056 + 272);
+        b.writeBigUInt64BE(BigInt(bits), 2040 + 1152 + 272);
         return b;
     };
     assert.deepEqual(graphDecode(boxed(25)).publishing.styles[0].box, [
@@ -690,7 +690,7 @@ assert.deepEqual(graph.styles, [
             Buffer.alloc(48 + 8),
             gridTail(),
         ]);
-        for (const [word, value] of writes) b.writeBigUInt64BE(BigInt(value), 1056 + 280 + word);
+        for (const [word, value] of writes) b.writeBigUInt64BE(BigInt(value), 1152 + 280 + word);
         return decodePublishing(namedGraph(b), 4).styles[0].written;
     };
     assert.deepEqual(spans([]), {});
@@ -726,9 +726,9 @@ assert.deepEqual(graph.styles, [
     // authored as a 64-byte field, which `namedGraph` moves among the style's names.
     const selected = (command, level, kind) => {
         const b = graphResponse(graphFixture());
-        b.write(command, 2040 + 1056 + 184, 'latin1');
-        b.writeBigUInt64BE(BigInt(level), 2040 + 1056 + 200);
-        b.write(kind, 2040 + 1056 + 208, 'latin1');
+        b.write(command, 2040 + 1152 + 184, 'latin1');
+        b.writeBigUInt64BE(BigInt(level), 2040 + 1152 + 200);
+        b.write(kind, 2040 + 1152 + 208, 'latin1');
         return b;
     };
     assert.deepEqual(graphDecode(selected('list', 2, 'numbered')).publishing.styles[0].for, {
@@ -754,7 +754,7 @@ assert.deepEqual(graph.styles, [
     // no word, and a frame with a shape does not grow.
     const grown = (bits) => {
         const b = graphResponse(graphFixture());
-        b.writeBigUInt64BE(bits, 2040 + 728 + 280);
+        b.writeBigUInt64BE(bits, 2040 + 824 + 280);
         return b;
     };
     assert.equal(graphDecode(grown(0n)).publishing.frames[0].grow, null);
@@ -1840,8 +1840,9 @@ for (const [at, n] of [
 // A frame node's own paint and corner (LANGUAGE §5), literal offsets 808 fill and 816 stroke
 // paint (0 none, 1 written but not as a name, 2 to 12 the built-in colours, 13 + k shared value k),
 // 824 the stroke's form, 832 its width, 856 the corner's form, 864 its top-left radius
-// and, from 1088, the other three, 1160 what it takes from its object style (bit 0
-// fill, 1 stroke, 2 corner). A group carries none of it.
+// and, from 1088, the other three, 1160 the parts it takes from its object style (bit 0
+// fill, 1 the stroke's paint, 2 its width, 3 + k edge k's paint, 7 + k its width, 11 + k corner
+// k). A group carries none of it.
 {
     const framed = (words) => {
         const bytes = groupFixture();
@@ -1867,7 +1868,7 @@ for (const [at, n] of [
         [1120, 18],
         [1136, 1],
         [1144, 9],
-        [1160, 5],
+        [1160, 1 | 4 | (1 << 12)],
     ];
     // A frame has no wrap of its own: its word at 1048 stays zero.
     assert.throws(() => graphDecode(framed([[1048, 1 << 16]])), /publishing graph/);
@@ -1884,7 +1885,14 @@ for (const [at, n] of [
             { numerator: '1', denominator: '18', negative: false },
             { numerator: '1', denominator: '9', negative: false },
         ],
-        styled: { fill: true, stroke: false, corner: true },
+        fromStyle: {
+            fill: true,
+            paint: false,
+            width: true,
+            edgePaint: [false, false, false, false],
+            edgeWidth: [false, false, false, false],
+            corners: [false, true, false, false],
+        },
         edges: null,
     });
     assert.deepEqual(graphDecode(framed([])).publishing.nodes[0].box, {
@@ -1895,12 +1903,26 @@ for (const [at, n] of [
         corner: 'none',
         radius: null,
         radii: null,
-        styled: { fill: false, stroke: false, corner: false },
+        fromStyle: {
+            fill: false,
+            paint: false,
+            width: false,
+            edgePaint: [false, false, false, false],
+            edgeWidth: [false, false, false, false],
+            corners: [false, false, false, false],
+        },
         edges: null,
     });
     // No shared value 0 here, no fifth stroke form or third corner form, and a stroke has a width;
-    // no radius past the first without a corner, no fourth style bit.
-    for (const words of [[[808, 13]], [[824, 5]], [[856, 3]], [[816, 2]], [[1096, 1]], [[1160, 8]]])
+    // no radius past the first without a corner, no sixteenth style bit.
+    for (const words of [
+        [[808, 13]],
+        [[824, 5]],
+        [[856, 3]],
+        [[816, 2]],
+        [[1096, 1]],
+        [[1160, 1 << 15]],
+    ])
         assert.throws(() => graphDecode(framed(words)), /publishing graph/);
     // A stroke by edge (LANGUAGE §12): form 4 at 824, then each edge, top, right, bottom and
     // left, 40 bytes from 888: its form (0 not written, 1 a paint, 2 a record, 3 a line's name),

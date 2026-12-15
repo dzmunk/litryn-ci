@@ -13,6 +13,7 @@ import './ui/gallery/gallery.css';
 import './ui/kit/dialog.css';
 import './ui/dialogs/recovery_panel.css';
 import { createPublishing } from './publishing';
+import type { ExactInches } from './protocol';
 import { editorPorts, type Hosts, type RootPorts } from './editor_ports';
 import { createUi } from './ui';
 import { createRegistry, type Registry } from './commands/registry';
@@ -293,6 +294,26 @@ function composeServices(root: RootPorts) {
                 return subject.kind === 'text' && !subject.page;
             },
             objectChosen: () => ['object', 'in-text'].includes(store.get().selection.subject.kind),
+            pageMargins: (page) => {
+                const state = store.get(),
+                    publishing = state.model.publishing;
+                const read =
+                    publishing?.graph.outcome === 0 &&
+                    publishing.key.document === state.session.document
+                        ? publishing.graph.pages[page]
+                        : null;
+                if (!read) return null;
+                const inches = (q: ExactInches) => Number(q.numerator) / Number(q.denominator);
+                const [top, right, bottom, left] = read.margins.map(inches);
+                return {
+                    width: inches(read.width),
+                    height: inches(read.height),
+                    top: top!,
+                    right: right!,
+                    bottom: bottom!,
+                    left: left!,
+                };
+            },
             inText: {
                 key: () => {
                     const { subject } = store.get().selection;

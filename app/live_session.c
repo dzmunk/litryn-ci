@@ -1015,6 +1015,7 @@ litryn_result litryn_live_create(litryn_allocator allocator, litryn_u64 epoch,
     /* Emptied whole, then given its fields: a compound literal of the whole session with fields
      * is built in this frame first (docs/VALIDATION.md "Stack"). */
     *s = (litryn_live_session){0};
+    s->typed_page = SIZE_MAX;
     s->caller = allocator;
     s->policy = *policy;
     s->state = (litryn_live_state){.epoch = epoch,
@@ -2237,6 +2238,18 @@ void litryn_live_restored_caret(litryn_live_session *s, litryn_u64 revision, siz
 litryn_authored_edit_post_selection litryn_live_post(const litryn_live_session *s)
 {
     return s->post;
+}
+
+void litryn_live_typed_caret(litryn_live_session *s, litryn_u64 revision, size_t at, size_t page)
+{
+    s->post =
+        (litryn_authored_edit_post_selection){.source_id = {11103},
+                                              .revision = revision,
+                                              .start = at,
+                                              .start_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
+                                              .end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
+                                              .kind = LITRYN_AUTHORED_EDIT_POST_TEXT};
+    s->typed_page = page;
 }
 
 void litryn_live_restored_place(litryn_live_session *s, litryn_authored_edit_post_selection place)
@@ -4296,8 +4309,8 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
     if (r == LITRYN_OK)
     {
         r = litryn_native_publication_serialize(p->complete, s->policy.native->update_sections,
-                                                s->policy.html_bytes, &s->post, &produced->total,
-                                                s->policy.native->serialization);
+                                                s->policy.html_bytes, &s->post, s->typed_page,
+                                                &produced->total, s->policy.native->serialization);
         native_report_copy(s, report, &produced->total);
     }
     if (r == LITRYN_OK)
@@ -5294,6 +5307,9 @@ litryn_result litryn_live_selection_get(litryn_live_session *s, litryn_live_edit
         {
             return r;
         }
+#ifdef LITRYN_TEXT_OPTIMIZER
+        s->typed_page = litryn_native_publication_story_page(s->good.complete, target.story);
+#endif
         id.target = target.local;
         id.anchor = anchor.local;
         id.focus = focus.local;
