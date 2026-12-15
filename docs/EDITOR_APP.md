@@ -438,44 +438,6 @@ nothing, and a write accepted before the selection changed is reported as copied
 shows the wrapper on and refuses removing it, as a scope's own `font-weight` or `italic` does for
 Strong and Emphasis. Collapsed carets issue no format queries per keystroke.
 
-### A press that meets pending work
-
-One rule holds for a press on the page while earlier work is pending: an object's or a Crop
-handle, a drawing tool's press, and a press in a story's text.
-
-- **Order.** A press takes effect after everything the person did before it (typed keys still
-  landing, a command in its turn) and before everything after it. Keys typed after a press never
-  drop it: they wait for it and act where it put the caret or selection.
-- **What starts at once.** The busy mark and what the pointer does. While the canvas stands on the
-  current graph, which a read in flight leaves as it is, the gesture starts too: capture, its drag
-  feedback, and its transaction queued behind the read. Otherwise (a publication on its way, typed
-  input still waiting, composition) nothing is drawn: the press only keeps the pointer's path, or
-  its place in the text.
-- **What waits.** The press's effect on the document: the caret placed, the selection made, the
-  object's transaction. It waits for earlier input to land, for a read to end and for a publication
-  on its way. A read alone never ends a press.
-- **Identity.** A press in text is a place in the text, followed through each edit; an object's is
-  its key, an `#N` object only in a graph of the same tree shape. A new graph or publication is what
-  takes a waiting press: still down, the gesture goes on from where it was pressed; released, it is
-  committed once, there.
-- **The pointer, wherever it goes.** A waiting press hears its pointer on the page and around it,
-  not only on the handle it was pressed on, which may be drawn anew before the press is taken: a
-  release anywhere, even on the new handle, is the press's. A press taken still down is followed the
-  same way, since its new handle may not hold the pointer (a browser may refuse it to a handle on a
-  page frame that replaced the one pressed, or drawn anew on the same page, as Firefox does, or take
-  it back, as Chrome does on a new page frame): a move with the button down goes on, its release
-  commits there, and a move with no button or another press commits it where the pointer last went.
-  The handle losing the pointer ends nothing. One commit or none, never two.
-- **Ending.** Escape gives a waiting press up silently, and so does another tool the person chooses;
-  replacing the source or the document ends it. One whose object or text is gone, or that nothing
-  takes within ten seconds, is said on the canvas line, never dropped silently; what was typed after
-  a press in text that ended so is kept for recovery, never written elsewhere.
-
-The page's presses on objects, Crop handles and drawing tools follow this rule
-([PUBLISHING](PUBLISHING.md), `apps/editor/src/ui/canvas/waiting_press.ts`,
-`tests/editor_publishing_browser.mjs` `canvas-drag-held-*`). A press in a story's text is not yet
-held to it: that is the next change to text presses.
-
 ### One keyboard owner
 
 The page has one input field for its window's life, owning the keyboard while the person types: it

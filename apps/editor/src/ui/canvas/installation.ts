@@ -108,7 +108,7 @@ export type Press = {
     down: boolean;
     /** No focus moved outside the page while the press waited: taken, it takes the keyboard. */
     keyboard: boolean;
-    /** Where the pointer went while the press waited: the drag made then, if it was released. */
+    /** Where the pointer was released while the press waited: a crop's drag, made then. */
     to?: { x: number; y: number };
     timer: ReturnType<typeof setTimeout>;
     restore: () => void;
