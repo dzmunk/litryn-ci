@@ -1,0 +1,21 @@
+Copyright (c) 2026 David Munk Zino. All rights reserved.
+
+This software, its source code, documentation, examples and other materials in
+this repository (the "Software") are the property of the copyright holder.
+
+The Software is made visible for reference only. No licence or right is granted
+to use, copy, modify, merge, publish, distribute, sublicense, sell, or create
+derivative works of the Software, in whole or in part, except where applicable
+law expressly allows it without permission, or with the copyright holder's
+prior written permission.
+
+Third-party components keep their own licences: everything under
+dependencies/, tests/fonts/ and tests/unicode/data/ is distributed under the
+licence files found there, and nothing in this notice restricts the rights
+those licences grant.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.
