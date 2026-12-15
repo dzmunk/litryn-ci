@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="1in" height="1in">
+  <!-- An original Litryn test drawing: a clip path and its rule, in its element's units. -->
+  <clipPath id="round" transform="translate(50 50)">
+    <circle r="40"/>
+  </clipPath>
+  <clipPath id="ring" clip-rule="evenodd">
+    <path d="M10 10h80v80h-80z M30 30h40v40h-40z"/>
+  </clipPath>
+  <g clip-path="url(#round)">
+    <rect width="100" height="100" fill="#4a7"/>
+    <rect width="50" height="50" fill="#e33"/>
+  </g>
+  <rect width="100" height="100" fill="#225" opacity="0.5" clip-path="url(#ring)"/>
+</svg>
