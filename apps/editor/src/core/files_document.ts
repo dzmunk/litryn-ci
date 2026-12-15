@@ -21,7 +21,10 @@ export interface FilesDeps {
         setBusy(busy: boolean): void;
         /** Resolves once no request is in flight: a query, a render or completion, a command. */
         turn(): Promise<void>;
+        /** The source not yet acknowledged, what follows typing on the page included. */
         pending(): readonly Intent[];
+        /** How many edits of source typed behind typing on the page wait for it to end. */
+        following(): number;
         /** Nothing more is sent: the connection is lost, or the session's answers do not agree. */
         lost(): boolean;
         /** As in SessionState. */
@@ -43,6 +46,9 @@ export interface FilesDeps {
         recovery: string;
         recoveryActions: { text: string; action: number }[];
         readonly unsent: { text: string; keys: boolean };
+        /** Keys typed on the page not yet sent, while typing there goes on. */
+        readonly active: boolean;
+        readonly pending: number;
         readonly kept: { text: string; keys: boolean } | null;
         forgetKept(): void;
         leftOut(lacked: { text: string; keys: boolean }, document: string): void;

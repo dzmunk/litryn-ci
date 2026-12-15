@@ -41,7 +41,7 @@ Another paragraph.
 
 \figure{\group(width:0.5in,height:0.25in){\dot}\caption{Pictured}}
 
-\block(align:end){\table{\row{Tabled | Celled}}}
+\block(align:end){\table(stroke:none){\row{Tabled | Celled}}}
 }
 \style(Body,hyphenate:true,stroke:(top:black),box-width:0.5in)
 \artwork(dot){\rectangle(x:0in,y:0in,width:0.5in,height:0.25in,fill:(r:1,g:2,b:3))}
@@ -65,15 +65,13 @@ try {
                     return false;
                 }
             });
-        // An opened document is authorized, or shows 'Trust and run': wait for either.
+        // An opened document is authorized, or shows 'Trust and run'. The page may still show the
+        // document before it: it is waited for until Trust shows exactly while the session's
+        // document is not authorized.
         const authorize = async () => {
-            await b.wait(
-                async () =>
-                    (await state()).authorized ||
-                    (await b.evaluate(
-                        `!document.querySelector(${jsHook('scripts.trust')}).hidden`,
-                    )),
-            );
+            const trustShown = () =>
+                b.evaluate(`!document.querySelector(${jsHook('scripts.trust')}).hidden`);
+            await b.wait(async () => (await state()).authorized !== (await trustShown()));
             if (!(await state()).authorized) await click(hook('scripts.trust'));
             await b.wait(async () => (await state()).authorized);
         };
@@ -296,7 +294,7 @@ try {
         await b.key('Enter');
         const refusal = `[...document.querySelectorAll(${jsHook('paragraph.error')})].map((e)=>e.textContent).join('')`;
         await b.wait(async () => /Fill linen: .*names no colour/i.test(await b.evaluate(refusal)));
-        assert.match(await b.evaluate(refusal), /black, white, paper or registration/);
+        assert.match(await b.evaluate(refusal), /black, white, paper, registration, red/);
         assert.equal((await state()).revision, kept.revision);
         await type('fill', 'white');
         assert.equal(
@@ -610,7 +608,7 @@ try {
         await clickLine('cell');
         was = await state();
         await choose(countedStyle, 'Body');
-        await changed(was, source.replace('\\table{', '\\table(style:Body){'));
+        await changed(was, source.replace('\\table(stroke:none', '\\table(stroke:none,style:Body'));
         assert.equal(await origin('counted.style'), 'Written on this one');
         was = await state();
         await choose(countedStyle, '');

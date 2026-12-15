@@ -31,6 +31,7 @@ export interface CommandServices {
         | 'disconnected'
         | 'busy'
         | 'pending'
+        | 'following'
         | 'wantedRender'
         | 'command'
         | 'waitSlot'
@@ -55,6 +56,8 @@ export interface CommandServices {
         | 'formatKey'
         | 'formats'
         | 'refreshFormats'
+        | 'readFormat'
+        | 'turnAtCaret'
     >;
     publication: Pick<PublicationService, 'frame' | 'upToDate'>;
     files: Pick<FilesService, 'save' | 'recovery' | 'replaceDocument'>;

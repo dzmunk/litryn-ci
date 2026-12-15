@@ -2308,6 +2308,37 @@ static litryn_result counter_removal(const litryn_source *source, litryn_u64 rev
     return LITRYN_OK;
 }
 
+static const char *const counted_commands[] = {"",         "heading", "figure",   "list",   "table",
+                                               "footnote", "endnote", "equation", "caption"};
+
+const char *litryn_publishing_counted_command(unsigned command)
+{
+    return command >= 1 && command < sizeof counted_commands / sizeof *counted_commands
+               ? counted_commands[command]
+               : NULL;
+}
+
+const litryn_publishing_style *litryn_publishing_counter_style_chosen(const litryn_publishing *p,
+                                                                      unsigned command,
+                                                                      unsigned level,
+                                                                      const char *kind)
+{
+    const char *const name = litryn_publishing_counted_command(command);
+    /* `figure` is the default kind: as `for: \figure` alone. */
+    const char *const selected = kind && *kind && strcmp(kind, "figure") ? kind : "";
+    const litryn_publishing_style *styles = p && name ? p->styles.data : NULL;
+    for (size_t i = 0; styles && i < p->styles.length; ++i)
+    {
+        const litryn_publishing_style *t = styles + i;
+        if (!strcmp(t->for_command, name) && t->for_level == level &&
+            !strcmp(t->for_kind, command == 3 ? "numbered" : selected))
+        {
+            return t;
+        }
+    }
+    return NULL;
+}
+
 /* A counter option of the elements a `for:` style selects, in the first such style or a new one
  * (publishing.h). */
 litryn_result litryn_publishing_counter_style(const litryn_publishing *p,
@@ -2317,8 +2348,6 @@ litryn_result litryn_publishing_counter_style(const litryn_publishing *p,
                                               size_t length, char *bytes, size_t capacity,
                                               litryn_source_edit *out)
 {
-    static const char *const commands[] = {"",         "heading", "figure",   "list",   "table",
-                                           "footnote", "endnote", "equation", "caption"};
     const size_t kind_length = kind ? strlen(kind) : 0;
     if (!litryn_publish_mutation_source(p, source, id, revision) || command < 1 || command > 8 ||
         level > 6 || (command == 1 && !level) || (command != 1 && command != 3 && level) ||
@@ -2330,16 +2359,8 @@ litryn_result litryn_publishing_counter_style(const litryn_publishing *p,
     }
     /* `figure` is the default kind: as `for: \figure` alone. */
     const char *const selected = kind_length && strcmp(kind, "figure") ? kind : "";
-    const litryn_publishing_style *styles = p->styles.data;
-    const litryn_publishing_style *chosen = NULL;
-    for (size_t i = 0; i < p->styles.length && !chosen; ++i)
-    {
-        const litryn_publishing_style *t = styles + i;
-        chosen = !strcmp(t->for_command, commands[command]) && t->for_level == level &&
-                         !strcmp(t->for_kind, command == 3 ? "numbered" : selected)
-                     ? t
-                     : NULL;
-    }
+    const litryn_publishing_style *chosen =
+        litryn_publishing_counter_style_chosen(p, command, level, kind);
     if (chosen && (chosen->library || chosen->whole.source_entry))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT; /* A library's or another file's: edited there. */
@@ -2364,7 +2385,7 @@ litryn_result litryn_publishing_counter_style(const litryn_publishing *p,
     /* What the elements take without this style's option: another `for:` style's, else the
      * kind's own (LANGUAGE §8). A value equal to it is not written, and this style's goes. */
     const litryn_publishing_style *supplier = NULL;
-    TRY(counter_supplier(p, commands[command], level, selected, chosen, field, &supplier));
+    TRY(counter_supplier(p, counted_commands[command], level, selected, chosen, field, &supplier));
     bool given = false;
     /* The value as source writes it, whole however long: a style's name as it is, a numbering
      * or a reset as spelled here. */
@@ -2427,6 +2448,7 @@ litryn_result litryn_publishing_counter_style(const litryn_publishing *p,
     else
     {
         /* A declared style's name. */
+        const litryn_publishing_style *styles = p->styles.data;
         bool declared = false;
         for (size_t i = 0; i < p->styles.length && !declared; ++i)
         {
@@ -2482,7 +2504,7 @@ litryn_result litryn_publishing_counter_style(const litryn_publishing *p,
     }
     else
     {
-        snprintf(selector, sizeof(selector), "\\%s", commands[command]);
+        snprintf(selector, sizeof(selector), "\\%s", counted_commands[command]);
     }
     const char *const parts[] = {"\\style(for: ",
                                  selector,
@@ -2566,7 +2588,7 @@ litryn_result litryn_publishing_graphic_paint(const litryn_publishing *p,
         named != SIZE_MAX && values[named].kind == LITRYN_PUBLISHING_VALUE_GRADIENT;
     const bool known = named != SIZE_MAX
                            ? values[named].kind == LITRYN_PUBLISHING_VALUE_COLOR || gradient
-                           : litryn_color_builtin(color, NULL, NULL) || cmyk_record(color);
+                           : litryn_color_release(color, NULL, NULL) || cmyk_record(color);
     const size_t at = litryn_publish_leaf_named(p, LITRYN_PUBLISHING_NODE_GRAPHIC, graphic);
     if (!known || at == SIZE_MAX || !length)
     {

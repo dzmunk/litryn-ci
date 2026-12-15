@@ -96,13 +96,15 @@ try {
         );
         await b.key('ArrowRight'); // QZrt| Xhereab.Y
         await b.wait(() => b.evaluate('window.__readings>0'));
-        await b.key('Backspace', ['Control']); // | Xhereab.Y
-        await b.type('We'); // We| Xhereab.Y
+        // The space left at the paragraph's start is written \space(), and stays so before what
+        // is typed there (EDITING "Literal spaces").
+        await b.key('Backspace', ['Control']); // |\space()Xhereab.Y
+        await b.type('We'); // We|\space()Xhereab.Y
         await pause(200);
         assert.equal(story(), expected, 'nothing lands while the reading is held');
         await b.evaluate('window.__reading=false');
         try {
-            await b.wait(() => story() === 'We Xhereab.Y');
+            await b.wait(() => story() === 'We\\space()Xhereab.Y');
         } catch (error) {
             throw Error(
                 `${error.message}: have ${story()}; notices ${JSON.stringify(await b.evaluate('window.__notices'))}`,

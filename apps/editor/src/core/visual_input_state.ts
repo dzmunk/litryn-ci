@@ -5,8 +5,10 @@ import type { FormatInfo } from '../protocol';
 import type { Formats } from '../state/slices';
 import type { PublicationService } from './publication';
 import type { TypingRest } from './typing_rest';
+import type { CaretFormats } from './caret_formats';
 import type { SessionDeps, SessionService, SessionSource } from './session';
 import { VisualContinuation } from './visual_continuation';
+import { keyboardOnFrame } from './publication_state';
 import { type MessageKind, say } from '../messages/say';
 
 export interface VisualInputDeps {
@@ -30,9 +32,11 @@ export interface VisualInputDeps {
     publication: Pick<PublicationService, 'frame' | 'adoptingFrame' | 'upToDate'>;
     source: Pick<SessionSource, 'ready' | 'composing' | 'selection'>;
     /** The editor's typing rest, told of each key typed on the page. */
-    rest: Pick<TypingRest, 'typed'>;
+    rest: Pick<TypingRest, 'typed' | 'typing' | 'onRest'>;
     /** Whether the page, not the source pane, takes the keyboard. */
     onPage(): boolean;
+    /** Whether an object, not text, is what the person works on. */
+    objectChosen(): boolean;
     /** The page takes the keyboard: the person acted there. */
     takePage(): void;
     /** The person placed the page's caret or selection (an adoption's relocation is not). */
@@ -69,6 +73,10 @@ interface VisualInputState {
     /** The selection the format states were read for. */
     formatKey: string;
     formats: FormatInfo[];
+    /** The formats turned on or off at the page's caret, for the next text typed there. */
+    caretFormats: CaretFormats | null;
+    /** The wait before a caret's format states are read. */
+    caretRead: ReturnType<typeof setTimeout> | null;
     /** The document a copy or cut is extracting from. */
     clipboard: { document: string | undefined } | null;
     dispatching: boolean;
@@ -103,6 +111,8 @@ export function createVisualInputState(deps: VisualInputDeps): VisualInput {
             reason: '',
             formatKey: '',
             formats: [],
+            caretFormats: null,
+            caretRead: null,
             clipboard: null,
             dispatching: false,
             again: false,
@@ -122,9 +132,10 @@ export const preview = ({ deps }: VisualInput) =>
 export const shown = ({ deps }: VisualInput, win: Window) =>
     win === deps.publication.frame.contentWindow;
 
-/** Whether the keyboard is on the page: the person has gone to no field of the shell. */
-export const keyboardOnPage = ({ deps }: VisualInput) =>
-    document.activeElement === deps.publication.frame;
+/** Whether the keyboard is on the page: the person has gone to no field of the shell
+ * (`keyboardOnFrame`). */
+export const keyboardOnPage = ({ deps, state }: VisualInput) =>
+    keyboardOnFrame(deps.publication.frame, state.continuation);
 
 /** Whether the session answers work that leaves the text the page shows as it is (a render of the
  * same revision, pages left pending being completed): an edit made now would name a page about to

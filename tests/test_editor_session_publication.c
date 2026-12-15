@@ -2082,7 +2082,7 @@ static bool flow_counts_tried_first(void)
     for (size_t at = 1, i = 0; i < 16; ++i)
     {
         at += (size_t)snprintf(headings + at, sizeof(headings) - at,
-                               "\\heading(level: 1){Part %zu}\n\n", i);
+                               "\\heading(level: 1, font-size: 2em){Part %zu}\n\n", i);
     }
 
     const struct

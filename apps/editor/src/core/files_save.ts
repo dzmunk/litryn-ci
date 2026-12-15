@@ -116,12 +116,29 @@ async function answered<T>(
     return Promise.race([given, late]).finally(() => clearTimeout(timer));
 }
 
-/** The session's export snapshot after everything queued is in it; null when it can give none. */
+/** How often Save looks again whether what was typed on the page has been sent. */
+const LOOK = 25;
+
+/** Resolves once nothing typed on the page waits to be sent, nor source typed behind it, or after
+ * `patience`. */
+async function typedSent({ deps: { continuation, session } }: Files, patience: number) {
+    const until = performance.now() + patience;
+    const typing = () =>
+        continuation.active && (continuation.pending > 0 || session.following() > 0);
+    while (typing() && !session.lost()) {
+        if (performance.now() > until) return;
+        await new Promise((resolve) => setTimeout(resolve, LOOK));
+    }
+}
+
+/** The session's export snapshot after everything typed and queued is in it; null when it can give
+ * none. Save never waits for that in the command: it waits here, as long as the session answers. */
 const exported = (f: Files, copy: Copy) =>
     answered(
         f,
         async () => {
             const { session } = f.deps;
+            await typedSent(f, PATIENCE);
             await session.sourceBarrier();
             if (session.current()?.document !== copy.documentId)
                 throw refusal('editor.other-document');

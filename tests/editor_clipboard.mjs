@@ -102,6 +102,7 @@ const owner = createVisualInputService({
         selection: () => ({ from: 0, to: 0 }),
     },
     onPage: () => true,
+    rest: { typed() {}, typing: false, onRest: () => () => {} },
     takePage() {},
     moved() {},
     shortcut: () => false,
@@ -164,13 +165,16 @@ for (const kind of ['source', 'native']) {
 }
 ports.sourceComposition = false;
 input = false;
-// Behind typed input it waits its turn; that input not landing, it is not made, and that is said.
+// Pressed on the page behind typed input, it waits its turn; that input not landing, it is not
+// made, and that is said.
 {
     const count = queries.length;
+    document.activeElement = ports.frame;
     owner.continuation.begin('1', '1');
     operation = copy();
     owner.interrupt('pointer');
     await operation;
+    document.activeElement = null;
     assert.equal(queries.length, count);
     assert.match(messages.at(-1), /was not done/);
 }

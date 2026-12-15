@@ -169,8 +169,14 @@ for (const cancel of [
     (f) => f.replace(),
     (f) => f.retire(),
     (f) => (f.sink.ownerDocument.activeElement = null),
+    (f) => f.event('document-pointerdown'),
+    (f) => f.event('document-pointermove'),
+    (f) => f.event('window-blur'),
     (f) => (f.sink.ownerDocument.hasFocus = () => false),
+    (f) => f.adapter.keydown({ isTrusted: true, key: 'Tab' }),
+    (f) => f.event('blur'),
     (f) => f.adapter.keydown({ isTrusted: true, key: 'Escape' }),
+    (f) => f.event('paste', { clipboardData: { getData: () => 'X' } }),
     (f) => f.event('compositionstart'),
 ]) {
     for (const afterEnd of [false, true]) {
@@ -184,71 +190,6 @@ for (const cancel of [
         sequences++;
     }
 }
-// The person goes elsewhere while a word is composed: a press (the caret about to move), the field
-// or the window left, Tab, a paste. The word is written first, once, at the selection it began at;
-// the platform's end still to come writes nothing, and says so when it holds another word.
-const leavings = {
-    press: (f) => f.adapter.moved(),
-    blur: (f) => f.event('blur'),
-    window: (f) => f.event('window-blur'),
-    tab: (f) => f.adapter.keydown({ isTrusted: true, key: 'Tab' }),
-    paste: (f) => f.event('paste', { clipboardData: { getData: () => 'X' } }),
-};
-for (const [way, leave] of Object.entries(leavings))
-    for (const ended of [false, true])
-        for (const last of ended ? ['日本'] : ['日本', '日本語', '']) {
-            const name = `${way}, ${ended ? 'after' : 'before'} its end on '${last}'`;
-            const f = fixture();
-            f.event('compositionstart');
-            f.event('compositionupdate', { data: '日本' });
-            if (ended) f.event('compositionend', { data: '日本' });
-            const at = f.requests.length;
-            assert.equal(at, 0, 'composing alone writes nothing');
-            leave(f);
-            assert.equal(f.requests[0].text, '日本', name);
-            if (!ended) f.event('compositionend', { data: last });
-            finalInput(f, last);
-            f.event('beforeinput', { inputType: 'insertText', data: '日本' });
-            assert.deepEqual(
-                f.requests.map((r) => r.text),
-                way === 'paste' ? ['日本', 'X'] : ['日本'],
-                name,
-            );
-            assert.deepEqual(f.reports, last === '日本語' ? ['Input refused'] : [], name);
-            // What is typed next is new input, the same word too.
-            f.adapter.keydown({ isTrusted: true, key: '日' });
-            f.event('beforeinput', { inputType: 'insertText', data: '日本' });
-            assert.equal(f.requests.at(-1).text, '日本', name);
-            assert.equal(f.requests.length, way === 'paste' ? 3 : 2, name);
-            sequences++;
-        }
-// A pointer passing over the page, a scroll or a press that moves no caret ends no composition.
-for (const type of ['document-pointerdown', 'document-pointermove']) {
-    const f = fixture();
-    f.event('compositionstart');
-    f.event('compositionupdate', { data: '日' });
-    f.event(type);
-    f.event('compositionend', { data: '日本' });
-    finalInput(f);
-    assert.deepEqual(
-        f.requests.map((r) => r.text),
-        ['日本'],
-    );
-    sequences++;
-}
-// Text changed under the word meanwhile: it is written nowhere, which is said.
-for (const leave of [leavings.press, leavings.blur, leavings.tab])
-    for (const change of [(f) => f.replace(), (f) => f.retire(), (f) => f.unbind()]) {
-        const f = fixture();
-        f.event('compositionstart');
-        f.event('compositionupdate', { data: '日本' });
-        change(f);
-        leave(f);
-        f.event('compositionend', { data: '日本' });
-        finalInput(f);
-        assert.deepEqual([f.requests, f.reports], [[], ['Input refused']]);
-        sequences++;
-    }
 for (const data of ['é', 'e\u0301', '👩‍👩‍👧‍👦', '🇩🇰', '한글', '中文']) {
     const f = fixture();
     f.event('compositionstart');
@@ -336,7 +277,11 @@ for (const editContext of [false, true]) {
         assert.equal(f.requests.length, 0);
         sequences++;
     }
-    for (const disturb of [(f) => f.retire(), (f) => (f.sink.ownerDocument.activeElement = null)]) {
+    for (const disturb of [
+        (f) => f.retire(),
+        (f) => (f.sink.ownerDocument.activeElement = null),
+        (f) => f.event('compositionstart'),
+    ]) {
         const f = fixture(editContext);
         disturb(f);
         f.event('paste', { clipboardData: { getData: () => 'a\nb' } });
@@ -422,8 +367,14 @@ for (const data of ['日本', 'é', '👩‍👩‍👧‍👦'])
 // A composition the page gives up is not written, which is said once unless the person's Escape
 // ended it, and the field is emptied at its end. Text typed after it is new input.
 for (const [disturb, said] of [
+    [(f) => f.event('blur'), true],
+    [(f) => f.event('document-pointerdown'), true],
+    [(f) => f.event('document-pointermove'), true],
+    [(f) => f.event('window-blur'), true],
     [(f) => (f.sink.ownerDocument.hasFocus = () => false), true],
+    [(f) => f.adapter.keydown({ isTrusted: true, key: 'Tab' }), true],
     [(f) => f.adapter.selectionChanged(), true],
+    [(f) => f.adapter.moved(), true],
     [(f) => f.replace(), true],
     [(f) => f.retire(), true],
     [(f) => (f.sink.ownerDocument.activeElement = null), true],
@@ -439,41 +390,6 @@ for (const [disturb, said] of [
     assert.deepEqual(texts(f), ['ab']);
     assert.equal(f.sink.editContext.text, '', `the field emptied at its end: ${disturb}`);
     assert.deepEqual(f.reports, said ? ['Input refused'] : [], `${disturb}`);
-    sequences++;
-}
-// The person going elsewhere writes it first, once: what it took of the field's text is replaced,
-// as at its own end, and the field is emptied then. A word the keyboard made it into afterwards is
-// not written, which is said.
-for (const [way, leave] of Object.entries(leavings))
-    for (const last of [null, '日本語']) {
-        const f = fixture(true);
-        ecType(f, 'ab');
-        ecCompose(f, '日本');
-        leave(f);
-        assert.deepEqual(texts(f), way === 'paste' ? ['ab', '日本', 'X'] : ['ab', '日本'], way);
-        if (last) ecCompose(f, last);
-        ecFinish(f);
-        assert.equal(f.sink.editContext.text, '', `the field emptied at its end: ${way}`);
-        assert.deepEqual(f.reports, last ? ['Input refused'] : [], way);
-        ecType(f, 'c');
-        assert.equal(texts(f).at(-1), 'c', 'typing goes on');
-        assert.equal(f.requests.length, way === 'paste' ? 4 : 3, way);
-        sequences++;
-    }
-// Composed while an edit lands, it goes to the continuation, before what follows it.
-for (const editContext of [false, true]) {
-    const f = fixture(editContext);
-    f.land(true);
-    f.event('compositionstart');
-    if (editContext) ecReplace(f, 0, 0, '日本');
-    else f.event('compositionupdate', { data: '日本' });
-    leavings.paste(f);
-    f.event('compositionend', { data: '日本' });
-    assert.deepEqual(f.forwarded, [
-        ['text', '日本'],
-        ['paste', 'X'],
-    ]);
-    assert.deepEqual([f.requests, f.reports], [[], []]);
     sequences++;
 }
 {
@@ -679,8 +595,7 @@ for (const editContext of [false, true]) {
     assert.deepEqual(f.reports, ['Input refused'], `refused visibly (EditContext ${editContext})`);
 }
 // So is a word composed in the textarea whose caret goes before its final text comes, and a paste
-// with no caret; one amid a composition follows its word, and one after a finished word, with no
-// key between, is written.
+// with no caret or amid a composition; one after a finished word, with no key between, is written.
 const pasted = (f) => f.event('paste', { clipboardData: { getData: () => 'X' } });
 {
     const f = fixture();
@@ -701,7 +616,7 @@ for (const editContext of [false, true]) {
     ecCompose(f, '日本');
     pasted(f);
     ecFinish(f);
-    assert.deepEqual([texts(f), f.reports], [['日本', 'X'], []]);
+    assert.deepEqual([f.requests, f.reports], [[], ['Paste refused']]);
 }
 {
     const f = fixture(true);
