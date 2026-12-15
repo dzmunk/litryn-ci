@@ -210,16 +210,12 @@ async function formatSelection({ services }: CommandContext) {
 export async function toggleFormat(context: CommandContext, wrapper: number) {
     const { services, notify } = context;
     const { input, session } = services;
-    ((globalThis as any).__trail ??= []).push(['format-pressed', performance.now() | 0, wrapper]);
     const selection = await formatSelection(context);
-    ((globalThis as any).__trail ??= []).push(['format-selected', performance.now() | 0, typeof selection === 'string' ? selection : 'ok']);
     if (typeof selection === 'string') return notify(selection);
     const f = input.formats[wrapper]!,
         state = f.state === 2 ? 0 : 1;
     if (state ? !f.on : !f.off) return notify(formatRefusal(f.reason));
-    const turned = input.turnAtCaret(wrapper, f);
-    ((globalThis as any).__trail ??= []).push(['toggle', performance.now() | 0, wrapper, turned, JSON.stringify(selection)]);
-    if (turned) return;
+    if (input.turnAtCaret(wrapper, f)) return;
     await session.command('format', { ...selection, wrapper, state });
     input.formatKey = '';
     void input.refreshFormats();
