@@ -1,7 +1,7 @@
 -- Source-owned pages and threads: an article, a caption and a note, each a story of its own.
 \document(align: justify)
 
-\style(body, font-size: 12pt, leading: 16pt, space-before: 0pt, space-after: 6pt)
+\style(body, leading: 16pt)
 \style(caption, for: \caption, base: body, font-size: 18pt, italic: true,
  leading: 26pt, composer: line, word-spacing: (min: 90%, max: 120%))
 

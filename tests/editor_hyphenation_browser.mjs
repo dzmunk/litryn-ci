@@ -386,13 +386,13 @@ try {
                 receipt.status === 0,
             'Native receipt acknowledges the same settings command',
         );
+        // The example leaves hyphenation at its default, on: Auto Off writes the one option on
+        // \document and changes nothing else.
+        const autoText = (snapshot) => Buffer.from(snapshot.source, 'base64').toString();
         check(
-            afterAuto.source ===
-                Buffer.from(
-                    Buffer.from(beforeAuto.source, 'base64')
-                        .toString()
-                        .replace('hyphenate: true', 'hyphenate: false'),
-                ).toString('base64') &&
+            /\\document\([^)]*hyphenate: false/.test(autoText(afterAuto)) &&
+                autoText(afterAuto).replace(/hyphenate: false, |, hyphenate: false/, '') ===
+                    autoText(beforeAuto) &&
                 afterAuto.cursor === beforeAuto.cursor + 1 &&
                 BigInt(afterAuto.revision) === BigInt(beforeAuto.revision) + 1n,
             'Auto Off changes only its source value in one journal transaction',

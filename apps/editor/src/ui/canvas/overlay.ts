@@ -12,6 +12,7 @@ import { baselineGridLayers, frameGuides, inchRulers } from './guides';
 import type { CanvasContext, CanvasPorts, Gestures, Installation } from './installation';
 import { installHandles } from './object_handles';
 import { svgFactory } from './svg';
+import { endPress, followPress, waitAgain } from './waiting_press';
 
 export type { CanvasContext, CanvasPorts, CanvasTool } from './installation';
 
@@ -45,6 +46,7 @@ class CanvasOverlay {
             drag: null,
             crop: null,
             waiting: null,
+            carried: null,
             selected: '',
             focusFrame: '',
             starts: new Map(),
@@ -80,7 +82,7 @@ class CanvasOverlay {
     /** A press waiting on its object, or a drag or crop under way: a session read now would end
      * it. */
     gesturing() {
-        return this.moving() || !!this.gestures.waiting;
+        return this.moving() || !!this.gestures.waiting || !!this.gestures.carried;
     }
 
     /** A drag or crop under way, which a new publication would end. A waiting press is not: it
@@ -150,6 +152,9 @@ class CanvasOverlay {
         // Another tool the person chose ends a waiting press without a word.
         const waiting = this.gestures.waiting;
         if (waiting && toolOf(waiting.context) !== toolOf(context)) this.release();
+        // A press still under way is heard on the new page from now on, taken or not.
+        const pressing = this.gestures.waiting ?? this.gestures.carried;
+        if (pressing) followPress(this.gestures, pressing, context.root);
         this.lifetime = new AbortController();
         const inst: Installation = {
             context,
@@ -197,7 +202,9 @@ class CanvasOverlay {
 
     private clear() {
         const { installed, gestures } = this;
-        if ((gestures.drag || gestures.crop) && installed)
+        // A press carried still down waits for the next installation, which adopts it; any other
+        // drag or crop ends with this one.
+        if (!waitAgain(gestures) && (gestures.drag || gestures.crop) && installed)
             this.ports.report(say('editor.changed-meanwhile'), installed);
         gestures.drag = gestures.crop = null;
         this.lifetime?.abort();
@@ -214,6 +221,7 @@ class CanvasOverlay {
         this.gestures.waiting = null;
         clearTimeout(press.timer);
         press.restore();
+        endPress(this.gestures, press);
         if (message) this.ports.report(message, press.context);
     }
 
@@ -226,14 +234,19 @@ class CanvasOverlay {
         queueMicrotask(() => {
             if (this.gestures.waiting !== press || this.installed !== context) return;
             if (!same(this.ports.context(), context)) return;
-            this.release();
-            if (press.document !== context.document) return;
-            const reshaped =
-                (press.key.startsWith('#') && treeShape(context.graph) !== press.shape) ||
-                (ordinalKey(press.key) && ordinalShape(context.graph) !== press.ordinals);
-            const start = reshaped ? undefined : this.gestures.starts.get(press.key);
-            if (start) start(press);
-            else this.ports.report(say('canvas.select-again'), context);
+            this.gestures.waiting = null;
+            clearTimeout(press.timer);
+            press.restore();
+            // Taken still down, its part carries it on; otherwise it ends here.
+            if (press.document === context.document) {
+                const reshaped =
+                    (press.key.startsWith('#') && treeShape(context.graph) !== press.shape) ||
+                    (ordinalKey(press.key) && ordinalShape(context.graph) !== press.ordinals);
+                const start = reshaped ? undefined : this.gestures.starts.get(press.key);
+                if (start) start(press);
+                else this.ports.report(say('canvas.select-again'), context);
+            }
+            if (!press.carrier) endPress(this.gestures, press);
         });
     }
 }

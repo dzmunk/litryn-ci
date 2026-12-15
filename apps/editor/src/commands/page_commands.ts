@@ -4,8 +4,10 @@
 import { MOST_COLUMNS, parseLength, typedUnit } from '../edits/pages';
 import { refusal, say } from '../messages/say';
 import type { FlowField, PublishingChange } from '../protocol';
+import type { EditorState } from '../state/slices';
+import { loadPart } from '../state/code_parts';
 import { change, refused } from './property_commands';
-import type { CommandContext, CommandSpec } from './registry';
+import type { Availability, CommandContext, CommandSpec } from './registry';
 
 /** A paginate field as Properties writes it: a length spelled with its unit, the named paper
  * (`0` for none, `1` to `8`), a number of columns, or `true`/`false` for column balance. */
@@ -71,12 +73,60 @@ function setNumbering(context: CommandContext, arg: unknown) {
     );
 }
 
+// Headers and footers as Insert and Properties write them, a part of their own: the first view
+// draws only Insert's labels and the section's header.
+const margins = () => loadPart(() => import('./margin_text_commands'));
+
+const hasDocument = (state: EditorState): Availability =>
+    state.model.publishing?.graph.outcome === 0 || say('pages.margin-text-none');
+
 export const pagePropertySpecs: readonly CommandSpec[] = [
-    { id: 'paginate.set', label: 'Set Paginate Property', scope: 'application', run: setPaginate },
+    {
+        id: 'page.set-margin-text',
+        label: 'Set Header or Footer',
+        scope: 'application',
+        shows: false,
+        run: (context, arg) => margins().then((m) => m.setMarginText(context, arg)),
+    },
+    {
+        id: 'insert.page-number',
+        label: 'Page Number',
+        scope: 'application',
+        menuTest: 'menu.page-number',
+        shows: false,
+        available: hasDocument,
+        run: (context) => margins().then((m) => m.insertPageNumber(context)),
+    },
+    {
+        id: 'insert.header',
+        label: 'Header',
+        scope: 'application',
+        menuTest: 'menu.header',
+        shows: false,
+        available: hasDocument,
+        run: (context) => margins().then((m) => m.insertMarginText(context, 'header')),
+    },
+    {
+        id: 'insert.footer',
+        label: 'Footer',
+        scope: 'application',
+        menuTest: 'menu.footer',
+        shows: false,
+        available: hasDocument,
+        run: (context) => margins().then((m) => m.insertMarginText(context, 'footer')),
+    },
+    {
+        id: 'paginate.set',
+        label: 'Set Paginate Property',
+        scope: 'application',
+        shows: false,
+        run: setPaginate,
+    },
     {
         id: 'page.set-numbering',
         label: 'Set Page Numbering',
         scope: 'application',
+        shows: false,
         run: setNumbering,
     },
 ];

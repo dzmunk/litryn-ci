@@ -149,7 +149,7 @@ litryn_result litryn_typography_collect_heading(builder *b, litryn_authored_hand
     litryn_authored_node_info body;
     TRY(litryn_authored_result_node(b->request->authored, out->body, &body));
     if (body.kind != LITRYN_AUTHORED_CONTENT || body.entry_count != 0 ||
-        body.reference_count != 0 || own_issue(body) || body.child_count == 0)
+        body.reference_count != 0 || own_issue(body))
     {
         return structure_error(b, out->body);
     }
@@ -400,6 +400,75 @@ litryn_result litryn_typography_collect_quote(builder *b, litryn_authored_handle
     TRY(litryn_typography_collect_for(b, "quote", 0, "", node, out->own_style,
                                       &out->paragraph_defaults, &out->paragraph_style, NULL));
     return litryn_typography_indent_after_of(b, node, "quote", 0, "", out->own_style, NULL, out);
+}
+
+/* \\title{…} and \\author{…} (LANGUAGE "\\title, \\author"): a block, as \\block is, whose
+ * paragraphs take its `for: \\title` or `for: \\author` styles and own `style:`, and what they
+ * leave unset its built-in look: centred, a title at twice the inherited size with 12pt after it,
+ * an author with 4pt; the last of a title block has 24pt after it (layout reads `title_after`). */
+litryn_result litryn_typography_collect_title(builder *b, litryn_authored_handle node, bool author,
+                                              shape *out)
+{
+    static const char *const keys[] = {"style", NULL};
+    litryn_authored_handle values[1];
+    out->own_classes = OWN_ALL;
+    out->takes_indent_after = true;
+    TRY(litryn_typography_native_options(b, node, out, keys, values, true));
+    if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
+    {
+        return LITRYN_OK;
+    }
+    out->own_style = values[0];
+    if (out->body_entry == LITRYN_TYPOGRAPHY_NONE)
+    {
+        return structure_error(b, node);
+    }
+    litryn_authored_node_info body;
+    TRY(litryn_authored_result_node(b->request->authored, out->body, &body));
+    if (body.kind != LITRYN_AUTHORED_CONTENT || body.entry_count != 0 ||
+        body.reference_count != 0 || own_issue(body))
+    {
+        return structure_error(b, out->body);
+    }
+    const char *command = author ? "author" : "title";
+    out->style = out->paragraph = out->container = true;
+    out->semantic = author ? LITRYN_TYPOGRAPHY_SEMANTIC_AUTHOR : LITRYN_TYPOGRAPHY_SEMANTIC_TITLE;
+    TRY(litryn_typography_collect_for(b, command, 0, "", node, out->own_style,
+                                      &out->paragraph_defaults, &out->paragraph_style,
+                                      out->look_set));
+    if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
+    {
+        return LITRYN_OK;
+    }
+    if (!author)
+    {
+        out->look = (litryn_typography_look){.size = {2, 1}};
+    }
+    const unsigned after = 1u << LITRYN_PUBLISHING_SPACE_AFTER;
+    out->title_after = !(out->paragraph_defaults.specified & after);
+    /* In parts of an inch (litryn_typography_space_look): 12pt after a title, 4pt after an author.
+     */
+    litryn_typography_space_look(&out->paragraph_defaults, 0, author ? 18 : 6);
+    if (!out->align_written && b->request->publishing)
+    {
+        if (!out->paragraph_composition.present)
+        {
+            litryn_composition_resolution resolved;
+            TRY(litryn_typography_scope_composition(b, NULL, litryn_authored_handle_null(),
+                                                    &resolved));
+            if (resolved.outcome != LITRYN_DOCUMENT_CONFIG_RESOLVED)
+            {
+                return refuse(b, LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE, resolved.subject,
+                              LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
+            }
+            out->paragraph_composition = resolved.spec;
+            out->paragraph_composition.present = out->paragraph_composition.optimized = true;
+        }
+        out->paragraph_composition.justify = false;
+        out->paragraph_composition.placement = LITRYN_COMPOSITION_PLACE_CENTER;
+        litryn_composition_settle(&out->paragraph_composition);
+    }
+    return litryn_typography_indent_after_of(b, node, command, 0, "", out->own_style, NULL, out);
 }
 
 /* \\list(kind:, start:, numbering:, style:){\\item{...} ...}. Numbering lives in the index; its
@@ -696,25 +765,34 @@ litryn_result litryn_typography_collect_literal_command(builder *b, litryn_autho
     {
         return structure_error(b, out->body_entry == LITRYN_TYPOGRAPHY_NONE ? node : out->body);
     }
-    return litryn_typography_literal_scope(b, node, listing, out);
+    return litryn_typography_literal_scope(b, node, listing, true, out);
 }
 
 /* Verb's or verbatim's shape, for its source form (`node`) or doc.verb and doc.verbatim (a null
- * `node`, no own style): the `verb` text style, or the `verbatim` paragraph scope. */
+ * `node`, no own style): the `verb` text style, or the `verbatim` paragraph scope. Without `code`
+ * its bytes stand literal in the text's own style: no code's look, and no style for code. */
 litryn_result litryn_typography_literal_scope(builder *b, litryn_authored_handle node, bool listing,
-                                              shape *out)
+                                              bool code, shape *out)
 {
     out->style = true;
     out->literal = listing ? LITRYN_TYPOGRAPHY_LITERAL_LISTING : LITRYN_TYPOGRAPHY_LITERAL_CODE;
+    out->paragraph = listing;
+    if (code)
+    {
+        out->look = (litryn_typography_look){.size = {17, 20}, .code = true};
+        TRY(litryn_typography_collect_for(b, listing ? "verbatim" : "verb", 0, "", node,
+                                          out->own_style, listing ? &out->paragraph_defaults : NULL,
+                                          listing ? &out->paragraph_style : NULL, out->look_set));
+    }
     if (!listing)
     {
-        return litryn_typography_collect_for(b, "verb", 0, "", node, out->own_style, NULL, NULL,
-                                             NULL);
+        return LITRYN_OK;
     }
-    out->paragraph = true;
-    TRY(litryn_typography_collect_for(b, "verbatim", 0, "", node, out->own_style,
-                                      &out->paragraph_defaults, &out->paragraph_style, NULL));
-    TRY(litryn_typography_indent_after_of(b, node, "verbatim", 0, "", out->own_style, NULL, out));
+    if (code)
+    {
+        TRY(litryn_typography_indent_after_of(b, node, "verbatim", 0, "", out->own_style, NULL,
+                                              out));
+    }
     const bool declared = out->paragraph_style && out->paragraph_style[0];
     const char *id = out->paragraph_style;
     if (b->request->publishing)
@@ -767,8 +845,7 @@ litryn_result litryn_typography_collect_equation(builder *b, litryn_authored_han
     if (b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED &&
         litryn_authored_handle_is_valid(values[5]))
     {
-        static const char *const aligns[] = {"start", "center", "end", NULL};
-        TRY(litryn_typography_table_word(b, values[5], aligns, &align));
+        TRY(litryn_typography_align_word(b, values[5], &align));
     }
     unsigned span = 0;
     if (b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED &&
@@ -872,6 +949,7 @@ litryn_result litryn_typography_equation_paragraph(builder *b, litryn_authored_h
                                          &out->paragraph_defaults, &out->paragraph_style, NULL));
     TRY(litryn_typography_indent_after_of(b, node, "equation", 0, "", out->own_style, own_id, out));
     litryn_publishing_paragraph *p = &out->paragraph_defaults;
+    litryn_typography_space_look(p, 12, 6);
     p->specified |= 1u << LITRYN_PUBLISHING_TAB_STOPS | 1u << LITRYN_PUBLISHING_FIRST_INDENT;
     p->first_indent = (litryn_quantity_length){.absolute = {0, 1, false}, .em = {0, 1, false}};
     /* An end stop's length is a share of the measure: half of it for the maths (tab_stop.h). */

@@ -48,6 +48,15 @@ typedef struct frame
     litryn_content_reference reference;
 } frame;
 
+/* A block's body being realized (LANGUAGE "Empty blocks"). */
+typedef struct open_body
+{
+    litryn_flow_owner owner;
+    litryn_authored_handle node; /* Null for one Lua made. */
+    size_t context, depth;
+    litryn_text_flow_mark mark;
+} open_body;
+
 typedef struct builder
 {
     const litryn_content_realize_request *request;
@@ -62,6 +71,7 @@ typedef struct builder
     /* The occurrence of the generated row being realized (doc.row, LANGUAGE §8), or SIZE_MAX:
      * each of its children is one of its cells. */
     size_t generated_row;
+    litryn_vector bodies; /* The open bodies that hold a line when they show nothing. */
 
     /* A figure whose caption is written first: its object, placed when its picture is reached. */
     struct
@@ -322,14 +332,80 @@ static litryn_result occurrence_core(builder *b, size_t occurrence, litryn_autho
     return LITRYN_OK;
 }
 
-/* Whether a Content is the body of a table's written \cell, an \item or a note (LANGUAGE §8),
- * which holds a caret line when empty. */
-static litryn_result holder_body(builder *b, const frame *f, bool *out)
+/* One generated, read-only line of a no-break space. */
+static litryn_result blank_line(builder *b, size_t occurrence, size_t context)
 {
+    static const unsigned char space[] = {0xc2, 0xa0};
+    const litryn_typography_fragment fragment = {
+        .owner = {.domain = LITRYN_FLOW_GENERATED, .occurrence = occurrence},
+        .text = litryn_authored_handle_null(),
+        .context = context};
+    return litryn_text_flow_generated_paragraph(&b->flow, &fragment, space, sizeof(space),
+                                                sizeof(space));
+}
+
+/* Whether an occurrence is the body of a block that holds one line when it shows nothing
+ * (LANGUAGE "Empty blocks"): a story's Content, the body of a heading, caption, item, quote,
+ * \\block, note or written \\cell, or a heading or item Lua made. */
+static litryn_result holds_line(builder *b, const frame *f, bool *out)
+{
+    *out = false;
+    if (!f->authored)
+    {
+        *out = f->content.kind == LITRYN_CONTENT_HEADING || f->content.kind == LITRYN_CONTENT_ITEM;
+        return LITRYN_OK;
+    }
+    if (f->invocation || f->shape.info.kind != LITRYN_AUTHORED_CONTENT)
+    {
+        return LITRYN_OK;
+    }
+    if (f->parent == SIZE_MAX)
+    {
+        *out =
+            b->request->document && b->request->document->publishing && !f->shape.info.issue_count;
+        return LITRYN_OK;
+    }
     litryn_authored_core_form core;
     TRY(occurrence_core(b, f->parent, &core));
-    *out = core == LITRYN_AUTHORED_CORE_CELL || core == LITRYN_AUTHORED_CORE_ITEM ||
-           core == LITRYN_AUTHORED_CORE_NOTE;
+    *out = core == LITRYN_AUTHORED_CORE_HEADING || core == LITRYN_AUTHORED_CORE_CAPTION ||
+           core == LITRYN_AUTHORED_CORE_ITEM || core == LITRYN_AUTHORED_CORE_BLOCK ||
+           core == LITRYN_AUTHORED_CORE_NOTE || core == LITRYN_AUTHORED_CORE_CELL;
+    return LITRYN_OK;
+}
+
+/* The bodies entered at `depth` or deeper end: one that showed nothing holds the caret's place. */
+static litryn_result end_bodies(builder *b, size_t depth)
+{
+    while (b->bodies.length &&
+           ((const open_body *)b->bodies.data)[b->bodies.length - 1].depth >= depth)
+    {
+        const open_body ended = ((const open_body *)b->bodies.data)[--b->bodies.length];
+        if (!litryn_text_flow_body_empty(&b->flow, ended.mark))
+        {
+            continue;
+        }
+        b->flow.flow_context = ended.context;
+        b->flow.flow_owner = litryn_authored_handle_null();
+        b->flow.identity = (litryn_flow_owner){.domain = LITRYN_FLOW_MIXED};
+        TRY(litryn_text_flow_context(&b->flow, ended.context));
+        litryn_authored_origin whole = {0};
+        if (litryn_authored_handle_is_valid(ended.node))
+        {
+            TRY(whole_origin(b, ended.node, &whole));
+        }
+        if (whole.length >= 2)
+        {
+            const litryn_authored_origin inside = {.source_entry = whole.source_entry,
+                                                   .start = whole.start + 1,
+                                                   .role = LITRYN_AUTHORED_ORIGIN_WHOLE};
+            TRY(litryn_text_flow_empty_body(&b->flow, ended.mark, ended.owner, ended.node,
+                                            ended.context, inside));
+        }
+        else if (!ended.mark.open)
+        {
+            TRY(blank_line(b, ended.owner.occurrence, ended.context));
+        }
+    }
     return LITRYN_OK;
 }
 
@@ -358,12 +434,7 @@ static litryn_result empty_cell(builder *b, const frame *f, litryn_content_occur
     {
         return LITRYN_OK;
     }
-    static const unsigned char space[] = {0xc2, 0xa0};
-    const litryn_typography_fragment fragment = {.owner = generated_owner(occurrence),
-                                                 .text = litryn_authored_handle_null(),
-                                                 .context = f->context};
-    return litryn_text_flow_generated_paragraph(&b->flow, &fragment, space, sizeof(space),
-                                                sizeof(space));
+    return blank_line(b, occurrence.owner.occurrence, f->context);
 }
 
 /* The context a numbered element's generated label is set in: its label style's (LANGUAGE §8),
@@ -391,6 +462,22 @@ static litryn_result generated_shape_text(builder *b, const frame *f,
     return status;
 }
 
+/* Whether a contents of shape `f` lists `e`, and something of it to list. */
+static bool contents_lists(const litryn_typography_shape *f, const litryn_semantic_entry *e)
+{
+    const bool tables = f->contents_of == LITRYN_TYPOGRAPHY_CONTENTS_TABLES;
+    const bool figures = f->contents_of == LITRYN_TYPOGRAPHY_CONTENTS_FIGURES;
+    const litryn_semantic_kind listed = tables    ? LITRYN_SEMANTIC_TABLE
+                                        : figures ? LITRYN_SEMANTIC_FIGURE
+                                                  : LITRYN_SEMANTIC_HEADING;
+    /* A heading with no text has no entry, numbered or not. */
+    return e->kind == listed && e->reading && e->listed && (e->number[0] || e->title[0]) &&
+           (listed != LITRYN_SEMANTIC_HEADING || e->title[0]) &&
+           (!figures ||
+            (e->numbered && !strcmp(e->figure_kind, f->contents_kind ? f->contents_kind : ""))) &&
+           (tables || figures || e->level <= f->contents_depth);
+}
+
 /* One generated paragraph per reading-order heading, or table, in logical order. Non-reading
  * stories take no contents entry; the bytes are copied index text, never markup. */
 static litryn_result generated_contents(builder *b, const frame *f,
@@ -400,32 +487,47 @@ static litryn_result generated_contents(builder *b, const frame *f,
         b->type_request.semantics ? b->type_request.semantics
                                   : litryn_publishing_semantics(b->type_request.publishing);
     const litryn_semantic_entry *entries = index->entries.data;
-    const litryn_typography_fragment fragment = {.owner = generated_owner(occurrence),
-                                                 .text = litryn_authored_handle_null(),
-                                                 .context = f->context};
+    const litryn_typography_fragment whole = {.owner = generated_owner(occurrence),
+                                              .text = litryn_authored_handle_null(),
+                                              .context = f->context};
+    /* Headings' entries indent from the first level listed. */
+    const bool levels = f->shape.contents_of == LITRYN_TYPOGRAPHY_CONTENTS_HEADINGS;
+    unsigned first = 0;
+    TRY(charge(b, LITRYN_FLOW_LIMIT_VISITS, levels ? index->entries.length : 0));
+    for (size_t i = 0; levels && i < index->entries.length; ++i)
+    {
+        if (contents_lists(&f->shape, &entries[i]) && (!first || entries[i].level < first))
+        {
+            first = entries[i].level;
+        }
+    }
+    size_t contexts[7] = {0}; /* Each level's, made where first listed; zero, the root's, none. */
     for (size_t i = 0; i < index->entries.length; ++i)
     {
         TRY(charge(b, LITRYN_FLOW_LIMIT_VISITS, 1));
         const litryn_semantic_entry *e = &entries[i];
-        const bool tables = f->shape.contents_of == LITRYN_TYPOGRAPHY_CONTENTS_TABLES;
-        const bool figures = f->shape.contents_of == LITRYN_TYPOGRAPHY_CONTENTS_FIGURES;
-        const litryn_semantic_kind listed = tables    ? LITRYN_SEMANTIC_TABLE
-                                            : figures ? LITRYN_SEMANTIC_FIGURE
-                                                      : LITRYN_SEMANTIC_HEADING;
-        if (e->kind != listed || !e->reading || !e->listed ||
-            (figures &&
-             (!e->numbered ||
-              strcmp(e->figure_kind, f->shape.contents_kind ? f->shape.contents_kind : ""))) ||
-            (!tables && !figures && e->level > f->shape.contents_depth))
+        if (!contents_lists(&f->shape, e))
         {
             continue;
         }
+        litryn_typography_fragment fragment = whole;
+        if (levels && e->level < sizeof(contexts) / sizeof(*contexts))
+        {
+            if (!contexts[e->level])
+            {
+                TRY(litryn_typography_contents_entry(
+                    &b->typography, f->authored ? f->node : litryn_authored_handle_null(),
+                    f->context, &f->shape, e->level, e->level - first, &contexts[e->level]));
+                if (b->typography.resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
+                {
+                    return LITRYN_OK;
+                }
+            }
+            fragment.context = contexts[e->level];
+            TRY(litryn_text_flow_context(&b->flow, fragment.context));
+        }
         const size_t title = strlen(e->number) + (e->number[0] ? 1 : 0);
         const size_t n = title + strlen(e->title);
-        if (!n)
-        {
-            continue; /* An empty title has nothing to list. */
-        }
         /* The line, its number then its title, after the builder's generated text, which it
          * leaves as it found it. */
         litryn_vector *text = &b->typography.generated;
@@ -480,8 +582,9 @@ static litryn_result set_paragraph(builder *b, litryn_text_paragraph *p,
     return LITRYN_OK;
 }
 
-/* The paragraph `back` from the last keeps with the one after it, if it is at `first` or later. */
-static litryn_result keep_with_next(builder *b, size_t back, size_t first)
+/* The paragraph `back` from the last keeps with the one after it, if it is at `first` or later,
+ * with its own space after when `spaced`. */
+static litryn_result keep_with_next(builder *b, size_t back, size_t first, bool spaced)
 {
     if (b->flow.result->paragraphs.length >= back + first)
     {
@@ -491,6 +594,12 @@ static litryn_result keep_with_next(builder *b, size_t back, size_t first)
         litryn_publishing_paragraph kept = *p->paragraph_defaults;
         kept.keep_with_next = 1;
         kept.specified |= 1u << LITRYN_PUBLISHING_KEEP_WITH_NEXT;
+        if (!spaced)
+        {
+            kept.lengths[LITRYN_PUBLISHING_SPACE_AFTER] =
+                (litryn_quantity_length){.absolute = {0, 1, false}, .em = {0, 1, false}};
+            kept.specified |= 1u << LITRYN_PUBLISHING_SPACE_AFTER;
+        }
         return set_paragraph(b, p, &kept);
     }
     return LITRYN_OK;
@@ -758,60 +867,21 @@ static litryn_result enter(builder *b, frame *f)
     f->entered = true;
     if (cell_blank)
     {
-        static const unsigned char space[] = {0xc2, 0xa0};
-        const litryn_typography_fragment fragment = {.owner = generated_owner(occurrence),
-                                                     .text = litryn_authored_handle_null(),
-                                                     .context = f->context};
-        TRY(litryn_text_flow_generated_paragraph(&b->flow, &fragment, space, sizeof(space),
-                                                 sizeof(space)));
+        TRY(blank_line(b, occurrence.owner.occurrence, f->context));
     }
     if (persistent_empty)
     {
-        TRY(litryn_text_flow_persistent_empty(&b->flow, occurrence.owner, f->node, f->context,
-                                              marker_origin));
-    }
-    else if (f->authored && !f->invocation && b->request->document &&
-             b->request->document->publishing && f->shape.info.kind == LITRYN_AUTHORED_CONTENT &&
-             !f->shape.info.child_count && !f->shape.info.issue_count)
-    {
-        /* A story with no Content offers one transient caret line, and so does the empty body
-         * of the \block wrapping all of its text (LANGUAGE §6), of a table's \cell, of an
-         * \item and of a note (§8), whose marker or label stands before it. The braces hold no
-         * marker; typing inserts between them through the ordinary gap planner. */
-        litryn_authored_origin wrapper = {0};
-        bool holder = false;
-        TRY(holder_body(b, f, &holder));
-        if (holder)
-        {
-            TRY(whole_origin(b, f->node, &wrapper));
-        }
-        else if (f->parent != SIZE_MAX)
-        {
-            litryn_publishing_view view;
-            TRY(litryn_publishing_get(b->request->document->publishing, &view));
-            if (b->request->document->story < view.story_count)
-            {
-                wrapper = view.stories[b->request->document->story].text_body;
-            }
-        }
-        for (size_t i = 0;
-             (f->parent == SIZE_MAX || wrapper.length) && i < f->shape.info.origin_count; ++i)
-        {
-            TRY(charge(b, LITRYN_FLOW_LIMIT_VISITS, 1));
-            litryn_authored_origin origin;
-            TRY(litryn_authored_result_origin(b->type_request.authored, f->node, i, &origin));
-            if (origin.role == LITRYN_AUTHORED_ORIGIN_WHOLE && origin.length >= 2 &&
-                (f->parent == SIZE_MAX ||
-                 (origin.start == wrapper.start && origin.length == wrapper.length)))
-            {
-                marker_origin = (litryn_authored_origin){.source_entry = origin.source_entry,
-                                                         .start = origin.start + 1,
-                                                         .role = origin.role};
-                TRY(litryn_text_flow_empty_story(&b->flow, occurrence.owner, f->node, f->context,
-                                                 marker_origin));
-                break;
-            }
-        }
+        /* First in an item or a labelled block it is that label's line, where the first letter
+         * typed goes. */
+        const open_body *body =
+            b->bodies.length ? &((const open_body *)b->bodies.data)[b->bodies.length - 1] : NULL;
+        const bool labelled = body && body->mark.open && body->mark.paragraphs &&
+                              b->flow.paragraph != SIZE_MAX &&
+                              litryn_text_flow_body_empty(&b->flow, body->mark);
+        TRY(labelled ? litryn_text_flow_empty_body(&b->flow, body->mark, occurrence.owner, f->node,
+                                                   f->context, marker_origin)
+                     : litryn_text_flow_persistent_empty(&b->flow, occurrence.owner, f->node,
+                                                         f->context, marker_origin));
     }
     else if (f->shape.heading_level)
     {
@@ -988,7 +1058,7 @@ static litryn_result enter(builder *b, frame *f)
         object_spans(b, f->shape.object_span);
         if (f->shape.figure_keep)
         {
-            TRY(keep_with_next(b, 1, 0));
+            TRY(keep_with_next(b, 1, 0, false));
         }
     }
     else if (f->shape.figure_visual && b->late.pending)
@@ -1005,7 +1075,7 @@ static litryn_result enter(builder *b, frame *f)
             late->object_clip, late->object_place, late->object_nudged ? late->object_nudge : NULL,
             &late->object_wrap));
         object_spans(b, late->object_span);
-        TRY(keep_with_next(b, 2, b->late.first));
+        TRY(keep_with_next(b, 2, b->late.first, true));
     }
     else if (f->shape.contents_of)
     {
@@ -1063,7 +1133,22 @@ static litryn_result enter(builder *b, frame *f)
             ++b->report.work.fragments;
         }
     }
-    return f->authored ? empty_cell(b, f, occurrence) : LITRYN_OK;
+    if (f->authored)
+    {
+        TRY(empty_cell(b, f, occurrence));
+    }
+    bool holds = false;
+    TRY(holds_line(b, f, &holds));
+    if (holds)
+    {
+        const open_body entered = {.owner = occurrence.owner,
+                                   .node = f->node,
+                                   .context = f->context,
+                                   .depth = f->depth,
+                                   .mark = litryn_text_flow_mark_body(&b->flow)};
+        TRY(litryn_vector_append(&b->bodies, &entered, 1));
+    }
+    return LITRYN_OK;
 }
 
 /* Whether a paragraph's context is `context` or within it. */
@@ -1242,6 +1327,7 @@ static litryn_result walk(builder *b, size_t initial_context)
                                      : top->content.child_count;
             if (top->next >= count)
             {
+                TRY(end_bodies(b, top->depth));
                 if ((!top->authored && top->content.kind == LITRYN_CONTENT_HEADING) ||
                     (top->authored && top->shape.heading_level))
                 {
@@ -1341,6 +1427,10 @@ static litryn_result walk_assembly(builder *b, size_t initial)
     {
         litryn_assembly_event e;
         TRY(litryn_content_assembly_event(assembly, i, &e));
+        /* A gap is in its parent's body, whose occurrence its event names. */
+        TRY(end_bodies(b, e.kind == LITRYN_ASSEMBLY_ENTER || e.kind == LITRYN_ASSEMBLY_HEADING_END
+                              ? e.depth
+                              : e.depth + 1));
         const litryn_content_occurrence *occurrences = b->result->occurrences.data;
         if (e.parent != SIZE_MAX && e.parent >= b->result->occurrences.length)
         {
@@ -1408,6 +1498,7 @@ static litryn_result walk_assembly(builder *b, size_t initial)
         }
         TRY(enter(b, &f));
     }
+    TRY(end_bodies(b, 0));
     TRY(litryn_text_flow_finish(&b->flow));
     return mark_edges(b);
 }
@@ -1417,6 +1508,7 @@ static litryn_result build(builder *b, litryn_allocator allocator)
     TRY(litryn_vector_init(&b->bindings, allocator, sizeof(litryn_content_binding),
                            _Alignof(litryn_content_binding)));
     TRY(litryn_vector_init(&b->stack, allocator, sizeof(frame), _Alignof(frame)));
+    TRY(litryn_vector_init(&b->bodies, allocator, sizeof(open_body), _Alignof(open_body)));
     TRY(bindings(b));
     b->typography.resolution.subject = litryn_authored_handle_null();
     b->typography.resolution.property = LITRYN_TYPOGRAPHY_PROPERTY_COUNT;
@@ -1649,6 +1741,7 @@ static litryn_result realize(litryn_allocator allocator,
     litryn_held_text_destroy(&b.typography.names);
     litryn_vector_destroy(&b.typography.field_calls);
     litryn_vector_destroy(&b.stack);
+    litryn_vector_destroy(&b.bodies);
     litryn_vector_destroy(&b.bindings);
     litryn_vector_destroy(&b.flow.log);
     b.report.work.allocations = result->allocations;

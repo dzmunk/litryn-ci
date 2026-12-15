@@ -398,15 +398,18 @@ static litryn_result runtime_refusal(coordinator *c, const litryn_luajit_view *v
     return s;
 }
 
-/* Declarations are data: refused before setup runs. */
+/* Declarations are data: refused before setup runs, located at the part in error with the
+ * problem of its kind. */
 static void manifest_refusal(coordinator *c, litryn_command_manifest_outcome outcome,
-                             litryn_authored_origin origin, const char *message)
+                             litryn_authored_origin origin)
 {
     c->report.outcome = LITRYN_DOCUMENT_MANIFEST;
     c->report.manifest = outcome;
-    c->report.origin = origin;
-    c->report.has_origin = true;
-    said(c, message);
+    located(c, origin,
+            outcome == LITRYN_COMMAND_MANIFEST_DUPLICATE ? LITRYN_PUBLISHING_HINT_DECLARATION_NAME
+            : outcome == LITRYN_COMMAND_MANIFEST_NAME || outcome == LITRYN_COMMAND_MANIFEST_LIMIT
+                ? LITRYN_PUBLISHING_HINT_COMMAND_DECLARATION
+                : LITRYN_PUBLISHING_HINT_COMMAND_FORM);
 }
 
 /* The first \\lua island at or below h, by children and entries, within a small bound: a
@@ -512,6 +515,8 @@ static litryn_publishing_hint typography_hint(litryn_typography_outcome t)
             return LITRYN_PUBLISHING_HINT_LIST_MARKER;
         case LITRYN_TYPOGRAPHY_LIST_DEPTH:
             return LITRYN_PUBLISHING_HINT_MISPLACED; /* Listed as 2002 where it stands in. */
+        case LITRYN_TYPOGRAPHY_ALIGN_SPINE:
+            return LITRYN_PUBLISHING_HINT_ALIGN_SPINE;
         case LITRYN_TYPOGRAPHY_NOTE_BOX:
             return LITRYN_PUBLISHING_HINT_NOTE_BOX;
         case LITRYN_TYPOGRAPHY_RESOLVED:
@@ -610,8 +615,17 @@ static litryn_result located_refusal(coordinator *c, litryn_authored_handle at)
     {
         return LITRYN_OK;
     }
-    const litryn_typography_outcome t = c->report.realization.typography_outcome;
+    const litryn_content_realize_report *x = &c->report.realization;
+    const litryn_typography_outcome t = x->typography_outcome;
     litryn_publishing_hint hint = typography_hint(t);
+    if (!t && !litryn_authored_handle_is_valid(at) && x->has_occurrence &&
+        x->outcome == LITRYN_CONTENT_REALIZE_UNSUPPORTED_TEXT &&
+        x->subject.owner.domain == LITRYN_FLOW_AUTHORED)
+    {
+        /* Text whose flow refuses it where it stands (a `\\blankline` in a heading): at it. */
+        at = x->subject.authored;
+        hint = LITRYN_PUBLISHING_HINT_MISPLACED;
+    }
     if (!litryn_authored_handle_is_valid(at))
     {
         /* What a call's Lua made, refused where its spelling was read: at the call. */
@@ -1074,6 +1088,7 @@ static litryn_result stand_in(coordinator *c)
     static const char label[] = "Needs trust";
     litryn_content_outcome outcome = LITRYN_CONTENT_BUILT;
     litryn_content_handle text, strong, gap, source, call, parts[3];
+    const litryn_content_setting literal = LITRYN_CONTENT_STAND_IN;
     const bool blocks = c->returns == LITRYN_COMMAND_RETURNS_BLOCKS;
 #define BUILT(call) \
     (s == LITRYN_OK && outcome == LITRYN_CONTENT_BUILT && ((s = (call)) == LITRYN_OK))
@@ -1084,7 +1099,7 @@ static litryn_result stand_in(coordinator *c)
         BUILT(litryn_content_text(builder, (const unsigned char *)" ", 1, &outcome, &gap)) &&
         BUILT(litryn_content_text(builder, bytes, whole.length, &outcome, &source)) &&
         BUILT(litryn_content_native(builder, blocks ? LITRYN_CONTENT_VERBATIM : LITRYN_CONTENT_VERB,
-                                    &source, 1, NULL, 0, &outcome, &call)))
+                                    &source, 1, &literal, 1, &outcome, &call)))
     {
         parts[0] = strong;
         parts[1] = blocks ? call : gap;
@@ -1287,13 +1302,14 @@ static litryn_result problem_stand_in(coordinator *c)
         s = litryn_content_builder_command(builder, &provenance);
     }
     litryn_content_outcome outcome = LITRYN_CONTENT_BUILT;
+    const litryn_content_setting literal = LITRYN_CONTENT_STAND_IN;
     litryn_content_handle text, root;
     litryn_content_value *value = NULL;
 #define BUILT(call) \
     (s == LITRYN_OK && outcome == LITRYN_CONTENT_BUILT && ((s = (call)) == LITRYN_OK))
     if (length ? BUILT(litryn_content_text(builder, bytes, shown, &outcome, &text)) &&
-                     BUILT(litryn_content_native(builder, LITRYN_CONTENT_VERB, &text, 1, NULL, 0,
-                                                 &outcome, &root))
+                     BUILT(litryn_content_native(builder, LITRYN_CONTENT_VERB, &text, 1, &literal,
+                                                 1, &outcome, &root))
                : BUILT(litryn_content_sequence(builder, NULL, 0, &outcome, &root)))
     {
         if (BUILT(litryn_content_finish(builder, root, &outcome, &value)))
@@ -2143,6 +2159,15 @@ static litryn_result evaluate(coordinator *c)
         }
         return LITRYN_OK;
     }
+    const litryn_composition_placement at = c->report.composition.spec.placement;
+    if (at == LITRYN_COMPOSITION_PLACE_OUTSIDE || at == LITRYN_COMPOSITION_PLACE_INSIDE)
+    {
+        /* The document's style is running text's. */
+        c->report.outcome = LITRYN_DOCUMENT_COMPOSITION;
+        located(c, c->report.composition.origins[LITRYN_COMPOSITION_ALIGNMENT],
+                LITRYN_PUBLISHING_HINT_ALIGN_SPINE);
+        return LITRYN_OK;
+    }
     c->result->composition = c->report.composition.spec;
     s = litryn_composition_amounts_intern(c->allocator, &c->report.composition,
                                           &c->result->work.context.flow, &c->result->protrusion);
@@ -2197,7 +2222,7 @@ static litryn_result evaluate(coordinator *c)
     }
     if (declared.outcome != LITRYN_COMMAND_MANIFEST_VALID)
     {
-        manifest_refusal(c, declared.outcome, declared.origin, declared.message);
+        manifest_refusal(c, declared.outcome, declared.origin);
         return LITRYN_OK;
     }
     c->declared = declared.result;

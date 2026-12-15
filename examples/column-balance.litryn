@@ -3,8 +3,7 @@
 -- does the same when that frame holds the end of its text. Balancing keeps the lines as they were
 -- broken and only moves where each column ends, keeping orphans, widows and keep-with-next.
 -- column-rule: draws a line down each gutter: a paint, a \let line or a line record.
-\document(font-size: 10pt, leading: 13pt, space-after: 4pt, orphans: 2,
-  widows: 2, size: a5, margin: 18mm)
+\document(font-size: 10pt, leading: 13pt, space-after: 4pt, size: a5, margin: 18mm)
 \let(hairline: (paint: (r: 150, g: 150, b: 150), width: 0.5pt))
 
 \paginate(notes, columns: 2, gutter: 6mm, column-balance: true, column-rule: hairline){

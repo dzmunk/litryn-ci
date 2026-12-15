@@ -573,8 +573,11 @@ litryn_result litryn_optimizer_certified_vertical(litryn_optimizer_builder *,
 bool litryn_optimizer_same_evaluation_prefix(const litryn_compose_prefix *,
                                              const litryn_compose_prefix *, bool compact);
 void litryn_optimizer_fast_destroy(litryn_optimizer_builder *);
+/* The spaces of the lines a fast search made, from first_line to end_line, against its kept ones:
+ * the lines it searched lie there. */
 litryn_result litryn_optimizer_fast_verify(litryn_optimizer_builder *,
-                                           const litryn_justification_view *);
+                                           const litryn_justification_view *, size_t first_line,
+                                           size_t end_line);
 litryn_result litryn_optimizer_fast_select(litryn_optimizer_builder *,
                                            const litryn_optimizer_state *);
 litryn_result litryn_optimizer_prepared_verify(litryn_optimizer_builder *);
@@ -638,6 +641,9 @@ litryn_result litryn_optimizer_splice_begin(litryn_optimizer_builder *, size_t *
  * build goes on with the next paragraph. */
 litryn_result litryn_optimizer_splice_finish(litryn_optimizer_builder *, size_t paragraph,
                                              bool *spliced);
+/* See litryn_paragraph_optimizer_request.hold: once the generation is complete, before it is
+ * adopted. */
+bool litryn_optimizer_lines_held(const litryn_optimizer_builder *);
 /* A complete staged generation keeps what it holds, not its doubled growth. Before adoption, so
  * its failure fails the build and adopts nothing. */
 litryn_result litryn_optimizer_reuse_seal(litryn_optimizer_builder *);
@@ -710,12 +716,13 @@ typedef struct litryn_optimizer_resume_taken
  * kept search, which had one. */
 bool litryn_optimizer_resumption_prefixed(const litryn_optimizer_resumption *, size_t state);
 
-/* How far into its paragraph the edges ending at a candidate read: its line and hyphenated word,
- * its patch and the prefixes its states begin their next lines with. */
+/* How far into its paragraph the edges ending at a candidate read: its line, its patch and the
+ * prefixes its states begin their next lines with. A hyphenation break's word is read only within
+ * the line (where it starts, for hyphenate-zone), never how far it runs. */
 size_t litryn_optimizer_fast_reach(const litryn_optimizer_builder *,
                                    const litryn_optimizer_candidate *);
-/* The earliest byte the edges starting or ending at a candidate read: its break, hyphenated word,
- * patch and its states' prefixes. */
+/* The earliest byte the edges starting or ending at a candidate read: its break, patch and its
+ * states' prefixes. */
 size_t litryn_optimizer_fast_back(const litryn_optimizer_builder *,
                                   const litryn_optimizer_candidate *);
 void litryn_optimizer_resume_destroy(litryn_optimizer_resume *);

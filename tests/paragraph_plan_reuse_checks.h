@@ -627,7 +627,10 @@ static bool plan_reuse_amounts(void)
  * one paragraph changed, the composition restores every other one from the store's last
  * generation and composes that one alone when its lines keep their count and places; a changed
  * line count composes every paragraph, as does a caller's claim the store cannot confirm: its
- * last generation followed a text whose other paragraphs differ. Each layout equals a cold one. */
+ * last generation followed a text whose other paragraphs differ. The text's last paragraph places
+ * none after it, so it is composed alone whatever lines it makes. The paragraphs before the range
+ * take their line geometry from the last layout, but under a strut it was not made with. Each
+ * layout equals a cold one. */
 static bool plan_reuse_splice(void)
 {
 #define DOCUMENT_HEAD \
@@ -642,35 +645,48 @@ static bool plan_reuse_splice(void)
         const char *text;
         bool local;
         litryn_paragraph_splice splice;
-        size_t count, was; /* The paragraphs from the second that replaced how many. */
+        size_t paragraph, count, was; /* The paragraphs from `paragraph` that replaced how many. */
     } edits[] = {
         {DOCUMENT_HEAD FIRST
          "A middle paragraph that is typed into, one letter at a time.\n\n" LAST,
-         false, LITRYN_PARAGRAPH_SPLICE_NONE, 1, 1},
+         false, LITRYN_PARAGRAPH_SPLICE_NONE, 1, 1, 1},
         {DOCUMENT_HEAD FIRST
          "A middle paragraph that is typed into, one letter at a times.\n\n" LAST,
-         true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 1, 1},
+         true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 1, 1, 1},
         {DOCUMENT_HEAD FIRST
          "A middle paragraph that is typed into, one letter at a time.\n\n" LAST,
-         true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 1, 1},
+         true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 1, 1, 1},
         /* Words enough for more lines than it had. */
         {DOCUMENT_HEAD FIRST "A middle paragraph that is typed into, one letter at a time, and "
                              "then a whole clause more, which needs lines of its own.\n\n" LAST,
-         true, LITRYN_PARAGRAPH_SPLICE_PLACEMENT, 1, 1},
+         true, LITRYN_PARAGRAPH_SPLICE_PLACEMENT, 1, 1, 1},
         {DOCUMENT_HEAD FIRST "A middle paragraph that is typed into, one letter at a time, and "
                              "then a whole clause more, which needs lines of its owns.\n\n" LAST,
-         true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 1, 1},
+         true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 1, 1, 1},
         /* Split in two where a line ends, then joined again: every line stands where it stood.
          * Split where no line ends, the first part ends a line early. */
         {DOCUMENT_HEAD FIRST "A middle paragraph that is\n\ntyped into, one letter at a time, and "
                              "then a whole clause more, which needs lines of its owns.\n\n" LAST,
-         true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 2, 1},
+         true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 1, 2, 1},
         {DOCUMENT_HEAD FIRST "A middle paragraph that is typed into, one letter at a time, and "
                              "then a whole clause more, which needs lines of its owns.\n\n" LAST,
-         true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 1, 2},
+         true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 1, 1, 2},
         {DOCUMENT_HEAD FIRST "A middle paragraph that is typed into,\n\none letter at a time, and "
                              "then a whole clause more, which needs lines of its owns.\n\n" LAST,
-         true, LITRYN_PARAGRAPH_SPLICE_PLACEMENT, 2, 1},
+         true, LITRYN_PARAGRAPH_SPLICE_PLACEMENT, 1, 2, 1},
+        /* The last paragraph: a clause more, for more lines than it had, a letter, and back to
+         * its two lines. */
+        {DOCUMENT_HEAD FIRST "A middle paragraph that is typed into,\n\none letter at a time, and "
+                             "then a whole clause more, which needs lines of its owns.\n\n" LAST
+                             ", and then a clause more at its end, for lines of its own.",
+         true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 3, 1, 1},
+        {DOCUMENT_HEAD FIRST "A middle paragraph that is typed into,\n\none letter at a time, and "
+                             "then a whole clause more, which needs lines of its owns.\n\n" LAST
+                             ", and then a clause more at its end, for lines of its owns.",
+         true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 3, 1, 1},
+        {DOCUMENT_HEAD FIRST "A middle paragraph that is typed into,\n\none letter at a time, and "
+                             "then a whole clause more, which needs lines of its owns.\n\n" LAST,
+         true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 3, 1, 1},
     };
 
 #undef LAST
@@ -712,12 +728,14 @@ static bool plan_reuse_splice(void)
         q.reuse = stale ? other : store;
         q.verify_reuse = t % 2;
         q.local_edit = stale || edits[t].local;
-        q.local_paragraph = 1;
+        q.local_paragraph = stale ? 1 : edits[t].paragraph;
         q.local_count = stale ? 1 : edits[t].count;
         q.local_was = stale ? 1 : edits[t].was;
         litryn_text_layout_report warm = {0};
         CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_OK && warm.display);
         CHECK(warm.splice == (stale ? LITRYN_PARAGRAPH_SPLICE_STORE : edits[t].splice));
+        /* The paragraphs before the range take the last layout's geometry. */
+        CHECK(!t || stale || warm.geometry_carried_lines);
         q.reuse = NULL;
         q.local_edit = false;
         litryn_text_layout_report cold = {0};
@@ -737,11 +755,39 @@ static bool plan_reuse_splice(void)
         litryn_document_destroy(document.result);
         destroy(&f);
     }
+    {
+        /* The last text again under a taller strut: every line kept, none of its geometry. */
+        fixture f;
+        CHECK(create(&f, edits[count - 1].text, 0));
+        litryn_document_report document;
+        CHECK(document_success(&f, &document));
+        litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&a)};
+        litryn_text_layout_request q = layout_input(
+            litryn_content_realization_items(litryn_document_realization(document.result)), fonts,
+            &hb);
+        q.composition = &policy;
+        q.measure = LITRYN_LAYOUT_ONE_INCH * 2;
+        q.strut = taller_strut;
+        q.reuse = store;
+        litryn_text_layout_report warm = {0};
+        CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_OK && warm.display);
+        CHECK(!warm.geometry_carried_lines);
+        q.reuse = NULL;
+        litryn_text_layout_report cold = {0};
+        CHECK(litryn_text_layout(test_allocator_make(&a), &q, &cold) == LITRYN_OK && cold.display);
+        bool equal = false;
+        CHECK(litryn_text_display_equal(warm.display, cold.display, &equal) == LITRYN_OK && equal);
+        litryn_text_display_destroy(warm.display);
+        litryn_text_display_destroy(cold.display);
+        litryn_document_destroy(document.result);
+        destroy(&f);
+    }
     litryn_paragraph_reuse_destroy(other);
     litryn_paragraph_reuse_destroy(store);
     litryn_font_opentype_destroy(fonts);
     CHECK(!a.live_count && !a.metadata_error && !fa.live_count && !fa.metadata_error);
-    printf("PASS paragraph splice: edited paragraphs composed alone equal a cold layout\n");
+    printf("PASS paragraph splice: edited paragraphs composed alone equal a cold layout, the "
+           "paragraphs before them taking the last geometry, and none under another strut\n");
     return true;
 }
 #endif

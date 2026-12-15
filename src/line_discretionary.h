@@ -47,12 +47,13 @@ typedef enum litryn_line_discretionary_trigger
     LITRYN_LINE_DISCRETIONARY_AUTOMATIC_HYPHENATION
 } litryn_line_discretionary_trigger;
 
+/* A transform is decided by its boundary, trigger and the runs either side, never by how far the
+ * word around an automatic break runs: a search resumed after an edit keeps the lines that end
+ * in a word being typed (PARAGRAPH_OPTIMIZATION "Resumed search"). */
 typedef struct litryn_line_discretionary_policy_request
 {
     size_t paragraph, line_start, boundary, trigger_start, trigger_length;
     litryn_line_discretionary_trigger trigger;
-    bool has_word_context;
-    size_t word_start, word_length;
     size_t left_transform_floor;         /* Earliest admissible consumed logical byte. */
     const litryn_typesetting_view *text; /* Borrowed logical scalar/EGC/run facts. */
     const unsigned char *logical_utf8;

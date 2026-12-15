@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inSlot, sourceBarrier } from './session_queue';
-import { type Session, disconnect } from './session_state';
+import { ChangeSet, Text } from '@codemirror/state';
+import { say } from '../messages/say';
+import { querySourceAt } from './session_queries';
+import { inSlot, queueSource, sourceBarrier } from './session_queue';
+import { type Session, disconnect, releaseWaits } from './session_state';
 
 // The session's timers (completion of pending pages) are the page's window's.
 Object.assign(globalThis, { window: globalThis });
@@ -14,6 +17,7 @@ function session(): Session {
         busy: false,
         disconnected: false,
         pending: [],
+        following: [],
         pendingBytes: 0,
         wantedRender: false,
         queryWaiters: [],
@@ -57,6 +61,34 @@ test('a wait for the session goes on when the query holding it ends, the shell u
     assert.equal(s.state.barrierWaiters.length, 0);
 });
 
+test('a read that waited behind an edit is not sent once its revision is replaced', async () => {
+    const s = session();
+    const at = { document: 'd', revision: '1' };
+    const sent: string[] = [];
+    const target = Array(10).fill('0') as string[];
+    Object.assign(s.deps, {
+        post: async (route: string, body: { revision: string }) => {
+            sent.push(`${route} ${body.revision}`);
+            return {};
+        },
+    });
+    s.state.busy = true;
+    const mapped = querySourceAt(s, target, false, at.document, at.revision);
+    const held = inSlot(s, async () => sent.push('held'), at);
+    const unnamed = inSlot(s, async () => sent.push('unnamed'));
+    const refused = [mapped, held].map((read) =>
+        assert.rejects(read, { message: say('editor.changed-meanwhile') }),
+    );
+    assert.equal(await settled(mapped), false, 'it waits while the edit holds the session');
+    s.state.current = { ...s.state.current!, revision: '2' };
+    s.state.busy = false;
+    releaseWaits(s);
+    await Promise.all([...refused, unnamed]);
+    assert.deepEqual(sent, ['unnamed'], 'no read of the replaced revision was sent');
+    await querySourceAt(s, target, false, at.document, '2');
+    assert.deepEqual(sent, ['unnamed', 'reveal 2'], 'a read of the current revision is');
+});
+
 test('a wait for the session goes on, refused, when the session is lost', async () => {
     const s = session();
     s.state.busy = true;
@@ -79,4 +111,20 @@ test('a wait for the session stays while work still holds it', async () => {
     await query;
     assert.equal(await settled(barrier), false);
     assert.equal(s.state.barrierWaiters.length, 1);
+});
+
+test('edits past the limit of those waiting are all still kept, once, though none is sent', () => {
+    const s = session();
+    let said = 0;
+    Object.assign(s.deps.source, { changes: (set: ChangeSet) => ({ items: [set], bytes: 1 }) });
+    Object.assign(s.deps, { message: () => said++ });
+    s.state.busy = true;
+    for (let i = 0; i < 300; i++)
+        queueSource(s, ChangeSet.of({ from: i, insert: String(i % 10) }, i));
+    assert.equal(s.state.pending.length, 256);
+    assert.equal(s.state.pendingBytes, 256);
+    assert(s.state.disconnected);
+    assert.equal(said, 1);
+    const text = s.state.pending.reduce((doc, { set }) => set.apply(doc), Text.of(['']));
+    assert.equal(text.toString(), Array.from({ length: 300 }, (_, i) => i % 10).join(''));
 });

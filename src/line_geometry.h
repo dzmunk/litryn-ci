@@ -32,11 +32,15 @@ typedef struct litryn_line_geometry_strut_request
 typedef struct litryn_line_geometry_strut
 {
     litryn_layout_unit above_baseline, below_baseline; /* Nonnegative, positive sum. */
+    /* The extents of the face typed text takes, where no text is yet: the line's content. */
+    litryn_layout_unit ascent, descent;
 } litryn_line_geometry_strut;
 
 typedef litryn_result (*litryn_line_geometry_strut_fn)(void *,
                                                        const litryn_line_geometry_strut_request *,
                                                        litryn_line_geometry_strut *);
+
+typedef struct litryn_line_geometry_result litryn_line_geometry_result;
 
 typedef struct litryn_line_geometry_request
 {
@@ -45,6 +49,13 @@ typedef struct litryn_line_geometry_request
     void *font_metrics_user;
     litryn_line_geometry_strut_fn strut;
     void *strut_user;
+    /* Optional: the result built on the protrusion that `protrusion` took its lines from
+     * (litryn_margin_protrusion_request.previous). A paragraph whose every line the composition's
+     * patch kept in place, and whose protrusion carried them, takes its records from there when
+     * its strut is the one they were built with: a line's records follow from its runs, its
+     * protrusion, its paragraph's strut and its fonts' metrics alone. Only its records are read,
+     * so its borrowed chain may be gone. Any other previous is ignored. */
+    const litryn_line_geometry_result *previous;
 } litryn_line_geometry_request;
 
 typedef struct litryn_line_geometry_paragraph
@@ -63,14 +74,11 @@ typedef struct litryn_line_geometry_line
     size_t first_fragment, fragment_count;
 } litryn_line_geometry_line;
 
+/* A measurement fragment's extents. Its face, key, script and direction are its runs' in the
+ * composition (litryn_line_compose_run, by measurement_fragment), which it does not repeat. */
 typedef struct litryn_line_geometry_fragment
 {
     size_t line, measurement_fragment;
-    litryn_typesetting_key key;
-    litryn_typesetting_face face;
-    litryn_typesetting_script script;
-    litryn_typesetting_direction shaping_direction;
-    litryn_u32 units_per_em;
     int64_t design_ascent, design_descent;
     litryn_layout_unit ascent, descent;
     bool object; /* An inline object's extents, not a face's (design extents zero). */
@@ -78,10 +86,15 @@ typedef struct litryn_line_geometry_fragment
 
 typedef struct litryn_line_geometry_work
 {
-    size_t paragraphs, lines, strut_calls, metric_calls;
+    /* metric_calls asked the callback; metrics_reused took the answer of the run before, of the
+     * same identity: together a fragment each. */
+    size_t paragraphs, lines, strut_calls, metric_calls, metrics_reused;
     size_t measurement_fragments, final_runs_examined, empty_lines, display_only_lines;
     size_t strut_dominant_lines, content_ascent_dominant, content_descent_dominant;
     size_t peak_fragments_per_line;
+    /* Taken from `previous` with their paragraphs (counted in none of the above but strut_calls),
+     * and their fragments. */
+    size_t carried_lines, carried_fragments;
 } litryn_line_geometry_work;
 
 typedef enum litryn_line_geometry_outcome
@@ -90,7 +103,6 @@ typedef enum litryn_line_geometry_outcome
     LITRYN_LINE_GEOMETRY_INVALID_METRICS,
     LITRYN_LINE_GEOMETRY_INVALID_STRUT
 } litryn_line_geometry_outcome;
-typedef struct litryn_line_geometry_result litryn_line_geometry_result;
 
 typedef struct litryn_line_geometry_report
 {
@@ -122,6 +134,9 @@ litryn_result litryn_line_geometry_build(litryn_allocator, const litryn_line_geo
 void litryn_line_geometry_destroy(litryn_line_geometry_result *);
 litryn_result litryn_line_geometry_get(const litryn_line_geometry_result *,
                                        litryn_line_geometry_view *);
+/* Whether two results hold equal records: the check of one that carried records. */
+bool litryn_line_geometry_equal(const litryn_line_geometry_result *,
+                                const litryn_line_geometry_result *);
 
 /* Allocation-free vertical measurement of one actually composed candidate.
  * Uses the same fragment metrics, exact scaling and strut maxima as final

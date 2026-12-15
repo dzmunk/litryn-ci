@@ -259,8 +259,8 @@ Exact source carets live only in the session's capture.
 
 Flags (`src/native_inspection_packet.c`) mark RTL, suppression, kind, a GAP's right edge, word
 annotations at start and end (NONE, WORD_START, WORD_END, BOTH), `bent`, `continuation`,
-`continued`, `opening`, `joined_before`, `joined_after` and [selection units](#selection-units);
-other bits refuse. Kinds (`litryn_native_edit_cell_kind`):
+`continued`, `opening`, `joined_before`, `joined_after`, [selection units](#selection-units) and
+`paragraph_start` (the cell starts its paragraph); other bits refuse. Kinds (`litryn_native_edit_cell_kind`):
 
 - **TEXT_CLUSTER** (0).
 - **BLANK_PARAGRAPH** (1): a `\blankline` paragraph's line: no cluster, zero length, full measure,
@@ -303,7 +303,8 @@ turned line is never signed or moved.
 - A point is in a turned cell only inside its quadrilateral (signed 128-bit cross products), its
   nearer edge along the turned block axis; at a shared boundary the earlier cluster's end wins.
 - A turned cell's first region equals its turned bounds (`litryn_turn_bounds`), checked at decoding.
-  An empty path line holds no caret; Up and Down use the unturned x.
+  An empty turned line has one caret and an outline region with no cluster, which a click takes; Up
+  and Down use the unturned x.
 
 ### Graphemes of several cells
 
@@ -324,8 +325,10 @@ turned line each their own), Home its least position, End its greatest.
 
 The [editor's units](EDITOR_APP.md#selection-by-unit) come from here. Capture gives each text cell
 the default Unicode 18 sentence boundaries (UAX #29, untailored) of its paragraph at its ends and
-whether it is the paragraph's first or last cell; non-UTF-8 paragraphs get paragraph edges alone;
-only paragraphs with a new cell are classified again. `litryn_edit_unit(stop, unit)`
+whether it is the paragraph's first or last cell, where a sentence begins or ends too: no text of
+the paragraph lies beyond it, cut off by its frame or on a page still pending. Non-UTF-8 paragraphs
+get paragraph edges alone; only paragraphs with a new cell, or with text beyond their cells, are
+classified again. `litryn_edit_unit(stop, unit)`
 (`litryn_native_edit_unit_range`) answers the word (0), sentence (1) or paragraph (2): a word keeps
 to its target (broken across lines, it is one), a sentence or paragraph crosses targets; generated
 text is never selected. `litryn_edit_unit_step` gives Ctrl+Down and Ctrl+Up,
@@ -533,7 +536,8 @@ file staging is [PUBLISHING_SDK](PUBLISHING_SDK.md#headless-checked-automation)'
 
 **Warnings** never block; a ready graph lists them located in source order
 (`litryn_publishing_view.warnings`): [LANGUAGE](LANGUAGE.md)'s (4001, 4002, 4006, 4040 to 4042,
-4047, 4061, 4067), a frame past its page's bleed or slug (4003), a frame with no text (4004), a word
+4047, 4061, 4067), a frame past its page's bleed or slug (4003), a frame with no text (4004), an object wholly past
+them (4005), a word
 list not supplied (4066), a placed PNG, JPEG or TIFF printing under 150 pixels per inch along an
 axis through every group's map (4015, once a file at its lowest placement,
 `litryn_native_scene_image_uses`) and PDF/X-4's 4020. Libraries and included files warn in their own
@@ -675,7 +679,7 @@ PDF/UA or another certification; no validator has run.
 | Document | `Document`; `/Lang`, `/MarkInfo << /Marked true >>`, `/StructTreeRoot` |
 | `\document(title:, author:, description:, keywords:)` | Info `/Title`, `/Author`, `/Subject`, `/Keywords`; with a title `/DisplayDocTitle true` |
 | Page numbering | `/PageLabels` ranges where style or prefix changes or the count jumps; none for 1, 2, 3 |
-| Headings | `H1` to `H6`; each read heading a bookmark (`/Outlines`) titled with its plain text, nested under the nearest earlier lower level, open, `/XYZ` to its first line; none overset, non-printing or under an empty clip |
+| Headings | `H1` to `H6`; each read heading a bookmark (`/Outlines`) titled with its plain text, nested under the nearest earlier lower level, open, `/XYZ` to its first line; none overset, non-printing, under an empty clip or with no text |
 | Prose, `\block`, `\contents` entries | `P`, `/Lang` where it differs |
 | Text after a block inside its paragraph ([LANGUAGE](LANGUAGE.md#blocks-inside-a-paragraph)) | A sibling `P` whose user property `Continues` is true (`/MarkInfo` adds `/UserProperties true`); ordinary after a block opening its paragraph |
 | `\verbatim`; `\quote` | `Code`; `BlockQuote` |
@@ -732,8 +736,8 @@ control. No external preflight has run (STATUS) and no press certification is cl
 - **Not written:** link annotations (links stay tagged, outlines stay), MathML files,
   `/Interpolate true`. Every font is in the file.
 
-**Refusals.** Export writes nothing and lists every reason, located: no `cmyk-profile:` (3225) or
-`title:` (3227), at `\document`; a profile not an output profile of 2 or 4.0 to 4.4 (3226); a
+**Refusals.** Export writes nothing and lists every reason, located: no `cmyk-profile:` (3225), or no
+title, from `title:` or a `\title` (3227), at `\document`; a profile not an output profile of 2 or 4.0 to 4.4 (3226); a
 control character in a metadata field (3228); a page past 14,400 units (200 inches) a side with
 bleed and slug (3232, at its `\page` or once at its `\paginate`); an image's profile newer than 4.4
 (3233; version 5 is refused on reading in every export; one sRGB by colorimetry is written as the

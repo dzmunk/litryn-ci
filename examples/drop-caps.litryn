@@ -4,7 +4,7 @@
 -- first word, and drop-cap-style names a style for them: its font, weight, colour and features
 -- (its size is the cap's own). The cap is ordinary text: type before it or delete it in the
 -- page and the next letter becomes the cap.
-\document(font-size: 11pt, leading: 14pt, space-after: 6pt, size: a5,
+\document(font-size: 11pt, leading: 14pt, size: a5,
   margin: 20mm)
 \style(capital, color: (r: 150, g: 40, b: 30), font-weight: 700)
 \style(opening, drop-cap: 3, drop-cap-style: capital)

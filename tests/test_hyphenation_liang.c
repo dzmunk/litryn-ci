@@ -514,7 +514,8 @@ static litryn_result transform(void *user, const litryn_line_discretionary_polic
                                litryn_line_discretionary_transform *out, bool *available)
 {
     (void)user;
-    if (q->trigger == LITRYN_LINE_DISCRETIONARY_AUTOMATIC_HYPHENATION && !q->has_word_context)
+    if (q->trigger == LITRYN_LINE_DISCRETIONARY_AUTOMATIC_HYPHENATION &&
+        (q->trigger_length != 0 || q->trigger_start != q->boundary))
         return LITRYN_ERROR_INVALID_ARGUMENT;
     *available = true;
     *out = (litryn_line_discretionary_transform){.left = {.logical_start = q->trigger_start,

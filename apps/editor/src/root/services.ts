@@ -60,6 +60,8 @@ interface ServiceRoot {
     showSourceCaret(): void;
     /** Whether Source's text is the subject: the person's caret or range there. */
     sourceSubject(): boolean;
+    /** Whether an object, on the canvas or in text, is the subject. */
+    objectChosen(): boolean;
     /** The object in text chosen, kept that of each reading of the objects. */
     readonly inText: ChosenInText;
 }
@@ -74,10 +76,13 @@ function createSource(root: ServiceRoot, parts: Parts) {
         },
         publication: { retire: () => parts.publication.retire() },
         input: {
-            interrupt: (reason) => parts.input.interrupt(reason),
+            get active() {
+                return parts.input.continuation.active;
+            },
             refreshFormats: () => parts.input.refreshFormats(),
         },
         views: root.sourceViews,
+        stepHistory: (redo) => void root.commands().run(redo ? 'edit.redo' : 'edit.undo'),
         focused: () => (root.ui().activePane = 'source'),
         caretMoved: () => root.showSourceCaret(),
         get rest() {
@@ -137,6 +142,7 @@ function createInput(root: ServiceRoot, parts: Parts) {
         },
         rest: parts.rest,
         onPage: () => root.ui().activePane === 'document',
+        objectChosen: () => root.objectChosen(),
         takePage: () => (root.ui().activePane = 'document'),
         moved: () => parts.caret.moved(),
         shortcut: (event) => root.ui().shortcut(event),
@@ -159,10 +165,15 @@ function createFiles(root: ServiceRoot, parts: Parts) {
             querying: () => session().querying,
             setBusy: (busy) => (session().busy = busy),
             turn: () => session().turn(),
-            pending: () => session().pending,
+            pending: () => [...session().pending, ...session().following],
+            following: () => session().following.length,
+            lost: () => session().disconnected,
+            unjoined: () => session().unjoined,
+            unanswered: () => session().unanswered,
             composing: () => parts.source.composing,
             discardPending() {
                 session().pending = [];
+                session().following = [];
                 session().pendingBytes = 0;
             },
             post: (route, body) => parts.transport.post(route, body),
@@ -196,7 +207,7 @@ function createSession(root: ServiceRoot, parts: Parts) {
                 return continuation.active;
             },
             get holding() {
-                return !!continuation.recovery || continuation.recoveryActions.length > 0;
+                return !!continuation.kept;
             },
             get onPage() {
                 return root.ui().activePane === 'document';
@@ -249,7 +260,7 @@ function createMarks(root: ServiceRoot, parts: Parts) {
             text: () => parts.source.text(),
             atoms: () => parts.source.atoms(),
             selection: () => parts.source.selection(),
-            edit: (changes, caret, userEvent) => parts.source.edit(changes, caret, userEvent),
+            edit: (...edit) => parts.source.edit(...edit),
             show: (from, to) => parts.source.show(from, to),
             focus: () => parts.source.focus(),
         },
@@ -292,15 +303,17 @@ export function createServices(root: ServiceRoot, parts: Parts) {
 
 /** Where a document's caret goes when it loads: the worker maps it, Source's text measures it. */
 function loadCaretDeps(root: ServiceRoot, parts: Parts) {
-    const reveal = (body: Record<string, unknown>) =>
-        parts.session.ask(() =>
-            parts.transport.post('reveal', {
-                kind: 'format',
-                component: false,
-                wrapper: 0,
-                state: 0,
-                ...body,
-            }),
+    const reveal = (body: { document: string; revision: string } & Record<string, unknown>) =>
+        parts.session.ask(
+            () =>
+                parts.transport.post('reveal', {
+                    kind: 'format',
+                    component: false,
+                    wrapper: 0,
+                    state: 0,
+                    ...body,
+                }),
+            body,
         );
     return {
         current: () => parts.session.current,

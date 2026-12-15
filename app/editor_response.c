@@ -61,6 +61,27 @@ static bool write_name(litryn_editor_write_fn write, void *user, const char *nam
     return write_bytes(write, user, name, strlen(name));
 }
 
+static bool add_length(void *user, const void *bytes, size_t length)
+{
+    (void)bytes;
+    *(size_t *)user += length;
+    return true;
+}
+
+/* What a shared value spells, written as a name is, whole whatever its length. */
+static bool write_value(litryn_editor_write_fn write, void *user, const litryn_stop_table *stops,
+                        const litryn_publishing_value *v)
+{
+    static const unsigned char zero[8] = {0};
+    unsigned char prefix[8];
+    size_t length = 0;
+    (void)litryn_publishing_value_write(stops, v, add_length, &length);
+    encode(prefix, 8, length);
+    const size_t pad = (8 - length % 8) % 8;
+    return write(user, prefix, 8) && litryn_publishing_value_write(stops, v, write, user) &&
+           (!pad || write(user, zero, pad));
+}
+
 static void quantity(unsigned char *out, litryn_quantity_length length)
 {
     encode(out, 8, length.absolute.numerator);
@@ -210,6 +231,91 @@ static void style_values(unsigned char *out, const litryn_publishing_style *styl
         encode(at, 8, written ? own_start(style->box_values[k]) : 0);
         encode(at + 8, 8, written ? own_length(style->box_values[k]) : 0);
     }
+}
+
+/* One `header:` or `footer:` as written (LANGUAGE "Headers and footers"), when this file writes
+ * it: its owner (0 the document, 1 a paginate, 2 a page) and that one's row, the field (0 header,
+ * 1 footer), the value's span, then by slot (the value, first, left, right, rest) its kind
+ * (litryn_publishing_margin_kind) and its text's span; then each slot's text as a name, empty for
+ * another. With `write` NULL it only counts. */
+static bool write_margin(const litryn_publishing_margin_written *m, litryn_u64 owner,
+                         litryn_u64 row, litryn_u64 field, litryn_editor_write_fn write, void *user,
+                         unsigned char *record, litryn_u64 *count)
+{
+    if (!own_length(m->value))
+    {
+        return true;
+    }
+    ++*count;
+    if (!write)
+    {
+        return true;
+    }
+    _Static_assert(8 * (5 + 3 * LITRYN_PUBLISHING_MARGIN_SLOTS) ==
+                       LITRYN_APP_RECORD_PUBLISHING_MARGIN,
+                   "a margin record holds its slots");
+    const litryn_u64 head[] = {owner, row, field, own_start(m->value), own_length(m->value)};
+    for (size_t i = 0; i < 5; ++i)
+    {
+        encode(record + 8 * i, 8, head[i]);
+    }
+    for (size_t k = 0; k < LITRYN_PUBLISHING_MARGIN_SLOTS; ++k)
+    {
+        encode(record + 40 + 24 * k, 8, m->kinds[k]);
+        encode(record + 48 + 24 * k, 8, own_start(m->texts[k]));
+        encode(record + 56 + 24 * k, 8, own_length(m->texts[k]));
+    }
+    if (!write(user, record, LITRYN_APP_RECORD_PUBLISHING_MARGIN))
+    {
+        return false;
+    }
+    for (size_t k = 0; k < LITRYN_PUBLISHING_MARGIN_SLOTS; ++k)
+    {
+        if (!write_name(write, user, m->spelled[k] ? m->spelled[k] : ""))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Every header and footer written: their count, then each (write_margin). */
+static bool write_margins(const litryn_publishing_view *view, litryn_editor_write_fn write,
+                          void *user, unsigned char *record)
+{
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        litryn_u64 count = 0;
+        const litryn_editor_write_fn to = pass ? write : NULL;
+        bool ok = true;
+        for (unsigned f = 0; ok && f < 2; ++f)
+        {
+            ok = write_margin(&view->document_margins[f], 0, 0, f, to, user, record, &count);
+            for (size_t i = 0; ok && i < view->sequence_count; ++i)
+            {
+                ok = write_margin(&view->sequences[i].margin_written[f], 1, i, f, to, user, record,
+                                  &count);
+            }
+            for (size_t i = 0; ok && i < view->page_count; ++i)
+            {
+                ok = write_margin(&view->pages[i].margin_written[f], 2, i, f, to, user, record,
+                                  &count);
+            }
+        }
+        if (!ok)
+        {
+            return false;
+        }
+        if (!pass)
+        {
+            encode(record, 8, count);
+            if (!write(user, record, 8))
+            {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 static bool write_publishing(const litryn_publishing_report *graph,
@@ -857,8 +963,9 @@ static bool write_publishing(const litryn_publishing_report *graph,
                        wrap_gap_word(&wrap->gap) << 32);
         }
         /* A frame's own paint and a frame's or rectangle's corner (LANGUAGE §5), for their
-         * inspectors: each paint 0 none, 1 written but not as a name, 2 to 5 black, white,
-         * paper and registration, 6 + k shared value k; the stroke's form (0 not written, 1 a
+         * inspectors: each paint 0 none, 1 written but not as a name, 2 to 12 black, white,
+         * paper, registration, red, green, blue, cyan, magenta, yellow and gray, 13 + k shared
+         * value k; the stroke's form (0 not written, 1 a
          * paint, 2 a record, 3 a line's name, 4 by edge) and width; the corner's form (0 not
          * written, 1 one length, 2 a record) and that length. */
         const litryn_publishing_graphic *box = NULL;
@@ -1017,16 +1124,14 @@ static bool write_publishing(const litryn_publishing_report *graph,
             readers += view->value_uses[u].value == i;
         }
         memset(record, 0, LITRYN_APP_RECORD_PUBLISHING_VALUE);
-        if (!write_name(write, user, v->id))
+        if (!write_name(write, user, v->id) || !write_value(write, user, view->stops, v))
         {
             return false;
         }
         encode(record, 8, own_start(v->spelled));
         encode(record + 8, 8, own_length(v->spelled));
         encode(record + 16, 8, readers);
-        (void)litryn_publishing_value_text(view->stops, v, (char *)record + 24, 64);
-        record[87] = 0;
-        memcpy(record + 88, v->text, strlen(v->text));
+        memcpy(record + 24, v->text, strlen(v->text));
         if (!write(user, record, LITRYN_APP_RECORD_PUBLISHING_VALUE))
         {
             return false;
@@ -1179,7 +1284,7 @@ static bool write_publishing(const litryn_publishing_report *graph,
             return false;
         }
     }
-    return true;
+    return write_margins(view, write, user, record);
 }
 
 /* Counts the bytes a writer is given; false past SIZE_MAX. */
@@ -2058,25 +2163,28 @@ static size_t padded(size_t length)
     return length + (8 - length % 8) % 8;
 }
 
+/* Problems read from the session's list at a time. */
+#define PROBLEM_WINDOW 64
+
 /* The problem records, LITRYN_APP_RECORD_PROBLEM bytes each, in windows of the session's list;
  * then each one's note (litryn_editor_session_problem_note), its bytes padded to eight, in the
- * same order. */
+ * same order. The window is the caller's: one is enough of its frame (VALIDATION "Stack"). */
 static bool write_problems(const litryn_editor_session *s, const litryn_live_report *report,
-                           size_t count, litryn_editor_write_fn write, void *user)
+                           size_t count, litryn_editor_problem problems[PROBLEM_WINDOW],
+                           litryn_editor_write_fn write, void *user)
 {
-    litryn_editor_problem problems[64];
-    unsigned char bytes[64 * LITRYN_APP_RECORD_PROBLEM];
+    unsigned char record[LITRYN_APP_RECORD_PROBLEM];
     char note[LITRYN_EDITOR_PROBLEM_NOTE_BYTES + 8];
     for (size_t at = 0; at < count;)
     {
-        const size_t got = litryn_editor_session_problems_from(s, report, at, problems, 64);
+        const size_t got =
+            litryn_editor_session_problems_from(s, report, at, problems, PROBLEM_WINDOW);
         if (!got || got > count - at)
         {
             return false;
         }
         for (size_t i = 0; i < got; ++i)
         {
-            unsigned char *record = bytes + i * LITRYN_APP_RECORD_PROBLEM;
             encode(record, 8, problems[i].code);
             encode(record + 8, 8, problems[i].from);
             encode(record + 16, 8, problems[i].to);
@@ -2095,16 +2203,17 @@ static bool write_problems(const litryn_editor_session *s, const litryn_live_rep
             encode(record + 72, 8,
                    litryn_editor_session_problem_note(s, &problems[i], note,
                                                       LITRYN_EDITOR_PROBLEM_NOTE_BYTES));
-        }
-        if (!write(user, bytes, got * LITRYN_APP_RECORD_PROBLEM))
-        {
-            return false;
+            if (!write(user, record, sizeof(record)))
+            {
+                return false;
+            }
         }
         at += got;
     }
     for (size_t at = 0; at < count;)
     {
-        const size_t got = litryn_editor_session_problems_from(s, report, at, problems, 64);
+        const size_t got =
+            litryn_editor_session_problems_from(s, report, at, problems, PROBLEM_WINDOW);
         if (!got || got > count - at)
         {
             return false;
@@ -2177,7 +2286,7 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     const litryn_u64 sections_generation = snapshot.sections_generation;
     /* Sections go out as the wire's literal units, or whole from the buffer and the retained
      * units it refers to: neither is copied into one buffer first. A packet unit without its bytes
-     * is made as the writer reaches it, a window of pages at a time (piece_ready). */
+     * is made as the writer reaches it (piece_ready). */
     bool wired = false;
     bool pieced = false;
     if (transport && complete.length && section_wire(transport, &complete, &snapshot))
@@ -2202,13 +2311,14 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     }
     /* Every problem, read in windows (DEVELOPMENT "No artificial limits"): counted here, written in
      * order below. */
-    litryn_editor_problem problems[64];
+    litryn_editor_problem problems[PROBLEM_WINDOW];
     size_t problem_count = 0;
     size_t notes_length = 0; /* Their notes, each padded to eight. */
     char note[LITRYN_EDITOR_PROBLEM_NOTE_BYTES];
-    for (size_t got = 64; got == 64; problem_count += got)
+    for (size_t got = PROBLEM_WINDOW; got == PROBLEM_WINDOW; problem_count += got)
     {
-        got = litryn_editor_session_problems_from(s, report, problem_count, problems, 64);
+        got =
+            litryn_editor_session_problems_from(s, report, problem_count, problems, PROBLEM_WINDOW);
         for (size_t i = 0; i < got; ++i)
         {
             notes_length +=
@@ -2217,9 +2327,8 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     }
     const size_t diagnostic = report->document.runtime.diagnostic_length;
     litryn_editor_composition_state composition = {0};
-    if (result == LITRYN_OK && receipt->composition &&
-        (operation == LITRYN_APP_OP_PARAGRAPH_SETTINGS ||
-         operation == LITRYN_APP_OP_STYLE_SETTINGS || operation == LITRYN_APP_OP_STORY_SETTINGS))
+    if (receipt->composition && litryn_app_field_carried(LITRYN_APP_FIELD_SCOPE_PARAGRAPHS,
+                                                         (unsigned)operation, result == LITRYN_OK))
     {
         composition = *receipt->composition;
     }
@@ -2236,34 +2345,26 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     /* Graph queries share the existing artifact budget, never a larger frame. */
     if (graph_length > SIZE_MAX - snapshot.html_length ||
         clipboard_length > SIZE_MAX - snapshot.html_length - graph_length ||
-        (!clipboard && clipboard_length) ||
-        (clipboard_length && (operation != LITRYN_APP_OP_EXTRACT_TEXT || result != LITRYN_OK)))
+        (!clipboard && clipboard_length))
     {
         return false;
     }
     const size_t resource_length = resource ? 32 + resource->length : 0;
-    if ((resource && (!resource->bytes || !resource->length ||
-                      operation != LITRYN_APP_OP_LIBRARY_GET || result != LITRYN_OK)) ||
+    if ((resource && (!resource->bytes || !resource->length)) ||
         resource_length > SIZE_MAX - snapshot.html_length - graph_length - clipboard_length)
     {
         return false;
     }
     /* JSON queries answer through the same query-payload vector, on their own wire field. */
     const bool schema =
-        operation == LITRYN_APP_OP_COMMAND_SCHEMA || operation == LITRYN_APP_OP_OUTLINE ||
-        operation == LITRYN_APP_OP_EXPLAIN || operation == LITRYN_APP_OP_LIBRARY_STATE ||
-        operation == LITRYN_APP_OP_PARAGRAPH_SETTINGS || operation == LITRYN_APP_OP_VALUE_GIVEN ||
-        operation == LITRYN_APP_OP_TEXT_OBJECTS;
+        litryn_app_field_carried(LITRYN_APP_FIELD_SCHEMA_LENGTH, (unsigned)operation, true);
     const size_t schema_length = schema && facts ? facts->length : 0;
     const size_t facts_length = !schema && facts ? facts->length : 0;
     if ((facts && !schema &&
          (!facts->data || facts_length < 56 || facts->element_size != 1 ||
-          operation != LITRYN_APP_OP_LAYOUT_FACTS || result != LITRYN_OK ||
           memcmp(facts->data, "LTF1LE\0", 8))) ||
-        (!facts && operation == LITRYN_APP_OP_LAYOUT_FACTS && result == LITRYN_OK) ||
-        (schema && result == LITRYN_OK &&
-         (!facts || !facts->data || !schema_length || facts->element_size != 1)) ||
-        (schema && facts && result != LITRYN_OK) || facts_length > SIZE_MAX - schema_length ||
+        (schema && facts && (!facts->data || !schema_length || facts->element_size != 1)) ||
+        facts_length > SIZE_MAX - schema_length ||
         facts_length + schema_length >
             SIZE_MAX - snapshot.html_length - graph_length - clipboard_length - resource_length)
     {
@@ -2274,8 +2375,7 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     size_t preflight_length = 0;
     if (preflight)
     {
-        if (operation != LITRYN_APP_OP_PREFLIGHT || result != LITRYN_OK ||
-            preflight->pages > LITRYN_PUBLISHING_PAGE_NUMBERS ||
+        if (preflight->pages > LITRYN_PUBLISHING_PAGE_NUMBERS ||
             (preflight->stories && !preflight->flags) ||
             preflight->stories >
                 (SIZE_MAX - LITRYN_APP_RECORD_PREFLIGHT_HEADER) / LITRYN_APP_RECORD_PREFLIGHT_STORY)
@@ -2303,13 +2403,6 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
         preflight_length = LITRYN_APP_RECORD_PREFLIGHT_HEADER +
                            preflight->stories * LITRYN_APP_RECORD_PREFLIGHT_STORY;
     }
-    else if (operation == LITRYN_APP_OP_PREFLIGHT && result == LITRYN_OK)
-    {
-        return false;
-    }
-    const bool proof_operation = operation == LITRYN_APP_OP_PROOF_PDF ||
-                                 operation == LITRYN_APP_OP_PROOF_SVG ||
-                                 operation == LITRYN_APP_OP_PROOF_PDFX;
     const size_t proof_length = proof ? proof->length : 0;
     /* A proof answers with its file or its refusal (litryn_editor_session_proof); PDF/X-4 also with
      * its file after its warnings (litryn_editor_session_proof_pdfx). */
@@ -2327,9 +2420,7 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
                                                  warned <= 64 && proof_length >= 24 + warned * 32 &&
                                                  !memcmp(head + 16 + warned * 32, "%PDF-1.6", 8))
               : !memcmp(head, operation == LITRYN_APP_OP_PROOF_PDF ? "%PDF-1.7" : "<svg xml", 8)));
-    if ((proof &&
-         (!proof_operation || result != LITRYN_OK || proof->element_size != 1 || !proof_known)) ||
-        (!proof && proof_operation && result == LITRYN_OK) ||
+    if ((proof && (proof->element_size != 1 || !proof_known)) ||
         preflight_length > SIZE_MAX - snapshot.html_length - graph_length - clipboard_length -
                                resource_length - facts_length ||
         proof_length > SIZE_MAX - snapshot.html_length - graph_length - clipboard_length -
@@ -2606,6 +2697,18 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
             encode(line_bytes + i * LITRYN_APP_RECORD_LINE + j * 8, 8, line_words[j]);
         }
     }
+    /* A field only some operations carry (protocol/editor_app.json `carriers`): in no other's
+     * response, and in every answered one of those that always carry it. */
+    for (unsigned field = 0; field < LITRYN_APP_RESPONSE_WORDS; ++field)
+    {
+        const bool given = be64(header + 4 + (size_t)field * 8) != 0;
+        if ((given && !litryn_app_field_carried(field, (unsigned)operation, result == LITRYN_OK)) ||
+            (!given && result == LITRYN_OK &&
+             litryn_app_field_required(field, (unsigned)operation)))
+        {
+            return false;
+        }
+    }
     const bool sent = write(user, header, sizeof(header)) && write(user, source, source_length) &&
                       write(user, text, text_length) &&
                       write_atoms(s, atoms_start, atoms_sent, write, user) &&
@@ -2613,7 +2716,7 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
                        : pieced ? sections_stream(&complete, write, user)
                                 : write(user, snapshot.html, snapshot.html_length)) &&
                       (!diagnostic || write(user, report->document.diagnostic, diagnostic)) &&
-                      write_problems(s, report, problem_count, write, user) &&
+                      write_problems(s, report, problem_count, problems, write, user) &&
                       write(user, composition.language.text, composition.language.length) &&
                       write(user, line_bytes, report->line_usage_count * LITRYN_APP_RECORD_LINE) &&
                       (!graph || write_publishing(graph, view, write, user)) &&

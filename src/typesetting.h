@@ -56,6 +56,8 @@ typedef enum litryn_typesetting_outcome
      * notation its face cannot set (a character it has no glyph for). */
     LITRYN_TYPESETTING_MATH_UNAVAILABLE,
     LITRYN_TYPESETTING_MATH_REFUSED,
+    /* Maths with a piece that cannot break wider or taller than LITRYN_MATH_EXTENT. */
+    LITRYN_TYPESETTING_MATH_EXTENT,
     /* Maths whose `math-font` names no declared face, or one with no OpenType MATH table. */
     LITRYN_TYPESETTING_MATH_FONT,
     /* A prose script in a script so deep that its size or baseline shift leaves the exact
@@ -473,7 +475,6 @@ typedef struct litryn_typesetting_run
     size_t context_start, context_length; /* Original Paragraph/HardBreak text context. */
     litryn_typesetting_key key;
     litryn_typesetting_face face;
-    unsigned char level;
     litryn_typesetting_direction direction;
     litryn_typesetting_script script;
     litryn_u32 units_per_em;
@@ -483,6 +484,7 @@ typedef struct litryn_typesetting_run
      * the advance its space had, in design units, measures its default stops. Zero otherwise. */
     int64_t tab_space;
     litryn_tab_held tab_stops; /* Its paragraph's stops, its list its result's; a tab's run only. */
+    unsigned char level;       /* Bidirectional embedding level. */
     /* A drop cap's run (LANGUAGE §4): the lines the cap drops; zero otherwise. Its key's size
      * is the cap's, its paragraph's first letters always and only on its first line. The text the
      * cap stands for, whose lines its lines are: the face, units per em and size its letters have
@@ -495,8 +497,9 @@ typedef struct litryn_typesetting_run
      * glyph, shaped in its text's font, that advances nothing, so no glyph sum counts it; its
      * width is its advance, kept whole at a line's end, and its height stands above the
      * baseline. It takes no letter spacing, expansion or stretch. Zero otherwise. */
-    bool object;
     litryn_quantity_length object_width, object_height;
+    litryn_quantity_length object_depth;
+    bool object;
     /* A margin note in its line (litryn_text_object.margin): its width and height are zero, so
      * its cell and box are empty. */
     bool object_margin;
@@ -504,17 +507,16 @@ typedef struct litryn_typesetting_run
      * after its space the layout's (LITRYN_TYPESETTING_GLYPH_MATH and _MATH_RULE), and its depth
      * below the baseline; zero otherwise. */
     bool math;
-    litryn_quantity_length object_depth;
     /* Inline maths with breaks (math_parse.h) is a run per piece and per space between two, each
      * its own U+FFFC: its extent within the whole formula's box, math_start to math_end from the
-     * box's origin, exact (object_width is their difference). Its glyphs' offsets stay the whole
-     * box's, so a consumer places them from where the box's origin would be: each end is rounded
-     * once, the piece's advance the difference, so pieces side by side are the whole box. A space
-     * (math_gap) holds no glyph after its space's and is discarded where its line breaks after
-     * it; math_penalty is that break's (TeX's units, 500 or 700). Zero otherwise. */
+     * box's origin, exact (object_width is their difference). Each end is rounded once, the piece's
+     * advance the difference, so pieces side by side are the whole box. Its glyphs' offsets are
+     * from the piece's own start, so they fit their records however long the formula is. A space
+     * (math_gap) holds no glyph after its space's and is discarded where its line breaks after it;
+     * math_penalty is that break's (TeX's units, 500 or 700). Zero otherwise. */
     litryn_quantity_length math_start, math_end;
-    bool math_gap;
     litryn_u32 math_penalty;
+    bool math_gap;
     /* Shaped in one buffer with the next run (LANGUAGE §5): a margin note in its line and the
      * text either side of it, the note given to the shaper as U+2060, so a kern or other pair
      * across it applies as without it. Its edge with the next run is then no shaping edge: a

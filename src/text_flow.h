@@ -39,6 +39,7 @@ typedef struct litryn_text_flow_builder
     /* The current scope's paragraph block, held (litryn_text_paragraph.paragraph_defaults). */
     const litryn_publishing_paragraph *paragraph_defaults;
     litryn_composition_spec paragraph_composition;
+    unsigned char lone_placement; /* The current scope's (litryn_text_paragraph). */
     bool leading, after_break, after_tab, after_fixed;
     bool fixed_space; /* The next contribution is a `\\space(kind)`. */
     bool inline_only;
@@ -98,10 +99,27 @@ litryn_result litryn_text_flow_boundary(litryn_text_flow_builder *b, litryn_text
  * text takes `transition` (litryn_publishing_paragraph.break_before: 1 column, 2 frame, 3 page,
  * 4 left, 5 right) as its own `break-before`, whatever its style says. */
 litryn_result litryn_text_flow_break(litryn_text_flow_builder *b, unsigned char transition);
-/* The one caret line of a story with no Content; origin is the zero-length interior. */
-litryn_result litryn_text_flow_empty_story(litryn_text_flow_builder *, litryn_flow_owner,
-                                           litryn_authored_handle story, size_t context,
-                                           litryn_authored_origin);
+
+/* Where a body begins in the flow: its first paragraph, and the text before it in an open one (its
+ * number or label). */
+typedef struct litryn_text_flow_mark
+{
+    size_t paragraphs, bytes;
+    bool open;
+} litryn_text_flow_mark;
+
+litryn_text_flow_mark litryn_text_flow_mark_body(const litryn_text_flow_builder *);
+/* Whether nothing of a body shows, in the flow from `mark` to here: no text, object or line, its
+ * collapsed spaces aside. */
+bool litryn_text_flow_body_empty(const litryn_text_flow_builder *, litryn_text_flow_mark mark);
+/* The place of the first letter typed in a body that shows nothing (LANGUAGE "Empty blocks"):
+ * after its number or label where one stands open, on that line, else on one empty line of the
+ * body's own. `origin` is the zero-length interior of `body`; or `body` is the `\\blankline` a
+ * label stands open before, with nothing else of the body shown, and `origin` is all of it: the
+ * empty paragraph is that label's line. */
+litryn_result litryn_text_flow_empty_body(litryn_text_flow_builder *, litryn_text_flow_mark mark,
+                                          litryn_flow_owner, litryn_authored_handle body,
+                                          size_t context, litryn_authored_origin origin);
 litryn_result litryn_text_flow_persistent_empty(litryn_text_flow_builder *, litryn_flow_owner,
                                                 litryn_authored_handle, size_t context,
                                                 litryn_authored_origin);

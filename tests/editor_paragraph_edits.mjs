@@ -74,7 +74,8 @@ async function typed(source, edits, environment) {
             const r = await w.request(19, 1, 0, 2 + k);
             assert.equal(r.status, 0, `render ${k}`);
             const s = sections(Buffer.from(r.sections));
-            const counts = JSON.parse(s.snapshot.toString()).paragraphEdits.slice(1);
+            const snapshot = JSON.parse(s.snapshot.toString());
+            const counts = snapshot.paragraphEdits.slice(1);
             assert.equal(r.renderStatus ?? 0, 0, `render ${k} verified`);
             renders.push({
                 // The plain units (header, section tags, the snapshot's frame) that arrived.
@@ -86,6 +87,7 @@ async function typed(source, edits, environment) {
                 stages: STAGES.filter((_, i) => counts[OUTCOMES.length + SPLICES.length + i]).join(
                     ',',
                 ),
+                pageReuse: snapshot.pageReuse,
                 body: s.body,
                 packet: s.packet,
                 facts: facts(s.snapshot),
@@ -146,7 +148,8 @@ async function compare(label, source, edits, expected, composed, stages) {
 // its plan inputs and lines do not, so its page is taken whole), then the first space deleted;
 // then a paragraph break, which adds a space between paragraphs and so moves every later line,
 // verifying every editing answer the taken edits kept (the paragraph's Text under a new token).
-// Its records alone prove the rest of the story's editing targets and semantic lists, moved.
+// Its records alone prove the rest of the story's editing targets and semantic lists, moved, and
+// the items of each page the display matched where it stood and holding none of the paragraph's.
 // The paragraph's nodes, made again in the shape they had, keep their handles, so every edit's
 // realization and evaluated view take the last ones but for that paragraph.
 const words = ['harbour', 'quiet', 'sorting', 'gulls', 'boats', 'rocked', 'grey', 'water'];
@@ -180,7 +183,7 @@ await compare(
         'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,faces,graph',
-        'targets,semantics,faces,graph',
+        'targets,pages,semantics,faces,graph',
     ],
 );
 // With no space between paragraphs, a paragraph split where the two parts' lines are the one
@@ -217,7 +220,7 @@ await compare(
         'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,display,semantics,faces,graph',
-        'targets,semantics,faces,graph',
+        'targets,pages,semantics,faces,graph',
     ],
 );
 // A paragraph break moves the later lines by the space between paragraphs; a long insertion its
@@ -243,10 +246,42 @@ await compare(
     ['lines', 'lines', 'taken', 'taken'],
     ['placement', 'placement', 'taken', 'taken'],
     [
-        'targets,semantics,faces,graph',
-        'targets,realization,view,semantics,faces,graph',
+        'targets,pages,semantics,faces,graph',
+        'targets,pages,realization,view,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,graph',
+    ],
+);
+// Paragraphs added whole replace none, and paragraphs taken away whole leave none: before another,
+// after the last and before the first, then each taken away again, the one beside them standing on
+// both sides of the range. Every later line moves, and the records alone prove the rest of the
+// story's editing targets and semantic lists, and the items of the pages before the range. The composer takes a range that ends the story,
+// which places no line after it. The first paragraph's range begins with the story's own contexts,
+// which no range replaces: the full build takes it.
+const whole = 'A paragraph of its own.';
+const last = prose.indexOf(paragraph(39)) + paragraph(39).length;
+const first = prose.indexOf(paragraph(0));
+const before = prose.indexOf(paragraph(20));
+await compare(
+    'added and taken away whole',
+    prose,
+    [
+        { from: last, to: last, text: `\n\n${whole}` },
+        { from: before, to: before, text: `${whole}\n\n${whole}\n\n` },
+        { from: first, to: first, text: `${whole}\n\n` },
+        { from: first, to: first + whole.length + 2, text: '' },
+        { from: before, to: before + 2 * (whole.length + 2), text: '' },
+        { from: last, to: last + whole.length + 2, text: '' },
+    ],
+    ['lines', 'lines', 'contexts', 'contexts', 'lines', 'lines'],
+    ['taken', 'placement', 'none', 'none', 'placement', 'taken'],
+    [
+        'targets,pages,semantics,faces,graph',
+        'targets,pages,semantics,faces,graph',
+        'faces,graph',
+        'faces,graph',
+        'targets,pages,semantics,faces,graph',
+        'targets,pages,semantics,faces,graph',
     ],
 );
 // The compile builds the minimum graph when the graph at the last counts cannot stand for it: a
@@ -266,7 +301,10 @@ await compare(
     ],
     ['taken', 'lines'],
     ['taken', 'store'],
-    ['targets,pages,display,realization,view,semantics,faces,graph', 'targets,semantics,faces'],
+    [
+        'targets,pages,display,realization,view,semantics,faces,graph',
+        'targets,pages,semantics,faces',
+    ],
 );
 const called = Buffer.from(
     prose
@@ -320,9 +358,71 @@ for (const [k, r] of replaced.entries()) {
         `many paragraphs: edit ${k} takes the realization`,
     );
 }
+// A paragraph parted by a note, typed into after the note, the letter deleted, then typed into a
+// line later: the lines before pass on with their cells, and the paragraph still starts at its
+// first letter only. Verify compares every cell's sentence and paragraph edges with a full
+// capture's.
+const noted = await fs.readFile('examples/footnotes.litryn');
+const [power, twice] = ['with no other power', 'Twice a day'].map((text) => {
+    const at = noted.indexOf(text);
+    assert(at > 0, text);
+    return at + 3;
+});
+await typed(
+    noted,
+    [
+        { from: power, to: power, text: 'x' },
+        { from: power, to: power + 1, text: '' },
+        { from: twice, to: twice, text: ' zz' },
+        { from: twice, to: twice + 3, text: '' },
+    ],
+    { LITRYN_PUBLICATION_REUSE: 'verify' },
+);
 console.log(
     'PASS a paragraph-local edit renders as the full build, verified, and refusals name why',
 );
+
+// Pages holding notes: a page's items are its text's lines and its notes', far past the text, two
+// runs when other pages' lines start between them. Typed into a line of its own, every line the
+// display took from the last one takes its items piece too (pageReuse: lines taken from the last
+// display, then those whose piece was taken).
+{
+    const paragraphs = Array.from(
+        { length: 40 },
+        (_, i) =>
+            `Paragraph ${i + 1} runs on for a while with words enough to fill several lines of ` +
+            `the small page${i % 3 ? '' : `\\footnote{Note ${i + 1} on its page.}`}, and ends.`,
+    );
+    paragraphs.splice(30, 0, 'Short one.');
+    const source = Buffer.from(
+        '\\document(font-size: 11pt, leading: 14pt, size: a6, margin: 0.5in)\n' +
+            `\\paginate(essay){\n${paragraphs.join('\n\n')}\n}\n`,
+    );
+    const at = source.indexOf('Short one.') + 3;
+    const [r] = await typed(source, [{ from: at, to: at, text: 'x' }], {
+        LITRYN_PUBLICATION_REUSE: 'verify',
+    });
+    assert(r.pageReuse[4] > 0, 'the display takes lines from the last one');
+    assert.equal(r.pageReuse[7], r.pageReuse[4], 'each taken line takes its items piece');
+    // A paragraph with no note of its own is taken as in a story without notes: the bodies of
+    // marks before it are later paragraphs whose source did not move, and the pages holding them
+    // are proved line by line. One holding a mark is made again with its story.
+    const noted = source.indexOf('Paragraph 4 runs') + 3;
+    await compare(
+        'a story with footnotes',
+        source,
+        [
+            { from: at, to: at, text: 'x' },
+            { from: at, to: at + 1, text: '' },
+            { from: noted, to: noted, text: 'x' },
+        ],
+        ['taken', 'taken', 'content'],
+        ['none', 'none', 'none'],
+        ['semantics,faces,graph', 'semantics,faces,graph', 'faces,graph'],
+    );
+}
+console.log("PASS a page's notes are a run of their own: its lines take their pieces");
+console.log("PASS typing into a story with footnotes takes the edit as its paragraph's");
 
 // The bundled example's justified prose, whose paragraphs repeat: typed into in its middle, the
 // lines around the edit are built as taking equal lines elsewhere would build them.
@@ -345,3 +445,32 @@ await compare(
     ],
 );
 console.log("PASS typing into a bundled example takes the edit as its paragraph's");
+
+// A paragraph at a page's foot that a typed word makes one line longer moves whole to the next page
+// under its widow rule. Typed into again, it is moved there as the last build moved it, with the same
+// floor and cut: the composer takes the edit as its paragraph's, not placing every later paragraph.
+{
+    const report = Array.from(
+        { length: 335 },
+        (_, i) =>
+            `Unrelated paragraph ${i} has enough words in it to wrap across several lines of the ` +
+            'page body it is set in, as the ordinary paragraphs of a report or a book chapter do, and ' +
+            'then it ends a few words later.',
+    );
+    const source = Buffer.from(
+        `\\paginate(text, margin: 0.75in){${report.join('\n\n')}\n\nLast words here.\n\n}\n`,
+    );
+    let at = source.lastIndexOf('paragraph 167 has enough');
+    const edits = [...'and the '].map((text) => ({ from: at, to: at++, text }));
+    const all = 'targets,pages,display,realization,view,semantics,faces,graph';
+    // The word that wraps changes the paragraph's lines, which the flow then places itself.
+    await compare(
+        'a paragraph its widow rule moved whole',
+        source,
+        edits,
+        ['taken', 'taken', 'taken', 'lines', 'taken', 'taken', 'taken', 'taken'],
+        ['taken', 'taken', 'taken', 'flow', 'taken', 'taken', 'taken', 'taken'],
+        [all, all, all, 'targets,pages,realization,view,semantics,faces,graph', all, all, all, all],
+    );
+}
+console.log('PASS a paragraph its widow rule moved whole is taken as its paragraph again');

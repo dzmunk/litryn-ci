@@ -158,6 +158,7 @@ export const MESSAGES = Object.freeze({
     "edits.style-name": "A mark style is a declared style's name: a letter, then letters, digits and hyphens.",
     "edits.table-size": "Give the size as columns x rows, such as 3 x 4 (up to 20 x 50).",
     "edits.target-no-id": "This entry has no id, and its id is written in Source.",
+    "edits.title-outside": "Put the caret in the text of a paginate, a story or a frame to give it a title.",
     "edits.too-large": "That value is too large.",
     "edits.value-or-reset": "Enter a value, or Reset to remove it.",
     "edits.weight": "Enter true, false or a weight from 1 to 1000.",
@@ -168,8 +169,12 @@ export const MESSAGES = Object.freeze({
     "files.copy-unmade": "This browser could not make the copy, so nothing was saved.",
     "files.discard-changes": "Discard the unsaved changes in this document?",
     "files.downloaded": "Downloaded a copy of the source.",
+    "files.downloaded-by-page": "Downloaded from this page, because the editor’s engine does not answer: the document still counts as not saved.",
     "files.downloaded-earlier": "Downloaded, but without your latest changes: download again to include them.",
     "files.downloaded-project": "Downloaded the project: its source, fonts and resources.",
+    "files.lacks-keys": "Not in the file: the last deletions or line breaks made on the page.",
+    "files.lacks-typed": "Not in the file: “{text}”, typed on the page, which had not reached the source.",
+    "files.may-lack-command": "The last change may not be in the file: check it there.",
     "files.name-empty": "Enter a name for the document.",
     "files.not-a-project": "This file is not a Litryn project, or it is damaged.",
     "files.not-saved": "The document was not saved.",
@@ -179,10 +184,12 @@ export const MESSAGES = Object.freeze({
     "files.opened": "Opened.",
     "files.opened-other-build": "Opened. This project's {parts} differ from this version of Litryn, so its pages may be set differently.",
     "files.picture-too-large": "This browser cannot hold a picture this large.",
+    "files.project-needs-engine": "The project was not saved: the editor’s engine, which packs it, does not answer. Save the source instead: that works without it.",
     "files.project-other-build": "This project cannot be opened with this version of Litryn: Extract Source gives its source.",
     "files.projects-unavailable": "Projects cannot be opened here: open the project's source file instead.",
     "files.renamed": "Document renamed. Files already saved keep their names.",
     "files.saved": "Saved.",
+    "files.saved-by-page": "Saved from this page, because the editor’s engine does not answer: the document still counts as not saved.",
     "files.saved-earlier": "Saved, but without your latest changes: save again to keep them.",
     "files.saving": "A save is still running: wait for it to finish.",
     "files.undecodable": "This browser cannot read this file either, so no copy can be made from it: supply the file again from where it came.",
@@ -211,6 +218,8 @@ export const MESSAGES = Object.freeze({
     "input.atom-bytes": "invalid bytes {bytes}",
     "input.atom-kept": "These bytes are not UTF-8, so no character shows them: the file keeps them exactly as they are. Delete them, or type the character they stand for.",
     "input.clipboard-denied": "The browser did not let the editor use the clipboard.",
+    "input.command-again": "What was typed before that could not be placed, so it was not done: do it again.",
+    "input.command-waits": "What was typed before that is still being placed: it is done once that lands.",
     "input.compose-again": "This character was not taken: compose it again in the text.",
     "input.copied": "Copied to the clipboard.",
     "input.copied-not-cut": "The text was copied but not cut: cut it again.",
@@ -222,7 +231,7 @@ export const MESSAGES = Object.freeze({
     "input.retype": "The document is still updating, so that was not typed: type it again.",
     "input.select-to-copy": "Select text to copy or cut.",
     "input.selection-changed": "The selection changed meanwhile: select the text again.",
-    "input.text-kept": "Some of what you typed could not be placed. It is kept: download it from Problems → Download recovery bundle.",
+    "input.text-kept": "Some of what you typed could not be placed. It is kept in Problems: copy it from there, or dismiss it.",
     "layers.both-width-height": "Give both width and height, or neither.",
     "layers.both-x-y": "Give both x and y, or neither.",
     "layers.choose-in-text": "Select an object written in text first: with Select on its page, or in Layers › In text.",
@@ -267,7 +276,10 @@ export const MESSAGES = Object.freeze({
     "outline.why-refused": "Put the caret in a paragraph on the page to see why it stands there.",
     "pages.choose-paper": "Choose a named paper.",
     "pages.columns": "Use a whole number of columns, 1 or more.",
+    "pages.margin-text": "A header or footer is one line of text whose braces pair, written in this file: another file of the book writes its own.",
+    "pages.margin-text-none": "Open a document whose pages compose to give it a header or footer.",
     "pages.numbering-format": "A page's numbering format is its text and then {n} (or {n:i}, {n:I}, {n:a}, {n:A}, {n:*}), with {{ or }} for a brace, and Start at is a whole number from 1.",
+    "pages.page-number-shown": "This page's footer already has a page number. It's written in {owner}.",
     "pages.paginate-refused": "This paginate cannot take that value here.",
     "paragraph.no-own-style": "The paragraph has no style of its own to update.",
     "paragraph.no-style": "The paragraph takes no style.",
@@ -339,6 +351,7 @@ export const MESSAGES = Object.freeze({
     "publishing.height-grows": "Fits its text, growing {direction} from Y: set each time it composes.",
     "publishing.image-one-size": "An image takes width or height, not both: the other follows its proportions. To fill a box, set Fit.",
     "publishing.licence-assertion": "You are saying that you hold a licence that allows {path} to be embedded in PDF and SVG output, although the font says its licence does not. Litryn remembers this on this computer for this exact file (SHA-256 {sha256}…), never in the document or a project; File › Dependencies can withdraw it.",
+    "publishing.margin-overset": "{story} is taller than its page's margin and blocks output; shorten it, or enlarge the margin.",
     "publishing.negative-line": "Only a line's width and height may be negative.",
     "publishing.new-frame": "Give the new frame an id that starts with a letter, a page, and 1 or more columns.",
     "publishing.number": "Write a number zero or more, such as 1.5 or 3/2.",
@@ -384,7 +397,7 @@ export const MESSAGES = Object.freeze({
     "publishing.wrap-gap-refused": "Set a wrap first, then its gap in points.",
     "publishing.wrap-gap-value": "Enter the wrap gap in points, such as 6 or 4.5.",
     "publishing.wrap-refused": "A shape drawn from an artwork cannot wrap text.",
-    "publishing.wrap-side-refused": "Set a wrap around its box first; towards and away from the spine need a binding.",
+    "publishing.wrap-side-refused": "Set a wrap around its box first.",
     "recovery.copy-changed": "The recovery copy changed meanwhile: refresh the list, then try again.",
     "recovery.copy-complete": "{name} — checkpoint with files and matching profile",
     "recovery.copy-damaged": "{name} — damaged; kept for download or Discard",
@@ -409,8 +422,10 @@ export const MESSAGES = Object.freeze({
     "recovery.unavailable": "Recovery is not available in this browser: its storage could not be opened.",
     "recovery.unnamed": "Unknown document",
     "refusals.edit": "This edit cannot be made here.",
+    "refusals.edit-caption": "No paragraph can stand between a caption and its picture or table. Press Shift+Enter for a new line in the caption.",
     "refusals.edit-cell-boundary": "A change from a table's cell to text outside the table cannot be made in one step: edit the cells and the text apart, or in Source.",
-    "refusals.edit-profile": "This element or style does not take that edit: a caption keeps its text, and a style's own formatting changes in the style.",
+    "refusals.edit-problem": "The text next to this has a problem, such as a command left open: mend it in Source first (Problems lists it).",
+    "refusals.edit-profile": "This element or style does not take that edit: a style's own formatting changes in the style.",
     "refusals.edit-source": "This text holds bytes only Source edits, such as malformed UTF-8.",
     "refusals.fit": "This frame cannot be fitted.",
     "refusals.fit-composition": "A trial layout did not compose (see Problems).",
@@ -457,8 +472,10 @@ export const MESSAGES = Object.freeze({
     "reveal.select-first": "Select text or an object on the page first.",
     "session.bound-refused": "{field} as {value}: {problem}.",
     "session.change-refused": "This change cannot be made here.",
+    "session.change-refused-because": "This change cannot be made: {problem}.",
     "session.engine-refused": "This copy of the editor is damaged or incomplete, so it cannot start. Reload the page to fetch it again.",
     "session.export-refused": "Nothing was exported: fix what Preflight lists first.",
+    "session.field-emptied-refused": "{field} cannot be left out: {problem}.",
     "session.field-refused": "{field} {value}: {problem}.",
     "session.file-refused": "This file cannot be used.",
     "session.file-refused-because": "File refused: {problem}.",
@@ -659,6 +676,7 @@ export interface MessageValues {
     "edits.style-name": {};
     "edits.table-size": {};
     "edits.target-no-id": {};
+    "edits.title-outside": {};
     "edits.too-large": {};
     "edits.value-or-reset": {};
     "edits.weight": {};
@@ -669,8 +687,12 @@ export interface MessageValues {
     "files.copy-unmade": {};
     "files.discard-changes": {};
     "files.downloaded": {};
+    "files.downloaded-by-page": {};
     "files.downloaded-earlier": {};
     "files.downloaded-project": {};
+    "files.lacks-keys": {};
+    "files.lacks-typed": { "text": string | number };
+    "files.may-lack-command": {};
     "files.name-empty": {};
     "files.not-a-project": {};
     "files.not-saved": {};
@@ -680,10 +702,12 @@ export interface MessageValues {
     "files.opened": {};
     "files.opened-other-build": { "parts": string | number };
     "files.picture-too-large": {};
+    "files.project-needs-engine": {};
     "files.project-other-build": {};
     "files.projects-unavailable": {};
     "files.renamed": {};
     "files.saved": {};
+    "files.saved-by-page": {};
     "files.saved-earlier": {};
     "files.saving": {};
     "files.undecodable": {};
@@ -712,6 +736,8 @@ export interface MessageValues {
     "input.atom-bytes": { "bytes": string | number };
     "input.atom-kept": {};
     "input.clipboard-denied": {};
+    "input.command-again": {};
+    "input.command-waits": {};
     "input.compose-again": {};
     "input.copied": {};
     "input.copied-not-cut": {};
@@ -768,7 +794,10 @@ export interface MessageValues {
     "outline.why-refused": {};
     "pages.choose-paper": {};
     "pages.columns": {};
+    "pages.margin-text": {};
+    "pages.margin-text-none": {};
     "pages.numbering-format": { "n": string | number };
+    "pages.page-number-shown": { "owner": string | number };
     "pages.paginate-refused": {};
     "paragraph.no-own-style": {};
     "paragraph.no-style": {};
@@ -840,6 +869,7 @@ export interface MessageValues {
     "publishing.height-grows": { "direction": string | number };
     "publishing.image-one-size": {};
     "publishing.licence-assertion": { "path": string | number; "sha256": string | number };
+    "publishing.margin-overset": { "story": string | number };
     "publishing.negative-line": {};
     "publishing.new-frame": {};
     "publishing.number": {};
@@ -910,7 +940,9 @@ export interface MessageValues {
     "recovery.unavailable": {};
     "recovery.unnamed": {};
     "refusals.edit": {};
+    "refusals.edit-caption": {};
     "refusals.edit-cell-boundary": {};
+    "refusals.edit-problem": {};
     "refusals.edit-profile": {};
     "refusals.edit-source": {};
     "refusals.fit": {};
@@ -958,8 +990,10 @@ export interface MessageValues {
     "reveal.select-first": {};
     "session.bound-refused": { "field": string | number; "problem": string | number; "value": string | number };
     "session.change-refused": {};
+    "session.change-refused-because": { "problem": string | number };
     "session.engine-refused": {};
     "session.export-refused": {};
+    "session.field-emptied-refused": { "field": string | number; "problem": string | number };
     "session.field-refused": { "field": string | number; "problem": string | number; "value": string | number };
     "session.file-refused": {};
     "session.file-refused-because": { "problem": string | number };

@@ -279,6 +279,17 @@ const repeatBidi = (call, context, value, count, interval) => {
     });
 };
 
+// Every page keeps a ring of its last 64 requests to the worker (transport.ts `litrynRequestRing`),
+// read into the failure record: what the page asked, when, and whether it was answered.
+const REQUEST_RING = '()=>{globalThis.litrynRequestRing=[]}';
+const requestsOf = async (evaluate) => {
+    try {
+        return await evaluate('globalThis.litrynRequestRing ?? null', 2000);
+    } catch (error) {
+        return { unavailable: redactBrowserText(error.message) };
+    }
+};
+
 export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
     if (/firefox/.test(executable) && process.env.LITRYN_EDITOR_HEADLESS !== '1')
         return withFirefoxIme(
@@ -367,7 +378,9 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                 });
                 const hold = (at) => pointer(heldMove(at), { type: 'pointerDown', button: 0 });
                 const holdMove = (at) => pointer(heldMove(at));
-                const release = (at) => pointer(heldMove(at), { type: 'pointerUp', button: 0 });
+                // Lets go where the pointer stands, as release() above; `move` moves to `at` first.
+                const release = (at, move = false) =>
+                    pointer(...(move ? [heldMove(at)] : []), { type: 'pointerUp', button: 0 });
                 const drag = (a, b) =>
                     call('input.performActions', {
                         context,
@@ -414,82 +427,104 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                         files: paths,
                     });
                 };
-                await run({
-                    call,
-                    evaluate,
-                    key,
-                    repeat: (value, count, interval) =>
-                        repeatBidi(call, context, value, count, interval),
-                    type: browser.type,
-                    files,
-                    downloadDir: browser.downloadDir,
-                    click: (x, y) => browser.click({ x, y }),
-                    clicks: (x, y, options) => clicksBidi(call, context, x, y, options),
-                    wheel: (x, y, deltaY, modifiers) =>
-                        wheelBidi(call, context, x, y, deltaY, modifiers),
-                    reveal: revealer(evaluate, (x, y) => browser.click({ x, y }), wait),
-                    clickElement: stableClicker(evaluate, (x, y) => browser.click({ x, y }), wait),
-                    clickAt: stablePointClicker(evaluate, (x, y) => browser.click({ x, y }), wait),
-                    move: (x, y) =>
-                        call('input.performActions', {
-                            context,
-                            actions: [
-                                {
-                                    type: 'pointer',
-                                    id: 'mouse',
-                                    parameters: { pointerType: 'mouse' },
-                                    actions: [
-                                        {
-                                            type: 'pointerMove',
-                                            x: Math.round(x),
-                                            y: Math.round(y),
-                                            duration: 0,
-                                        },
-                                    ],
-                                },
-                            ],
-                        }),
-                    drag,
-                    hold,
-                    holdMove,
-                    release,
-                    wait,
-                    screenshot,
-                    errors,
-                    version: browser.platform.browser,
-                    firefox: true,
-                    activate: async () => {
-                        await call('browsingContext.activate', { context });
-                        await browser.focus(await evaluate('document.title'));
-                    },
-                    navigate: async (url) => {
-                        // The window takes the keyboard through the helper's real click. On a
-                        // browser's first, blank page it is given before the navigation and kept
-                        // through it: a click on the page starting would be a person's gesture
-                        // there, which dismisses a refusal its start shows. Later, the page's own
-                        // title names the window once it has loaded. Retry only window discovery
-                        // while the title settles; never change the keyboard engine.
-                        const blank = (await evaluate('location.href')) === 'about:blank';
-                        if (!blank) await browser.navigate(url);
-                        const title = blank ? `Litryn blank ${randomUUID()}` : null;
-                        if (title) await evaluate(`document.title=${JSON.stringify(title)}`);
-                        for (let attempt = 0; ; attempt++) {
-                            try {
-                                await browser.focus(title ?? (await evaluate('document.title')));
-                                break;
-                            } catch (error) {
-                                if (
-                                    attempt === 19 ||
-                                    !String(error).includes('Expected exactly one probe window')
-                                )
-                                    throw error;
-                                await pause(25);
+                await call('script.addPreloadScript', { functionDeclaration: REQUEST_RING });
+                try {
+                    await journey();
+                } catch (error) {
+                    const pageRequests = await requestsOf(evaluate);
+                    console.error(
+                        redactBrowserText(JSON.stringify({ pageRequests, failed: error.message })),
+                    );
+                    throw error;
+                }
+                async function journey() {
+                    await run({
+                        call,
+                        evaluate,
+                        key,
+                        repeat: (value, count, interval) =>
+                            repeatBidi(call, context, value, count, interval),
+                        type: browser.type,
+                        files,
+                        downloadDir: browser.downloadDir,
+                        click: (x, y) => browser.click({ x, y }),
+                        clicks: (x, y, options) => clicksBidi(call, context, x, y, options),
+                        wheel: (x, y, deltaY, modifiers) =>
+                            wheelBidi(call, context, x, y, deltaY, modifiers),
+                        reveal: revealer(evaluate, (x, y) => browser.click({ x, y }), wait),
+                        clickElement: stableClicker(
+                            evaluate,
+                            (x, y) => browser.click({ x, y }),
+                            wait,
+                        ),
+                        clickAt: stablePointClicker(
+                            evaluate,
+                            (x, y) => browser.click({ x, y }),
+                            wait,
+                        ),
+                        move: (x, y) =>
+                            call('input.performActions', {
+                                context,
+                                actions: [
+                                    {
+                                        type: 'pointer',
+                                        id: 'mouse',
+                                        parameters: { pointerType: 'mouse' },
+                                        actions: [
+                                            {
+                                                type: 'pointerMove',
+                                                x: Math.round(x),
+                                                y: Math.round(y),
+                                                duration: 0,
+                                            },
+                                        ],
+                                    },
+                                ],
+                            }),
+                        drag,
+                        hold,
+                        holdMove,
+                        release,
+                        wait,
+                        screenshot,
+                        errors,
+                        version: browser.platform.browser,
+                        firefox: true,
+                        activate: async () => {
+                            await call('browsingContext.activate', { context });
+                            await browser.focus(await evaluate('document.title'));
+                        },
+                        navigate: async (url) => {
+                            // The window takes the keyboard through the helper's real click. On a
+                            // browser's first, blank page it is given before the navigation and kept
+                            // through it: a click on the page starting would be a person's gesture
+                            // there, which dismisses a refusal its start shows. Later, the page's own
+                            // title names the window once it has loaded. Retry only window discovery
+                            // while the title settles; never change the keyboard engine.
+                            const blank = (await evaluate('location.href')) === 'about:blank';
+                            if (!blank) await browser.navigate(url);
+                            const title = blank ? `Litryn blank ${randomUUID()}` : null;
+                            if (title) await evaluate(`document.title=${JSON.stringify(title)}`);
+                            for (let attempt = 0; ; attempt++) {
+                                try {
+                                    await browser.focus(
+                                        title ?? (await evaluate('document.title')),
+                                    );
+                                    break;
+                                } catch (error) {
+                                    if (
+                                        attempt === 19 ||
+                                        !String(error).includes('Expected exactly one probe window')
+                                    )
+                                        throw error;
+                                    await pause(25);
+                                }
                             }
-                        }
-                        if (blank) await browser.navigate(url);
-                    },
-                    viewport: browser.viewport,
-                });
+                            if (blank) await browser.navigate(url);
+                        },
+                        viewport: browser.viewport,
+                    });
+                }
             },
             { desktopIme: false, cpuQuota },
         );
@@ -523,6 +558,7 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
         { env: browserEnvironment(), stdio: ['ignore', 'ignore', 'pipe'] },
     );
     let socket, failure;
+    let pageRequests = async () => null;
     const diagnostics = browserDiagnostics(child, profile);
     try {
         const endpoint = await new Promise((resolve, reject) => {
@@ -675,11 +711,13 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
             version = 'Firefox/' + session.capabilities.browserVersion;
             context = (await call('browsingContext.getTree')).contexts[0].context;
             await call('session.subscribe', { events: ['log.entryAdded'] });
+            await call('script.addPreloadScript', { functionDeclaration: REQUEST_RING });
         } else {
             await call('Runtime.enable');
             await call('Log.enable');
             await autoAttach();
             await call('Page.enable');
+            await call('Page.addScriptToEvaluateOnNewDocument', { source: `(${REQUEST_RING})()` });
             version = (await call('Browser.getVersion')).product;
         }
         const evaluate = async (expression, deadline) => {
@@ -702,6 +740,7 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                     : JSON.parse(result.result.value)
                 : result.result.value;
         };
+        pageRequests = () => requestsOf(evaluate);
         const actions = (actions) =>
             call('input.performActions', {
                 context,
@@ -900,9 +939,12 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                       button: 'left',
                       buttons: 1,
                   });
-        const release = async (at) => {
-            if (firefox) return pointer(heldStep(at), { type: 'pointerUp', button: 0 });
-            await holdMove(at);
+        // A hand lets go where the pointer stands, with no move first: a gesture is not helped by a
+        // last move it did not make. `move` moves to `at` first, for a journey that says why.
+        const release = async (at, move = false) => {
+            if (firefox)
+                return pointer(...(move ? [heldStep(at)] : []), { type: 'pointerUp', button: 0 });
+            if (move) await holdMove(at);
             await call('Input.dispatchMouseEvent', {
                 type: 'mouseReleased',
                 ...at,
@@ -1084,7 +1126,7 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
         });
     } catch (error) {
         failure = error;
-        await diagnostics.report(error, socket);
+        await diagnostics.report(error, socket, { pageRequests: await pageRequests() });
         throw error;
     } finally {
         try {
@@ -1122,6 +1164,13 @@ export function downloadCheck(dir, before, suffix, bytes) {
         last = seen;
         return whole ? path.join(dir, name) : null;
     };
+}
+
+/** Removes the downloads in `dir` whose names end in `suffix`. One the browser itself renames or
+ * removes once listed (a `.crdownload` it finishes) is gone, as asked. */
+export async function clearDownloads(dir, suffix = '') {
+    for (const name of await fs.readdir(dir))
+        if (name.endsWith(suffix)) await fs.rm(path.join(dir, name), { force: true });
 }
 
 /** A check for a whole PDF download whose name ends in `suffix`: its path and bytes once one ends
@@ -1191,6 +1240,16 @@ async function setSourcePane(browser, open) {
 export const openSourcePane = (browser) => setSourcePane(browser, true);
 export const closeSourcePane = (browser) => setSourcePane(browser, false);
 
+// Layers, shown by its tab until it has loaded: it loads once a frame has drawn it shown, and a
+// step that opens another tab of its panel at once (a page's row) may leave it never drawn.
+export async function openLayers(browser) {
+    await browser.reveal(hook('left.layers'));
+    await browser.clickElement(hook('left.layers'));
+    await browser.wait(() =>
+        browser.evaluate(`!document.querySelector(${jsHook('layers.panel')}).inert`),
+    );
+}
+
 // The browser-owned route redirects once to its tokenized page during load, so an evaluation
 // can land during that navigation. Only this readiness probe tolerates it.
 export async function awaitEditorLoaded(browser) {
@@ -1220,6 +1279,18 @@ export const examplesShown = (browser) =>
     browser.wait(() =>
         browser.evaluate(`document.querySelector(${jsHook('examples.dialog')})?.open===true`),
     );
+
+/** The scroll `read` gives once it has settled: two reads 100 ms apart the same. */
+export async function stillScroll(read) {
+    let at = await read();
+    for (let i = 0; i < 20; ++i) {
+        await pause(100);
+        const now = await read();
+        if (now === at) break;
+        at = now;
+    }
+    return at;
+}
 
 // Gallery order is presentation, not fixture identity. Deliver a real gesture to
 // the one visible named example; never call its handler or bypass Open/trust.

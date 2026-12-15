@@ -47,7 +47,7 @@
   }
   -- A circular clip uses the same mechanism as a rectangular one.
   \group(x: 0.5in, y: 5.75in, clip: lens){
-    \image("resources/river.png", x: -0.5in, y: 0in, width: 3.2in)
+    \image("resources/river.png", x: -0.5in, width: 3.2in)
   }
   -- A group's box: the picture covers it from the left, and clip: bounds crops it to the box.
   \group(x: 3.25in, y: 5.75in, width: 2.25in, height: 1.5in, fit: cover, content-align: left, clip: bounds){
@@ -127,8 +127,8 @@ The band above this text is one artwork, a decoration of every page of this flow
   \group(x: 0.5in, y: 5in, clip: outline){
     \ellipse(width: 2in, height: 2in, fill: (r: 222, g: 203, b: 164), stroke: (paint: (r: 32, g: 40, b: 52), width: 8pt))
     \rectangle(x: 1.5in, y: 0.5in, width: 2.5in, height: 1in, corner: 0.25in, fill: (r: 46, g: 110, b: 80), stroke: (paint: (r: 32, g: 40, b: 52), width: 8pt))
-    \line(x: 0in, y: 0.4in, to: (x: 4in, y: 0in), stroke: (paint: (r: 180, g: 80, b: 40), width: 3pt))
-    \line(x: 0in, y: 1in, to: (x: 4in, y: 0in), stroke: (paint: (r: 180, g: 80, b: 40), width: 3pt))
-    \line(x: 0in, y: 1.6in, to: (x: 4in, y: 0in), stroke: (paint: (r: 180, g: 80, b: 40), width: 3pt))
+    \line(y: 0.4in, to: (x: 4in, y: 0in), stroke: (paint: (r: 180, g: 80, b: 40), width: 3pt))
+    \line(y: 1in, to: (x: 4in, y: 0in), stroke: (paint: (r: 180, g: 80, b: 40), width: 3pt))
+    \line(y: 1.6in, to: (x: 4in, y: 0in), stroke: (paint: (r: 180, g: 80, b: 40), width: 3pt))
   }
 }

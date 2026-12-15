@@ -959,8 +959,7 @@ static bool admission_hints(void)
     }
     /* A declared outline is drawn by writing its name as a command (LANGUAGE §3), with
      * `\\path`'s options and no body, kind, size, id or colour (each an unknown option at its
-     * bytes). With no paint it paints nothing (LANGUAGE §5: a warning there, which the engine
-     * has no channel for yet). */
+     * bytes). With no paint it draws the 1pt black outline (LANGUAGE §5). */
 #define SHAPE_R "\\let(o:\\ellipse(width:1in,height:1in))\n"
     CHECK(graph_refuses(SHAPE_R BODY("\\o(kind:rectangle,x:0in,y:0in," COLOR ")"),
                         LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_UNKNOWN_OPTION,
@@ -979,11 +978,13 @@ static bool admission_hints(void)
     {
         doc unpainted;
         CHECK(ready_doc(&unpainted, SHAPE_R BODY("\\o(x:0in,y:0in)")));
-        CHECK(unpainted.view.graphic_count == 1 && !unpainted.view.graphics[0].paints);
+        CHECK(unpainted.view.graphic_count == 1 &&
+              unpainted.view.graphics[0].paints == LITRYN_PUBLISHING_STROKED);
         doc_close(&unpainted);
         /* Drawn with no options at all, at its own origin. */
         CHECK(ready_doc(&unpainted, SHAPE_R BODY("\\o")));
-        CHECK(unpainted.view.graphic_count == 1 && !unpainted.view.graphics[0].paints);
+        CHECK(unpainted.view.graphic_count == 1 &&
+              unpainted.view.graphics[0].paints == LITRYN_PUBLISHING_STROKED);
         doc_close(&unpainted);
     }
     {
@@ -1840,14 +1841,14 @@ static bool set_actions(void)
 #define PLAIN_WITH(field) "\\artwork(art){" RECT "}\n" SHAPE_R BODY("\\group(" field "){" RECT "}")
     tree t;
     tree_init(&t, LITRYN_PUBLISHING_TREE_SET, "group:0", NULL);
-    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_TRANSLATE;
+    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_POSITION;
     t.q.dx = length_of(1, 1, false);
     t.q.dy = length_of(5, 2, true);
     CHECK(plan_is(plain, &t.q, PLAIN_WITH("x: 72pt, y: -180pt"), NULL));
     t.q.field = LITRYN_PUBLISHING_TREE_FIELD_ORIGIN;
     CHECK(plan_is(plain, &t.q, PLAIN_WITH("origin: (x: 72pt, y: -180pt)"), NULL));
     /* A turn is the source's: counter-clockwise degrees, kept clockwise in the row. */
-    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_ROTATE;
+    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_ROTATION;
     t.q.ratio[0] = (litryn_quantity_rational){45, 2, true};
     CHECK(plan_is(plain, &t.q, PLAIN_WITH("rotation: -22.5deg"), NULL));
     /* Into a list that has options, a set field goes first. */
@@ -1869,7 +1870,7 @@ static bool set_actions(void)
     t.q.clear = true;
     CHECK(plan_is(PLAIN_WITH("skew:20deg"), &t.q, plain, NULL));
     t.q.clear = false;
-    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_ROTATE;
+    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_ROTATION;
     t.q.ratio[0] = ratio_of(1, 3);
     {
         doc turned;
@@ -1928,8 +1929,8 @@ static bool set_actions(void)
         litryn_publishing_tree_field field;
         const char *binding;
     } every[] = {
-        {LITRYN_PUBLISHING_TREE_FIELD_TRANSLATE, "x:1in,y:1in"},
-        {LITRYN_PUBLISHING_TREE_FIELD_ROTATE, "rotation:10deg"},
+        {LITRYN_PUBLISHING_TREE_FIELD_POSITION, "x:1in,y:1in"},
+        {LITRYN_PUBLISHING_TREE_FIELD_ROTATION, "rotation:10deg"},
         {LITRYN_PUBLISHING_TREE_FIELD_SCALE, "scale:50%"},
         {LITRYN_PUBLISHING_TREE_FIELD_ORIGIN, "origin:(x:1in,y:1in)"},
         {LITRYN_PUBLISHING_TREE_FIELD_CLIP, "clip:o"},
@@ -1942,14 +1943,14 @@ static bool set_actions(void)
         char with[512], without[512];
         snprintf(with, sizeof(with),
                  "\\artwork(art){" RECT "}\n" SHAPE_R BODY("\\group(%s,rotation:7deg){" RECT "}"),
-                 every[i].field == LITRYN_PUBLISHING_TREE_FIELD_ROTATE ? "scale:9%"
-                                                                       : every[i].binding);
+                 every[i].field == LITRYN_PUBLISHING_TREE_FIELD_ROTATION ? "scale:9%"
+                                                                         : every[i].binding);
         snprintf(without, sizeof(without),
                  "\\artwork(art){" RECT "}\n" SHAPE_R BODY("\\group(rotation:7deg){" RECT "}"));
         tree_init(&t, LITRYN_PUBLISHING_TREE_SET, "group:0", NULL);
         t.q.field = every[i].field;
         t.q.clear = true;
-        if (every[i].field == LITRYN_PUBLISHING_TREE_FIELD_ROTATE)
+        if (every[i].field == LITRYN_PUBLISHING_TREE_FIELD_ROTATION)
         {
             /* The list's other binding is the one going, so its own removal is shown separately. */
             snprintf(without, sizeof(without),
@@ -1964,14 +1965,14 @@ static bool set_actions(void)
     CHECK(plan_is(plain, &t.q, plain, NULL));
     /* `x` and `y` first in the list, as Move writes them, go together with one separator. */
     tree_init(&t, LITRYN_PUBLISHING_TREE_SET, "group:0", NULL);
-    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_TRANSLATE;
+    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_POSITION;
     t.q.clear = true;
     CHECK(plan_is(BODY("\\group(x: 0.5in, y: -0.25in){" RECT "}"), &t.q, BODY("\\group{" RECT "}"),
                   NULL));
     CHECK(plan_is(BODY("\\group(x:1in,y:1in){" RECT "}"), &t.q, BODY("\\group{" RECT "}"), NULL));
     /* Refusals, each with its reason. */
     tree_init(&t, LITRYN_PUBLISHING_TREE_SET, "group:0", NULL);
-    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_ROTATE;
+    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_ROTATION;
     t.q.ratio[0] = ratio_of(361, 1);
     CHECK(plan_refuses(plain, &t.q, LITRYN_PUBLISHING_TREE_GEOMETRY, NULL));
     t.q.ratio[0] = ratio_of(1, 0);
@@ -1986,7 +1987,7 @@ static bool set_actions(void)
     t.q.field = LITRYN_PUBLISHING_TREE_FIELD_OPACITY;
     t.q.ratio[0] = ratio_of(3, 2);
     CHECK(plan_refuses(plain, &t.q, LITRYN_PUBLISHING_TREE_GEOMETRY, NULL));
-    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_TRANSLATE;
+    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_POSITION;
     t.q.dx = length_of(1, 0, false);
     CHECK(plan_refuses(plain, &t.q, LITRYN_PUBLISHING_TREE_GEOMETRY, NULL));
     tree_init(&t, LITRYN_PUBLISHING_TREE_SET, "group:0", NULL);
@@ -2312,7 +2313,7 @@ static bool unnamed_actions(void)
         tree_text, &t.q,
         UNNAMED("(width: 144pt, height: 72pt)", LEAF("1in") "\n    " LEAF("2in"), PICTURE), NULL));
     tree_init(&t, LITRYN_PUBLISHING_TREE_SET, "#0", NULL);
-    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_TRANSLATE;
+    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_POSITION;
     t.q.dx = length_of(1, 1, false);
     t.q.dy = length_of(1, 2, false);
     CHECK(plan_is(tree_text, &t.q,
@@ -2385,9 +2386,9 @@ static bool leaf_set_actions(void)
         "\\artwork(art){" RECT "}\n" SHAPE_R "\\story(s,through:[f]){Text.}\n" PAGE "{\n" RECT
         "\n" TEXT_FRAME("f") "\n}\n";
     static const litryn_publishing_tree_field group_only[] = {
-        LITRYN_PUBLISHING_TREE_FIELD_TRANSLATE, LITRYN_PUBLISHING_TREE_FIELD_ROTATE,
-        LITRYN_PUBLISHING_TREE_FIELD_SCALE,     LITRYN_PUBLISHING_TREE_FIELD_ORIGIN,
-        LITRYN_PUBLISHING_TREE_FIELD_MASK,      LITRYN_PUBLISHING_TREE_FIELD_OPACITY,
+        LITRYN_PUBLISHING_TREE_FIELD_POSITION, LITRYN_PUBLISHING_TREE_FIELD_ROTATION,
+        LITRYN_PUBLISHING_TREE_FIELD_SCALE,    LITRYN_PUBLISHING_TREE_FIELD_ORIGIN,
+        LITRYN_PUBLISHING_TREE_FIELD_MASK,     LITRYN_PUBLISHING_TREE_FIELD_OPACITY,
         LITRYN_PUBLISHING_TREE_FIELD_MATRIX};
     tree t;
     for (size_t leaf = 0; leaf < 2; ++leaf)
@@ -3519,7 +3520,7 @@ static bool fit_actions(void)
     snprintf(t.name, sizeof(t.name), "%s", "both");
     CHECK(plan_is(FIT_WITH("wrap:bounds"), &t.q, FIT_WITH("wrap-side: both, wrap:bounds"), NULL));
     snprintf(t.name, sizeof(t.name), "%s", "inside");
-    CHECK(plan_refuses(FIT_WITH("wrap:bounds"), &t.q, LITRYN_PUBLISHING_TREE_GEOMETRY, NULL));
+    CHECK(plan_is(FIT_WITH("wrap:bounds"), &t.q, FIT_WITH("wrap-side: inside, wrap:bounds"), NULL));
     snprintf(t.name, sizeof(t.name), "%s", "largest");
     CHECK(plan_is(FIT_WITH("wrap:bounds,wrap-side:both"), &t.q, FIT_WITH("wrap:bounds"), NULL));
     /* Over a wrap, gap and side its object style gives: the group's own `wrap: none` (its own
@@ -3825,13 +3826,14 @@ static bool path_graph(void)
               segments[i].x[1] == want[i].x[1] && segments[i].y[0] == want[i].y[0] &&
               segments[i].y[1] == want[i].y[1]);
     }
-    /* With no option list it is at (0, 0) and paints nothing; a third of an inch materializes
-     * once, rounded down. */
+    /* With no option list it is at (0, 0) and draws the 1pt outline; a third of an inch
+     * materializes once, rounded down. */
     g = &d.view.graphics[1];
     segments = d.view.path_segments + g->segments;
-    CHECK(g->kind == LITRYN_PUBLISHING_PATH && !g->paints && g->segment_count == 2 &&
-          !g->lengths[0].absolute.numerator && segments[0].verb == LITRYN_PATH_MOVE &&
-          segments[0].x[0] == INT64_C(1431655765) && segments[1].y[0] == -I);
+    CHECK(g->kind == LITRYN_PUBLISHING_PATH && g->paints == LITRYN_PUBLISHING_STROKED &&
+          g->segment_count == 2 && !g->lengths[0].absolute.numerator &&
+          segments[0].verb == LITRYN_PATH_MOVE && segments[0].x[0] == INT64_C(1431655765) &&
+          segments[1].y[0] == -I);
     doc_close(&d);
 
     /* A fit takes a path's box of end points and its curves' extremes: here (0, 1in) to (2in,
@@ -4459,7 +4461,7 @@ static bool corner_values(void)
           box->lengths[4].absolute.denominator == 36 &&
           GRAPHIC_PARTS(d.view, box).corner->corner.form == 1 &&
           GRAPHIC_PARTS(d.view, box).corner->corner.radius[0].absolute.denominator == 12 &&
-          box->fill_name == 5 && box->stroke_name == 5 && box->color_value.length == 3);
+          box->fill_name == 12 && box->stroke_name == 12 && box->color_value.length == 3);
     /* Corners alone paint nothing. */
     CHECK(!d.view.frame_paints[1].paints &&
           GRAPHIC_PARTS(d.view, &d.view.frame_paints[1]).corner->corner.form == 1);
@@ -4468,7 +4470,7 @@ static bool corner_values(void)
     /* A paint's name is known to the editor wherever its \\let is written. */
     CHECK(ready_doc(&d, PAGE "{\\frame(f,x:1in,y:1in,width:1in,height:1in,fill:late,"
                              "stroke:white){x}}\n\\let(late:(r:1,g:2,b:3))\n"));
-    CHECK(d.view.frame_paint_count == 1 && d.view.frame_paints[0].fill_name == 5 &&
+    CHECK(d.view.frame_paint_count == 1 && d.view.frame_paints[0].fill_name == 12 &&
           d.view.frame_paints[0].stroke_name == 2 && d.view.frame_paints[0].rgb[2] == 3);
     doc_close(&d);
 
@@ -4593,16 +4595,17 @@ static bool edge_values(void)
     /* An edge written as none strokes nothing. */
     CHECK(g[1].edges == 2 && g[1].paints == 1u && rows[1].written == 8u &&
           !rows[1].edge[3].line.painted);
-    /* A line's name; a record without a paint strokes nothing, as a box's stroke does; a zero
-     * corner is square. */
+    /* A line's name; a record without a paint is black, as a box's stroke is; a zero corner is
+     * square. */
     CHECK(g[2].edges == 3 && rows[2].written == 11u && rows[2].edge[1].named &&
-          !rows[2].edge[3].line.painted && rows[2].edge[3].line.width.absolute.denominator == 36 &&
+          rows[2].edge[3].line.painted && !rows[2].edge[3].line.rgb &&
+          rows[2].edge[3].line.width.absolute.denominator == 36 &&
           rows[2].edge[1].line.rgb == 0x141e28u &&
           rows[2].edge[1].line.width.absolute.denominator == 288 && rows[2].edge[0].line.painted &&
           rows[2].edge[0].line.rgb == 0 && rows[2].edge[0].line.align == LITRYN_LINE_ALIGN_OUTSIDE);
     CHECK(d.view.frames[0].paint_box == 1 && d.view.frame_paints[0].edges == 4 &&
           d.view.frame_paints[0].paints == 2u && rows[3].written == 4u &&
-          rows[3].edge[2].paint_name == 5);
+          rows[3].edge[2].paint_name == 12);
     /* Each edge's line, its box's edge moved half its width, the sum rounded once: 3pt is
      * 178956970.67 units, half of it 89478485.33, so the inside bottom of a box ending at 2in
      * runs at 2in less that, never at a rounded width halved. */
@@ -4612,7 +4615,7 @@ static bool edge_values(void)
           at.at[0] == 4294967296 && at.at[2] == 8589934592 - 89478485 && !at.stroke[1] &&
           !at.at[3]);
     CHECK(litryn_publishing_edges_materialize(&g[2], &rows[2], &at) == LITRYN_OK);
-    CHECK(at.painted == 3u && at.at[0] == 4294967296 - 89478485 && at.at[1] == 6 * 4294967296LL &&
+    CHECK(at.painted == 11u && at.at[0] == 4294967296 - 89478485 && at.at[1] == 6 * 4294967296LL &&
           at.stroke[1] == 14913081);
     doc_close(&d);
 
@@ -4708,11 +4711,11 @@ static bool style_box_values(void)
           callout->box_values[LITRYN_PUBLISHING_BOX_WIDTH].length == 4 &&
           callout->box_bindings[LITRYN_PUBLISHING_BOX_INSET].length == 15);
     const litryn_publishing_graphic *paint = &d.view.frame_paints[0];
-    CHECK(paint->paints == 3u && paint->fill_name == 5 && paint->edges == 1 &&
+    CHECK(paint->paints == 3u && paint->fill_name == 12 && paint->edges == 1 &&
           d.view.box_edges[0].written == 5u && paint->node == SIZE_MAX);
     CHECK(round->box_specified == 6u && round->paint_box == 2 &&
           GRAPHIC_PARTS(d.view, &d.view.frame_paints[1]).corner->corner.form &&
-          d.view.frame_paints[1].stroke_name == 5);
+          d.view.frame_paints[1].stroke_name == 12);
     CHECK(wide->box_specified == 16u && !wide->paint_box && !plain->box_specified &&
           !plain->paint_box);
     doc_close(&d);
@@ -5524,12 +5527,9 @@ static bool written_defaults(void)
                      LITRYN_PUBLISHING_HINT_GROUP_ARRANGE, "2){"));
     CHECK(ready_doc(&d, "\\document(binding:none)\n" BODY("")));
     doc_close(&d);
-    /* Unbound as when left out: sides need a binding. */
-    doc unbound;
-    CHECK(doc_open(&unbound, "\\document(binding:none)\n\\paginate(t,margin:(inside:1in)){x}\n"));
-    graph_first_problem(&unbound.report);
-    CHECK(unbound.report.outcome == no && unbound.report.hint == LITRYN_PUBLISHING_HINT_INSETS);
-    doc_close(&unbound);
+    /* Unbound as when left out: its pages have no side to break to. */
+    CHECK(refused_at("\\document(binding:none)\n\\style(s,break-before:left)\n" BODY(""), no,
+                     LITRYN_PUBLISHING_HINT_SIDE_BREAK, "left)"));
 
 #define ALONG(options) \
     PAGE "{\\frame(f,x:0in,y:0in,along:\\path{\\move(x:0in,y:0in) \\to(x:3in,y:0in)}" options \

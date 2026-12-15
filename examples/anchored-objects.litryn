@@ -40,7 +40,7 @@
      weed: (r: 40, g: 120, b: 70), amber: (r: 220, g: 160, b: 30), sea: (r: 30, g: 90, b: 160))
 \style(for: \figure, numbering: "Figure {n}")
 \document(font-size: 10pt, leading: 13pt, space-after: 5pt, size: a5,
-  margin: 18mm)
+  margin: (top: 15mm, right: 18mm, bottom: 15mm, left: 18mm))
 \artwork(buoy){
   \rectangle(width: 1.6in, height: 0.7in, fill: sand)
   \ellipse(x: 0.55in, y: 0.1in, width: 0.5in, height: 0.5in, fill: rust)
@@ -52,7 +52,7 @@
 \artwork(flag){\rectangle(width: 3mm, height: 5mm, fill: amber)}
 \artwork(tag){
   \rectangle(width: 13mm, height: 4mm, fill: sand)
-  \frame(x: 1mm, y: 0mm, width: 12mm, height: 4mm){\block(font-size: 7pt, leading: 8pt, space-after: 0pt){Page \page-number}}
+  \frame(x: 1mm, width: 12mm, height: 4mm){\block(font-size: 7pt, leading: 8pt, space-after: 0pt){Page \page-number}}
 }
 \artwork(light){\rectangle(width: 3mm, height: 6mm, fill: sea)}
 \artwork(mooring){\ellipse(width: 18mm, height: 18mm, fill: weed)}
@@ -67,7 +67,7 @@ The buoys keep the channel's colours: a red can \group(alt: "Red can"){\can} to 
 cone \cone(alt: "Green cone") to starboard, each set in its line like a large letter at its
 artwork's own size, the cone written as a use of its artwork with no group. The star on the chart \image("resources/star.png", height: 9pt, alt: "Star")
 marks the leading light, its picture scaled to a line's height. The beacon on the pier head
-\group(width: 4mm, height: 9mm, alt: "Beacon", anchor: inline){\beacon} is taller than the text, so
+\group(width: 4mm, height: 9mm, alt: "Beacon"){\beacon} is taller than the text, so
 its line grows to hold it.
 
 \figure(can){

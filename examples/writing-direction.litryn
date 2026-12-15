@@ -7,7 +7,7 @@
 -- at the end, now the left edge, so each time stands there, and its dots fill the gap on a grid
 -- counted from the right. The welcome's first letter is a drop cap two lines deep: it stands at
 -- the start edge, the right one, and its second line ends short of it.
-\document(font-size: 11pt, leading: 15pt, align: start)
+\document(font-size: 11pt, leading: 15pt)
 \style(notice, direction: rtl, stroke: (top: black), box-width: 20mm, inset: (top: 1.5mm))
 \style(gloss, direction: ltr, italic: true)
 \style(times, direction: rtl, tab-stops: (at: end, align: end, leader: ". "))

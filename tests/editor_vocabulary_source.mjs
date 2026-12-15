@@ -4,7 +4,7 @@ import {
     endnotesChanges,
     footnoteChanges,
     linkChanges,
-    kindSkeleton,
+    emptyKind,
     tabChanges,
     atomSource,
     tableChanges,
@@ -12,6 +12,7 @@ import {
     contentsChanges,
     discretionaryHyphenChanges,
 } from '../apps/editor/src/edits/vocabulary_source.ts';
+import { titleChanges } from '../apps/editor/src/edits/title_source.ts';
 import {
     figureChanges,
     artworkFigureChanges,
@@ -34,17 +35,36 @@ const apply = (text, changes) =>
         .reduce((s, c) => s.slice(0, c.from) + c.insert + s.slice(c.to), text);
 
 // Text becomes a list or a quote natively (EDITING "Paragraph kinds"); a caret on an empty line,
-// or an empty paragraph's marker, takes a list, quote or heading to type over in its place.
-const skeleton = (text, at, kind) => apply(text, kindSkeleton(text, at, at, kind));
-assert.equal(skeleton('', 0, 'list'), '\\list{\n\\item{Item}\n}');
-assert.equal(skeleton('', 0, 'numbered-list'), '\\list(kind: numbered){\n\\item{Item}\n}');
-assert.equal(skeleton('', 0, 'quote'), '\\quote{Quotation}');
-const empty = 'a\n\n\\blankline\n\nb';
-const marker = empty.indexOf('\\blankline');
-assert.equal(skeleton(empty, marker, 'list'), 'a\n\n\\list{\n\\item{Item}\n}\n\nb');
-assert.equal(skeleton(empty, marker, 'quote'), 'a\n\n\\quote{Quotation}\n\nb');
-assert.equal(kindSkeleton('One\nTwo', 1, 1, 'list'), null);
-assert.equal(kindSkeleton('\n\n', 0, 2, 'quote'), null);
+// or an empty paragraph's marker, makes an empty one in its place, the caret in it.
+const empty = (text, at, kind, level) => {
+    const { changes, caret } = emptyKind(text, at, at, kind, level);
+    const made = apply(text, changes);
+    return `${made.slice(0, caret)}|${made.slice(caret)}`;
+};
+assert.equal(empty('', 0, 'list'), '\\list{\n\\item{|}\n}');
+assert.equal(empty('', 0, 'numbered-list'), '\\list(kind: numbered){\n\\item{|}\n}');
+assert.equal(empty('', 0, 'quote'), '\\quote{|}');
+const blank = 'a\n\n\\blankline\n\nb';
+const marker = blank.indexOf('\\blankline');
+assert.equal(empty(blank, marker, 'list'), 'a\n\n\\list{\n\\item{|}\n}\n\nb');
+assert.equal(empty(blank, marker, 'quote'), 'a\n\n\\quote{|}\n\nb');
+// An empty heading or quote becomes another kind or level wherever its braces stand: at the end of
+// its story's, in one line with them, or over lines.
+for (const [text, kind, level, made] of [
+    ['a\n\n\\heading{|}}\n', 'heading', 2, 'a\n\n\\heading(level: 2){|}}\n'],
+    ['\\paginate(s){\\heading{|}}', 'heading', 3, '\\paginate(s){\\heading(level: 3){|}}'],
+    ['\\heading(top, level: 2){ |}', 'heading', 1, '\\heading(top){ |}'],
+    ['\\heading(level: 2){\n|\n}\nb', 'quote', 1, '\\quote{|}\nb'],
+    ['\\paginate(s){\\quote{|}}', 'list', 1, '\\paginate(s){\\list{\n\\item{|}\n}}'],
+    ['a\n\\quote{|}\nb', 'heading', 1, 'a\n\\heading{|}\nb'],
+]) {
+    const at = text.indexOf('|');
+    assert.equal(empty(text.replace('|', ''), at, kind, level), made);
+}
+assert.deepEqual(emptyKind('\\heading{}}', 9, 9, 'heading', 1), { changes: [], caret: 9 });
+assert.equal(emptyKind('a \\quote{} b', 9, 9, 'heading', 1), null);
+assert.equal(emptyKind('One\nTwo', 1, 1, 'list'), null);
+assert.equal(emptyKind('\n\n', 0, 2, 'quote'), null);
 
 // A link wraps exactly its selection and quotes the address as a value.
 const link = apply('See this page.', linkChanges('See this page.', 4, 13, 'https://a.b/"x"'));
@@ -64,16 +84,16 @@ assert.equal(apply('See .', referenceChanges('See .', 4, 4, 'steps')), 'See \\re
 assert.equal(apply('a\n\nb', contentsChanges('a\n\nb', 2, 2)), 'a\n\\contents(depth: 3)\nb');
 assert.equal(
     apply('a\n\nb', contentsChanges('a\n\nb', 2, 2, 'tables')),
-    'a\n\\contents(\\table, page-numbers: true)\nb',
+    'a\n\\contents(\\table)\nb',
 );
 // The caret in text, as the page's always is: the block follows its paragraph.
 assert.equal(
     apply('text\n}', contentsChanges('text\n}', 1, 1, 'tables')),
-    'text\n\\contents(\\table, page-numbers: true)\n}',
+    'text\n\\contents(\\table)\n}',
 );
 assert.equal(
     apply('a\n\nb', contentsChanges('a\n\nb', 2, 2, 'figures')),
-    'a\n\\contents(\\figure, page-numbers: true)\nb',
+    'a\n\\contents(\\figure)\nb',
 );
 for (const [doc, at, expected] of [
     ['a\n\n\n\nb', 3, 'a\n\n\\contents(depth: 3)\n\nb'],
@@ -253,6 +273,27 @@ assert.equal(
 assert.equal(apply(essay, endnotesChanges(essay, 3, 3)), 'The mill ground corn.\n\\endnotes\n\n');
 assert.equal(apply('Corn.\n\n}', endnotesChanges('Corn.\n\n}', 6, 6)), 'Corn.\n\\endnotes\n}');
 console.log('PASS native vocabulary source insertion without setup');
+
+// Insert › Title: `\title{}` opens the text the caret is in, the innermost text owner's, whose
+// options may hold braces; outside every text it is refused.
+{
+    const report =
+        '\\document(footer: {\\page-number})\n\\paginate(report, footer: {x}){\nBody \\emph{text}.\n}\n';
+    const made = titleChanges(report, report.indexOf('text'), report.indexOf('text'));
+    assert.equal(
+        apply(report, made.changes),
+        '\\document(footer: {\\page-number})\n\\paginate(report, footer: {x}){\n\\title{}\n\nBody \\emph{text}.\n}\n',
+    );
+    assert.equal(made.caret, report.indexOf('Body') + '\\title{'.length);
+    const cover = '\\page(cover){\\frame(t, x: 1in, y: 1in, width: 2in, height: 1in){Name}}';
+    const framed = titleChanges(cover, cover.indexOf('Name'), cover.indexOf('Name'));
+    assert.equal(
+        apply(cover, framed.changes),
+        '\\page(cover){\\frame(t, x: 1in, y: 1in, width: 2in, height: 1in){\\title{}\n\nName}}',
+    );
+    assert.throws(() => titleChanges(cover, 3, 3));
+    console.log('PASS Insert Title opens the text the caret is in');
+}
 
 // A reference to an Outline target writes an id on it first when it has none (LANGUAGE §3), in
 // one change list: as the subject of its options, or in options of its own; a taken name or one

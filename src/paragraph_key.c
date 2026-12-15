@@ -270,7 +270,9 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
     }
     N(p->policy);
     N(p->base_level);
-    N(ip->kind);
+    /* Its kind, and a caption's placement of its one line (litryn_text_paragraph), which its
+     * lines' places read. */
+    N((litryn_u64)ip->kind | (litryn_u64)ip->lone_placement << 16);
     const litryn_composition_spec *composition =
         ip->paragraph_composition.present ? &ip->paragraph_composition : defaults;
     N(composition != NULL);
@@ -278,7 +280,7 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
     {
         N(composition->optimized);
         N(composition->justify);
-        N(composition->placement);
+        N((litryn_u64)composition->placement | (composition->left_page ? 8u : 0u));
         N(composition->hyphenation);
         N(composition->direction);
         /* Its `protrusion-amounts` table, whole, where it has one; a key without one is as it

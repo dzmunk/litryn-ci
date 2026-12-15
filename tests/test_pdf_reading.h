@@ -177,15 +177,15 @@ static size_t glyph_uses(const char *body, const char *name)
     return uses;
 }
 
-/* One drawn glyph of an SVG proof (text_svg's data-draw): its glyph, block origin, materialized
+/* One drawn glyph of an SVG proof (text_svg's data-draw): its glyph, origin, materialized
  * size and exact size, and its cluster's logical start. */
 typedef struct drawn_glyph
 {
     unsigned long long glyph, logical, size_numerator, size_denominator;
-    long long block, materialized;
+    long long inline_at, block, materialized;
 } drawn_glyph;
 
-/* The glyphs of a one-line SVG proof, in drawing order; SIZE_MAX when none could be read. */
+/* The glyphs of an SVG proof, in drawing order; SIZE_MAX when none could be read. */
 static size_t drawn_glyphs(const bytes *svg, drawn_glyph *out, size_t capacity)
 {
     size_t count = 0;
@@ -193,12 +193,11 @@ static size_t drawn_glyphs(const bytes *svg, drawn_glyph *out, size_t capacity)
          (at = find_in(at, svg->length - (size_t)(at - svg->data), "data-draw=\"3 ")) != NULL; ++at)
     {
         unsigned long long line, face, upem, sn, sd, cluster, length;
-        long long inline_origin;
         drawn_glyph g;
         if (count == capacity ||
             sscanf((const char *)at + 12,
                    "%llu %llu %llu %lld %lld %lld %llu %llu %llu %llu %llu %llu %llu %llu", &line,
-                   &face, &g.glyph, &inline_origin, &g.block, &g.materialized, &g.size_numerator,
+                   &face, &g.glyph, &g.inline_at, &g.block, &g.materialized, &g.size_numerator,
                    &g.size_denominator, &upem, &sn, &sd, &cluster, &g.logical, &length) != 14)
         {
             return SIZE_MAX;
@@ -316,6 +315,66 @@ static bool math_script_evidence(void)
     return true;
 }
 
+/* Inline maths of any length is set: 800 equal terms, several times the extent of a part that
+ * cannot break, each line's glyphs where the second line's stand, and the last term's rule with its
+ * fraction. */
+static bool math_long_evidence(void)
+{
+    enum
+    {
+        TERMS = 800,
+        CAP = 4 * TERMS
+    };
+
+    static char source[4 * TERMS + 256];
+    static drawn_glyph g[CAP];
+    char extra[1200];
+    snprintf(
+        extra, sizeof(extra),
+        "--format svg --math-font '%s/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'",
+        root);
+    size_t length =
+        (size_t)snprintf(source, sizeof(source), "\\paginate(t, width: 6in, height: 30in){Set \\(");
+    for (int t = 0; t < TERMS; ++t)
+    {
+        length += (size_t)snprintf(source + length, sizeof(source) - length, "x + ");
+    }
+    snprintf(source + length, sizeof(source) - length, "\\frac{a}{b}\\)}\n");
+    bytes svg = {0};
+    CHECK(output_of(source, "maths-long", ".svg", extra, &svg));
+    const size_t n = drawn_glyphs(&svg, g, CAP);
+    CHECK(n != SIZE_MAX);
+    size_t second = 0, lines = 1, equal = 0;
+    while (second < n && g[second].block == g[0].block)
+    {
+        ++second;
+    }
+    for (size_t i = second, start = second; i < n; ++i)
+    {
+        if (g[i].block > g[start].block && g[i].logical > g[start].logical + 3)
+        {
+            start = i;
+            ++lines;
+        }
+        const size_t k = second + (i - start);
+        if (g[i].glyph == g[k].glyph && g[i].block == g[start].block)
+        {
+            CHECK(close_to((double)g[i].inline_at, (double)g[k].inline_at, 2));
+            ++equal;
+        }
+    }
+    CHECK(lines > 20 && equal > 2 * (TERMS - 60));
+    const unsigned char *rule = find_in(svg.data, svg.length, "data-rule=\"");
+    long long from = 0, to = 0, top = 0, bottom = 0;
+    CHECK(rule && sscanf((const char *)rule + 11, "%*s %*s %*s %lld %lld %lld %lld", &from, &top,
+                         &to, &bottom) == 4);
+    bytes_free(&svg);
+    const drawn_glyph *under = &g[n - 1], *over = &g[n - 2];
+    CHECK(from <= over->inline_at && over->inline_at < to && from <= under->inline_at &&
+          under->inline_at < to && over->block < top && bottom < under->block);
+    return true;
+}
+
 static bool math_evidence(void)
 {
     enum
@@ -400,6 +459,18 @@ static bool math_evidence(void)
     CHECK(
         read_file(path, &message) &&
         strstr((const char *)message.data, "missing font: the maths face needs no-such-face.otf"));
+    bytes_free(&message);
+    /* A part that cannot break, past its extent: refused at the maths (3203). */
+    char wide[1100];
+    size_t length =
+        (size_t)snprintf(wide, sizeof(wide), "\\paginate(t, width: 4in, height: 8in){Set \\(");
+    memset(wide + length, 'x', 1000);
+    snprintf(wide + length + 1000, sizeof(wide) - length - 1000, "\\) here.}\n");
+    CHECK(compile_as(wide, "maths-wide", ".pdf", extra) == 3);
+    snprintf(path, sizeof(path), "%s/maths-wide.err", work);
+    CHECK(read_file(path, &message) &&
+          strstr((const char *)message.data,
+                 "maths-wide.litryn:1:43: this maths has a part too large to place"));
     bytes_free(&message);
     /* A character the maths face has no glyph for: refused at the maths (3153). */
     CHECK(compile_as("\\paginate(t, width: 4in, height: 3in){Set \\(x + \xe4\xb8\xad\\) here.}\n",
@@ -2007,7 +2078,8 @@ static bool tagged_nested_list_first(void)
 {
     static const char source[] =
         "\\paginate(p,width:4in,height:4in,margin:0.5in){\\list(kind: numbered){\\item{"
-        "\\list(kind: numbered){\\item{inner}\\item{second}}}\\item{outer}}}\n";
+        "\\list(kind: numbered, numbering: "
+        "\"{n}.\"){\\item{inner}\\item{second}}}\\item{outer}}}\n";
     bytes pdf = {0};
     CHECK(output_of(source, "tag-nested-first", ".pdf", "", &pdf));
     CHECK(count(&pdf, "/S /L ") == 2 && count(&pdf, "/S /LI ") == 4 &&
@@ -2309,7 +2381,8 @@ static bool note_span_evidence(void)
     snprintf(extra, sizeof(extra),
              "--math-font '%s/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'", root);
     bytes pdf = {0};
-    CHECK(output_of("\\paginate(t, width: 4in, height: 4in){First\\footnote{Note one.} paragraph "
+    CHECK(output_of("\\paginate(t, width: 4in, height: 4in, margin: 0.75in){First\\footnote{Note "
+                    "one.} paragraph "
                     "\\link(\"https://example.org\"){in a \\format(language: de){deutsch \\(x^2\\) "
                     "Wort} link}.\n\nSecond \\format(language: de){deutsch Wort} paragraph"
                     "\\endnote{End note.}.\n\n\\format(language: fr){Un paragraphe "
@@ -2525,11 +2598,12 @@ static bool math_site_evidence(void)
         "\\style(for: \\heading(level: 1), numbering: \"{n}\", break-before: page)\n"
         "\\artwork(head){\\frame(h, x: 0.5in, y: 0.1in, width: 3in, height: 0.3in)"
         "{\\ref(\\heading(level: 1), show: title)}}\n"
-        "\\paginate(t, width: 4in, height: 3in){\\contents(depth: 1)\n\n"
+        "\\paginate(t, width: 4in, height: 3in, margin: 0.75in){\\contents(depth: 1, page-numbers: "
+        "false)\n\n"
         "\\heading(area, level: 1){Area of \\(\\pi r^2\\) discs}\n\n"
         "See \\ref(area, show: title).\n\n"
         "\\table{\\row{a | b}\\caption{Values of \\(x_i\\)}}\n\n"
-        "\\contents(\\table)\n\n"
+        "\\contents(\\table, page-numbers: false)\n\n"
         "\\figure(ramp){\\group(width: 1in, height: 0.4in, alt: \"A ramp\")"
         "{\\image(\"resources/gradient.png\")}\\caption{Ramp of \\(s^2\\)}}\n\n"
         "As \\ref(ramp, show: title) shows.\n\n"
@@ -2646,8 +2720,8 @@ static bool math_site_evidence(void)
     char part[1024], library[2400];
     snprintf(part, sizeof(part), "%s/maths-part.litryn", work);
     snprintf(library, sizeof(library), "%s --library-root '%s'", extra, work);
-    static const char *const main_file =
-        "\\paginate(t, width: 4in, height: 3in){Main \\(a\\).}\n\\include(\"maths-part.litryn\")\n";
+    static const char *const main_file = "\\paginate(t, width: 4in, height: 3in){Main "
+                                         "\\(a\\).}\n\\include(\"maths-part.litryn\")\n";
     static const char part_text[] =
         "\\paginate(p, width: 4in, height: 3in){Part \\(x^2\\) and, running on past the main "
         "file's last byte,\n\\equation{y = \\frac{1}{2}}\nend of it.\n\nA second paragraph.}\n";
@@ -3751,18 +3825,21 @@ static bool nudged_tables(void)
         size_t glyphs, paths;
     } cases[] = {
         {"\\table(@fill: (r: 200, g: 220, b: 240), row-rule: (width: 0.5pt, paint: black), "
-         "header-rows: 1){\\row{Aa | \\image(\"resources/gradient.png\", width: 0.2in)}\n\\row{Cc "
+         "header-rows: 1, header-style: plain, stroke: none){\\row{Aa | "
+         "\\image(\"resources/gradient.png\", width: 0.2in)}\n\\row{Cc "
          "| "
          "Dd}\n\\caption{Tab cap.}}",
          24, 2},
-        {"\\table(@header-rows: 1, row-rule: (width: 0.5pt, paint: black)){\\row{Head | Er}\n"
+        {"\\table(@header-rows: 1, header-style: plain, stroke: none, row-rule: (width: 0.5pt, "
+         "paint: black)){\\row{Head | Er}\n"
          "\\row{1 | one}\n\\row{2 | two}\n\\row{3 | three}\n\\row{4 | four}\n\\row{5 | five}\n"
          "\\row{6 | six}\n\\row{7 | seven}\n\\row{8 | eight}\n\\row{9 | nine}\n\\row{10 | "
          "ten}\n\\row{11 | eleven}\n\\row{12 | twelve}}",
          78, 12},
         /* A captioned figure nudged in a cell and in a paragraph box: its caption moves, the
          * table's row and the box stay where layout set them. */
-        {"\\table(fill: (r: 200, g: 220, b: 240), row-rule: (width: 0.5pt, paint: black)){\\row{"
+        {"\\table(stroke: none, fill: (r: 200, g: 220, b: 240), row-rule: (width: 0.5pt, paint: "
+         "black)){\\row{"
          "\\cell{\\figure(@align: start){\\group(width: 0.3in, height: 0.2in){" NUDGE_TABLE_IMAGE
          "}\n\\caption{Cap.}}} | Bb}\n\\row{Cc | Dd}}",
          14, 0},
@@ -3777,11 +3854,13 @@ static bool nudged_tables(void)
         char plain[2048], nudged[2048], name[64];
         const char *at = strchr(cases[i].body, '@');
         snprintf(plain, sizeof(plain),
-                 "\\paginate(t, width: 5in, height: 4.5in, columns: %s, margin: "
+                 "\\style(plain, font-weight: 400, stroke: none)\n\\paginate(t, width: 5in, "
+                 "height: 4.5in, columns: %s, margin: "
                  "1in){A.\n\n%.*s%s\n\nB.}\n",
                  i == 1 ? "2" : "1", (int)(at - cases[i].body), cases[i].body, at + 1);
         snprintf(nudged, sizeof(nudged),
-                 "\\paginate(t, width: 5in, height: 4.5in, columns: %s, margin: 1in){A.\n\n%.*sx: "
+                 "\\style(plain, font-weight: 400, stroke: none)\n\\paginate(t, width: 5in, "
+                 "height: 4.5in, columns: %s, margin: 1in){A.\n\n%.*sx: "
                  "0.125in, y: -0.0625in, %s\n\nB.}\n",
                  i == 1 ? "2" : "1", (int)(at - cases[i].body), cases[i].body, at + 1);
         bytes a = {0}, b = {0};
@@ -3811,10 +3890,10 @@ static bool nudged_tables(void)
             snprintf(none, sizeof(none), "%.*s%s", (int)(at - cases[i].body), cases[i].body,
                      at + 1 + strlen("header-rows: 1, "));
             char whole[2300];
-            snprintf(
-                whole, sizeof(whole),
-                "\\paginate(t, width: 5in, height: 4in, columns: 2, margin: 1in){A.\n\n%s\n\nB.}\n",
-                none);
+            snprintf(whole, sizeof(whole),
+                     "\\style(plain, font-weight: 400, stroke: none)\n\\paginate(t, width: 5in, "
+                     "height: 4in, columns: 2, margin: 1in){A.\n\n%s\n\nB.}\n",
+                     none);
             bytes c = {0};
             CHECK(output_of(whole, "nudge-table-unheaded", ".svg", "--format svg", &c));
             size_t with = 0, without = 0;
@@ -5768,12 +5847,84 @@ static bool valued_choices(void)
     return true;
 }
 
+/* The spine's words without a binding (LANGUAGE "Inside and outside"): every page is read as a
+ * right page of a left-bound document, so each document below is, byte for byte, the one naming the
+ * edge; with the binding a first page is the same page, and the page after it is not. */
+static bool spine_words(void)
+{
+#define SPINE_TEXT \
+    "The tide reached the outer wall at six, and the harbour lights came on one by one along " \
+    "the quay while the boats turned on their moorings. "
+#define SPINE_PAGE(head, options) \
+    "\\document(" head "width: 4in, height: 3in, margin: 0.25in)\n\\page(p){\\frame(f, area: " \
+    "margins){" SPINE_TEXT SPINE_TEXT SPINE_TEXT "}\\rectangle(x: 1.6in, y: 0.5in, width: 0.6in, " \
+    "height: 0.8in, fill: black, " options ")}\n"
+#define SPINE_OBJECT(options) \
+    "\\document(width: 4in, height: 3in, margin: 0.75in)\n\\paginate(a){" SPINE_TEXT \
+    "\n\n\\group(anchor: above, align: center, width: 0.6in, height: 0.6in, " options \
+    "){\\rectangle(width: 0.6in, height: 0.6in, fill: black)}\n\n" SPINE_TEXT SPINE_TEXT "}\n"
+#define SPINE_MARGIN(head, value) \
+    "\\document(" head "width: 4in, height: 3in, margin: (" value \
+    "))\n\\paginate(a){" SPINE_TEXT SPINE_TEXT SPINE_TEXT SPINE_TEXT SPINE_TEXT SPINE_TEXT \
+        SPINE_TEXT SPINE_TEXT SPINE_TEXT "}\n"
+
+    static const struct
+    {
+        const char *name, *spoken, *edge;
+        bool same;
+    } pairs[] = {
+        {"side-in", SPINE_PAGE("", "wrap: bounds, wrap-side: inside"),
+         SPINE_PAGE("", "wrap: bounds, wrap-side: left"), true},
+        {"side-out", SPINE_PAGE("", "wrap: bounds, wrap-side: outside"),
+         SPINE_PAGE("", "wrap: bounds, wrap-side: right"), true},
+        {"side-bound", SPINE_PAGE("", "wrap: bounds, wrap-side: inside"),
+         SPINE_PAGE("binding: left, ", "wrap: bounds, wrap-side: inside"), true},
+        {"side-turned", SPINE_PAGE("", "wrap: bounds, wrap-side: inside"),
+         SPINE_PAGE("binding: left, first-page: left, ", "wrap: bounds, wrap-side: inside"), false},
+        {"outline-out",
+         SPINE_PAGE("", "wrap: outline, wrap-side: outside, wrap-gap: (inside: 4pt)"),
+         SPINE_PAGE("", "wrap: outline, wrap-side: right, wrap-gap: (left: 4pt)"), true},
+        {"gap", SPINE_PAGE("", "wrap: bounds, wrap-side: both, wrap-gap: (inside: 12pt)"),
+         SPINE_PAGE("", "wrap: bounds, wrap-side: both, wrap-gap: (left: 12pt)"), true},
+        {"anchored", SPINE_OBJECT("wrap: bounds, wrap-side: outside, wrap-gap: (outside: 9pt)"),
+         SPINE_OBJECT("wrap: bounds, wrap-side: right, wrap-gap: (right: 9pt)"), true},
+        {"margin", SPINE_MARGIN("", "inside: 1in, outside: 0.5in"),
+         SPINE_MARGIN("", "left: 1in, right: 0.5in"), true},
+        {"margin-bound", SPINE_MARGIN("", "inside: 1in, outside: 0.5in"),
+         SPINE_MARGIN("binding: left, ", "inside: 1in, outside: 0.5in"), false},
+    };
+
+    bool good = true;
+    for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i)
+    {
+        bytes a = {0}, b = {0};
+        char name[64];
+        snprintf(name, sizeof(name), "spine-%s-spoken", pairs[i].name);
+        CHECK(output_of(pairs[i].spoken, name, ".pdf", "", &a));
+        snprintf(name, sizeof(name), "spine-%s-edge", pairs[i].name);
+        CHECK(output_of(pairs[i].edge, name, ".pdf", "", &b));
+        const bool same = a.length == b.length && !memcmp(a.data, b.data, a.length);
+        if (same != pairs[i].same)
+            fprintf(stderr, "spine words, %s: %s\n", pairs[i].name, same ? "alike" : "different");
+        good = good && same == pairs[i].same;
+        bytes_free(&a);
+        bytes_free(&b);
+    }
+#undef SPINE_MARGIN
+#undef SPINE_OBJECT
+#undef SPINE_PAGE
+#undef SPINE_TEXT
+    CHECK(good);
+    puts("PASS inside and outside without a binding are a right page's left and right edges");
+    return true;
+}
+
 /* A choice input read where no stroke reads it (LANGUAGE §12 "Inputs", `side: \choice([left,
  * right])`): as a drawn shape's, an image's, a group's or a nested use's `wrap-side:`, each use's
  * word deciding which side of the shape text keeps, and a choice of built-in colours read as a
  * fill. Drawn and wrapped byte-equal to artworks declared with those words; a use's word no wrap
- * side is, a spine side without a binding and a word the choice lacks are refused at the use, a
- * value of another kind where a word is read at the input's name. */
+ * side is and a word the choice lacks are refused at the use, a value of another kind where a word
+ * is read at the input's name. */
 static bool side_choices(void)
 {
 #define SIDE_TEXT \
@@ -5829,13 +5980,11 @@ static bool side_choices(void)
         const char *name, *source, *line, *message;
     } refused[] = {
         {"side-choice-word", SIDE_USE("\\choice([left, round])", SIDE_SHAPE, "(side: round)"),
-         ".litryn:2:", "its wrap-side largest, left or right"},
-        {"side-choice-spine", SIDE_USE("\\choice([left, inside])", SIDE_SHAPE, "(side: inside)"),
-         ".litryn:2:", "with a binding"},
+         ".litryn:2:", "its wrap-side largest, left, right"},
         {"side-choice-given", SIDE_USE("\\choice([left, right])", SIDE_SHAPE, "(side: both)"),
          ".litryn:2:", "one of a choice's"},
         {"side-choice-kind", SIDE_USE("2mm", SIDE_SHAPE, ""),
-         ".litryn:1:", "its wrap-side largest, left or right"},
+         ".litryn:1:", "its wrap-side largest, left, right"},
         {"side-choice-cap",
          SIDE_USE("\\choice([left, right])",
                   "\\line(x: 0in, y: 0in, to: (x: 1in, y: 0in), stroke: (width: 1pt, cap: side))",
@@ -7449,9 +7598,6 @@ static bool text_wrap_layout(void)
                   ""),
         WRAP_PAGE("\\rectangle(x:2.5in,y:1in,width:2in,height:1in,wrap-gap:2pt)", ""),
         WRAP_PAGE("\\rectangle(x:2.5in,y:1in,width:2in,height:1in,wrap:bounds,wrap-gap:-2pt)", ""),
-        WRAP_PAGE("\\rectangle(x:2.5in,y:1in,width:2in,height:1in,wrap:bounds,"
-                  "wrap-side:inside)",
-                  ""),
         /* An object in its line stands among its words, and a figure's caption and a table's
          * rows are text in its column: refused at the wrap, a group in its line, a figure in a
          * margin and a table. */
@@ -7489,13 +7635,12 @@ static bool text_wrap_layout(void)
                                        "wrap: outline follows",
                                        "go with wrap",
                                        "does not take this value",
-                                       "with a binding",
                                        "wraps no text",
                                        "wraps no text",
                                        "wraps no text",
                                        "go with wrap",
                                        "a page tree body holds",
-                                       "largest, left or right",
+                                       "largest, left, right",
                                        "a list beside a wrap is not implemented",
                                        "moves that column's lines",
                                        "reaches into the footnotes"};
@@ -7797,6 +7942,73 @@ static bool frame_alignment_layout(void)
 #undef ALIGNED_TEXT
     puts("PASS frame vertical-align: center and bottom move a frame's lines down together, by "
          "half and all of its room; justify spreads them to its foot; none moves sideways");
+    return true;
+}
+
+/* An artwork frame's vertical-align (LANGUAGE §5): its text, composed for each page, stands as it
+ * does in a frame placed where the line then falls, so a footer's `area:` band holds its line at
+ * the top and a header's at the bottom, a third of the margin from the text. */
+static bool artwork_alignment(void)
+{
+#define BAND(head, foot, text) \
+    "\\style(b,leading:12pt)\n\\artwork(band){\\frame(" head "){Head\\tab Page \\page-number}" \
+    "\\frame(" foot "){Foot}}\n\\document(style:b,width:4in,height:4in,margin:(top:1in," \
+    "bottom:0.75in,left:0.5in,right:0.5in),decorations:[band])\n\\paginate(a){" text "}\n"
+#define TWO "One.\n\n\\break(page)\n\nTwo."
+#define AT(y, height) "x:0.5in,y:" y ",width:3in,height:" height
+    /* The bands are those boxes of the page, on each of its pages. */
+    bytes area = {0}, placed = {0};
+    CHECK(output_of(BAND("area:header,vertical-align:bottom", "area:footer", TWO),
+                    "artwork-aligned-area", ".pdf", "", &area));
+    CHECK(output_of(BAND(AT("0in", "2in/3,vertical-align:bottom"), AT("3.5in", "0.5in"), TWO),
+                    "artwork-aligned-placed", ".pdf", "", &placed));
+    const bool same = area.length == placed.length && !memcmp(area.data, placed.data, area.length);
+    bytes_free(&area);
+    bytes_free(&placed);
+    CHECK(same);
+
+    enum
+    {
+        GLYPHS = 64
+    };
+
+    static const char *const aligned[] = {
+        BAND("area:header,vertical-align:top", "area:footer", "One."),
+        BAND("area:header,vertical-align:center", "area:footer", "One."),
+        BAND("area:header,vertical-align:bottom", "area:footer", "One.")};
+    double xs[3][GLYPHS], ys[3][GLYPHS];
+    size_t counts[3];
+    for (size_t k = 0; k < 3; ++k)
+    {
+        char name[32];
+        bytes svg = {0};
+        snprintf(name, sizeof(name), "artwork-aligned-%zu", k);
+        CHECK(output_of(aligned[k], name, ".svg", "", &svg));
+        CHECK(use_places(&svg, xs[k], ys[k], GLYPHS, &counts[k]));
+        bytes_free(&svg);
+        CHECK(counts[k] == counts[0] && counts[k] > 12);
+    }
+    /* The header's glyphs alone move: to the foot of its band, 2/3in down, and half as far. */
+    size_t moved = 0;
+    for (size_t i = 0; i < counts[0]; ++i)
+    {
+        CHECK(xs[1][i] == xs[0][i] && xs[2][i] == xs[0][i]);
+        if (ys[0][i] > 0.5)
+        {
+            CHECK(ys[1][i] == ys[0][i] && ys[2][i] == ys[0][i]);
+            CHECK(ys[0][i] < 1.5 || (ys[0][i] > 3.6 && ys[0][i] < 3.7)); /* The footer's line. */
+            continue;
+        }
+        ++moved;
+        const double by = ys[2][i] - ys[0][i], half = ys[1][i] - ys[0][i];
+        CHECK(ys[2][i] > 0.6 && ys[2][i] < 2.0 / 3 && by > 0.4 && by - 2 * half < 1e-6 &&
+              2 * half - by < 1e-6);
+    }
+    CHECK(moved > 6 && moved < counts[0]);
+#undef BAND
+#undef TWO
+#undef AT
+    puts("PASS artwork frames: vertical-align and the header and footer bands place their lines");
     return true;
 }
 

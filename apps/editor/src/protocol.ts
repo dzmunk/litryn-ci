@@ -1,4 +1,14 @@
 import type { ProjectionPatch } from './core/source_queue';
+import { COMPOSITION_FIELDS, EDIT_REFUSALS, FLOW_OUTCOMES } from '../host/protocol_constants.mjs';
+import type {
+    BLENDS,
+    BOX_PROPERTIES,
+    FITS,
+    PARAGRAPH_FIELDS,
+    TEXT_PROPERTIES,
+    TREE_ACTIONS,
+    TREE_FIELDS,
+} from '../host/protocol_constants.mjs';
 /** The numbered kinds a counter style selects (LANGUAGE §8). */
 type CountedElement = 'heading' | 'figure' | 'list' | 'table' | 'footnote' | 'endnote' | 'equation';
 
@@ -30,7 +40,7 @@ export function declaredArtwork(id: string) {
 
 /** A story for people: an id-less paginate's text `@@paginateN` is "Paginate N text". */
 export function storyName(id: string) {
-    const text = /^@@paginate([1-9][0-9]{0,5})$/.exec(id);
+    const text = /^@@paginate([1-9][0-9]*)$/.exec(id);
     return text ? `Paginate ${text[1]} text` : id;
 }
 /**
@@ -140,77 +150,23 @@ export type ImageChange = { kind: 'image-edit'; imageId: string } & (
           png?: string;
       }
 );
-// Composition properties by their value-matrix paths, in wire order
-// (protocol/editor_app.json compositionFields; tools/editor_protocol.py --check verifies this
-// copy). Indices address the decoded scopes/origins arrays and specified/mixed masks; intentions
-// name the field and give a limit as its exact source value, such as '50%' or '0.002em'.
-export const COMPOSITION_FIELDS = [
-    'align',
-    'hyphenate',
-    'word-spacing',
-    'word-spacing.min',
-    'word-spacing.desired',
-    'word-spacing.max',
-    'glyph-scaling',
-    'glyph-scaling.min',
-    'glyph-scaling.desired',
-    'glyph-scaling.max',
-    'letter-spacing',
-    'letter-spacing.min',
-    'letter-spacing.desired',
-    'letter-spacing.max',
-    'protrusion',
-    'scoring',
-    'scoring.line-penalty',
-    'scoring.auto-hyphen-penalty',
-    'direction',
-    'composer',
-    'protrusion-amounts',
-] as const;
+// Composition properties by their value-matrix paths, in wire order (protocol/editor_app.json
+// compositionFields). Indices address the decoded scopes/origins arrays and specified/mixed masks;
+// intentions name the field and give a limit as its exact source value, such as '50%' or '0.002em'.
+export { COMPOSITION_FIELDS };
 export type CompositionField = Exclude<
     (typeof COMPOSITION_FIELDS)[number],
     'word-spacing' | 'glyph-scaling' | 'letter-spacing' | 'scoring'
 >;
 export type FrameField = 'x' | 'y' | 'width' | 'height' | 'inset' | 'gutter';
-export type TextStyleField =
-    | 'font-family'
-    | 'font-size'
-    | 'language'
-    | 'font-weight'
-    | 'italic'
-    | 'underline'
-    | 'overline'
-    | 'color'
-    // OpenType (LANGUAGE §6): each sent as its spelling, `small`, `false`, `[1, 3]`.
-    | 'caps'
-    | 'figures'
-    | 'figure-spacing'
-    | 'ligatures'
-    | 'discretionary-ligatures'
-    | 'kerning'
-    | 'fractions'
-    | 'ordinals'
-    | 'swash'
-    | 'stylistic-sets'
-    // Fixed letter spacing, sent as its spelling, `0.05em`.
-    | 'tracking'
-    // Maths' face, a family name (LANGUAGE §6).
-    | 'math-font'
-    // A strike, sent as its spelling: `true`, `false` or a line, `(paint: rust, dash: [3pt, 2pt])`.
-    | 'strike'
-    // Which of the text's paints print over what is under them: `none`, `fill`, `stroke`, `both`.
-    | 'overprint'
-    // The glyphs' outlines stroked, sent as its spelling: `none`, a paint or a line,
-    // `(paint: rust, width: 0.5pt, join: round)`.
-    | 'text-stroke'
-    // The character transforms, each sent as its spelling: `2pt`, `-0.2em`, `80%`, `12deg`.
-    | 'baseline-shift'
-    | 'horizontal-scale'
-    | 'vertical-scale'
-    | 'slant'
-    | 'font-width'
-    // The OpenType features no other property sets, sent as its spelling: `["zero", "-calt"]`.
-    | 'features';
+/** A text property (LANGUAGE §6), as the engine's registry names it, each sent as its spelling:
+ * OpenType's `small`, `false`, `[1, 3]`; tracking's `0.05em`; a strike's `true`, `false` or a
+ * line, `(paint: rust, dash: [3pt, 2pt])`; overprint's `none`, `fill`, `stroke` or `both`; a text
+ * stroke's `none`, a paint or a line; the character transforms' `2pt`, `-0.2em`, `80%`, `12deg`;
+ * the other OpenType features' `["zero", "-calt"]`. */
+export type TextStyleField = (typeof TEXT_PROPERTIES)[number];
+/** A paragraph field (LANGUAGE §4, §6), as the engine's registry names it. */
+export type ParagraphField = (typeof PARAGRAPH_FIELDS)[number];
 
 /** The unit a length was typed in: the source writes it in that unit when it is exact there. */
 export type LengthUnit = 'in' | 'mm' | 'cm' | 'pt' | 'pc';
@@ -228,33 +184,11 @@ type PropertyChange = {
 
 /** A paragraph field's value, as a style or a paragraph writes it (LANGUAGE §4, §6). */
 type ParagraphFieldChange = {
-    field:
-        | 'leading'
-        | 'space-before'
-        | 'space-after'
-        | 'break-before'
-        | 'keep-with-next'
-        | 'orphans'
-        | 'widows'
-        | 'drop-cap'
-        | 'start-indent'
-        | 'first-indent'
-        | 'end-indent'
-        | 'split'
-        | 'split-gutter'
-        | 'span'
-        | 'first-line-style'
-        | 'baseline-grid-align'
-        | 'hyphenate-min-word'
-        | 'hyphenate-before'
-        | 'hyphenate-after'
-        | 'hyphenate-limit'
-        | 'hyphenate-capitalized'
-        | 'hyphenate-zone'
-        | 'keep-together'
-        | 'indent-after'
-        | 'balance-lines'
-        | 'hyphenate-across';
+    // Each but the tab, drop cap letter and list marker fields, which other edits write.
+    field: Exclude<
+        ParagraphField,
+        'tab-size' | 'tab-stops' | 'drop-cap-letters' | 'drop-cap-style' | 'marker' | 'marker-gap'
+    >;
     inherit: boolean;
     /** A first-line style's name (LANGUAGE §4), a declared style. */
     name?: string;
@@ -447,6 +381,14 @@ export type PublishingChange =
     // One language's hyphenation exceptions (LANGUAGE §6), the words as typed: none removes it.
     | { kind: 'hyphenate-exceptions'; language: string; words: string }
     | { kind: 'page-numbering'; owner: string; field: 'numbering' | 'start'; value: string }
+    | {
+          kind: 'margin-text';
+          /** A page or paginate; empty for the document. */
+          owner: string;
+          field: 'header' | 'footer';
+          /** The value, then first, left, right and rest: null unwritten. */
+          slots: MarginSlot[];
+      }
     // A running head or the page count at the end of an artwork frame's text (LANGUAGE §8);
     // frame '' is the artwork's first text frame, level 0 any heading.
     | {
@@ -495,53 +437,16 @@ type StrokePart =
     | 'wrap'
     | 'wrap-gap'
     | 'wrap-side';
-export type TreeAction =
-    | 'move'
-    | 'group'
-    | 'ungroup'
-    | 'rename'
-    | 'translate'
-    | 'delete'
-    | 'front'
-    | 'back'
-    | 'set'
-    | 'materialize'
-    | 'copy'
-    // ids[0] painted through artwork `name`, or `value: null` to take the mask away.
-    | 'mask'
-    // Master page ids[0]'s content and own decorations copied into page `target`.
-    | 'page-copy'
-    // Artwork `name`, page `target`'s last decoration, copied into the page.
-    | 'detach'
-    // Designed page `target` deleted with all it holds.
-    | 'page-delete';
-export type TreeField =
-    | 'position'
-    | 'rotation'
-    | 'scale'
-    | 'origin'
-    | 'clip'
-    | 'mask'
-    | 'opacity'
-    | 'matrix'
-    | 'box'
-    | 'fit'
-    | 'content-align'
-    | 'blend'
-    | 'shadow'
-    | 'glow'
-    | 'feather'
-    | 'wrap'
-    | 'wrap-gap'
-    | 'wrap-side'
-    // x's skew in degrees, an exact ratio (LANGUAGE §5).
-    | 'skew'
-    // A group's arrangement (LANGUAGE §5): row, column or grid; a grid's columns
-    // or rows, a whole number; the gap, a length.
-    | 'arrange'
-    | 'columns'
-    | 'rows'
-    | 'gap';
+/** A page tree action (litryn_publishing_tree_action_kind), an image's own aside: `mask` paints
+ * ids[0] through artwork `name` (`value: null` takes the mask away); `page-copy` copies master
+ * page ids[0]'s content and own decorations into page `target`; `detach` copies artwork `name`,
+ * page `target`'s last decoration, into the page; `page-delete` deletes designed page `target`
+ * with all it holds. */
+export type TreeAction = Exclude<(typeof TREE_ACTIONS)[number], `image-${string}`>;
+/** A field a `set` writes (litryn_publishing_tree_field): among them `skew`, x's skew in degrees,
+ * an exact ratio, and a group's arrangement (LANGUAGE §5): `arrange` row, column or grid, a
+ * grid's `columns` or `rows`, a whole number, and the `gap`, a length. */
+export type TreeField = (typeof TREE_FIELDS)[number];
 export type TreeValue =
     | null
     | true // An effect added with its defaults.
@@ -559,6 +464,8 @@ type ShadeValues = {
     blur: SignedInches;
     opacity: SignedInches;
 };
+/** One slot of a header or footer as written (LANGUAGE "Headers and footers"). */
+export type MarginSlot = null | 'none' | { text: string };
 type FigureField = 'width' | 'height' | 'alt' | 'label' | 'anchor' | 'align' | 'span';
 export type IdentityField =
     | 'title'
@@ -725,7 +632,7 @@ export type PublishingState = {
             widows: number;
         };
         // The paragraph box properties it sets (LANGUAGE §6).
-        box: ('fill' | 'stroke' | 'corner' | 'inset' | 'box-width')[];
+        box: (typeof BOX_PROPERTIES)[number][];
         // Each option it writes, by name, with its value's byte span in the source; none for a
         // library's or another file's.
         written: Record<string, { start: number; length: number }>;
@@ -861,6 +768,22 @@ export type PublishingState = {
     // What each use gives its artwork's inputs: the use's node, the input's row, the value's
     // bytes in source and its text, '' when too long to edit here.
     useArguments: { node: number; input: number; start: number; length: number; text: string }[];
+    /** Each header and footer this file writes (LANGUAGE "Headers and footers"): its owner, the
+     * value's bytes, then by slot (the value, first, left, right, rest) its kind and, for text,
+     * the bytes between its braces. */
+    margins: {
+        owner: 'document' | 'flow' | 'page';
+        index: number; // The flow's or page's row; 0 for the document.
+        field: 'header' | 'footer';
+        start: number;
+        length: number;
+        slots: {
+            kind: 'unset' | 'none' | 'text' | 'other';
+            start: number;
+            length: number;
+            text: string; // A text's bytes as written; empty for another.
+        }[];
+    }[];
 };
 type GroupValues = {
     position: SignedInches[] | null;
@@ -948,29 +871,12 @@ export type BoxField =
     | 'first-baseline'
     // A frame's `column-rule:` as a colour's name, or none.
     | 'column-rule';
-export type GroupFit = 'contain' | 'cover' | 'stretch';
+/** How a group fits its children into its box (LANGUAGE §5), as the engine names it. */
+export type GroupFit = Exclude<(typeof FITS)[number], null>;
 /** A group's blend mode (LANGUAGE §5), normal aside: the modes PDF and CSS share. */
-// The names a refused visual edit gives (the host's EDIT_REFUSALS, past its null).
-const EDIT_REFUSALS: ReadonlySet<string> = new Set(['cell-boundary', 'profile', 'source']);
-
-const BLEND_MODES = [
-    'multiply',
-    'screen',
-    'overlay',
-    'darken',
-    'lighten',
-    'color-dodge',
-    'color-burn',
-    'hard-light',
-    'soft-light',
-    'difference',
-    'exclusion',
-    'hue',
-    'saturation',
-    'color',
-    'luminosity',
-] as const;
-type BlendMode = (typeof BLEND_MODES)[number];
+type BlendMode = Exclude<(typeof BLENDS)[number], null>;
+// The names a refused visual edit gives, past its null.
+const EDIT_REFUSAL_NAMES: ReadonlySet<unknown> = new Set(EDIT_REFUSALS.slice(1));
 export type ContentAlign =
     | 'top-left'
     | 'top'
@@ -1003,18 +909,15 @@ type PdfxWarnings = {
 }[];
 type Preflight = { pages: number; blocked: number; flags: number[] };
 type FlowState = {
-    outcome: 'ready' | 'unplaceable' | 'limit';
+    outcome: (typeof FLOW_OUTCOMES)[number];
     failed: number | null;
     passes: number;
     unplaced: number;
 };
-// A book context's two project paths (relative, `.litryn`, no `.` or `..` part), distinct.
+// A book context's two project paths, distinct. Their form is the host's to check (a library's
+// path, projectLibraryPathAllowed), where they are opened: any length, as any path.
 function validBook(value: unknown): value is { main: string; path: string } {
-    const path = (p: unknown) =>
-        typeof p === 'string' &&
-        p.length < 256 &&
-        /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\.litryn$/.test(p) &&
-        !p.split('/').some((part) => part === '.' || part === '..');
+    const path = (p: unknown) => typeof p === 'string' && p.length > 0;
     const b = value as { main: unknown; path: unknown } | null;
     return (
         !!b &&
@@ -1043,7 +946,8 @@ export type Snapshot = {
     fit?: { outcome: string; added: number; probes: number };
     treeRefusal?: string | null;
     // A refused visual edit's named reason (EDIT_REFUSALS): 'cell-boundary', from a table's cell
-    // to text outside it, and the planners' 'profile' and 'source'.
+    // to text outside it, the planners' 'profile' and 'source', 'caption', Enter in one, and
+    // 'problem', beside text holding a problem.
     editRefusal?: string | null;
     // A refused Open with files: the path of the file the session refused.
     refusedFile?: string | null;
@@ -1279,7 +1183,7 @@ export function parseSnapshot(value: unknown): Snapshot {
     const flow = item.flow as FlowState | undefined;
     if (
         !flow ||
-        !['ready', 'unplaceable', 'limit'].includes(flow.outcome) ||
+        !(FLOW_OUTCOMES as readonly string[]).includes(flow.outcome) ||
         !(flow.failed === null || (Number.isSafeInteger(flow.failed) && flow.failed >= 0)) ||
         !Number.isSafeInteger(flow.passes) ||
         flow.passes < 0 ||
@@ -1313,17 +1217,17 @@ export function parseSnapshot(value: unknown): Snapshot {
     if (
         item.editRefusal !== undefined &&
         item.editRefusal !== null &&
-        (typeof item.editRefusal !== 'string' || !EDIT_REFUSALS.has(item.editRefusal))
+        (typeof item.editRefusal !== 'string' || !EDIT_REFUSAL_NAMES.has(item.editRefusal))
     )
         throw Error('Invalid edit refusal');
     if (
         item.refusalProblem !== undefined &&
         item.refusalProblem !== null &&
         (!Number.isSafeInteger(item.refusalProblem) ||
-            Number(item.refusalProblem) < 3000 ||
+            Number(item.refusalProblem) <= 3000 ||
             Number(item.refusalProblem) >= 4000)
     )
-        throw Error('Invalid image refusal');
+        throw Error('Invalid refusal problem');
     if (
         item.refusedFile !== undefined &&
         item.refusedFile !== null &&
@@ -1349,24 +1253,19 @@ export function parseSnapshot(value: unknown): Snapshot {
     }
     // A project has no ceiling (DEVELOPMENT "No artificial limits"), as the host's PROJECT_LIMIT says: a print TIFF alone
     // is often larger than the former 8 MiB.
-    for (const [key, limit] of [
-        ['project', Number.MAX_SAFE_INTEGER],
-        ['projectProfile', 87384],
-    ] as const) {
+    for (const key of ['project', 'projectProfile'] as const) {
         const value = item[key];
         if (
             value !== undefined &&
             !(key === 'projectProfile' && value === null) &&
-            (typeof value !== 'string' || value.length > limit || !base64Text(value))
+            (typeof value !== 'string' || !base64Text(value))
         )
             throw Error('Invalid project snapshot bytes: ' + key);
     }
     if (item.book !== undefined && item.book !== null && !validBook(item.book))
         throw Error('Invalid book context');
-    if (
-        item.projectError !== undefined &&
-        (typeof item.projectError !== 'string' || item.projectError.length > 512)
-    )
+    // The reason a project cannot be written, as the host words it: any length.
+    if (item.projectError !== undefined && typeof item.projectError !== 'string')
         throw Error('Invalid project availability diagnostic');
     if (
         !item.protocols ||

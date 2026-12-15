@@ -320,6 +320,7 @@ static litryn_result report_add(litryn_native_report *total, const litryn_native
     }
     TRY(add_size(&total->bounds.calls, child->bounds.calls));
     TRY(add_size(&total->regions, child->regions));
+    TRY(add_size(&total->edge_targets, child->edge_targets));
     TRY(add_size(&total->query_bytes, child->query_bytes));
     TRY(add_size(&total->projection.bytes, child->projection.bytes));
     TRY(add_size(&total->projection.records, child->projection.records));
@@ -1103,7 +1104,7 @@ static litryn_result reads_add(litryn_vector *all, const litryn_vector *reads, l
 
 /* Where each heading of the index the stories read was set: its text owner's presentation names
  * its rank among the story's entries and its first line, and the graph that line's page. In the
- * index's logical order; headings not read, not printed or not placed are absent. */
+ * index's logical order; headings not read, not printed, not placed or with no text are absent. */
 static litryn_result place_headings(litryn_native_publication *p,
                                     const litryn_native_publication_request *q,
                                     const litryn_publishing_view *graph,
@@ -1126,7 +1127,8 @@ static litryn_result place_headings(litryn_native_publication *p,
         }
         const size_t story = entry->story;
         if (entry->kind != LITRYN_SEMANTIC_HEADING || !entry->reading || entry->non_printing ||
-            story >= graph->source_story_count || !owners[story] || !owners[story]->frame)
+            !entry->title[0] || story >= graph->source_story_count || !owners[story] ||
+            !owners[story]->frame)
         {
             continue;
         }
@@ -1541,6 +1543,14 @@ static litryn_result produce(litryn_native_publication *p,
         const litryn_native_presentation *previous =
             previous_result ? &previous_result->native : NULL;
         litryn_native_presentation child = {0};
+        const litryn_layout_unit held = i < q->hold_measure_count ? q->hold_measures[i] : 0;
+        /* A field in a text's own words is keyed by its place there, which the edit may move. */
+        if (r == LITRYN_OK && q->hold_measures &&
+            (!held || !previous || previous_result->fields.length))
+        {
+            report->native.layout = (litryn_text_layout_report){.placement_stopped = true};
+            r = LITRYN_ERROR_LIMIT;
+        }
         if (r == LITRYN_OK)
         {
             anchoring anchors = {.graph = request.document.publishing,
@@ -1556,6 +1566,8 @@ static litryn_result produce(litryn_native_publication *p,
                 .on_layout_user = &anchors,
                 .placed = q->counts_exact ? litryn_native_publication_counts_held : NULL,
                 .placed_user = &counts,
+                .hold_lines = q->hold_measures != NULL,
+                .hold_measure = held,
                 .fonts = q->fonts,
                 .shaping = q->shaping,
                 .hyphenation = q->hyphenation,
@@ -1622,6 +1634,7 @@ static litryn_result produce(litryn_native_publication *p,
         }
         if (r == LITRYN_OK)
         {
+            report->native.edge_targets = child.interaction.edge_targets;
             r = capture_debit(&report->capture_remaining, &report->projection_remaining, &input,
                               &child, &report->native);
         }
@@ -1868,6 +1881,24 @@ bool litryn_native_publication_text_places_held(const litryn_native_publication 
     litryn_native_publication_text_places(p, &items, &count);
     return count == graph->place_count &&
            litryn_publishing_text_places_equal(items, graph->places, count);
+}
+
+litryn_result litryn_native_publication_flow_measures(const litryn_native_publication *p,
+                                                      size_t stories, litryn_vector *out)
+{
+    if (!p || !out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    out->length = 0;
+    const publication_child *children = p->children.data;
+    for (size_t i = 0; i < stories && i < p->children.length; ++i)
+    {
+        const litryn_layout_unit measure =
+            children[i].shared ? children[i].shared->report.layout.flow_measure : 0;
+        TRY(litryn_vector_append(out, &measure, 1));
+    }
+    return LITRYN_OK;
 }
 
 void litryn_native_publication_page_reads(const litryn_native_publication *p,

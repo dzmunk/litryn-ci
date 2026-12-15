@@ -16,6 +16,8 @@ struct litryn_line_geometry_result
     litryn_allocator allocator;
     const litryn_margin_protrusion_result *protrusion;
     litryn_vector paragraphs, lines, fragments;
+    litryn_vector struts; /* Each paragraph's, as the callback gave it. */
+    litryn_u64 origin;    /* Its composition's (litryn_line_compose_patch), zero for none. */
 };
 
 typedef struct builder
@@ -26,6 +28,16 @@ typedef struct builder
     litryn_margin_protrusion_view protrusion;
     litryn_line_compose_view composed;
     litryn_typesetting_view typesetting;
+    /* The last metrics asked and their run: a run of the same identity (same_identity) asks the
+     * same request of a deterministic callback, so it takes them. */
+    const litryn_line_compose_run *asked;
+    litryn_line_geometry_font_metrics answer;
+    /* With a previous result its composition's patch kept: lines [0, front) are that result's in
+     * place, their protrusion carried. */
+    litryn_line_geometry_view was;
+    const litryn_line_geometry_strut *was_struts;
+    size_t front;
+    const litryn_line_compose_result *composition;
 } builder;
 
 static litryn_result add(litryn_layout_unit a, litryn_layout_unit b, litryn_layout_unit *out)
@@ -87,6 +99,8 @@ static litryn_result line(builder *b, size_t pi, size_t li, litryn_line_geometry
         .right_protrusion = horizontal ? horizontal->right_protrusion : 0,
         .strut_above = strut.above_baseline,
         .strut_below = strut.below_baseline,
+        .content_ascent = strut.ascent,
+        .content_descent = strut.descent,
         .block_start = *cursor,
         .first_fragment = b->result ? b->result->fragments.length : 0};
     size_t previous = 0;
@@ -129,11 +143,6 @@ static litryn_result line(builder *b, size_t pi, size_t li, litryn_line_geometry
             const litryn_line_geometry_fragment f = {.line = li,
                                                      .measurement_fragment =
                                                          rr.measurement_fragment,
-                                                     .key = r->key,
-                                                     .face = r->face,
-                                                     .script = r->script,
-                                                     .shaping_direction = r->shaping_direction,
-                                                     .units_per_em = r->units_per_em,
                                                      .ascent = r->object_ascent,
                                                      .descent = r->object_descent,
                                                      .object = true};
@@ -153,15 +162,26 @@ static litryn_result line(builder *b, size_t pi, size_t li, litryn_line_geometry
             ri = end;
             continue;
         }
-        litryn_line_geometry_font_metrics_request q = {.linebreak = b->composed.linebreak,
-                                                       .key = r->key,
-                                                       .face = r->face,
-                                                       .script = r->script,
-                                                       .shaping_direction = r->shaping_direction,
-                                                       .units_per_em = r->units_per_em};
-        litryn_line_geometry_font_metrics m = {0};
-        ++b->report.work.metric_calls;
-        TRY(b->request->font_metrics(b->request->font_metrics_user, &q, &m));
+        litryn_line_geometry_font_metrics m = b->answer;
+        if (b->asked && same_identity(r, b->asked))
+        {
+            ++b->report.work.metrics_reused;
+        }
+        else
+        {
+            litryn_line_geometry_font_metrics_request q = {.linebreak = b->composed.linebreak,
+                                                           .key = r->key,
+                                                           .face = r->face,
+                                                           .script = r->script,
+                                                           .shaping_direction =
+                                                               r->shaping_direction,
+                                                           .units_per_em = r->units_per_em};
+            m = (litryn_line_geometry_font_metrics){0};
+            ++b->report.work.metric_calls;
+            TRY(b->request->font_metrics(b->request->font_metrics_user, &q, &m));
+            b->asked = r;
+            b->answer = m;
+        }
         if (m.ascent < 0 || m.descent < 0)
         {
             b->report.outcome = LITRYN_LINE_GEOMETRY_INVALID_METRICS;
@@ -172,11 +192,6 @@ static litryn_result line(builder *b, size_t pi, size_t li, litryn_line_geometry
         }
         litryn_line_geometry_fragment f = {.line = li,
                                            .measurement_fragment = rr.measurement_fragment,
-                                           .key = r->key,
-                                           .face = r->face,
-                                           .script = r->script,
-                                           .shaping_direction = r->shaping_direction,
-                                           .units_per_em = r->units_per_em,
                                            .design_ascent = m.ascent,
                                            .design_descent = m.descent};
         litryn_layout_unit size;
@@ -229,6 +244,86 @@ static litryn_result line(builder *b, size_t pi, size_t li, litryn_line_geometry
     return LITRYN_OK;
 }
 
+static bool same_strut(const litryn_line_geometry_strut *a, const litryn_line_geometry_strut *b)
+{
+    return a->above_baseline == b->above_baseline && a->below_baseline == b->below_baseline &&
+           a->ascent == b->ascent && a->descent == b->descent;
+}
+
+/* Paragraph pi's records from the previous result, when its lines lie in the kept front, it was
+ * that result's paragraph pi with the same lines and its strut is the same. */
+static litryn_result carry(builder *b, size_t pi, const litryn_lineflow_paragraph *p,
+                           const litryn_line_geometry_strut *strut, bool *carried)
+{
+    *carried = false;
+    if (pi >= b->was.paragraph_count || p->first_line + p->line_count > b->front || !p->line_count)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_line_geometry_paragraph *old = &b->was.paragraphs[pi];
+    if (old->input_paragraph != p->input_paragraph || old->first_line != p->first_line ||
+        old->line_count != p->line_count || !same_strut(&b->was_struts[pi], strut))
+    {
+        return LITRYN_OK;
+    }
+    const litryn_line_geometry_line *first = &b->was.lines[p->first_line];
+    const litryn_line_geometry_line *last = &b->was.lines[p->first_line + p->line_count - 1];
+    const size_t fragments = last->first_fragment + last->fragment_count - first->first_fragment;
+    litryn_line_geometry_result *r = b->result;
+    if (first->first_fragment != r->fragments.length ||
+        last->first_fragment + last->fragment_count > b->was.fragment_count)
+    {
+        return LITRYN_OK;
+    }
+    TRY(litryn_vector_append(&r->lines, first, p->line_count));
+    TRY(litryn_vector_append(&r->fragments, b->was.fragments + first->first_fragment, fragments));
+    TRY(litryn_vector_append(&r->paragraphs, old, 1));
+    TRY(litryn_vector_append(&r->struts, strut, 1));
+    b->report.work.carried_lines += p->line_count;
+    b->report.work.carried_fragments += fragments;
+    *carried = true;
+    return LITRYN_OK;
+}
+
+/* The lines the previous result keeps for this one: the patch's front kept in place, as far as
+ * the protrusion carried its lines from the result the previous was built on (unmoved). */
+static litryn_result kept_front(builder *b)
+{
+    const litryn_line_geometry_result *previous = b->request->previous;
+    litryn_line_compose_patch patch;
+    TRY(litryn_line_compose_patch_get(b->composition, &patch));
+    if (!previous || !patch.from || previous->origin != patch.from_origin || !patch.front_logical)
+    {
+        return LITRYN_OK;
+    }
+    size_t front = patch.front_lines;
+    for (size_t i = 0; i < b->protrusion.piece_count; ++i)
+    {
+        const litryn_margin_protrusion_piece *q = &b->protrusion.pieces[i];
+        const size_t start = q->start[LITRYN_MARGIN_PROTRUSION_LINES];
+        if (start >= front)
+        {
+            break;
+        }
+        if (q->holder == b->protrusion.result || q->move[LITRYN_MARGIN_PROTRUSION_LINES])
+        {
+            const size_t end =
+                i + 1 < b->protrusion.piece_count
+                    ? b->protrusion.pieces[i + 1].start[LITRYN_MARGIN_PROTRUSION_LINES]
+                    : b->protrusion.line_count;
+            if (end > start)
+            {
+                front = start;
+                break;
+            }
+        }
+    }
+    TRY(litryn_line_geometry_get(previous, &b->was));
+    b->was_struts = previous->struts.data;
+    b->front = front <= b->was.line_count ? front : b->was.line_count;
+    return LITRYN_OK;
+}
+
 static litryn_result build(builder *b)
 {
     if (b->composed.line_count != b->protrusion.line_count)
@@ -262,6 +357,12 @@ static litryn_result build(builder *b)
         }
         litryn_layout_unit height;
         TRY(add(s.above_baseline, s.below_baseline, &height));
+        bool carried = false;
+        TRY(carry(b, pi, p, &s, &carried));
+        if (carried)
+        {
+            continue;
+        }
         litryn_line_geometry_paragraph out = {.input_paragraph = p->input_paragraph,
                                               .first_line = p->first_line,
                                               .line_count = p->line_count};
@@ -274,6 +375,7 @@ static litryn_result build(builder *b)
             }
         }
         TRY(litryn_vector_push(&b->result->paragraphs, &out, sizeof(out)));
+        TRY(litryn_vector_push(&b->result->struts, &s, sizeof(s)));
         ++b->report.work.paragraphs;
     }
     return b->result->lines.length == b->composed.line_count ? LITRYN_OK
@@ -301,15 +403,22 @@ litryn_result litryn_line_geometry_build(litryn_allocator allocator,
     TRY(litryn_font_expansion_get(t.expansion, &e));
     TRY(litryn_justification_get(e.justification, &j));
     TRY(litryn_line_compose_get(j.composition, &b.composed));
+    b.composition = j.composition;
     TRY(litryn_linebreak_get(b.composed.linebreak, &lb));
     TRY(litryn_typesetting_get(lb.typesetting, &b.typesetting));
     TRY(litryn_allocate(allocator, sizeof(*b.result), _Alignof(litryn_line_geometry_result),
                         (void **)&b.result));
     *b.result =
         (litryn_line_geometry_result){.allocator = allocator, .protrusion = request->protrusion};
-    litryn_result status =
-        litryn_vector_init(&b.result->paragraphs, allocator, sizeof(litryn_line_geometry_paragraph),
-                           _Alignof(litryn_line_geometry_paragraph));
+    litryn_line_compose_patch patch;
+    litryn_result status = litryn_line_compose_patch_get(j.composition, &patch);
+    b.result->origin = patch.origin;
+    if (status == LITRYN_OK)
+    {
+        status = litryn_vector_init(&b.result->paragraphs, allocator,
+                                    sizeof(litryn_line_geometry_paragraph),
+                                    _Alignof(litryn_line_geometry_paragraph));
+    }
     if (status == LITRYN_OK)
     {
         status = litryn_vector_init(&b.result->lines, allocator, sizeof(litryn_line_geometry_line),
@@ -320,6 +429,33 @@ litryn_result litryn_line_geometry_build(litryn_allocator allocator,
         status = litryn_vector_init(&b.result->fragments, allocator,
                                     sizeof(litryn_line_geometry_fragment),
                                     _Alignof(litryn_line_geometry_fragment));
+    }
+    if (status == LITRYN_OK)
+    {
+        status =
+            litryn_vector_init(&b.result->struts, allocator, sizeof(litryn_line_geometry_strut),
+                               _Alignof(litryn_line_geometry_strut));
+    }
+    /* Every line and paragraph, and at most a fragment a run: no vector grows. */
+    if (status == LITRYN_OK)
+    {
+        status = litryn_vector_reserve_exact(&b.result->paragraphs, b.composed.paragraph_count);
+    }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_vector_reserve_exact(&b.result->struts, b.composed.paragraph_count);
+    }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_vector_reserve_exact(&b.result->lines, b.composed.line_count);
+    }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_vector_reserve_exact(&b.result->fragments, b.composed.run_count);
+    }
+    if (status == LITRYN_OK)
+    {
+        status = kept_front(&b);
     }
     if (status == LITRYN_OK)
     {
@@ -346,6 +482,7 @@ void litryn_line_geometry_destroy(litryn_line_geometry_result *r)
     {
         return;
     }
+    litryn_vector_destroy(&r->struts);
     litryn_vector_destroy(&r->fragments);
     litryn_vector_destroy(&r->lines);
     litryn_vector_destroy(&r->paragraphs);
@@ -367,6 +504,71 @@ litryn_result litryn_line_geometry_get(const litryn_line_geometry_result *r,
                                        .fragments = r->fragments.data,
                                        .fragment_count = r->fragments.length};
     return LITRYN_OK;
+}
+
+static bool same_fragment(const litryn_line_geometry_fragment *a,
+                          const litryn_line_geometry_fragment *b)
+{
+    return a->line == b->line && a->measurement_fragment == b->measurement_fragment &&
+           a->design_ascent == b->design_ascent && a->design_descent == b->design_descent &&
+           a->ascent == b->ascent && a->descent == b->descent && a->object == b->object;
+}
+
+static bool same_line(const litryn_line_geometry_line *a, const litryn_line_geometry_line *b)
+{
+    return a->input_line == b->input_line && a->paragraph == b->paragraph &&
+           a->logical_inline_advance == b->logical_inline_advance &&
+           a->optical_inline_advance == b->optical_inline_advance &&
+           a->left_protrusion == b->left_protrusion && a->right_protrusion == b->right_protrusion &&
+           a->strut_above == b->strut_above && a->strut_below == b->strut_below &&
+           a->content_ascent == b->content_ascent && a->content_descent == b->content_descent &&
+           a->above_baseline == b->above_baseline && a->below_baseline == b->below_baseline &&
+           a->block_start == b->block_start && a->baseline == b->baseline &&
+           a->block_end == b->block_end && a->first_fragment == b->first_fragment &&
+           a->fragment_count == b->fragment_count;
+}
+
+bool litryn_line_geometry_equal(const litryn_line_geometry_result *a,
+                                const litryn_line_geometry_result *b)
+{
+    if (!a || !b || a->paragraphs.length != b->paragraphs.length ||
+        a->lines.length != b->lines.length || a->fragments.length != b->fragments.length ||
+        a->struts.length != b->struts.length)
+    {
+        return false;
+    }
+    const litryn_line_geometry_paragraph *pa = a->paragraphs.data;
+    const litryn_line_geometry_paragraph *pb = b->paragraphs.data;
+    const litryn_line_geometry_strut *sa = a->struts.data;
+    const litryn_line_geometry_strut *sb = b->struts.data;
+    for (size_t i = 0; i < a->paragraphs.length; ++i)
+    {
+        if (pa[i].input_paragraph != pb[i].input_paragraph ||
+            pa[i].first_line != pb[i].first_line || pa[i].line_count != pb[i].line_count ||
+            pa[i].block_extent != pb[i].block_extent || !same_strut(&sa[i], &sb[i]))
+        {
+            return false;
+        }
+    }
+    const litryn_line_geometry_line *la = a->lines.data;
+    const litryn_line_geometry_line *lb = b->lines.data;
+    for (size_t i = 0; i < a->lines.length; ++i)
+    {
+        if (!same_line(&la[i], &lb[i]))
+        {
+            return false;
+        }
+    }
+    const litryn_line_geometry_fragment *fa = a->fragments.data;
+    const litryn_line_geometry_fragment *fb = b->fragments.data;
+    for (size_t i = 0; i < a->fragments.length; ++i)
+    {
+        if (!same_fragment(&fa[i], &fb[i]))
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 litryn_result litryn_line_geometry_measure(const litryn_line_geometry_measure_request *q,

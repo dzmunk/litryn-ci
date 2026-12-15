@@ -585,8 +585,11 @@ jobs:
             cmake --build "$B/inspection" -j4; } > "$LOGS/inspection.log" 2>&1 || { tail -40 "$LOGS/inspection.log"; exit 1; }
           { cmake -S . -B "$B/sdk-native" -DCMAKE_BUILD_TYPE=Release -DLITRYN_PROFILE=editor \
               -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE -DLITRYN_INSPECTION_ASSETS="$B/inspection" &&
-            cmake --build "$B/sdk-native" -j4 --target litryn_editor_worker litryn; } > "$LOGS/sdk-native.log" 2>&1 ||
+            cmake --build "$B/sdk-native" -j4 --target litryn_editor_worker litryn litryn_reader_tests; } > "$LOGS/sdk-native.log" 2>&1 ||
             { grep -E 'error|FAILED' "$LOGS/sdk-native.log" | head -40; exit 1; }
+          # The compiled reader against the native one: only a tree with its assets has these.
+          ctest --test-dir "$B/sdk-native" -j4 -L '^reader$' --no-tests=error --output-on-failure > "$LOGS/ctest.log" 2>&1 ||
+            { tail -60 "$LOGS/ctest.log"; exit 1; }
           node apps/editor/build.mjs "$B/sdk-native-app" "$B/sdk-native/litryn_editor_worker" "$B/inspection" 2>&1 |
             tee "$LOGS/sdk-app.log"
           cd "$RUNNER_TEMP"
@@ -659,11 +662,12 @@ jobs:
           node apps/editor/build.mjs "$B/browser-app" "$B/browser-engine/litryn_editor_worker.mjs" "$B/inspection" \
             --browser 2>&1 | tee "$LOGS/browser-app.log"
           (cd "$RUNNER_TEMP" && tar -czf browser-app.tgz b/browser-app && ls -l browser-app.tgz)
-          # The gate's Wasm ctest: the compile_ tests, the editor and publication tests and the oracles.
+          # The gate's Wasm ctest: the compile_ and deepest-nesting tests, the editor and publication
+          # tests and the oracles.
           status=0
           python3 -B tools/ci_lanes.py ctest --build "$B/browser-engine" --shards 1 --index 1 \
             --costs "$RUNNER_TEMP/costs/wasm.txt" --log "$LOGS/ctest.log" \
-            --select=-R --select='compile_|editor|sections|publication|session|plan_reuse|native_edit|paint|scene|vector|inspection|publishing|library|page_tree|composition|command|luajit|document_evaluate|shared_values|semantic_vocabulary|quantity' \
+            --select=-R --select='compile_|stack_|deep_edit|editor|sections|publication|session|plan_reuse|native_edit|paint|scene|vector|inspection|publishing|library|page_tree|composition|command|luajit|document_evaluate|shared_values|semantic_vocabulary|quantity' \
             --select=-E --select=paragraph_tracking \
             --run=-j4 --run=--timeout --run=900 --run=--output-on-failure || status=$?
           cp "$B/browser-engine/Testing/Temporary/CTestCostData.txt" "$LOGS/costs-wasm.txt" || true

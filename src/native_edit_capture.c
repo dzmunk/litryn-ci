@@ -2,6 +2,7 @@
 #include "turn_map.h"
 #include "unicode_word.h"
 #include "utf8.h"
+#include <stdlib.h>
 #include <string.h>
 #include <utf8proc.h>
 
@@ -314,45 +315,6 @@ static litryn_result preceding_break(const litryn_evaluated_snapshot *s, size_t 
     return LITRYN_OK;
 }
 
-/* The turn of an empty turned line (a turned table cell's line opened by a break at its text's
- * end, which holds no cluster): that of the nearest line before it of its paragraph, on its page
- * and in its frame, that holds a turned cluster. A table cell's lines turn as one block
- * (glyph_geometry turn_cell: one rigid map, its place the image of its anchor), so that turn
- * stands the empty line where the block's next line stands. A path's line has none before it in
- * its frame. False when no such line precedes it. */
-static litryn_result empty_line_turn(const litryn_text_display_view *d, size_t line_id,
-                                     size_t *visits, size_t limit, litryn_glyph_turn *out,
-                                     bool *found)
-{
-    *found = false;
-    const litryn_glyph_geometry_line *empty = &d->lines[line_id];
-    for (size_t k = line_id; k-- > 0;)
-    {
-        const litryn_glyph_geometry_line *l = &d->lines[k];
-        if (l->paragraph != empty->paragraph || l->page != empty->page || !l->turned ||
-            (d->framed && d->line_boxes[k].frame != d->line_boxes[line_id].frame))
-        {
-            return LITRYN_OK;
-        }
-        const litryn_text_display_page_records *shown = &d->page_records[l->page];
-        for (size_t i = l->first_cluster; i < l->first_cluster + l->cluster_count; ++i)
-        {
-            if ((*visits)++ == limit)
-            {
-                return LITRYN_ERROR_LIMIT;
-            }
-            const litryn_text_display_cluster c =
-                litryn_text_display_page_cluster(shown, i - shown->first_cluster);
-            if (litryn_text_display_cluster_turn(shown, &c, out))
-            {
-                *found = true;
-                return LITRYN_OK;
-            }
-        }
-    }
-    return LITRYN_OK;
-}
-
 /* Pair noninteractive break coverage with exactly one following placed cell.
  * Each empty hard line owns its own singleton, so adjacent breaks never overlap. */
 static litryn_result append_break(const litryn_evaluated_snapshot *s,
@@ -645,9 +607,104 @@ static size_t source_bytes(const litryn_native_edit_capture *v)
 
 typedef struct word_target
 {
-    size_t first, end, covered;
+    size_t target, first, end, covered;
     bool valid;
 } word_target;
+
+/* A cell by its key, its target or its paragraph: sorted, the cells of each key run together. */
+typedef struct cell_key
+{
+    size_t key, cell;
+} cell_key;
+
+static int cell_key_order(const void *x, const void *y)
+{
+    const cell_key *a = x;
+    const cell_key *b = y;
+    if (a->key != b->key)
+    {
+        return a->key < b->key ? -1 : 1;
+    }
+    return a->cell < b->cell ? -1 : a->cell > b->cell;
+}
+
+/* Whether the word and sentence edges of a capture made with reuse read only the targets its cells
+ * hold and the paragraphs holding those, not every target and mapping of the text: the targets name
+ * the first each chunk made (chunk i holding paragraph i and the records before it), and the cells
+ * are few against the targets and mappings. A capture from nothing reads them all, and so checks
+ * this one. */
+static bool sparse_edges(const litryn_evaluated_snapshot *s, const litryn_forward_targets *targets,
+                         size_t cells)
+{
+    return s->records.chunk_count && s->records.chunk_count == s->paragraph_count + 1 &&
+           targets->chunk_targets.length == s->records.chunk_count + 1 &&
+           cells < (targets->targets.length + s->mapping_count) / 4;
+}
+
+/* The chunk whose mappings made target `id`: the last whose first target is at or before it. */
+static size_t target_chunk(const litryn_forward_targets *targets, size_t id)
+{
+    const size_t *first = targets->chunk_targets.data;
+    size_t lo = 0;
+    size_t hi = targets->chunk_targets.length - 1;
+    while (hi - lo > 1)
+    {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (first[mid] <= id)
+        {
+            lo = mid;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+/* The first target starting at or after `at`: targets run in the order of the mappings that made
+ * them, and those start in logical order. */
+static size_t target_from(const litryn_forward_targets *targets, size_t at, size_t *visits)
+{
+    const litryn_forward_target *t = targets->targets.data;
+    size_t lo = 0;
+    size_t hi = targets->targets.length;
+    while (lo < hi)
+    {
+        ++*visits;
+        const size_t mid = lo + (hi - lo) / 2;
+        if (t[mid].logical_start < at)
+        {
+            lo = mid + 1;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+/* A mapping of target t read into its state: its text must go on from what the target's earlier
+ * mappings covered, within the target and the text. */
+static void cover(word_target *state, const litryn_forward_target *t, const litryn_text_mapping *m,
+                  size_t text_length)
+{
+    if (!m->logical_length)
+    {
+        return;
+    }
+    if (m->logical_start < t->logical_start || m->logical_start > state->covered ||
+        m->logical_start > text_length || m->logical_length > text_length - m->logical_start ||
+        m->logical_start + m->logical_length > t->logical_start + t->logical_length)
+    {
+        state->valid = false;
+    }
+    else if (m->logical_start + m->logical_length > state->covered)
+    {
+        state->covered = m->logical_start + m->logical_length;
+    }
+}
 
 /* Temporary buckets index cells by independently captured target. One mapping
  * pass certifies contiguous final coverage; one UTF-8 pass per eligible target.
@@ -732,75 +789,112 @@ static litryn_result annotate_words(litryn_allocator allocator,
                                     const litryn_evaluated_snapshot *snapshot,
                                     const litryn_forward_targets *targets, litryn_vector *cells,
                                     const bool *kept_lines, bool *clean, unsigned char *passed,
-                                    size_t storage_limit, size_t visit_limit,
-                                    litryn_unicode_word_work *out, bool *complete)
+                                    bool sparse, size_t storage_limit, size_t visit_limit,
+                                    litryn_unicode_word_work *out, bool *complete, size_t *read)
 {
     *complete = true;
-    size_t count = targets->targets.length;
+    *read = 0;
+    const size_t count = targets->targets.length;
+    const size_t n = cells->length;
     const litryn_forward_target *t = targets->targets.data;
     litryn_native_edit_cell *c = cells->data;
     /* No accessible cells means no word edges, even when source authority has
      * admitted nonempty Text targets. Keep the empty case out of bucket
      * construction: every path below now owns a nonempty ordering array. */
-    if (!cells->length)
+    if (!n)
     {
         *out = (litryn_unicode_word_work){0};
         return LITRYN_OK;
     }
     litryn_unicode_word_work work = {0};
-    size_t largest = 0;
-    size_t total = 0;
-    for (size_t i = 0; i < count; ++i)
+    litryn_result result = LITRYN_OK;
+    word_target *states = NULL;
+    size_t *order = NULL;
+    unsigned char *edges = NULL;
+    unsigned char *mark = NULL;
+    /* Sparse: the cells by target, so each target they hold is one state; else every target. */
+    cell_key *keys = NULL;
+    size_t slots = count;
+    if (sparse)
     {
-        if (work.visits == visit_limit)
+        if (n > storage_limit / sizeof(cell_key) || n > visit_limit / 8)
         {
             return LITRYN_ERROR_LIMIT;
         }
+        TRY(litryn_allocate(allocator, n * sizeof(*keys), _Alignof(cell_key), (void **)&keys));
+        for (size_t i = 0; i < n; ++i)
+        {
+            keys[i] = (cell_key){c[i].target, i};
+        }
+        qsort(keys, n, sizeof(*keys), cell_key_order);
+        slots = 0;
+        for (size_t i = 0; i < n; ++i)
+        {
+            slots += !i || keys[i].key != keys[i - 1].key;
+        }
+        work.visits += 2 * n;
+    }
+    const size_t keyed = keys ? n * sizeof(*keys) : 0;
+    size_t largest = 0;
+    size_t total = 0;
+    for (size_t k = 0, i = 0; k < slots; ++k)
+    {
+        size_t id = k;
+        if (keys)
+        {
+            id = keys[i].key;
+            while (i < n && keys[i].key == id)
+            {
+                ++i;
+            }
+        }
+        if (work.visits == visit_limit)
+        {
+            result = LITRYN_ERROR_LIMIT;
+            goto done;
+        }
         ++work.visits;
-        if (t[i].kind != LITRYN_FORWARD_TARGET_TEXT)
+        if (t[id].kind != LITRYN_FORWARD_TARGET_TEXT)
         {
             continue;
         }
-        if (t[i].logical_start > snapshot->text_length ||
-            t[i].logical_length > snapshot->text_length - t[i].logical_start)
+        if (t[id].logical_start > snapshot->text_length ||
+            t[id].logical_length > snapshot->text_length - t[id].logical_start)
         {
             *out = work;
             *complete = false;
-            return LITRYN_OK; /* Invalid classification cannot revoke ordinary editing. */
+            goto done; /* Invalid classification cannot revoke ordinary editing. */
         }
-        total += t[i].logical_length;
-        if (t[i].logical_length > largest)
+        total += t[id].logical_length;
+        if (t[id].logical_length > largest)
         {
-            largest = t[i].logical_length;
+            largest = t[id].logical_length;
         }
     }
     if (!largest)
     {
         *out = work;
-        return LITRYN_OK;
+        goto done;
     }
-    if (count > storage_limit / sizeof(word_target) ||
-        cells->length > (storage_limit - count * sizeof(word_target)) / sizeof(size_t))
+    if (slots > (storage_limit - keyed) / sizeof(word_target) ||
+        n > (storage_limit - keyed - slots * sizeof(word_target)) / sizeof(size_t))
     {
-        return LITRYN_ERROR_LIMIT;
+        result = LITRYN_ERROR_LIMIT;
+        goto done;
     }
-    size_t retained = count * sizeof(word_target) + cells->length * sizeof(size_t);
-    if (largest + 1 > storage_limit - retained || count > visit_limit / 8 ||
-        cells->length > visit_limit / 8 || snapshot->mapping_count > visit_limit / 8 ||
-        total > visit_limit / 96 || count > visit_limit / 96 - total)
+    const size_t retained = keyed + slots * sizeof(word_target) + n * sizeof(size_t);
+    if (largest + 1 > storage_limit - retained || slots > visit_limit / 8 || n > visit_limit / 8 ||
+        (!keys && snapshot->mapping_count > visit_limit / 8) || total > visit_limit / 96 ||
+        slots > visit_limit / 96 - total)
     {
-        return LITRYN_ERROR_LIMIT;
+        result = LITRYN_ERROR_LIMIT;
+        goto done;
     }
-    word_target *states = NULL;
-    size_t *order = NULL;
-    unsigned char *edges = NULL;
-    unsigned char *mark = NULL;
-    litryn_result result = litryn_allocate(allocator, count * sizeof(*states),
-                                           _Alignof(word_target), (void **)&states);
+    result = litryn_allocate(allocator, slots * sizeof(*states), _Alignof(word_target),
+                             (void **)&states);
     if (result == LITRYN_OK)
     {
-        result = litryn_allocate(allocator, cells->length * sizeof(*order), _Alignof(size_t),
-                                 (void **)&order);
+        result = litryn_allocate(allocator, n * sizeof(*order), _Alignof(size_t), (void **)&order);
     }
     if (result == LITRYN_OK)
     {
@@ -811,15 +905,62 @@ static litryn_result annotate_words(litryn_allocator allocator,
     {
         result = litryn_allocate(allocator, largest + 1, 1, (void **)&mark);
     }
-    if (result == LITRYN_OK)
+    if (result == LITRYN_OK && keys)
+    {
+        /* Each held target's cells, in cell order. */
+        for (size_t i = 0, k = 0; i < n; ++i)
+        {
+            if (!i || keys[i].key != keys[i - 1].key)
+            {
+                const litryn_forward_target *at = &t[keys[i].key];
+                states[k++] = (word_target){.target = keys[i].key,
+                                            .first = i,
+                                            .end = i,
+                                            .covered = at->logical_start,
+                                            .valid = at->kind == LITRYN_FORWARD_TARGET_TEXT};
+            }
+            order[i] = keys[i].cell;
+            ++states[k - 1].end;
+        }
+        /* A target's mappings follow the one that made it, in its chunk (chunk_targets), and
+         * start before its end: mappings start in logical order. */
+        const size_t *owners = targets->mappings.data;
+        for (size_t k = 0; k < slots && result == LITRYN_OK; ++k)
+        {
+            word_target *state = &states[k];
+            const size_t end = t[state->target].logical_start + t[state->target].logical_length;
+            size_t mapped = 0;
+            for (size_t i = snapshot->records.chunks[target_chunk(targets, state->target)].mapping;
+                 i < snapshot->mapping_count; ++i)
+            {
+                if (++work.visits >= visit_limit)
+                {
+                    result = LITRYN_ERROR_LIMIT;
+                    break;
+                }
+                const litryn_text_mapping m =
+                    litryn_text_mapping_at(&snapshot->records, &mapped, i);
+                if (m.logical_start >= end)
+                {
+                    break;
+                }
+                if (owners[i] == state->target)
+                {
+                    cover(state, &t[state->target], &m, snapshot->text_length);
+                }
+            }
+        }
+    }
+    else if (result == LITRYN_OK)
     {
         for (size_t i = 0; i < count; ++i)
         {
-            states[i] = (word_target){.covered = t[i].logical_start,
+            states[i] = (word_target){.target = i,
+                                      .covered = t[i].logical_start,
                                       .valid = t[i].kind == LITRYN_FORWARD_TARGET_TEXT};
             ++work.visits;
         }
-        for (size_t i = 0; i < cells->length; ++i)
+        for (size_t i = 0; i < n; ++i)
         {
             ++states[c[i].target].end;
             ++work.visits;
@@ -827,13 +968,13 @@ static litryn_result annotate_words(litryn_allocator allocator,
         size_t cursor = 0;
         for (size_t i = 0; i < count; ++i)
         {
-            size_t n = states[i].end;
+            size_t held = states[i].end;
             states[i].first = cursor;
             states[i].end = cursor;
-            cursor += n;
+            cursor += held;
             ++work.visits;
         }
-        for (size_t i = 0; i < cells->length; ++i)
+        for (size_t i = 0; i < n; ++i)
         {
             order[states[c[i].target].end++] = i;
             ++work.visits;
@@ -850,32 +991,22 @@ static litryn_result annotate_words(litryn_allocator allocator,
             }
             const litryn_text_mapping mapping =
                 litryn_text_mapping_at(&snapshot->records, &mapped, i);
-            const litryn_text_mapping *m = &mapping;
-            if (!m->logical_length)
-            {
-                continue;
-            }
-            if (m->logical_start < t[id].logical_start || m->logical_start > states[id].covered ||
-                m->logical_start > snapshot->text_length ||
-                m->logical_length > snapshot->text_length - m->logical_start ||
-                m->logical_start + m->logical_length > t[id].logical_start + t[id].logical_length)
-            {
-                states[id].valid = false;
-            }
-            else if (m->logical_start + m->logical_length > states[id].covered)
-            {
-                states[id].covered = m->logical_start + m->logical_length;
-            }
+            cover(&states[id], &t[id], &mapping, snapshot->text_length);
         }
-        for (size_t id = 0; id < count && result == LITRYN_OK; ++id)
+    }
+    if (result == LITRYN_OK)
+    {
+        *read = slots;
+        for (size_t k = 0; k < slots && result == LITRYN_OK; ++k)
         {
             ++work.visits;
-            if (!states[id].valid || states[id].first == states[id].end ||
-                states[id].covered != t[id].logical_start + t[id].logical_length)
+            const word_target *state = &states[k];
+            const size_t id = state->target;
+            if (!state->valid || state->first == state->end ||
+                state->covered != t[id].logical_start + t[id].logical_length)
             {
                 /* Only a text target's cells take edges; one skipped leaves them unclassified. */
-                *complete &=
-                    states[id].first == states[id].end || t[id].kind != LITRYN_FORWARD_TARGET_TEXT;
+                *complete &= state->first == state->end || t[id].kind != LITRYN_FORWARD_TARGET_TEXT;
                 continue;
             }
             if (work.visits >= visit_limit)
@@ -889,7 +1020,7 @@ static litryn_result annotate_words(litryn_allocator allocator,
              * holding a new cell are classified; the whole target is still checked first, so an
              * invalid one gets no edges, exactly as when classified at once. */
             bool fresh = false;
-            for (size_t i = states[id].first; kept_lines && i < states[id].end && !fresh; ++i)
+            for (size_t i = state->first; kept_lines && i < state->end && !fresh; ++i)
             {
                 fresh = !kept_lines[c[order[i]].line];
             }
@@ -905,7 +1036,7 @@ static litryn_result annotate_words(litryn_allocator allocator,
                     continue;
                 }
                 memset(mark, 0, length + 1);
-                for (size_t i = states[id].first; i < states[id].end; ++i)
+                for (size_t i = state->first; i < state->end; ++i)
                 {
                     const litryn_native_edit_cell *cell = &c[order[i]];
                     if (!kept_lines[cell->line] && cell->start >= t[id].logical_start &&
@@ -942,7 +1073,7 @@ static litryn_result annotate_words(litryn_allocator allocator,
                 work.boundaries += measured.boundaries;
                 work.visits += measured.visits;
             }
-            for (size_t i = states[id].first; i < states[id].end; ++i)
+            for (size_t i = state->first; i < state->end; ++i)
             {
                 ++work.visits;
                 litryn_native_edit_cell *cell = &c[order[i]];
@@ -981,10 +1112,12 @@ static litryn_result annotate_words(litryn_allocator allocator,
             result = LITRYN_ERROR_LIMIT;
         }
     }
+done:
     litryn_deallocate(allocator, edges, largest + 1, 1);
     litryn_deallocate(allocator, mark, kept_lines ? largest + 1 : 0, 1);
-    litryn_deallocate(allocator, order, cells->length * sizeof(*order), _Alignof(size_t));
-    litryn_deallocate(allocator, states, count * sizeof(*states), _Alignof(word_target));
+    litryn_deallocate(allocator, order, n * sizeof(*order), _Alignof(size_t));
+    litryn_deallocate(allocator, states, slots * sizeof(*states), _Alignof(word_target));
+    litryn_deallocate(allocator, keys, keyed, _Alignof(cell_key));
     if (result == LITRYN_OK)
     {
         *out = work;
@@ -1022,29 +1155,188 @@ static size_t paragraph_of(const litryn_evaluated_snapshot *snapshot, size_t sta
                : SIZE_MAX;
 }
 
-/* Each text cell's sentence and paragraph edges (litryn_native_edit_cell.units): the UAX29
- * sentence boundaries of its paragraph's text at its logical start and end, and whether it is
- * its paragraph's first or last text cell. With copied cells (kept_lines), only the paragraphs
- * holding a new cell are read again, their every cell taking its edges anew; the others' edges
- * stand. A paragraph whose text is not strict UTF-8 has its paragraph edges alone. */
-static litryn_result annotate_units(litryn_allocator allocator,
-                                    const litryn_evaluated_snapshot *snapshot,
-                                    const litryn_forward_targets *targets, litryn_vector *cells,
-                                    const bool *kept_lines, bool *clean, unsigned char *passed,
-                                    size_t storage_limit, size_t visit_limit, size_t *visits)
+/* A paragraph's text: from its first byte in a text target to past its last, the spaces at either
+ * end (which the layout may suppress) left out; low above high when it has none. */
+typedef struct paragraph_text
+{
+    size_t low, high;
+} paragraph_text;
+
+static bool blank_byte(unsigned char c)
+{
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+/* The text target's part of its paragraph's text. */
+static void paragraph_text_add(paragraph_text *p, const litryn_evaluated_snapshot *snapshot,
+                               const litryn_forward_target *t)
+{
+    size_t low = t->logical_start;
+    size_t high = t->logical_start + t->logical_length;
+    while (low < high && blank_byte(snapshot->text[low]))
+    {
+        ++low;
+    }
+    while (high > low && blank_byte(snapshot->text[high - 1]))
+    {
+        --high;
+    }
+    if (low < high)
+    {
+        p->low = low < p->low ? low : p->low;
+        p->high = high > p->high ? high : p->high;
+    }
+}
+
+/* [*low, *high], the targets of the cells made, widened to every text target of the paragraphs from
+ * the first holding one of them to the last: a paragraph's edges and sentences are read from all
+ * its text, which a note, an object or a span parts into several targets. Sparse (sparse_edges),
+ * only the targets starting in those paragraphs are read. */
+static litryn_result paragraph_targets(const litryn_evaluated_snapshot *snapshot,
+                                       const litryn_forward_targets *targets,
+                                       const litryn_native_edit_cell *made, size_t count,
+                                       bool sparse, size_t visit_limit, size_t *visits, size_t *low,
+                                       size_t *high)
+{
+    const litryn_forward_target *t = targets->targets.data;
+    size_t first = SIZE_MAX;
+    size_t last = 0;
+    size_t read = SIZE_MAX;
+    for (size_t i = 0; i < count; ++i)
+    {
+        const size_t target = made[i].target;
+        if (target == read || target >= targets->targets.length)
+        {
+            continue;
+        }
+        read = target;
+        const size_t p =
+            t[target].kind == LITRYN_FORWARD_TARGET_TEXT
+                ? paragraph_of(snapshot, t[target].logical_start, t[target].logical_length, visits)
+                : SIZE_MAX;
+        first = p < first ? p : first;
+        last = p != SIZE_MAX && p > last ? p : last;
+    }
+    if (first == SIZE_MAX)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_text_paragraph *from = &snapshot->paragraphs[first];
+    const litryn_text_paragraph *to = &snapshot->paragraphs[last];
+    const size_t end = to->logical_start + to->logical_length;
+    for (size_t i = sparse ? target_from(targets, from->logical_start, visits) : 0;
+         i < targets->targets.length && (!sparse || t[i].logical_start <= end); ++i)
+    {
+        if (++*visits >= visit_limit)
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        if (t[i].kind == LITRYN_FORWARD_TARGET_TEXT && t[i].logical_start >= from->logical_start &&
+            t[i].logical_start <= end)
+        {
+            *low = i < *low ? i : *low;
+            *high = i > *high ? i : *high;
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* Paragraph g's text cells (c[order[from, to)]) take their sentence and paragraph edges, its text
+ * lying from text.low to text.high (annotate_units); edges holds at least g's length plus one. */
+static litryn_result paragraph_units(const litryn_evaluated_snapshot *snapshot,
+                                     const litryn_text_paragraph *g, paragraph_text text,
+                                     litryn_native_edit_cell *c, const size_t *order, size_t from,
+                                     size_t to, const bool *kept_lines, bool *clean,
+                                     unsigned char *passed, unsigned char *edges, size_t capacity,
+                                     size_t visit_limit, size_t *work)
+{
+    bool fresh = !kept_lines;
+    size_t low = SIZE_MAX;
+    size_t high = 0;
+    for (size_t i = from; i < to; ++i)
+    {
+        ++*work;
+        const litryn_native_edit_cell *k = &c[order[i]];
+        fresh |= kept_lines && !kept_lines[k->line];
+        low = k->start < low ? k->start : low;
+        high = k->start + k->length > high ? k->start + k->length : high;
+    }
+    const bool starts = low <= text.low;
+    const bool ends = high >= text.high;
+    /* Text without cells, which may have changed, can stand beyond its own sentence edges. */
+    fresh |= !starts || !ends;
+    for (size_t i = from; i < to && !fresh; ++i)
+    {
+        ++*work;
+        const litryn_native_edit_cell *k = &c[order[i]];
+        fresh = ((k->units & LITRYN_NATIVE_PARAGRAPH_BEFORE) != 0) != (starts && k->start == low) ||
+                ((k->units & LITRYN_NATIVE_PARAGRAPH_AFTER) != 0) !=
+                    (ends && k->start + k->length == high);
+    }
+    if (from == to || !fresh)
+    {
+        return LITRYN_OK;
+    }
+    memset(edges, 0, g->logical_length + 1);
+    litryn_unicode_word_work measured = {0};
+    if (*work >= visit_limit)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    litryn_result r =
+        litryn_unicode_sentence_classify(snapshot->text + g->logical_start, g->logical_length,
+                                         edges, capacity, SIZE_MAX, visit_limit - *work, &measured);
+    if (r == LITRYN_ERROR_INVALID_ARGUMENT)
+    {
+        r = LITRYN_OK; /* Not strict UTF-8: the paragraph's own edges alone. */
+    }
+    *work += measured.visits;
+    for (size_t i = from; r == LITRYN_OK && i < to; ++i)
+    {
+        ++*work;
+        litryn_native_edit_cell *k = &c[order[i]];
+        const size_t at = k->start - g->logical_start; /* Its target lies in the paragraph. */
+        const unsigned char units =
+            (unsigned char)((at <= g->logical_length && !k->joined_before &&
+                                     (edges[at] & LITRYN_SENTENCE_BOUNDARY)
+                                 ? LITRYN_NATIVE_SENTENCE_BEFORE
+                                 : 0) |
+                            (at + k->length <= g->logical_length && !k->joined_after &&
+                                     (edges[at + k->length] & LITRYN_SENTENCE_BOUNDARY)
+                                 ? LITRYN_NATIVE_SENTENCE_AFTER
+                                 : 0) |
+                            (starts && k->start == low
+                                 ? LITRYN_NATIVE_PARAGRAPH_BEFORE | LITRYN_NATIVE_SENTENCE_BEFORE
+                                 : 0) |
+                            (ends && k->start + k->length == high
+                                 ? LITRYN_NATIVE_PARAGRAPH_AFTER | LITRYN_NATIVE_SENTENCE_AFTER
+                                 : 0));
+        if (k->units != units)
+        {
+            edges_changed(clean, passed, k->line);
+            k->units = units;
+        }
+    }
+    return r == LITRYN_OK && *work > visit_limit ? LITRYN_ERROR_LIMIT : r;
+}
+
+/* annotate_units over every target and paragraph of the text. */
+static litryn_result whole_units(litryn_allocator allocator,
+                                 const litryn_evaluated_snapshot *snapshot,
+                                 const litryn_forward_targets *targets, litryn_vector *cells,
+                                 const bool *kept_lines, bool *clean, unsigned char *passed,
+                                 size_t storage_limit, size_t visit_limit, size_t *visits,
+                                 size_t *read)
 {
     const size_t count = targets->targets.length;
     const size_t paragraphs = snapshot->paragraph_count;
     const litryn_forward_target *t = targets->targets.data;
     litryn_native_edit_cell *c = cells->data;
-    *visits = 0;
-    if (!cells->length || !paragraphs)
-    {
-        return LITRYN_OK;
-    }
+    /* A paragraph's slot in `first` and its text. */
+    const size_t slots = 1 + sizeof(paragraph_text) / sizeof(size_t);
     if (count > storage_limit / sizeof(size_t) ||
-        paragraphs + 1 > storage_limit / sizeof(size_t) - count ||
-        cells->length > storage_limit / sizeof(size_t) - count - (paragraphs + 1) ||
+        paragraphs + 1 > (storage_limit / sizeof(size_t) - count) / slots ||
+        cells->length > storage_limit / sizeof(size_t) - count - slots * (paragraphs + 1) ||
         count > visit_limit / 8 || cells->length > visit_limit / 8 || paragraphs > visit_limit / 8)
     {
         return LITRYN_ERROR_LIMIT;
@@ -1052,9 +1344,11 @@ static litryn_result annotate_units(litryn_allocator allocator,
     size_t *owner = NULL;
     size_t *first = NULL;
     size_t *order = NULL;
+    paragraph_text *text = NULL;
     unsigned char *edges = NULL;
     size_t largest = 0;
     size_t work = 0;
+    *read = count;
     litryn_result r =
         litryn_allocate(allocator, count * sizeof(size_t), _Alignof(size_t), (void **)&owner);
     if (r == LITRYN_OK)
@@ -1069,12 +1363,25 @@ static litryn_result annotate_units(litryn_allocator allocator,
     }
     if (r == LITRYN_OK)
     {
+        r = litryn_allocate(allocator, paragraphs * sizeof(*text), _Alignof(paragraph_text),
+                            (void **)&text);
+    }
+    if (r == LITRYN_OK)
+    {
+        for (size_t p = 0; p < paragraphs; ++p)
+        {
+            text[p] = (paragraph_text){SIZE_MAX, 0};
+        }
         /* Each text target's paragraph; then the cells bucketed by paragraph, in cell order. */
         for (size_t i = 0; i < count; ++i)
         {
             owner[i] = t[i].kind == LITRYN_FORWARD_TARGET_TEXT
                            ? paragraph_of(snapshot, t[i].logical_start, t[i].logical_length, &work)
                            : SIZE_MAX;
+            if (owner[i] != SIZE_MAX)
+            {
+                paragraph_text_add(&text[owner[i]], snapshot, &t[i]);
+            }
         }
         memset(first, 0, (paragraphs + 1) * sizeof(size_t));
         for (size_t i = 0; i < cells->length; ++i)
@@ -1113,73 +1420,20 @@ static litryn_result annotate_units(litryn_allocator allocator,
             }
         }
         /* first[p] is now paragraph p's end: its start is the one before it. */
-        r = largest + 1 > storage_limit - (count + paragraphs + 1 + cells->length) * sizeof(size_t)
+        r = largest + 1 > storage_limit -
+                              (count + slots * (paragraphs + 1) + cells->length) * sizeof(size_t)
                 ? LITRYN_ERROR_LIMIT
                 : litryn_allocate(allocator, largest + 1, 1, (void **)&edges);
     }
     for (size_t p = 0; r == LITRYN_OK && p < paragraphs; ++p)
     {
-        const size_t from = p ? first[p - 1] : 0;
-        const size_t to = first[p];
-        bool fresh = !kept_lines;
-        size_t low = SIZE_MAX;
-        size_t high = 0;
-        for (size_t i = from; i < to; ++i)
-        {
-            ++work;
-            const litryn_native_edit_cell *k = &c[order[i]];
-            fresh |= kept_lines && !kept_lines[k->line];
-            low = k->start < low ? k->start : low;
-            high = k->start + k->length > high ? k->start + k->length : high;
-        }
-        if (from == to || !fresh)
-        {
-            continue;
-        }
-        const litryn_text_paragraph *g = &snapshot->paragraphs[p];
-        memset(edges, 0, g->logical_length + 1);
-        litryn_unicode_word_work measured = {0};
-        if (work >= visit_limit)
-        {
-            r = LITRYN_ERROR_LIMIT;
-            break;
-        }
-        r = litryn_unicode_sentence_classify(snapshot->text + g->logical_start, g->logical_length,
-                                             edges, largest + 1, SIZE_MAX, visit_limit - work,
-                                             &measured);
-        if (r == LITRYN_ERROR_INVALID_ARGUMENT)
-        {
-            r = LITRYN_OK; /* Not strict UTF-8: the paragraph's own edges alone. */
-        }
-        work += measured.visits;
-        for (size_t i = from; r == LITRYN_OK && i < to; ++i)
-        {
-            ++work;
-            litryn_native_edit_cell *k = &c[order[i]];
-            const size_t at = k->start - g->logical_start; /* Its target lies in the paragraph. */
-            const unsigned char units =
-                (unsigned char)((at <= g->logical_length && !k->joined_before &&
-                                         (edges[at] & LITRYN_SENTENCE_BOUNDARY)
-                                     ? LITRYN_NATIVE_SENTENCE_BEFORE
-                                     : 0) |
-                                (at + k->length <= g->logical_length && !k->joined_after &&
-                                         (edges[at + k->length] & LITRYN_SENTENCE_BOUNDARY)
-                                     ? LITRYN_NATIVE_SENTENCE_AFTER
-                                     : 0) |
-                                (k->start == low ? LITRYN_NATIVE_PARAGRAPH_BEFORE : 0) |
-                                (k->start + k->length == high ? LITRYN_NATIVE_PARAGRAPH_AFTER : 0));
-            if (k->units != units)
-            {
-                edges_changed(clean, passed, k->line);
-                k->units = units;
-            }
-        }
-        if (r == LITRYN_OK && work > visit_limit)
-        {
-            r = LITRYN_ERROR_LIMIT;
-        }
+        r = paragraph_units(snapshot, &snapshot->paragraphs[p], text[p], c, order,
+                            p ? first[p - 1] : 0, first[p], kept_lines, clean, passed, edges,
+                            largest + 1, visit_limit, &work);
     }
     litryn_deallocate(allocator, edges, edges ? largest + 1 : 0, 1);
+    litryn_deallocate(allocator, text, text ? paragraphs * sizeof(*text) : 0,
+                      _Alignof(paragraph_text));
     litryn_deallocate(allocator, order, order ? cells->length * sizeof(size_t) : 0,
                       _Alignof(size_t));
     litryn_deallocate(allocator, first, first ? (paragraphs + 1) * sizeof(size_t) : 0,
@@ -1187,6 +1441,143 @@ static litryn_result annotate_units(litryn_allocator allocator,
     litryn_deallocate(allocator, owner, owner ? count * sizeof(size_t) : 0, _Alignof(size_t));
     *visits = work;
     return r;
+}
+
+/* annotate_units over the paragraphs holding a cell and the targets starting in them alone. */
+static litryn_result sparse_units(litryn_allocator allocator,
+                                  const litryn_evaluated_snapshot *snapshot,
+                                  const litryn_forward_targets *targets, litryn_vector *cells,
+                                  const bool *kept_lines, bool *clean, unsigned char *passed,
+                                  size_t storage_limit, size_t visit_limit, size_t *visits,
+                                  size_t *read)
+{
+    const size_t count = targets->targets.length;
+    const size_t n = cells->length;
+    const litryn_forward_target *t = targets->targets.data;
+    litryn_native_edit_cell *c = cells->data;
+    if (n > storage_limit / (sizeof(cell_key) + sizeof(size_t)) || n > visit_limit / 8)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    const size_t retained = n * (sizeof(cell_key) + sizeof(size_t));
+    cell_key *keys = NULL;
+    size_t *order = NULL;
+    unsigned char *edges = NULL;
+    size_t held = 0;
+    size_t largest = 0;
+    size_t work = 0;
+    litryn_result r =
+        litryn_allocate(allocator, n * sizeof(*keys), _Alignof(cell_key), (void **)&keys);
+    if (r == LITRYN_OK)
+    {
+        r = litryn_allocate(allocator, n * sizeof(*order), _Alignof(size_t), (void **)&order);
+    }
+    if (r == LITRYN_OK)
+    {
+        /* Each text cell keyed by its target's paragraph, as whole_units buckets them. */
+        size_t keyed_target = SIZE_MAX;
+        size_t keyed_paragraph = SIZE_MAX;
+        for (size_t i = 0; i < n; ++i)
+        {
+            ++work;
+            size_t p = SIZE_MAX;
+            if (c[i].kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && !c[i].suppressed &&
+                !c[i].continuation && c[i].target < count)
+            {
+                if (c[i].target != keyed_target)
+                {
+                    const litryn_forward_target *k = &t[c[i].target];
+                    keyed_target = c[i].target;
+                    keyed_paragraph =
+                        k->kind == LITRYN_FORWARD_TARGET_TEXT
+                            ? paragraph_of(snapshot, k->logical_start, k->logical_length, &work)
+                            : SIZE_MAX;
+                }
+                p = keyed_paragraph;
+            }
+            if (p != SIZE_MAX)
+            {
+                keys[held++] = (cell_key){p, i};
+            }
+            else if (c[i].units)
+            {
+                edges_changed(clean, passed, c[i].line);
+                c[i].units = 0;
+            }
+        }
+        qsort(keys, held, sizeof(*keys), cell_key_order);
+        for (size_t i = 0; i < held; ++i)
+        {
+            ++work;
+            order[i] = keys[i].cell;
+            const size_t length = snapshot->paragraphs[keys[i].key].logical_length;
+            largest = length > largest ? length : largest;
+        }
+        r = largest + 1 > storage_limit - retained
+                ? LITRYN_ERROR_LIMIT
+                : litryn_allocate(allocator, largest + 1, 1, (void **)&edges);
+    }
+    for (size_t i = 0; r == LITRYN_OK && i < held;)
+    {
+        const size_t p = keys[i].key;
+        size_t to = i;
+        while (to < held && keys[to].key == p)
+        {
+            ++to;
+        }
+        /* The paragraph's text: its text targets, each starting within it (paragraph_of). */
+        const litryn_text_paragraph *g = &snapshot->paragraphs[p];
+        paragraph_text text = {SIZE_MAX, 0};
+        for (size_t k = target_from(targets, g->logical_start, &work);
+             k < count && t[k].logical_start <= g->logical_start + g->logical_length; ++k)
+        {
+            ++work;
+            ++*read;
+            if (t[k].kind == LITRYN_FORWARD_TARGET_TEXT &&
+                paragraph_of(snapshot, t[k].logical_start, t[k].logical_length, &work) == p)
+            {
+                paragraph_text_add(&text, snapshot, &t[k]);
+            }
+        }
+        r = work >= visit_limit
+                ? LITRYN_ERROR_LIMIT
+                : paragraph_units(snapshot, g, text, c, order, i, to, kept_lines, clean, passed,
+                                  edges, largest + 1, visit_limit, &work);
+        i = to;
+    }
+    litryn_deallocate(allocator, edges, edges ? largest + 1 : 0, 1);
+    litryn_deallocate(allocator, order, n * sizeof(*order), _Alignof(size_t));
+    litryn_deallocate(allocator, keys, n * sizeof(*keys), _Alignof(cell_key));
+    *visits = work;
+    return r;
+}
+
+/* Each text cell's sentence and paragraph edges (litryn_native_edit_cell.units): the UAX29
+ * sentence boundaries of its paragraph's text at its logical start and end, and whether it is
+ * its paragraph's first or last text cell, none of the paragraph's text lying before or after it
+ * (text past its frames or on a pending page has no cell), where a sentence begins or ends too.
+ * With copied cells (kept_lines), only the paragraphs holding a new cell, or whose ends now stand
+ * elsewhere, are read again, their every cell taking its edges anew; the others' edges stand. A
+ * paragraph whose text is not strict UTF-8 has its paragraph edges alone. Sparse
+ * (sparse_edges), only the paragraphs holding a cell and their targets are read; *read counts the
+ * targets read. */
+static litryn_result annotate_units(litryn_allocator allocator,
+                                    const litryn_evaluated_snapshot *snapshot,
+                                    const litryn_forward_targets *targets, litryn_vector *cells,
+                                    const bool *kept_lines, bool *clean, unsigned char *passed,
+                                    bool sparse, size_t storage_limit, size_t visit_limit,
+                                    size_t *visits, size_t *read)
+{
+    *visits = 0;
+    *read = 0;
+    if (!cells->length || !snapshot->paragraph_count)
+    {
+        return LITRYN_OK;
+    }
+    return sparse ? sparse_units(allocator, snapshot, targets, cells, kept_lines, clean, passed,
+                                 storage_limit, visit_limit, visits, read)
+                  : whole_units(allocator, snapshot, targets, cells, kept_lines, clean, passed,
+                                storage_limit, visit_limit, visits, read);
 }
 
 /* Where an empty line's caret stands: the origin native layout gave it, so alignment and indent
@@ -1201,6 +1592,74 @@ static litryn_i64 blank_caret(const litryn_text_display_view *d,
     return line->inline_origin < left    ? left
            : line->inline_origin > right ? right
                                          : line->inline_origin;
+}
+
+/* Where the first letter typed after a line's number or label stands: its last cluster's end. */
+static litryn_i64 label_end(const litryn_text_display_view *d,
+                            const litryn_glyph_geometry_line *line, size_t id)
+{
+    const litryn_text_display_page_records *shown = &d->page_records[line->page];
+    const litryn_text_display_cluster last = litryn_text_display_page_cluster(
+        shown, line->first_cluster + line->cluster_count - 1 - shown->first_cluster);
+    litryn_glyph_geometry_line ended = *line;
+    ended.inline_origin = last.geometry.inline_end;
+    return blank_caret(d, &ended, id);
+}
+
+/* An empty line's one cell and its sources, upright or bent at a turned line's `end`, where it
+ * spans the square the first letter typed goes in rather than its line's box, which is not
+ * turned. */
+static litryn_result empty_cell(litryn_native_edit_cell cell, const litryn_text_line_end *end,
+                                const litryn_native_edit_source edges[2], litryn_vector *cells,
+                                litryn_vector *bends, litryn_vector *sources)
+{
+    if (end)
+    {
+        const litryn_glyph_turn *turn = &end->turn;
+        bent_cell kept = {.cell = cells->length,
+                          .bend = {.place = {turn->place[0], turn->place[1]},
+                                   .anchor = {turn->anchor[0], turn->anchor[1]}}};
+        memcpy(kept.bend.axes, turn->axes, sizeof(kept.bend.axes));
+        TRY(litryn_vector_append(bends, &kept, 1));
+        cell.bent = true;
+        cell.left = end->inline_at;
+        cell.right = cell.left + (cell.bottom - cell.top);
+    }
+    TRY(litryn_vector_append(cells, &cell, 1));
+    return litryn_vector_append(sources, edges, 2);
+}
+
+/* The one cell of the line an empty paragraph, or an empty body, holds the caret on. */
+static litryn_result caret_cell(const litryn_text_display_view *d,
+                                const litryn_forward_targets *targets,
+                                const litryn_text_paragraph *p, size_t line_id, litryn_i64 left,
+                                const litryn_text_line_end *end, bool *too_wide,
+                                litryn_vector *cells, litryn_vector *bends, litryn_vector *sources)
+{
+    const litryn_glyph_geometry_line *line = &d->lines[line_id];
+    const size_t target = ((const size_t *)targets->paragraphs.data)[line->paragraph];
+    if (target == SIZE_MAX)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_forward_target *t =
+        &((const litryn_forward_target *)targets->targets.data)[target];
+    const litryn_native_edit_cell cell = {.target = target,
+                                          .page = to32(line->page, too_wide),
+                                          .line = to32(line_id, too_wide),
+                                          .cluster = SIZE_MAX,
+                                          .start = p->logical_start + p->logical_length,
+                                          .left = left,
+                                          .right = d->framed ? d->line_boxes[line_id].right
+                                                             : d->page_boxes[line->page].body_right,
+                                          .top = framed_top(d, line_id, line->block_start),
+                                          .bottom = line->block_end,
+                                          .kind = LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH};
+    /* The odd slot is padding, with no source position or authority. */
+    const litryn_native_edit_source edges[2] = {
+        {t->marker_origin.start, LITRYN_AUTHORED_EDIT_BEFORE_NEXT},
+        {SIZE_MAX, LITRYN_AUTHORED_EDIT_BEFORE_NEXT}};
+    return empty_cell(cell, end, edges, cells, bends, sources);
 }
 
 /* The first region past page p, from *region on: regions are in page order, one inspection
@@ -1723,7 +2182,8 @@ litryn_result litryn_native_edit_capture_create(
     }
     for (size_t i = 0; i < s.paragraph_count; ++i)
     {
-        if (s.paragraphs[i].kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY)
+        if (s.paragraphs[i].kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY ||
+            s.paragraphs[i].transient)
         {
             ++cell_bound;
         }
@@ -1957,10 +2417,9 @@ litryn_result litryn_native_edit_capture_create(
             break;
         }
         /* A turned line (on a path, in a turned table cell: LANGUAGE "Text on a path") holds its
-         * clusters' cells unturned, each bent as its glyphs are (litryn_native_edit_bend), and no
-         * blank or gap cell: those would stand unturned. An empty one holds a bent hard-line cell
-         * where a turned line of its paragraph precedes it in its frame (empty_line_turn); an
-         * empty line on a path takes no caret. */
+         * clusters' cells unturned, each bent as its glyphs are (litryn_native_edit_bend), and an
+         * empty one its caret's cell bent as a letter typed there would be; it holds no gap cell,
+         * which would stand unturned. */
         const bool turned = physical->turned;
         while (turned && gaps && gap_cursor < gaps->placements.length &&
                ((const litryn_native_gap_placement *)gaps->placements.data)[gap_cursor].line ==
@@ -1969,52 +2428,17 @@ litryn_result litryn_native_edit_capture_create(
             ++gap_cursor;
         }
         const litryn_text_paragraph *p = &s.paragraphs[physical->paragraph];
-        if (!turned && p->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY)
+        litryn_text_line_end line_end;
+        const litryn_text_line_end *turned_end =
+            turned && litryn_text_display_line_end(&d, line_id, &line_end) ? &line_end : NULL;
+        const bool stands = !turned || turned_end;
+        if (stands && p->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY)
         {
-            const size_t target = ((const size_t *)targets->paragraphs.data)[physical->paragraph];
-            if (target != SIZE_MAX)
-            {
-                const litryn_forward_target *t =
-                    &((const litryn_forward_target *)targets->targets.data)[target];
-                const litryn_native_edit_cell cell = {
-                    .target = target,
-                    .page = to32(physical->page, &too_wide),
-                    .line = to32(line_id, &too_wide),
-                    .cluster = SIZE_MAX,
-                    .start = p->logical_start,
-                    .left = blank_caret(&d, physical, line_id),
-                    .right = (d.framed ? d.line_boxes[line_id].right
-                                       : d.page_boxes[physical->page].body_right),
-                    .top = framed_top(&d, line_id, physical->block_start),
-                    .bottom = physical->block_end,
-                    .kind = LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH};
-                /* The odd slot is padding, with no source position or authority. */
-                const litryn_native_edit_source edges[2] = {
-                    {t->marker_origin.start, LITRYN_AUTHORED_EDIT_BEFORE_NEXT},
-                    {SIZE_MAX, LITRYN_AUTHORED_EDIT_BEFORE_NEXT}};
-                r = litryn_vector_append(&cells, &cell, 1);
-                if (r == LITRYN_OK)
-                {
-                    r = litryn_vector_append(&src.staged, edges, 2);
-                }
-            }
+            r = caret_cell(&d, targets, p, line_id, blank_caret(&d, physical, line_id), turned_end,
+                           &too_wide, &cells, &bends, &src.staged);
         }
-        /* An empty turned line after a turned one of its paragraph (a break at a turned cell's
-         * text end) holds its hard-line cell bent as that line is, so the caret stands there. */
-        litryn_glyph_turn empty_turn = {0};
-        bool empty_bent = false;
-        if (turned && p->kind != LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY && p->logical_length &&
+        if (stands && p->kind != LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY && p->logical_length &&
             !physical->logical_length && !physical->cluster_count)
-        {
-            r = empty_line_turn(&d, line_id, &visits, limits.construction_visits, &empty_turn,
-                                &empty_bent);
-            if (r != LITRYN_OK)
-            {
-                break;
-            }
-        }
-        if ((!turned || empty_bent) && p->kind != LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY &&
-            p->logical_length && !physical->logical_length && !physical->cluster_count)
         {
             const size_t at = physical->logical_start;
             if (at < p->logical_start || at > p->logical_start + p->logical_length)
@@ -2052,27 +2476,12 @@ litryn_result litryn_native_edit_capture_create(
                                       : d.page_boxes[physical->page].body_right,
                     .top = framed_top(&d, line_id, physical->block_start),
                     .bottom = physical->block_end,
-                    .kind = LITRYN_NATIVE_EDIT_HARDLINE,
-                    .bent = empty_bent};
+                    .kind = LITRYN_NATIVE_EDIT_HARDLINE};
                 r = append_break(&s, targets, &cell, &visits, limits.construction_visits, &cells,
                                  &src.staged);
-                if (r == LITRYN_OK && empty_bent)
-                {
-                    bent_cell kept = {
-                        .cell = cells.length,
-                        .bend = {.place = {empty_turn.place[0], empty_turn.place[1]},
-                                 .anchor = {empty_turn.anchor[0], empty_turn.anchor[1]}}};
-                    memcpy(kept.bend.axes, empty_turn.axes, sizeof(kept.bend.axes));
-                    r = litryn_vector_append(&bends, &kept, 1);
-                }
-                if (r == LITRYN_OK)
-                {
-                    r = litryn_vector_append(&cells, &cell, 1);
-                }
-                if (r == LITRYN_OK)
-                {
-                    r = litryn_vector_append(&src.staged, edges, 2);
-                }
+                r = r == LITRYN_OK
+                        ? empty_cell(cell, turned_end, edges, &cells, &bends, &src.staged)
+                        : r;
             }
         }
         for (size_t i = physical->first_cluster;
@@ -2124,6 +2533,15 @@ litryn_result litryn_native_edit_capture_create(
             bool bridge = g->suppressed || g->display_empty ||
                           (regioned ? at.layout_generated : g->inline_start == g->inline_end) ||
                           (turned && !bent);
+            /* The space a soft wrap hangs at its line's end shows nothing, but the place after it
+             * is that line's end (litryn_native_edit_hanging): a cell of its own, after the
+             * line's others, with a stop after it there as well as the next line's start. */
+            const size_t hangs_to = c->logical_start + c->logical_length;
+            const bool hanging = g->suppressed && !turned && cells.length > line_cells &&
+                                 g->inline_start == g->inline_end &&
+                                 c->direction != LITRYN_TYPESETTING_RTL &&
+                                 hangs_to == physical->logical_start + physical->logical_length &&
+                                 hangs_to < p->logical_start + p->logical_length;
             /* An authored character showing nothing that opens its paragraph (a joiner, an
              * untaken soft hyphen) has no stop before it to bridge from: it is a cell of its own,
              * with its two stops, so Delete at the paragraph's start takes it as the grapheme it
@@ -2140,7 +2558,11 @@ litryn_result litryn_native_edit_capture_create(
                 {
                     break;
                 }
-                bridge = !opening_empty;
+                /* Only a text's own space hangs: one inside inline maths is the formula's. */
+                bridge = !opening_empty &&
+                         !(hanging && target != SIZE_MAX &&
+                           ((const litryn_forward_target *)targets->targets.data)[target].kind ==
+                               LITRYN_FORWARD_TARGET_TEXT);
             }
             else if (regioned && at.edit_state == LITRYN_INSPECTION_EDIT_TARGET)
             {
@@ -2256,7 +2678,8 @@ litryn_result litryn_native_edit_capture_create(
                         .rtl = rtl,
                         .bent = bent,
                         .joined_before = joined,
-                        .joined_after = !apart};
+                        .joined_after = !apart,
+                        .paragraph_start = from == p->logical_start};
                     joined = !apart;
                     if (!k && from)
                     {
@@ -2382,7 +2805,8 @@ litryn_result litryn_native_edit_capture_create(
                 .bent = !bridge && bent,
                 .continuation = continuation,
                 .continued = continued,
-                .opening = opening};
+                .opening = opening,
+                .paragraph_start = !bridge && cell_start == p->logical_start};
             if (!bridge && c->logical_start)
             {
                 r = append_break(&s, targets, &cell, &visits, limits.construction_visits, &cells,
@@ -2466,6 +2890,12 @@ litryn_result litryn_native_edit_capture_create(
                 r = litryn_vector_append(&src.staged, edges, 2);
             }
         }
+        if (r == LITRYN_OK && stands && physical->cluster_count &&
+            litryn_text_paragraph_caret_line(p, physical->logical_start, physical->logical_length))
+        {
+            r = caret_cell(&d, targets, p, line_id, label_end(&d, physical, line_id), turned_end,
+                           &too_wide, &cells, &bends, &src.staged);
+        }
         while (r == LITRYN_OK && gaps && gap_cursor < gaps->placements.length &&
                ((const litryn_native_gap_placement *)gaps->placements.data)[gap_cursor].line ==
                    line_id)
@@ -2520,8 +2950,9 @@ litryn_result litryn_native_edit_capture_create(
             captured[i].navigation_group = t->authority;
         }
     }
-    /* A passed page holding a target that a new page holds too is read for its word edges: they
-     * may change with that target's text. Cells before flat_end are the new pages'. */
+    /* A passed page holding a target that a new page holds too, or another of that target's
+     * paragraph, is read for its word, sentence and paragraph edges: they may change with that
+     * text. Cells before flat_end are the new pages'. */
     size_t flat_end = cells.length;
     if (r == LITRYN_OK && fast && passed.length)
     {
@@ -2533,6 +2964,9 @@ litryn_result litryn_native_edit_capture_create(
             low = made[i].target < low ? made[i].target : low;
             high = made[i].target > high ? made[i].target : high;
         }
+        r = paragraph_targets(&s, targets, made, cells.length,
+                              sparse_edges(&s, targets, cells.length), limits.construction_visits,
+                              &visits, &low, &high);
         passed_page *pages = passed.data;
         for (size_t k = 0; r == LITRYN_OK && k < passed.length; ++k)
         {
@@ -2593,9 +3027,13 @@ litryn_result litryn_native_edit_capture_create(
                                    ? kept_lines.data
                                    : NULL;
             unsigned char *passed_lines = reuse ? reuse->passed : NULL;
-            r = annotate_words(a, &s, targets, &cells, kept, clean, passed_lines,
+            /* With reuse, the targets the cells hold alone; from nothing, every one. */
+            const bool sparse = reuse && sparse_edges(&s, targets, cells.length);
+            size_t read = 0;
+            r = annotate_words(a, &s, targets, &cells, kept, clean, passed_lines, sparse,
                                limits.storage_bytes - retained, limits.construction_visits - visits,
-                               &word, &v.words_complete);
+                               &word, &v.words_complete, &read);
+            v.edge_targets = read;
             if (r == LITRYN_OK)
             {
                 visits += word.visits;
@@ -2605,10 +3043,11 @@ litryn_result litryn_native_edit_capture_create(
                 size_t units = 0;
                 r = visits >= limits.construction_visits
                         ? LITRYN_ERROR_LIMIT
-                        : annotate_units(a, &s, targets, &cells, kept, clean, passed_lines,
+                        : annotate_units(a, &s, targets, &cells, kept, clean, passed_lines, sparse,
                                          limits.storage_bytes - retained,
-                                         limits.construction_visits - visits, &units);
+                                         limits.construction_visits - visits, &units, &read);
                 visits += units;
+                v.edge_targets += read;
             }
         }
     }
@@ -3076,6 +3515,16 @@ static bool moved(size_t now, size_t was, deltas *d, size_t kind)
     return now - was == d->by[kind];
 }
 
+/* Whether a supplier's origin and the previous one's are alike: a source position (authored, or
+ * source trivia) moved by the line's one source delta; a generated one, which is no source
+ * position and stays 0 wherever the text moves (semantic_flow.h), the same. */
+static bool origin_moved(const litryn_text_supplier *u, size_t now, size_t was, deltas *d)
+{
+    return u->owner.domain == LITRYN_FLOW_AUTHORED || u->owner.domain == LITRYN_FLOW_SOURCE_TRIVIA
+               ? moved(now, was, d, 3)
+               : now == was;
+}
+
 /* Whether mapping target g and the previous one, h, are alike: moved by one delta (edit target),
  * of one kind, their authorities moved by one delta (authority) and of one kind. An inline
  * object's stops are its construct's two ends, so its whole origin moves by the line's source
@@ -3186,7 +3635,8 @@ static bool same_item_records(const litryn_evaluated_snapshot *s, const litryn_f
         const litryn_text_supplier *us = &s->records.suppliers[a->supplier + x->supplier];
         const litryn_text_supplier *vs = &ps->records.suppliers[b->supplier + y->supplier];
         if (!same_supplier(s, us, ps, vs, d) ||
-            !moved(us->origin_base + x->origin_start, vs->origin_base + y->origin_start, d, 3) ||
+            !origin_moved(us, us->origin_base + x->origin_start, vs->origin_base + y->origin_start,
+                          d) ||
             !same_target(t, pt, mx[a->mapping + u->first_mapping + m],
                          my[b->mapping + v->first_mapping + m], d))
         {
@@ -3241,7 +3691,8 @@ static bool same_items(const litryn_evaluated_snapshot *s, const litryn_forward_
         {
             const litryn_text_supplier *u = &x->suppliers[a->supplier + q];
             const litryn_text_supplier *v = &y->suppliers[b->supplier + q];
-            if (!same_supplier(s, u, ps, v, d) || !moved(u->origin_base, v->origin_base, d, 3))
+            if (!same_supplier(s, u, ps, v, d) ||
+                !origin_moved(u, u->origin_base, v->origin_base, d))
             {
                 return false;
             }
@@ -3318,7 +3769,8 @@ prove_line(const litryn_text_display_view *d, const litryn_evaluated_snapshot *s
         !top_moved(d, li, o, ml, dy) || line->paragraph >= s->paragraph_count ||
         was->paragraph >= ps->paragraph_count ||
         s->paragraphs[line->paragraph].kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY ||
-        ps->paragraphs[was->paragraph].kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY)
+        ps->paragraphs[was->paragraph].kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY ||
+        s->paragraphs[line->paragraph].transient || ps->paragraphs[was->paragraph].transient)
     {
         return m;
     }
@@ -3437,6 +3889,63 @@ litryn_result litryn_line_moves_create(litryn_allocator a, const litryn_render_f
     return LITRYN_OK;
 }
 
+litryn_result litryn_line_moves_add_pages(const litryn_render_frame *frame,
+                                          const litryn_forward_targets *targets,
+                                          const litryn_native_gap_placements *gaps,
+                                          const litryn_render_frame *previous,
+                                          const litryn_forward_targets *previous_targets,
+                                          const size_t *same_pages, litryn_vector *moves)
+{
+    if (!frame || !targets || !previous || !previous_targets || !same_pages || !moves ||
+        (gaps && gaps->frame != frame))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_text_display_view d;
+    litryn_text_display_view o;
+    litryn_evaluated_snapshot s;
+    litryn_evaluated_snapshot ps;
+    TRY(litryn_text_display_get(litryn_render_frame_display(frame), &d));
+    TRY(litryn_text_display_get(litryn_render_frame_display(previous), &o));
+    TRY(litryn_evaluated_get(litryn_render_frame_semantics(frame), &s));
+    TRY(litryn_evaluated_get(litryn_render_frame_semantics(previous), &ps));
+    if (targets->view != litryn_render_frame_semantics(frame) ||
+        previous_targets->view != litryn_render_frame_semantics(previous) ||
+        targets->mappings.length != s.mapping_count ||
+        previous_targets->mappings.length != ps.mapping_count || moves->length != d.line_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_native_gap_placement *placed = gaps ? gaps->placements.data : NULL;
+    size_t gap = 0;
+    item_walk walks[2] = {{.at = 0, .last = SIZE_MAX}, {.at = 0, .last = SIZE_MAX}};
+    for (size_t p = 0; d.matches && p < d.page_count; ++p)
+    {
+        const size_t q = d.matches[p];
+        if (q == SIZE_MAX || same_pages[p] != SIZE_MAX || q >= o.page_count || p >= d.exact_pages ||
+            q >= o.exact_pages || d.pages[p].line_count != o.pages[q].line_count)
+        {
+            continue;
+        }
+        litryn_line_move *m = moves->data;
+        for (size_t k = 0; k < d.pages[p].line_count; ++k)
+        {
+            const size_t li = d.pages[p].first_line + k;
+            while (gaps && gap < gaps->placements.length && placed[gap].line < li)
+            {
+                ++gap;
+            }
+            const bool gapped = gaps && gap < gaps->placements.length && placed[gap].line == li;
+            if (!gapped && m[li].from == SIZE_MAX)
+            {
+                m[li] = prove_line(&d, &s, targets, li, &o, &ps, previous_targets,
+                                   o.pages[q].first_line + k, walks);
+            }
+        }
+    }
+    return LITRYN_OK;
+}
+
 /* Line li, proved moved from line m.from of the last display (litryn_line_moves_create): its
  * cells are that line's of the last capture, moved by the proof's differences (target), the two
  * lines' (logical start, cluster, line) and their origins', when every one is a text cluster or a
@@ -3447,7 +3956,8 @@ litryn_result litryn_line_moves_create(litryn_allocator a, const litryn_render_f
  * positions) and the proof's (target, authority). With ranges (an index assembled from chunks),
  * they stand as the range of the last index's segment holding them, joined to the range before
  * when it continues it, unread but for their kinds; else they are copied into cells. Its stops'
- * sources move with it. *passed false: nothing added, the line is built. */
+ * sources move with it; a line it gave no cells passes with none. *passed false: nothing added,
+ * the line is built. */
 static litryn_result pass_line(const litryn_text_display_view *d, const litryn_inspection_reuse *u,
                                size_t li, size_t *visits, size_t limit, litryn_vector *cells,
                                litryn_vector *ranges, source_builder *src, litryn_allocator share,
@@ -3503,7 +4013,18 @@ static litryn_result pass_line(const litryn_text_display_view *d, const litryn_i
             ++count;
         }
     }
-    if (!count || !(m->have & 2u))
+    if (!count)
+    {
+        /* Line ml had no cells in the last index, which built every cell of each exact page's
+         * lines in line order (so the search above finds any): no cluster of it had a stop (its
+         * regions read-only, as a note's number where its body is collected). Its regions are
+         * that line's moved (bit 1) and its clusters, items and targets proved alike, so it has
+         * none now either: passed with nothing to add. A line of a page the last index did not
+         * build (pending there) is built: it has no regions to move, nor is it matched. */
+        *passed = u->passed && (u->passed[li] & 1u) && ml < o.exact_lines;
+        return LITRYN_OK;
+    }
+    if (!(m->have & 2u))
     {
         return LITRYN_OK; /* A line with clusters and no cells is built: nothing to pass. */
     }
@@ -3906,7 +4427,7 @@ static litryn_result sign_semantics(
      * the text's lines and the notes' far after them, which every page between reads). */
     /* With a paragraph-local edit: whether every line is before its paragraphs, or after them. */
     const litryn_page_semantics_local *local = previous ? previous->local : NULL;
-    bool before = !!local, after = !!local;
+    bool before = !!local, after = local && local->later;
     for (size_t l = 0; l < page->line_count; ++l)
     {
         const litryn_glyph_geometry_line *line = &d->lines[page->first_line + l];
@@ -4061,8 +4582,8 @@ static litryn_result sign_semantics(
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         const litryn_text_paragraph *pp = &s->paragraphs[par];
-        sem_put(w, (litryn_u64)pp->kind);
-        if (pp->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY &&
+        sem_put(w, (litryn_u64)pp->kind * 2 + pp->transient);
+        if ((pp->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY || pp->transient) &&
             pp->identity.occurrence < s->occurrence_count)
         {
             const litryn_evaluated_occurrence *o = &s->occurrences[pp->identity.occurrence];
@@ -4219,11 +4740,16 @@ litryn_result litryn_page_semantics_create(litryn_allocator a, const litryn_rend
     }
     if (r == LITRYN_OK && lines)
     {
+        bool sorted = true;
         for (size_t l = 0; l < lines; ++l)
         {
             starts[l] = d.lines[l].logical_start;
+            sorted = sorted && (!l || starts[l - 1] <= starts[l]);
         }
-        sort_sizes(starts, starts + lines, lines);
+        if (!sorted) /* A page's notes, logically past the text, before the next page's text. */
+        {
+            sort_sizes(starts, starts + lines, lines);
+        }
     }
     size_t gap_cursor = 0;
     for (size_t p = 0; r == LITRYN_OK && p < d.page_count; ++p)

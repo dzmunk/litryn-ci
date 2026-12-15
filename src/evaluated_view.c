@@ -546,13 +546,17 @@ static litryn_result chunk_reaches(litryn_evaluated_view *v, const litryn_text_c
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        /* The wrapping sum records makes of an origin's start. */
-        if (r->start != INT64_MAX)
+        /* The wrapping sum records makes of an origin's start: a source position's only. A
+         * generated origin is none (semantic_flow.h): taken as a base, it would make every origin
+         * of the chunk absolute, an edit before it changing its bytes. */
+        const bool positioned =
+            t->owner.domain == LITRYN_FLOW_AUTHORED || t->owner.domain == LITRYN_FLOW_SOURCE_TRIVIA;
+        if (positioned && r->start != INT64_MAX)
         {
             const litryn_u64 start = (litryn_u64)(t->origin_base + (size_t)r->start);
             b->source = start < b->source ? start : b->source;
         }
-        if (r->empty_start != INT64_MAX)
+        if (positioned && r->empty_start != INT64_MAX)
         {
             const litryn_u64 start = (litryn_u64)(t->origin_base + (size_t)r->empty_start);
             b->empty_source = start < b->empty_source ? start : b->empty_source;
@@ -618,7 +622,9 @@ static litryn_result chunk(litryn_evaluated_view *v, const litryn_text_itemizati
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         litryn_u64 *source = origin_of.length ? &b.source : &b.empty_source;
-        if (origin_of.source_entry == 0) /* An included file's offsets are not this one's. */
+        /* An included file's offsets are not this one's, nor is a generated origin a position. */
+        if (origin_of.source_entry == 0 && (t->owner.domain == LITRYN_FLOW_AUTHORED ||
+                                            t->owner.domain == LITRYN_FLOW_SOURCE_TRIVIA))
         {
             *source = (litryn_u64)origin_of.start < *source ? (litryn_u64)origin_of.start : *source;
         }
@@ -739,13 +745,14 @@ static bool paragraph(const litryn_evaluated_view *v, const litryn_text_itemizat
                p->identity.occurrence < v->occurrence_count &&
                !litryn_authored_handle_is_valid(p->owner) && !p->marker_origin.length;
     }
-    if (p->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY)
+    if (p->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY || p->transient)
     {
-        if (p->logical_length || p->item_count || p->mapping_count ||
-            p->identity.domain != LITRYN_FLOW_AUTHORED ||
+        const bool label = p->kind == LITRYN_TEXT_PARAGRAPH_TEXT; /* The caret stands after it. */
+        if (label != (p->logical_length != 0) || label != (p->item_count != 0) ||
+            label != (p->mapping_count != 0) || p->identity.domain != LITRYN_FLOW_AUTHORED ||
             p->identity.occurrence >= v->occurrence_count ||
             !litryn_authored_handle_is_valid(p->owner) ||
-            !p->marker_origin.length != p->transient ||
+            (!label && !p->marker_origin.length != p->transient) ||
             p->marker_origin.role != LITRYN_AUTHORED_ORIGIN_WHOLE || !origin(v, p->marker_origin))
         {
             return false;

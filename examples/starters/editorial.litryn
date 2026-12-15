@@ -4,7 +4,7 @@
 \document(font-size: 11pt, width: 6in, height: 9in)
 
 \style(cover-title, font-size: 30pt, font-weight: 700, leading: 34pt, composer: line)
-\style(article-body, leading: 15pt, space-after: 6pt, composer: line)
+\style(article-body, leading: 15pt, composer: line)
 \style(colophon-text, font-size: 9pt, leading: 12pt, composer: line)
 
 \page(cover){
@@ -14,7 +14,7 @@
   }
   \frame(title, x: 0.75in, y: 2.5in, width: 4.5in, height: 2in, text-style: cover-title){Publication title}
 }
-\paginate(article, decorations: folios, text-style: article-body){
+\paginate(article, footer: {\page-number}, text-style: article-body){
 \heading{Opening article}
 
 Replace this text with the article. It runs through as many body pages as it needs, between the cover and the back page, and those pages are never written to the source.
@@ -26,5 +26,3 @@ Add sections with headings. Named styles above decide how they look.
 \page(back){
   \frame(colophon, x: 0.75in, y: 7.5in, width: 4.5in, height: 1in, text-style: colophon-text){Say who made this, and when.}
 }
-
-\artwork(folios){\frame(folio, x: 0.75in, y: 8.4in, width: 4.5in, height: 0.3in){\page-number}}

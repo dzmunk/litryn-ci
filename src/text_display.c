@@ -1,3 +1,4 @@
+#include "hash_slot.h"
 #include "text_display_internal.h"
 #include "turn_map.h"
 #include <string.h>
@@ -77,7 +78,7 @@ static void uses_clear(litryn_u64 *table, size_t slots, const litryn_u64 *uses, 
 {
     for (size_t k = 0; k < use_count; ++k)
     {
-        size_t at = (size_t)((uses[k] * UINT64_C(0x9e3779b97f4a7c15)) >> 17) & (slots - 1);
+        size_t at = litryn_hash_slot(uses[k], slots - 1);
         while (table[at] != uses[k])
         {
             at = (at + 1) & (slots - 1);
@@ -107,7 +108,7 @@ static bool uses_add(const litryn_text_draw *draws, const litryn_text_display_ch
         }
         /* A face is at least 1, so no key is zero, the empty slot. */
         const litryn_u64 key = (litryn_u64)d.geometry.face.value << 32 | d.geometry.glyph;
-        size_t at = (size_t)((key * UINT64_C(0x9e3779b97f4a7c15)) >> 17) & (slots - 1);
+        size_t at = litryn_hash_slot(key, slots - 1);
         while (table[at] && table[at] != key)
         {
             at = (at + 1) & (slots - 1);
@@ -633,6 +634,10 @@ void litryn_text_display_destroy(litryn_text_display *r)
         FREE(source_lines, line_count, size_t);
         FREE(line_frames, line_count, size_t);
         FREE(line_boxes, line_count, litryn_line_box);
+    }
+    if (r->view.empty_turns)
+    {
+        FREE(empty_turns, empty_turn_count, litryn_glyph_line_turn);
     }
     if (r->view.line_columns)
     {
@@ -1201,7 +1206,7 @@ static litryn_result math_size(litryn_quantity_length size, litryn_u32 percent,
 }
 
 /* A maths rule (LANGUAGE §12) from its glyph pair: its edges on the maths grid from its
- * object's origin on the baseline, each materialized once, drawn as a line of that width whose
+ * piece's start on the baseline, each materialized once, drawn as a line of that width whose
  * centre the writers place exactly at its top (litryn_text_rule.line_set). */
 static litryn_result math_rule(const litryn_text_display *r, const litryn_line_compose_view *c,
                                const litryn_line_compose_run *run,
@@ -1225,8 +1230,7 @@ static litryn_result math_rule(const litryn_text_display *r, const litryn_line_c
     TRY(litryn_layout_scale_design((int64_t)at->y_offset + extent->y_offset, size, grid, &top));
     const litryn_layout_unit width = top - bottom;
     REQUIRE(right > left && width > 0);
-    /* A piece's rules stand on its whole formula's grid, from that formula's origin, moved by its
-     * spaces before them in a justified line, as its glyphs are. */
+    /* Moved by its piece's spaces before it in a justified line, as the piece's glyphs are. */
     litryn_layout_unit moved = 0;
     if (dc->geometry.math_glue_delta)
     {
@@ -1234,8 +1238,8 @@ static litryn_result math_rule(const litryn_text_display *r, const litryn_line_c
                                    size, run->units_per_em, dc->geometry.math_glue_delta,
                                    at->flags >> LITRYN_TYPESETTING_GLYPH_GLUE_SHIFT, &moved));
     }
-    left += moved - run->math_origin;
-    right += moved - run->math_origin;
+    left += moved;
+    right += moved;
     /* Maths in a prose script or shifted text stands on the shifted baseline, as its glyphs do. */
     litryn_layout_unit raised;
     TRY(litryn_layout_raise(run->key.size, run->key.shift, run->key.baseline_shift, &raised));
@@ -3731,27 +3735,8 @@ static litryn_result exact_through_sources(const litryn_text_display_request *q,
     {
         const size_t at = q->exact_sources[t];
         size_t position = 0;
-        bool before = false; /* Some mapping starts at or before it. */
-        bool within = false; /* Some mapping ends at or after it. */
-        size_t cursor = 0;
-        for (size_t i = 0; i < items.mapping_count; ++i)
-        {
-            const litryn_text_mapping m = litryn_text_mapping_at(&items, &cursor, i);
-            if (m.origin.source_entry || !m.origin.length)
-            {
-                continue;
-            }
-            within = within || m.origin.length >= at - smallest(at, m.origin.start);
-            if (m.origin.start > at)
-            {
-                continue;
-            }
-            const size_t into = smallest(at - m.origin.start, m.logical_length);
-            position =
-                before && position > m.logical_start + into ? position : m.logical_start + into;
-            before = true;
-        }
-        for (size_t l = 0; before && within && l < g->line_count; ++l)
+        const bool written = litryn_text_source_position(&items, at, &position, NULL);
+        for (size_t l = 0; written && l < g->line_count; ++l)
         {
             const litryn_glyph_geometry_line *line = &g->lines[l];
             if (line->logical_start <= position &&
@@ -3968,6 +3953,7 @@ litryn_result litryn_text_display_capture(litryn_allocator a, const litryn_text_
                                         .inline_measure = q->inline_measure,
                                         .page_count = g.page_count,
                                         .line_count = g.line_count,
+                                        .empty_turn_count = g.empty_turn_count,
                                         .cluster_count = g.cluster_count,
                                         .draw_count = g.glyph_count,
                                         .mapping_count = mapping_count,
@@ -3996,6 +3982,10 @@ litryn_result litryn_text_display_capture(litryn_allocator a, const litryn_text_
     COPY(pages, page_count, litryn_glyph_geometry_page, g.pages);
     COPY(page_boxes, page_count, litryn_page_box, NULL);
     COPY(lines, line_count, litryn_glyph_geometry_line, g.lines);
+    if (g.empty_turn_count)
+    {
+        COPY(empty_turns, empty_turn_count, litryn_glyph_line_turn, g.empty_turns);
+    }
     COPY(mappings, mapping_count, litryn_line_compose_mapping, c.mappings);
     COPY(display, display_length, unsigned char, c.display_utf8);
     if (s == LITRYN_OK && !c.mappings)

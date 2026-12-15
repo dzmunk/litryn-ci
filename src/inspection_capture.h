@@ -19,7 +19,8 @@ static inline bool litryn_text_piece_box(litryn_i64 left, litryn_i64 right, size
     const litryn_u64 width = (litryn_u64)(right - left);
     const size_t from = rtl ? n - 1 - k : k;
     /* width / n * i + width % n * i / n, exact and without overflow for i <= n < 2^32. */
-    const litryn_u64 q = width / n, m = width % n;
+    const litryn_u64 q = width / n;
+    const litryn_u64 m = width % n;
     *piece_left = left + (litryn_i64)(q * from + m * from / n);
     *piece_right = left + (litryn_i64)(q * (from + 1) + m * (from + 1) / n);
     return true;

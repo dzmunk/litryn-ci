@@ -1,4 +1,5 @@
 #include "authored_reuse.h"
+#include "hash_slot.h"
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
 #include "test.h"
@@ -262,11 +263,53 @@ static bool same_view(const litryn_text_itemization_view *a, const litryn_text_i
     return true;
 }
 
+/* Each source byte's place in the text, and past the last one's, against every mapping read. */
+static bool source_positions(const litryn_text_itemization_view *v)
+{
+    size_t end = 0;
+    for (size_t i = 0; i < v->mapping_count; ++i)
+    {
+        const litryn_text_mapping m = litryn_text_mapping_get(v, i);
+        const size_t last = m.origin.source_entry ? 0 : m.origin.start + m.origin.length;
+        end = last > end ? last : end;
+    }
+    for (size_t at = 0; at <= end + 2; ++at)
+    {
+        size_t expected = 0;
+        bool starts = false;
+        bool ends = false;
+        for (size_t i = 0; i < v->mapping_count; ++i)
+        {
+            const litryn_text_mapping m = litryn_text_mapping_get(v, i);
+            if (m.origin.source_entry || !m.origin.length)
+            {
+                continue;
+            }
+            ends = ends || m.origin.start + m.origin.length >= at;
+            if (m.origin.start <= at)
+            {
+                const size_t into = at - m.origin.start;
+                const size_t place =
+                    m.logical_start + (into < m.logical_length ? into : m.logical_length);
+                expected = place > expected ? place : expected;
+                starts = true;
+            }
+        }
+        size_t position = 0;
+        size_t visited = 0;
+        const bool found = litryn_text_source_position(v, at, &position, &visited);
+        CHECK(found == (starts && ends) && (!found || position == expected) &&
+              visited <= v->mapping_count);
+    }
+    return true;
+}
+
 /* The item search against a linear scan: every bound, every position from zero to past the text,
  * with no hint and with each item (and the count) as the hint, from every cursor (persistent empty
  * paragraphs' item-less chunks: test_content_realize). */
 static bool searches(const litryn_text_itemization_view *v)
 {
+    CHECK(source_positions(v));
     const litryn_text_item_bound bounds[] = {LITRYN_TEXT_ITEM_ENDS_PAST,
                                              LITRYN_TEXT_ITEM_ENDS_AT_OR_PAST,
                                              LITRYN_TEXT_ITEM_STARTS_AT_OR_PAST};
@@ -1203,10 +1246,51 @@ static bool packed_records(void)
     return true;
 }
 
+/* Keys that differ only above their low half, as a locator's page above its slot in that page or
+ * a face above its glyph, spread over a table: half full, no key's probe passes 32 places. */
+static bool hash_slots(void)
+{
+    enum
+    {
+        SLOTS = 8192
+    };
+
+    static litryn_u64 table[SLOTS];
+
+    const struct
+    {
+        litryn_u64 high, low;
+    } shapes[] = {{256, 16}, {64, 64}, {16, 256}};
+
+    for (size_t s = 0; s < sizeof(shapes) / sizeof(*shapes); ++s)
+    {
+        memset(table, 0, sizeof(table));
+        size_t longest = 0;
+        for (litryn_u64 high = 1; high <= shapes[s].high; ++high)
+        {
+            for (litryn_u64 low = 0; low < shapes[s].low; ++low)
+            {
+                const litryn_u64 key = high << 32 | low;
+                size_t at = litryn_hash_slot(key, SLOTS - 1);
+                size_t probe = 1;
+                while (table[at])
+                {
+                    at = (at + 1) & (SLOTS - 1);
+                    ++probe;
+                }
+                table[at] = key;
+                longest = probe > longest ? probe : longest;
+            }
+        }
+        CHECK(longest <= 32);
+    }
+    return true;
+}
+
 int main(void)
 {
-    if (!presentation_flow() || !block_style_paragraphs() || !cases() || !exact_maps() ||
-        !invalid_utf8() || !suppliers() || !lifetime_failures() || !work() ||
+    if (!hash_slots() || !presentation_flow() || !block_style_paragraphs() || !cases() ||
+        !exact_maps() || !invalid_utf8() || !suppliers() || !lifetime_failures() || !work() ||
         !full_body_failures() || !depth_and_partial() || !document_defaults() || !packed_records())
     {
         return 1;

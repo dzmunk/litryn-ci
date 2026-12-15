@@ -9,7 +9,7 @@ import type { SessionSource } from './session';
 import { installComposition } from './source_composition';
 import { atomsIn, atomsUpdate, type SourceAtoms } from './source_atoms';
 import { problemUpdate } from './source_problems';
-import { type Projection, type SourceDeps, remote } from './source_projection';
+import { atCaret, type Projection, type SourceDeps, remote } from './source_projection';
 import { makeState, position } from './source_state';
 
 export type { SourceDeps, SourceViews } from './source_projection';
@@ -20,8 +20,9 @@ export interface SourceService extends SessionSource {
     /** The source a download keeps: the text before a composition in progress. */
     draft(): string;
     /** An edit made as the person's own input, one Undo step; the caret goes to `caret` when
-     * given. */
-    edit(changes: ChangeSpec, caret: number | undefined, userEvent: string): void;
+     * given. `here`: it is made at Source's selection, which Undo returns to, whichever pane the
+     * person works in. */
+    edit(changes: ChangeSpec, caret: number | undefined, userEvent: string, here?: boolean): void;
     /** Selects the range and scrolls it into view. */
     show(from: number, to: number): void;
     /** The text's atoms, three numbers each: unit, then first byte and length in the acknowledged
@@ -143,12 +144,13 @@ function commandSide(p: Projection, view: () => EditorView) {
     return {
         draft: () =>
             p.composing && p.start ? p.start.doc.toString() : view().state.doc.toString(),
-        edit(set: ChangeSpec, caret: number | undefined, userEvent: string) {
-            view().dispatch(
-                caret === undefined
-                    ? { changes: set, userEvent }
-                    : { changes: set, selection: { anchor: caret }, userEvent },
-            );
+        edit(set: ChangeSpec, caret: number | undefined, userEvent: string, here = false) {
+            view().dispatch({
+                changes: set,
+                ...(caret === undefined ? {} : { selection: { anchor: caret } }),
+                userEvent,
+                annotations: atCaret.of(here),
+            });
         },
         show(from: number, to: number) {
             view().dispatch({

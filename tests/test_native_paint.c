@@ -79,9 +79,23 @@ static litryn_result fixed_strut(void *u, const litryn_line_geometry_strut_reque
 {
     (void)u;
     (void)q;
-    *out = (litryn_line_geometry_strut){LITRYN_LAYOUT_ONE_INCH / 8, LITRYN_LAYOUT_ONE_INCH / 24};
+    *out = (litryn_line_geometry_strut){.above_baseline = LITRYN_LAYOUT_ONE_INCH / 8,
+                                        .below_baseline = LITRYN_LAYOUT_ONE_INCH / 24};
     return LITRYN_OK;
 }
+
+#ifdef LITRYN_TEXT_OPTIMIZER
+/* A strut half as tall again as fixed_strut's. */
+static litryn_result taller_strut(void *u, const litryn_line_geometry_strut_request *q,
+                                  litryn_line_geometry_strut *out)
+{
+    (void)u;
+    (void)q;
+    *out = (litryn_line_geometry_strut){.above_baseline = LITRYN_LAYOUT_ONE_INCH * 3 / 16,
+                                        .below_baseline = LITRYN_LAYOUT_ONE_INCH / 16};
+    return LITRYN_OK;
+}
+#endif
 
 /* Page-relative diagnostic bases: the smallest line, cluster and logical start
  * among the draws of the page containing draw i. */
@@ -2128,12 +2142,12 @@ static bool blank_history(void)
                     ++blanks;
                     if (chosen == SIZE_MAX)
                         chosen = 2 * i;
-                    /* Page coordinates: a default flow's body starts at its 0.75in
-                     * margin and spans its A4 measure, 1719/254in. */
-                    const litryn_layout_unit margin = LITRYN_LAYOUT_ONE_INCH * 3 / 4;
+                    /* Page coordinates: a default flow's body starts at its 1in
+                     * margin and spans its A4 measure, 796/127in. */
+                    const litryn_layout_unit margin = LITRYN_LAYOUT_ONE_INCH;
                     litryn_layout_unit measure = 0;
                     CHECK(litryn_layout_from_length(
-                              (litryn_quantity_length){.absolute = {1719, 254, false},
+                              (litryn_quantity_length){.absolute = {796, 127, false},
                                                        .em = {0, 1, false}},
                               &measure) == LITRYN_OK);
                     CHECK(c->cluster == SIZE_MAX && !c->length && c->left == margin &&
@@ -2196,6 +2210,86 @@ static bool blank_history(void)
             litryn_live_destroy(session);
             CHECK(!memory.live_count && !memory.metadata_error);
         }
+    litryn_font_opentype_destroy(fonts);
+    CHECK(!fm.live_count && !fm.metadata_error);
+    return true;
+}
+
+/* Typing inside the innermost of 61 nested inline commands, the parser's deepest admitted
+ * nesting, prepares, edits and prepares again in the stack a test has (docs/VALIDATION.md
+ * "Stack"): the caret before `x` inserts `y` into the innermost body. */
+static bool deep_edit(void)
+{
+    enum
+    {
+        LEVELS = 61
+    };
+
+    char text[1024];
+    size_t at = (size_t)snprintf(text, sizeof(text), "Start ");
+    for (unsigned k = 0; k < LEVELS; ++k)
+        at += (size_t)snprintf(text + at, sizeof(text) - at, "\\emph{a ");
+    at += (size_t)snprintf(text + at, sizeof(text) - at, "x");
+    for (unsigned k = 0; k < LEVELS; ++k)
+        at += (size_t)snprintf(text + at, sizeof(text) - at, "}");
+    snprintf(text + at, sizeof(text) - at, " end.");
+    char source[1280];
+    CHECK(story_source(source, sizeof(source), text, NULL));
+    test_allocator_state fm = {0};
+    litryn_font_opentype *fonts = NULL;
+    CHECK(open_fonts(&fm, &fonts, 0));
+    litryn_live_native_policy native = {
+        .fonts = fonts, .hyphenation = TEST_HYPHENATION, .reuse_plans = true, .reuse = NULL};
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = litryn_live_default_policy();
+    policy.native = &native;
+    policy.editable = true;
+    policy.document.baseline.font_family = "Tinos";
+    policy.document.baseline.font_family_length = 5;
+    litryn_live_session *session = NULL;
+    CHECK(litryn_live_create(test_allocator_make(&memory), 97, &policy, source, strlen(source),
+                             &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_live_prepare_story(session, 97, 1, 1, "s", &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    litryn_live_snapshot snap;
+    CHECK(litryn_live_snapshot_get(session, true, &snap) == LITRYN_OK);
+    CHECK(litryn_live_adopt(session, 97, 1, 1, snap.publication) == LITRYN_OK);
+    litryn_evaluated_snapshot view;
+    CHECK(litryn_evaluated_get(snap.view, &view) == LITRYN_OK);
+    litryn_native_edit_view d;
+    CHECK(litryn_native_edit_get(snap.interaction, &d) == LITRYN_OK);
+    /* `x` is the cell after "Start " and LEVELS times "a ". */
+    const size_t x = 6 + 2 * LEVELS;
+    CHECK(d.count > x);
+    const litryn_native_edit_cell cell = test_cell(snap.interaction, x);
+    CHECK(cell.kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER);
+    litryn_live_edit_target target = {97,
+                                      1,
+                                      1,
+                                      snap.attempt,
+                                      snap.publication,
+                                      view.identity.evaluation,
+                                      d.identity.resources,
+                                      cell.target,
+                                      2 * x,
+                                      2 * x};
+    litryn_live_update update;
+    litryn_authored_edit_measurement work;
+    CHECK(litryn_live_edit(session, target, LITRYN_LIVE_EDIT_REPLACE_RANGE, "y", 1, &update,
+                           &work) == LITRYN_OK &&
+          update.committed && update.revision == 2);
+    const size_t length = litryn_source_length(litryn_live_source(session));
+    CHECK(length == strlen(source) + 1);
+    char *edited = calloc(length + 1, 1);
+    CHECK(edited);
+    CHECK(litryn_source_copy(litryn_live_source(session), 2, 0, length, edited) == LITRYN_OK);
+    CHECK(strstr(edited, "\\emph{a yx}"));
+    free(edited);
+    CHECK(litryn_live_prepare_story(session, 97, 2, 2, "s", &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    litryn_live_destroy(session);
+    CHECK(!memory.live_count && !memory.metadata_error);
     litryn_font_opentype_destroy(fonts);
     CHECK(!fm.live_count && !fm.metadata_error);
     return true;
@@ -2299,6 +2393,12 @@ static bool forwarded_pages(void)
                                                    : LITRYN_AUTHORED_EDIT_BEFORE_NEXT));
         const litryn_native_edit_cell cell_value = test_cell(frame.interaction.geometry, i / 2);
         const litryn_native_edit_cell *cell = &cell_value;
+        bool hangs;
+        CHECK(litryn_native_edit_hanging(frame.interaction.geometry, i / 2, &hangs) == LITRYN_OK);
+        if (hangs)
+        {
+            continue; /* No width to point at. */
+        }
         litryn_native_edit_hit caret;
         CHECK(litryn_native_edit_frame_point(
                   frame.interaction.geometry, edit.identity, stop.target, SIZE_MAX, stop.page,
@@ -2988,6 +3088,8 @@ int main(int argc, char **argv)
 #ifdef LITRYN_TEST_EDITOR
     if (argc == 2 && !strcmp(argv[1], "--edit-retries"))
         return native_edit_retries() ? 0 : 1;
+    if (argc == 2 && !strcmp(argv[1], "--deep-edit"))
+        return deep_edit() ? 0 : 1;
 #endif
 #if defined(LITRYN_TEST_EDITOR) && defined(LITRYN_TEXT_OPTIMIZER)
     if (argc == 3 && !strcmp(argv[1], "--evaluate-flow-capacity"))

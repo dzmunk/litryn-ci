@@ -8,7 +8,7 @@
 \font("Tinos", file: "resources/Tinos-Pair.ttc", index: 0)
 \style(demo, font-family: "Litryn Margin Bounds")
 \style(plain, font-family: "Tinos")
-\document(font-size: 12pt, leading: 16pt, align: justify, hyphenate: true, language: "en-us",
+\document(leading: 16pt, align: justify, language: "en-us",
           word-spacing: (min: 75%, max: 160%), protrusion: true)
 
 \paginate(text, width: 4in, height: 6in, margin: (top: 0.5in, right: 0.75in, bottom: 0.5in, left: 0.75in)){

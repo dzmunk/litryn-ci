@@ -11,6 +11,34 @@
 
 /* A graphic's rare parts, read through its view (litryn_publishing_graphic_parts). */
 #define GRAPHIC_PARTS(view, g) litryn_publishing_graphic_parts(&(view), (g))
+
+typedef struct value_bytes
+{
+    char *out;
+    size_t size;
+    size_t length;
+} value_bytes;
+
+static bool keep_bytes(void *user, const void *bytes, size_t length)
+{
+    value_bytes *t = user;
+    if (length >= t->size - t->length)
+    {
+        return false;
+    }
+    memcpy(t->out + t->length, bytes, length);
+    t->out[t->length += length] = 0;
+    return true;
+}
+
+/* What a value spells, whole; false when `size` does not hold it. */
+static bool value_text(const litryn_stop_table *stops, const litryn_publishing_value *v, char *out,
+                       size_t size)
+{
+    value_bytes t = {.out = out, .size = size};
+    return litryn_publishing_value_write(stops, v, keep_bytes, &t);
+}
+
 /* Stop `k` of gradient `g`, read in the view's lists. */
 #define STOP(view, g, k) (stops_of(&(view), (g))[k])
 
@@ -57,6 +85,18 @@ static void doc_close(doc *d)
     litryn_token_stream_destroy(d->tokens);
     litryn_source_destroy(d->source);
     *d = (doc){0};
+}
+
+/* Two lengths written alike, compared by their fields: the bytes between them are padding. */
+static bool same_rational(const litryn_quantity_rational *a, const litryn_quantity_rational *b)
+{
+    return a->numerator == b->numerator && a->denominator == b->denominator &&
+           a->negative == b->negative;
+}
+
+static bool same_length(const litryn_quantity_length *a, const litryn_quantity_length *b)
+{
+    return same_rational(&a->absolute, &b->absolute) && same_rational(&a->em, &b->em);
 }
 
 static bool doc_build(doc *d)
@@ -640,7 +680,7 @@ static bool document_defaults(void)
     CHECK(t[LITRYN_PUBLISHING_SEQUENCE_WIDTH].absolute.numerator == 740 &&
           t[LITRYN_PUBLISHING_MARGIN_TOP].absolute.numerator == 1 &&
           t[LITRYN_PUBLISHING_MARGIN_LEFT].absolute.numerator == 2 &&
-          t[LITRYN_PUBLISHING_MARGIN_RIGHT].absolute.numerator == 3 &&
+          t[LITRYN_PUBLISHING_MARGIN_RIGHT].absolute.numerator == 185 &&
           d.view.sequences[0].columns == 2);
     CHECK(drawn(&d, 0, "[a] @t/1"));
     CHECK(drawn(&d, 1, "[a] @u/1"));
@@ -670,6 +710,11 @@ static bool document_defaults(void)
     doc_close(&d);
     puts("PASS document defaults: paper, margins by edge, columns and decorations by key");
     return true;
+}
+
+static bool length_is(litryn_quantity_length q, litryn_u64 numerator, litryn_u64 denominator)
+{
+    return q.absolute.numerator == numerator && q.absolute.denominator == denominator;
 }
 
 /* `area:` sizes and places a frame or rectangle to a box of its page: the trim, the trim and its
@@ -733,6 +778,31 @@ static bool area_boxes(void)
     CHECK(refused(&d, (action){.kind = LITRYN_PUBLISHING_TREE_TRANSLATE, .ids = {"f"}, .dx = half},
                   LITRYN_PUBLISHING_TREE_RELATIONSHIP));
     doc_close(&d);
+    /* A header's and a footer's: as wide as the text, two thirds of the margin from the trim, so a
+     * third of it from the text; a decoration's on each page's own paper and side. */
+    CHECK(doc_open(&d, "\\artwork(band){\\rectangle(area:header,fill:(r:1,g:2,b:3))}\n"
+                       "\\document(binding:left,margin:(top:1.5in,bottom:0.75in,inside:1in,"
+                       "outside:0.5in),decorations:[band])\n"
+                       "\\paginate(t,width:6in,height:9in){x}\n"
+                       "\\page(p,width:4in,height:5in){\\frame(f,area:footer){y}}\n"));
+    CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.placement_override_count == 4);
+    for (size_t i = 0; i < 4; ++i)
+    {
+        const litryn_publishing_placement_override *o = &d.view.placement_overrides[i];
+        const bool left = o->side == LITRYN_PUBLISHING_SIDE_LEFT;
+        CHECK(left || o->side == LITRYN_PUBLISHING_SIDE_RIGHT);
+        CHECK(length_is(o->lengths[0], 1, left ? 2 : 1) && !o->lengths[1].absolute.numerator &&
+              length_is(o->lengths[2], i < 2 ? 9 : 5, 2) && length_is(o->lengths[3], 1, 1));
+    }
+    size_t foot = 0;
+    while (foot < d.view.frame_count && strcmp(d.view.frames[foot].id, "f"))
+        ++foot;
+    /* On page 2, a left page: its outside is its left edge. */
+    CHECK(foot < d.view.frame_count && length_is(d.view.frames[foot].lengths[0], 1, 2) &&
+          length_is(d.view.frames[foot].lengths[1], 9, 2) &&
+          length_is(d.view.frames[foot].lengths[2], 5, 2) &&
+          length_is(d.view.frames[foot].lengths[3], 1, 2));
+    doc_close(&d);
     /* A box beside geometry, no box by that name, a line, or an artwork used by name. */
     CHECK(outcome_is(PAGE_WITH("bleed:0in") "{\\rectangle(x:0in,area:page,"
                                             "fill:(r:1,g:2,b:3))}",
@@ -747,7 +817,8 @@ static bool area_boxes(void)
     CHECK(outcome_is("\\artwork(a){\\rectangle(area:page,fill:(r:1,g:2,b:3))}\n"
                      "\\page(p,width:8in,height:9in){\\a(x:1in)}\n",
                      LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_AREA));
-    puts("PASS area: page, bleed and margins boxes, per decoration page, never moved");
+    puts("PASS area: page, bleed, margins, header and footer boxes, per decoration page, never "
+         "moved");
     return true;
 }
 
@@ -953,11 +1024,38 @@ static bool binding_sides(void)
     CHECK(doc_open(&d, "\\document(binding:left,first-page:left)\n\\paginate(t){x}\n"));
     CHECK(d.view.pages[0].side == LITRYN_PUBLISHING_SIDE_LEFT);
     doc_close(&d);
-    /* Sides need a binding; a record names left and right or inside and outside. */
+    /* Without a binding each page is read as a right page of a left-bound document, so a binding
+     * moves the edges of the left pages alone. */
+#define SIDED \
+    "margin:(inside:1in,outside:0.5in),bleed:(inside:0in,outside:1in/8),slug:(outside:1in/4))"
+    doc unbound;
+    CHECK(doc_open(&unbound, "\\document(" SIDED "\n\\paginate(t){x}\n"));
+    CHECK(doc_open(&d, "\\document(binding:left," SIDED "\n\\paginate(t){x}\n"));
+#undef SIDED
+    d.counts = unbound.counts = &resolved;
+    CHECK(doc_build(&d) && d.report.outcome == LITRYN_PUBLISHING_READY && doc_build(&unbound) &&
+          unbound.report.outcome == LITRYN_PUBLISHING_READY && unbound.view.page_count == 3);
+    for (size_t i = 0; i < 3; ++i)
+    {
+        const litryn_publishing_page *page = &unbound.view.pages[i], *bound = &d.view.pages[i];
+        const litryn_quantity_length *edges[] = {page->margins, page->bleed, page->slug};
+        const litryn_quantity_length *turned[] = {bound->margins, bound->bleed, bound->slug};
+        CHECK(page->side == LITRYN_PUBLISHING_SIDE_NONE);
+        for (size_t k = 0; k < 3; ++k)
+        {
+            for (size_t e = 0; e < 4; ++e)
+            {
+                const size_t at = i == 1 && e % 2 ? 4 - e : e; /* A left page's: mirrored. */
+                CHECK(same_length(&edges[k][e], &turned[k][at]));
+            }
+            CHECK(edges[k][1].absolute.denominator == (k == 0 ? 2U : k == 1 ? 8U : 4U));
+        }
+    }
+    doc_close(&d);
+    doc_close(&unbound);
+    /* Decorations by side need a binding; a record names left and right or inside and outside. */
     CHECK(outcome_is("\\artwork(l){" RECT("gl") "}\n\\paginate(t,decorations:(left:[l])){x}\n",
                      LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_DECORATION_KEY));
-    CHECK(outcome_is("\\paginate(t,margin:(inside:1in)){x}\n", LITRYN_PUBLISHING_UNSUPPORTED,
-                     LITRYN_PUBLISHING_HINT_INSETS));
     CHECK(outcome_is("\\document(binding:left)\n\\paginate(t,margin:(inside:1in,left:1in)){x}\n",
                      LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_INSETS));
     CHECK(outcome_is("\\document(binding:upward)\n", LITRYN_PUBLISHING_UNSUPPORTED,
@@ -1094,6 +1192,81 @@ static bool break_pages(void)
  * spread's: no Layers action takes them from a page. */
 /* Colour values (LANGUAGE §5): `\let` colours, built-ins, grey and tints, read by graphics;
  * a colour where a number belongs, an unknown name and a part out of range are located. */
+/* A drawn shape given neither a fill nor a stroke draws the default line, 1pt black, as its
+ * outline, as a line draws its stroke; a fill that paints drops it, in place or from a style; a
+ * stroke's parts without a paint merge with it; `stroke: none` draws nothing, and only a fill and
+ * a stroke both written none are warned of (LANGUAGE §5). */
+static bool shape_outlines(void)
+{
+    static const char *const shapes[] = {
+        "\\line(x:0in,y:0in,to:(x:1in,y:0in))",
+        "\\rectangle(x:0in,y:0in,width:1in,height:1in)",
+        "\\ellipse(x:0in,y:0in,width:1in,height:1in)",
+        "\\path(x:0in,y:0in){\\move(x:0in,y:0in) \\to(x:1in,y:1in)}",
+        "\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:none)",
+        "\\rectangle(x:0in,y:0in,width:1in,height:1in,stroke:(width:2pt))",
+        "\\ellipse(x:0in,y:0in,width:1in,height:1in,fill:(r:255,g:0,b:0))",
+        "\\rectangle(x:0in,y:0in,width:1in,height:1in,style:solid)",
+        "\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:\\linear-gradient([black,white]))",
+        "\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:(r:255,g:0,b:0),stroke:(width:2pt))",
+        "\\rectangle(x:0in,y:0in,width:1in,height:1in,stroke:none)",
+        "\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:none,stroke:none)",
+    };
+
+    enum
+    {
+        SHAPES = sizeof(shapes) / sizeof(shapes[0])
+    };
+
+    /* 1: stroked black, 2: filled, 3: both, 0: nothing; and its stroke's width in points. */
+    static const unsigned char paints[SHAPES] = {1, 1, 1, 1, 1, 1, 2, 2, 2, 3, 0, 0};
+    static const unsigned char points[SHAPES] = {1, 1, 1, 1, 1, 2, 1, 1, 1, 2, 1, 1};
+    char text[4096] = "\\style(solid,fill:(r:255,g:0,b:0))\n\\page(p,width:4in,height:4in){\n";
+    for (size_t i = 0; i < SHAPES; ++i)
+    {
+        strcat(text, shapes[i]);
+        strcat(text, "\n");
+    }
+    strcat(text, "}\n");
+    doc d;
+    CHECK(doc_open(&d, text));
+    CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.graphic_count == SHAPES);
+    const litryn_publishing_graphic *g = d.view.graphics;
+    for (size_t i = 0; i < SHAPES; ++i)
+    {
+        const bool line = i == 0;
+        /* A gradient fill is its parts' (below), whatever its bit. */
+        const unsigned want = ((paints[i] & 1u) ? LITRYN_PUBLISHING_STROKED : 0u) |
+                              ((paints[i] & 2u) ? LITRYN_PUBLISHING_FILLED : 0u);
+        CHECK(line || (i == 8 ? !(g[i].paints & LITRYN_PUBLISHING_STROKED) : g[i].paints == want));
+        if (paints[i] & 1u)
+        {
+            /* Black, as a line's own stroke is, at its width. */
+            const litryn_ink *ink = line ? &g[i].ink : &g[i].stroke_ink;
+            CHECK(!memcmp(ink, &g[0].ink, sizeof(*ink)) &&
+                  !(line ? g[i].rgb : g[i].stroke_rgb)[0] &&
+                  !(line ? g[i].rgb : g[i].stroke_rgb)[1] &&
+                  !(line ? g[i].rgb : g[i].stroke_rgb)[2] &&
+                  g[i].lengths[4].absolute.numerator * LITRYN_PUBLISHING_STROKE_WIDTH_DENOMINATOR ==
+                      points[i] * g[i].lengths[4].absolute.denominator);
+        }
+    }
+    CHECK(GRAPHIC_PARTS(d.view, &g[8]).gradients->fill.count == 2);
+    /* The one warning: the shape whose fill and stroke are both none. */
+    size_t warned = 0;
+    for (size_t k = 0; k < d.view.warning_count; ++k)
+    {
+        if (d.view.warnings[k].kind == LITRYN_PUBLISHING_WARNING_SHAPE_PAINT)
+        {
+            CHECK(d.view.warnings[k].origin.start == g[SHAPES - 1].whole.start);
+            ++warned;
+        }
+    }
+    CHECK(warned == 1);
+    doc_close(&d);
+    return true;
+}
+
 static bool color_values(void)
 {
     doc d;
@@ -1324,13 +1497,13 @@ static bool print_colours(void)
     CHECK(ink_is(&v[8].ink, LITRYN_INK_CMYK, LITRYN_INK_BLACK, 0, 0, 0, 0, 10000) && !v[8].rgb);
     CHECK(ink_is(&v[9].ink, LITRYN_INK_CMYK, 0, 0, 0, 0, 0, 10000));
     char text[64];
-    CHECK(litryn_publishing_value_text(d.view.stops, &v[0], text, sizeof(text)) > 0 &&
+    CHECK(value_text(d.view.stops, &v[0], text, sizeof(text)) &&
           !strcmp(text, "(c: 80%, m: 10%, y: 0%, k: 20%) #29b8cc"));
-    CHECK(litryn_publishing_value_text(d.view.stops, &v[1], text, sizeof(text)) > 0 &&
+    CHECK(value_text(d.view.stops, &v[1], text, sizeof(text)) &&
           !strcmp(text, "(c: 12.34%, m: 0%, y: 0%, k: 0%) #e0ffff"));
-    CHECK(litryn_publishing_value_text(d.view.stops, &v[2], text, sizeof(text)) > 0 &&
+    CHECK(value_text(d.view.stops, &v[2], text, sizeof(text)) &&
           !strcmp(text, "(l: 60, a: 30, b: -40) #a97fd8"));
-    CHECK(litryn_publishing_value_text(d.view.stops, &v[4], text, sizeof(text)) > 0 &&
+    CHECK(value_text(d.view.stops, &v[4], text, sizeof(text)) &&
           !strcmp(text, "(spot: \"Harbour Blue\") 40% #93c9f5"));
     const litryn_publishing_graphic *g = d.view.graphics;
     CHECK(ink_is(&g[0].ink, LITRYN_INK_CMYK, 0, 0, 8000, 1000, 0, 2000) &&
@@ -2032,11 +2205,6 @@ static bool reparent_and_arrange_have_stated_positions(void)
     return true;
 }
 
-static bool length_is(litryn_quantity_length q, litryn_u64 numerator, litryn_u64 denominator)
-{
-    return q.absolute.numerator == numerator && q.absolute.denominator == denominator;
-}
-
 /* Each placed object once; its contents never; one invalid member moves nothing. */
 static bool translate_moves_each_object_once(void)
 {
@@ -2726,8 +2894,8 @@ int main(void)
         generated_page_paints_decorations_then_text() &&
         renames_and_reading_order_do_not_restack() && document_defaults() && area_boxes() &&
         document_layers() && many_document_layers() && binding_sides() && break_pages() &&
-        spread_in_text() && optional_ids() && spreads() && page_numbers() && color_values() &&
-        print_colours() && rename_updates_references_or_refuses() &&
+        spread_in_text() && optional_ids() && spreads() && page_numbers() && shape_outlines() &&
+        color_values() && print_colours() && rename_updates_references_or_refuses() &&
         group_and_ungroup_preserve_order_and_bytes() && moves_keep_wrapped_declarations_exact() &&
         invalid_grouping_refuses_atomically() && reparent_and_arrange_have_stated_positions() &&
         translate_moves_each_object_once() && copy_keeps_every_option() &&

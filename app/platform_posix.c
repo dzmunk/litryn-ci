@@ -310,12 +310,8 @@ static size_t read_small(const char *path, char *out, size_t capacity)
     return length;
 }
 
-/* The least room of the process's cgroup v2 and its ancestors; false when none is limited. */
-static bool cgroup_room(uint64_t *out)
+bool litryn_platform_cgroup_least_room(const char *mount, const char *membership, uint64_t *out)
 {
-    char membership[4096];
-    const size_t length = read_small("/proc/self/cgroup", membership, sizeof(membership) - 1);
-    membership[length] = 0;
     /* cgroup v2 is the one line "0::/path". */
     const char *line = strstr(membership, "0::/");
     if (!line || (line != membership && line[-1] != '\n'))
@@ -334,16 +330,21 @@ static bool cgroup_room(uint64_t *out)
     bool limited = false;
     for (size_t at = path_length;;)
     {
-        char path[4200];
+        char path[sizeof(group) + 256];
         char max[64];
         char current[64];
+        char stat[4096];
         group[at] = 0;
-        (void)snprintf(path, sizeof(path), "/sys/fs/cgroup%s/memory.max", group);
+        (void)snprintf(path, sizeof(path), "%s%s/memory.max", mount, group);
         const size_t max_length = read_small(path, max, sizeof(max));
-        (void)snprintf(path, sizeof(path), "/sys/fs/cgroup%s/memory.current", group);
+        (void)snprintf(path, sizeof(path), "%s%s/memory.current", mount, group);
         const size_t current_length = read_small(path, current, sizeof(current));
+        (void)snprintf(path, sizeof(path), "%s%s/memory.stat", mount, group);
+        const size_t stat_length = read_small(path, stat, sizeof(stat));
         uint64_t room;
-        if (litryn_platform_cgroup_room(max, max_length, current, current_length, &room) &&
+        if (litryn_platform_cgroup_room(max, max_length, current, current_length,
+                                        litryn_platform_cgroup_reclaimable(stat, stat_length),
+                                        &room) &&
             (!limited || room < *out))
         {
             *out = room;
@@ -374,7 +375,9 @@ bool litryn_platform_memory_available(uint64_t *out)
     uint64_t available = 0;
     uint64_t room = 0;
     bool known = litryn_platform_meminfo_available(meminfo, length, &available);
-    if (cgroup_room(&room))
+    char membership[4096];
+    membership[read_small("/proc/self/cgroup", membership, sizeof(membership) - 1)] = 0;
+    if (litryn_platform_cgroup_least_room("/sys/fs/cgroup", membership, &room))
     {
         available = known && available < room ? available : room;
         known = true;
@@ -385,4 +388,17 @@ bool litryn_platform_memory_available(uint64_t *out)
     }
     return known;
 #endif
+}
+
+uint32_t litryn_platform_today(void)
+{
+    const time_t now = time(NULL);
+    struct tm local;
+    if (now == (time_t)-1 || !localtime_r(&now, &local) || local.tm_year < -1899 ||
+        local.tm_year > 8099)
+    {
+        return 0;
+    }
+    return (uint32_t)(local.tm_year + 1900) * 10000u + (uint32_t)(local.tm_mon + 1) * 100u +
+           (uint32_t)local.tm_mday;
 }

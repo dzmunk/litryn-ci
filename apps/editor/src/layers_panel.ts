@@ -1,6 +1,6 @@
 import { $ } from './dom';
 import { clearDrafts, writeChecked, writeField } from './form_draft';
-import { paintOf } from './edits/paint_values';
+import { paintOf, releaseColours } from './edits/paint_values';
 import {
     inchesOf,
     objectKey,
@@ -1365,6 +1365,7 @@ export function createLayersPanel(ports: {
                 const paint = paintOf(v.spelled);
                 if (paint && !(hard && paint.includes('gradient('))) entry(v.id, v.id);
             }
+            for (const { id } of releaseColours(graph.values)) entry(id, id);
             swatch.value = '';
             swatch.disabled = !shade;
             if (which === 'shadow')

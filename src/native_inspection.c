@@ -1,4 +1,5 @@
 #include "native_inspection.h"
+#include "hash_slot.h"
 #include <math.h>
 #include <string.h>
 
@@ -572,6 +573,16 @@ size_t litryn_inspection_chunk_regions(const litryn_inspection_chunk *c)
     return c ? c->region_count : 0;
 }
 
+/* The line each cluster of one page's checked regions is on: open addressing, a slot's key one
+ * more than the cluster it holds, zero empty. A page's clusters follow every earlier page's, so a
+ * cluster met again on a later page is refused by that order: the page's alone are held, and
+ * neither a proved segment nor the document's length sizes it. */
+typedef struct held
+{
+    size_t *keys, *values;
+    size_t slots, count, page;
+} held;
+
 struct litryn_native_inspection
 {
     litryn_allocator allocator;
@@ -584,7 +595,8 @@ struct litryn_native_inspection
     size_t leaves;
     node *nodes;
     node *pages;
-    size_t *line_pages, *cluster_lines;
+    size_t *line_pages;
+    held cluster_lines; /* While construct checks regions. */
     size_t *outermost;
     association *coverage;
 };
@@ -715,6 +727,79 @@ static litryn_result allocate(litryn_allocator a, const void *src, size_t n, siz
     return LITRYN_OK;
 }
 
+static void held_free(litryn_allocator a, held *h)
+{
+    if (h->slots)
+    {
+        litryn_deallocate(a, h->keys, h->slots * sizeof(size_t), _Alignof(size_t));
+        litryn_deallocate(a, h->values, h->slots * sizeof(size_t), _Alignof(size_t));
+    }
+    *h = (held){0};
+}
+
+static size_t held_slot(const held *h, size_t key)
+{
+    size_t k = litryn_hash_slot((litryn_u64)key + 1, h->slots - 1);
+    while (h->keys[k] && h->keys[k] != key + 1)
+    {
+        k = (k + 1) & (h->slots - 1);
+    }
+    return k;
+}
+
+/* Whether cluster `key` of page `page` is on line `value`: so once it is first checked on that
+ * page. */
+static litryn_result held_check(litryn_allocator a, held *h, size_t page, size_t key, size_t value,
+                                bool *same)
+{
+    if (h->page != page)
+    {
+        if (h->count)
+        {
+            memset(h->keys, 0, h->slots * sizeof(size_t));
+        }
+        h->count = 0;
+        h->page = page;
+    }
+    if (h->count >= h->slots / 2)
+    {
+        const size_t slots = h->slots ? 2 * h->slots : 16;
+        if (slots > SIZE_MAX / sizeof(size_t) / 2)
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        held g = {.slots = slots, .count = h->count, .page = page};
+        TRY(allocate(a, NULL, slots, sizeof(size_t), _Alignof(size_t), (void **)&g.keys));
+        litryn_result s =
+            allocate(a, NULL, slots, sizeof(size_t), _Alignof(size_t), (void **)&g.values);
+        if (s != LITRYN_OK)
+        {
+            litryn_deallocate(a, g.keys, slots * sizeof(size_t), _Alignof(size_t));
+            return s;
+        }
+        for (size_t i = 0; i < h->slots; ++i)
+        {
+            if (h->keys[i])
+            {
+                const size_t k = held_slot(&g, h->keys[i] - 1);
+                g.keys[k] = h->keys[i];
+                g.values[k] = h->values[i];
+            }
+        }
+        held_free(a, h);
+        *h = g;
+    }
+    const size_t k = held_slot(h, key);
+    if (!h->keys[k])
+    {
+        h->keys[k] = key + 1;
+        h->values[k] = value;
+        ++h->count;
+    }
+    *same = h->values[k] == value;
+    return LITRYN_OK;
+}
+
 void litryn_native_inspection_destroy(litryn_native_inspection *v)
 {
     if (!v)
@@ -735,7 +820,7 @@ void litryn_native_inspection_destroy(litryn_native_inspection *v)
     FREE(v->data.page_boxes, v->data.pages, litryn_page_box);
     FREE(v->line_pages, v->data.lines, size_t);
     FREE(v->data.line_boxes, v->data.framed ? v->data.lines : 0, litryn_line_box);
-    FREE(v->cluster_lines, v->data.clusters, size_t);
+    held_free(v->allocator, &v->cluster_lines);
     FREE(v, 1, litryn_native_inspection);
 #undef FREE
 }
@@ -915,11 +1000,9 @@ static litryn_result construct(litryn_native_inspection *v, litryn_inspection_de
     COPY(v->nodes, NULL, v->limits.without_hits ? 0 : 2 * v->leaves, node);
     COPY(v->pages, NULL, d->pages, node);
     COPY(v->line_pages, NULL, d->lines, size_t);
-    COPY(v->cluster_lines, NULL, d->clusters, size_t);
 #undef COPY
     REQUIRE((v->limits.without_hits || v->nodes) && (!d->pages || v->pages) &&
-            (!d->lines || v->line_pages) && (!d->clusters || v->cluster_lines) &&
-            (!d->component_count || v->outermost) &&
+            (!d->lines || v->line_pages) && (!d->component_count || v->outermost) &&
             (v->limits.without_hits || !d->contributor_count || v->coverage));
     for (size_t i = 0; i < d->pages; ++i)
     {
@@ -932,10 +1015,6 @@ static litryn_result construct(litryn_native_inspection *v, litryn_inspection_de
     for (size_t i = 0; i < d->lines; ++i)
     {
         v->line_pages[i] = SIZE_MAX;
-    }
-    for (size_t i = 0; i < d->clusters; ++i)
-    {
-        v->cluster_lines[i] = SIZE_MAX;
     }
     size_t parent = SIZE_MAX;
     size_t depth = 0;
@@ -1034,14 +1113,19 @@ static litryn_result construct(litryn_native_inspection *v, litryn_inspection_de
                                                                   r.line,
                                                                   SIZE_MAX};
         REQUIRE(box.page == r.page);
+        /* A blank line, a gap, or an empty turned line's outline. */
+        const bool unclustered = r.kind == LITRYN_INSPECTION_BLANK ||
+                                 r.kind == LITRYN_INSPECTION_GAP ||
+                                 (r.kind == LITRYN_INSPECTION_OUTLINE && r.cluster == SIZE_MAX);
         /* A cell may stand at one place: an object in its line that shows nothing there. */
         REQUIRE((r.kind == LITRYN_INSPECTION_CELL ? r.left <= r.right : r.left < r.right) &&
                 r.top < r.bottom && r.page < d->pages && r.line < d->lines &&
-                ((r.kind == LITRYN_INSPECTION_BLANK || r.kind == LITRYN_INSPECTION_GAP)
+                (unclustered
                      ? r.cluster == SIZE_MAX && !r.layout_generated &&
-                           (r.kind == LITRYN_INSPECTION_BLANK
-                                ? r.left == box.left && r.right == box.right
-                                : r.edit_state == LITRYN_INSPECTION_EDIT_TARGET && !r.ordinary)
+                           (r.kind == LITRYN_INSPECTION_GAP
+                                ? r.edit_state == LITRYN_INSPECTION_EDIT_TARGET && !r.ordinary
+                                : r.kind == LITRYN_INSPECTION_OUTLINE ||
+                                      (r.left == box.left && r.right == box.right))
                      : r.cluster < d->clusters) &&
                 r.first_contributor == at && r.contributor_count <= d->contributor_count - at &&
                 (r.kind == LITRYN_INSPECTION_CELL || r.kind == LITRYN_INSPECTION_OUTLINE ||
@@ -1071,20 +1155,20 @@ static litryn_result construct(litryn_native_inspection *v, litryn_inspection_de
         {
             floor = i ? highest : SIZE_MAX;
         }
-        if (r.kind != LITRYN_INSPECTION_BLANK && r.kind != LITRYN_INSPECTION_GAP)
+        if (!unclustered)
         {
             REQUIRE(floor == SIZE_MAX || r.cluster > floor);
             highest = highest == SIZE_MAX || r.cluster > highest ? r.cluster : highest;
         }
         previous_page = r.page;
-        REQUIRE((v->line_pages[r.line] == SIZE_MAX || v->line_pages[r.line] == r.page) &&
-                (r.kind == LITRYN_INSPECTION_BLANK || r.kind == LITRYN_INSPECTION_GAP ||
-                 v->cluster_lines[r.cluster] == SIZE_MAX || v->cluster_lines[r.cluster] == r.line));
-        v->line_pages[r.line] = r.page;
-        if (r.kind != LITRYN_INSPECTION_BLANK && r.kind != LITRYN_INSPECTION_GAP)
+        /* A line's regions are on one page, a cluster's on one line. */
+        bool same = true;
+        if (!unclustered)
         {
-            v->cluster_lines[r.cluster] = r.line;
+            TRY(held_check(v->allocator, &v->cluster_lines, r.page, r.cluster, r.line, &same));
         }
+        REQUIRE(same && (v->line_pages[r.line] == SIZE_MAX || v->line_pages[r.line] == r.page));
+        v->line_pages[r.line] = r.page;
         node *bounds = &v->pages[r.page];
         if (bounds->region == EMPTY)
         {
@@ -1163,9 +1247,8 @@ static litryn_result construct(litryn_native_inspection *v, litryn_inspection_de
                      (v->limits.without_hits ? 0 : 2 * v->leaves);
     /* Each line's page and each cluster's line serve the checks above only. */
     litryn_deallocate(v->allocator, v->line_pages, d->lines * sizeof(size_t), _Alignof(size_t));
-    litryn_deallocate(v->allocator, v->cluster_lines, d->clusters * sizeof(size_t),
-                      _Alignof(size_t));
-    v->line_pages = v->cluster_lines = NULL;
+    v->line_pages = NULL;
+    held_free(v->allocator, &v->cluster_lines);
     return LITRYN_OK;
 }
 
@@ -1205,11 +1288,25 @@ static litryn_result create_with(litryn_allocator a, const litryn_inspection_des
     COUNT(d->pages, litryn_page_box);
     COUNT(d->lines, size_t);
     COUNT(d->framed ? d->lines : 0, litryn_line_box);
-    COUNT(d->clusters, size_t);
     COUNT(d->component_count, litryn_inspection_component);
     COUNT(d->component_count, size_t);
     COUNT(d->region_count, litryn_inspection_chunk_region);
     COUNT(d->contributor_count, litryn_u32);
+    /* Each cluster a record; while regions are checked, a page's clusters' lines (held): at most
+     * four slots of two words a cluster and the half as many it grows from, and the first
+     * sixteen. */
+    if (d->clusters > limits.records - records ||
+        d->clusters > (SIZE_MAX / (2 * sizeof(size_t)) - 16) / 6)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    records += d->clusters;
+    const size_t held_bytes = d->clusters ? (6 * d->clusters + 16) * 2 * sizeof(size_t) : 0;
+    if (storage > limits.storage_bytes || held_bytes > limits.storage_bytes - storage)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    storage += held_bytes;
     size_t wide = 0;
     for (size_t i = 0; d->regions && i < d->region_count; ++i)
     {

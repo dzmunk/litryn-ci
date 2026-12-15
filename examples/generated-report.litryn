@@ -18,7 +18,7 @@
 
 \style(caption, for: \caption, italic: true, space-after: 8pt)
 \style(link, for: \link, underline: true)
-\style(finding, space-after: 6pt, composer: line)
+\style(finding, composer: line)
 \let(river: (c: 75%, m: 35%, y: 0%, k: 10%))
 \style(summary-head, font-weight: 700, stroke: (bottom: (paint: (r: 60, g: 110, b: 160), width: 0.5pt)))
 -- Every cell of the summary is set in river, a doc.cell and a bare value of a row alike.

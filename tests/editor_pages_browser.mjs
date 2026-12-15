@@ -12,6 +12,7 @@ import fs from 'node:fs/promises';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import {
+    clearDownloads,
     clickExample,
     closeEditStyle,
     openEditStyle,
@@ -20,7 +21,7 @@ import {
     styleField,
     withEditorBrowser,
 } from './editor_browser_driver.mjs';
-import { hook, hookKey, jsHook } from './editor_hooks.mjs';
+import { hook, hookKey, jsHook, jsHookKey } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 import { pdfText } from './pdf_streams.mjs';
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
@@ -365,11 +366,11 @@ try {
                 b.evaluate(
                     `(()=>{const s=document.querySelector(${jsHook('paginate.size', ' select')});s.value=${JSON.stringify(value)};s.dispatchEvent(new Event("change",{bubbles:true}))})()`,
                 );
-            const written = '\\paginate(guide, width: 6in, height: 9in, decorations: folios)';
+            const written = '\\paginate(guide, width: 6in, height: 9in, footer: {\\page-number})';
             await length('width', '6.5in');
             const wide = example.replace(
                 written,
-                '\\paginate(guide, width: 6.5in, height: 9in, decorations: folios)',
+                '\\paginate(guide, width: 6.5in, height: 9in, footer: {\\page-number})',
             );
             await b.wait(async () => (await source()) === wide);
             await ready();
@@ -377,7 +378,10 @@ try {
             await b.wait(
                 async () =>
                     (await source()) ===
-                    example.replace(written, '\\paginate(guide, size: a5, decorations: folios)'),
+                    example.replace(
+                        written,
+                        '\\paginate(guide, size: a5, footer: {\\page-number})',
+                    ),
             );
             await ready();
             assert.equal(
@@ -525,8 +529,7 @@ try {
             }
             await ready();
             await click(hook('export.open'));
-            for (const name of await fs.readdir(b.downloadDir))
-                await fs.rm(path.join(b.downloadDir, name));
+            await clearDownloads(b.downloadDir);
             await click(hook('export.pdf-proof'));
             await b.wait(async () => {
                 const names = await fs.readdir(b.downloadDir);
@@ -585,6 +588,88 @@ try {
                 await b.wait(async () => (await source()) === retained);
                 await ready();
                 await hidePages(opened);
+            }
+            // Headers and footers (LANGUAGE "Headers and footers"): Insert › Page Number writes on
+            // the footer the current page shows. On a page of the guide that is its paginate's,
+            // which already holds the number: the command says so and writes nothing. On the cover
+            // it is the document's, unwritten: written, it shows on the cover and the back page,
+            // and the guide's pages keep their paginate's. Insert › Header, written nowhere,
+            // writes an empty header on the document and puts the keyboard in its field in
+            // Properties, whose text is the header on every page.
+            stage = 'header-footer';
+            {
+                // The glyphs with ink on each page: a header or footer adds its own to every page.
+                // Pages out of view stay pending, shown as they stood, until the session is quiet.
+                const inked = async () => {
+                    await b.wait(() =>
+                        b.evaluate(
+                            `!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.pendingPages?.()`,
+                        ),
+                    );
+                    await ready();
+                    return b.evaluate(
+                        `(()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,g=w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication),n=[];for(const x of g??[])if(x.ink)n[x.page]=(n[x.page]??0)+1;return g?n:null})()`,
+                    );
+                };
+                const added = (before, after, least) =>
+                    before?.length > 0 &&
+                    after?.length === before.length &&
+                    after.every((n, i) => (n ?? 0) - (before[i] ?? 0) >= least);
+                const plain = await inked();
+                // A page of the guide, then the cover.
+                const current = async (selector, owner) => {
+                    const opened = await showPages();
+                    await click(`${hook('pages.list')} ${selector}`);
+                    await b.wait(() =>
+                        b.evaluate(
+                            `document.querySelector(${jsHook('properties.page')}).dataset.owner===${JSON.stringify(owner)}`,
+                        ),
+                    );
+                    await hidePages(opened);
+                };
+                await current('button[data-generated=true]', 'guide');
+                await click(hook('menu.insert'));
+                await click(hook('menu.page-number'));
+                await b.wait(() =>
+                    b.evaluate(
+                        `/already has a page number\\. It's written in the paginate guide/.test(document.querySelector(${jsHook('status.notice')}).textContent)`,
+                    ),
+                );
+                assert.equal(await source(), retained);
+                await current('li:first-child button', 'cover');
+                await click(hook('menu.insert'));
+                await click(hook('menu.page-number'));
+                await b.wait(async () =>
+                    /\\document\([^)]*footer: ?\{\\page-number\}/.test(await source()),
+                );
+                await ready();
+                const numbered = await inked();
+                const last = plain.length - 1;
+                assert(
+                    added([plain[0], plain[last]], [numbered[0], numbered[last]], 1) &&
+                        numbered.length === plain.length &&
+                        numbered.slice(1, last).every((n, i) => n === plain[i + 1]),
+                    JSON.stringify({ plain, numbered }),
+                );
+                await click(hook('menu.insert'));
+                await click(hook('menu.header'));
+                await b.wait(async () => /header: ?\{\}/.test(await source()));
+                const field = jsHookKey('header-footer.header', 0, ' input');
+                await b.wait(() =>
+                    b.evaluate(`document.activeElement===document.querySelector(${field})`),
+                );
+                await b.type('The Lower Reach');
+                await b.key('Enter');
+                await b.wait(async () => /header: ?\{The Lower Reach\}/.test(await source()));
+                await ready();
+                // "The Lower Reach": thirteen inked glyphs on every page.
+                const headed = await inked();
+                assert(added(numbered, headed, 13), JSON.stringify({ numbered, headed }));
+                await shot('header-footer');
+                for (let i = 0; i < 3; ++i) await click(hook('edit.undo'));
+                await b.wait(async () => (await source()) === retained);
+                await ready();
+                console.log(JSON.stringify({ stage }));
             }
             // Sides (LANGUAGE §7): Facing pages starts each chapter on a right page, so page 2
             // is a blank page and page 3 is opened by the break. The chapter style's Break before

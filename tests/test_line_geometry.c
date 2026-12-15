@@ -50,7 +50,7 @@ static litryn_result strut(void *user, const litryn_line_geometry_strut_request 
     {
         return LITRYN_ERROR_OUT_OF_MEMORY;
     }
-    *out = (litryn_line_geometry_strut){s->above, s->below};
+    *out = (litryn_line_geometry_strut){.above_baseline = s->above, .below_baseline = s->below};
     if (s->invalid == 3)
     {
         out->above_baseline = -1;
@@ -136,6 +136,36 @@ static uint64_t lower_snapshot(const litryn_line_compose_view *c, const derived 
     return h;
 }
 
+/* The composition's first run of line `line` in measurement fragment `fragment`: what its
+ * fragment's face, key, script and direction are. */
+static const litryn_line_compose_run *fragment_run(const litryn_line_geometry_view *v, size_t line,
+                                                   size_t fragment)
+{
+    litryn_margin_protrusion_view p;
+    litryn_tracking_view t;
+    litryn_font_expansion_view e;
+    litryn_justification_view j;
+    litryn_line_compose_view c;
+    if (litryn_margin_protrusion_get(v->protrusion, &p) != LITRYN_OK ||
+        litryn_tracking_get(p.tracking, &t) != LITRYN_OK ||
+        litryn_font_expansion_get(t.expansion, &e) != LITRYN_OK ||
+        litryn_justification_get(e.justification, &j) != LITRYN_OK ||
+        litryn_line_compose_get(j.composition, &c) != LITRYN_OK || line >= c.line_count)
+    {
+        return NULL;
+    }
+    for (size_t r = c.lines[line].first_run; r < c.lines[line].first_run + c.lines[line].run_count;
+         ++r)
+    {
+        const litryn_line_compose_run_ref ref = litryn_line_compose_run_at(&c, r);
+        if (ref.measurement_fragment == fragment)
+        {
+            return ref.record;
+        }
+    }
+    return NULL;
+}
+
 static uint64_t fingerprint(const litryn_line_geometry_view *v, const litryn_line_geometry_work *w)
 {
     uint64_t h = UINT64_C(14695981039346656037);
@@ -177,25 +207,31 @@ static uint64_t fingerprint(const litryn_line_geometry_view *v, const litryn_lin
         const litryn_line_geometry_fragment *f = &v->fragments[i];
         H(f->line);
         H(f->measurement_fragment);
-        H(f->key.family.offset);
-        H(f->key.family.length);
-        H(f->key.language.offset);
-        H(f->key.language.length);
-        H(f->key.weight);
-        H(f->key.style);
-        H(f->key.size.absolute.negative);
-        H(f->key.size.absolute.numerator);
-        H(f->key.size.absolute.denominator);
-        H(f->key.size.em.negative);
-        H(f->key.size.em.numerator);
-        H(f->key.size.em.denominator);
-        H(f->face.value);
+        /* Its run's identity, which the composition holds for it. */
+        const litryn_line_compose_run *r = fragment_run(v, f->line, f->measurement_fragment);
+        if (!r)
+        {
+            return 0;
+        }
+        H(r->key.family.offset);
+        H(r->key.family.length);
+        H(r->key.language.offset);
+        H(r->key.language.length);
+        H(r->key.weight);
+        H(r->key.style);
+        H(r->key.size.absolute.negative);
+        H(r->key.size.absolute.numerator);
+        H(r->key.size.absolute.denominator);
+        H(r->key.size.em.negative);
+        H(r->key.size.em.numerator);
+        H(r->key.size.em.denominator);
+        H(r->face.value);
         for (size_t k = 0; k < 4; ++k)
         {
-            H((unsigned char)f->script.tag[k]);
+            H((unsigned char)r->script.tag[k]);
         }
-        H(f->shaping_direction);
-        H(f->units_per_em);
+        H(r->shaping_direction);
+        H(r->units_per_em);
         H(f->design_ascent);
         H(f->design_descent);
         H(f->ascent);
@@ -205,6 +241,7 @@ static uint64_t fingerprint(const litryn_line_geometry_view *v, const litryn_lin
     H(w->lines);
     H(w->strut_calls);
     H(w->metric_calls);
+    H(w->metrics_reused);
     H(w->measurement_fragments);
     H(w->final_runs_examined);
     H(w->empty_lines);
@@ -224,8 +261,8 @@ static bool verify(const litryn_line_compose_view *c, const derived *d,
 {
     CHECK(v->protrusion == d->p.result && v->line_count == c->line_count &&
           v->paragraph_count == c->paragraph_count);
-    CHECK(w->metric_calls == v->fragment_count && w->strut_calls == v->paragraph_count &&
-          w->final_runs_examined == c->run_count);
+    CHECK(w->metric_calls + w->metrics_reused == v->fragment_count &&
+          w->strut_calls == v->paragraph_count && w->final_runs_examined == c->run_count);
     for (size_t p = 0; p < v->paragraph_count; ++p)
     {
         const litryn_line_geometry_paragraph *gp = &v->paragraphs[p];
@@ -267,11 +304,12 @@ static bool verify(const litryn_line_compose_view *c, const derived *d,
             }
             CHECK(l->above_baseline == above && l->below_baseline == below);
             metrics_state measured_metrics = {0};
-            litryn_line_geometry_measure_request mq = {.composition = c,
-                                                       .line = i,
-                                                       .strut = {l->strut_above, l->strut_below},
-                                                       .font_metrics = metrics,
-                                                       .font_metrics_user = &measured_metrics};
+            litryn_line_geometry_measure_request mq = {
+                .composition = c,
+                .line = i,
+                .strut = {.above_baseline = l->strut_above, .below_baseline = l->strut_below},
+                .font_metrics = metrics,
+                .font_metrics_user = &measured_metrics};
             litryn_line_geometry_measurement measurement;
             CHECK(litryn_line_geometry_measure(&mq, &measurement) == LITRYN_OK &&
                   measurement.outcome == LITRYN_LINE_GEOMETRY_READY);
@@ -280,8 +318,10 @@ static bool verify(const litryn_line_compose_view *c, const derived *d,
                   measurement.line.baseline == above &&
                   measurement.line.block_end == above + below && measurement.line.input_line == i &&
                   measurement.line.fragment_count == l->fragment_count &&
-                  measurement.work.metric_calls == l->fragment_count &&
-                  measured_metrics.metrics == l->fragment_count && !measurement.work.strut_calls);
+                  measurement.work.metric_calls + measurement.work.metrics_reused ==
+                      l->fragment_count &&
+                  measured_metrics.metrics == measurement.work.metric_calls &&
+                  !measurement.work.strut_calls);
             CHECK(l->block_start == cursor && l->baseline == cursor + above &&
                   l->block_end == cursor + above + below);
             CHECK(l->block_end > l->block_start);
@@ -467,11 +507,12 @@ static bool failures(void)
     {
         metrics_state mm = {.fail_metrics = bad == 0, .invalid = bad == 1 ? 1 : 0};
         litryn_line_compose_view local = cv;
-        litryn_line_geometry_measure_request mq = {.composition = &local,
-                                                   .line = 0,
-                                                   .strut = {5, 2},
-                                                   .font_metrics = metrics,
-                                                   .font_metrics_user = &mm};
+        litryn_line_geometry_measure_request mq = {
+            .composition = &local,
+            .line = 0,
+            .strut = {.above_baseline = 5, .below_baseline = 2},
+            .font_metrics = metrics,
+            .font_metrics_user = &mm};
         if (bad == 2)
             mq.strut.above_baseline = -1;
         if (bad == 3)
@@ -594,8 +635,8 @@ static bool locality_long(void)
     litryn_line_geometry_work w;
     size_t allocations;
     CHECK(inspect(c.result, &cv, false, NULL, &allocations, &w));
-    CHECK(w.lines == 513 && w.metric_calls == 1536 && w.final_runs_examined == 1536 &&
-          w.empty_lines == 1);
+    CHECK(w.lines == 513 && w.metric_calls + w.metrics_reused == 1536 &&
+          w.final_runs_examined == 1536 && w.empty_lines == 1);
     printf("geometry long lines=%zu fragments=%zu runs=%zu struts=%zu allocations=%zu\n", w.lines,
            w.metric_calls, w.final_runs_examined, w.strut_calls, allocations);
     litryn_line_compose_destroy(c.result);
@@ -753,7 +794,9 @@ static bool generated_and_dominance(void)
     bool found = false;
     for (size_t i = 0; i < v.fragment_count; ++i)
     {
-        found |= v.fragments[i].face.value == 2;
+        const litryn_line_compose_run *run =
+            fragment_run(&v, v.fragments[i].line, v.fragments[i].measurement_fragment);
+        found |= run && run->face.value == 2;
     }
     CHECK(found);
     suite = hash(suite, fingerprint(&v, &r.work));
@@ -976,8 +1019,12 @@ static bool mixed_sizes(void)
     litryn_line_geometry_view v;
     CHECK(litryn_line_geometry_build(litryn_allocator_system(), &q, &r) == LITRYN_OK && r.result);
     CHECK(litryn_line_geometry_get(r.result, &v) == LITRYN_OK);
-    CHECK(v.fragment_count == 3 && v.fragments[0].units_per_em == 2 &&
-          v.fragments[1].units_per_em == 3);
+    const litryn_line_compose_run *first =
+        fragment_run(&v, v.fragments[0].line, v.fragments[0].measurement_fragment);
+    const litryn_line_compose_run *second =
+        fragment_run(&v, v.fragments[1].line, v.fragments[1].measurement_fragment);
+    CHECK(v.fragment_count == 3 && first && first->units_per_em == 2 && second &&
+          second->units_per_em == 3);
     CHECK(v.fragments[0].ascent == 4 && v.fragments[0].descent == 2 && v.fragments[1].ascent == 1 &&
           v.fragments[1].descent == 6);
     CHECK(v.lines[0].above_baseline == 4 && v.lines[0].below_baseline == 6 &&
@@ -1069,5 +1116,5 @@ int main(void)
     }
 #endif
     printf("line geometry fingerprint=%016llx\n", (unsigned long long)suite);
-    return suite == UINT64_C(0x3e03d9890a1f6398) ? 0 : 1;
+    return suite == UINT64_C(0xaf9f5d5ed3d4db58) ? 0 : 1;
 }
