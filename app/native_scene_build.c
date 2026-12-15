@@ -1126,22 +1126,14 @@ litryn_result litryn_native_scene_create_retained(
     {
         litryn_publishing_view graph;
         result = litryn_publishing_get(publishing, &graph);
-        /* A title and an author \\document leaves out are the text's first \\title and its
-         * \\author ones (LANGUAGE "\\title, \\author"). */
-        const litryn_semantic_index *read =
-            result == LITRYN_OK ? litryn_publishing_semantics(publishing) : NULL;
         for (size_t i = 0; result == LITRYN_OK && i < 4; ++i)
         {
-            const char *text = graph.identity[i];
-            size_t length = graph.identity_length[i];
-            if (!length && i < 2 && read)
-            {
-                text = i ? read->authors : read->title;
-                length = strlen(text);
-            }
             s->identity_at[i] = s->document_identity.length;
-            s->identity_length[i] = length;
-            result = length ? litryn_vector_append(&s->document_identity, text, length) : LITRYN_OK;
+            s->identity_length[i] = graph.identity_length[i];
+            result = graph.identity_length[i]
+                         ? litryn_vector_append(&s->document_identity, graph.identity[i],
+                                                graph.identity_length[i])
+                         : LITRYN_OK;
         }
         /* Each page's label, by its numbering's PDF style. */
         static const char styles[] = {'D', 'D', 'r', 'R', 'a', 'A', 'P', 0};

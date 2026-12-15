@@ -233,91 +233,6 @@ static void style_values(unsigned char *out, const litryn_publishing_style *styl
     }
 }
 
-/* One `header:` or `footer:` as written (LANGUAGE "Headers and footers"), when this file writes
- * it: its owner (0 the document, 1 a paginate, 2 a page) and that one's row, the field (0 header,
- * 1 footer), the value's span, then by slot (the value, first, left, right, rest) its kind
- * (litryn_publishing_margin_kind) and its text's span; then each slot's text as a name, empty for
- * another. With `write` NULL it only counts. */
-static bool write_margin(const litryn_publishing_margin_written *m, litryn_u64 owner,
-                         litryn_u64 row, litryn_u64 field, litryn_editor_write_fn write, void *user,
-                         unsigned char *record, litryn_u64 *count)
-{
-    if (!own_length(m->value))
-    {
-        return true;
-    }
-    ++*count;
-    if (!write)
-    {
-        return true;
-    }
-    _Static_assert(8 * (5 + 3 * LITRYN_PUBLISHING_MARGIN_SLOTS) ==
-                       LITRYN_APP_RECORD_PUBLISHING_MARGIN,
-                   "a margin record holds its slots");
-    const litryn_u64 head[] = {owner, row, field, own_start(m->value), own_length(m->value)};
-    for (size_t i = 0; i < 5; ++i)
-    {
-        encode(record + 8 * i, 8, head[i]);
-    }
-    for (size_t k = 0; k < LITRYN_PUBLISHING_MARGIN_SLOTS; ++k)
-    {
-        encode(record + 40 + 24 * k, 8, m->kinds[k]);
-        encode(record + 48 + 24 * k, 8, own_start(m->texts[k]));
-        encode(record + 56 + 24 * k, 8, own_length(m->texts[k]));
-    }
-    if (!write(user, record, LITRYN_APP_RECORD_PUBLISHING_MARGIN))
-    {
-        return false;
-    }
-    for (size_t k = 0; k < LITRYN_PUBLISHING_MARGIN_SLOTS; ++k)
-    {
-        if (!write_name(write, user, m->spelled[k] ? m->spelled[k] : ""))
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-/* Every header and footer written: their count, then each (write_margin). */
-static bool write_margins(const litryn_publishing_view *view, litryn_editor_write_fn write,
-                          void *user, unsigned char *record)
-{
-    for (int pass = 0; pass < 2; ++pass)
-    {
-        litryn_u64 count = 0;
-        const litryn_editor_write_fn to = pass ? write : NULL;
-        bool ok = true;
-        for (unsigned f = 0; ok && f < 2; ++f)
-        {
-            ok = write_margin(&view->document_margins[f], 0, 0, f, to, user, record, &count);
-            for (size_t i = 0; ok && i < view->sequence_count; ++i)
-            {
-                ok = write_margin(&view->sequences[i].margin_written[f], 1, i, f, to, user, record,
-                                  &count);
-            }
-            for (size_t i = 0; ok && i < view->page_count; ++i)
-            {
-                ok = write_margin(&view->pages[i].margin_written[f], 2, i, f, to, user, record,
-                                  &count);
-            }
-        }
-        if (!ok)
-        {
-            return false;
-        }
-        if (!pass)
-        {
-            encode(record, 8, count);
-            if (!write(user, record, 8))
-            {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
 static bool write_publishing(const litryn_publishing_report *graph,
                              const litryn_publishing_view *view, litryn_editor_write_fn write,
                              void *user)
@@ -1284,7 +1199,7 @@ static bool write_publishing(const litryn_publishing_report *graph,
             return false;
         }
     }
-    return write_margins(view, write, user, record);
+    return true;
 }
 
 /* Counts the bytes a writer is given; false past SIZE_MAX. */

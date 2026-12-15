@@ -67,34 +67,14 @@ STARTERS_C = ROOT / "cli/starter_catalogue.h"
 # (a shared value, a declared outline drawn, an artwork's use), whose options are no built-in
 # command's. An element takes the text, paragraph and composition properties as its own options
 # (LANGUAGE "Resolution"); the paragraph box only where it draws its own.
-TEXT_ELEMENTS = (
-    "heading",
-    "list",
-    "item",
-    "caption",
-    "quote",
-    "title",
-    "author",
-    "cell",
-    "document",
-)
+TEXT_ELEMENTS = ("heading", "list", "item", "caption", "quote", "cell", "document")
 CONTEXT_COMMANDS = {
     "value": (),
     "text": ("format", "block", "style", "link", "verb", "verbatim") + TEXT_ELEMENTS,
     "named text": ("format", "block", "style", "link", "verb", "verbatim") + TEXT_ELEMENTS,
     "paragraph": ("block", "style") + TEXT_ELEMENTS,
     "composition": ("block", "style") + TEXT_ELEMENTS,
-    "paragraph box": (
-        "block",
-        "style",
-        "heading",
-        "list",
-        "item",
-        "caption",
-        "quote",
-        "title",
-        "author",
-    ),
+    "paragraph box": ("block", "style", "heading", "list", "item", "caption", "quote"),
     "object style": ("style",),
     "figure picture": ("group",),
     "outline": (),
@@ -128,19 +108,7 @@ NOTED = {
 }
 # The elements whose own options also set text, paragraph and composition properties (LANGUAGE
 # §6): where a value of one is refused, what the option takes is read from those contexts' rows.
-TEXT_ELEMENTS = (
-    "document",
-    "heading",
-    "list",
-    "item",
-    "caption",
-    "quote",
-    "title",
-    "author",
-    "cell",
-    "link",
-    "verb",
-)
+TEXT_ELEMENTS = ("document", "heading", "list", "item", "caption", "quote", "cell", "link", "verb")
 TEXT_CONTEXTS = ("text", "paragraph", "paragraph box", "composition")
 
 # Words of the implementation, never of a text a person reads: they never need them.

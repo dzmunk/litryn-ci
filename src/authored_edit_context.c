@@ -42,9 +42,9 @@ bool litryn_edit_presentation_content(const litryn_authored_text_edit_request *r
         if (child->as.node.kind == LITRYN_SYNTAX_QUALIFIED_NAME)
         {
             /* Native scopes with one Content body whose text is authored directly. */
-            static const char *const scopes[] = {
-                "format",  "color",   "block", "heading", "link",   "list",  "item", "figure",
-                "caption", "nobreak", "quote", "title",   "author", "table", "row",  "cell"};
+            static const char *const scopes[] = {"format", "color", "block",  "heading", "link",
+                                                 "list",   "item",  "figure", "caption", "nobreak",
+                                                 "quote",  "table", "row",    "cell"};
             unsigned char name[sizeof("caption") - 1];
             const size_t length = child->as.node.length;
             if (length > sizeof(name))

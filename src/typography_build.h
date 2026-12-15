@@ -157,12 +157,6 @@ typedef struct litryn_typography_shape
      * (semantic_flow.h): all of it for `show: title`, after the label for `label-title`. */
     bool generated_title;
     size_t generated_title_start;
-    /* \\today (litryn_typography_collect_today): the date it writes, nonzero, and its format,
-     * `today_format_length` bytes at today_format_at in `generated` (none for the long date),
-     * written in its context's language once that is known. */
-    litryn_u32 today;
-    size_t today_format_at, today_format_length;
-    bool today_format;
     litryn_typography_semantic semantic;
     /* Its id, or a link's or reference's target, held in its builder's names; NULL or "" for
      * none. */
@@ -220,7 +214,6 @@ typedef struct litryn_typography_shape
      * styles set its `align`, which then places every line. */
     unsigned char lone_placement;
     bool align_written;
-    bool title_after;   /* Its space after is its look's (litryn_typography_collect_title). */
     bool figure_visual; /* A figure's \image or \group: where a late object is emitted. */
     /* An anchored visual set in its line (`anchor: inline`, the default, LANGUAGE §5): one
      * object item of its paragraph's text, of the object's size and picture. */

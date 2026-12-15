@@ -721,10 +721,3 @@ bool litryn_platform_memory_available(uint64_t *out)
     *out = memory.ullAvailPhys;
     return true;
 }
-
-uint32_t litryn_platform_today(void)
-{
-    SYSTEMTIME local;
-    GetLocalTime(&local);
-    return (uint32_t)local.wYear * 10000u + (uint32_t)local.wMonth * 100u + (uint32_t)local.wDay;
-}

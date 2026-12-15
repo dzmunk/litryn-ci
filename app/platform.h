@@ -95,10 +95,6 @@ clock_t litryn_platform_thread_clock(void);
  * with the other never sum past it. UINT64_MAX when unavailable. */
 uint64_t litryn_platform_thread_cpu(void);
 
-/* Today's date in this computer's local time, year * 10000 + month * 100 + day: the date given to
- * a composition (LANGUAGE "\\today"). Zero when the clock cannot be read. */
-uint32_t litryn_platform_today(void);
-
 /* The memory the system says is available to the process, in bytes: on Linux the least of
  * /proc/meminfo's MemAvailable and the room of the process's cgroup v2 and its ancestors, both of
  * which count file data the kernel can drop as room; on Windows the available physical memory.
