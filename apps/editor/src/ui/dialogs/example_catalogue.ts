@@ -37,6 +37,8 @@ import runningHeads from '../../../../../examples/running-heads.litryn';
 import pageReferences from '../../../../../examples/page-references.litryn';
 import problems from '../../../../../examples/problems.litryn';
 import tabs from '../../../../../examples/tabs.litryn';
+// Its bytes exactly: a text import would turn the bytes that are not UTF-8 into U+FFFD.
+import keptBytes from '../../../../../examples/kept-bytes.litryn' with { type: 'bytes' };
 import dropCaps from '../../../../../examples/drop-caps.litryn';
 import columnBalance from '../../../../../examples/column-balance.litryn';
 import tracking from '../../../../../examples/tracking.litryn';
@@ -146,7 +148,8 @@ import houseLibrary from '../../../../../examples/house-style/styles/house.litry
 export interface Example {
     name: string;
     filename: string;
-    source: string;
+    /** Its text, or its exact bytes where they are not all UTF-8. */
+    source: string | Uint8Array;
     tryThis: string;
     libraries?: { path: string; source: string }[];
     assets?: { path: string; bytes: string }[];
@@ -377,7 +380,7 @@ export const examples: Example[] = [
         filename: 'Shapes.litryn',
         source: shapes,
         tryThis:
-            'Choose Draw ellipse and drag on the page: Source writes a filled \\ellipse(…); press the rust swatch in Properties and it writes fill: rust. In Pages → Layers, under Shapes and artwork, rename leaf and press Rename: the \\let and both leaves follow.',
+            'Choose Draw ellipse and drag on the page: Source writes an \\ellipse(…) that draws its black outline; press the rust swatch in Properties and it writes fill: rust, a plain rust ellipse. In Pages → Layers, under Shapes and artwork, rename leaf and press Rename: the \\let and both leaves follow.',
     },
     {
         name: 'Lines',
@@ -398,7 +401,7 @@ export const examples: Example[] = [
         filename: 'Callouts.litryn',
         source: callouts,
         tryThis:
-            'A paragraph box is a style: fill:, stroke:, corner: and inset: draw a box behind its text. Choose Type → Edit Style…, pick callout and type 6pt in Paragraph box › Inset: every callout’s lines move in; pick ruled and type rust in Rule below for a bottom edge.',
+            'A paragraph box is a style: fill:, stroke:, corner: and inset: draw a box behind its text. Choose Type → Edit Style…, pick callout and type 6pt in Paragraph rules and box › Inset: every callout’s lines move in; pick ruled and type rust in Rule below for a bottom edge.',
     },
     {
         name: 'Print colour',
@@ -448,6 +451,13 @@ export const examples: Example[] = [
             'Click the mark on \\hilight and choose Remove the command and keep its text: the mark goes, one Undo step. Under File → Export…, Download PDF proof asks first: Show problems opens the list, and Export anyway writes the PDF as the page composes. In Source delete \\hilight{ and its }, and close the \\emph after “markets”: the problems go.',
     },
     {
+        name: 'Kept bytes',
+        filename: 'Kept bytes.litryn',
+        source: keptBytes as unknown as Uint8Array,
+        tryThis:
+            'The menu was saved in Latin-1: each “é” is the one byte E9, which the page shows as a replacement character and Problems lists, and Source as a box reading E9. Put the page’s caret after one and press Backspace, then type é: the problem goes. A NUL byte after “6.50” stays a box in Source. Saving keeps every other byte as it was.',
+    },
+    {
         name: 'Tabs',
         filename: 'Tabs.litryn',
         source: tabs,
@@ -459,7 +469,7 @@ export const examples: Example[] = [
         filename: 'Drop caps.litryn',
         source: dropCaps,
         tryThis:
-            'The opening O stands three lines deep. Click just before it and type W: the W is the cap now. Choose Type → Edit Style…, pick opening and type 2 in Paragraph › Drop cap (lines): the caps are two lines deep.',
+            'The opening O stands three lines deep. Click just before it and type W: the W is the cap now. Choose Type → Edit Style…, pick opening and type 2 in Drop cap › Drop cap lines: the caps are two lines deep.',
     },
     {
         name: 'Balanced columns',
@@ -510,7 +520,7 @@ export const examples: Example[] = [
         filename: 'Split paragraphs.litryn',
         source: splitParagraphs,
         tryThis:
-            'The ingredients stand in two lanes side by side; press Down from the first lane’s foot and the caret goes on to the second lane’s top. Choose Type → Edit Style…, pick ingredients and type 3 in Paragraph › Split (lanes): the list stands in three lanes.',
+            'The ingredients stand in two lanes side by side; press Down from the first lane’s foot and the caret goes on to the second lane’s top. Choose Type → Edit Style…, pick ingredients and type 3 in Columns: span and split › Split (lanes): the list stands in three lanes.',
     },
     {
         name: 'Footnotes',
@@ -585,7 +595,7 @@ export const examples: Example[] = [
         filename: 'Spanning paragraphs.litryn',
         source: spanningParagraphs,
         tryThis:
-            'The title and the quote stand across all three columns, the text balanced above and below the quote. Choose Type → Edit Style…, pick quote and type 2 in Paragraph › Span: the quote stands across two columns.',
+            'The title and the quote stand across all three columns, the text balanced above and below the quote. Choose Type → Edit Style…, pick quote and type 2 in Columns: span and split › Span: the quote stands across two columns.',
     },
     {
         name: 'First-line styles',
@@ -593,14 +603,14 @@ export const examples: Example[] = [
         source: firstLine,
         assets: [{ path: 'mixed-publication/fonts/SourceSerif4-Regular.ttf', bytes: mixedSerif }],
         tryThis:
-            'The first line of each opening is in small capitals, wherever composition ends it: click at its start and type a few words, and the small capitals follow the new first line. Choose Type → Edit Style…, pick opening and choose capital in Paragraph › First line style: the first lines turn red.',
+            'The first line of each opening is in small capitals, wherever composition ends it: click at its start and type a few words, and the small capitals follow the new first line. Choose Type → Edit Style…, pick opening and choose capital in First line › First line style: the first lines turn red.',
     },
     {
         name: 'Baseline grid',
         filename: 'Baseline grid.litryn',
         source: baselineGrid,
         tryThis:
-            'The two columns’ lines stand level across the gutter on a 12pt grid. View → Baseline Grid shows the grid on screen. Choose Type → Edit Style…, pick quote and choose Off for Paragraph › Align to baseline grid: the quote is set at its own leading.',
+            'The two columns’ lines stand level across the gutter on a 12pt grid. View → Baseline Grid shows the grid on screen. Choose Type → Edit Style…, pick quote and choose Off for Baseline grid › Align to baseline grid: the quote is set at its own leading.',
     },
     {
         name: 'Discretionary hyphens',
@@ -635,7 +645,7 @@ export const examples: Example[] = [
         filename: 'Hyphenation rules.litryn',
         source: hyphenationRules,
         tryThis:
-            'The careful paragraph leaves no fewer than five letters after a hyphen, so registers stays whole. Choose Type → Edit Style…, pick careful and type 2 in Composition › Letters after: registers breaks again. File → Document Settings › Hyphenation exceptions holds the document’s own word breaks.',
+            'The careful paragraph leaves no fewer than five letters after a hyphen, so registers stays whole. Choose Type → Edit Style…, pick careful and type 2 in Hyphenation › Letters after: registers breaks again. File → Document Settings › Hyphenation exceptions holds the document’s own word breaks. Pick closing in Edit Style… and set Paragraph › Alignment to Justify, last line at the end: the closing paragraph’s last line moves to the right edge.',
     },
     {
         name: 'Keeps',
@@ -656,7 +666,7 @@ export const examples: Example[] = [
         filename: 'Line endings.litryn',
         source: lineEndings,
         tryThis:
-            'The title breaks into three even lines, and the first column ends on “Visiting”, whole. Click in the title and set Properties › Paragraph › Balance ragged lines to Off: “Yachts” stands alone on its last line. Undo. Click in the moorings paragraph and set Composition › Hyphenate across to Columns and pages: the column ends “Visit-” instead.',
+            'The title breaks into three even lines, and the first column ends on “Visiting”, whole. Click in the title and set Properties › Justification › Balance ragged lines to Off: “Yachts” stands alone on its last line. Undo. Click in the moorings paragraph and set Hyphenation › Hyphenate across to Columns and pages: the column ends “Visit-” instead.',
     },
     {
         name: 'Writing direction',
@@ -786,7 +796,7 @@ export const examples: Example[] = [
             { path: 'resources/Tinos-Pair.ttc', bytes: tinosPair },
         ],
         tryThis:
-            "Litryn Margin Bounds, a demonstration font, carries its own optical margin amounts: its quotation marks, full stops and hyphens hang farther than the same marks in the Tinos paragraph below, which take microtype's. The third paragraph lists its own amounts: click in it and, under Properties › Composition › Protrusion amounts, set the first row's Right to 50: its full stops and commas hang half as far. Undo.",
+            "Litryn Margin Bounds, a demonstration font, carries its own optical margin amounts: its quotation marks, full stops and hyphens hang farther than the same marks in the Tinos paragraph below, which take microtype's. The third paragraph lists its own amounts: click in it and, under Properties › Justification › Protrusion amounts, set the first row's Right to 50: its full stops and commas hang half as far. Undo.",
     },
     {
         name: 'Mixed formatting and authority',

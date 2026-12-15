@@ -165,7 +165,7 @@ for (const [host, make] of Object.entries(hosts)) {
                 // The page that stays (after its redirect to a path of its own) fetched past the
                 // worker, as Shift+Reload fetches it; nothing after it is.
                 await until(
-                    '!window.litrynLoaded && !document.body.hidden',
+                    "!window.litrynLoaded && document.documentElement.dataset.starting !== 'held'",
                     30,
                     'the page reloads past the service worker',
                 );
@@ -235,7 +235,7 @@ for (const [host, make] of Object.entries(hosts)) {
             await until(B_SHOWN, 90, `one reload shows B's pages (host ${host})`);
             check(
                 await b.evaluate(
-                    `!document.querySelector(${jsHook('release.gone')}) && !document.querySelector('#start-notice:not([hidden])')`,
+                    `new Promise((resolve) => requestAnimationFrame(() => resolve(!document.querySelector(${jsHook('release.gone')}) && !document.documentElement.hasAttribute('data-starting'))))`,
                 ),
                 'Nothing to say after the update',
             );

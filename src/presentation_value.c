@@ -206,12 +206,13 @@ const char *litryn_property_name(litryn_property_class kind, size_t index)
 
 static const char *const identifying_names[] = {"level", "kind"};
 static const char *const element_names[] = {
-    "id",       "x",        "y",           "width",        "height",
-    "area",     "through",  "anchor",      "alt",          "layer",
-    "file",     "start",    "header-rows", "footer-rows",  "column-widths",
-    "style",    "to",       "of",          "show",         "which",
-    "from",     "contents", "depth",       "page-numbers", "sha256",
-    "row-span", "shape",    "along",       "pdf-page",     "pdf-box"};
+    "id",     "x",        "y",           "width",       "height",
+    "area",   "through",  "anchor",      "alt",         "layer",
+    "file",   "start",    "header-rows", "footer-rows", "column-widths",
+    "style",  "to",       "target",      "of",          "show",
+    "which",  "from",     "contents",    "depth",       "page-numbers",
+    "sha256", "row-span", "shape",       "along",       "pdf-page",
+    "pdf-box"};
 
 litryn_option_class litryn_option_class_of(const unsigned char *bytes, size_t length)
 {

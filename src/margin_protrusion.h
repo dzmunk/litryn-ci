@@ -96,11 +96,15 @@ typedef struct litryn_margin_protrusion_adjustment
     litryn_layout_unit amount;
 } litryn_margin_protrusion_adjustment;
 
+/* A line's edges: each edge cluster's opportunity is numbered first_opportunity on, the left
+ * one first. The opportunities are not held: litryn_margin_protrusion_opportunity_at reads one
+ * again from the composition, with the policy's answer each line keeps. */
 typedef struct litryn_margin_protrusion_line
 {
     size_t input_line;
     litryn_layout_unit logical_final_advance, left_protrusion, right_protrusion, optical_advance;
     bool has_left, has_right;
+    bool left_enabled, right_enabled; /* The policy's answers; false when absent. */
     litryn_margin_protrusion_source left_source, right_source; /* NO_SOURCE when absent. */
     size_t left_cluster, right_cluster;                        /* SIZE_MAX when absent. */
     size_t first_opportunity, opportunity_count, first_adjustment, adjustment_count;
@@ -131,9 +135,10 @@ typedef struct litryn_margin_protrusion_report
     litryn_margin_protrusion_work work;
 } litryn_margin_protrusion_report;
 
-/* A result's lines, opportunities and adjustments are pieces: ranges of records in results that
- * share them by reference. A result built on its composition's patch takes every line the patch
- * kept from the result before it this way instead of copying it, and holds only the rest. */
+/* A result's lines and adjustments are pieces: ranges of records in results that share them by
+ * reference; its opportunities are numbered through its lines. A result built on its composition's
+ * patch takes every line the patch kept from the result before it this way instead of copying it,
+ * and holds only the rest. */
 enum
 {
     LITRYN_MARGIN_PROTRUSION_LINES,
@@ -147,16 +152,12 @@ typedef struct litryn_margin_protrusion_piece
     /* The result holding its records, and that result's arrays. */
     const litryn_margin_protrusion_result *holder;
     const litryn_margin_protrusion_line *lines;
-    const litryn_margin_protrusion_opportunity *opportunities;
     const litryn_margin_protrusion_adjustment *adjustments;
     /* Of each kind: the view's number of the piece's first record, that record's index in the
      * holder's array, and what the view adds to the record's numbers of that kind. Sums wrap. */
     size_t start[LITRYN_MARGIN_PROTRUSION_KINDS], at[LITRYN_MARGIN_PROTRUSION_KINDS];
     size_t move[LITRYN_MARGIN_PROTRUSION_KINDS];
-    size_t clusters, bytes, logical; /* Added to clusters, display bytes and logical offsets. */
-    /* Its records were built on another composition: an opportunity's key is read again from the
-     * view's (a key's strings are ranges of its evaluation's pool). */
-    bool rekey;
+    size_t clusters; /* Added to cluster numbers. */
 } litryn_margin_protrusion_piece;
 
 typedef struct litryn_margin_protrusion_view
@@ -168,11 +169,8 @@ typedef struct litryn_margin_protrusion_view
      * which read the arrays below where they are set. */
     const litryn_margin_protrusion_piece *pieces;
     size_t piece_count;
-    /* The records as one array each when this result holds them all as numbered here, else NULL
-     * (an opportunity is then read through the result's own accessor, which reads its key again).
-     */
+    /* Each kind as one array when this result holds all of it as numbered here, else NULL. */
     const litryn_margin_protrusion_line *lines;
-    const litryn_margin_protrusion_opportunity *opportunities;
     const litryn_margin_protrusion_adjustment *adjustments;
 } litryn_margin_protrusion_view;
 
@@ -237,7 +235,7 @@ litryn_margin_protrusion_adjustment_at(const litryn_margin_protrusion_view *v, s
     return a;
 }
 
-/* Owns three dense derived vectors and a reference to each result its pieces read; borrows
+/* Owns two dense derived vectors and a reference to each result its pieces read; borrows
  * tracking and its immutable lower chain through destruction, and a result it shares records
  * with reads only those records, so its own borrowed chain may be gone. Operational errors preserve
  * *out; semantic refusal publishes NULL. Every nonempty physical line, including
@@ -251,6 +249,11 @@ litryn_result litryn_margin_protrusion_build(litryn_allocator,
 void litryn_margin_protrusion_destroy(litryn_margin_protrusion_result *);
 litryn_result litryn_margin_protrusion_get(const litryn_margin_protrusion_result *,
                                            litryn_margin_protrusion_view *);
+/* Opportunity i as the view numbers it, read again from the view's composition (the one the
+ * policy was asked about, with its answer). */
+litryn_result litryn_margin_protrusion_opportunity_at(const litryn_margin_protrusion_view *,
+                                                      size_t i,
+                                                      litryn_margin_protrusion_opportunity *);
 /* Whether two results hold the same lines, opportunities and adjustments as their views number
  * them: the oracle for one that took lines from the result before it. */
 bool litryn_margin_protrusion_equal(const litryn_margin_protrusion_result *,

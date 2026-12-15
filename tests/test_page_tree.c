@@ -11,6 +11,34 @@
 
 /* A graphic's rare parts, read through its view (litryn_publishing_graphic_parts). */
 #define GRAPHIC_PARTS(view, g) litryn_publishing_graphic_parts(&(view), (g))
+
+typedef struct value_bytes
+{
+    char *out;
+    size_t size;
+    size_t length;
+} value_bytes;
+
+static bool keep_bytes(void *user, const void *bytes, size_t length)
+{
+    value_bytes *t = user;
+    if (length >= t->size - t->length)
+    {
+        return false;
+    }
+    memcpy(t->out + t->length, bytes, length);
+    t->out[t->length += length] = 0;
+    return true;
+}
+
+/* What a value spells, whole; false when `size` does not hold it. */
+static bool value_text(const litryn_stop_table *stops, const litryn_publishing_value *v, char *out,
+                       size_t size)
+{
+    value_bytes t = {.out = out, .size = size};
+    return litryn_publishing_value_write(stops, v, keep_bytes, &t);
+}
+
 /* Stop `k` of gradient `g`, read in the view's lists. */
 #define STOP(view, g, k) (stops_of(&(view), (g))[k])
 
@@ -537,9 +565,9 @@ static bool object_placement_diagnoses(void)
         outcome_is("\\group{}", LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_OBJECT_ROOT));
     CHECK(outcome_is(PAGE "{prose}", LITRYN_PUBLISHING_UNSUPPORTED,
                      LITRYN_PUBLISHING_HINT_TREE_CHILD));
-    /* `first:` is a paginate's first page; a designed page has only `rest:`. */
+    /* A designed page has no first page: `first:` written on one is its own problem. */
     CHECK(outcome_is("\\artwork(a){" RECT("g") "}\n" PAGE_WITH("decorations:(first:[a])"),
-                     LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_DECORATION_KEY));
+                     LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_DECORATION_FIRST));
     CHECK(outcome_is("\\artwork(a){" RECT("g") "}\n"
                                                "\\paginate(s,decorations:(left:[a])){x}",
                      LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_DECORATION_KEY));
@@ -1094,6 +1122,81 @@ static bool break_pages(void)
  * spread's: no Layers action takes them from a page. */
 /* Colour values (LANGUAGE §5): `\let` colours, built-ins, grey and tints, read by graphics;
  * a colour where a number belongs, an unknown name and a part out of range are located. */
+/* A drawn shape given neither a fill nor a stroke draws the default line, 1pt black, as its
+ * outline, as a line draws its stroke; a fill that paints drops it, in place or from a style; a
+ * stroke's parts without a paint merge with it; `stroke: none` draws nothing, and only a fill and
+ * a stroke both written none are warned of (LANGUAGE §5). */
+static bool shape_outlines(void)
+{
+    static const char *const shapes[] = {
+        "\\line(x:0in,y:0in,to:(x:1in,y:0in))",
+        "\\rectangle(x:0in,y:0in,width:1in,height:1in)",
+        "\\ellipse(x:0in,y:0in,width:1in,height:1in)",
+        "\\path(x:0in,y:0in){\\move(x:0in,y:0in) \\to(x:1in,y:1in)}",
+        "\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:none)",
+        "\\rectangle(x:0in,y:0in,width:1in,height:1in,stroke:(width:2pt))",
+        "\\ellipse(x:0in,y:0in,width:1in,height:1in,fill:(r:255,g:0,b:0))",
+        "\\rectangle(x:0in,y:0in,width:1in,height:1in,style:solid)",
+        "\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:\\linear-gradient([black,white]))",
+        "\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:(r:255,g:0,b:0),stroke:(width:2pt))",
+        "\\rectangle(x:0in,y:0in,width:1in,height:1in,stroke:none)",
+        "\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:none,stroke:none)",
+    };
+
+    enum
+    {
+        SHAPES = sizeof(shapes) / sizeof(shapes[0])
+    };
+
+    /* 1: stroked black, 2: filled, 3: both, 0: nothing; and its stroke's width in points. */
+    static const unsigned char paints[SHAPES] = {1, 1, 1, 1, 1, 1, 2, 2, 2, 3, 0, 0};
+    static const unsigned char points[SHAPES] = {1, 1, 1, 1, 1, 2, 1, 1, 1, 2, 1, 1};
+    char text[4096] = "\\style(solid,fill:(r:255,g:0,b:0))\n\\page(p,width:4in,height:4in){\n";
+    for (size_t i = 0; i < SHAPES; ++i)
+    {
+        strcat(text, shapes[i]);
+        strcat(text, "\n");
+    }
+    strcat(text, "}\n");
+    doc d;
+    CHECK(doc_open(&d, text));
+    CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.graphic_count == SHAPES);
+    const litryn_publishing_graphic *g = d.view.graphics;
+    for (size_t i = 0; i < SHAPES; ++i)
+    {
+        const bool line = i == 0;
+        /* A gradient fill is its parts' (below), whatever its bit. */
+        const unsigned want = ((paints[i] & 1u) ? LITRYN_PUBLISHING_STROKED : 0u) |
+                              ((paints[i] & 2u) ? LITRYN_PUBLISHING_FILLED : 0u);
+        CHECK(line || (i == 8 ? !(g[i].paints & LITRYN_PUBLISHING_STROKED) : g[i].paints == want));
+        if (paints[i] & 1u)
+        {
+            /* Black, as a line's own stroke is, at its width. */
+            const litryn_ink *ink = line ? &g[i].ink : &g[i].stroke_ink;
+            CHECK(!memcmp(ink, &g[0].ink, sizeof(*ink)) &&
+                  !(line ? g[i].rgb : g[i].stroke_rgb)[0] &&
+                  !(line ? g[i].rgb : g[i].stroke_rgb)[1] &&
+                  !(line ? g[i].rgb : g[i].stroke_rgb)[2] &&
+                  g[i].lengths[4].absolute.numerator * LITRYN_PUBLISHING_STROKE_WIDTH_DENOMINATOR ==
+                      points[i] * g[i].lengths[4].absolute.denominator);
+        }
+    }
+    CHECK(GRAPHIC_PARTS(d.view, &g[8]).gradients->fill.count == 2);
+    /* The one warning: the shape whose fill and stroke are both none. */
+    size_t warned = 0;
+    for (size_t k = 0; k < d.view.warning_count; ++k)
+    {
+        if (d.view.warnings[k].kind == LITRYN_PUBLISHING_WARNING_SHAPE_PAINT)
+        {
+            CHECK(d.view.warnings[k].origin.start == g[SHAPES - 1].whole.start);
+            ++warned;
+        }
+    }
+    CHECK(warned == 1);
+    doc_close(&d);
+    return true;
+}
+
 static bool color_values(void)
 {
     doc d;
@@ -1324,13 +1427,13 @@ static bool print_colours(void)
     CHECK(ink_is(&v[8].ink, LITRYN_INK_CMYK, LITRYN_INK_BLACK, 0, 0, 0, 0, 10000) && !v[8].rgb);
     CHECK(ink_is(&v[9].ink, LITRYN_INK_CMYK, 0, 0, 0, 0, 0, 10000));
     char text[64];
-    CHECK(litryn_publishing_value_text(d.view.stops, &v[0], text, sizeof(text)) > 0 &&
+    CHECK(value_text(d.view.stops, &v[0], text, sizeof(text)) &&
           !strcmp(text, "(c: 80%, m: 10%, y: 0%, k: 20%) #29b8cc"));
-    CHECK(litryn_publishing_value_text(d.view.stops, &v[1], text, sizeof(text)) > 0 &&
+    CHECK(value_text(d.view.stops, &v[1], text, sizeof(text)) &&
           !strcmp(text, "(c: 12.34%, m: 0%, y: 0%, k: 0%) #e0ffff"));
-    CHECK(litryn_publishing_value_text(d.view.stops, &v[2], text, sizeof(text)) > 0 &&
+    CHECK(value_text(d.view.stops, &v[2], text, sizeof(text)) &&
           !strcmp(text, "(l: 60, a: 30, b: -40) #a97fd8"));
-    CHECK(litryn_publishing_value_text(d.view.stops, &v[4], text, sizeof(text)) > 0 &&
+    CHECK(value_text(d.view.stops, &v[4], text, sizeof(text)) &&
           !strcmp(text, "(spot: \"Harbour Blue\") 40% #93c9f5"));
     const litryn_publishing_graphic *g = d.view.graphics;
     CHECK(ink_is(&g[0].ink, LITRYN_INK_CMYK, 0, 0, 8000, 1000, 0, 2000) &&
@@ -2411,7 +2514,7 @@ static bool detach_paints_where_the_decoration_did(void)
                   LITRYN_PUBLISHING_TREE_UNKNOWN));
     CHECK(accepted(&d,
                    (action){.kind = LITRYN_PUBLISHING_TREE_DETACH, .target = "p", .name = "band"}));
-    CHECK(doc_is(&d, BAND PAGE_WITH("decorations:[rule]") "{\n  " RECT(
+    CHECK(doc_is(&d, BAND PAGE_WITH("decorations:rule") "{\n  " RECT(
                          "b") "\n  \\frame(folio-2,x:1in,y:8in,width:2in,height:1in){Page "
                               "\\page-number}\n  " RECT("a") "\n}\n"));
     CHECK(drawn(&d, 0, "[rule] b folio-2 a"));
@@ -2430,9 +2533,9 @@ static bool detach_paints_where_the_decoration_did(void)
                    (action){.kind = LITRYN_PUBLISHING_TREE_DETACH, .target = "p", .name = "band"}));
     CHECK(drawn(&d, 0, "[rule] b folio-2"));
     CHECK(doc_is(&d, BAND "\\document(decorations:[rule, band])\n" PAGE_WITH(
-                         " decorations: [rule]") "{\n  " RECT("b") "\n  \\frame(folio-2,x:1in,"
-                                                                   "y:8in,width:2in,height:1in){"
-                                                                   "Page \\page-number}\n}\n"));
+                         " decorations: rule") "{\n  " RECT("b") "\n  \\frame(folio-2,x:1in,"
+                                                                 "y:8in,width:2in,height:1in){"
+                                                                 "Page \\page-number}\n}\n"));
     doc_close(&d);
     /* A copy cannot carry a use's inputs or body, nor an artwork's own story; a generated page
      * has no source. */
@@ -2548,9 +2651,8 @@ static bool deleting_a_page_takes_what_it_holds(void)
     CHECK(refused(&d, (action){.kind = LITRYN_PUBLISHING_TREE_PAGE_DELETE, .target = generated},
                   LITRYN_PUBLISHING_TREE_DERIVED));
     CHECK(accepted(&d, (action){.kind = LITRYN_PUBLISHING_TREE_PAGE_DELETE, .target = "two"}));
-    CHECK(doc_is(&d,
-                 "\\story(s,through:[a]){Kept text}\n" ONE "\\page(three,width:4in,height:4in)\n"
-                 "\\paginate(f,width:4in,height:4in){Flow}\n"));
+    CHECK(doc_is(&d, "\\story(s,through:a){Kept text}\n" ONE "\\page(three,width:4in,height:4in)\n"
+                     "\\paginate(f,width:4in,height:4in){Flow}\n"));
     /* A page with no body; then the last frame's page: the story stays, unplaced. */
     CHECK(accepted(&d, (action){.kind = LITRYN_PUBLISHING_TREE_PAGE_DELETE, .target = "three"}));
     CHECK(accepted(&d, (action){.kind = LITRYN_PUBLISHING_TREE_PAGE_DELETE, .target = "one"}));
@@ -2727,8 +2829,8 @@ int main(void)
         generated_page_paints_decorations_then_text() &&
         renames_and_reading_order_do_not_restack() && document_defaults() && area_boxes() &&
         document_layers() && many_document_layers() && binding_sides() && break_pages() &&
-        spread_in_text() && optional_ids() && spreads() && page_numbers() && color_values() &&
-        print_colours() && rename_updates_references_or_refuses() &&
+        spread_in_text() && optional_ids() && spreads() && page_numbers() && shape_outlines() &&
+        color_values() && print_colours() && rename_updates_references_or_refuses() &&
         group_and_ungroup_preserve_order_and_bytes() && moves_keep_wrapped_declarations_exact() &&
         invalid_grouping_refuses_atomically() && reparent_and_arrange_have_stated_positions() &&
         translate_moves_each_object_once() && copy_keeps_every_option() &&

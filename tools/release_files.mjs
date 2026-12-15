@@ -17,12 +17,15 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { releaseList, releaseListName } from '../apps/editor/served_form.mjs';
+import { contentNamed, releaseList, releaseListName } from '../apps/editor/served_form.mjs';
 
 const LEDGER = 'releases.json';
 // The files a page starts from by name, which a deploy replaces: index.html last.
 const NAMED = ['manifest.json', 'browser-service.js', 'index.html'];
-const hashed = (name) => /\.[0-9a-f]{16}(\.[^.]+)?(\.(br|gz))?$/.test(name);
+// Hashed and content-named files (an app chunk) with their compressed copies.
+const hashed = (name) =>
+    /\.[0-9a-f]{16}(\.[^.]+)?(\.(br|gz))?$/.test(name) ||
+    contentNamed(name.replace(/\.(br|gz)$/, ''));
 
 async function ledger(site) {
     try {

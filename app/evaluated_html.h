@@ -5,23 +5,34 @@
 #include "litryn/vector.h"
 
 /* Bytes of a publication kept for later ones: a page's paint or key, a packet unit, a story's
- * snapshot chunk. Immutable once made and reference counted; its bytes follow it. Its allocator
- * outlives every holder (a story store's, or the publication's caller's). */
+ * snapshot chunk. Immutable once made and reference counted. Its allocator outlives every holder
+ * (a story store's, or the publication's caller's). A unit whose bytes its publication can make
+ * again from records it holds may let them go between uses (litryn_section_unit_release): then
+ * `bytes` is NULL, and its length and identity stay, until they are given back exactly. */
 typedef struct litryn_section_unit
 {
     litryn_allocator allocator;
     size_t references, length;
+    unsigned char *bytes;
 } litryn_section_unit;
 
 static inline const unsigned char *litryn_section_unit_bytes(const litryn_section_unit *u)
 {
-    return (const unsigned char *)(u + 1);
+    return u->bytes;
 }
 
 /* A unit holding a copy of length bytes, with one reference. */
 litryn_result litryn_section_unit_create(litryn_allocator, const unsigned char *bytes,
                                          size_t length, litryn_section_unit **);
+/* A unit of `length` bytes not yet held: released from the start (litryn_section_unit_restore). */
+litryn_result litryn_section_unit_create_released(litryn_allocator, size_t length,
+                                                  litryn_section_unit **);
 void litryn_section_unit_hold(litryn_section_unit *);
+/* Lets a unit's bytes go; its length stays. */
+void litryn_section_unit_release(litryn_section_unit *);
+/* Gives a released unit its bytes again: `length` bytes equal to its length, copied. */
+litryn_result litryn_section_unit_restore(litryn_section_unit *, const unsigned char *bytes,
+                                          size_t length);
 /* Drops a reference; the last frees the unit. NULL is ignored. */
 void litryn_section_unit_drop(litryn_section_unit *);
 
@@ -119,18 +130,20 @@ typedef struct litryn_native_html_parts
      * and editing records were taken from there too, lines taken from the last display on other
      * pages, those of them whose editing cells were taken from the last capture, and those of
      * them carried, their display records referenced unbuilt. */
-    size_t page_reuse[6];
+    size_t page_reuse[8];
     /* The captured stories by how each took its edit (litryn_paragraph_edit_outcome, in order),
      * then by how each one's composition took it (litryn_paragraph_splice, in order), then by each
      * stage that took the rest of the story from its last capture (litryn_paragraph_stage), then
      * whether the session took its face selection from the last one, then whether the compile
-     * built no minimum graph. */
-    size_t paragraph_edits[20];
+     * built no minimum graph, then the paragraphs whose semantic lists were made, not moved. */
+    size_t paragraph_edits[22];
     /* Pages left pending (PUBLISHING "Pending pages"): compositions made again because a story
      * stopped short of another's stop, then stories made whole instead of stopping, by cause
-     * (litryn_native_stop_refusal from 1: repeated footer rows, a page with no last paint): the
-     * snapshot's pendingPages, after pending_pages. */
-    size_t stops[3];
+     * (litryn_native_stop_refusal from 1: repeated footer rows, a page with no last paint), then
+     * the pending pages' lines geometry took from an earlier capture rather than building
+     * (litryn_text_display_view.pending_taken_lines): the snapshot's pendingPages, after
+     * pending_pages. */
+    size_t stops[4];
     litryn_u64 optimizer_cpu[4]; /* collect, key, searched paragraphs, ordinary replay */
     size_t publication_work[4];  /* schema 1: visited full bytes, materialized full bytes,
                                   * reserved counters */

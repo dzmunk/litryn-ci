@@ -1,3 +1,4 @@
+import type { CaretMove } from './core/visual_continuation';
 import type { TypedKind } from './core/typing_rest';
 import type { FrameTextState } from './edits/geometry';
 import type { ProblemMark } from './protocol';
@@ -18,17 +19,34 @@ export type NativePreview = {
         token: string,
         forward: boolean,
         count: number,
+        word?: boolean,
     ) => { target: string[]; action: number; consumed: number } | null;
     positionInput: (token: string) => boolean;
-    /** Moves the caret by a caret key carried while an edit landed; false with no caret. */
-    moveCaret?: (token: string, move: { key: string; shift: boolean; unit: boolean }) => boolean;
+    /** Moves the caret by a caret key carried while an edit landed, or one that waited for
+     * pending pages (an arrow, Home, End, PageUp, PageDown, or Ctrl+A as `a` with `unit`); false
+     * with no caret. */
+    moveCaret?: (token: string, move: CaretMove) => boolean;
     inspectionSelection: (token: string) => string[] | null;
-    revealSelection: (token: string, target: string, anchor: string, focus: string) => boolean;
+    /** Moves the selection to native stops, in view; the keyboard comes too unless `take` is
+     * false. */
+    revealSelection: (
+        token: string,
+        target: string,
+        anchor: string,
+        focus: string,
+        take?: boolean,
+    ) => boolean;
     /** Find's matches as [anchor, focus] stops, painted under the selection; [] clears them. */
     findHighlights?: (token: string, ranges: readonly (readonly [string, string])[]) => number;
     identity: { revision: string; publication: string; resources: string; generation: string };
     focusInput: (token: string) => boolean;
-    focusOwner: (token: string) => boolean;
+    /** The keyboard to the page's caret, or a caret placed at the first editable text when
+     * there is none; with `take` false the caret shows without the keyboard. */
+    focusOwner: (token: string, take?: boolean) => boolean;
+    /** The text position under client point (x, y) as a collapsed edit target of this
+     * publication, with the drop caret drawn there and the selection left as it is; null (no
+     * point, or no editable text there) takes the drop caret away. */
+    dropAt?: (token: string, x: number | null, y: number | null) => string[] | null;
     commandSelection: (token: string) => string[] | null;
     publication: string;
     isActive: () => boolean;
@@ -105,16 +123,26 @@ declare global {
                 action: number,
                 text: string,
                 typed?: boolean,
+                word?: boolean,
             ) => Promise<{ committed: boolean; continuing?: boolean }>;
-            clipboard: (frame: Window, target: string[], cut: boolean) => Promise<void>;
-            selection: (frame: Window) => void;
+            /** Copy, or Cut, of the selection, in its turn among the keys typed. */
+            clipboard: (frame: Window, cut: boolean) => Promise<void>;
+            /** The page's selection moved; false when the page leaves the keyboard where the
+             * person put it (a field of the shell). */
+            selection: (frame: Window) => boolean;
             history: (frame: Window, redo: boolean) => void;
             keydown: (frame: Window, event: KeyboardEvent) => boolean;
-            defer: (frame: Window, action: number) => void;
+            defer: (frame: Window, action: number, word?: boolean) => void;
             /** Whether the continuation holds input typed while an edit lands. */
             continuing: (frame: Window) => boolean;
-            /** Input typed while an edit lands: text, a paste, an action or a cancel. */
+            /** Input typed while an edit lands: text, a paste, an action, a deletion by word or a
+             * cancel. */
             pending: (frame: Window, kind: string, value?: unknown) => void;
+            /** A caret key whose move reaches a page still pending: made once every page is. */
+            complete: (frame: Window, move: CaretMove) => void;
+            /** Whether the session answers work (a render, a completion of pages) that leaves the
+             * text shown as it is: an edit made meanwhile waits for the page it brings. */
+            settling: (frame: Window) => boolean;
             /** The page's input field left focus. */
             blurred: (frame: Window) => void;
             ready: (frame: Window) => void;

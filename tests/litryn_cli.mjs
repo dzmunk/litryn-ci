@@ -173,7 +173,8 @@ const exists = (at) =>
     assert.match(lines[0], /^malformed\.litryn:1:7: /);
     assert.equal(lines[1], '    1 | \\let(x\ufffd: 1pt)');
     assert.equal(lines[2], '      |       ^');
-    // Prose that is not UTF-8 is located at its bytes, and says what Latin-1 reads them as.
+    // Each run of bytes no UTF-8 holds is a problem at its first byte, saying what Latin-1 reads
+    // it as; the document composes, each run one U+FFFD, and is written with --allow-problems.
     await fs.writeFile(
         path.join(directory, 'latin.litryn'),
         Buffer.concat([
@@ -193,6 +194,52 @@ const exists = (at) =>
     );
     assert.equal(lines[1], '    1 | \\paginate{Caf\ufffd and \\emph{na\ufffdve}}');
     assert.equal(lines[2], '      |              ^');
+    assert.match(
+        lines[3],
+        /^latin\.litryn:1:28: this text's bytes are not UTF-8: .*; did you mean `ï`\?$/,
+    );
+    assert.match(lines.at(-2), /^litryn compile: 2 problems: the document composes/);
+    assert.equal(run(['compile', 'latin.litryn', '--check', '--allow-problems']).status, 0);
+    // A run in a value is that value's error: its option is left out, the problem at the run,
+    // and the document composes. In text a run stands as one U+FFFD wherever text is set.
+    const values = [
+        ['\\document(title: "Caf\xe9")\n\\paginate{Hi}\n', 22],
+        ['\\let(greeting: "Caf\xe9")\n\\paginate{Hi}\n', 20],
+        ['\\style(body, font-family: "Ti\xe9nos")\n\\paginate(text-style: body){Hi}\n', 30],
+        ['\\style(for: \\list, marker: "\xe9")\n\\paginate{\\list{\\item{one}}}\n', 29],
+        ['\\style(for: \\heading, numbering: "\xe9{n}")\n\\paginate{\\heading{One}}\n', 35],
+        ['\\paginate{A \\link("https://ex\xe9mple.org"){link}}\n', 30],
+        ['\\paginate{\\color("sp\xe9t"){x}}\n', 21],
+        ['\\paginate{\\verb{a\xe9b}}\n', 18],
+        ['\\paginate{x\\footnote{n\xe9}}\n', 23],
+        ['\\paginate{x^{\xe9}}\n', 14],
+        ['\\paginate{\\contents\n\n\\heading{Caf\xe9}}\n', 13],
+        ['\\paginate{\\figure{\\image("river.png", alt: "a\xe9")}}\n', 46],
+    ];
+    await fs.copyFile(
+        path.resolve('examples/starters/images/river.png'),
+        path.join(directory, 'river.png'),
+    );
+    for (const [text, column] of values) {
+        await fs.writeFile(path.join(directory, 'value.litryn'), Buffer.from(text, 'latin1'));
+        const result = run(['compile', 'value.litryn', '--check']);
+        assert.equal(result.status, 3, text);
+        const problems = result.stderr.split('\n').filter((line) => /^value\.litryn:/.test(line));
+        assert.equal(problems.length, 1, `${text}\n${result.stderr}`);
+        assert.match(problems[0], /^value\.litryn:\d+:(\d+): this text's bytes are not UTF-8: /);
+        assert.equal(Number(problems[0].split(':')[2]), column, `${text}\n${result.stderr}`);
+        const allowed = run(['compile', 'value.litryn', '--check', '--allow-problems']);
+        assert.equal(allowed.status, 0, `${text}\n${allowed.stderr}`);
+    }
+    // A path naming an included file names none when it holds such a run: the document is
+    // refused, as for a missing included file, the problem at the run.
+    await fs.writeFile(
+        path.join(directory, 'include.litryn'),
+        Buffer.from('\\include("a\xe9.litryn")\n\\paginate{Hi}\n', 'latin1'),
+    );
+    const included = run(['compile', 'include.litryn', '--check', '--allow-problems']);
+    assert.equal(included.status, 3);
+    assert.match(included.stderr, /^include\.litryn:1:12: this text's bytes are not UTF-8: /);
     // A long line shows the part round the problem, cut where an ellipsis stands.
     const words = (word) => `${word} `.repeat(150);
     lines = await excerpt('long.litryn', `\\paginate{${words('ab')}\\strng{x} ${words('cd')}}\n`);
@@ -420,7 +467,12 @@ const exists = (at) =>
         await fs.readFile(path.join(directory, path.dirname(deep), 'images/river.png')),
         await fs.readFile(path.join(starters, 'images/river.png')),
     );
-    const past = `started/${Array.from({ length: 20 }, () => 'p'.repeat(250)).join('/')}/x.litryn`;
+    // Windows takes a whole path longer than a command line can carry: there, a name past the
+    // 255 characters its file systems take.
+    const past =
+        process.platform === 'win32'
+            ? `started/${'p'.repeat(300)}/x.litryn`
+            : `started/${Array.from({ length: 20 }, () => 'p'.repeat(250)).join('/')}/x.litryn`;
     result = run(['new', past]);
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /cannot write/);
@@ -441,7 +493,10 @@ const exists = (at) =>
         out += chunk;
         for (const wait of waiting.splice(0)) wait();
     });
-    watcher.stderr.on('data', (chunk) => (err += chunk));
+    watcher.stderr.on('data', (chunk) => {
+        err += chunk;
+        for (const wait of waiting.splice(0)) wait();
+    });
     const lines = () => out.split('\n').filter(Boolean);
     const line = async (count) => {
         const deadline = Date.now() + 30000;
@@ -454,6 +509,17 @@ const exists = (at) =>
         }
         return lines()[count - 1];
     };
+    // Its problems, on their own pipe, may arrive after the line that follows them.
+    const said = async (pattern) => {
+        const deadline = Date.now() + 30000;
+        while (!pattern.test(err)) {
+            assert(Date.now() < deadline, `${pattern} within 30 s: ${err}`);
+            await new Promise((resolve) => {
+                waiting.push(resolve);
+                setTimeout(resolve, 500);
+            });
+        }
+    };
     try {
         assert.match(
             await line(1),
@@ -462,7 +528,7 @@ const exists = (at) =>
         // The included file changes: a problem, said above the line, nothing written.
         await write('watched/part.litryn', '\\paginate(part){Part \\strng{one}.}\n');
         assert.match(await line(2), /: not written, exit 3, 2 pages; watching 2 files$/);
-        assert.match(err, /part\.litryn:1:22: .*did you mean `\\strong`\?/);
+        await said(/part\.litryn:1:22: .*did you mean `\\strong`\?/);
         // The input changes, by renaming a new file over it as editors save.
         await write('watched/next.litryn', '\\paginate(main){Main again.}\n');
         await fs.rename(

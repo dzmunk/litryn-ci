@@ -25,9 +25,26 @@ def anchors(text):
 # Every file the public surface and the limits are derived from (besides the contracts under docs/).
 SOURCES = (
     "src/publishing.c",
+    "src/publishing_values.c",
+    "src/publishing_styles.c",
+    "src/publishing_objects.c",
+    "src/publishing_tree.c",
+    "src/publishing_place.c",
+    "src/publishing_expand.c",
+    "src/publishing_names.c",
+    "src/publishing_plans.c",
+    "src/publishing_page_plans.c",
+    "src/publishing_box_plans.c",
+    "src/publishing_tree_plans.c",
     "src/command_names.h",
     "src/root_declaration.h",
     "src/typography.c",
+    "src/typography_blocks.c",
+    "src/typography_figure.c",
+    "src/typography_generated.c",
+    "src/typography_native.c",
+    "src/typography_styles.c",
+    "src/typography_table.c",
     "cli/compile_command.c",
     "tools/publish.mjs",
     "apps/editor/src/index.html",
@@ -48,7 +65,7 @@ def quoted(text):
 
 def surface():
     """The public surface, derived from its owners. Each name needs a code span in its contract."""
-    publishing = read("src/publishing.c")
+    publishing = "".join(read(name) for name in SOURCES if name.startswith("src/publishing"))
     html = read("apps/editor/src/index.html")
     client = read("apps/publishing/client.mjs")
     profile = read("apps/editor/host/project_profile.mjs")
@@ -57,7 +74,8 @@ def surface():
     commands += quoted(read("src/root_declaration.h"))
     commands += re.findall(r'strcmp\((?:command|child), "([a-z-]+)"\)', publishing)
     tables = re.findall(r"names\[\] = \{(.*?)\}", publishing, re.S)
-    tables += re.findall(r"keys\[\] = \{(.*?)\}", read("src/typography.c"), re.S)
+    typography = "".join(read(name) for name in SOURCES if name.startswith("src/typography"))
+    tables += re.findall(r"keys\[\] = \{(.*?)\}", typography, re.S)
     fields = quoted(" ".join(tables))
     fields += re.findall(r"^\| [a-z ]+ \| `([a-z.-]+)`", read("docs/VALUE_MATRIX.md"), re.M)
     methods = client[client.index("version: SDK_VERSION,", client.index("connectPublishing")) :]
@@ -132,7 +150,8 @@ def ui_text(root=ROOT):
                 if source[a] in "'\"`"
             ]
         elif path.suffix in {".html", ".json", ".litryn"}:
-            text = (root / name).read_text()
+            # An example may hold bytes that are not UTF-8 (examples/kept-bytes.litryn).
+            text = (root / name).read_bytes().decode("utf-8", "replace")
             text = re.sub(r"(?s)<!--.*?-->", " ", text)
             documents.append(re.sub(r"(?m)^[ \t]*-- .*$", " ", text))
     documents.append((root / "protocol/problems.txt").read_text())
@@ -301,7 +320,10 @@ def status_errors():
 
 
 def main():
+    import spec_checks
+
     errors = surface_errors() + limit_errors() + status_errors() + ui_name_errors()
+    errors += spec_checks.errors()
     files = [*ROOT.glob("*.md"), *(ROOT / "docs").glob("*.md")]
     for file in files:
         text = file.read_text()
@@ -320,8 +342,8 @@ def main():
     if errors:
         return 1
     print(
-        f"PASS local links, anchors, public surface, limits and STATUS size in {len(files)}"
-        " project documents"
+        f"PASS local links, anchors, public surface, limits, STATUS size and LANGUAGE's codes,"
+        f" claims, ranges and forms in {len(files)} project documents"
     )
     return 0
 

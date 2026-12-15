@@ -3,6 +3,7 @@
 // insertion is one ordinary Undo step and the result is plain source.
 // Explicit extension: the tests load this module in Node directly.
 import { refusal } from '../messages/say.ts';
+import { levelChanges } from './heading_source.ts';
 /** An id the editor writes: a letter, then letters and digits, hyphens between them. */
 export const label = /^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*$/;
 
@@ -77,15 +78,8 @@ function blockPlace(source: string, from: number, to: number) {
     return { start: end, end, before: eol + eol };
 }
 
-/** The selected lines, or the paragraph holding a caret (its empty line when it stands on one). */
-function linesOf(source: string, from: number, to: number) {
-    const line = lineBounds(source, from, to);
-    if (from !== to || source.slice(line.start, line.end).trim() === '') return line;
-    return paragraphBounds(source, from);
-}
-
-/** Whether `text` is an empty paragraph as the page shows it: its `\\blankline{}` marker alone. */
-export const emptyParagraph = (text: string) => /^\s*\\blankline\{\}\s*$/.test(text);
+/** Whether `text` is an empty paragraph as the page shows it: its `\\blankline` marker alone. */
+const emptyParagraph = (text: string) => /^\s*\\blankline(\(\))?\s*$/.test(text);
 
 export function checkRange(source: string, from: number, to: number) {
     if (from < 0 || to < from || to > source.length) throw Error('Invalid source selection.');
@@ -94,41 +88,74 @@ export function checkRange(source: string, from: number, to: number) {
 /** `command` in place of the line `start`..`end` (its bytes without the line break): a heading,
  * `\\contents` or `\\endnotes` ends the paragraph before it and starts a new one after it wherever
  * its lines break (LANGUAGE §12 "Paragraphs"), so it needs no blank line beside it. */
-export function ownParagraphChanges(start: number, end: number, command: string) {
+function ownParagraphChanges(start: number, end: number, command: string) {
     return [{ from: start, to: end, insert: command }];
 }
 
-/** Whole selected lines become one \list, the caret's paragraph one item of it, or a caret on
- * an empty line a skeleton. */
-export function listChanges(source: string, from: number, to: number, ordered: boolean) {
-    checkRange(source, from, to);
-    const open = ordered ? '\\list(kind: numbered){' : '\\list{';
-    const { start, end } = linesOf(source, from, to);
-    const text = source.slice(start, end);
-    if (text.trim() === '' || emptyParagraph(text))
-        return [{ from: start, to: end, insert: `${open}\n\\item{Item}\n}` }];
-    const eol = text.includes('\r\n') ? '\r\n' : '\n';
-    const lines = from === to ? [text.trim().replace(/\s*\r?\n\s*/g, ' ')] : text.split(/\r?\n/);
-    if (lines.some((line) => /[\\{}]/.test(line) || /^[ \t]*--/.test(line)))
-        throw refusal('edits.list-plain');
-    const items = lines
-        .filter((line) => line.trim() !== '')
-        .map((line) => `\\item{${line.trim()}}`);
-    return [{ from: start, to: end, insert: [open, ...items, '}'].join(eol) }];
+/** What an empty paragraph made a heading, list or quote is written as: the bytes before its caret
+ * and after it (EDITING "Empty blocks"). Text already there becomes one natively (EDITING
+ * "Paragraph kinds"). */
+const EMPTY_KINDS = {
+    heading: (level: number) => [level === 1 ? '\\heading{' : `\\heading(level: ${level}){`, '}'],
+    list: () => ['\\list{\n\\item{', '}\n}'],
+    'numbered-list': () => ['\\list(kind: numbered){\n\\item{', '}\n}'],
+    quote: () => ['\\quote{', '}'],
+} as const;
+
+export type ParagraphKind = keyof typeof EMPTY_KINDS;
+
+/** The empty heading or quote whose braces hold `at`: its kind, where its command stands and
+ * whether nothing else does in its paragraph; or null. */
+function emptyCall(source: string, at: number) {
+    let body = at,
+        end = at;
+    while (/\s/.test(source[body - 1] ?? '')) --body;
+    while (/\s/.test(source[end] ?? '')) ++end;
+    if (source[body - 1] !== '{' || source[end] !== '}') return null;
+    const { start } = lineBounds(source, body - 1, body - 1);
+    const call = /\\(heading|quote)(?:\([^(){}"\\]*\))?$/.exec(source.slice(start, body - 1));
+    if (!call) return null;
+    const from = start + call.index,
+        to = end + 1;
+    const alone =
+        /(?:^|\{)[ \t]*$/.test(source.slice(start, from)) &&
+        /^[ \t]*(?:\}|$)/.test(source.slice(to, lineBounds(source, to, to).end));
+    return { name: call[1]!, from, to, alone };
 }
 
-/** Whole selected lines, paragraphs kept, or the caret's paragraph become one \quote; a caret
- * on an empty line a skeleton. */
-export function quoteChanges(source: string, from: number, to: number) {
+/** A caret on an empty line, in an empty paragraph, or in an empty heading or quote, made an
+ * empty one of `kind` (a heading of `level`) with the caret in it; null when it
+ * stands in text or a range is selected. An empty heading made one of another level keeps its other
+ * options; one that already is what is asked changes nothing. */
+export function emptyKind(
+    source: string,
+    from: number,
+    to: number,
+    kind: ParagraphKind,
+    level = 1,
+) {
     checkRange(source, from, to);
-    const { start, end } = linesOf(source, from, to);
-    const text = source.slice(start, end);
-    if (text.trim() === '' || emptyParagraph(text))
-        return [{ from: start, to: end, insert: '\\quote{Quotation}' }];
-    if (text.split(/\r?\n/).some((line) => /[\\{}]/.test(line) || /^[ \t]*--/.test(line)))
-        throw refusal('edits.quote-plain');
-    const body = text.replace(/^\s+|\s+$/g, '');
-    return [{ from: start, to: end, insert: `\\quote{${body}}` }];
+    if (from !== to) return null;
+    const line = lineBounds(source, from, to);
+    const call = emptyCall(source, from);
+    if (call && call.name === kind) {
+        const changes = kind === 'heading' ? levelChanges(source, from, to, level) : [];
+        const moved = changes.reduce((n, c) => n + c.insert.length - (c.to - c.from), 0);
+        return { changes, caret: from + moved };
+    }
+    if (call && !call.alone) return null;
+    const place = call
+        ? { start: call.from, end: call.to }
+        : source.slice(line.start, line.end).trim() === ''
+          ? line
+          : paragraphBounds(source, from);
+    if (!call && place !== line && !emptyParagraph(source.slice(place.start, place.end)))
+        return null;
+    const [before, after] = EMPTY_KINDS[kind](level) as [string, string];
+    return {
+        changes: ownParagraphChanges(place.start, place.end, before + after),
+        caret: place.start + before.length,
+    };
 }
 
 /** A table on the caret's empty line, else after its paragraph (LANGUAGE §8): `size` is "columns x rows" (1 to 20 columns, 1 to
@@ -303,11 +330,30 @@ export function linkChanges(source: string, from: number, to: number, url: strin
     return [{ from, to, insert: `\\link("${quoted}"){${body}}` }];
 }
 
+/** The empty option list that ends a command name where the text after it would continue or
+ * attach to it (LANGUAGE "Tokens"); the native planners write the same (`LITRYN_EDIT_NAME_END`). */
+const NAME_END = '()';
+
+/**
+ * The atom `\\name` written before `source[at]`, ended by NAME_END only where what follows would
+ * continue its name (a letter or digit, or a hyphen, which a letter typed after it would join),
+ * make it qualified (a dot with a letter after it) or attach to it (`(`, `{` or `[`). Before a
+ * space, a line end, a dot ending a sentence, other punctuation, a closing brace or the end the name
+ * ends by itself; a letter later typed after such a dot ends it before the dot in the same edit (the
+ * native planners). The one rule for every atom the editor writes.
+ */
+export function atomSource(name: string, source: string, at: number) {
+    const next = source.charAt(at);
+    const needed =
+        /[A-Za-z0-9({[-]/.test(next) || (next === '.' && /[A-Za-z]/.test(source.charAt(at + 1)));
+    return `\\${name}${needed ? NAME_END : ''}`;
+}
+
 /** `\\tab` at the caret: a tab character aligned by its paragraph's stops (LANGUAGE §4). */
 export function tabChanges(source: string, from: number, to: number) {
     checkRange(source, from, to);
     if (from !== to) throw refusal('edits.no-selection');
-    return [{ from, to, insert: '\\tab ' }];
+    return [{ from, to, insert: atomSource('tab', source, to) }];
 }
 
 /** `\\-` at the caret: a discretionary hyphen, where the word may break (LANGUAGE §4). A hyphen

@@ -879,7 +879,7 @@ static bool native_proof_shapes(litryn_font_opentype *fonts, const char *proof_p
         "\\close\\move(x:1in,y:0in)\\to(x:1.25in,y:0.25in)}\n"
         "  \\path(x:2.5in,y:0.25in,stroke:(r:0,g:0,b:0)){\\move(x:0in,y:-0.125in)"
         "\\to(x:0.5in,y:0in,via:(x:0.25in,y:0.125in))}\n"
-        "  \\rectangle(x:3in,y:2.5in,width:0.25in,height:0.25in,fill:none)\n"
+        "  \\rectangle(x:3in,y:2.5in,width:0.25in,height:0.25in,fill:none,stroke:none)\n"
         "  \\frame(f,x:2in,y:1.75in,width:1.5in,height:0.5in,inset:0in,gutter:0in,columns:1)\n"
         /* A boolean outline drawn: a square with a square hole cut by \\subtract, joined with a
          * bar along its top by \\union, filled and stroked at its x and y. */
@@ -3071,7 +3071,7 @@ static bool native_proof_paragraphs(litryn_font_opentype *fonts, const char *pro
         "\n"
         "\\block(callout){One\n"
         "\n"
-        "Two\\newline{}Three}\n"
+        "Two\\newline()Three}\n"
         "\n"
         "\\block(side){Side}}\n";
     fixture f;
@@ -3171,7 +3171,7 @@ static bool native_proof_paragraphs(litryn_font_opentype *fonts, const char *pro
         "\\style(snug,fill:black,box-width:text,inset:(left:2pt,right:3pt))\n"
         "\\page(p,width:4in,height:3in,bleed:0in){\\frame(a,x:0.5in,y:0.5in,width:3in,height:1in)}"
         "\n"
-        "\\story(s,through:[a]){\\block(snug){Snug\\newline{}Wider line}}\n";
+        "\\story(s,through:[a]){\\block(snug){Snug\\newline()Wider line}}\n";
     CHECK(edges_page_svg(fonts, snug, &svg, &publication, &graph, &f));
     scene = litryn_native_publication_scene(publication);
     const litryn_native_presentation *child = NULL;

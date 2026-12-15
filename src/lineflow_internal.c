@@ -106,6 +106,7 @@ struct litryn_flow_engine
      * the paragraphs it searches. */
     bool lazy;
     litryn_vector prepared;
+    size_t prepared_count; /* Paragraphs prepared. */
 };
 
 typedef struct desired_point
@@ -218,8 +219,7 @@ static litryn_result measurements(builder *b)
         TRY(litryn_layout_from_length(run->key.size, &m.size));
         if (run->object && run->math)
         {
-            litryn_layout_unit origin;
-            TRY(litryn_layout_from_span(run->math_start, run->math_end, &origin, &m.object));
+            TRY(litryn_layout_from_span(run->math_start, run->math_end, &m.object));
             if (run->cluster_count != 1)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -323,6 +323,7 @@ static litryn_result measurements(builder *b)
 }
 
 static void candidate_at(builder *b, size_t i, size_t *scalar, litryn_typesetting_reader *reader);
+static litryn_result boundaries_index(builder *b, size_t *work);
 
 /* A lazy engine's paragraph, measured as an eager one measures it (measurements, candidates): its
  * runs' clusters within each run, each run's total checked against the one measured at once, and
@@ -388,6 +389,15 @@ static litryn_result prepare(const builder *engine, size_t paragraph)
         candidate_at(b, i, &scalar, &reader);
     }
     ((unsigned char *)b->prepared.data)[paragraph] = 1;
+    /* A search that comes to most paragraphs anyway has its boundaries found as an eager engine
+     * finds them: once half are prepared the directory costs no more than they did. */
+    if (++b->prepared_count * 2 >= b->text.paragraph_count && !b->boundaries_indexed &&
+        b->text.cluster_count)
+    {
+        size_t work = 0;
+        TRY(boundaries_index(b, &work));
+        b->work.index_steps += work;
+    }
     return LITRYN_OK;
 }
 
@@ -439,10 +449,13 @@ static size_t cluster_lower(const builder *b, size_t boundary)
         low = buckets[bucket];
         high = buckets[bucket + 1];
     }
+    /* The range lies in a paragraph or a few: the reader seeks its piece once or a few times. */
+    litryn_typesetting_reader read = litryn_typesetting_read(&b->text, LITRYN_TYPESETTING_CLUSTERS);
     while (low < high)
     {
         size_t mid = low + (high - low) / 2;
-        if (litryn_typesetting_cluster_at(&b->text, mid).logical_start < boundary)
+        if (litryn_typesetting_cluster_in(litryn_typesetting_reader_piece(&read, mid), mid)
+                .logical_start < boundary)
         {
             low = mid + 1;
         }
@@ -458,6 +471,45 @@ static size_t cluster_lower(const builder *b, size_t boundary)
  * i << shift, the last entry is the exclusive count sentinel. Its size follows the text, about one
  * bucket per four clusters (at least 256), so a lookup searches a few clusters rather than a fixed
  * fraction of the document. */
+static litryn_result boundaries_index(builder *b, size_t *work)
+{
+    b->boundary_last =
+        litryn_typesetting_cluster_at(&b->text, b->text.cluster_count - 1).logical_start;
+    const size_t wanted = b->text.cluster_count / 4 > 256 ? b->text.cluster_count / 4 : 256;
+    b->boundary_shift = 0;
+    while ((b->boundary_last >> b->boundary_shift) >= wanted)
+    {
+        ++b->boundary_shift;
+    }
+    /* Buckets 0 to last >> shift, then the sentinel: at most `wanted` plus one. */
+    const size_t count = (b->boundary_last >> b->boundary_shift) + 1;
+    TRY(litryn_vector_reserve_exact(&b->boundary_buckets, count + 1));
+    size_t *buckets = b->boundary_buckets.data;
+    size_t cluster = 0;
+    litryn_typesetting_reader reader =
+        litryn_typesetting_read(&b->text, LITRYN_TYPESETTING_CLUSTERS);
+    for (size_t bucket = 0; bucket < count; ++bucket)
+    {
+        const size_t threshold = bucket << b->boundary_shift;
+        while (cluster < b->text.cluster_count)
+        {
+            ++*work;
+            if (litryn_typesetting_cluster_in(litryn_typesetting_reader_piece(&reader, cluster),
+                                              cluster)
+                    .logical_start >= threshold)
+            {
+                break;
+            }
+            ++cluster;
+        }
+        buckets[bucket] = cluster;
+    }
+    buckets[count] = b->text.cluster_count;
+    b->boundary_buckets.length = count + 1;
+    b->boundaries_indexed = true;
+    return LITRYN_OK;
+}
+
 litryn_result litryn_flow_index_boundaries(litryn_flow_engine *b, size_t *visits)
 {
     if (!b || !visits)
@@ -470,40 +522,7 @@ litryn_result litryn_flow_index_boundaries(litryn_flow_engine *b, size_t *visits
      * every cluster. */
     if (b->text.cluster_count && !b->lazy)
     {
-        b->boundary_last =
-            litryn_typesetting_cluster_at(&b->text, b->text.cluster_count - 1).logical_start;
-        const size_t wanted = b->text.cluster_count / 4 > 256 ? b->text.cluster_count / 4 : 256;
-        b->boundary_shift = 0;
-        while ((b->boundary_last >> b->boundary_shift) >= wanted)
-        {
-            ++b->boundary_shift;
-        }
-        /* Buckets 0 to last >> shift, then the sentinel: at most `wanted` plus one. */
-        const size_t count = (b->boundary_last >> b->boundary_shift) + 1;
-        TRY(litryn_vector_reserve_exact(&b->boundary_buckets, count + 1));
-        size_t *buckets = b->boundary_buckets.data;
-        size_t cluster = 0;
-        litryn_typesetting_reader reader =
-            litryn_typesetting_read(&b->text, LITRYN_TYPESETTING_CLUSTERS);
-        for (size_t bucket = 0; bucket < count; ++bucket)
-        {
-            const size_t threshold = bucket << b->boundary_shift;
-            while (cluster < b->text.cluster_count)
-            {
-                ++work;
-                if (litryn_typesetting_cluster_in(litryn_typesetting_reader_piece(&reader, cluster),
-                                                  cluster)
-                        .logical_start >= threshold)
-                {
-                    break;
-                }
-                ++cluster;
-            }
-            buckets[bucket] = cluster;
-        }
-        buckets[count] = b->text.cluster_count;
-        b->boundary_buckets.length = count + 1;
-        b->boundaries_indexed = true;
+        TRY(boundaries_index(b, &work));
     }
     *visits = work;
     return LITRYN_OK;

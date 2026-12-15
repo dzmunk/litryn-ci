@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import {
     browserDiagnostics,
     chromeLogEntry,
@@ -168,12 +169,13 @@ export async function dragChrome(call, a, b) {
         clickCount: 1,
     });
 }
-// Controls inside closed menus or disclosure sections are opened through real clicks on what
-// opens them, outermost first, as a person would; this grants no authority. A closed container
-// is a `details` that is not open (opened by its summary) or a hidden menu (`role=menu`, opened
-// by the popup button whose ARIA controls reference names it: a menu bar's menu, a menu
-// button's list).
-const CLOSED_OPENER = `(e)=>{let closed=null;for(let n=e?.parentElement;n;n=n.parentElement){if(n.matches('details')&&!n.open)closed=n;else if(n.matches('[role=menu]')&&(n.hidden||!n.getClientRects().length))closed=n;}if(!closed)return null;return closed.matches('details')?closed.querySelector(':scope>summary'):[...document.querySelectorAll('[aria-haspopup]')].find((t)=>t.getAttribute('aria-controls')===closed.id);}`;
+// Controls inside closed menus, disclosure sections or tabs are opened through real clicks on
+// what opens them, outermost first, as a person would; this grants no authority. A closed
+// container is a `details` that is not open (opened by its summary), a hidden menu (`role=menu`,
+// opened by the popup button whose ARIA controls reference names it: a menu bar's menu, a menu
+// button's list), a hidden tab panel (opened by its tab) or a hidden disclosure body (opened by
+// the collapsed button whose ARIA controls reference names it: a Properties section's head).
+const CLOSED_OPENER = `(e)=>{const disclosure=(n)=>n.hidden&&n.id&&[...document.querySelectorAll('[aria-expanded=false][aria-controls]')].find((t)=>t.getAttribute('aria-controls')===n.id);let closed=null;for(let n=e?.parentElement;n;n=n.parentElement){if(n.matches('details')&&!n.open)closed=n;else if(n.matches('[role=menu]')&&(n.hidden||!n.getClientRects().length))closed=n;else if(n.matches('[role=tabpanel]')&&n.hidden)closed=n;else if(disclosure(n))closed=n;}if(!closed)return null;if(closed.matches('details'))return closed.querySelector(':scope>summary');const opener=closed.matches('[role=tabpanel]')?'[role=tab]':closed.matches('[role=menu]')?'[aria-haspopup]':'[aria-expanded=false]';return [...document.querySelectorAll(opener)].find((t)=>t.getAttribute('aria-controls')===closed.id);}`;
 // The events an opener's click delivers, recorded from before it until it opens what it opens:
 // what a reveal that never opens reports.
 const REVEAL_RECORD = `(()=>{const d=(e)=>e instanceof Element?e.tagName.toLowerCase()+(e.id?'#'+e.id:'')+(e.dataset.test?'['+e.dataset.test+']':''):String(e);const log=[];const at=performance.now();const note=(e)=>log.push(Math.round(performance.now()-at)+' '+e.type+' '+d(e.target)+(e.detail!=null&&e.type==='click'?' detail '+e.detail:''));const types=['pointerdown','pointerup','mousedown','mouseup','click','focusin','keydown'];for(const t of types)window.addEventListener(t,note,true);const watch=new MutationObserver((ms)=>{for(const m of ms)log.push(Math.round(performance.now()-at)+' '+m.attributeName+' '+d(m.target)+' '+m.target.getAttribute(m.attributeName))});watch.observe(document.body,{subtree:true,attributes:true,attributeFilter:['hidden','aria-expanded']});window.__litrynReveal={log,stop(){for(const t of types)window.removeEventListener(t,note,true);watch.disconnect();return{log,active:d(document.activeElement),hasFocus:document.hasFocus()}}};})()`;
@@ -312,6 +314,8 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                         Escape: '\uE00C',
                         End: '\uE010',
                         Home: '\uE011',
+                        PageUp: '\uE00E',
+                        PageDown: '\uE00F',
                         F6: '\uE036',
                         F10: '\uE03A',
                         Tab: '\uE004',
@@ -456,16 +460,22 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                     firefox: true,
                     activate: async () => {
                         await call('browsingContext.activate', { context });
-                        browser.focus(await evaluate('document.title'));
+                        await browser.focus(await evaluate('document.title'));
                     },
                     navigate: async (url) => {
-                        await browser.navigate(url);
-                        // The app updates its title to the filename while startup completes.
-                        // Match the current title in this isolated display, not a transient probe
-                        // title. Retry only window discovery; never change the keyboard engine.
+                        // The window takes the keyboard through the helper's real click. On a
+                        // browser's first, blank page it is given before the navigation and kept
+                        // through it: a click on the page starting would be a person's gesture
+                        // there, which dismisses a refusal its start shows. Later, the page's own
+                        // title names the window once it has loaded. Retry only window discovery
+                        // while the title settles; never change the keyboard engine.
+                        const blank = (await evaluate('location.href')) === 'about:blank';
+                        if (!blank) await browser.navigate(url);
+                        const title = blank ? `Litryn blank ${randomUUID()}` : null;
+                        if (title) await evaluate(`document.title=${JSON.stringify(title)}`);
                         for (let attempt = 0; ; attempt++) {
                             try {
-                                browser.focus(await evaluate('document.title'));
+                                await browser.focus(title ?? (await evaluate('document.title')));
                                 break;
                             } catch (error) {
                                 if (
@@ -476,6 +486,7 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                                 await pause(25);
                             }
                         }
+                        if (blank) await browser.navigate(url);
                     },
                     viewport: browser.viewport,
                 });
@@ -713,6 +724,8 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                     Escape: '\uE00C',
                     End: '\uE010',
                     Home: '\uE011',
+                    PageUp: '\uE00E',
+                    PageDown: '\uE00F',
                     F6: '\uE036',
                     F10: '\uE03A',
                     Tab: '\uE004',
@@ -1111,6 +1124,13 @@ export function downloadCheck(dir, before, suffix, bytes) {
     };
 }
 
+/** Removes the downloads in `dir` whose names end in `suffix`. One the browser itself renames or
+ * removes once listed (a `.crdownload` it finishes) is gone, as asked. */
+export async function clearDownloads(dir, suffix = '') {
+    for (const name of await fs.readdir(dir))
+        if (name.endsWith(suffix)) await fs.rm(path.join(dir, name), { force: true });
+}
+
 /** A check for a whole PDF download whose name ends in `suffix`: its path and bytes once one ends
  * in `%%EOF` with no partial file beside it, else null. A name the browser renames meanwhile
  * (Firefox writes under a temporary one) is not yet the download. */
@@ -1177,6 +1197,16 @@ async function setSourcePane(browser, open) {
 }
 export const openSourcePane = (browser) => setSourcePane(browser, true);
 export const closeSourcePane = (browser) => setSourcePane(browser, false);
+
+// Layers, shown by its tab until it has loaded: it loads once a frame has drawn it shown, and a
+// step that opens another tab of its panel at once (a page's row) may leave it never drawn.
+export async function openLayers(browser) {
+    await browser.reveal(hook('left.layers'));
+    await browser.clickElement(hook('left.layers'));
+    await browser.wait(() =>
+        browser.evaluate(`!document.querySelector(${jsHook('layers.panel')}).inert`),
+    );
+}
 
 // The browser-owned route redirects once to its tokenized page during load, so an evaluation
 // can land during that navigation. Only this readiness probe tolerates it.

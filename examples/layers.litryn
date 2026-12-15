@@ -10,7 +10,7 @@
   \frame(folio, x: 0.75in, y: 8.4in, width: 4.5in, height: 0.3in){\page-number}
 }
 
-\page(poster, width: 6in, height: 9in, decorations: [folios]){
+\page(poster, width: 6in, height: 9in, decorations: folios){
   \group{
     \rectangle(x: 0.5in, y: 0.5in, width: 5in, height: 4in, fill: (r: 228, g: 236, b: 244))
     \rectangle(x: 0.5in, y: 0.5in, width: 1in, height: 1in, fill: (r: 60, g: 96, b: 132))
@@ -30,7 +30,7 @@
 
 What repeats is the flow's decorations, painted first in the order it names them: the wash, then the folio. Long text adds pages, and each page repeats that order without any of it being written to source.
 
-\page(plate, decorations: [wash]){
+\page(plate, decorations: wash){
   \rectangle(x: 0.75in, y: 1.1in, width: 0.5in, height: 0.1in, fill: (r: 204, g: 104, b: 67))
 }
 

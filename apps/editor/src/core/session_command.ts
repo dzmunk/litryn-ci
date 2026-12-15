@@ -58,6 +58,9 @@ function report(s: Session, kind: string, next: Snapshot, onPage: boolean) {
          * menu under the person's next click). The source pane takes the selection either way. */
         if (!onPage) deps.events.emit('focus-source');
         deps.source.reveal(next.postSelection.from);
+        // An object's step selects that object and shows it, once its publication is read.
+        const { from, to, object } = next.postSelection;
+        if (object) deps.events.emit('history-object', { from, to, revision: next.revision });
     }
     if (next.status)
         deps.message(
@@ -142,6 +145,20 @@ export async function command(s: Session, kind: string, extra: Record<string, un
     if (READ_ONLY.includes(kind))
         while (state.current && !state.disconnected && (state.busy || state.querying))
             await waitTurn(s);
+    // Undo and Redo with no step to take once the work they waited for has landed (a key
+    // pressed with the menu item disabled, or that work adding none) do nothing and say
+    // nothing, as Word's (EDITOR_APP "Typing and Undo").
+    const history = state.current;
+    if (
+        isHistory(kind) &&
+        history &&
+        phase(s) === 'idle' &&
+        (kind === 'undo' ? history.cursor === 0 : history.cursor === history.steps)
+    ) {
+        deps.status();
+        void pump(s);
+        return null;
+    }
     const refused = refusal(s, kind, intended, shown);
     if (refused) {
         deps.message(refused);

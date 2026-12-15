@@ -21,9 +21,13 @@ function setup() {
             run: async (id: string, arg?: unknown) => {
                 ran.push({ id, arg });
                 if (id === 'properties.section') {
-                    const { key, open } = arg as { key: string; open: boolean };
-                    const others = store.get().workspace.collapsed.filter((k) => k !== key);
-                    writers.workspace.set({ collapsed: open ? others : [...others, key] });
+                    const { key, open, opens } = arg as {
+                        key: string;
+                        open: boolean;
+                        opens: boolean;
+                    };
+                    const others = store.get().workspace.toggled.filter((k) => k !== key);
+                    writers.workspace.set({ toggled: open === opens ? others : [...others, key] });
                 }
                 return { kind: 'ok' };
             },
@@ -114,7 +118,7 @@ test('a section’s open state is remembered for its kind of subject', async (ro
         JSON.stringify(ran.at(-1)),
         JSON.stringify({
             id: 'properties.section',
-            arg: { key: 'Page:Composition', open: false },
+            arg: { key: 'Page:Composition', open: false, opens: true },
         }),
         'closing a section is remembered',
     );

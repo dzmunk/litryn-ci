@@ -61,6 +61,27 @@ static bool write_name(litryn_editor_write_fn write, void *user, const char *nam
     return write_bytes(write, user, name, strlen(name));
 }
 
+static bool add_length(void *user, const void *bytes, size_t length)
+{
+    (void)bytes;
+    *(size_t *)user += length;
+    return true;
+}
+
+/* What a shared value spells, written as a name is, whole whatever its length. */
+static bool write_value(litryn_editor_write_fn write, void *user, const litryn_stop_table *stops,
+                        const litryn_publishing_value *v)
+{
+    static const unsigned char zero[8] = {0};
+    unsigned char prefix[8];
+    size_t length = 0;
+    (void)litryn_publishing_value_write(stops, v, add_length, &length);
+    encode(prefix, 8, length);
+    const size_t pad = (8 - length % 8) % 8;
+    return write(user, prefix, 8) && litryn_publishing_value_write(stops, v, write, user) &&
+           (!pad || write(user, zero, pad));
+}
+
 static void quantity(unsigned char *out, litryn_quantity_length length)
 {
     encode(out, 8, length.absolute.numerator);
@@ -1017,16 +1038,14 @@ static bool write_publishing(const litryn_publishing_report *graph,
             readers += view->value_uses[u].value == i;
         }
         memset(record, 0, LITRYN_APP_RECORD_PUBLISHING_VALUE);
-        if (!write_name(write, user, v->id))
+        if (!write_name(write, user, v->id) || !write_value(write, user, view->stops, v))
         {
             return false;
         }
         encode(record, 8, own_start(v->spelled));
         encode(record + 8, 8, own_length(v->spelled));
         encode(record + 16, 8, readers);
-        (void)litryn_publishing_value_text(view->stops, v, (char *)record + 24, 64);
-        record[87] = 0;
-        memcpy(record + 88, v->text, strlen(v->text));
+        memcpy(record + 24, v->text, strlen(v->text));
         if (!write(user, record, LITRYN_APP_RECORD_PUBLISHING_VALUE))
         {
             return false;
@@ -1257,8 +1276,114 @@ void litryn_editor_source_transport_destroy(litryn_editor_source_transport *t)
     {
         litryn_deallocate(t->allocator, t->source, t->source_capacity, 1);
         litryn_deallocate(t->allocator, t->projection, t->projection_capacity, 1);
+        litryn_deallocate(t->allocator, t->atoms, t->atom_capacity * sizeof(*t->atoms),
+                          _Alignof(litryn_source_projection_atom));
         *t = (litryn_editor_source_transport){.allocator = t->allocator};
     }
+}
+
+/* Atoms read a window at a time, as the writer and the held copy need them. */
+#define ATOM_WINDOW 64u
+
+/* Of the session's atoms and the ones the host holds, how many the two lists share at their start
+ * and, each moved by the change in units and bytes, at their end (EDITOR_APP "Source
+ * replacements"). Both 0 when nothing is held. */
+static void kept_atoms(const litryn_editor_session *s, const litryn_editor_source_transport *held,
+                       size_t units, size_t length, size_t *start, size_t *end)
+{
+    *start = *end = 0;
+    const size_t total = litryn_editor_session_projection(s).atoms;
+    const size_t old = held->atom_count;
+    litryn_source_projection_atom window[ATOM_WINDOW];
+    bool same = true;
+    while (same && *start < total && *start < old)
+    {
+        const size_t n = total - *start < ATOM_WINDOW ? total - *start : ATOM_WINDOW;
+        if (litryn_editor_session_atoms(s, *start, n, window) != LITRYN_OK)
+        {
+            *start = 0;
+            return;
+        }
+        for (size_t i = 0; same && i < n && *start < old; ++i)
+        {
+            const litryn_source_projection_atom *a = &held->atoms[*start];
+            same = a->utf16 == window[i].utf16 && a->byte == window[i].byte &&
+                   a->length == window[i].length;
+            *start += same;
+        }
+    }
+    same = true;
+    while (same && *end < total - *start && *end < old - *start)
+    {
+        const size_t left = total - *start - *end;
+        const size_t n = left < ATOM_WINDOW ? left : ATOM_WINDOW;
+        if (litryn_editor_session_atoms(s, total - *end - n, n, window) != LITRYN_OK)
+        {
+            *end = 0;
+            return;
+        }
+        for (size_t i = n; same && i-- > 0 && *end < old - *start;)
+        {
+            /* Each the same distance from the end of its own projection and source. */
+            const litryn_source_projection_atom *a = &held->atoms[old - 1 - *end];
+            same = a->utf16 + units == window[i].utf16 + held->units &&
+                   a->byte + length == window[i].byte + held->source_length &&
+                   a->length == window[i].length;
+            *end += same;
+        }
+    }
+}
+
+/* Atoms [first, first + count) as records of three words: unit, first byte, length. */
+static bool write_atoms(const litryn_editor_session *s, size_t first, size_t count,
+                        litryn_editor_write_fn write, void *user)
+{
+    litryn_source_projection_atom window[ATOM_WINDOW];
+    unsigned char records[ATOM_WINDOW * LITRYN_APP_RECORD_ATOM];
+    for (size_t at = 0; at < count;)
+    {
+        const size_t n = count - at < ATOM_WINDOW ? count - at : ATOM_WINDOW;
+        if (litryn_editor_session_atoms(s, first + at, n, window) != LITRYN_OK)
+        {
+            return false;
+        }
+        for (size_t i = 0; i < n; ++i)
+        {
+            encode(records + i * LITRYN_APP_RECORD_ATOM, 8, window[i].utf16);
+            encode(records + i * LITRYN_APP_RECORD_ATOM + 8, 8, window[i].byte);
+            encode(records + i * LITRYN_APP_RECORD_ATOM + 16, 8, window[i].length);
+        }
+        if (!write(user, records, n * LITRYN_APP_RECORD_ATOM))
+        {
+            return false;
+        }
+        at += n;
+    }
+    return true;
+}
+
+/* The session's atoms held whole, as the host now holds them; false (none held) when they cannot
+ * be. */
+static bool hold_atoms(litryn_editor_source_transport *t, const litryn_editor_session *s)
+{
+    const size_t total = litryn_editor_session_projection(s).atoms;
+    if (total > t->atom_capacity)
+    {
+        litryn_deallocate(t->allocator, t->atoms, t->atom_capacity * sizeof(*t->atoms),
+                          _Alignof(litryn_source_projection_atom));
+        t->atoms = NULL;
+        t->atom_capacity = 0;
+        if (total > SIZE_MAX / sizeof(*t->atoms) ||
+            litryn_allocate(t->allocator, total * sizeof(*t->atoms),
+                            _Alignof(litryn_source_projection_atom),
+                            (void **)&t->atoms) != LITRYN_OK)
+        {
+            return false;
+        }
+        t->atom_capacity = total;
+    }
+    t->atom_count = total;
+    return litryn_editor_session_atoms(s, 0, total, t->atoms) == LITRYN_OK;
 }
 
 /* A copy of `length` bytes in *held, grown to fit; false (and nothing held) when it cannot be. */
@@ -1372,7 +1497,18 @@ typedef struct sections_view
     size_t buffer_length, length;
     const litryn_live_piece *pieces;
     size_t piece_count;
+    /* Gives a piece without bytes its bytes as a writer reaches it (litryn_live_piece_bytes),
+     * letting go those it gave before; NULL: every piece holds its bytes. */
+    litryn_editor_session *fill;
 } sections_view;
+
+/* Whether piece k holds its bytes, given them when it has none. */
+static bool piece_ready(const sections_view *v, size_t k)
+{
+    return v->pieces[k].bytes || !v->pieces[k].length ||
+           (v->fill && litryn_editor_session_piece_bytes(v->fill, k) == LITRYN_OK &&
+            v->pieces[k].bytes);
+}
 
 /* Where the last sections_at stopped: its piece, and the bytes of the pieces before it. A caller
  * reading in increasing order passes the pieces once; an earlier offset starts again. */
@@ -1381,11 +1517,13 @@ typedef struct sections_cursor
     size_t piece, before;
 } sections_cursor;
 
-/* The bytes of [at, at + n), which lie in one piece or in the buffer between two; NULL when they
- * do not, or lie in a piece written encoded. */
-static const unsigned char *sections_at(const sections_view *v, sections_cursor *c, size_t at,
-                                        size_t n)
+/* Whether [at, at + n) lies in one piece not written encoded or in the buffer between two, and
+ * where its bytes are: NULL in a piece whose retained bytes are released
+ * (litryn_live_restore_units). */
+static bool sections_find(const sections_view *v, sections_cursor *c, size_t at, size_t n,
+                          const unsigned char **bytes)
 {
+    *bytes = NULL;
     if (c->piece && at < v->pieces[c->piece - 1].at + v->pieces[c->piece - 1].length)
     {
         *c = (sections_cursor){0};
@@ -1395,20 +1533,38 @@ static const unsigned char *sections_at(const sections_view *v, sections_cursor 
         const litryn_live_piece *p = &v->pieces[c->piece];
         if (at >= p->at && at < p->at + p->length)
         {
-            return !p->base64 && n <= p->length - (at - p->at) ? p->bytes + (at - p->at) : NULL;
+            if (p->base64 || n > p->length - (at - p->at))
+            {
+                return false;
+            }
+            *bytes = p->bytes ? p->bytes + (at - p->at) : NULL;
+            return true;
         }
         if (p->at >= at)
         {
             if (n > p->at - at)
             {
-                return NULL;
+                return false;
             }
             break;
         }
         c->before += p->length;
     }
     const size_t offset = at - c->before;
-    return offset <= v->buffer_length && n <= v->buffer_length - offset ? v->buffer + offset : NULL;
+    if (offset > v->buffer_length || n > v->buffer_length - offset)
+    {
+        return false;
+    }
+    *bytes = v->buffer + offset;
+    return true;
+}
+
+/* The bytes of [at, at + n) (sections_find); NULL when they are not there or are released. */
+static const unsigned char *sections_at(const sections_view *v, sections_cursor *c, size_t at,
+                                        size_t n)
+{
+    const unsigned char *bytes;
+    return sections_find(v, c, at, n, &bytes) ? bytes : NULL;
 }
 
 /* A piece's bytes as they are written out: its own, or the base64 of them (4 characters a 3
@@ -1491,7 +1647,7 @@ static bool sections_stream(const sections_view *v, litryn_editor_write_fn write
         logical = end;
         if (k < v->piece_count)
         {
-            if (!piece_write(&v->pieces[k], write, user, NULL))
+            if (!piece_ready(v, k) || !piece_write(&v->pieces[k], write, user, NULL))
             {
                 return false;
             }
@@ -1658,10 +1814,12 @@ static bool section_wire(litryn_editor_section_transport *t, const sections_view
                 continue;
             }
             const size_t old = entries + o - 1;
-            const unsigned char *unit = sections_at(v, &cursor, offset[i], lengths[i]);
-            if (!unit || (t->verify && (!t->last || offset[old] > t->last_length ||
-                                        lengths[i] > t->last_length - offset[old] ||
-                                        memcmp(unit, t->last + offset[old], lengths[i]))))
+            /* A reference needs no bytes but verify's. */
+            const unsigned char *unit = NULL;
+            const bool there = sections_find(v, &cursor, offset[i], lengths[i], &unit);
+            if (!there || (t->verify && (!unit || !t->last || offset[old] > t->last_length ||
+                                         lengths[i] > t->last_length - offset[old] ||
+                                         memcmp(unit, t->last + offset[old], lengths[i]))))
             {
                 ++t->verify_failures;
                 failed = true;
@@ -1705,7 +1863,8 @@ static bool section_wire(litryn_editor_section_transport *t, const sections_view
             const size_t size = (size_t)be64(directory + i * 16 + 8);
             if (!matches[i])
             {
-                if (!sections_at(v, &cursor, at, size))
+                const unsigned char *unit; /* Bytes a piece is given as it is written. */
+                if (!sections_find(v, &cursor, at, size, &unit))
                 {
                     failed = true;
                     break;
@@ -1775,10 +1934,27 @@ static bool wire_write(const litryn_editor_section_transport *t, const sections_
         const size_t size = (size_t)be64(directory + i * 16 + 8);
         if (!t->matches[i] && size)
         {
-            const unsigned char *unit = sections_at(v, &cursor, at, size);
-            if (!unit)
+            const unsigned char *unit = NULL;
+            if (!sections_find(v, &cursor, at, size, &unit))
             {
                 return false;
+            }
+            /* A piece given its bytes here: the run so far is written first, since giving them
+             * may let go the bytes it lies in. */
+            if (!unit)
+            {
+                if (run_length && !write(user, run, run_length))
+                {
+                    return false;
+                }
+                run = NULL;
+                run_length = 0;
+                const size_t k = cursor.piece;
+                if (k >= v->piece_count || !piece_ready(v, k) ||
+                    !sections_find(v, &cursor, at, size, &unit) || !unit)
+                {
+                    return false;
+                }
             }
             if (run && unit == run + run_length)
             {
@@ -1901,25 +2077,28 @@ static size_t padded(size_t length)
     return length + (8 - length % 8) % 8;
 }
 
+/* Problems read from the session's list at a time. */
+#define PROBLEM_WINDOW 64
+
 /* The problem records, LITRYN_APP_RECORD_PROBLEM bytes each, in windows of the session's list;
  * then each one's note (litryn_editor_session_problem_note), its bytes padded to eight, in the
- * same order. */
+ * same order. The window is the caller's: one is enough of its frame (VALIDATION "Stack"). */
 static bool write_problems(const litryn_editor_session *s, const litryn_live_report *report,
-                           size_t count, litryn_editor_write_fn write, void *user)
+                           size_t count, litryn_editor_problem problems[PROBLEM_WINDOW],
+                           litryn_editor_write_fn write, void *user)
 {
-    litryn_editor_problem problems[64];
-    unsigned char bytes[64 * LITRYN_APP_RECORD_PROBLEM];
+    unsigned char record[LITRYN_APP_RECORD_PROBLEM];
     char note[LITRYN_EDITOR_PROBLEM_NOTE_BYTES + 8];
     for (size_t at = 0; at < count;)
     {
-        const size_t got = litryn_editor_session_problems_from(s, report, at, problems, 64);
+        const size_t got =
+            litryn_editor_session_problems_from(s, report, at, problems, PROBLEM_WINDOW);
         if (!got || got > count - at)
         {
             return false;
         }
         for (size_t i = 0; i < got; ++i)
         {
-            unsigned char *record = bytes + i * LITRYN_APP_RECORD_PROBLEM;
             encode(record, 8, problems[i].code);
             encode(record + 8, 8, problems[i].from);
             encode(record + 16, 8, problems[i].to);
@@ -1938,16 +2117,17 @@ static bool write_problems(const litryn_editor_session *s, const litryn_live_rep
             encode(record + 72, 8,
                    litryn_editor_session_problem_note(s, &problems[i], note,
                                                       LITRYN_EDITOR_PROBLEM_NOTE_BYTES));
-        }
-        if (!write(user, bytes, got * LITRYN_APP_RECORD_PROBLEM))
-        {
-            return false;
+            if (!write(user, record, sizeof(record)))
+            {
+                return false;
+            }
         }
         at += got;
     }
     for (size_t at = 0; at < count;)
     {
-        const size_t got = litryn_editor_session_problems_from(s, report, at, problems, 64);
+        const size_t got =
+            litryn_editor_session_problems_from(s, report, at, problems, PROBLEM_WINDOW);
         if (!got || got > count - at)
         {
             return false;
@@ -1995,6 +2175,12 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
         kept_ends(sources->projection, sources->projection_length, projection.text,
                   projection.text_bytes, true, &text_start, &text_end);
     }
+    size_t atoms_start = 0, atoms_end = 0;
+    if (replaces)
+    {
+        kept_atoms(s, sources, projection.utf16_length, whole_length, &atoms_start, &atoms_end);
+    }
+    const size_t atoms_sent = projection.atoms - atoms_start - atoms_end;
     const unsigned char *source = whole + source_start;
     const size_t source_length = whole_length - source_start - source_end;
     const unsigned char *text = projection.text + text_start;
@@ -2009,10 +2195,12 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
                                     .length = snapshot.piece_count ? snapshot.sections_length
                                                                    : snapshot.html_length,
                                     .pieces = snapshot.pieces,
-                                    .piece_count = snapshot.piece_count};
+                                    .piece_count = snapshot.piece_count,
+                                    .fill = s};
     const litryn_u64 sections_generation = snapshot.sections_generation;
     /* Sections go out as the wire's literal units, or whole from the buffer and the retained
-     * units it refers to: neither is copied into one buffer first. */
+     * units it refers to: neither is copied into one buffer first. A packet unit without its bytes
+     * is made as the writer reaches it (piece_ready). */
     bool wired = false;
     bool pieced = false;
     if (transport && complete.length && section_wire(transport, &complete, &snapshot))
@@ -2037,13 +2225,14 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     }
     /* Every problem, read in windows (DEVELOPMENT "No artificial limits"): counted here, written in
      * order below. */
-    litryn_editor_problem problems[64];
+    litryn_editor_problem problems[PROBLEM_WINDOW];
     size_t problem_count = 0;
     size_t notes_length = 0; /* Their notes, each padded to eight. */
     char note[LITRYN_EDITOR_PROBLEM_NOTE_BYTES];
-    for (size_t got = 64; got == 64; problem_count += got)
+    for (size_t got = PROBLEM_WINDOW; got == PROBLEM_WINDOW; problem_count += got)
     {
-        got = litryn_editor_session_problems_from(s, report, problem_count, problems, 64);
+        got =
+            litryn_editor_session_problems_from(s, report, problem_count, problems, PROBLEM_WINDOW);
         for (size_t i = 0; i < got; ++i)
         {
             notes_length +=
@@ -2087,7 +2276,8 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     const bool schema =
         operation == LITRYN_APP_OP_COMMAND_SCHEMA || operation == LITRYN_APP_OP_OUTLINE ||
         operation == LITRYN_APP_OP_EXPLAIN || operation == LITRYN_APP_OP_LIBRARY_STATE ||
-        operation == LITRYN_APP_OP_PARAGRAPH_SETTINGS || operation == LITRYN_APP_OP_VALUE_GIVEN;
+        operation == LITRYN_APP_OP_PARAGRAPH_SETTINGS || operation == LITRYN_APP_OP_VALUE_GIVEN ||
+        operation == LITRYN_APP_OP_TEXT_OBJECTS;
     const size_t schema_length = schema && facts ? facts->length : 0;
     const size_t facts_length = !schema && facts ? facts->length : 0;
     if ((facts && !schema &&
@@ -2173,6 +2363,10 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     }
     /* The frame's length is four bytes: a representation width, not a budget (DEVELOPMENT "No
      * artificial limits"). Every part is checked against what remains, so the sum cannot wrap. */
+    if (atoms_sent > UINT32_MAX / LITRYN_APP_RECORD_ATOM)
+    {
+        return false;
+    }
     const size_t parts[] = {preflight_length,
                             proof_length,
                             facts_length,
@@ -2183,6 +2377,7 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
                             LITRYN_APP_RESPONSE_HEADER,
                             source_length,
                             text_length,
+                            atoms_sent * LITRYN_APP_RECORD_ATOM,
                             snapshot.html_length,
                             diagnostic,
                             problem_count * LITRYN_APP_RECORD_PROBLEM,
@@ -2308,6 +2503,10 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     {
         encode(header + 4 + i * 8, 8, fields[i]);
     }
+    encode(header + 4 + (size_t)LITRYN_APP_FIELD_HISTORY_OBJECT * 8, 8, receipt->history_object);
+    encode(header + 4 + (size_t)LITRYN_APP_FIELD_ATOMS_KEPT_START * 8, 8, atoms_start);
+    encode(header + 4 + (size_t)LITRYN_APP_FIELD_ATOMS_KEPT_END * 8, 8, atoms_end);
+    encode(header + 4 + (size_t)LITRYN_APP_FIELD_ATOM_COUNT * 8, 8, atoms_sent);
     /* The kept end's units are what the kept start and the carried text leave. */
     const size_t units_start = replaces ? utf16_units(projection.text, text_start) : 0;
     const size_t units_end =
@@ -2320,7 +2519,7 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     }
     const litryn_u64 settings[] = {
         cp->present, cp->optimized,
-        /* 0 start, 1 justify, 2 center, 3 end, 4 center-justify, 5 full-justify
+        /* 0 start, 1 justify, 2 center, 3 end, 4 center-justify, 5 full-justify, 6 end-justify
          * (litryn_composition_value). */
         (litryn_u64)litryn_composition_value(cp, LITRYN_COMPOSITION_ALIGNMENT), cp->hyphenation,
         /* Each range's min, desired and max as absolute signed parts, two's complement. */
@@ -2433,11 +2632,12 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     }
     const bool sent = write(user, header, sizeof(header)) && write(user, source, source_length) &&
                       write(user, text, text_length) &&
+                      write_atoms(s, atoms_start, atoms_sent, write, user) &&
                       (wired    ? wire_write(transport, &complete, write, user)
                        : pieced ? sections_stream(&complete, write, user)
                                 : write(user, snapshot.html, snapshot.html_length)) &&
                       (!diagnostic || write(user, report->document.diagnostic, diagnostic)) &&
-                      write_problems(s, report, problem_count, write, user) &&
+                      write_problems(s, report, problem_count, problems, write, user) &&
                       write(user, composition.language.text, composition.language.length) &&
                       write(user, line_bytes, report->line_usage_count * LITRYN_APP_RECORD_LINE) &&
                       (!graph || write_publishing(graph, view, write, user)) &&
@@ -2463,9 +2663,12 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
             hold_copy(sources->allocator, &sources->source, &sources->source_capacity, whole,
                       whole_length) &&
             hold_copy(sources->allocator, &sources->projection, &sources->projection_capacity,
-                      projection.text, projection.text_bytes);
+                      projection.text, projection.text_bytes) &&
+            hold_atoms(sources, s);
         sources->source_length = sources->held ? whole_length : 0;
         sources->projection_length = sources->held ? projection.text_bytes : 0;
+        sources->units = sources->held ? projection.utf16_length : 0;
+        sources->atom_count = sources->held ? sources->atom_count : 0;
     }
     return sent;
 }

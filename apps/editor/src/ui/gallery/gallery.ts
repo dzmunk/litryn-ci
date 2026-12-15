@@ -5,6 +5,7 @@ import * as kit from '../kit';
 import { buttonsGroup } from './buttons';
 import { checksGroup } from './checks';
 import { fieldsGroup } from './fields';
+import { formattingGroup } from './formatting';
 import type { Say } from './frame';
 import { listsGroup } from './lists';
 import { newControlsGroup, statusGroup } from './new_controls';
@@ -60,8 +61,11 @@ export function showKitGallery() {
         listsGroup(say),
         noticesGroup(say),
         newControlsGroup(say),
+        formattingGroup(say),
         statusGroup(say, toasts),
         toasts.root,
     );
-    document.body.replaceChildren(main);
+    // The gallery takes the page's place; the stylesheet, at the page's end, stays.
+    for (const child of [...document.body.children]) if (child.localName !== 'link') child.remove();
+    document.body.prepend(main);
 }

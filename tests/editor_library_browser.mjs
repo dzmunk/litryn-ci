@@ -48,9 +48,10 @@ try {
         const click = (selector) =>
             b.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
         // The composed pages: line counts and glyph runs, which recomposition changes.
+        // The pages as painted, without the caret and selection the page draws over them.
         const paint = () =>
             b.evaluate(
-                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-lines]')].map((e)=>e.dataset.lines+':'+e.innerHTML).join('|')`,
+                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-lines]')].map((e)=>{const c=e.cloneNode(true);c.querySelectorAll('[data-native-edit]').forEach((n)=>n.remove());return e.dataset.lines+':'+c.innerHTML}).join('|')`,
             );
         stage = 'examples';
         await ready();

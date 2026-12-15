@@ -151,6 +151,9 @@ def test(build_dir: Path, profile: str, jobs: int, *, wasm: dict | None = None) 
     label = PROFILE_LABELS[profile]
     if label is not None:
         args.extend(["-L", label])
+    # The CI mirror leaves the release_only tests to the full matrix (VALIDATION "CI mirror").
+    if os.environ.get("LITRYN_CI_EXCLUDE"):
+        args.extend(["-LE", os.environ["LITRYN_CI_EXCLUDE"]])
     if wasm is not None:
         args.append("--verbose")  # Retain the actual emulator command for every test.
     inventory = subprocess.run(
@@ -355,7 +358,20 @@ def editor_app(build_root: Path, jobs: int, suite: str, browser: str) -> None:
             "--target",
             "litryn_editor_worker",
             "litryn_native_paint_tests",
+            "litryn_reader_tests",
             "litryn",
+        ]
+    )
+    # The compiled reader against the native one, which only a tree with its assets registers.
+    run_tests(
+        [
+            require("ctest"),
+            "--test-dir",
+            str(worker_build),
+            "-L",
+            "^reader$",
+            "--output-on-failure",
+            "--no-tests=error",
         ]
     )
     worker = worker_build / "litryn_editor_worker"
@@ -586,6 +602,14 @@ def editor_browser(build_root: Path, jobs: int, browser: str) -> None:
 
 # Tests the sanitizer lane must hold: an inventory without one refuses the lane.
 SANITIZED_TESTS = ("litryn.image_fuzz", "litryn.raster_png")
+# The range planner's files, one planner part sharing authored_edit_range_internal.h.
+RANGE_PLANNER = (
+    "authored_edit_range.c",
+    "authored_edit_range_flow.c",
+    "authored_edit_range_break.c",
+    "authored_edit_range_join.c",
+    "authored_edit_range_text.c",
+)
 
 
 def sanitizer(build_root: Path, jobs: int) -> None:
@@ -708,6 +732,8 @@ DISPLAY_CONSUMERS = {
     "native_gap.h",
     "text_display.c",
     "text_display.h",
+    "text_display_internal.h",
+    "text_display_signature.c",
     "text_layout.c",
     "text_layout.h",
     "render_frame.c",
@@ -723,6 +749,8 @@ DISPLAY_CONSUMERS = {
     "text_svg_pdf_order.c",
     "text_svg_publication.c",
     "compile_command.c",
+    "plan_stores.c",
+    "plan_stores.h",
     "publication_compile.c",
     "publication_compile.h",
     "font_outline.c",
@@ -742,11 +770,17 @@ DISPLAY_CONSUMERS = {
     "native_scene_facts.c",
     "native_publication.c",
     "native_publication.h",
+    "native_publication_internal.h",
+    "native_publication_keys.c",
+    "native_publication_flow.c",
+    "native_publication_output.c",
     "native_policy.c",
     "native_policy.h",
     "font_catalogue.c",
     "font_catalogue.h",
     "live_session.c",
+    "live_session_format.c",
+    "live_session_internal.h",
     "editor_worker.c",
     "forward_targets.c",
     "forward_targets.h",
@@ -869,6 +903,11 @@ def module_check() -> None:
         "src/source_projection.c",
         "src/source_history.c",
         "app/editor_session.c",
+        "app/editor_session_publishing.c",
+        "app/editor_session_objects.c",
+        "app/editor_session_styles.c",
+        "app/editor_session_queries.c",
+        "app/editor_session_library.c",
         "app/editor_response.c",
     ):
         body = (ROOT / name).read_text()
@@ -928,7 +967,7 @@ def module_check() -> None:
             "authored_edit_paragraph.c",
             "authored_edit_structure.c",
             "authored_edit_format.c",
-            "authored_edit_range.c",
+            *RANGE_PLANNER,
             "authored_plan.c",
         }:
             raise SystemExit(f"plan construction facts exposed outside planners: {path}")
@@ -1039,9 +1078,12 @@ def module_check() -> None:
         # Integer trigonometry, a leaf: a slant's exact tangent, resolved once with its angle.
         ROOT / "src/affine.h",
         ROOT / "include/litryn/vector.h",
+        # The builder's parts share its private state and their calls into each other.
+        ROOT / "src/typography_internal.h",
     }
-    if dependencies(ROOT / "src/typography.c") - allowed_typography:
-        raise SystemExit("typography acquired an editing/host/storage dependency")
+    for path in [*(ROOT / "src").glob("typography*.c"), ROOT / "src/typography_internal.h"]:
+        if dependencies(path) - allowed_typography:
+            raise SystemExit(f"typography acquired an editing/host/storage dependency: {path}")
     for path in (ROOT / "src").glob("*.c"):
         if (
             path.name in frontend
@@ -1470,6 +1512,7 @@ def module_check() -> None:
             "affine.c",
             "path_geometry.c",
             "publishing.c",
+            "publishing_place.c",
             "line_reconstruct.c",
             "line_reconstruct.h",
             "line_discretionary.c",
@@ -1824,7 +1867,8 @@ def module_check() -> None:
             "layout_unit.c",
             "path_geometry.c",
             "page_geometry.c",
-            "publishing.c",
+            "publishing_place.c",
+            "publishing_tree_plans.c",
             "justification_internal.c",
             "paragraph_score.c",
         }:
@@ -2209,20 +2253,92 @@ def module_check() -> None:
             "pdf.h",
             "png_header.h",
         },
-        "publishing.c": {
+        # The publishing graph: its parts share publishing_internal.h, the graph's private state
+        # and the calls they make into each other.
+        "publishing_internal.h": {
             "publishing.h",
-            "integer_ratio.h",
-            "layout_unit.h",
-            "library.h",
+            # A list option's one reader (litryn_publish_list): a sequence or one bare item.
             "authored_value.h",
-            "litryn/vector.h",
-            "litryn/syntax.h",
             "command_names.h",
             "command_value.h",
             "parser_cursor.h",
+        },
+        "publishing.c": {
+            "publishing.h",
+            "publishing_internal.h",
+            "layout_unit.h",
+            "library.h",
+            "litryn/vector.h",
+            "litryn/syntax.h",
             "presentation_value.h",
             "root_declaration.h",
             "color_value.h",
+            # A shadow's and a glow's grid: their pixels are bounded where the option is located.
+            "effect_raster.h",
+            # Each option's words, where a `\\let` named like one is an error (LANGUAGE §12).
+            "value_matrix.h",
+            # Each hint's and warning's text, from the one problem catalogue.
+            "problem_text.h",
+        },
+        "publishing_values.c": {
+            "publishing_internal.h",
+            "authored_value.h",
+            "color_value.h",
+            "command_value.h",
+            "library.h",
+            "litryn/vector.h",
+            "value_matrix.h",
+        },
+        "publishing_styles.c": {
+            "publishing_internal.h",
+            "authored_value.h",
+            "color_value.h",
+            "litryn/vector.h",
+            "parser_cursor.h",
+            "presentation_value.h",
+        },
+        "publishing_objects.c": {
+            "publishing_internal.h",
+            "authored_value.h",
+            "color_value.h",
+            "library.h",
+            "litryn/vector.h",
+            # A placed PDF's page: its box is its natural size, read as the image is declared.
+            "pdf.h",
+            "presentation_value.h",
+        },
+        "publishing_tree.c": {
+            "publishing_internal.h",
+            "color_value.h",
+            "command_value.h",
+            "library.h",
+            "litryn/vector.h",
+            "parser_cursor.h",
+        },
+        "publishing_place.c": {
+            "publishing_internal.h",
+            "integer_ratio.h",
+            "layout_unit.h",
+            "library.h",
+            "litryn/vector.h",
+            # A shape in text is keyed by its spelling's digest (litryn_publishing_drawn_key).
+            "resource_digest.h",
+        },
+        "publishing_expand.c": {
+            "publishing_internal.h",
+            "library.h",
+            "litryn/vector.h",
+            "presentation_value.h",
+        },
+        "publishing_names.c": {
+            "publishing_internal.h",
+            "authored_value.h",
+            "color_value.h",
+            "command_value.h",
+            "library.h",
+            "litryn/vector.h",
+            "presentation_value.h",
+            "value_matrix.h",
             # A PNG's or JPEG's header, leaves: an image's natural size is its pixels at their
             # stored resolution, read when the graph locates its file, without decoding.
             "png_header.h",
@@ -2232,14 +2348,35 @@ def module_check() -> None:
             "pdf.h",
             # A placed SVG: its natural size and refusals, read whole, as a PDF's page is.
             "svg.h",
-            # A shadow's and a glow's grid: their pixels are bounded where the option is located.
-            "effect_raster.h",
-            # A shape in text is keyed by its spelling's digest (litryn_publishing_drawn_key).
-            "resource_digest.h",
-            # Each option's words, where a `\\let` named like one is an error (LANGUAGE §12).
+        },
+        "publishing_plans.c": {
+            "publishing_internal.h",
+            "library.h",
+            "litryn/vector.h",
+            "parser_cursor.h",
+            "presentation_value.h",
+        },
+        "publishing_page_plans.c": {
+            "publishing_internal.h",
+            "color_value.h",
+            "command_names.h",
+            "litryn/vector.h",
+            "parser_cursor.h",
+            "presentation_value.h",
+        },
+        "publishing_box_plans.c": {
+            "publishing_internal.h",
+            "color_value.h",
+            "library.h",
+            "litryn/vector.h",
+        },
+        "publishing_tree_plans.c": {
+            "publishing_internal.h",
+            "color_value.h",
+            "command_names.h",
+            "integer_ratio.h",
+            "litryn/vector.h",
             "value_matrix.h",
-            # Each hint's and warning's text, from the one problem catalogue.
-            "problem_text.h",
         },
         "png_header.h": {"litryn/result.h"},
         # A PNG's eXIf orientation is read as a JPEG's is.
@@ -2391,7 +2528,9 @@ def module_check() -> None:
         },
         # turn_map.h: a rule on a line bent onto a path is told from a turned cell's by its glyphs'
         # one map, read by the arithmetic that placed them.
-        "text_display.c": {"text_display.h", "turn_map.h"},
+        "text_display_internal.h": {"text_display.h"},
+        "text_display.c": {"text_display_internal.h", "turn_map.h"},
+        "text_display_signature.c": {"text_display_internal.h"},
         "text_layout.h": {"text_display.h", "document_config.h", "composition_diagnostics.h"},
         "text_layout.c": {
             "text_layout.h",
@@ -2781,13 +2920,27 @@ def dead_check(build_root: Path, jobs: int) -> None:
     )
     build(tree, jobs)
     run([sys.executable, "tools/dead_code.py", "--build", str(tree)])
+    # The only gated tree that builds the token and syntax dumps runs their tests.
+    run_tests(
+        [
+            require("ctest"),
+            "--test-dir",
+            str(tree),
+            "-R",
+            r"^litryn\.(lex|parse)_dump$",
+            "--output-on-failure",
+            "--no-tests=error",
+        ]
+    )
 
 
 def current_state_check() -> None:
-    """Code, tests and contracts cite current contracts, never development history, and the
-    documents' check of editor names passes what the editor shows and fails what it does not."""
+    """Code, tests and contracts cite current contracts, never development history, the
+    documents' check of editor names passes what the editor shows and fails what it does not, and
+    LANGUAGE's drift checks fail the drift each names."""
     run([sys.executable, "tools/test_current_state.py"])
     run([sys.executable, "tools/test_check_docs.py"])
+    run([sys.executable, "tools/test_spec_checks.py"])
     run([sys.executable, "tools/current_state.py"])
 
 
@@ -2847,10 +3000,12 @@ def edit_module_check(dependencies, reachable) -> None:
         "context": set(),
     }
     private = ROOT / "src/authored_edit_private.h"
-    implementation = {ROOT / "src" / name for name in names.values()}
+    range_files = {ROOT / "src" / name for name in RANGE_PLANNER}
+    range_header = ROOT / "src/authored_edit_range_internal.h"
+    implementation = {ROOT / "src" / name for name in names.values()} | range_files
     headers = {
         ROOT / "src" / f"authored_edit_{part}.h"
-        for part in ("private", "context", "text", "structure", "format")
+        for part in ("private", "context", "text", "structure", "format", "range_internal")
     }
     for path in [
         *reachable,
@@ -2870,7 +3025,8 @@ def edit_module_check(dependencies, reachable) -> None:
             "authored_edit_structure.c",
             "authored_edit_paragraph.c",
             "authored_edit_format.c",
-            "authored_edit_range.c",
+            *RANGE_PLANNER,
+            "authored_edit_range_internal.h",
         }
         if construction in closure and path.name not in planners:
             raise SystemExit(f"plan construction layout leaked to {path}")
@@ -2880,7 +3036,7 @@ def edit_module_check(dependencies, reachable) -> None:
     format_users = {
         format_header,
         ROOT / "src/authored_edit_format.c",
-        ROOT / "src/authored_edit_range.c",
+        *range_files,
     }
     sources = [
         *reachable,
@@ -2898,7 +3054,9 @@ def edit_module_check(dependencies, reachable) -> None:
         text = re.sub(r"/\*.*?\*/|//[^\n]*", "", path.read_text(), flags=re.S)
         if path not in format_users and re.search(r"\blitryn_edit_format_\w+\s*\(", text):
             raise SystemExit(f"fixed-scope mechanics called outside owning planners: {path}")
-        if path.name != "authored_edit_range.c" and (
+        if range_header in closure and path not in range_files:
+            raise SystemExit(f"range implementation layout leaked to {path}")
+        if path not in range_files | {range_header} and (
             re.search(
                 r"\b(?:struct|enum)\s+(?:litryn_authored_format_range|format_paragraph|"
                 r"document_splice_facts|splice_edge|range_text_intention)\s*\{",
@@ -2908,6 +3066,7 @@ def edit_module_check(dependencies, reachable) -> None:
         ):
             raise SystemExit(f"range implementation layout leaked to {path}")
     texts = {part: (ROOT / "src" / name).read_text() for part, name in names.items()}
+    texts["range"] = "".join((ROOT / "src" / name).read_text() for name in RANGE_PLANNER)
     texts = {
         part: re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S) for part, text in texts.items()
     }

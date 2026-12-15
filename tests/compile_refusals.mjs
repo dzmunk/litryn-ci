@@ -619,6 +619,32 @@ try {
         located(2, 1, 'Lua setup refused'),
         '--evaluate',
     );
+    // What text cannot hold where it is written, at its bytes.
+    await refuses(
+        'empty-paragraph-in-heading',
+        '\\paginate(s){\n\\heading{One\\blankline}\n}\n',
+        3,
+        located(2, 13, 'this does not belong here'),
+    );
+    // A heading with no text keeps its number and has no contents entry or bookmark.
+    {
+        const input = await file(
+            'empty-heading.litryn',
+            '\\style(for: \\heading(level: 1), numbering: "{n}")\n\\paginate(s){\\contents\n\n' +
+                '\\heading{One}\n\n\\heading{}\n\n\\heading{Three}\n}\n',
+        );
+        const output = path.join(directory, 'empty-heading.pdf');
+        const made = compile(input, '-o', output, '--pdf-uncompressed');
+        assert.equal(made.status, 0, made.stderr);
+        const pdf = await fs.readFile(output, 'latin1');
+        const titles = [...pdf.matchAll(/\/Title <FEFF([0-9A-F]+)>/g)].map(([, hex]) =>
+            hex.replace(/.{4}/g, (unit) => String.fromCharCode(parseInt(unit, 16))),
+        );
+        assert.deepEqual(titles, ['1 One', '3 Three']);
+        // Lines of text: the contents' two and the three headings', the empty one its number.
+        const lines = new Set(pdfGlyphs(await fs.readFile(output)).map((glyph) => glyph.y));
+        assert.equal(lines.size, 5);
+    }
 
     // A negative page width is a value its option does not take, at the value: the page stands
     // in left out with it, one problem.
@@ -668,7 +694,7 @@ try {
         const input = await file(
             'shared-text.litryn',
             '\\let(edition: "Third edition", year: 2026, card: (width: 30mm, height: 20mm))\n' +
-                '\\paginate(p){The \\edition{} of \\year, \\year{} copies.}\n' +
+                '\\paginate(p){The \\edition of \\year, \\year copies.}\n' +
                 '\\page(q, width: 4in, height: 4in){\\rectangle(x: 1in, y: 1in, width: card.width, ' +
                 'height: card.height / 2, fill: black)}\n',
         );
@@ -679,7 +705,7 @@ try {
     }
     await refuses(
         'length-as-text',
-        '\\let(gap: 2mm)\n\\paginate(p){A \\gap{} here.}\n',
+        '\\let(gap: 2mm)\n\\paginate(p){A \\gap here.}\n',
         3,
         located(2, 16, 'does not take this value'),
     );
@@ -718,7 +744,7 @@ try {
                 '\\page(p, width: 4in, height: 4in, bleed: 0.125in){',
                 '  \\frame(a, x: 0.5in, y: 0.5in, width: 3in, height: 1in)',
                 '  \\frame(b, x: 3in, y: 2in, width: 1.5in, height: 1in)',
-                '  \\rectangle(x: 1in, y: 3in, width: 1in, height: 0.5in)',
+                '  \\rectangle(x: 1in, y: 3in, width: 1in, height: 0.5in, fill: none, stroke: none)',
                 '  \\rectangle(x: 2in, y: 3in, width: 1in, height: 0.5in, fill: black)',
                 '}',
                 '',
@@ -859,8 +885,43 @@ try {
             'Text.',
         ),
         5,
-        /:4:1: missing font/,
+        /:4:1: missing font: the text needs a family or face this document does not provide: declare it with \\font, or name a family of the catalogue/,
     );
+    // Problems the catalogue names apart, each with its own words at the bytes it judges.
+    for (const [name, bytes, at, words] of [
+        [
+            'styles-conflict',
+            '\\style(for: \\heading, font-size: 20pt)\n\\style(for: \\heading, font-size: 30pt)\n\\paginate(a){\\heading{Hi} text}\n',
+            [3, 14],
+            'two for: styles, neither built on the other, set this property on this element',
+        ],
+        [
+            'command-declaration',
+            '\\command(x, inputs: (body: 1), value: body)\n\\paginate(a){y}\n',
+            [1, 22],
+            'this \\\\command cannot be declared as written',
+        ],
+        [
+            'page-place',
+            '\\paginate(a){\\list{\\item{x \\page{}}}}\n',
+            [1, 28],
+            'a page cannot stand here: write \\\\page or \\\\spread at the root',
+        ],
+        [
+            'row-columns',
+            '\\paginate(a){\\table{\\row{a | b}\\row{c}}}\n',
+            [1, 32],
+            "this row's cells, spans counted with the cells spanning into it, make another number of columns",
+        ],
+        [
+            'matrix-form',
+            '\\page(p, size: a5){\\group(matrix: 1){\\rectangle(width: 1in, height: 1in, fill: black)}}\n',
+            [1, 35],
+            'matrix: is a list of six numbers, \\[a, b, c, d, e, f\\]',
+        ],
+    ]) {
+        await refuses(name, bytes, 3, located(at[0], at[1], words));
+    }
     // An image's file is read from the project: missing, it is a problem at the image, which
     // stands in, written only with --allow-problems.
     const figure = await fs.readFile('examples/field-notes.litryn', 'utf8');
@@ -1874,7 +1935,8 @@ try {
         assert.equal(refused.status, 3, refused.stderr);
         assert.match(
             refused.stderr,
-            /book\/chapters\/two\.litryn:2:11: .*another element already has this id/,
+            // The input's directory as the system writes it, then the include's path as given.
+            /book[\\/]chapters\/two\.litryn:2:11: .*another element already has this id/,
         );
         assert.equal(JSON.parse(refused.stdout).diagnostics[0].file, 'chapters/two.litryn');
         await fs.writeFile(path.join(book, 'chapters', 'two.litryn'), '\\document(size: a5)\n');

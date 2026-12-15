@@ -6,6 +6,9 @@ export const MESSAGES = Object.freeze({
     "canvas.draw-on-generated-page": "Page {page} is laid out from its paginate's text, which takes shapes but no frames or placed images: choose Page › Add Page and place one on that page.",
     "canvas.draw-too-small": "Drag a rectangle at least 1/16 inch wide and high.",
     "canvas.finish-gesture": "Finish moving or resizing the object first.",
+    "canvas.free-no-extent": "That leaves the object no width or height, or a line its two ends at one point: drag less far, or past the opposite side.",
+    "canvas.in-text-no-drop": "Drop the object on text: it moves to the place the drop caret shows.",
+    "canvas.line-turned": "A line written in text runs right of and below its start: drag its end there, or hold the line in a group sized to it.",
     "canvas.select-again": "The document changed meanwhile: select the object again.",
     "commands.cmyk-file": "A CMYK profile is an ICC file (.icc or .icm) of colour space CMYK.",
     "commands.exceptions-format": "Hyphenation exceptions are words with a hyphen where each may break, separated by commas or spaces, such as tide-way, harbour-master.",
@@ -107,7 +110,10 @@ export const MESSAGES = Object.freeze({
     "edits.fraction": "A fraction needs a denominator above zero.",
     "edits.frame-flat": "This frame is flattened to a line or a point on the page, so it has no room for a caret: use Show in Source to edit its text.",
     "edits.hanging-zero": "A hanging indent is more than zero.",
-    "edits.heading-plain": "Select one line of plain text to make it a heading.",
+    "edits.heading-bottom": "A level 6 heading is the lowest: it cannot be demoted.",
+    "edits.heading-caret": "Put the caret in a heading to promote or demote it.",
+    "edits.heading-level": "This heading's level is not a number from 1 to 6: change it in Source.",
+    "edits.heading-top": "A level 1 heading is the highest: it cannot be promoted.",
     "edits.hyphen-before-hyphen": "The word already breaks at this hyphen.",
     "edits.hyphen-caret": "Put the caret inside the word, where it may break.",
     "edits.image-fitted": "A group fits this image to its box: resize the group in Layers, or choose Fit once to place the image itself.",
@@ -124,7 +130,6 @@ export const MESSAGES = Object.freeze({
     "edits.list-caret": "Put the caret in a list to set its options.",
     "edits.list-marker-numbered": "A numbered list shows its numbers, not a marker: write kind: bulleted on it first, then its marker.",
     "edits.list-numbering-bulleted": "A bulleted list has no numbers: write kind: numbered on it first, then its numbering.",
-    "edits.list-plain": "Select whole lines of plain text to make a list.",
     "edits.listed-value": "Choose one of the listed values.",
     "edits.listing-lines": "Select whole lines to make a listing, or text within one line to mark it as code.",
     "edits.marker-gap": "Enter a marker gap as a length, such as 6pt or 2mm, zero or more.",
@@ -144,7 +149,6 @@ export const MESSAGES = Object.freeze({
     "edits.percentage-whole": "Enter a whole percentage from {range}.",
     "edits.points": "Enter a length in points, to four decimals, such as 1.5pt.",
     "edits.protrusion-amounts": "Give each row its characters and a left or right hang: a percentage from 0 to 100, to one decimal place.",
-    "edits.quote-plain": "Select whole lines of plain text to make a quotation.",
     "edits.reference-id": "An id is a name such as install-steps.",
     "edits.reference-outside": "Put the caret outside what it refers to.",
     "edits.shape-size": "A shape takes its size from how it is declared, in Source.",
@@ -203,7 +207,11 @@ export const MESSAGES = Object.freeze({
     "format.refused.6": "The selection crosses the edge of a list, table, note or link: select text on one side of it.",
     "format.refused.7": "Type some text first, then format it.",
     "format.refused.9": "Select some text, not only the space between words.",
+    "input.atom-byte": "invalid byte {bytes}",
+    "input.atom-bytes": "invalid bytes {bytes}",
+    "input.atom-kept": "These bytes are not UTF-8, so no character shows them: the file keeps them exactly as they are. Delete them, or type the character they stand for.",
     "input.clipboard-denied": "The browser did not let the editor use the clipboard.",
+    "input.command-again": "What was typed before that could not be placed, so it was not done: do it again.",
     "input.compose-again": "This character was not taken: compose it again in the text.",
     "input.copied": "Copied to the clipboard.",
     "input.copied-not-cut": "The text was copied but not cut: cut it again.",
@@ -218,6 +226,7 @@ export const MESSAGES = Object.freeze({
     "input.text-kept": "Some of what you typed could not be placed. It is kept: download it from Problems → Download recovery bundle.",
     "layers.both-width-height": "Give both width and height, or neither.",
     "layers.both-x-y": "Give both x and y, or neither.",
+    "layers.choose-in-text": "Select an object written in text first: with Select on its page, or in Layers › In text.",
     "layers.decoration-scope": "Decoration of artwork {artwork}: edit the artwork in Source to change it on every page. Its inputs are given in its decorations entry, in Source.",
     "layers.drop-clip": "Clip {target} with {shape}",
     "layers.drop-clip-group": "A clip goes on a group.",
@@ -250,6 +259,7 @@ export const MESSAGES = Object.freeze({
     "layers.use-scope-inputs": "Use of artwork {artwork}: edit the artwork in Source to change every use. This use's own text is its body, and its inputs are below.",
     "outline.empty": "No headings or figures.",
     "outline.figure-refused": "A size is one length such as 3in or 72pt: a bare image or an artwork placed directly takes a width or a height, not both. A figure in a margin takes no align, span or caption; a span is all columns or 2 or more of them, and a span already written is removed in Source.",
+    "outline.generated-reference": "A generated entry has no source of its own to refer to.",
     "outline.not-on-page": "This entry has no place on the page.",
     "outline.numbering-refused": "A numbering format writes the number as {n}, or {n:i}, {n:I}, {n:a}, {n:A} or {n:*}, the heading numbers as {1} to {6}, and no other braces.",
     "outline.reference-caret": "Put the caret where the reference belongs, with nothing selected.",
@@ -400,13 +410,9 @@ export const MESSAGES = Object.freeze({
     "recovery.unavailable": "Recovery is not available in this browser: its storage could not be opened.",
     "recovery.unnamed": "Unknown document",
     "refusals.edit": "This edit cannot be made here.",
-    "refusals.edit-cell-boundary": "An edit cannot cross a table cell's edge: join or move cells in Source.",
-    "refusals.edit-empty": "This would leave formatting, a block or one side of the change with no text: select its whole extent instead.",
-    "refusals.edit-profile": "This element or style does not take that edit: a caption holds one paragraph, and a style's own formatting changes in the style.",
-    "refusals.edit-selection": "No one edit can rewrite everything this selection holds: select within one paragraph or one formatted run.",
-    "refusals.edit-source": "This text is written in a form only Source edits, such as malformed bytes or an escape the edit would cut.",
-    "refusals.edit-spacing": "Spacing or a comment written at this edge would change: make this change in Source.",
-    "refusals.edit-structure": "This would split or join across a block, note, field or command written here: make this change in Source.",
+    "refusals.edit-cell-boundary": "A change from a table's cell to text outside the table cannot be made in one step: edit the cells and the text apart, or in Source.",
+    "refusals.edit-profile": "This element or style does not take that edit: a caption keeps its text, and a style's own formatting changes in the style.",
+    "refusals.edit-source": "This text holds bytes only Source edits, such as malformed UTF-8.",
     "refusals.fit": "This frame cannot be fitted.",
     "refusals.fit-composition": "A trial layout did not compose (see Problems).",
     "refusals.fit-generated": "The thread's last frame is on a page a paginate makes, which cannot be copied. Move that frame to a page you designed.",
@@ -452,8 +458,10 @@ export const MESSAGES = Object.freeze({
     "reveal.select-first": "Select text or an object on the page first.",
     "session.bound-refused": "{field} as {value}: {problem}.",
     "session.change-refused": "This change cannot be made here.",
+    "session.change-refused-because": "This change cannot be made: {problem}.",
     "session.engine-refused": "This copy of the editor is damaged or incomplete, so it cannot start. Reload the page to fetch it again.",
     "session.export-refused": "Nothing was exported: fix what Preflight lists first.",
+    "session.field-emptied-refused": "{field} cannot be left out: {problem}.",
     "session.field-refused": "{field} {value}: {problem}.",
     "session.file-refused": "This file cannot be used.",
     "session.file-refused-because": "File refused: {problem}.",
@@ -488,6 +496,7 @@ export const MESSAGES = Object.freeze({
     "text.merge-refused": "These cells cannot be merged: select across cells of one table, leaving every row a cell of its own, with no comment among them.",
     "text.no-artwork": "This document has no artwork to show: an artwork is declared in Source, with \\artwork.",
     "text.no-caret": "Put the caret in text first.",
+    "text.paragraph-kind-refused": "These paragraphs cannot be made {kind}: a list item, table cell or caption keeps its kind, and a selection across formatting that spans paragraphs is changed in Source.",
     "text.reference-none": "Nothing here can be referred to yet: a heading, a figure, a table or an equation can.",
     "text.reference-unavailable": "What a reference can name shows once the problems listed under Problems are fixed.",
     "text.select-for-script": "Select text to make it a {script}.",
@@ -501,6 +510,9 @@ export interface MessageValues {
     "canvas.draw-on-generated-page": { "page": string | number };
     "canvas.draw-too-small": {};
     "canvas.finish-gesture": {};
+    "canvas.free-no-extent": {};
+    "canvas.in-text-no-drop": {};
+    "canvas.line-turned": {};
     "canvas.select-again": {};
     "commands.cmyk-file": {};
     "commands.exceptions-format": {};
@@ -602,7 +614,10 @@ export interface MessageValues {
     "edits.fraction": {};
     "edits.frame-flat": {};
     "edits.hanging-zero": {};
-    "edits.heading-plain": {};
+    "edits.heading-bottom": {};
+    "edits.heading-caret": {};
+    "edits.heading-level": {};
+    "edits.heading-top": {};
     "edits.hyphen-before-hyphen": {};
     "edits.hyphen-caret": {};
     "edits.image-fitted": {};
@@ -619,7 +634,6 @@ export interface MessageValues {
     "edits.list-caret": {};
     "edits.list-marker-numbered": {};
     "edits.list-numbering-bulleted": {};
-    "edits.list-plain": {};
     "edits.listed-value": {};
     "edits.listing-lines": {};
     "edits.marker-gap": {};
@@ -639,7 +653,6 @@ export interface MessageValues {
     "edits.percentage-whole": { "range": string | number };
     "edits.points": {};
     "edits.protrusion-amounts": {};
-    "edits.quote-plain": {};
     "edits.reference-id": {};
     "edits.reference-outside": {};
     "edits.shape-size": {};
@@ -698,7 +711,11 @@ export interface MessageValues {
     "format.refused.6": {};
     "format.refused.7": {};
     "format.refused.9": {};
+    "input.atom-byte": { "bytes": string | number };
+    "input.atom-bytes": { "bytes": string | number };
+    "input.atom-kept": {};
     "input.clipboard-denied": {};
+    "input.command-again": {};
     "input.compose-again": {};
     "input.copied": {};
     "input.copied-not-cut": {};
@@ -713,6 +730,7 @@ export interface MessageValues {
     "input.text-kept": {};
     "layers.both-width-height": {};
     "layers.both-x-y": {};
+    "layers.choose-in-text": {};
     "layers.decoration-scope": { "artwork": string | number };
     "layers.drop-clip": { "shape": string | number; "target": string | number };
     "layers.drop-clip-group": {};
@@ -745,6 +763,7 @@ export interface MessageValues {
     "layers.use-scope-inputs": { "artwork": string | number };
     "outline.empty": {};
     "outline.figure-refused": {};
+    "outline.generated-reference": {};
     "outline.not-on-page": {};
     "outline.numbering-refused": { "n": string | number };
     "outline.reference-caret": {};
@@ -896,12 +915,8 @@ export interface MessageValues {
     "recovery.unnamed": {};
     "refusals.edit": {};
     "refusals.edit-cell-boundary": {};
-    "refusals.edit-empty": {};
     "refusals.edit-profile": {};
-    "refusals.edit-selection": {};
     "refusals.edit-source": {};
-    "refusals.edit-spacing": {};
-    "refusals.edit-structure": {};
     "refusals.fit": {};
     "refusals.fit-composition": {};
     "refusals.fit-generated": {};
@@ -947,8 +962,10 @@ export interface MessageValues {
     "reveal.select-first": {};
     "session.bound-refused": { "field": string | number; "problem": string | number; "value": string | number };
     "session.change-refused": {};
+    "session.change-refused-because": { "problem": string | number };
     "session.engine-refused": {};
     "session.export-refused": {};
+    "session.field-emptied-refused": { "field": string | number; "problem": string | number };
     "session.field-refused": { "field": string | number; "problem": string | number; "value": string | number };
     "session.file-refused": {};
     "session.file-refused-because": { "problem": string | number };
@@ -983,6 +1000,7 @@ export interface MessageValues {
     "text.merge-refused": {};
     "text.no-artwork": {};
     "text.no-caret": {};
+    "text.paragraph-kind-refused": { "kind": string | number };
     "text.reference-none": {};
     "text.reference-unavailable": {};
     "text.select-for-script": { "script": string | number };

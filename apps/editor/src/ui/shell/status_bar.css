@@ -22,7 +22,15 @@
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.status-bar__item:empty {
+.status-bar__item:empty,
+.status-bar__recovery:empty {
+    display: none;
+}
+.status-bar__page {
+    display: flex;
+    align-items: center;
+}
+.status-bar__page:has(> .status-bar__item:empty) {
     display: none;
 }
 .status-bar__fill {
@@ -78,4 +86,16 @@
     font-size: var(--fs-sm);
     white-space: normal;
     overflow: visible;
+}
+.status-bar__light {
+    width: var(--s-3);
+    height: var(--s-3);
+    border-radius: 50%;
+    background: var(--c-ok);
+}
+.status-bar__light[data-level='warning'] {
+    background: var(--c-warn);
+}
+.status-bar__light[data-level='error'] {
+    background: var(--c-danger);
 }

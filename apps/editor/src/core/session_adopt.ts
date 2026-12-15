@@ -4,6 +4,8 @@
 import { fault, say } from '../messages/say';
 import type { Snapshot } from '../protocol';
 import { type Session, disconnect } from './session_state';
+import { base64Bytes } from '../edits/base64';
+import type { SourceAtoms } from './source_atoms';
 import { carrySourceTail, nativePatch } from './source_queue';
 
 /** A different document starts with no render owed and no stage timings. */
@@ -65,13 +67,28 @@ function present({ state, deps }: Session, next: Snapshot) {
     } else publication.retire(deps.input.onPage && next.committed);
 }
 
-/** The selection a history step names, and the problems, once the source is settled. */
+/** A snapshot's atoms, its bytes read once a box needs them. */
+function sourceAtoms(next: Snapshot): SourceAtoms {
+    let bytes: Uint8Array | null = null;
+    return {
+        atoms: next.atoms,
+        bytes(from: number, length: number) {
+            bytes ??= base64Bytes(next.source);
+            return bytes.subarray(from, from + length);
+        },
+    };
+}
+
+/** The selection a history step names, the atoms and the problems, once the source is settled. */
 function settle({ state, deps }: Session, next: Snapshot) {
     const { source } = deps;
     const settled = source.ready && !state.pending.length && !source.composing;
     if (settled && next.postSelection && next.revision === next.ackRevision)
         source.select(next.postSelection.from, next.postSelection.to);
-    if (settled) source.showProblems(next.problems || []);
+    if (settled) {
+        source.showAtoms(sourceAtoms(next));
+        source.showProblems(next.problems || []);
+    }
 }
 
 export function adopt(s: Session, next: Snapshot, replaceSource = false, acknowledgement = false) {
