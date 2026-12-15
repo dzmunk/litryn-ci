@@ -32,11 +32,6 @@ const CARET_KEYS = [
 // Bounded committed intentions only. Neither stops nor source positions survive
 // a publication here; the host must reacquire the next exact relocated caret.
 export class VisualContinuation {
-    /** Runs each time it ends, all of it landed or what is left kept for recovery. */
-    private readonly ended: () => void;
-    constructor(ended = () => {}) {
-        this.ended = ended;
-    }
     readonly maxEvents = 256;
     readonly maxBytes = Number.MAX_SAFE_INTEGER;
     private values: {
@@ -264,14 +259,12 @@ export class VisualContinuation {
         this.open = false;
         this.moved = false;
         for (const turn of turns) turn.dropped();
-        this.ended();
         return turns.length;
     }
     finish() {
         if (this.held || this.values.length) throw Error('Unsent continuation');
         this.open = false;
         this.moved = false;
-        this.ended();
     }
     get pending() {
         return this.values.length + (this.held ? 1 : 0);

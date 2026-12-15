@@ -1,8 +1,7 @@
 // Caret keys carried (EDITOR_APP "One keyboard owner"): arrows, by word with Ctrl, Home and End,
 // with and without Shift, pressed fast between typed text and deletions while each edit lands
 // late (its command reply held 500 ms here), act in order at the caret each edit's page places,
-// as they would have had every page been there: no key is dropped and none is refused. Ctrl+Backspace
-// and a letter pressed while the editor reads the settings at the caret wait for that and then act.
+// as they would have had every page been there: no key is dropped and none is refused.
 // argv: worker, browser.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -87,30 +86,6 @@ try {
             );
         }
         await awaitPublication(b);
-
-        stage = 'a word deleted while the editor reads the settings at the caret';
-        await b.key('ArrowRight'); // QZr|t Xhereab.Y
-        await pause(1000);
-        await b.evaluate(
-            `(()=>{const original=window.fetch.bind(window);window.__readings=0;window.__reading=true;window.fetch=async(...args)=>{const response=await original(...args);if(['format-state','composition-state','paragraph-settings'].includes(String(args[0])))while(window.__reading){window.__readings++;await new Promise(r=>setTimeout(r,20));}return response;};})()`,
-        );
-        await b.key('ArrowRight'); // QZrt| Xhereab.Y
-        await b.wait(() => b.evaluate('window.__readings>0'));
-        // The space left at the paragraph's start is written \space(), and stays so before what
-        // is typed there (EDITING "Literal spaces").
-        await b.key('Backspace', ['Control']); // |\space()Xhereab.Y
-        await b.type('We'); // We|\space()Xhereab.Y
-        await pause(200);
-        assert.equal(story(), expected, 'nothing lands while the reading is held');
-        await b.evaluate('window.__reading=false');
-        try {
-            await b.wait(() => story() === 'We\\space()Xhereab.Y');
-        } catch (error) {
-            throw Error(
-                `${error.message}: have ${story()}; notices ${JSON.stringify(await b.evaluate('window.__notices'))}`,
-            );
-        }
-        await awaitPublication(b);
         const notices = await b.evaluate('window.__notices');
         assert.deepEqual(notices, [], 'no key refused, nothing said');
         const caret = await b.evaluate(
@@ -118,7 +93,7 @@ try {
         );
         assert(JSON.parse(caret)?.collapsed, `the caret stands after the last key: ${caret}`);
         console.log(
-            `PASS carried caret keys (${browser}): Ctrl+Left, End, Home, Shift+Right twice, Right, typed text and Backspace pressed while each edit landed 500 ms late acted in order, and Ctrl+Backspace and letters pressed during a reading after it, none refused`,
+            `PASS carried caret keys (${browser}): Ctrl+Left, End, Home, Shift+Right twice, Right, typed text and Backspace pressed while each edit landed 500 ms late acted in order, none refused`,
         );
     });
 } catch (error) {

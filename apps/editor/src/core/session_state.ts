@@ -113,9 +113,6 @@ export interface SessionState {
      * Once its answer is lost, typed text is the page's input to keep (VisualContinuation). */
     unanswered: { readonly text: string } | null;
     pendingBytes: number;
-    /** Source typed while what was typed on the page before it still lands: sent once it has
-     * (core/source_following.ts). */
-    following: Intent[];
     wantedRender: boolean;
     readonly renderSchedule: RenderSchedule;
     // Counts caret, selection and focus moves, Source's and the page's: typed text names its
@@ -167,7 +164,6 @@ export function createSessionState(deps: SessionDeps, eligible: (s: Session) => 
             unjoined: null,
             unanswered: null,
             pendingBytes: 0,
-            following: [],
             wantedRender: false,
             renderSchedule: new RenderSchedule(
                 {
