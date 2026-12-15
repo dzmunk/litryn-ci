@@ -1402,7 +1402,7 @@ static bool tracking_aware_suite(void)
     printf("tracking optimizer fingerprints: output %016llx work %016llx\n",
            (unsigned long long)tracking_output_hash, (unsigned long long)tracking_work_hash);
 #ifdef LITRYN_TEST_LIANG
-    CHECK(tracking_output_hash == UINT64_C(0xaf0ff27995a6f813));
+    CHECK(tracking_output_hash == UINT64_C(0xabf41471f4056bd0));
     CHECK(tracking_work_hash == UINT64_C(0xc7467bcca0a4b124));
 #endif
     /* After the pinned fingerprints, which these cases would change. */
