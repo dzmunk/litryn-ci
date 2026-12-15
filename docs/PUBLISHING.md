@@ -290,7 +290,7 @@ a declared outline written as a command and `\union`, `\intersect` and `\subtrac
 - **Paint and lines.** `fill:` and every line's paint take a colour, tint or gradient
   ([Shared values](#shared-values)); a shape other than a line painting neither paints nothing and is
   warned of (4001, [LANGUAGE](LANGUAGE.md#5-visual-composition) "Paint"). `overprint:` on a line is
-  none or stroke, else 3073. Line defaults: 1pt, solid, butt, miter (limit 4), centred, no arrowheads; a dash repeats from phase zero, an odd list repeated as
+  none or stroke, else 3073. Line defaults: 1pt, black, solid, butt, miter (limit 4), centred, no arrowheads; a dash repeats from phase zero, an odd list repeated as
   PDF and SVG do. A rectangle, ellipse and boolean take paint, width, dash, cap, join and position; a
   path and drawn outline every part but `offset`; a line every part but `position` and `offset`. A part
   the shape does not take, an unknown or repeated part or a wrong value is 3067 at that part; a record's
@@ -1656,11 +1656,13 @@ fieldset work in flight disables, taking its focus), the page asks for the next 
 are pending and the session is not yet quiet, it looks again 250 ms later, since not every end of
 activity starts the wait again),
 which doubles the exact pages, the last one whole (`core/session_queue.ts`). A batch runs between
-requests, so input waits at most for the one in flight; a batch answered while a gesture begun after
+requests, so input waits at most for the one in flight, none of it refused (EDITOR_APP "One keyboard
+owner"); a batch answered while a gesture begun after
 it was asked is under way is installed when the gesture ends, so the gesture keeps its publication;
-and a completion the page no longer shows is never installed. A publication of the revision shown keeps the caret where it stands when each of
-its stops holds the same place, rather than taking the edit's relocation again, so a press waiting
-on a pending page stays where it was taken. Output and Find, which read every page, complete every
+and a completion the page no longer shows is never installed. A publication of the revision shown
+keeps the caret where it stands when each of its stops holds the same place, rather than taking the
+edit's relocation again, so a press waiting on a pending page stays where it was taken; a caret the
+person took away (Escape, a press on no text, Document Settings) it leaves away. Output and Find, which read every page, complete every
 page first and wait until the page shows them with the session idle (`completePages`, the commands'
 `whole` wait), on the session's transitions and the installation's end, never by looking again;
 Preflight and Export then wait for the graph that publication's showing reads, so they never refuse

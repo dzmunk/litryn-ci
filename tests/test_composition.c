@@ -959,8 +959,7 @@ static bool admission_hints(void)
     }
     /* A declared outline is drawn by writing its name as a command (LANGUAGE §3), with
      * `\\path`'s options and no body, kind, size, id or colour (each an unknown option at its
-     * bytes). With no paint it paints nothing (LANGUAGE §5: a warning there, which the engine
-     * has no channel for yet). */
+     * bytes). With no paint it draws the 1pt black outline (LANGUAGE §5). */
 #define SHAPE_R "\\let(o:\\ellipse(width:1in,height:1in))\n"
     CHECK(graph_refuses(SHAPE_R BODY("\\o(kind:rectangle,x:0in,y:0in," COLOR ")"),
                         LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_UNKNOWN_OPTION,
@@ -979,11 +978,13 @@ static bool admission_hints(void)
     {
         doc unpainted;
         CHECK(ready_doc(&unpainted, SHAPE_R BODY("\\o(x:0in,y:0in)")));
-        CHECK(unpainted.view.graphic_count == 1 && !unpainted.view.graphics[0].paints);
+        CHECK(unpainted.view.graphic_count == 1 &&
+              unpainted.view.graphics[0].paints == LITRYN_PUBLISHING_STROKED);
         doc_close(&unpainted);
         /* Drawn with no options at all, at its own origin. */
         CHECK(ready_doc(&unpainted, SHAPE_R BODY("\\o")));
-        CHECK(unpainted.view.graphic_count == 1 && !unpainted.view.graphics[0].paints);
+        CHECK(unpainted.view.graphic_count == 1 &&
+              unpainted.view.graphics[0].paints == LITRYN_PUBLISHING_STROKED);
         doc_close(&unpainted);
     }
     {
@@ -3825,13 +3826,14 @@ static bool path_graph(void)
               segments[i].x[1] == want[i].x[1] && segments[i].y[0] == want[i].y[0] &&
               segments[i].y[1] == want[i].y[1]);
     }
-    /* With no option list it is at (0, 0) and paints nothing; a third of an inch materializes
-     * once, rounded down. */
+    /* With no option list it is at (0, 0) and draws the 1pt outline; a third of an inch
+     * materializes once, rounded down. */
     g = &d.view.graphics[1];
     segments = d.view.path_segments + g->segments;
-    CHECK(g->kind == LITRYN_PUBLISHING_PATH && !g->paints && g->segment_count == 2 &&
-          !g->lengths[0].absolute.numerator && segments[0].verb == LITRYN_PATH_MOVE &&
-          segments[0].x[0] == INT64_C(1431655765) && segments[1].y[0] == -I);
+    CHECK(g->kind == LITRYN_PUBLISHING_PATH && g->paints == LITRYN_PUBLISHING_STROKED &&
+          g->segment_count == 2 && !g->lengths[0].absolute.numerator &&
+          segments[0].verb == LITRYN_PATH_MOVE && segments[0].x[0] == INT64_C(1431655765) &&
+          segments[1].y[0] == -I);
     doc_close(&d);
 
     /* A fit takes a path's box of end points and its curves' extremes: here (0, 1in) to (2in,
@@ -4593,10 +4595,11 @@ static bool edge_values(void)
     /* An edge written as none strokes nothing. */
     CHECK(g[1].edges == 2 && g[1].paints == 1u && rows[1].written == 8u &&
           !rows[1].edge[3].line.painted);
-    /* A line's name; a record without a paint strokes nothing, as a box's stroke does; a zero
-     * corner is square. */
+    /* A line's name; a record without a paint is black, as a box's stroke is; a zero corner is
+     * square. */
     CHECK(g[2].edges == 3 && rows[2].written == 11u && rows[2].edge[1].named &&
-          !rows[2].edge[3].line.painted && rows[2].edge[3].line.width.absolute.denominator == 36 &&
+          rows[2].edge[3].line.painted && !rows[2].edge[3].line.rgb &&
+          rows[2].edge[3].line.width.absolute.denominator == 36 &&
           rows[2].edge[1].line.rgb == 0x141e28u &&
           rows[2].edge[1].line.width.absolute.denominator == 288 && rows[2].edge[0].line.painted &&
           rows[2].edge[0].line.rgb == 0 && rows[2].edge[0].line.align == LITRYN_LINE_ALIGN_OUTSIDE);
@@ -4612,7 +4615,7 @@ static bool edge_values(void)
           at.at[0] == 4294967296 && at.at[2] == 8589934592 - 89478485 && !at.stroke[1] &&
           !at.at[3]);
     CHECK(litryn_publishing_edges_materialize(&g[2], &rows[2], &at) == LITRYN_OK);
-    CHECK(at.painted == 3u && at.at[0] == 4294967296 - 89478485 && at.at[1] == 6 * 4294967296LL &&
+    CHECK(at.painted == 11u && at.at[0] == 4294967296 - 89478485 && at.at[1] == 6 * 4294967296LL &&
           at.stroke[1] == 14913081);
     doc_close(&d);
 

@@ -3621,6 +3621,7 @@ static litryn_result finish_context(builder *b, litryn_authored_handle node, siz
         }
         context->paragraph_scope = *out_context;
         context->paragraph_composition = out_shape->paragraph_composition;
+        context->lone_placement = out_shape->align_written ? 0 : out_shape->lone_placement;
         /* Held again in the store, which outlives the graph and the build that named it. */
         context->paragraph_style = "";
         if (out_shape->paragraph_style && out_shape->paragraph_style[0])
@@ -5212,6 +5213,18 @@ static litryn_result native_semantic(builder *b, const litryn_content_value *val
         case LITRYN_CONTENT_CAPTION:
             out->semantic = LITRYN_TYPOGRAPHY_SEMANTIC_CAPTION;
             out->style = out->paragraph = true;
+            /* Its one line sits as its table, whose scope it stands in, or its figure does. */
+            if (up->table_kind == 1 && up->table_at)
+            {
+                out->lone_placement =
+                    (unsigned char)(1u +
+                                    ((const litryn_table *)b->result->tables.data)[up->table_at - 1]
+                                        .align);
+            }
+            else if (b->figure_caption.owner == node.owner && b->figure_caption.index == node.index)
+            {
+                out->lone_placement = b->figure_caption_placement;
+            }
             TRY(generated_number(b, out));
             TRY(litryn_typography_collect_for(
                 b, "caption", 0, "", none, litryn_authored_handle_null(), &out->paragraph_defaults,

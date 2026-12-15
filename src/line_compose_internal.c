@@ -651,8 +651,7 @@ static litryn_result copy_logical(builder *b, const litryn_typesetting_run *stat
         if (state->math)
         {
             /* A piece of inline maths: its ends rounded once each (litryn_layout_from_span). */
-            TRY(litryn_layout_from_span(state->math_start, state->math_end, &run.math_origin,
-                                        &run.object_advance));
+            TRY(litryn_layout_from_span(state->math_start, state->math_end, &run.object_advance));
             run.math_gap = state->math_gap;
         }
         else if (!state->object_margin) /* A margin note's cell is empty. */
@@ -3218,9 +3217,8 @@ static bool run_equal(litryn_line_compose_run_ref x, litryn_line_compose_run_ref
            a->leader_first == b->leader_first && a->leader_glyphs == b->leader_glyphs &&
            a->object == b->object && a->object_advance == b->object_advance &&
            a->object_ascent == b->object_ascent && a->object_descent == b->object_descent &&
-           a->math_origin == b->math_origin && a->math_gap == b->math_gap &&
-           a->drop_cap == b->drop_cap && a->desired.word == b->desired.word &&
-           a->desired.letter == b->desired.letter;
+           a->math_gap == b->math_gap && a->drop_cap == b->drop_cap &&
+           a->desired.word == b->desired.word && a->desired.letter == b->desired.letter;
 }
 
 static bool line_equal(const litryn_line_compose_line *a, const litryn_line_compose_line *b)

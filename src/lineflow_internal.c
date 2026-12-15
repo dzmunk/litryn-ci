@@ -218,8 +218,7 @@ static litryn_result measurements(builder *b)
         TRY(litryn_layout_from_length(run->key.size, &m.size));
         if (run->object && run->math)
         {
-            litryn_layout_unit origin;
-            TRY(litryn_layout_from_span(run->math_start, run->math_end, &origin, &m.object));
+            TRY(litryn_layout_from_span(run->math_start, run->math_end, &m.object));
             if (run->cluster_count != 1)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;

@@ -6,7 +6,8 @@
 // and for Edit › Undo pressed while the page held the caret; the source pane's selection takes the
 // same place without the keyboard. Pressed in the source pane, Undo keeps the keyboard there with
 // the restored place selected, and the page's caret moves there too: F6 to the page and a letter
-// typed lands at that place.
+// typed lands at that place. Enter before a text's first command and at a list item's end, where the
+// restored place has no caret place of its own, undone: the caret stands in that text.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -234,6 +235,54 @@ try {
         assert((await caret()).visible, `${stage}: the page's caret is in view`);
         await b.type('#');
         await until(source.slice(0, at) + '#' + source.slice(at));
+
+        // Enter before a text's first command, whose header has no caret place, and at the end of
+        // a list's item, past whose brace there is none: Undo leaves the caret in that text, and a
+        // letter typed lands there.
+        const commands = String.raw`\document(margin: 0.75in)
+\paginate(story){\strong{S}teps here.
+
+\list{\item{One}
+\item{Two}}
+}
+`;
+        const commandsFile = path.join(b.downloadDir, 'history-commands.litryn');
+        await fs.writeFile(commandsFile, commands);
+        await b.files(hook('file.open-input'), [commandsFile]);
+        await until(commands);
+        for (const [name, pick, keys, typed] of [
+            ['Enter before the first command', '(l)=>l[0][0]', [], ['\\strong{S}', '\\strong{#S}']],
+            [
+                'Enter at an item’s end',
+                '(l)=>l[1].at(-1)',
+                ['End'],
+                ['\\item{One}', '\\item{One#}'],
+            ],
+            [
+                'Enter at the last item’s end',
+                '(l)=>l[2].at(-1)',
+                ['End'],
+                ['\\item{Two}', '\\item{Two#}'],
+            ],
+        ]) {
+            stage = name;
+            await clickBefore(pick);
+            for (const key of keys) await b.key(key);
+            await ready();
+            const before = await caret();
+            await b.key('Enter');
+            await b.wait(async () => (await bytes()) !== commands);
+            onPage(await placed(), 'Enter');
+            await undoKey();
+            await until(commands);
+            const undone = await placed();
+            same(undone, before, 'Undo puts the caret where it stood before Enter');
+            onPage(undone, 'Undo');
+            await b.type('#');
+            await until(commands.replace(...typed));
+            await undoKey();
+            await until(commands);
+        }
         console.log(
             `PASS Undo and Redo leave the page's caret at the restored end, in view, the keyboard where the press was (${route}, ${browser})`,
         );

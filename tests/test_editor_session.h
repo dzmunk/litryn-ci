@@ -1010,7 +1010,7 @@ static inline bool key_delete_run(litryn_editor_session *session, litryn_live_ed
     }
     size_t length = 0;
     const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
-    char before[1024];
+    static char before[65536];
     CHECK(length < sizeof(before));
     memcpy(before, bytes, length);
     before[length] = 0;

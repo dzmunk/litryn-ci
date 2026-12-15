@@ -296,12 +296,15 @@ body. Outlines fill non-zero; holes are made with `\subtract`.
 what is painted is its `paint` part. **Every line is one kind of value**: `stroke`,
 `column-rule`, `row-rule`, `underline`, `strike`, `overline` and `text-stroke` take a paint, a
 `\let` line's name or a line record, whose parts each option's row lists; a record merges by part
-with the default line, so `stroke: (width: 0.5pt)` on a `\line` is thin and black. Text lines also
-take `true`, the text's colour. **Every box uses these names**: frames, rectangles, tables, rows,
-cells and the paragraph box take `fill`, `stroke` (also an edge record,
-`(top: ink, bottom: hairline)`) and `corner`. A drawn shape other than a line with neither fill
-nor stroke paints nothing, and is warned of. `alt` belongs to the picture (`\image`, `\group`),
-not to `\figure`.
+with the default line, so `stroke: (width: 0.5pt)` on a shape, frame or table is thin and black.
+Text lines also take `true`, the text's colour. **Every box uses these names**: frames, rectangles,
+tables, rows, cells and the paragraph box take `fill`, `stroke` (also an edge record,
+`(top: ink, bottom: hairline)`) and `corner`. A drawn shape given neither a fill nor a stroke
+draws a 1pt black outline, as a drawing program does: `\rectangle(width: 1in, height: 1in)` is
+an outlined square. A fill drops the outline, so `fill: sand` is a plain sand shape. `stroke:
+none` alone draws nothing, as a shape that only holds text off wants; `fill: none, stroke: none`
+draws nothing and is warned of. `alt` belongs to the picture (`\image`, `\group`), not to
+`\figure`.
 
 **Colours.** RGB `(r:, g:, b:)` in sRGB; CMYK `(c:, m:, y:, k:)` in the document's
 `cmyk-profile` (an ICC file; device CMYK without one); grey `(gray: 40%)`; Lab `(l:, a:, b:)`;
@@ -320,7 +323,8 @@ block whatever it names, refused where a block cannot stand.
 
 | Problem | Code | When |
 | --- | --- | --- |
-| A drawn shape that paints nothing (warning) | 4001 | no fill and no stroke, at the shape |
+| A drawn shape that paints nothing (warning) | 4001 | its fill and stroke both none, at the shape |
+| An object wholly off its page (warning) | 4005 | past the bleed and slug of a page it is on, a decoration's objects too, at the object; not on a non-printing layer, nor a spread's own objects |
 | Paint on an outline | 3016 | `fill`, `stroke` or `layer` on a geometry value, at the option |
 | A page position in text | 3304 | `area` or `layer` on an object anchored in text, at the option |
 | A block out of its site | 3320 | an object in text anchored `above`, `top` or `bottom` inside a formatting command |
@@ -649,7 +653,7 @@ Each is at the image naming the file, unless the table says otherwise.
 | rectangle | `wrap-gap` | Insets, none below zero: the space kept around its wrap; with wrap | `0pt` | — | its object style: its `style:` chain, then `for:` styles |
 | rectangle | `wrap-side` | largest, left, right or both (inside or outside with a binding): the side the text takes, both for text on both sides, each line running on from the left into the right; largest when omitted; with wrap | `largest` | — | its object style: its `style:` chain, then `for:` styles |
 | rectangle | `overprint` | none, fill, stroke or both: which paints print over what is under them; none when omitted; on an ellipse, a path, a boolean and a declared outline too, and on a line none or stroke | `none` | — | its object style: its `style:` chain, then `for:` styles |
-| rectangle | `stroke` | a line: a paint (a colour, a tint, a gradient spanning the box the line paints, or none), a `\let` line's name, or a record of `paint`, `width`, `dash` (a positive length or a list of them, on and off; `[]` is solid), `cap`, `join` and `position`, merging by part with the default line (1pt, solid, butt, miter, center); none when omitted; on an ellipse and a boolean too; a path and a drawn outline also take `start` and `end`, and a line every part but `position` (black when omitted); on a rectangle and a frame, also a record of its edges, `top`, `right`, `bottom` and `left`, each at most once and never beside a line's part, each a line, in place or named with `\let`, running along rounded corners' arcs | `none` | — | its object style: its `style:` chain, then `for:` styles |
+| rectangle | `stroke` | a line: a paint (a colour, a tint, a gradient spanning the box the line paints, or none), a `\let` line's name, or a record of `paint`, `width`, `dash` (a positive length or a list of them, on and off; `[]` is solid), `cap`, `join` and `position`, merging by part with the default line (1pt, black, solid, butt, miter, center); the default line when omitted, none beside a fill that paints; on an ellipse and a boolean too; a path and a drawn outline also take `start` and `end`, and a line every part but `position`; on a rectangle and a frame, also a record of its edges, `top`, `right`, `bottom` and `left`, each at most once and never beside a line's part, each a line, in place or named with `\let`, running along rounded corners' arcs | the default line, 1pt black; none beside a fill that paints | — | its object style: its `style:` chain, then `for:` styles |
 | rectangle | `stroke.top` | a box's line: a paint (a gradient spanning what the line stroking the whole box would), a `\let` line's name, or a record of `paint`, `width`, `dash`, `cap`, `join` and `position`, merging by part with the default line; not stroked when omitted; `right`, `bottom` and `left` the same; on a frame too | `none` | — | no |
 | rectangle | `stroke.cap` | butt, round or square; butt when omitted; on every drawn shape | `butt` | — | no |
 | rectangle | `stroke.join` | miter (limit 4), round or bevel; miter when omitted; on every drawn shape | `miter` | — | no |
@@ -1254,7 +1258,7 @@ property comes from the text the element stands in.
 | `\strong` | `font-weight: 700` | `for: \strong`, a `\format` or style around it |
 | `\quote` | its paragraphs indented by 0.25in (`start-indent`) | `for: \quote`, its `style:` |
 | `\list`, `\item` | each level indented by 0.25in (`start-indent`); the marker `•` at every level of a bulleted list, `"{n}."` in a numbered one, `marker-gap: 0.5em` | `for: \list`, `for: \list(kind: …, level: …)`, `for: \item` (before all its list's), the list's or item's `style:` |
-| `\caption` | its element's label and `label-separator: ". "` before its text ("Figure 3. …") | `for: \caption`, its `style:` or own options, for the text and the separator |
+| `\caption` | its element's label and `label-separator: ". "` before its text ("Figure 3. …"); one line of it sits as its figure or table does ([figures](#figure-caption)) | `for: \caption`, its `style:` or own options, for the text and the separator |
 | `\footnote` | its mark raised as a prose superscript; the footnote area at `footnote-space:` and `footnote-rule:`'s defaults; its label hanging in a 0.25in step | `for: \footnote` and its `style:` for the note's text, `mark-style:`; the area by `footnote-rule:` and `footnote-space:` on its text owner or `\document` |
 | `\endnote` | its mark raised as a prose superscript; its label hanging in a 0.25in step | `for: \endnote`, `mark-style:` |
 | `\equation` | display maths centred in its column; its number at the column's end, centred on the equation | `for: \equation`, its `align` |
@@ -2934,9 +2938,11 @@ bytes while the rest composes ([Problems and their stand-ins](#problems-and-thei
 | --- | --- | --- |
 | Maths not closed | 18 | `\(` with no `\)` |
 | Unknown maths name | 3150 | a name maths does not have, an environment other than `pmatrix` and `bmatrix`, or a Litryn command; the quick fix and `litryn compile` name a close one, `\sqrt` for `\sqr` |
-| Malformed maths | 3151 | a missing argument, an unbalanced brace, a lone `\left`, `\right` or `\end`, a second superscript or subscript, or nesting deeper than 48 |
+| Malformed maths | 3151 | a missing argument, an unbalanced brace, a lone `\left`, `\right` or `\end`, or a second superscript or subscript |
 | Rows in inline maths | 3152 | `&` or `\\` in inline maths, or in an equation away from its top level |
+| Maths nested too deeply | 3202 | groups, scripts and arguments nested deeper than 48, at the one that opens past it |
 | Maths that cannot be set | 3153 | no maths face, or a character its face has no glyph for |
+| Maths too large to place | 3203 | a part that cannot break across lines past its size [limit](#limits), at the maths |
 | Not a maths face | 3154 | a `math-font` neither declared nor the release's, or whose face has no MATH table, at the maths it would set (at the `\contents` or `\ref` setting a title) |
 | Equation in inline text | 3307 | in a heading, a caption or a prose script |
 | Equation set at its end | 3345 | `align: end` on a numbered equation |
@@ -3000,10 +3006,16 @@ What an artwork draws left of or above its origin overhangs. A bare image or use
 size (`width` or `height`) and an image's `sha256:`; a group takes its box, `alt:` and a fit. PDF output gives `alt:` to readers; `alt: ""` marks decoration
 ([tagged profile](OUTPUT.md#tagged-pdf-profile)).
 
-**The caption** is set and tagged above the picture when written before it and below when written
-after, is kept with the picture, takes `for: \caption` styles, and its label and separator
-(`Figure 3. `, [built-in looks](#built-in-looks)) are read-only; `label-separator` (`": "`) is
-written on the caption, its `style:` or a `for: \caption` style ([counters](#numbering-logical-order-and-the-outline)). A figure too tall for any region is overset, visibly.
+**The caption** is set and tagged above the picture when written before it and below when
+written after, across its figure's column or the columns it spans. A caption of one line sits as
+its figure does, `align: start`, centred unless written, or `end`, as LaTeX sets a short
+caption; a longer one is an ordinary paragraph of its style. Its own `align`, or one in its
+`style:` chain or a `for: \caption` style, places every line instead. A table's caption follows
+its table's `align` alike. The caption is kept with the picture, takes `for: \caption` styles,
+and its label and separator (`Figure 3. `, [built-in looks](#built-in-looks)) are read-only;
+`label-separator` (`": "`) is written on the caption, its `style:` or a `for: \caption` style
+([counters](#numbering-logical-order-and-the-outline)). A figure too tall for any region is
+overset, visibly.
 
 ##### Anchored objects
 
@@ -3174,7 +3186,7 @@ A table sets text in rows and columns, repeating its header and footer rows wher
 ##### Tables
 
 **Structure.** A table's body is code holding `\row`s and at most one `\caption`, before or after
-them. A row's body is its cells separated by `|`: a cell is its text, or one `\cell(…){…}` with only
+them, one line of which sits as the table does ([figures](#figure-caption)). A row's body is its cells separated by `|`: a cell is its text, or one `\cell(…){…}` with only
 layout spaces around it, whose body holds blocks. Only a `|` written directly in a row's body
 separates cells; `\|` writes one there. The rows give the number of columns, a `\cell(span: n)`
 counting `n`; a row's cells stand in order in the columns no earlier row's `row-span` reaches into.
@@ -3712,9 +3724,9 @@ Inside an artwork an input's name stands for a value of its type wherever such a
 
 **Fonts.** `\font("House Serif", file: "…", font-weight: 400, italic: false)` declares one face; its `font-weight` (100–900), `italic` and `font-width` match text's options of those names exactly. A variable font declared once without `font-weight` covers its weight range; `\font(…, font-width: 75%)` declares a condensed face or width range. Bold and italic are never synthesized: a missing face is an error, with no fallback to another family. Superscripts, subscripts and small capitals use the face's OpenType features and are synthesized when it lacks them. `language` controls hyphenation and locale shaping only; hyphenation exceptions are listed by language on `\document`. A placed PDF must embed its fonts, and SVG text must use declared fonts.
 
-**Defaults and conflicts.** Where no default means anything, the option is required: `\story(through:)`, `\line(to:)`, a drawn rectangle's or ellipse's `width` and `height`, `default-layer` with `layers`. `fill` and `stroke` default to `none`, except a `\line`'s black stroke. `x` and `y` are 0 wherever they are admitted (a frame, an image, a shape, a line, a path, an artwork's use and a group), and either may be negative, off the page or into its bleed: an object that states neither stands at its parent's origin. Every line width defaults to 1pt. Conflicts are derived from the reference: an option documented "instead of X" excludes X; one documented "with X" needs X (`content-align` with `fit` or `arrange`, `wrap-side` with `wrap`, `path-…` with `along`). A conflict is an error at the call.
+**Defaults and conflicts.** Where no default means anything, the option is required: `\story(through:)`, `\line(to:)`, a drawn rectangle's or ellipse's `width` and `height`, `default-layer` with `layers`. `fill` defaults to `none`; `stroke` to the default line, 1pt black, on a `\line` and on a drawn shape with no fill, and to `none` on a shape with one, a frame and every other box. `x` and `y` are 0 wherever they are admitted (a frame, an image, a shape, a line, a path, an artwork's use and a group), and either may be negative, off the page or into its bleed: an object that states neither stands at its parent's origin. Every line width defaults to 1pt. Conflicts are derived from the reference: an option documented "instead of X" excludes X; one documented "with X" needs X (`content-align` with `fit` or `arrange`, `wrap-side` with `wrap`, `path-…` with `along`). A conflict is an error at the call.
 
-**Errors and warnings.** An error is a problem with the source: syntax, an unknown name or option, a property no command has, a style setting an identifying or element-only option, a style that applies nothing on an element naming it, a wrong type, a conflict, a `\heading`, `\block`, `\contents` or `\endnotes` inside a paragraph, a value that cannot be used as a command written as one, table rows with different cell counts, a side without a binding, a missing file or font, a Lua failure or a result of the wrong kind, overset or unplaced text, and references that do not settle. Each error has a stand-in ([problems and their stand-ins](#problems-and-their-stand-ins), which names those not built yet, whose problem still refuses the publication): the document composes with the stand-in in its place, and the editor shows every page, marked where the problem stands. A document with an error is never valid: export asks before writing it, and compiling refuses it unless its problems are allowed. Warnings never block: a low-resolution image, an empty frame, an unused style, a shape with no paint, a style property no use of the style applies, a frame grown beyond the bleed, lines set beyond their tolerance, text that hyphenates in a language with no patterns.
+**Errors and warnings.** An error is a problem with the source: syntax, an unknown name or option, a property no command has, a style setting an identifying or element-only option, a style that applies nothing on an element naming it, a wrong type, a conflict, a `\heading`, `\block`, `\contents` or `\endnotes` inside a paragraph, a value that cannot be used as a command written as one, table rows with different cell counts, a side without a binding, a missing file or font, a Lua failure or a result of the wrong kind, overset or unplaced text, and references that do not settle. Each error has a stand-in ([problems and their stand-ins](#problems-and-their-stand-ins), which names those not built yet, whose problem still refuses the publication): the document composes with the stand-in in its place, and the editor shows every page, marked where the problem stands. A document with an error is never valid: export asks before writing it, and compiling refuses it unless its problems are allowed. Warnings never block: a low-resolution image, an empty frame, an unused style, an object wholly off its page, a shape whose fill and stroke are both none, a style property no use of the style applies, a frame grown beyond the bleed, lines set beyond their tolerance, text that hyphenates in a language with no patterns.
 
 **Page references.** `\ref(…, show: page)`, `\page-number` in flowing text and the page numbers of `\contents` are laid out with their final values: composition repeats until they stop changing. If they have not settled after four passes, it is an error at the first unsettled one.
 
@@ -3863,7 +3875,8 @@ it (STATUS). Each is refused where written, with the problem named.
 | List nesting | eight levels (2002) | *bound*: the marker and indent records |
 | Heading levels | 1 to 6 (3044, 3171) | the outline's six levels |
 | Group nesting | 15 groups, what they hold the 16th level (3011) | *bound*: the page tree's group stack |
-| Maths nesting | 48 (3151) | *bound*: the maths layout's recursion |
+| Maths nesting | 48 (3202) | *bound*: the maths layout's recursion |
+| The size of a part of maths that cannot break (an `\equation` whole) | 335 times its text's size, in a face of 1,000 units to the em as the release's is; 163 in one of 2,048 (3203) | *bound*: a glyph's place in its part, a 32-bit record shared with all text. Inline maths of any number of parts has no bound |
 | A boolean shape (`\union`, …) | 16 operands, depth 8 | *bound*: the outline clipper |
 | Syntax nesting | 64 levels of brackets and bodies (a call in an argument takes about four) | *bound*: the parser's recursion |
 | Calls in arguments | none of their own: as deep as the syntax lets them (fourteen) | memory: a value's evaluation is held within the graph's depth quota, 128 |

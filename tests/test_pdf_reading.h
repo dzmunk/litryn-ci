@@ -177,15 +177,15 @@ static size_t glyph_uses(const char *body, const char *name)
     return uses;
 }
 
-/* One drawn glyph of an SVG proof (text_svg's data-draw): its glyph, block origin, materialized
+/* One drawn glyph of an SVG proof (text_svg's data-draw): its glyph, origin, materialized
  * size and exact size, and its cluster's logical start. */
 typedef struct drawn_glyph
 {
     unsigned long long glyph, logical, size_numerator, size_denominator;
-    long long block, materialized;
+    long long inline_at, block, materialized;
 } drawn_glyph;
 
-/* The glyphs of a one-line SVG proof, in drawing order; SIZE_MAX when none could be read. */
+/* The glyphs of an SVG proof, in drawing order; SIZE_MAX when none could be read. */
 static size_t drawn_glyphs(const bytes *svg, drawn_glyph *out, size_t capacity)
 {
     size_t count = 0;
@@ -193,12 +193,11 @@ static size_t drawn_glyphs(const bytes *svg, drawn_glyph *out, size_t capacity)
          (at = find_in(at, svg->length - (size_t)(at - svg->data), "data-draw=\"3 ")) != NULL; ++at)
     {
         unsigned long long line, face, upem, sn, sd, cluster, length;
-        long long inline_origin;
         drawn_glyph g;
         if (count == capacity ||
             sscanf((const char *)at + 12,
                    "%llu %llu %llu %lld %lld %lld %llu %llu %llu %llu %llu %llu %llu %llu", &line,
-                   &face, &g.glyph, &inline_origin, &g.block, &g.materialized, &g.size_numerator,
+                   &face, &g.glyph, &g.inline_at, &g.block, &g.materialized, &g.size_numerator,
                    &g.size_denominator, &upem, &sn, &sd, &cluster, &g.logical, &length) != 14)
         {
             return SIZE_MAX;
@@ -316,6 +315,66 @@ static bool math_script_evidence(void)
     return true;
 }
 
+/* Inline maths of any length is set: 800 equal terms, several times the extent of a part that
+ * cannot break, each line's glyphs where the second line's stand, and the last term's rule with its
+ * fraction. */
+static bool math_long_evidence(void)
+{
+    enum
+    {
+        TERMS = 800,
+        CAP = 4 * TERMS
+    };
+
+    static char source[4 * TERMS + 256];
+    static drawn_glyph g[CAP];
+    char extra[1200];
+    snprintf(
+        extra, sizeof(extra),
+        "--format svg --math-font '%s/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'",
+        root);
+    size_t length =
+        (size_t)snprintf(source, sizeof(source), "\\paginate(t, width: 6in, height: 30in){Set \\(");
+    for (int t = 0; t < TERMS; ++t)
+    {
+        length += (size_t)snprintf(source + length, sizeof(source) - length, "x + ");
+    }
+    snprintf(source + length, sizeof(source) - length, "\\frac{a}{b}\\)}\n");
+    bytes svg = {0};
+    CHECK(output_of(source, "maths-long", ".svg", extra, &svg));
+    const size_t n = drawn_glyphs(&svg, g, CAP);
+    CHECK(n != SIZE_MAX);
+    size_t second = 0, lines = 1, equal = 0;
+    while (second < n && g[second].block == g[0].block)
+    {
+        ++second;
+    }
+    for (size_t i = second, start = second; i < n; ++i)
+    {
+        if (g[i].block > g[start].block && g[i].logical > g[start].logical + 3)
+        {
+            start = i;
+            ++lines;
+        }
+        const size_t k = second + (i - start);
+        if (g[i].glyph == g[k].glyph && g[i].block == g[start].block)
+        {
+            CHECK(close_to((double)g[i].inline_at, (double)g[k].inline_at, 2));
+            ++equal;
+        }
+    }
+    CHECK(lines > 20 && equal > 2 * (TERMS - 60));
+    const unsigned char *rule = find_in(svg.data, svg.length, "data-rule=\"");
+    long long from = 0, to = 0, top = 0, bottom = 0;
+    CHECK(rule && sscanf((const char *)rule + 11, "%*s %*s %*s %lld %lld %lld %lld", &from, &top,
+                         &to, &bottom) == 4);
+    bytes_free(&svg);
+    const drawn_glyph *under = &g[n - 1], *over = &g[n - 2];
+    CHECK(from <= over->inline_at && over->inline_at < to && from <= under->inline_at &&
+          under->inline_at < to && over->block < top && bottom < under->block);
+    return true;
+}
+
 static bool math_evidence(void)
 {
     enum
@@ -400,6 +459,18 @@ static bool math_evidence(void)
     CHECK(
         read_file(path, &message) &&
         strstr((const char *)message.data, "missing font: the maths face needs no-such-face.otf"));
+    bytes_free(&message);
+    /* A part that cannot break, past its extent: refused at the maths (3203). */
+    char wide[1100];
+    size_t length =
+        (size_t)snprintf(wide, sizeof(wide), "\\paginate(t, width: 4in, height: 8in){Set \\(");
+    memset(wide + length, 'x', 1000);
+    snprintf(wide + length + 1000, sizeof(wide) - length - 1000, "\\) here.}\n");
+    CHECK(compile_as(wide, "maths-wide", ".pdf", extra) == 3);
+    snprintf(path, sizeof(path), "%s/maths-wide.err", work);
+    CHECK(read_file(path, &message) &&
+          strstr((const char *)message.data,
+                 "maths-wide.litryn:1:43: this maths has a part too large to place"));
     bytes_free(&message);
     /* A character the maths face has no glyph for: refused at the maths (3153). */
     CHECK(compile_as("\\paginate(t, width: 4in, height: 3in){Set \\(x + \xe4\xb8\xad\\) here.}\n",
