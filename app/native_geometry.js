@@ -977,6 +977,41 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             if (r) throw Error(`Native target edge refused (${r})`);
             return engine._litryn_edit_outcome() === 1 ? engine._litryn_edit_stop() : null;
         };
+        // A stop's place, which names it in any publication of the same text: the stops are
+        // numbered over the pages made exact, so pages completed since number them apart.
+        const stopPlace = (id) => {
+            const s = stop(id);
+            return { target: s.target, page: s.page, logical: Number(s.logical), after: s.after };
+        };
+        // The stop at `place`, or null where this publication has none there.
+        const stopAt = (place) => {
+            if (!active) throw Error('Retired geometry');
+            const r = engine._litryn_edit_stop_find(
+                place.target,
+                place.logical,
+                place.after ? 1 : 0,
+                place.page,
+            );
+            charged();
+            if (r) throw Error(`Native stop lookup refused (${r})`);
+            return engine._litryn_edit_outcome() === 1 ? engine._litryn_edit_stop() : null;
+        };
+        // Whether a page a move from stop `from` to `to` (null: none found) passes or reaches is
+        // pending: its text holds no stop yet, so the move's place is known only once it is exact.
+        const passesPending = (from, to) => {
+            if (to === null) return pages.some((page) => page.pending);
+            const a = stop(from).page,
+                b = stop(to).page;
+            return pages.slice(Math.min(a, b), Math.max(a, b) + 1).some((page) => page.pending);
+        };
+        // Whether stop `id` is a line's end before a pending page the text goes on to: a soft line
+        // end is the next line's start, where a move right stands, and that line is not laid yet.
+        const endsBeforePending = (id) =>
+            id !== null &&
+            stop(id).after &&
+            pages.slice(stop(id).page + 1).some((page) => page.pending) &&
+            lineEdge(id, true) === id &&
+            passesPending(id, move(id, 1, 0n));
         // Home (end false) and End (end true): the first or last caret position of the stop's
         // native line, by the movement index's line records.
         const lineEdge = (id, end) => {
@@ -1155,6 +1190,10 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             stopPoint,
             lineEdge,
             targetEdge,
+            stopPlace,
+            stopAt,
+            passesPending,
+            endsBeforePending,
             unitRange,
             unitStep,
             wordMove,
