@@ -5,7 +5,7 @@ import type { CommandContext } from './registry';
 
 /** A Show on Page context over a page with `pending` pages left pending (PUBLISHING "Pending
  * pages"), whose place for the source caret is on a pending page when `onPending`. */
-function setup(pending: boolean, onPending: boolean, shown = '7') {
+function setup(pending: boolean, onPending: boolean, shown = '7', stopless = false) {
     const said: string[] = [];
     const asked: string[] = [];
     let completions = 0;
@@ -52,6 +52,8 @@ function setup(pending: boolean, onPending: boolean, shown = '7') {
             usePane: (pane: string) => asked.push(`pane ${pane}`),
             post: async (route: string) => {
                 asked.push(route);
+                // The worker finds no stop for a place on a page still pending.
+                if (stopless && !complete) return { status: 3 };
                 return {
                     postSelection: { from: 5, to: 5 },
                     reveal: [, , , , '7', , , '1', '5', '5'],
@@ -85,5 +87,13 @@ test('Show on Page found in a publication still on its way to the page shows it 
     const { context, said, asked } = setup(false, false, '6');
     await reveal(context, false);
     assert.deepEqual(asked, ['reveal', 'settled', 'pane document']);
+    assert.deepEqual(said, []);
+});
+
+test('Show on Page to a place the worker finds no stop for on a pending page completes every page', async () => {
+    const { context, said, asked, completions } = setup(true, true, '7', true);
+    await reveal(context, false);
+    assert.equal(completions(), 1, 'never "no place on the page" for a page still pending');
+    assert.deepEqual(asked, ['reveal', 'reveal', 'pane document']);
     assert.deepEqual(said, []);
 });

@@ -93,11 +93,11 @@ def own_file_uses(source, name):
 
 @functools.cache
 def annotations():
-    """Names whose src or cli header declaration follows a comment opening with "Oracle:" (a
+    """Names whose src, app or cli header declaration follows a comment opening with "Oracle:" (a
     reference or full-recomputation check) or "Test hook:" (a probe or fault injection a required
     test needs). The comment may introduce several declarations in a row."""
     names = set()
-    for header in tracked("src", "cli"):
+    for header in tracked("src", "app", "cli"):
         if header.suffix != ".h":
             continue
         marked = False
@@ -166,7 +166,7 @@ def c_findings(build):
     # or a target's choice never makes another's code look dead.
     compiled = set(defined) | set(referenced)
     unbuilt = defaultdict(set)
-    for path in tracked("src", "cli", "benchmarks", "wasm", "tests"):
+    for path in tracked("src", "app", "cli", "benchmarks", "wasm", "tests"):
         source = path.relative_to(ROOT).as_posix()
         if path.suffix != ".c":
             continue
@@ -353,7 +353,7 @@ def protocol_findings():
         if p.suffix in {".ts", ".mjs", ".js"} and p.name != "protocol_constants.mjs"
     )
     native = set()
-    for p in tracked("cli", "src"):
+    for p in tracked("app", "cli", "src"):
         if p.suffix in {".c", ".h"} and p.name != "editor_protocol.h":
             native |= set(re.findall(r"\bLITRYN_APP_\w+", read(p)))
     findings = []

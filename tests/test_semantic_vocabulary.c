@@ -360,11 +360,11 @@ static bool subjects(void)
          IN_STORY("\\heading(a){A}\n\nSee \\ref(a, show: page).\n")},
         {IN_STORY("\\heading(level: 2, id: a){A}\n\nSee \\ref(a, show: page).\n"),
          IN_STORY("\\heading(a, level: 2){A}\n\nSee \\ref(a, show: page).\n")},
-        {IN_STORY("\\heading(a){A}\n\nSee \\ref(show: title, to: a).\n"),
+        {IN_STORY("\\heading(a){A}\n\nSee \\ref(show: title, target: a).\n"),
          IN_STORY("\\heading(a){A}\n\nSee \\ref(a, show: title).\n")},
-        {IN_STORY("\\heading(a){A}\n\nSee \\link(to: a){it}.\n"),
+        {IN_STORY("\\heading(a){A}\n\nSee \\link(target: a){it}.\n"),
          IN_STORY("\\heading(a){A}\n\nSee \\link(a){it}.\n")},
-        {IN_STORY("\\link(to: \"https://example.org\"){out}\n"),
+        {IN_STORY("\\link(target: \"https://example.org\"){out}\n"),
          IN_STORY("\\link(\"https://example.org\"){out}\n")},
         {IN_STORY("\\contents(depth: 1, of: \\heading)\n\n\\heading{One}\n"),
          IN_STORY("\\contents(\\heading, depth: 1)\n\n\\heading{One}\n")},
@@ -376,7 +376,7 @@ static bool subjects(void)
     static const char *const twice[][2] = {
         {IN_STORY("\\heading(a, id: b){A}\n"), "id: b"},
         {IN_STORY("\\heading(id: a, id: b){A}\n"), "id: b"},
-        {IN_STORY("\\heading(a){A}\n\nSee \\ref(a, to: a).\n"), "to: a)"},
+        {IN_STORY("\\heading(a){A}\n\nSee \\ref(a, target: a).\n"), "target: a)"},
     };
     for (size_t i = 0; i < sizeof(twice) / sizeof(*twice); ++i)
     {
@@ -807,21 +807,20 @@ static bool notes(void)
                        3367, "(top: 2pt)"));
 #undef NOTED
     /* A paragraph one line longer than a column with widows: 2, and one that fills a column but
-     * for its last line's footnote, which takes the room that line needs. */
-    CHECK(refused_with(
+     * for its last line's footnote, which takes the room that line needs: the first column ends
+     * early, so the last gets two lines. */
+    CHECK(composes(
         "\\style(base,leading:14pt,space-before:0pt,space-after:0pt,orphans:2,widows:2)\n"
         "\\paginate(a,width:3in,height:2.4in,margin:0.25in,columns:2,gutter:0.2in){"
-        "\\block(base){one\\newline{}two\\newline{}three\\newline{}four\\newline{}five"
-        "\\newline{}six\\newline{}seven\\newline{}eight\\newline{}nine\\newline{}ten}\n}\n",
-        3091, "one"));
-    CHECK(refused_with(
+        "\\block(base){one\\newline()two\\newline()three\\newline()four\\newline()five"
+        "\\newline()six\\newline()seven\\newline()eight\\newline()nine\\newline()ten}\n}\n"));
+    CHECK(composes(
         "\\style(base,leading:14pt,space-before:0pt,space-after:0pt,orphans:2,widows:2)\n"
         "\\style(for: \\footnote, font-size: 8pt, leading: 10pt)\n"
         "\\paginate(a,footnote-space:6pt,width:3in,height:2.4in,margin:0.25in,columns:2,gutter:0."
         "2in){"
-        "\\block(base){one\\newline{}two\\newline{}three\\newline{}four\\newline{}five"
-        "\\newline{}six\\newline{}seven\\newline{}eight\\newline{}nine\\footnote{A note.}}\n}\n",
-        3091, "one"));
+        "\\block(base){one\\newline()two\\newline()three\\newline()four\\newline()five"
+        "\\newline()six\\newline()seven\\newline()eight\\newline()nine\\footnote{A note.}}\n}\n"));
     /* Text wrap: problems 3119, 3121 and 3122, each located; a wrap on an object in its line or
      * on a figure is refused at it, and an object with a wrap and no line after it stands in its
      * own line, listed at it. */
@@ -883,6 +882,7 @@ static bool notes(void)
     "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt " \
     "ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation.\n\n"
     CHECK(refused_with(
+        "\\document(orphans:0,widows:0)\n"
         "\\artwork(tag){\\rectangle(x:0in,y:0in,width:1in,height:0.6in)}\n"
         "\\page(p,width:5in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)\n"
         "\\rectangle(x:2.5in,y:1.3in,width:2in,height:0.6in,wrap:bounds)}\n"
@@ -995,8 +995,8 @@ static bool notes(void)
     CHECK(composes(IN_STORY("\\table{\\row(min-height: 9mm){\\cell(rotation: 90deg, row-span: "
                             "2){Spanning} | b}\n\\row{c}}\n")));
     CHECK(refused_with(QUARTER("(min-height: 9mm)", "){Noted\\footnote{n}"), 3155, "Noted"));
-    CHECK(refused_with(QUARTER("", "){Many\\newline{}lines\\newline{}never\\newline{}fit\\newline{}"
-                                   "across\\newline{}it"),
+    CHECK(refused_with(QUARTER("", "){Many\\newline()lines\\newline()never\\newline()fit\\newline()"
+                                   "across\\newline()it"),
                        3155, "Many"));
     CHECK(composes(QUARTER("(min-height: 9mm)", "){Side")));
     /* A cell's paragraphs that neither open nor close it: beside a deeper first cell, a list's
@@ -1008,10 +1008,10 @@ static bool notes(void)
     CHECK(composes(IN_STORY("\\table{\\row{\\cell(rotation: 90deg){Up\n\nMid\n\nTop} | b}}\n")));
     /* A quarter turn closing its row, its lines stacked deeper than its row: what follows, a
      * row or the text after the table, starts at the row's end, not below the stack. */
-    CHECK(composes(IN_STORY("\\table{\\row{a | \\cell(rotation: 90deg){A\\newline{}B\\newline{}C"
-                            "\\newline{}D}}}\n\nAfter.\n")));
-    CHECK(composes(IN_STORY("\\table{\\row{a | \\cell(rotation: 270deg){A\\newline{}B\\newline{}"
-                            "C\\newline{}D}}\n\\row{e | f}}\n")));
+    CHECK(composes(IN_STORY("\\table{\\row{a | \\cell(rotation: 90deg){A\\newline()B\\newline()C"
+                            "\\newline()D}}}\n\nAfter.\n")));
+    CHECK(composes(IN_STORY("\\table{\\row{a | \\cell(rotation: 270deg){A\\newline()B\\newline()"
+                            "C\\newline()D}}\n\\row{e | f}}\n")));
     CHECK(composes(IN_STORY("\\table{\\row{a | \\cell{One\n\nTwo\\footnote{n}\n\nThree}}}\n")));
     /* An empty item and an empty endnote hold one caret line between their braces. */
     CHECK(composes(IN_STORY("\\list{\\item{a}\n\\item{}}\n")));
@@ -1305,7 +1305,8 @@ static bool figure_forms(void)
     /* A picture names its file: `resource:` is unknown there too. */
     CHECK(problem_at(IN_STORY("\\figure(f){" FIGURE_IMAGE("", FIGURE_FILE ",resource:pic") "}\n"),
                      "resource:pic"));
-    /* An image picture is fitted, aligned and clipped by its group, as any group does. */
+    /* A picture group fits, aligns and clips its image or its use, as any group fits its children
+     * (LANGUAGE "Figures"), into the box it needs for that. */
     CHECK(composes(IN_STORY("\\figure(f){" FIGURE_IMAGE(",fit:contain", FIGURE_FILE) "}\n")));
     CHECK(composes(IN_STORY("\\figure(f){" FIGURE_IMAGE(
         ",fit:cover,content-align:top-left,clip:bounds,alt:\"A\"", FIGURE_FILE) "}\n")));
@@ -1318,9 +1319,11 @@ static bool figure_forms(void)
     CHECK(problem_at(IN_STORY("\\figure(f){" FIGURE_IMAGE(",content-align:top", FIGURE_FILE) "}\n"),
                      "top)"));
     CHECK(problem_at(IN_STORY("\\figure(f){" FIGURE_IMAGE(",clip:box", FIGURE_FILE) "}\n"), "box"));
-    CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in,fit:contain){"
-                                         "\\dot}}\n"),
-                     "contain"));
+    CHECK(composes(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in,fit:contain){"
+                                       "\\dot}}\n")));
+    CHECK(composes(FIGURE_ART IN_STORY("\\figure(f){\\group(width:2in,height:1in,fit:cover,"
+                                       "content-align:top-left,clip:bounds){\\dot}}\n")));
+    CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f){\\group(fit:contain){\\dot}}\n"), "contain"));
     /* A bare image is its own picture, at its file's size or scaled in proportion by one length,
      * and so is a use of an artwork written directly, which takes its alternative text too; the
      * figure owns its anchor (LANGUAGE §5, §8). */
@@ -2161,20 +2164,14 @@ static bool hyphenation_rules(void)
                        "\"ti--de\""));
     CHECK(refused_with(HYPHENATED(", hyphenate-exceptions: (en-us: [\"ti-de\", \"ti-de\"])", ""),
                        3260, "\"ti-de\"]"));
-    CHECK(refused_with(HYPHENATED(", hyphenate-exceptions: (en-us: \"tide\")", ""), 3260,
-                       "\"tide\")"));
+    /* One word alone is the list of it (LANGUAGE "Values"), refused as that word would be. */
+    CHECK(refused_with(HYPHENATED(", hyphenate-exceptions: (en-us: \"-tide\")", ""), 3260,
+                       "\"-tide\")"));
+    CHECK(same_page(HYPHENATED(", hyphenate-exceptions: (en-us: \"tide-way\")", ""),
+                    HYPHENATED(", hyphenate-exceptions: (en-us: [\"tide-way\"])", "")));
     CHECK(refused_with(HYPHENATED(", hyphenate-exceptions: [\"tide\"]", ""), 3260, "[\"tide\"]"));
-    /* Alignment (LANGUAGE §6): `justify` is `start-justify`; `center-justify` centres the
-     * last line alone; `full-justify` justifies it too. */
-    CHECK(same_page(HYPHENATED("", ""), "\\style(basic, align: start-justify, hyphenate: true)\n"
-                                        "\\document(style: basic)\n"
-                                        "\\paginate(main, width: 2.6in, height: 6in, margin: "
-                                        "0.5in){Typography begins with the "
-                                        "rhythm of ordinary prose. The same words can form an "
-                                        "uneven edge or a carefully justified column, and "
-                                        "Copenhagen editors remember Constantinople fondly. "
-                                        "Narrow measures make the differences between "
-                                        "hyphenation policies easy to inspect.}\n"));
+    /* Alignment (LANGUAGE §6): `justify` sets the last line at the start; `center-justify`
+     * centres it, `end-justify` sets it at the end; `full-justify` justifies it too. */
     CHECK(different_page(HYPHENATED("", ""),
                          "\\style(basic, align: center-justify, hyphenate: true)\n"
                          "\\document(style: basic)\n"
@@ -2191,10 +2188,20 @@ static bool hyphenation_rules(void)
                          "uneven edge or a carefully justified column, and Copenhagen editors "
                          "remember Constantinople fondly. Narrow measures make the differences "
                          "between hyphenation policies easy to inspect.}\n"));
+    /* `end-justify` sets the last line at the end: neither at the start nor centred. */
+#define END_JUSTIFIED(align) \
+    "\\style(basic, align: " align ", hyphenate: true)\n\\document(style: basic)\n" \
+    "\\paginate(main, width: 2.6in, height: 6in, margin: 0.5in){Typography begins with " \
+    "the rhythm of ordinary prose. The same words can form an uneven edge or a carefully " \
+    "justified column.}\n"
+    CHECK(different_page(END_JUSTIFIED("justify"), END_JUSTIFIED("end-justify")));
+    CHECK(different_page(END_JUSTIFIED("center-justify"), END_JUSTIFIED("end-justify")));
+#undef END_JUSTIFIED
     /* Refused at the composition value, as any other unknown word there. */
     CHECK(
         refuses("\\style(basic, align: justify-all)\n\\document(style: basic)\n" IN_STORY("A\n")));
-    puts("PASS hyphenation: word rules and exceptions; start-, center- and full-justify");
+    puts("PASS hyphenation: word rules and exceptions; justify, center-justify, end-justify and "
+         "full-justify");
     return true;
 }
 
@@ -2202,20 +2209,23 @@ static bool hyphenation_rules(void)
 
 /* Keeps (LANGUAGE §6): `keep-with-next: <lines>` keeps a paragraph's last line with the next
  * one's first lines, all of them when it has fewer. Frame a holds three lines: "First.", "Kept."
- * and the first line of the paragraph after, so one line kept fits and two move "Kept." on. */
+ * and the first line of the paragraph after, so one line kept fits and two move "Kept." on; with
+ * no orphans asked, which would move that line on alone. */
 #define KEPT(keep, after) \
     "\\style(k, keep-with-next: " keep ")\n" \
     "\\page(p, width: 2in, height: 3in){\n" \
     "  \\frame(a, x: 0in, y: 0in, width: 2in, height: 0.75in, inset: 0in)\n" \
     "  \\frame(b, x: 0in, y: 1in, width: 2in, height: 2in, inset: 0in)\n" \
     "}\n" \
-    "\\story(t, through: [a, b]){\\block(composer: line, leading: 12pt, font-size: 10pt){" \
+    "\\story(t, through: [a, b]){\\block(composer: line, leading: 12pt, font-size: 10pt, " \
+    "orphans: 0, widows: 0){" \
     "First.\n\n\\block(k){Kept.}\n\n" after "}}\n"
 #define LONG "The next paragraph runs over several lines of this narrow frame."
 #define PAGED(keep) \
     "\\style(k, keep-with-next: " keep ")\n" \
     "\\paginate(m, width: 2in, height: 1.75in, margin: 0.5in){" \
-    "\\block(composer: line, leading: 12pt, font-size: 10pt){First.\n\n\\block(k){Kept.}" \
+    "\\block(composer: line, leading: 12pt, font-size: 10pt, orphans: 0, widows: " \
+    "0){First.\n\n\\block(k){Kept.}" \
     "\n\n" LONG "}}\n"
 
 /* Relative leading and indents (LANGUAGE §6): an em resolves against each paragraph's own font
@@ -2293,12 +2303,14 @@ static bool relative_lengths(void)
     "  \\frame(a, x: 0in, y: 0in, width: 2in, height: 0.75in, inset: 0in)\n" \
     "  \\frame(b, x: 0in, y: 1in, width: 2in, height: 2in, inset: 0in)\n" \
     "}\n" \
-    "\\story(t, through: [a, b]){\\block(composer: line, leading: 12pt, font-size: 10pt){" \
+    "\\story(t, through: [a, b]){\\block(composer: line, leading: 12pt, font-size: 10pt, " \
+    "orphans: 0, widows: 0){" \
     "First.\n\n\\block(t){" text "}}}\n"
 #define TOGETHER_PAGED(flag, text) \
     "\\style(t, keep-together: " flag ")\n" \
     "\\paginate(m, width: 2in, height: 1.75in, margin: 0.5in){" \
-    "\\block(composer: line, leading: 12pt, font-size: 10pt){First.\n\n\\block(t){" text "}}}\n"
+    "\\block(composer: line, leading: 12pt, font-size: 10pt, orphans: 0, widows: " \
+    "0){First.\n\n\\block(t){" text "}}}\n"
 #define LONGER LONG " It goes on."
 #define MANY LONG " " LONG " " LONG
 
@@ -2851,8 +2863,8 @@ static bool non_printing_layers(void)
     CHECK(length < sizeof(copy));
     memcpy(copy, bytes, length);
     copy[length] = 0;
-    CHECK(strstr(copy, "\\document(non-printing:[notes],layers: [art, notes]") != NULL ||
-          strstr(copy, "non-printing:[notes]") != NULL);
+    /* One layer is written alone, as the editor writes a list of one. */
+    CHECK(strstr(copy, "non-printing:notes") != NULL);
     CHECK(litryn_editor_session_execute(s, &set, &receipt) == LITRYN_OK && receipt.replayed);
     /* The reference into the notes layer is an issue at the reference; the heading there is
      * unnumbered, the one printed is 1. */
@@ -3263,9 +3275,83 @@ static bool native_looks_restyled(void)
     return true;
 }
 
+/* An element's styles set its composition per property (LANGUAGE §6 "Resolution"): a level's
+ * `for:` style setting one composition property keeps the general one's others, its own style's
+ * too; two unrelated styles of one specificity setting one are refused (3169). */
+static bool composition_per_property(void)
+{
+#define LEVEL_TWO(styles) styles IN_STORY("\\heading(level: 2){Centred}\n\nText.\n")
+    const char *const split = LEVEL_TWO("\\style(for: \\heading, align: center)\n"
+                                        "\\style(for: \\heading(level: 2), hyphenate: false)\n");
+    CHECK(composes(split));
+    CHECK(same_page(split, LEVEL_TWO("\\style(for: \\heading(level: 2), align: center, "
+                                     "hyphenate: false)\n")));
+    CHECK(
+        different_page(split, LEVEL_TWO("\\style(for: \\heading(level: 2), hyphenate: false)\n")));
+    CHECK(
+        same_page("\\style(s, hyphenate: false)\n\\style(for: \\heading, align: center)\n" IN_STORY(
+                      "\\heading(level: 2, style: s){Centred}\n\nText.\n"),
+                  "\\style(s, hyphenate: false, align: center)\n" IN_STORY(
+                      "\\heading(level: 2, style: s){Centred}\n\nText.\n")));
+    CHECK(refused_with(LEVEL_TWO("\\style(for: \\heading, align: center)\n"
+                                 "\\style(for: \\heading, align: end)\n"),
+                       3169, "\\heading(level: 2)"));
+    /* One built on the other refines it, whichever is declared first. */
+    CHECK(same_page(LEVEL_TWO("\\style(b, base: a, for: \\heading, align: end)\n"
+                              "\\style(a, for: \\heading, align: center, hyphenate: false)\n"),
+                    LEVEL_TWO("\\style(for: \\heading, align: end, hyphenate: false)\n")));
+    CHECK(same_page(LEVEL_TWO("\\style(a, for: \\heading, align: center, hyphenate: false)\n"
+                              "\\style(b, base: a, for: \\heading, align: end)\n"),
+                    LEVEL_TWO("\\style(for: \\heading, align: end, hyphenate: false)\n")));
+#undef LEVEL_TWO
+    return true;
+}
+
+/* The baseline grid reads a shared value as any absolute length does (LANGUAGE §8). */
+static bool shared_baseline_grid(void)
+{
+#define GRID(let, grid) \
+    let "\\style(basic, baseline-grid-align: true)\n\\document(style: basic, baseline-grid: " grid \
+        ")\n" IN_STORY("One.\n\nTwo.\n")
+    CHECK(composes(GRID("\\let(grid: 20pt)\n", "grid")));
+    CHECK(same_page(GRID("\\let(grid: 20pt)\n", "grid"), GRID("", "20pt")));
+    CHECK(different_page(GRID("\\let(grid: 20pt)\n", "grid"), GRID("", "30pt")));
+#undef GRID
+    return true;
+}
+
+/* Problems the catalogue names apart (protocol/problems.txt), each at the bytes it judges: two
+ * `for:` styles at one specificity setting one property of an element (3169, as of an object), a
+ * \\command that cannot be declared (3420) or is named like another (3168), text needing a family
+ * the document lacks (3421), a page where none can stand (3422), a row making another number of
+ * columns (3423) and a matrix not of six values (3424). */
+static bool catalogue_problems(void)
+{
+    CHECK(refused_with("\\style(for: \\heading, font-size: 20pt)\n"
+                       "\\style(for: \\heading, font-size: 30pt)\n" IN_STORY("\\heading{Hi} text"),
+                       3169, "\\heading{Hi}"));
+    CHECK(refused_with("\\command(x, inputs: (body: 1), value: body)\n" IN_STORY("y"), 3420,
+                       "body: 1"));
+    CHECK(refused_with("\\command(cite, value: 1)\n" IN_STORY("y"), 3420, "\\command(cite"));
+    CHECK(refused_with("\\command(x, value: 1)\n\\command(x, value: 2)\n" IN_STORY("y"), 3168,
+                       "\\command(x, value: 2)"));
+    CHECK(refused_with("\\style(basic, font-family: \"Nope Sans\")\n"
+                       "\\document(style: basic)\n" IN_STORY("hello"),
+                       3421, "hello"));
+    CHECK(refused_with(IN_STORY("\\list{\\item{x \\page{}}}"), 3422, "\\page{}"));
+    CHECK(refused_with(IN_STORY("\\table{\\row{a | b}\\row{c}}"), 3423, "\\row{c}"));
+    CHECK(refused_with("\\page(p, width: 3in, height: 3in){\\group(matrix: [1, 0, 0, 1]){"
+                       "\\rectangle(width: 1in, height: 1in, fill: black)}}\n",
+                       3424, "[1, 0, 0, 1]"));
+    CHECK(refused_with("\\page(p, width: 3in, height: 3in){\\group(matrix: 1){"
+                       "\\rectangle(width: 1in, height: 1in, fill: black)}}\n",
+                       3424, "1){"));
+    return true;
+}
+
 int main(void)
 {
-    test_allocator_state fonts = {0};
+    static test_allocator_state fonts;
     CHECK(session_fonts(&fonts));
     CHECK(figure_titles());
     CHECK(outline_and_rename());
@@ -3296,6 +3382,9 @@ int main(void)
     CHECK(keeps());
     CHECK(relative_lengths());
     CHECK(decoration_fields());
+    CHECK(catalogue_problems());
+    CHECK(composition_per_property());
+    CHECK(shared_baseline_grid());
     CHECK(composes(IN_STORY("Hello \\ref(x).\n\n\\heading(x,level:1,numbering: arabic){Title}\n")));
     CHECK(composes(IN_STORY("A \\link(\"https://a.b\"){link} here.\n")));
     CHECK(composes(IN_STORY("\\list{\\item{One.}\\item{Two.}}\n")));
@@ -3599,19 +3688,20 @@ int main(void)
     CHECK(problem_at("\\page(p,width:4in,height:4in){\\frame(c,x:1in,y:1in,width:2in,height:1in){"
                      "\\ref(\\heading(level: 1), show: title)}}\n",
                      "\\heading(level: 1), show"));
-    CHECK(composes(IN_STORY("Of \\page-count{} pages.\n")));
-    /* Any command that takes no body may end its name with an empty {} (LANGUAGE §12); any
-     * other group after one is a syntax problem. */
-    CHECK(composes(IN_STORY("\\heading(t){T}\n\nSee \\ref(t){}s.\n")));
-    CHECK(composes(IN_STORY("\\contents{}\n\n\\heading{T}\n")));
-    CHECK(composes(IN_STORY("A\\endnote{N}.\n\n\\endnotes{}\n")));
+    CHECK(composes(IN_STORY("Of \\page-count() pages.\n")));
+    /* A command's options end its name (LANGUAGE §12 "Tokens"); a group after a command that
+     * takes no body, `{}` included, is a syntax problem. */
+    CHECK(composes(IN_STORY("\\heading(t){T}\n\nSee \\ref(t)s.\n")));
+    CHECK(refuses(IN_STORY("\\heading(t){T}\n\nSee \\ref(t){}s.\n")));
+    CHECK(composes(IN_STORY("\\contents()\n\n\\heading{T}\n")));
+    CHECK(composes(IN_STORY("A\\endnote{N}.\n\n\\endnotes()\n")));
     CHECK(refuses(IN_STORY("\\heading(t){T}\n\nSee \\ref(t){s}.\n")));
     CHECK(refuses(IN_STORY("A\\endnote{N}.\n\n\\endnotes{N}\n")));
     CHECK(composes(DECORATED("\\ref(\\heading(level: 1), show: title)")));
     CHECK(composes(DECORATED("\\ref(\\heading, which: last, show: label)")));
     CHECK(
         composes(DECORATED("\\ref(\\heading(level: 2), which: first, from: main, show: number)")));
-    CHECK(composes(DECORATED("\\page-number{} of \\page-count{}")));
+    CHECK(composes(DECORATED("\\page-number() of \\page-count()")));
     CHECK(problem_at(DECORATED("\\ref(\\heading(level: 7))"), "7))"));
     CHECK(problem_at(DECORATED("\\ref(\\heading(kind: one))"), "kind"));
     CHECK(problem_at(DECORATED("\\ref(\\figure)"), "\\figure"));
@@ -3622,8 +3712,8 @@ int main(void)
     CHECK(problem_at(IN_STORY("\\heading(t, level: 1){T}\n\n\\ref(t, from: main)\n"), "main)\n"));
     CHECK(composes(IN_STORY("\\heading(t, level: 1){T}\n\n\\ref(t, show: label)\n")));
     CHECK(refuses(IN_STORY("\\link{No target.}\n")));
-    CHECK(refuses(IN_STORY("\\link(\"a\",to:b){Both.}\n")));
-    CHECK(composes(IN_STORY("Page \\page-number{}.\n")));
+    CHECK(refuses(IN_STORY("\\link(\"a\",target:b){Both.}\n")));
+    CHECK(composes(IN_STORY("Page \\page-number().\n")));
     CHECK(refuses(IN_STORY("\\figure{}\n")));
     CHECK(refuses(IN_STORY("\\figure{" FIGURE_IMAGE("", "\"images/absent.png\"") "}\n")));
     CHECK(refuses(IN_STORY("\\heading(level:7){Bad level.}\n")));

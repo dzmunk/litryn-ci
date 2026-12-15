@@ -428,7 +428,9 @@ litryn_result litryn_pdf_inflate(const unsigned char *in, size_t count, unsigned
 
 /* ---- Reader state --------------------------------------------------------------------------- */
 
-#define PDF_DEPTH 32u    /* Nested arrays and dictionaries in one value. */
+/* Nested arrays and dictionaries in one value: read at this depth, a value takes about 70 KiB of
+ * stack (litryn.pdf's nesting; docs/VALIDATION.md "Stack"). */
+#define PDF_DEPTH 32u
 #define PDF_SECTIONS 64u /* Cross-reference sections through /Prev and /XRefStm. */
 #define PDF_TREE 64u     /* Page tree levels. */
 #define PDF_TAIL 1024u   /* Where startxref is looked for, from the end. */

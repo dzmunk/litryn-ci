@@ -82,7 +82,7 @@ try {
             b
                 .wait(() =>
                     b.evaluate(
-                        `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&(${!whole}||!p.pendingPages())&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
+                        `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)}&&(${!whole}||!p.pendingPages())&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
                     ),
                 )
                 .catch(async (error) => {
@@ -128,6 +128,7 @@ try {
         await b.type('S');
         await b.wait(() => app.snapshot().projection === atStoryEnd(row.source, 'S'));
         await ready();
+        // Not a wait for the current page: the retained page, after ready().
         check(
             await b.evaluate(
                 `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),old=window.__reuse;return f===old.frame&&f.contentWindow===old.realm&&f.contentDocument.querySelector('#document')===old.pane&&f.contentDocument.querySelector('svg.page')===old.svg&&f.contentDocument.querySelector('svg.page use')===old.paint&&f.contentDocument.querySelector('defs path')===old.outline&&!old.preview.isActive()&&old.preview.storage().native.wasmHeapBytes===0&&old.preview.commandSelection(old.preview.publication)===null&&f.contentWindow.litrynPreview!==old.preview;})()`,
@@ -186,6 +187,7 @@ try {
             parts[paragraph + 1] = insertion + parts[paragraph + 1];
             await b.wait(() => app.snapshot().projection === parts.join('\n\n'));
             await ready();
+            // Not a wait for the current page: the retained page, after ready().
             const retained = await b.evaluate(
                 `(()=>{const d=document.querySelector(${jsHook('preview.frame')}).contentDocument,old=window.__pageBefore,pages=[...d.querySelectorAll('svg.page')];const layers=[...d.querySelectorAll('svg.page foreignObject[data-glyphs]')];return {pages:pages.filter((p,i)=>p===old.pages[i]).length,layers:layers.filter(l=>old.layers.includes(l)).length,allLayers:layers.length,oldActive:old.preview.isActive(),oldHeap:old.preview.storage().native.wasmHeapBytes};})()`,
             );
@@ -379,6 +381,47 @@ try {
             const revision = app.snapshot().revision;
             await click(hook('edit.undo'));
             await b.wait(() => app.snapshot().revision !== revision);
+            await ready();
+        }
+        // A caret key whose move reaches a pending page waits for it (EDITOR_APP "The caret"):
+        // Ctrl+End with the pages from the third pending places its caret only once every page
+        // is exact, at the story's end on the last page.
+        {
+            await b.evaluate('window.litrynCompletionHeld=true');
+            await b.evaluate(
+                `(()=>{const w=document.querySelector(${frameQuery}).contentWindow,installer=w.litrynPreviewInstallation;w.litrynPreviewInstallation={...installer,stage:(html,url,expected)=>{w.litrynPreviewInstallation=installer;if(typeof html!=='string'&&html.pages)html.pages.states.fill(0,${pendingFrom});return installer.stage(html,url,expected);}};})()`,
+            );
+            const start = await pageAt(0.3, 0.15),
+                revision = app.snapshot().revision;
+            await b.click(start.x, start.y);
+            await b.type('P');
+            await b.wait(() => app.snapshot().revision !== revision);
+            await ready(false);
+            const held = await b.evaluate(
+                `(()=>{const w=document.querySelector(${frameQuery}).contentWindow;return {pending:!!w.litrynPreview.pendingPages(),pages:w.document.querySelectorAll('svg.page').length};})()`,
+            );
+            check(held.pending, 'Pages from the third are pending before Ctrl+End');
+            // Each caret the page places, with whether a page was pending as it did.
+            await b.evaluate(
+                `(()=>{const h=window.litrynEditorFrame,s=h.selection;window.__placed=[];h.selection=(w)=>{window.__placed.push(!!w.litrynPreview?.pendingPages());return s(w);};window.__selection=s;})()`,
+            );
+            await b.key('End', [process.platform === 'darwin' ? 'Meta' : 'Control']);
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${frameQuery}).contentWindow.litrynPreview.selectionState().focusPage===${held.pages - 1}`,
+                ),
+            );
+            const placed = await b.evaluate(
+                '(()=>{const p=window.__placed;window.litrynEditorFrame.selection=window.__selection;delete window.__placed;delete window.__selection;return p;})()',
+            );
+            check(
+                placed.length > 0 && !placed.includes(true),
+                'Ctrl+End places its caret only once no page is pending: ' + JSON.stringify(placed),
+            );
+            await b.evaluate('delete window.litrynCompletionHeld');
+            const typed = app.snapshot().revision;
+            await click(hook('edit.undo'));
+            await b.wait(() => app.snapshot().revision !== typed);
             await ready();
         }
         url = new URL(app.snapshot().artifact.url, app.url).href;

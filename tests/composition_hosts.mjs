@@ -90,6 +90,7 @@ try {
     inputs.push(
         { name: 'field-notes', input: 'examples/field-notes.litryn', files: [river] },
         { name: 'continuation', input: 'examples/continuation.litryn' },
+        { name: 'bell-street', input: 'examples/bell-street.litryn' },
         { name: 'decorations', input: 'examples/decorations.litryn' },
         { name: 'explicit-blank', input: 'examples/publishing-blank.litryn' },
         { name: 'unequal-stories', input: 'examples/publishing-stories.litryn' },

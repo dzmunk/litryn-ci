@@ -42,7 +42,3 @@ export function ownFields(section: string, actions: FieldActions, bound: Bound[]
         return field.element;
     });
 }
-
-/** The section a field's refusal shows in. */
-export const sectionOf = (name: string) =>
-    OWN_FIELDS.find((spec) => spec.name === name)?.section ?? null;

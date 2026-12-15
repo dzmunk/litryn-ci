@@ -427,6 +427,33 @@ try {
         assert.notEqual(replies[4].document, at.document, 'the Open is served after them');
         current = replies[4];
     }
+    // A request whose page has gone (its connection closed) while it waited for its turn is
+    // dropped when the turn comes, never served: an edit it carried is not made, and the
+    // requests after it are served.
+    {
+        const at = current,
+            asked = { writer, page, document: at.document, revision: at.revision };
+        const gone = new AbortController();
+        const completion = host.post('render', { ...asked, sections: true, complete: 0 });
+        const edit = host.post(
+            'command',
+            {
+                ...asked,
+                kind: 'source',
+                sequence: String(BigInt(at.highWater) + 1n),
+                changes: [{ from: 0, to: 0, text: 'Gone ' }],
+            },
+            gone.signal,
+        );
+        const outline = host.post('outline', asked);
+        gone.abort();
+        await completion;
+        await assert.rejects(edit, /The page is gone/);
+        const read = await outline;
+        assert.equal(read.status, 0);
+        assert.equal(read.revision, at.revision, 'the edit of the page that went was never made');
+        assert.equal(host.snapshot().revision, at.revision);
+    }
 } finally {
     worker.close();
 }

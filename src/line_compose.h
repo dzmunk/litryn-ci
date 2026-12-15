@@ -52,6 +52,9 @@ typedef struct litryn_line_compose_request
     /* Optional, nonzero: names this result for consumers of the one it patches
      * (litryn_line_compose_patch). Unique in the caller's session. */
     litryn_u64 stamp;
+    /* Optional, with stamp: an earlier result's stamp, from which this one keeps a patch composed
+     * across every build between (litryn_line_compose_reach_get). */
+    litryn_u64 reach;
     /* Optional, borrowed for the build: an engine made of `linebreak` at `max_inline_advance`
      * (litryn_flow_serves; the search's evaluator has one), used instead of measuring the story
      * again. Any other is refused. */
@@ -109,16 +112,27 @@ typedef struct litryn_line_compose_run
     litryn_layout_unit object_advance, object_ascent;
     /* Maths' depth below the baseline (LANGUAGE §12), zero for any other object. */
     litryn_layout_unit object_descent;
-    /* A piece of inline maths (litryn_typesetting_run.math_start): where its start stands from its
-     * whole formula's origin, layout units, which its glyphs' places are measured from; and
-     * whether it is the space between two pieces, discarded at a soft line end. */
-    litryn_layout_unit math_origin;
+    /* Whether it is the space between two pieces of inline maths
+     * (litryn_typesetting_run.math_gap), discarded at a soft line end. */
     bool math_gap;
     /* A drop cap's letters (LANGUAGE §4): the lines it drops, zero otherwise. Its fonts never
      * set its line's extent; geometry sets it on the baseline that many lines down. */
     unsigned char drop_cap;
     /* Its desired word and letter spacing (LANGUAGE §6), zero for none. */
     litryn_desired_spacing desired;
+    /* Where its clusters and glyphs are. A built composition keeps no copy of a run's records
+     * that equal the shaping's it was copied from: shape_clusters and shape_glyphs are then its
+     * first cluster's and first glyph's shaping records, in the paragraph chunk `shape`
+     * (litryn_typesetting_piece.chunk), which the composition holds. Each cluster is
+     * litryn_line_compose_shaped_cluster of its shaping cluster, each glyph its shaping glyph with
+     * cluster_shift added to its cluster. Otherwise shape_clusters is NULL and its records are the
+     * composition's own, from own_cluster and own_glyph in its arrays. */
+    const litryn_typesetting_cluster *shape_clusters;
+    const litryn_typesetting_glyph *shape_glyphs;
+    const void *shape;
+    size_t logical_shift, display_shift;
+    litryn_u32 glyph_shift, cluster_shift, mapping, mapping_count, bidi, own_cluster, own_glyph;
+    litryn_line_compose_affinity affinity;
 } litryn_line_compose_run;
 
 /* A story's composed runs, glyphs, mappings and bidi runs are counted in 32 bits: a
@@ -134,6 +148,27 @@ typedef struct litryn_line_compose_cluster
     litryn_u32 flags;
     litryn_line_compose_affinity affinity; /* Meaningful for insertion-only association. */
 } litryn_line_compose_cluster;
+
+/* Cluster k's of a run reading its records from shaping (litryn_line_compose_run.shape_clusters):
+ * shaping cluster s numbered as the composition numbers its own, run k holding it. */
+static inline litryn_line_compose_cluster
+litryn_line_compose_shaped_cluster(const litryn_line_compose_run *r, size_t k,
+                                   litryn_typesetting_cluster s)
+{
+    return (litryn_line_compose_cluster){.display_start = s.logical_start + r->display_shift,
+                                         .logical_start = s.logical_start + r->logical_shift,
+                                         .run = (litryn_u32)k,
+                                         .display_length = s.logical_length,
+                                         .first_glyph =
+                                             (litryn_u32)(s.first_glyph + r->glyph_shift),
+                                         .glyph_count = s.glyph_count,
+                                         .first_mapping = r->mapping,
+                                         .mapping_count = r->mapping_count,
+                                         .logical_length = s.logical_length,
+                                         .bidi_run = r->bidi,
+                                         .flags = s.flags,
+                                         .affinity = r->affinity};
+}
 
 typedef struct litryn_line_compose_line
 {
@@ -217,7 +252,16 @@ typedef struct litryn_line_compose_piece
     size_t lines, bidi, fragments, logical;
     const litryn_line_compose_result *chunk;
     size_t paragraph, paragraph_end; /* The input paragraphs whose records it holds. */
+    /* Whether the chunk's clusters and glyphs are read through its runs (some read from shaping,
+     * litryn_line_compose_run.shape_clusters; `clusters` and `glyphs` are then the others'), and
+     * the chunk's run index for each: for every LITRYN_LINE_COMPOSE_BLOCK clusters, then glyphs,
+     * the run holding the first of them. */
+    bool shared;
+    const litryn_u32 *run_index[2];
 } litryn_line_compose_piece;
+
+/* Records a run index entry covers (litryn_line_compose_piece.run_index). */
+#define LITRYN_LINE_COMPOSE_BLOCK 64u
 
 typedef struct litryn_line_compose_view
 {
@@ -241,8 +285,8 @@ typedef struct litryn_line_compose_view
     const unsigned char *display_utf8;
     const litryn_line_compose_mapping *mappings;
     const litryn_line_compose_run *runs;
-    const litryn_typesetting_glyph *glyphs; /* cluster indexes composed clusters. */
-    const litryn_line_compose_cluster *clusters;
+    const litryn_typesetting_glyph *glyph_array; /* cluster indexes composed clusters. */
+    const litryn_line_compose_cluster *cluster_array;
     const litryn_line_compose_visual_cluster *visual_clusters;
 } litryn_line_compose_view;
 
@@ -270,17 +314,158 @@ litryn_line_compose_seek(const litryn_line_compose_view *v, unsigned kind, size_
     return &p[lo];
 }
 
+/* The run of piece p's shared chunk holding its cluster (kind CLUSTERS) or glyph (GLYPHS) j,
+ * numbered as the chunk numbers them: the one its index names or one of the few after it, else
+ * found by a search past those (only many runs of one cluster each are). */
+static inline size_t litryn_line_compose_run_holding(const litryn_line_compose_piece *p,
+                                                     unsigned kind, size_t j)
+{
+    const bool clusters = kind == LITRYN_LINE_COMPOSE_CLUSTERS;
+    size_t lo = p->run_index[clusters ? 0 : 1][j / LITRYN_LINE_COMPOSE_BLOCK];
+    size_t hi = p->end[LITRYN_LINE_COMPOSE_RUNS] - p->delta[LITRYN_LINE_COMPOSE_RUNS];
+    for (unsigned step = 0; step < 4; ++step)
+    {
+        if (lo + 1 >= hi ||
+            (clusters ? p->runs[lo + 1].first_cluster : p->runs[lo + 1].first_glyph) > j)
+        {
+            return lo;
+        }
+        ++lo;
+    }
+    while (hi - lo > 1)
+    {
+        const size_t mid = lo + (hi - lo) / 2;
+        if ((clusters ? p->runs[mid].first_cluster : p->runs[mid].first_glyph) <= j)
+        {
+            lo = mid;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+/* Cluster j of piece p's chunk, numbered as the chunk numbers it. */
+static inline litryn_line_compose_cluster
+litryn_line_compose_chunk_cluster(const litryn_line_compose_piece *p, size_t j)
+{
+    if (!p->shared)
+    {
+        return p->clusters[j];
+    }
+    const size_t k = litryn_line_compose_run_holding(p, LITRYN_LINE_COMPOSE_CLUSTERS, j);
+    const litryn_line_compose_run *r = &p->runs[k];
+    if (!r->shape_clusters)
+    {
+        return p->clusters[r->own_cluster + (j - r->first_cluster)];
+    }
+    return litryn_line_compose_shaped_cluster(r, k, r->shape_clusters[j - r->first_cluster]);
+}
+
+/* Glyphs from glyph j of piece p's chunk to the end of its run, their cluster numbers not yet
+ * the chunk's (litryn_line_compose_chunk_glyph), and what to add to them to make them so. */
+static inline const litryn_typesetting_glyph *
+litryn_line_compose_chunk_glyphs(const litryn_line_compose_piece *p, size_t j, litryn_u32 *shift)
+{
+    *shift = 0;
+    if (!p->shared)
+    {
+        return p->glyphs + j;
+    }
+    const litryn_line_compose_run *r =
+        &p->runs[litryn_line_compose_run_holding(p, LITRYN_LINE_COMPOSE_GLYPHS, j)];
+    if (!r->shape_clusters)
+    {
+        return p->glyphs + r->own_glyph + (j - r->first_glyph);
+    }
+    *shift = r->cluster_shift;
+    return r->shape_glyphs + (j - r->first_glyph);
+}
+
+static inline litryn_typesetting_glyph
+litryn_line_compose_chunk_glyph(const litryn_line_compose_piece *p, size_t j)
+{
+    litryn_u32 shift;
+    litryn_typesetting_glyph g = *litryn_line_compose_chunk_glyphs(p, j, &shift);
+    g.cluster = (litryn_u32)(g.cluster + shift);
+    return g;
+}
+
 /* Record i of each kind numbered as the view numbers it. */
 static inline litryn_line_compose_cluster
 litryn_line_compose_cluster_at(const litryn_line_compose_view *v, size_t i)
 {
-    if (v->clusters)
+    if (v->cluster_array)
     {
-        return v->clusters[i];
+        return v->cluster_array[i];
     }
     const litryn_line_compose_piece *p =
         litryn_line_compose_seek(v, LITRYN_LINE_COMPOSE_CLUSTERS, i);
-    litryn_line_compose_cluster c = p->clusters[i - p->delta[LITRYN_LINE_COMPOSE_CLUSTERS]];
+    litryn_line_compose_cluster c =
+        litryn_line_compose_chunk_cluster(p, i - p->delta[LITRYN_LINE_COMPOSE_CLUSTERS]);
+    c.run = (litryn_u32)(c.run + p->delta[LITRYN_LINE_COMPOSE_RUNS]);
+    c.display_start += p->delta[LITRYN_LINE_COMPOSE_BYTES];
+    c.logical_start += p->logical;
+    c.first_glyph = (litryn_u32)(c.first_glyph + p->delta[LITRYN_LINE_COMPOSE_GLYPHS]);
+    c.first_mapping = (litryn_u32)(c.first_mapping + p->delta[LITRYN_LINE_COMPOSE_MAPPINGS]);
+    if (c.bidi_run != UINT32_MAX)
+    {
+        c.bidi_run = (litryn_u32)(c.bidi_run + p->bidi);
+    }
+    return c;
+}
+
+/* Reads clusters in order: finds the run holding a cluster (or the piece, when its records are
+ * the chunk's own) once, and reads the clusters up to its end from it. Equal to
+ * litryn_line_compose_cluster_at. */
+typedef struct litryn_line_compose_reader
+{
+    const litryn_line_compose_view *view;
+    const litryn_line_compose_piece *piece;
+    const litryn_line_compose_run *run; /* NULL while the piece's clusters are its own. */
+    size_t start, end, k; /* The clusters the run or piece holds, and the run's chunk number. */
+} litryn_line_compose_reader;
+
+static inline litryn_line_compose_reader litryn_line_compose_read(const litryn_line_compose_view *v)
+{
+    return (litryn_line_compose_reader){.view = v};
+}
+
+static inline litryn_line_compose_cluster
+litryn_line_compose_read_cluster(litryn_line_compose_reader *r, size_t i)
+{
+    const litryn_line_compose_view *v = r->view;
+    if (v->cluster_array)
+    {
+        return v->cluster_array[i];
+    }
+    if (i < r->start || i >= r->end)
+    {
+        const litryn_line_compose_piece *p =
+            litryn_line_compose_seek(v, LITRYN_LINE_COMPOSE_CLUSTERS, i);
+        r->piece = p;
+        r->run = NULL;
+        r->start = p->first[LITRYN_LINE_COMPOSE_CLUSTERS];
+        r->end = p->end[LITRYN_LINE_COMPOSE_CLUSTERS];
+        if (p->shared)
+        {
+            const size_t d = p->delta[LITRYN_LINE_COMPOSE_CLUSTERS];
+            r->k = litryn_line_compose_run_holding(p, LITRYN_LINE_COMPOSE_CLUSTERS, i - d);
+            r->run = &p->runs[r->k];
+            r->start = d + r->run->first_cluster;
+            r->end = r->start + r->run->cluster_count;
+        }
+    }
+    const litryn_line_compose_piece *p = r->piece;
+    const size_t j = i - p->delta[LITRYN_LINE_COMPOSE_CLUSTERS];
+    litryn_line_compose_cluster c =
+        !r->run ? p->clusters[j]
+        : !r->run->shape_clusters
+            ? p->clusters[r->run->own_cluster + (j - r->run->first_cluster)]
+            : litryn_line_compose_shaped_cluster(r->run, r->k,
+                                                 r->run->shape_clusters[j - r->run->first_cluster]);
     c.run = (litryn_u32)(c.run + p->delta[LITRYN_LINE_COMPOSE_RUNS]);
     c.display_start += p->delta[LITRYN_LINE_COMPOSE_BYTES];
     c.logical_start += p->logical;
@@ -312,27 +497,88 @@ litryn_line_compose_mapping_at(const litryn_line_compose_view *v, size_t i)
 static inline litryn_typesetting_glyph
 litryn_line_compose_glyph_at(const litryn_line_compose_view *v, size_t i)
 {
-    if (v->glyphs)
+    if (v->glyph_array)
     {
-        return v->glyphs[i];
+        return v->glyph_array[i];
     }
     const litryn_line_compose_piece *p = litryn_line_compose_seek(v, LITRYN_LINE_COMPOSE_GLYPHS, i);
-    litryn_typesetting_glyph g = p->glyphs[i - p->delta[LITRYN_LINE_COMPOSE_GLYPHS]];
+    litryn_typesetting_glyph g =
+        litryn_line_compose_chunk_glyph(p, i - p->delta[LITRYN_LINE_COMPOSE_GLYPHS]);
     g.cluster = (litryn_u32)(g.cluster + p->delta[LITRYN_LINE_COMPOSE_CLUSTERS]);
     return g;
 }
 
-/* Glyphs from i to the end of its piece: a run's or a cluster's glyphs are in one piece. Their
- * cluster numbers are the chunk's: read one through litryn_line_compose_glyph_at. */
+/* Reads glyphs mostly in order: finds the run holding a glyph (or the piece, when its records are
+ * the chunk's own) once, and reads the glyphs up to its end from it. Equal to
+ * litryn_line_compose_glyph_at. */
+typedef struct litryn_line_compose_glyph_reader
+{
+    const litryn_line_compose_view *view;
+    const litryn_typesetting_glyph *glyphs; /* The view's glyph start, as the run or piece holds. */
+    size_t start, end;                      /* The glyphs it holds. */
+    litryn_u32 shift;                       /* What makes their cluster numbers the view's. */
+} litryn_line_compose_glyph_reader;
+
+static inline litryn_line_compose_glyph_reader
+litryn_line_compose_read_glyphs(const litryn_line_compose_view *v)
+{
+    return (litryn_line_compose_glyph_reader){.view = v};
+}
+
+static inline litryn_typesetting_glyph
+litryn_line_compose_read_glyph(litryn_line_compose_glyph_reader *r, size_t i)
+{
+    const litryn_line_compose_view *v = r->view;
+    if (v->glyph_array)
+    {
+        return v->glyph_array[i];
+    }
+    if (i < r->start || i >= r->end)
+    {
+        const litryn_line_compose_piece *p =
+            litryn_line_compose_seek(v, LITRYN_LINE_COMPOSE_GLYPHS, i);
+        const size_t d = p->delta[LITRYN_LINE_COMPOSE_GLYPHS];
+        r->shift = (litryn_u32)p->delta[LITRYN_LINE_COMPOSE_CLUSTERS];
+        r->start = p->first[LITRYN_LINE_COMPOSE_GLYPHS];
+        r->end = p->end[LITRYN_LINE_COMPOSE_GLYPHS];
+        if (!p->shared)
+        {
+            r->glyphs = p->glyphs + (r->start - d);
+        }
+        else
+        {
+            const litryn_line_compose_run *run =
+                &p->runs[litryn_line_compose_run_holding(p, LITRYN_LINE_COMPOSE_GLYPHS, i - d)];
+            r->start = d + run->first_glyph;
+            r->end = r->start + run->glyph_count;
+            if (run->shape_clusters)
+            {
+                r->glyphs = run->shape_glyphs;
+                r->shift = (litryn_u32)(r->shift + run->cluster_shift);
+            }
+            else
+            {
+                r->glyphs = p->glyphs + run->own_glyph;
+            }
+        }
+    }
+    litryn_typesetting_glyph g = r->glyphs[i - r->start];
+    g.cluster = (litryn_u32)(g.cluster + r->shift);
+    return g;
+}
+
+/* Glyphs from i to the end of its run: a run's or a cluster's glyphs are together. Their cluster
+ * numbers are not the view's: read one through litryn_line_compose_glyph_at. */
 static inline const litryn_typesetting_glyph *
 litryn_line_compose_glyphs(const litryn_line_compose_view *v, size_t i)
 {
-    if (v->glyphs || !v->piece_count)
+    if (v->glyph_array || !v->piece_count)
     {
-        return v->glyphs ? v->glyphs + i : NULL; /* NULL for a view with none. */
+        return v->glyph_array ? v->glyph_array + i : NULL; /* NULL for a view with none. */
     }
     const litryn_line_compose_piece *p = litryn_line_compose_seek(v, LITRYN_LINE_COMPOSE_GLYPHS, i);
-    return p->glyphs + (i - p->delta[LITRYN_LINE_COMPOSE_GLYPHS]);
+    litryn_u32 shift;
+    return litryn_line_compose_chunk_glyphs(p, i - p->delta[LITRYN_LINE_COMPOSE_GLYPHS], &shift);
 }
 
 /* Display bytes from i to the end of its piece: a line's bytes are in one piece. */
@@ -434,6 +680,18 @@ typedef struct litryn_line_compose_patch
 } litryn_line_compose_patch;
 
 litryn_result litryn_line_compose_patch_get(const litryn_line_compose_result *,
+                                            litryn_line_compose_patch *);
+/* The patch of the build the result's origin names: its lines are this result's in place, so what
+ * was made from the composition that build patched (the origin patch's `from`) fits this result by
+ * that patch, however many builds since kept every line. The result's own patch when it is its
+ * origin. */
+litryn_result litryn_line_compose_origin_patch_get(const litryn_line_compose_result *,
+                                                   litryn_line_compose_patch *);
+/* The patch from the result the request's `reach` stamped to this one, composed across the builds
+ * between, each of which patched the one before it with the same reach (as the captures stopped
+ * after a whole one do, each reading that one, PUBLISHING "Pending pages"): what was made from
+ * that result fits this one's lines by it. Its `from` is zero when none is kept. */
+litryn_result litryn_line_compose_reach_get(const litryn_line_compose_result *,
                                             litryn_line_compose_patch *);
 /* A result is reference counted: retain adds a holder, destroy removes one and frees the last. */
 void litryn_line_compose_retain(litryn_line_compose_result *result);

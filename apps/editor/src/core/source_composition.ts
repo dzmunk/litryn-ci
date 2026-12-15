@@ -2,7 +2,7 @@
 // (EDITOR_APP "Composition and platform input"). Terminal protocols are observed independently of
 // the visual sink. No current DOM/EditContext text is read to infer the final payload.
 import { say } from '../messages/say';
-import { remote, type Projection } from './source_projection';
+import { placesOf, remote, type Projection } from './source_projection';
 
 const encoder = new TextEncoder();
 
@@ -80,10 +80,11 @@ function complete(c: Composing) {
         cancel(c);
         return;
     }
-    const changes = p.draft;
+    const changes = p.draft,
+        places = p.start && p.view && placesOf(p.start, p.view.state);
     p.composing = false;
     p.draft = p.start = null;
-    if (changes) p.deps.session.queueSource(changes);
+    if (changes) p.deps.session.queueSource(changes, '', 0, places ?? undefined);
     p.deps.status();
     void p.deps.session.pump();
 }

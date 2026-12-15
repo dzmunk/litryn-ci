@@ -222,7 +222,7 @@ console.log(
     'PASS native section lengths, complete cap, UTF-8, truncation and exact full reconstruction',
 );
 
-for (const version of [2, 3, 5]) {
+for (const version of [2, 3, 6]) {
     const changed = html.replace('{"version":1,', `{"version":${version},`);
     assert.equal(snapshotVersion(changed), version);
     const update = envelope(),

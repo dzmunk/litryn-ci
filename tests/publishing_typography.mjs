@@ -69,6 +69,33 @@ try {
     assert.equal(presetSettings.settings.scopes[17], 0);
     state = await mutation(engine, preset, { kind: 'undo' });
     assert.deepEqual(state.source, source);
+    // A style's protrusion-amounts list is its entries, which the native host spells exactly; the
+    // empty list is 0, and a Ratio finer than 0.1% or an entry with neither side refuses.
+    const amounts = {
+        kind: 'style-composition',
+        style: 'Body',
+        field: 'protrusion-amounts',
+        inherit: false,
+        value: [
+            { characters: '.,', right: '70%' },
+            { characters: '\u201c"', left: '50.5%' },
+        ],
+    };
+    const listed = await mutation(engine, state, amounts);
+    assert.match(
+        listed.source.toString(),
+        /protrusion-amounts: ?\[\(characters: "\.,", right: 70%\), \(characters: "\u201c\\"", left: 50\.5%\)\]/,
+    );
+    for (const value of [[{ characters: '.', right: '50.05%' }], [{ characters: '.' }], []])
+        await assert.rejects(
+            async () => engine.mutate(nextCommand(listed), { ...amounts, value }),
+            /SDK/,
+        );
+    const none = await mutation(engine, listed, { ...amounts, value: 0 });
+    assert.match(none.source.toString(), /protrusion-amounts: ?\[\]/);
+    state = await mutation(engine, none, { kind: 'undo' });
+    state = await mutation(engine, state, { kind: 'undo' });
+    assert.deepEqual(state.source, source);
     const association = nextCommand(state);
     const command = {
         kind: 'style-composition',

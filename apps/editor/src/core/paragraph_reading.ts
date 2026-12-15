@@ -7,6 +7,7 @@
 // paragraph it is read again only once typing rests, and at once when the caret moves elsewhere.
 // Each field written as an expression, by the paragraph, a scope round it or a style it takes, is
 // read with the value it gives, which Replace with Fixed Value writes (PUBLISHING "Shared values").
+import { withAmounts } from './amounts_reading';
 import { TYPING_REST_MS } from './typing_rest';
 import {
     COMPOSITION_FIELDS,
@@ -156,7 +157,10 @@ async function read(deps: ParagraphReadingDeps, held: Held, key: Key) {
         const result = await deps.session.queryParagraph(key.document, key.revision, [
             ...key.target,
         ]);
-        const state = result.status || !result.composition ? null : result.composition;
+        const state =
+            result.status || !result.composition
+                ? null
+                : withAmounts(result.composition, deps.session.current, key.revision);
         const source = key.target[0] === 'source';
         const given = state
             ? await givenValues(deps, key, expressionStarts(key, result, deps.graph()))

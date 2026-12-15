@@ -48,6 +48,37 @@ const compositionPairs = (pairs) => {
     });
     return bytes;
 };
+// A `protrusion-amounts` list's entries (LANGUAGE §6), each its characters and a left and a
+// right Ratio from 0% to 100% to 0.1% ('50%', '50.5%'), one or both: a u64 left and a u64 right in
+// thousandths, 65535 for a side not set, then the characters as a wire name. None refuses.
+const UNSET = 65535n;
+const thousandths = (ratio) => {
+    if (ratio === undefined) return UNSET;
+    const m = typeof ratio === 'string' ? /^(\d{1,3})(?:\.(\d))?%$/.exec(ratio) : null;
+    const t = m ? BigInt(m[1]) * 10n + BigInt(m[2] ?? '0') : -1n;
+    if (t < 0n || t > 1000n) throw Error('Invalid protrusion amount');
+    return t;
+};
+const amountEntries = (entries) => {
+    if (!Array.isArray(entries) || !entries.length) throw Error('Invalid protrusion amounts');
+    return Buffer.concat(
+        entries.map((entry) => {
+            const sides = Buffer.alloc(16);
+            const left = thousandths(entry?.left),
+                right = thousandths(entry?.right);
+            if (
+                (left === UNSET && right === UNSET) ||
+                typeof entry.characters !== 'string' ||
+                !entry.characters ||
+                [...entry.characters].some((c) => c < ' ' || c === '\x7f')
+            )
+                throw Error('Invalid protrusion amounts');
+            sides.writeBigUInt64BE(left);
+            sides.writeBigUInt64BE(right, 8);
+            return Buffer.concat([sides, wireName(entry.characters)]);
+        }),
+    );
+};
 // A name on the wire (EDITOR_APP "Names"): its byte length as a u64, then its UTF-8 bytes zero
 // padded to a multiple of eight, however long.
 export const wireName = (value) => {
@@ -71,32 +102,32 @@ const objectId = (value, empty = false) => {
 // name of its own, or `#document`, the document's style. A story's style is always a name.
 const styleId = (value) =>
     typeof value === 'string' &&
-    (value === '#document' || /^(?:[A-Za-z_][A-Za-z0-9_-]*\.)?#[0-9]{1,6}$/.test(value))
+    (value === '#document' || /^(?:[A-Za-z_][A-Za-z0-9_-]*\.)?#[0-9]+$/.test(value))
         ? wireName(value)
         : objectId(value);
 // A drawn shape or an image: `#N` for node N of this revision (neither has an id); a new one has
 // none.
 const leafId = (value, create = false) => {
-    if (typeof value !== 'string' || (create ? value !== '' : !/^#[0-9]{1,6}$/.test(value)))
+    if (typeof value !== 'string' || (create ? value !== '' : !/^#[0-9]+$/.test(value)))
         throw Error('Invalid publication object key');
     return wireName(value);
 };
 // A page or a paginate: its id, or `@pageN` or `@paginateN` when it has none (a name no source
 // can spell; the native owner resolves it in the request's revision).
 const producerId = (value) =>
-    typeof value === 'string' && /^@(?:page|paginate)[1-9][0-9]{0,5}$/.test(value)
+    typeof value === 'string' && /^@(?:page|paginate)[1-9][0-9]*$/.test(value)
         ? wireName(value)
         : objectId(value);
 // A paginate's text: its id, or `@@paginateN` for a paginate without one.
 const storyId = (value) =>
-    typeof value === 'string' && /^@@paginate[1-9][0-9]{0,5}$/.test(value)
+    typeof value === 'string' && /^@@paginate[1-9][0-9]*$/.test(value)
         ? wireName(value)
         : objectId(value);
 // Pages also include generated occurrences: @flow/N (derived, never source), an id-less flow's
 // @@paginateN/N.
 const pageId = (value) =>
     typeof value === 'string' &&
-    /^@(?:@paginate[1-9][0-9]{0,5}|[A-Za-z_][A-Za-z0-9_-]*)\/[1-9][0-9]{0,3}$/.test(value)
+    /^@(?:@paginate[1-9][0-9]*|[A-Za-z_][A-Za-z0-9_-]*)\/[1-9][0-9]*$/.test(value)
         ? wireName(value)
         : producerId(value);
 const frameLengths = (values) => {
@@ -259,7 +290,7 @@ export const imagePayload = (body) => {
     if (
         operation === 0
             ? body.imageId !== ''
-            : typeof body.imageId !== 'string' || !/^#[0-9]{1,6}$/.test(body.imageId)
+            : typeof body.imageId !== 'string' || !/^#[0-9]+$/.test(body.imageId)
     )
         throw Error('Invalid image');
     const key = leafId(body.imageId, operation === 0);
@@ -690,21 +721,26 @@ const paragraphChange = (body) => {
         'hyphenate-zone',
         'keep-together',
         'indent-after',
+        'balance-lines',
+        'hyphenate-across',
     ];
     const name = body.field;
     const field = names.indexOf(name);
     const is = (...these) => these.includes(name);
     // Hyphenation's word rules (LANGUAGE §6): counts, a limit and a Boolean (a
-    // zone is a length, below); markers are written from the Outline. Keeping a
-    // paragraph's lines together and indenting the next paragraph are Booleans.
+    // zone is a length, below), and across a column 0 true, 1 false, 2 spread;
+    // markers are written from the Outline. Keeping a paragraph's lines together,
+    // indenting the next paragraph and balancing lines are Booleans.
     const hyphenation = is(
         'hyphenate-min-word',
         'hyphenate-before',
         'hyphenate-after',
         'hyphenate-limit',
         'hyphenate-capitalized',
+        'hyphenate-across',
         'keep-together',
         'indent-after',
+        'balance-lines',
     );
     // Indents (LANGUAGE §4), the lanes' gutter and a hyphenation zone are
     // lengths; a first-line indent may be negative.
@@ -762,34 +798,9 @@ const paragraphChange = (body) => {
             !lengthField &&
             !indent &&
             !lined &&
-            (body.value !== undefined ||
-                choice < 0 ||
-                choice >
-                    (is('drop-cap')
-                        ? 10
-                        : is('hyphenate-limit', 'keep-with-next')
-                          ? 0xffffffff
-                          : is('split', 'span')
-                            ? MOST_COLUMNS
-                            : is('hyphenate-min-word')
-                              ? 32
-                              : is('hyphenate-before', 'hyphenate-after')
-                                ? 16
-                                : is(
-                                        'baseline-grid-align',
-                                        'hyphenate-capitalized',
-                                        'keep-together',
-                                        'indent-after',
-                                    )
-                                  ? 1
-                                  : field >= 4
-                                    ? 8
-                                    : 3) ||
-                (is('drop-cap') && choice < 1) ||
-                (is('split') && choice < 2) ||
-                (is('hyphenate-min-word', 'hyphenate-before', 'hyphenate-after') && choice < 1) ||
-                // A span's count is its columns, zero for all of them.
-                (is('span') && choice === 1))) ||
+            // Its range is the engine's (publishing_plans.c), which refuses one it does not
+            // take: here only a whole number the request's word holds.
+            (body.value !== undefined || choice < 0 || choice > 0xffffffff)) ||
         (!body.inherit && (lengthField || indent) && body.value === undefined)
     )
         throw Error('Invalid style paragraph intention');
@@ -1088,7 +1099,7 @@ export async function createEditorHost({
             compositionView: selectedStory ? `Story — ${selectedStory}` : 'Publication',
             publicationUpdate: updateMode,
             // The reader's interface version is the one its built assets recorded (build.mjs
-            // checked it against cli/inspection_abi.h).
+            // checked it against app/inspection_abi.h).
             protocols: { app: 7, inspection: 16, abi: manifest.inspection?.abi, worker: VERSION },
             artifact: artifact
                 ? {
@@ -1126,11 +1137,14 @@ export async function createEditorHost({
     // waits for its turn and is served after, in the order made, never refused for it. `serve`
     // holds the turn across several of its own requests (an exchange's command and render). A
     // request made with none being served starts at once, reaching the worker in the same turn.
+    // One whose page has gone meanwhile (`gone`, aborted when the request's connection closes)
+    // is dropped when its turn comes, never served: nothing waits for its answer.
     let serving = 0,
         last = Promise.resolve();
-    function serve(run) {
+    function serve(run, gone) {
         const start = async () => {
             try {
+                if (gone?.aborted) throw Object.assign(Error('The page is gone'), { status: 410 });
                 return await run(dispatch);
             } finally {
                 serving--;
@@ -1143,7 +1157,7 @@ export async function createEditorHost({
         );
         return turn;
     }
-    const post = (route, body) => serve((served) => served(route, body));
+    const post = (route, body, gone) => serve((served) => served(route, body), gone);
     async function dispatch(route, body) {
         if (route === 'lease') {
             if (typeof body.writer !== 'string' || !/^[-a-zA-Z0-9]{20,80}$/.test(body.writer))
@@ -1348,7 +1362,10 @@ export async function createEditorHost({
                 previewCurrent = false;
                 adopt(candidate);
                 if (files.length) libraryGeneration++;
-                bookContext = null;
+                // The new document and its book are one state: a snapshot taken while the book
+                // joins names both.
+                bookContext =
+                    body.book === undefined ? null : { main: body.book, path: body.bookPath };
                 if (body.book !== undefined) await joinBook();
                 if (route === 'new') adopt(await worker.request(8, document, 1, current.revision));
             } else {
@@ -1371,7 +1388,10 @@ export async function createEditorHost({
                     current.revision,
                     Buffer.concat([head, book, own]),
                 );
-                if (joined.status) throw Error('Book refused');
+                if (joined.status) {
+                    bookContext = null;
+                    throw Error('Book refused');
+                }
                 adopt(joined);
                 bookContext = { main: body.book, path: body.bookPath };
             }
@@ -1648,12 +1668,20 @@ export async function createEditorHost({
                     body.kind === 'story-composition') &&
                 route === 'command'
             ) {
+                // A style's `protrusion-amounts` list travels as its entries after the
+                // field's words, its value word 0.
+                const listed =
+                    body.kind === 'style-composition' &&
+                    body.field === 'protrusion-amounts' &&
+                    Array.isArray(body.value);
                 const field = compositionField(body.field),
-                    wire = body.inherit ? 0 : compositionWireValue(body.field, body.value);
+                    wire =
+                        body.inherit || listed ? 0 : compositionWireValue(body.field, body.value);
                 if (
                     field < 0 ||
                     typeof body.inherit !== 'boolean' ||
-                    (body.inherit ? body.value !== undefined : wire === null)
+                    (body.inherit ? body.value !== undefined : wire === null) ||
+                    (listed && body.inherit)
                 )
                     throw Error('Invalid style composition intention');
                 const tail = Buffer.alloc(24);
@@ -1673,7 +1701,11 @@ export async function createEditorHost({
                     payload = Buffer.concat([storyId(body.story), tail]);
                 } else {
                     op = OP.style_composition;
-                    payload = Buffer.concat([styleId(body.style), tail]);
+                    payload = Buffer.concat([
+                        styleId(body.style),
+                        tail,
+                        listed ? amountEntries(body.value) : Buffer.alloc(0),
+                    ]);
                 }
             } else if (body.kind === 'style-property' && route === 'command') {
                 const { tail, text } = propertyChange(body);
@@ -1705,6 +1737,7 @@ export async function createEditorHost({
                     body.counted,
                     body.countedKind,
                     body.bound,
+                    body.amounts,
                 ].filter((v) => v !== undefined);
                 const owned = body.list ?? body.counted ?? body.countedKind;
                 const option =
@@ -1760,8 +1793,8 @@ export async function createEditorHost({
                 body.target.forEach((value, i) => target.writeBigUInt64BE(id(value), 8 * i));
                 // The action, what a set writes (1 a text property, 2 a paragraph field, 3 a
                 // box option, 4 a list option, 5 a numbered element's, 6 its kind's, 7 an
-                // option bound to a shared value: its name, `:` and the value's) and
-                // which option.
+                // option bound to a shared value: its name, `:` and the value's, 8 its
+                // `protrusion-amounts` list's entries) and which option.
                 const head = Buffer.alloc(24);
                 head.writeBigUInt64BE(BigInt(action));
                 let tail = Buffer.alloc(40),
@@ -1780,6 +1813,9 @@ export async function createEditorHost({
                 } else if (body.bound !== undefined) {
                     text = Buffer.from(`${body.bound.field}:${body.bound.value}`, 'utf8');
                     head.writeBigUInt64BE(7n, 8);
+                } else if (body.amounts !== undefined) {
+                    text = amountEntries(body.amounts);
+                    head.writeBigUInt64BE(8n, 8);
                 } else if (body.box !== undefined || owned !== undefined) {
                     text = Buffer.from((body.box ?? owned).value, 'utf8');
                     head.writeBigUInt64BE(
@@ -1884,6 +1920,81 @@ export async function createEditorHost({
                     leafId(body.use),
                     objectId(body.input),
                     Buffer.from(body.expression, 'utf8'),
+                ]);
+            } else if (body.kind === 'free-move' && route === 'command') {
+                // Its index among its story's figures, the grip dragged (0 its box; free_drag.ts
+                // dragWord), the pointer's displacement across and down in sixty-fourths of an
+                // inch, then its story's id.
+                const step = (n) => Number.isSafeInteger(n) && Math.abs(n) <= 64000000;
+                if (
+                    typeof body.story !== 'string' ||
+                    !body.story ||
+                    body.story.includes('\0') ||
+                    !Number.isSafeInteger(body.figure) ||
+                    body.figure < 0 ||
+                    !Number.isInteger(body.grip) ||
+                    body.grip < 0 ||
+                    body.grip > 63 ||
+                    !step(body.dx) ||
+                    !step(body.dy)
+                )
+                    throw Error('Invalid free move');
+                const head = Buffer.alloc(32);
+                head.writeBigUInt64BE(BigInt(body.figure));
+                head.writeBigUInt64BE(BigInt(body.grip), 8);
+                head.writeBigInt64BE(BigInt(body.dx), 16);
+                head.writeBigInt64BE(BigInt(body.dy), 24);
+                op = OP.free_move;
+                payload = Buffer.concat([head, Buffer.from(body.story, 'utf8')]);
+            } else if (body.kind === 'text-object-move' && route === 'command') {
+                // An object in text carried to a text position (EDITOR_APP "Objects in text"): its
+                // index among its story's figures, the position as a collapsed visual target (ten
+                // ids, as a visual edit's), then its story's id.
+                if (
+                    typeof body.story !== 'string' ||
+                    !body.story ||
+                    body.story.includes('\0') ||
+                    !Number.isSafeInteger(body.figure) ||
+                    body.figure < 0 ||
+                    !Array.isArray(body.target) ||
+                    body.target.length !== 10
+                )
+                    throw Error('Invalid move of an object in text');
+                const head = Buffer.alloc(88);
+                head.writeBigUInt64BE(BigInt(body.figure));
+                body.target.forEach((v, i) => head.writeBigUInt64BE(id(v), 8 + i * 8));
+                op = OP.text_object_move;
+                payload = Buffer.concat([head, Buffer.from(body.story, 'utf8')]);
+            } else if (body.kind === 'text-object-set' && route === 'command') {
+                // Options of an object in text (EDITOR_APP "Objects in text"): its figure, its
+                // story's id, then each option's name and spelling, NUL after each.
+                const name = (text) => typeof text === 'string' && !text.includes('\0');
+                if (
+                    !name(body.story) ||
+                    !body.story ||
+                    !Number.isSafeInteger(body.figure) ||
+                    body.figure < 0 ||
+                    !Array.isArray(body.options) ||
+                    !body.options.length ||
+                    body.options.some(
+                        (pair) =>
+                            !Array.isArray(pair) ||
+                            pair.length !== 2 ||
+                            !name(pair[0]) ||
+                            !pair[0] ||
+                            !name(pair[1]),
+                    )
+                )
+                    throw Error('Invalid object options');
+                const head = Buffer.alloc(8);
+                head.writeBigUInt64BE(BigInt(body.figure));
+                op = OP.text_object_set;
+                payload = Buffer.concat([
+                    head,
+                    Buffer.from(
+                        [body.story, ...body.options.flat()].map((part) => part + '\0').join(''),
+                        'utf8',
+                    ),
                 ]);
             } else if (body.kind === 'use-place' && route === 'command') {
                 // A use of an artwork placed on a page (LANGUAGE §3), with the inputs it
@@ -2209,10 +2320,30 @@ export async function createEditorHost({
                 ];
                 payload = Buffer.alloc(120);
                 fields.forEach((value, i) => payload.writeBigUInt64BE(id(String(value)), i * 8));
+            } else if (body.kind === 'paragraph-kind' && route === 'command') {
+                // Every paragraph the selection touches made a heading of `level`, or all of them
+                // one list, numbered list or quote: a format's selection, then the kind in bits
+                // 0 to 7 and a heading's level in bits 8 to 15.
+                const kind = ['heading', 'list', 'numbered-list', 'quote'].indexOf(body.paragraph);
+                if (
+                    typeof body.visual !== 'boolean' ||
+                    kind < 0 ||
+                    (kind === 0
+                        ? !Number.isInteger(body.level) || body.level < 1 || body.level > 6
+                        : body.level !== undefined) ||
+                    !Array.isArray(body.target) ||
+                    body.target.length !== 10
+                )
+                    throw Error('Invalid paragraph kind intention');
+                op = OP.paragraph_kind;
+                const fields = [body.visual ? 1 : 0, 0, 0, body.from, body.to, ...body.target];
+                payload = Buffer.alloc(128);
+                fields.forEach((value, i) => payload.writeBigUInt64BE(id(String(value)), i * 8));
+                payload.writeBigUInt64BE(BigInt(kind) | (BigInt(body.level ?? 0) << 8n), 120);
             } else if (route === 'format-state') throw Error('Invalid command query');
             else if (body.kind === 'source') {
                 op = 2;
-                payload = encodeChanges(body.changes);
+                payload = encodeChanges(body.changes, body.places);
                 count = body.changes.length;
             } else if (body.kind === 'undo') op = 4;
             else if (body.kind === 'redo') op = 5;
@@ -2233,14 +2364,20 @@ export async function createEditorHost({
                     body.action < 0 ||
                     body.action > 3 ||
                     typeof body.text !== 'string' ||
-                    !body.text.isWellFormed()
+                    !body.text.isWellFormed() ||
+                    (body.formats !== undefined &&
+                        (!Number.isInteger(body.formats) ||
+                            body.formats < 0 ||
+                            body.formats > 63 ||
+                            body.action !== 0))
                 )
                     throw Error('Invalid visual intention');
                 const bytes = Buffer.from(body.text, 'utf8');
                 payload = Buffer.alloc(88 + bytes.length);
-                [...body.target, String(body.action)].forEach((v, i) =>
-                    payload.writeBigUInt64BE(id(v), i * 8),
-                );
+                // The formats toggled at the caret the text is typed at, a bit for each wrapper, in
+                // the action's word above it.
+                const action = String(body.action + 256 * (body.formats ?? 0));
+                [...body.target, action].forEach((v, i) => payload.writeBigUInt64BE(id(v), i * 8));
                 bytes.copy(payload, 88);
             } else throw Error('Unknown application command');
             if (
@@ -2251,12 +2388,17 @@ export async function createEditorHost({
                 throw Error('Invalid generated source format');
             // A typed source edit, inserted text or a deletion names its typing run, whose
             // insertions, and whose deletions, share Undo steps (EDITOR_APP "Typing and
-            // Undo"); nothing else is typed (Enter is action 1).
+            // Undo"); a format query the run text typed at its caret would have. Nothing else is
+            // typed (Enter is action 1).
             if (
                 body.typing !== undefined &&
                 (!Number.isSafeInteger(body.typing) ||
                     body.typing < 1 ||
-                    !(body.kind === 'source' || (body.kind === 'visual' && body.action !== 1)))
+                    !(
+                        body.kind === 'source' ||
+                        (body.kind === 'visual' && body.action !== 1) ||
+                        route === 'format-state'
+                    ))
             )
                 throw Error('Invalid typing run');
             const reply = await worker.request(
@@ -2460,6 +2602,9 @@ export async function createEditorHost({
             )
                 throw Error('Invalid value-given reply');
             return { ...snapshot(), status: reply.status, ...(given ? { given } : {}) };
+        } else if (route === 'text-objects') {
+            const reply = await worker.request(OP.text_objects, document, 0, id(body.revision));
+            return { ...snapshot(), status: reply.status, objects: reply.commandSchema };
         } else if (route === 'outline') {
             const reply = await worker.request(OP.outline, document, 0, id(body.revision));
             return { ...snapshot(), status: reply.status, outline: reply.commandSchema };
@@ -2501,7 +2646,7 @@ export async function createEditorHost({
                 body.story !== null &&
                 (typeof body.story !== 'string' ||
                     // A frame's own text is the story `@` and the frame's id.
-                    !/^@?[A-Za-z_][A-Za-z_0-9-]*$|^@@(?:frame|paginate)[1-9][0-9]{0,5}$/.test(
+                    !/^@?[A-Za-z_][A-Za-z_0-9-]*$|^@@(?:frame|paginate)[1-9][0-9]*$/.test(
                         body.story,
                     ) ||
                     body.story.includes('--') ||

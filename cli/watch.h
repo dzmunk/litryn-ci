@@ -2,14 +2,16 @@
 #define LITRYN_WATCH_H
 #include "held_text.h"
 #include "litryn/vector.h"
+#include "platform.h"
 #include <stdbool.h>
-#include <sys/stat.h>
 
 /* The files one run of `litryn compile --watch` read, and how each stood when read, so that a
  * save of any of them starts the next run (PUBLISHING_SDK "Compile flags and rendering entry
- * points"). Portable polling: each file's status is read again until one differs, by its
- * presence, device, inode, size or modification time, as a save in place or by renaming a new
- * file over it changes. The engine knows nothing of it: watching is the command line's. */
+ * points"). Each file's status is read again until one differs, by its presence, identity, size or
+ * modification time, as a save in place or by renaming a new file over it changes; between reads
+ * the command waits out the interval, or less where the system reports a change in one of the
+ * files' directories (litryn_platform_wait_for_change). The engine knows nothing of it: watching is
+ * the command line's. */
 typedef struct litryn_watch
 {
     litryn_vector files;    /* litryn_watch_file, each path once. */
@@ -21,7 +23,8 @@ litryn_result litryn_watch_init(litryn_watch *, litryn_allocator allocator);
 
 /* Records `path` as read, standing as `status` (NULL when it could not be read): the first record
  * of a path is kept, whole, however long. */
-litryn_result litryn_watch_note(litryn_watch *, const char *path, const struct stat *status);
+litryn_result litryn_watch_note(litryn_watch *, const char *path,
+                                const litryn_platform_status *status);
 
 /* Forgets every file, for the next run's reads. */
 void litryn_watch_clear(litryn_watch *);

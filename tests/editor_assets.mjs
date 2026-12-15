@@ -107,12 +107,16 @@ console.log(`PASS the browser engine routes all ${sessionRoutes.size} session ro
 // Independently reconstruct the worker's conservative source compatibility ID.
 // This is build input association, not a substitute for cross-host layout tests.
 const appManifest = JSON.parse(await fs.readFile(`${outputs[0]}/manifest.json`, 'utf8'));
-const names = execFileSync('git', ['ls-files', '-z', 'src', 'include', 'cli', 'dependencies'], {
-    encoding: 'utf8',
-})
+const names = execFileSync(
+    'git',
+    ['ls-files', '-z', 'src', 'include', 'app', 'cli', 'dependencies'],
+    {
+        encoding: 'utf8',
+    },
+)
     .split('\0')
     .filter((name) =>
-        /^(?:src\/.*\.(?:c|h|inc)|include\/.*\.h|cli\/.*\.[ch]|dependencies\/.*(?:\.(?:c|h|cc|hh|inc|hyph)|(?:manifest|MANIFEST).*\.json))$/.test(
+        /^(?:src\/.*\.(?:c|h|inc)|include\/.*\.h|(?:app|cli)\/.*\.[ch]|dependencies\/.*(?:\.(?:c|h|cc|hh|inc|hyph)|(?:manifest|MANIFEST).*\.json))$/.test(
             name,
         ),
     )

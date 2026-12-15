@@ -83,6 +83,10 @@ typedef struct litryn_native_edit_cell
      * cluster across texts gives each text a cell, sharing the cluster, each with its part of the
      * cluster's box (litryn_text_piece_box). */
     bool joined_before, joined_after;
+    /* A text or inline object's cell starting its paragraph: the place before it is the
+     * paragraph's start, never the end of the one before, whose last cell ends at the same
+     * logical offset (nothing stands between paragraphs, or a table's cells, in it). */
+    bool paragraph_start;
 } litryn_native_edit_cell;
 
 /* Whether a cell has its left (`right` false) or right stop. */
@@ -133,6 +137,9 @@ typedef struct litryn_native_edit_view
     size_t bent; /* Its turned cells (litryn_native_edit_cell.bent). */
     /* Its blank-paragraph and hard-line cells, and its vacant gaps, counted as it is built. */
     size_t blanks, gaps;
+    /* The cells read and checked one by one when it was made; the others were in segments
+     * proved by their extents (litryn_native_edit_assemble_pages). */
+    size_t checked_cells;
 } litryn_native_edit_view;
 
 /* A run of consecutive cells on one page, relative to that page (PUBLISHING
@@ -141,18 +148,56 @@ typedef struct litryn_native_edit_view
  * representation width the chunk refuses past. */
 typedef struct litryn_native_edit_chunk litryn_native_edit_chunk;
 
+/* A cell's top and bottom. A chunk keeps one for each of its lines, the first of its cells' there;
+ * a cell whose own differ keeps them apart (LITRYN_NATIVE_EDIT_OWN_BAND). */
+typedef struct litryn_native_edit_band
+{
+    litryn_i64 top, bottom;
+} litryn_native_edit_band;
+
+/* A cell holding its own band: its number in its chunk, and the band. */
+typedef struct litryn_native_edit_own_band
+{
+    litryn_native_edit_band band;
+    size_t cell;
+} litryn_native_edit_own_band;
+
+#define LITRYN_NATIVE_EDIT_OWN_BAND 8192u
+
 typedef struct litryn_native_edit_chunk_cell
 {
-    litryn_i64 left, top, right, bottom;
+    litryn_i64 left, right; /* Its top and bottom: its band (litryn_native_edit_segment_band). */
     litryn_u32 target, line, cluster, start, length,
         navigation_group; /* cluster UINT32_MAX: none. */
     /* flags: rtl 1, suppressed 2, singleton_right 4, bent 8, continuation 16, continued 32,
-     * opening 64, joined_before 128, joined_after 256, then the cell's units from 512 up. */
+     * opening 64, joined_before 128, joined_after 256, the cell's units from 512 up (four bits),
+     * LITRYN_NATIVE_EDIT_OWN_BAND and paragraph_start 16384. */
     litryn_u16 flags;
     unsigned char kind, logical_before_word, logical_after_word;
 } litryn_native_edit_chunk_cell;
 
-/* Where one chunk stands in an index: its page, the number of its first cell and its bases. */
+/* What a run of a chunk's cells holds, every number relative to its segment's bases: its
+ * smallest and largest line, target and group, its smallest start, its first and last text
+ * clusters (has_clusters),
+ * the top of its highest and the bottom of its lowest cell that stands on its line (not bent or
+ * suppressed: has_box), its word edges, blank-paragraph and hard-line cells, vacant gaps and bent
+ * cells, and, when its chunk's cells are in both orders (ordered), the chunk's target runs it
+ * reads [first_run, first_run + runs). Read by an index assembled from chunks without reading
+ * their cells. */
+typedef struct litryn_native_edit_extent
+{
+    size_t min_line, max_line, min_target, max_target, min_group, max_group, min_start;
+    size_t first_cluster, last_cluster;
+    size_t words, blanks, gaps, bent;
+    size_t first_run, runs;
+    litryn_i64 top, bottom;
+    bool has_clusters, has_box, ordered;
+} litryn_native_edit_extent;
+
+/* Where one chunk, or a run of its cells, stands in an index: its page, the number of its first
+ * cell, its bases and the offsets its positions are moved by. A segment is a whole chunk or, for
+ * lines moved from another page, the run of a chunk's cells on some of its lines
+ * (litryn_native_edit_segment_range). */
 typedef struct litryn_native_edit_segment
 {
     const litryn_native_edit_chunk *chunk;
@@ -161,7 +206,41 @@ typedef struct litryn_native_edit_segment
     size_t count;
     size_t page, first_cell;
     size_t target, line, cluster, start, navigation_group;
+    litryn_i64 x, y;
+    litryn_native_edit_extent extent;
+    /* Its chunk's bands: one for each line a cell names, and the cells holding their own (own,
+     * by their number in the chunk); chunk_first is the number of `cells[0]` there. */
+    const litryn_native_edit_band *bands;
+    const litryn_native_edit_own_band *own;
+    size_t own_count, chunk_first;
 } litryn_native_edit_segment;
+
+/* Cell i of a segment's top and bottom, relative to its page as the chunk holds them. */
+static inline litryn_native_edit_band
+litryn_native_edit_segment_band(const litryn_native_edit_segment *s, size_t i)
+{
+    const litryn_native_edit_chunk_cell *c = &s->cells[i];
+    if (!(c->flags & LITRYN_NATIVE_EDIT_OWN_BAND))
+    {
+        return s->bands[c->line];
+    }
+    const size_t at = s->chunk_first + i;
+    size_t lo = 0;
+    size_t hi = s->own_count;
+    while (hi - lo > 1)
+    {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (s->own[mid].cell <= at)
+        {
+            lo = mid;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    return s->own[lo].band;
+}
 
 /* Cell i of a segment with every number made global. Inline: a caller reading two fields of it
  * pays for two. */
@@ -169,16 +248,17 @@ static inline litryn_native_edit_cell
 litryn_native_edit_segment_cell(const litryn_native_edit_segment *s, size_t i)
 {
     const litryn_native_edit_chunk_cell *c = &s->cells[i];
+    const litryn_native_edit_band band = litryn_native_edit_segment_band(s, i);
     /* Each sum is a number the chunk was built from, so each fits its field again. */
     return (litryn_native_edit_cell){
         .target = s->target + c->target,
         .cluster = c->cluster == UINT32_MAX ? SIZE_MAX : s->cluster + c->cluster,
         .start = s->start + c->start,
         .navigation_group = s->navigation_group + c->navigation_group,
-        .left = c->left,
-        .top = c->top,
-        .right = c->right,
-        .bottom = c->bottom,
+        .left = c->left + s->x,
+        .top = band.top + s->y,
+        .right = c->right + s->x,
+        .bottom = band.bottom + s->y,
         .page = (litryn_u32)s->page,
         .line = (litryn_u32)(s->line + c->line),
         .length = c->length,
@@ -194,6 +274,7 @@ litryn_native_edit_segment_cell(const litryn_native_edit_segment *s, size_t i)
         .opening = (c->flags & 64u) != 0,
         .joined_before = (c->flags & 128u) != 0,
         .joined_after = (c->flags & 256u) != 0,
+        .paragraph_start = (c->flags & 16384u) != 0,
         .units = (unsigned char)((c->flags >> 9) & 15u)};
 }
 
@@ -206,8 +287,8 @@ typedef struct litryn_native_edit_limits
      * word_move refuse. Locating, ranges, adjacency and stops answer as with them. */
     bool without_movement;
     /* For a host that hit-tests elsewhere (the native worker: the inspection module answers
-     * points from the packet): the bounding tree, twice the cell count rounded up to a power of
-     * two in boxes, is not built, and point and frame_point refuse. */
+     * points from the packet): the bounding tree, a box for every 16 cells and as many above
+     * them, is not built, and point and frame_point refuse. */
     bool without_points;
 } litryn_native_edit_limits;
 
@@ -268,12 +349,14 @@ litryn_result litryn_native_edit_assemble(litryn_allocator, const litryn_native_
                                           litryn_native_edit_limits, litryn_native_edit **);
 /* An index assembled from page chunks without the cells beside them, for a host that needs
  * neither movement nor points (both limits set). descriptors.cells is unused; count is every
- * segment's cells. from[k] names the segment of index sources[k] that segment k is (its chunk,
- * placed on this index's page with its bases): such a chunk was checked when that index was made,
- * so only its page box, line boxes and bounds are checked again, and its first and last cells
- * against the segments beside it. A null source (or from SIZE_MAX) names a chunk made from cells
- * just now, which are read and checked like any. Cells out of order are read whole and assembled
- * as by assemble. The index holds its own reference on each chunk. */
+ * segment's cells. Segments are in cell order, pages not decreasing. from[k] names the segment of
+ * index sources[k] that segment k is, or a range of (its chunk's cells, placed on this index's
+ * page with its bases and offsets): such cells were checked when that index was made, so only
+ * the page box, line boxes and bounds are checked again, by extent, and the first and last cells
+ * against the segments beside it. A line box must have moved with the cells or hold their height.
+ * A null source (or from SIZE_MAX) names a chunk made from cells just now, which are read and
+ * checked like any. Cells out of order are read whole and assembled as by assemble. The index
+ * holds its own reference on each chunk. */
 litryn_result litryn_native_edit_assemble_pages(litryn_allocator,
                                                 const litryn_native_edit_descriptors *,
                                                 const litryn_native_edit_segment *,
@@ -281,17 +364,33 @@ litryn_result litryn_native_edit_assemble_pages(litryn_allocator,
                                                 const size_t *from, size_t segment_count,
                                                 litryn_native_edit_limits, litryn_native_edit **);
 
-/* A chunk's largest target, line and group and its first and last text clusters (has_clusters
- * false: none), relative to its segment's bases. */
-typedef struct litryn_native_edit_chunk_extent
-{
-    size_t max_target, max_line, max_group, first_cluster, last_cluster;
-    size_t bent; /* Its turned cells. */
-    bool has_clusters;
-} litryn_native_edit_chunk_extent;
+/* Cells [first, end) of segment g as a segment of their own: the same chunk, bases and offsets,
+ * its extent theirs (one read of each). A zeroed segment when the range is empty or past g. */
+litryn_native_edit_segment litryn_native_edit_segment_range(const litryn_native_edit_segment *g,
+                                                            size_t first, size_t end);
+/* The line whose cells start at cell `at` of g, when g's chunk keeps a line table, a line starts
+ * there and its cells lie within g: their end (relative to g) and the kinds they hold (bit
+ * 1 << kind). False otherwise, nothing written. */
+bool litryn_native_edit_segment_line_run(const litryn_native_edit_segment *g, size_t at,
+                                         size_t *end, unsigned *kinds);
 
-litryn_native_edit_chunk_extent
-litryn_native_edit_chunk_extent_get(const litryn_native_edit_chunk *);
+/* Likewise, what the line's cells span, every number global: their end (relative to g), bent
+ * cells, the bounds of all of them, and their smallest cluster (has_cluster: some has one),
+ * target, navigation group and logical start. */
+typedef struct litryn_native_edit_line_measure
+{
+    size_t end, bends;
+    litryn_i64 left, top, right, bottom;
+    size_t min_cluster, min_target, min_group, min_start;
+    bool has_cluster;
+} litryn_native_edit_line_measure;
+
+bool litryn_native_edit_segment_line_measure(const litryn_native_edit_segment *g, size_t at,
+                                             litryn_native_edit_line_measure *out);
+/* Segment b joined to segment a when b's cells follow a's in their chunk and both stand alike
+ * (page, bases, offsets): a then holds both, its extent theirs. False, a unchanged, otherwise. */
+bool litryn_native_edit_segment_join(litryn_native_edit_segment *a,
+                                     const litryn_native_edit_segment *b);
 /* Cells of one page as a new chunk with one reference, the caller's; first_cell is zero. bends is
  * per cell (read where a cell is bent), NULL when none is. */
 litryn_result litryn_native_edit_chunk_build(litryn_allocator, const litryn_native_edit_cell *,
@@ -370,6 +469,13 @@ litryn_result litryn_native_edit_cell_corners(const litryn_native_edit *, size_t
 litryn_result litryn_native_edit_frame_point(const litryn_native_edit *, litryn_inspection_identity,
                                              size_t target, size_t frame, size_t page, litryn_i64 x,
                                              litryn_i64 y, litryn_native_edit_hit *);
+/* The focus a selection from ANCHOR toward FOCUS takes: FOCUS itself in the anchor's story, and
+ * otherwise, since a selection never spans two stories, the anchor's story's last text stop when
+ * the focus's story comes after it in the stories' order, its first when before (the anchor
+ * itself when the story holds no text). Its answer is CARET. O(log n + the story's cells)
+ * visits, no allocation. */
+litryn_result litryn_native_edit_clamp(const litryn_native_edit *, litryn_inspection_identity,
+                                       size_t anchor, size_t focus, litryn_native_edit_hit *);
 /* Output is cell IDs in logical order, possibly visually disconnected. All output
  * remains unchanged on failure; scratch may change and must not alias output.
  * NULL output with zero capacity validates/counts without requiring scratch. */
@@ -406,6 +512,16 @@ litryn_result litryn_native_edit_move(const litryn_native_edit *, litryn_inspect
  * already there). No allocation. */
 litryn_result litryn_native_edit_line_edge(const litryn_native_edit *, litryn_inspection_identity,
                                            size_t stop, bool end, litryn_native_edit_hit *);
+/* Whether a cell is the space a soft wrap hangs at its line's end (EDITING "Keyboard
+ * navigation"): a text cell of no width, the last of its line after another, with a stop after it
+ * at the line's end. Reads cells only: no index. */
+litryn_result litryn_native_edit_hanging(const litryn_native_edit *, size_t cell, bool *out);
+/* The caret of a point right of the line whose nearest place there is STOP: after the space
+ * hanging at the line's end when STOP is the right edge of the cell before it, else STOP itself.
+ * No index. */
+litryn_result litryn_native_edit_past_line_end(const litryn_native_edit *,
+                                               litryn_inspection_identity, size_t stop,
+                                               litryn_native_edit_hit *);
 /* Test hook: the navigation index's bytes and records. */
 size_t litryn_native_edit_navigation_storage(const litryn_native_edit *);
 size_t litryn_native_edit_navigation_records(const litryn_native_edit *);
@@ -432,9 +548,12 @@ typedef enum litryn_native_edit_word_direction
     LITRYN_NATIVE_EDIT_WORD_FORWARD
 } litryn_native_edit_word_direction;
 
-/* Logical target-local token boundaries, never physical arrow order. Required
- * before/after affinity wins; remaining distinct placements are AMBIGUOUS.
- * O(log W + ties), zero allocation. No source/evaluated text retained. */
+/* Logical word boundaries, never physical arrow order: the next word's end forward, the word's or
+ * the one before's start backward, on through the Texts of one paragraph. With no word left there,
+ * the paragraph's end (start); from that, the next paragraph's or cell's start, or the last word
+ * of the one before, an empty line being a place of its own. In one Text the required
+ * before/after affinity wins and remaining distinct placements are AMBIGUOUS. O(log W + ties) a
+ * Text passed, zero allocation. No source/evaluated text retained. */
 litryn_result litryn_native_edit_word_move(const litryn_native_edit *, litryn_inspection_identity,
                                            size_t, litryn_native_edit_word_direction,
                                            litryn_native_edit_hit *);

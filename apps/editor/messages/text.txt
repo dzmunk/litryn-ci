@@ -27,3 +27,4 @@ text.reference-none Nothing here can be referred to yet: a heading, a figure, a 
 text.reference-unavailable What a reference can name shows once the problems listed under Problems are fixed.
 text.merge-needs-cells Select from one table cell into another to merge them.
 text.merge-refused These cells cannot be merged: select across cells of one table, leaving every row a cell of its own, with no comment among them.
+text.paragraph-kind-refused These paragraphs cannot be made {kind}: a list item, table cell or caption keeps its kind, and a selection across formatting that spans paragraphs is changed in Source.

@@ -201,6 +201,8 @@ litryn_document_semantics *litryn_document_semantics_retain(litryn_document_sema
 void litryn_document_semantics_release(litryn_document_semantics *);
 litryn_result litryn_document_composition(const litryn_document_result *,
                                           litryn_composition_spec *);
+/* The `protrusion-amounts` table its composition names by digest, held while it lives. */
+const litryn_protrusion_tables *litryn_document_protrusion_tables(const litryn_document_result *);
 void litryn_document_destroy(litryn_document_result *result);
 litryn_result litryn_document_get_identity(const litryn_document_result *result,
                                            litryn_document_identity *out);

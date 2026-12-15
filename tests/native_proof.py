@@ -21,42 +21,116 @@ import zlib
 NUMBER = r"-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)"
 
 
+def xref_rows(record):
+    """The cross-reference stream's rows (OUTPUT "PDF file structure"): its data inflated by
+    Python's zlib and PNG's Up undone row by row when compressed (/Predictor 12), each row a type
+    byte, a field /W wide and a two-byte one, big-endian."""
+    header, body = record.split(b"\nstream\n", 1)
+    body = body[: int(re.search(rb"/Length ([0-9]+)", header)[1])]
+    widths = re.search(rb"/W \[1 ([0-9]+) 2\]", header)
+    assert widths, header
+    width = int(widths[1])
+    columns = width + 3
+    if b"/Filter /FlateDecode " in header:
+        assert f"/DecodeParms << /Columns {columns} /Predictor 12 >>".encode() in header
+        raw = zlib.decompress(body)
+        assert len(raw) % (columns + 1) == 0
+        rows, above = [], bytes(columns)
+        for at in range(0, len(raw), columns + 1):
+            assert raw[at] == 2
+            row = bytes((raw[at + 1 + i] + above[i]) & 255 for i in range(columns))
+            rows.append(row)
+            above = row
+    else:
+        assert b"/DecodeParms" not in header and len(body) % columns == 0
+        rows = [body[at : at + columns] for at in range(0, len(body), columns)]
+    return [
+        (row[0], int.from_bytes(row[1 : 1 + width], "big"), int.from_bytes(row[1 + width :], "big"))
+        for row in rows
+    ]
+
+
 def objects(data):
+    """Every object's value (a stream's dictionary, data and endstream), by number, read through
+    the cross-reference stream: objects in place at their offsets, each found where it says it
+    is, and each packed one the object stream and index it says, generation 0 throughout."""
     marker = re.search(rb"startxref\n([0-9]+)\n%%EOF\n$", data)
-    assert marker, "missing final xref"
-    tail = data[int(marker[1]) :]
-    lines = tail.split(b"\n")
-    assert lines[0] == b"xref"
-    first, count = map(int, lines[1].split())
-    assert first == 0 and 1 < count < 100000 and lines[2] == b"0000000000 65535 f "
-    offsets = []
-    for i in range(1, count):
-        row = lines[2 + i]
-        assert re.fullmatch(rb"[0-9]{10} 00000 n ", row)
-        at = int(row[:10])
-        assert data[at:].startswith(f"{i} 0 obj\n".encode()), (i, at)
-        offsets.append((at, i))
-    assert len(set(at for at, _ in offsets)) == count - 1
-    ordered = sorted(offsets) + [(int(marker[1]), 0)]
+    assert marker, "missing final cross-reference stream"
+    xref = int(marker[1])
+    self = re.match(rb"([0-9]+) 0 obj\n<< /Type /XRef /Size ([0-9]+) ", data[xref:])
+    assert self, "the cross-reference stream is the last object"
+    size = int(self[2])
+    assert int(self[1]) == size - 1 and 1 < size < 1000000
+    tail = data[xref : marker.start()]
+    assert tail.endswith(b"\nendstream\nendobj\n")
+    rows = xref_rows(tail[len(self[1]) + 7 : -8])
+    assert len(rows) == size and rows[0] == (0, 0, 65535)
+    offsets, packed = [], {}
+    for i, (kind, field, index) in enumerate(rows[1:], 1):
+        assert kind in (1, 2), (i, kind)
+        if kind == 1:
+            assert index == 0, (i, index)
+            assert data[field:].startswith(f"{i} 0 obj\n".encode()), (i, field)
+            offsets.append((field, i))
+        else:
+            packed[i] = (field, index)
+    assert len(set(at for at, _ in offsets)) == len(offsets)
+    ordered = sorted(offsets) + [(marker.start(), 0)]
     result = {}
     for (begin, key), (end, _) in zip(ordered, ordered[1:]):
         record = data[begin:end]
         prefix = f"{key} 0 obj\n".encode()
         assert record.startswith(prefix) and record.endswith(b"\nendobj\n")
         result[key] = record[len(prefix) : -8]
-    for key, record in result.items():
+    for key, record in list(result.items()):
         if b"\nstream\n" not in record:
             continue
         header, body = record.split(b"\nstream\n", 1)
-        # A font program's length is written direct, every other stream's indirect.
+        # A font program's length is written direct, and so are an object stream's and the
+        # cross-reference stream's; every other stream's is indirect.
         indirect = re.search(rb"/Length ([0-9]+) 0 R", header)
         length = (
-            int(result[int(indirect[1])])
+            int(objects_value(result, packed, int(indirect[1])))
             if indirect
             else int(re.search(rb"/Length ([0-9]+)", header)[1])
         )
         assert body[length:] == b"\nendstream", (key, length, len(body))
+    members = 0
+    for key, record in list(result.items()):
+        if b"/Type /ObjStm " not in record.split(b"\nstream\n", 1)[0]:
+            continue
+        header = record.split(b"\nstream\n", 1)[0]
+        count = int(re.search(rb"/N ([0-9]+)", header)[1])
+        first = int(re.search(rb"/First ([0-9]+)", header)[1])
+        text = stream(record)
+        pairs = list(map(int, text[:first].split()))
+        assert len(pairs) == 2 * count
+        for k in range(count):
+            number, at = pairs[2 * k], first + pairs[2 * k + 1]
+            end = first + pairs[2 * k + 3] if k + 1 < count else len(text)
+            assert packed.get(number) == (key, k), (number, key, k)
+            assert number not in result
+            result[number] = text[at:end].removesuffix(b"\n")
+            members += 1
+    assert members == len(packed)
     return result
+
+
+def objects_value(result, packed, key):
+    """An object's value while object streams are still being read: a length object packed in
+    one is read from it."""
+    if key in result:
+        return result[key]
+    stream_key, index = packed[key]
+    record = result[stream_key]
+    header = record.split(b"\nstream\n", 1)[0]
+    count = int(re.search(rb"/N ([0-9]+)", header)[1])
+    first = int(re.search(rb"/First ([0-9]+)", header)[1])
+    text = stream(record)
+    pairs = list(map(int, text[:first].split()))
+    at = first + pairs[2 * index + 1]
+    end = first + pairs[2 * index + 3] if index + 1 < count else len(text)
+    return text[at:end]
 
 
 def stream(record):
@@ -971,13 +1045,14 @@ CANONICAL = re.compile(rb"-?(?:0|[1-9][0-9]*(?:\.[0-9]*[1-9])?|\.[0-9]*[1-9])")
 
 def numbers_shortest(entries):
     """Every number in every object's dictionary and every text stream, read back: written
-    shortest. Image samples, ICC profiles and font programs are bytes, not text."""
+    shortest. Image samples, ICC profiles, font programs and the cross-reference stream's rows
+    are bytes, not text."""
     count = 0
     for record in entries.values():
         header = record.split(b"\nstream\n", 1)[0]
         texts = [header]
         if b"\nstream\n" in record and not re.search(
-            rb"/Subtype /Image |/N [134] |/Length1 |/CIDFontType0C", header
+            rb"/Subtype /Image |/N [134] |/Length1 |/CIDFontType0C|/Type /XRef ", header
         ):
             texts.append(stream(record))
         for text in texts:

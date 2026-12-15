@@ -6,6 +6,8 @@ import { ordinalKey, ordinalShape, treeShape } from '../../edits/geometry';
 import { say } from '../../messages/say';
 import { installCrop } from './crop_tool';
 import { installDrawTool } from './draw_tool';
+import { installFreeHandles } from './free_handles';
+import { installInTextHandles } from './in_text_handles';
 import { baselineGridLayers, frameGuides, inchRulers } from './guides';
 import type { CanvasContext, CanvasPorts, Gestures, Installation } from './installation';
 import { installHandles } from './object_handles';
@@ -13,11 +15,21 @@ import { svgFactory } from './svg';
 
 export type { CanvasContext, CanvasPorts, CanvasTool } from './installation';
 
-const IDENTITY = ['key', 'root', 'graph', 'tool', 'cropTarget', 'guidesOnly', 'gridLines'] as const;
+const IDENTITY = [
+    'key',
+    'root',
+    'graph',
+    'tool',
+    'cropTarget',
+    'guidesOnly',
+    'gridLines',
+    'inText',
+] as const;
 const same = (a: CanvasContext | null | undefined, b: CanvasContext) =>
     !!a && IDENTITY.every((field) => a[field] === b[field]);
-const selecting = (context: CanvasContext) =>
-    !context.guidesOnly && (!context.tool || context.tool === 'select');
+// The tool a press is made with: a press waits only for an installation of the same tool.
+const toolOf = (context: CanvasContext) =>
+    context.guidesOnly ? 'guides' : context.tool || 'select';
 
 class CanvasOverlay {
     private installed: CanvasContext | null = null;
@@ -52,10 +64,15 @@ class CanvasOverlay {
         // the layers: then they are drawn again.
         const installed = this.installed;
         if (same(installed, context) && this.layers.every((layer) => layer.isConnected)) {
-            if (selecting(installed!)) this.take(installed!);
+            this.take(installed!);
             return;
         }
+        // The handle the person has focused keeps the focus through any installation again (a
+        // reading of the objects in text installs once more after a publication's).
+        const focused = installed?.root.activeElement as HTMLOrSVGElement | null | undefined;
+        const held = focused?.dataset?.publishingObject;
         this.clear();
+        if (held && !this.gestures.focusFrame) this.gestures.focusFrame = held;
         this.forget(context);
         this.install(context);
     }
@@ -63,7 +80,13 @@ class CanvasOverlay {
     /** A press waiting on its object, or a drag or crop under way: a session read now would end
      * it. */
     gesturing() {
-        return !!this.gestures.drag || !!this.gestures.crop || !!this.gestures.waiting;
+        return this.moving() || !!this.gestures.waiting;
+    }
+
+    /** A drag or crop under way, which a new publication would end. A waiting press is not: it
+     * waits for that publication. */
+    moving() {
+        return !!this.gestures.drag || !!this.gestures.crop;
     }
 
     /** Whether a gesture on `context` may go on: a read (the press's own, a reading of the
@@ -125,7 +148,8 @@ class CanvasOverlay {
     private install(context: CanvasContext) {
         this.installed = context;
         // Another tool the person chose ends a waiting press without a word.
-        if (!selecting(context)) this.release();
+        const waiting = this.gestures.waiting;
+        if (waiting && toolOf(waiting.context) !== toolOf(context)) this.release();
         this.lifetime = new AbortController();
         const inst: Installation = {
             context,
@@ -138,17 +162,30 @@ class CanvasOverlay {
             kept: () => this.kept(context),
             add: (layer) => this.layers.push(layer),
         };
+        const select = !context.guidesOnly && (!context.tool || context.tool === 'select');
+        this.ports.readInText?.(
+            context.root.querySelectorAll('svg.page g[data-object]').length > 0,
+            select && !context.inText && !!context.root.querySelector('svg.page g[data-free]'),
+        );
         if (context.gridLines)
             this.layers.push(...baselineGridLayers(context.graph, inst.pages, context.root));
         if (context.guidesOnly) return frameGuides(inst);
-        if (context.tool === 'crop') return installCrop(inst, this.gestures);
-        if (context.tool && context.tool !== 'select') return installDrawTool(inst);
+        if (context.tool === 'crop') {
+            installCrop(inst, this.gestures);
+            return this.take(context);
+        }
+        if (context.tool && context.tool !== 'select') {
+            installDrawTool(inst, this.gestures);
+            return this.take(context);
+        }
         const groups = installHandles(inst, this.gestures);
         if (!groups) {
             this.clear();
             inst.report(say('editor.still-updating'));
             return;
         }
+        installFreeHandles(inst);
+        installInTextHandles(inst);
         inchRulers(inst);
         const host = context.root.defaultView?.frameElement;
         const focus = this.gestures.focusFrame;
@@ -204,5 +241,9 @@ class CanvasOverlay {
 /** The canvas overlay of the page frame; `sync` follows the session's publication and tool. */
 export function createCanvasOverlay(ports: CanvasPorts) {
     const overlay = new CanvasOverlay(ports);
-    return { sync: overlay.sync.bind(overlay), gesturing: overlay.gesturing.bind(overlay) };
+    return {
+        sync: overlay.sync.bind(overlay),
+        gesturing: overlay.gesturing.bind(overlay),
+        moving: overlay.moving.bind(overlay),
+    };
 }

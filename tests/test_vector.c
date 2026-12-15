@@ -126,6 +126,81 @@ static bool test_vector_failures(void)
     return true;
 }
 
+/* litryn_vector_push is litryn_vector_append of one element: it copies inline while there is
+ * room, grows as append does, and refuses an element of another size, a missing element or
+ * vector, a failed allocation and a length at the limit, each leaving the vector unchanged. */
+static bool test_vector_push(void)
+{
+    test_allocator_state state = {0};
+    const litryn_allocator allocator = test_allocator_make(&state);
+    litryn_vector vector;
+    CHECK(litryn_vector_init(&vector, allocator, sizeof(sample_record), _Alignof(sample_record)) ==
+          LITRYN_OK);
+    for (uint32_t i = 0; i < 100; ++i)
+    {
+        const sample_record record = {i, (double)i * 2.0};
+        CHECK(litryn_vector_push(&vector, &record, sizeof(record)) == LITRYN_OK);
+        CHECK(vector.length == i + 1 && vector.capacity >= vector.length);
+    }
+    for (uint32_t i = 0; i < 100; ++i)
+    {
+        const sample_record *records = vector.data;
+        CHECK(records[i].id == i && records[i].value == (double)i * 2.0);
+    }
+    {
+        void *data = vector.data;
+        const size_t length = vector.length;
+        const size_t capacity = vector.capacity;
+        const size_t attempts = state.attempts;
+        const uint32_t small = 5;
+        CHECK(litryn_vector_push(&vector, &small, sizeof(small)) == LITRYN_ERROR_INVALID_ARGUMENT);
+        CHECK(litryn_vector_push(&vector, NULL, sizeof(sample_record)) ==
+              LITRYN_ERROR_INVALID_ARGUMENT);
+        CHECK(litryn_vector_push(NULL, &small, sizeof(small)) == LITRYN_ERROR_INVALID_ARGUMENT);
+        CHECK(vector.data == data && vector.length == length && vector.capacity == capacity);
+        CHECK(state.attempts == attempts);
+        /* Fill to capacity, then a failed growth. */
+        while (vector.length < vector.capacity)
+        {
+            const sample_record record = {(uint32_t)vector.length, 0.0};
+            CHECK(litryn_vector_push(&vector, &record, sizeof(record)) == LITRYN_OK);
+        }
+        CHECK(vector.data == data && state.attempts == attempts);
+        state.fail = true;
+        const sample_record extra = {7, 7.0};
+        CHECK(litryn_vector_push(&vector, &extra, sizeof(extra)) == LITRYN_ERROR_OUT_OF_MEMORY);
+        CHECK(vector.data == data && vector.length == capacity && vector.capacity == capacity);
+        state.fail = false;
+        CHECK(litryn_vector_push(&vector, &extra, sizeof(extra)) == LITRYN_OK);
+        CHECK(vector.length == capacity + 1 && vector.capacity > capacity);
+        const sample_record *records = vector.data;
+        CHECK(records[0].id == 0 && records[99].value == 198.0 && records[capacity].id == 7);
+    }
+    CHECK(state.live_count == 1 && !state.metadata_error);
+    litryn_vector_destroy(&vector);
+    {
+        const uint32_t value = 1;
+        CHECK(litryn_vector_push(&vector, &value, sizeof(value)) == LITRYN_ERROR_INVALID_ARGUMENT);
+    }
+    /* A full vector at the largest length refuses the next element as an overflow, before any
+     * allocation; the descriptor is made by hand, its bytes never touched. */
+    {
+        unsigned char byte = 0;
+        litryn_vector full = {.data = &byte,
+                              .length = SIZE_MAX,
+                              .capacity = SIZE_MAX,
+                              .element_size = 1,
+                              .alignment = 1,
+                              .allocator = allocator};
+        CHECK(litryn_vector_push(&full, &byte, 1) == LITRYN_ERROR_OVERFLOW);
+        CHECK(litryn_vector_append(&full, &byte, 1) == LITRYN_ERROR_OVERFLOW);
+        CHECK(full.data == &byte && full.length == SIZE_MAX && full.capacity == SIZE_MAX);
+    }
+    CHECK(state.live_count == 0 && state.allocations == state.deallocations);
+    CHECK(!state.metadata_error);
+    return true;
+}
+
 static bool test_bytes_and_arena(void)
 {
     _Alignas(max_align_t) unsigned char backing[32];
@@ -158,6 +233,7 @@ bool test_vector(void)
 {
     CHECK(test_vector_growth());
     CHECK(test_vector_failures());
+    CHECK(test_vector_push());
     CHECK(test_bytes_and_arena());
     return true;
 }

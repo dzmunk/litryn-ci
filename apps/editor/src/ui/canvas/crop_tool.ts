@@ -15,7 +15,8 @@ import {
 import { refusal, say, shown } from '../../messages/say';
 import type { PublishingChange, PublishingState } from '../../protocol';
 import { cropView, type CropPart, type CropView } from './crop_view';
-import type { Gestures, Installation } from './installation';
+import type { Gestures, Installation, Press } from './installation';
+import { waitPress, waitingEnded } from './waiting_press';
 import { pagePoint } from './svg';
 
 type Image = PublishingState['images'][number];
@@ -53,14 +54,21 @@ export function installCrop(inst: Installation, gestures: Gestures) {
     bindCrop({ inst, gestures, image, crop, world, page, view, active: null });
 }
 
+// A part's key among the installation's starts: the image's key and the part, found again by a
+// press that waited on the same image of a publication on its way.
+const partKey = (image: Image, part: CropPart) =>
+    `${objectKey(image)}/${part.kind === 'inside' ? 'inside' : part.kind === 'edge' ? part.edge : part.corner}`;
+
 function bindCrop(c: Cropping) {
     const { layer } = c.view;
     const signal = c.inst.signal;
+    for (const part of c.view.parts.values())
+        c.gestures.starts.set(partKey(c.image, part), (press) => taken(c, part, press));
     layer.addEventListener('pointerdown', (event) => press(c, event), { capture: true, signal });
     layer.addEventListener('pointermove', (event) => move(c, event), { signal });
     layer.addEventListener('pointerup', (event) => finish(c, event), { signal });
     for (const type of ['pointercancel', 'lostpointercapture'])
-        layer.addEventListener(type, () => c.gestures.crop && interrupted(c), { signal });
+        layer.addEventListener(type, (event) => lost(c, event as PointerEvent), { signal });
     // Escape ends the crop under way without a word: the person ended it.
     c.inst.context.root.addEventListener(
         'keydown',
@@ -78,7 +86,9 @@ function settle(c: Cropping) {
     c.view.rest();
 }
 
-function interrupted(c: Cropping) {
+function lost(c: Cropping, event: PointerEvent) {
+    waitingEnded(c.gestures, c.view.layer, event);
+    if (!c.gestures.crop) return;
     settle(c);
     c.inst.report(say('canvas.drag-interrupted'));
 }
@@ -89,17 +99,50 @@ function press(c: Cropping, event: PointerEvent) {
     if (!part) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (!c.inst.current()) {
-        c.inst.report(say('editor.still-updating'));
-        return;
-    }
+    // A read in flight refuses no press: the crop goes on, and its change waits the read out. A
+    // publication on its way to the page is waited for: the press, or the drag made meanwhile, is
+    // taken by the same image's part when it arrives.
+    if (!c.inst.kept())
+        return waitPress(c.gestures, c.inst, c.view.layer, partKey(c.image, part), event);
+    begin(c, part, event.pointerId, event);
+}
+
+function begin(
+    c: Cropping,
+    part: CropPart,
+    pointer: number,
+    at: { clientX: number; clientY: number },
+) {
     try {
-        const p = pagePoint(c.page, event);
-        c.gestures.crop = { pointer: event.pointerId, x: p.x, y: p.y };
+        const p = pagePoint(c.page, at);
+        c.gestures.crop = { pointer, x: p.x, y: p.y };
         c.active = part;
-        c.view.layer.setPointerCapture(event.pointerId);
+        c.view.layer.setPointerCapture(pointer);
+        // A pointer released while the press waited takes no gesture here.
+        if (!c.view.layer.hasPointerCapture(pointer)) settle(c);
     } catch (error) {
-        c.gestures.crop = null;
+        settle(c);
+        c.inst.report(shown(error));
+    }
+}
+
+// A press that waited, taken by this installation's part: still down, the crop starts from it;
+// released meanwhile, the drag it made is committed here.
+function taken(c: Cropping, part: CropPart, press: Press) {
+    if (c.gestures.crop) return c.inst.report(say('canvas.finish-gesture'));
+    if (press.down) return begin(c, part, press.pointer, { clientX: press.x, clientY: press.y });
+    if (!press.to) return;
+    try {
+        const from = pagePoint(c.page, { clientX: press.x, clientY: press.y });
+        const { dx, dy } = localSteps(
+            c.world,
+            from,
+            pagePoint(c.page, { clientX: press.to.x, clientY: press.to.y }),
+        );
+        if (!dx && !dy) return;
+        c.inst.report('');
+        void c.inst.ports.change(intention(c, part, dx, dy), c.inst.context);
+    } catch (error) {
         c.inst.report(shown(error));
     }
 }
@@ -118,6 +161,7 @@ function move(c: Cropping, event: PointerEvent) {
 }
 
 function finish(c: Cropping, event: PointerEvent) {
+    waitingEnded(c.gestures, c.view.layer, event);
     const start = c.gestures.crop,
         part = c.active;
     if (!start || !part || start.pointer !== event.pointerId) return;

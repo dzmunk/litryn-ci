@@ -343,7 +343,9 @@ static litryn_tracking_intrinsic_cluster intrinsic_cluster(const litryn_shaped_c
                                                .final_level = c->level,
                                                .units_per_em = c->geometry.units_per_em,
                                                .design_advance = c->geometry.design_advance,
-                                               .natural_advance = c->geometry.base_advance};
+                                               .natural_advance = c->geometry.base_advance,
+                                               .left_glyph = c->left_glyph,
+                                               .right_glyph = c->right_glyph};
 }
 
 static litryn_result tracking_pair(builder *b, size_t paragraph,
@@ -565,12 +567,23 @@ static litryn_result tracking_index(builder *b, size_t paragraph, size_t first, 
                                           : (litryn_typesetting_scalar){0};
         const litryn_typesetting_scalar *a = scalar < b->text.scalar_count ? &a_value : NULL;
         tracking_point v = {.bad_before = bad, .negative_glyphs_before = negative_glyphs};
-        if (b->request->fitting)
+        /* Its outermost glyphs, which a face's own margin data is read by: a cluster's glyphs are
+         * in one piece. */
+        litryn_u32 left_glyph = UINT32_MAX;
+        litryn_u32 right_glyph = UINT32_MAX;
+        if (b->request->fitting && c->glyph_count)
         {
-            for (size_t g = c->first_glyph; g < c->first_glyph + c->glyph_count; ++g)
+            const litryn_typesetting_glyph *glyphs =
+                litryn_typesetting_glyphs(&b->text, c->first_glyph);
+            for (size_t g = 0; g < c->glyph_count; ++g)
             {
                 ++b->report.interactive.fitting_glyph_visits;
-                negative_glyphs += litryn_typesetting_glyph_at(&b->text, g).x_advance < 0;
+                negative_glyphs += glyphs[g].x_advance < 0;
+            }
+            if (b->options.fitting_glyphs)
+            {
+                left_glyph = glyphs[0].glyph;
+                right_glyph = glyphs[c->glyph_count - 1].glyph;
             }
         }
         v.negative_glyphs_after = negative_glyphs;
@@ -587,7 +600,9 @@ static litryn_result tracking_index(builder *b, size_t paragraph, size_t first, 
                                               .logical_length = c->logical_length,
                                               .affinity = LITRYN_LINE_COMPOSE_BEFORE,
                                               .level = r->level,
-                                              .direction = r->direction};
+                                              .direction = r->direction,
+                                              .left_glyph = left_glyph,
+                                              .right_glyph = right_glyph};
             TRY(litryn_flow_visit_fragments(b->fast->flow, c->logical_start,
                                             c->logical_start + c->logical_length, tracking_geometry,
                                             &geometry.geometry));
@@ -832,7 +847,7 @@ litryn_result litryn_optimizer_tracking_prepare(builder *b, litryn_compose_prepa
         }
         if (status == LITRYN_OK)
         {
-            status = litryn_vector_append(&b->fast->tracking_sides, &s, 1);
+            status = litryn_vector_push(&b->fast->tracking_sides, &s, sizeof(s));
         }
         if (status != LITRYN_OK)
         {
@@ -1050,6 +1065,8 @@ static litryn_result fitting_facts(builder *b, size_t start, size_t end, size_t 
     b->report.interactive.fitting_byte_visits += q.left.display_length + q.right.display_length;
     TRY(b->options.fitting_intrinsic(b->options.fitting_intrinsic_user, &q, &cert));
     if (cert.allowance.left < 0 || cert.allowance.right < 0 ||
+        cert.allowance.placement > LITRYN_OPTICAL_FITTING_END ||
+        cert.allowance.left > INT64_MAX - cert.allowance.right ||
         (!cert.certified &&
          (cert.allowance.left || cert.allowance.right || cert.allowance.justify)))
     {
@@ -1070,7 +1087,7 @@ static litryn_result fitting_facts(builder *b, size_t start, size_t end, size_t 
     f->optical_right = cert.allowance.right;
     f->optical_justify = !b->request->start_aligned && cert.allowance.justify &&
                          out->lines[0].display_length != 0 && adjusted(b, &out->lines[0]);
-    litryn_layout_unit extra = rtl ? cert.allowance.right : cert.allowance.left;
+    litryn_layout_unit extra = litryn_optical_fitting_unjustified(&cert.allowance, rtl);
     if (f->optical_justify)
     {
         TRY(add(cert.allowance.left, cert.allowance.right, &extra));
@@ -1324,6 +1341,7 @@ static void vertical_join(litryn_paragraph_vertical *into, litryn_paragraph_vert
 {
     into->above = value.above > into->above ? value.above : into->above;
     into->below = value.below > into->below ? value.below : into->below;
+    into->ascent = value.ascent > into->ascent ? value.ascent : into->ascent;
 }
 
 static litryn_result vertical_certify(builder *b, size_t paragraph,
@@ -1336,7 +1354,8 @@ static litryn_result vertical_certify(builder *b, size_t paragraph,
     *out = (litryn_paragraph_vertical_certificate){0};
     ++b->report.interactive.vertical_certificate_calls;
     TRY(f->vertical_intrinsic(f->vertical_user, &q, out));
-    if (out->vertical.above < 0 || out->vertical.below < 0 ||
+    if (out->vertical.above < 0 || out->vertical.below < 0 || out->vertical.ascent < 0 ||
+        out->vertical.ascent > out->vertical.above ||
         out->vertical.above > INT64_MAX - out->vertical.below)
     {
         b->report.outcome = LITRYN_PARAGRAPH_OPTIMIZER_INVALID_INTRINSIC_POLICY;
@@ -1369,6 +1388,7 @@ static litryn_result vertical_object(builder *b, const litryn_typesetting_run *r
     {
         return LITRYN_OK;
     }
+    box.ascent = box.above; /* Its content's own height above the baseline. */
     const litryn_paragraph_flow *f = b->request->flow;
     const litryn_paragraph_vertical_intrinsic_request q = {.paragraph = r->paragraph,
                                                            .linebreak = b->request->linebreak,
@@ -1377,7 +1397,8 @@ static litryn_result vertical_object(builder *b, const litryn_typesetting_run *r
                                                            .object_extents = box};
     ++b->report.interactive.vertical_certificate_calls;
     TRY(f->vertical_intrinsic(f->vertical_user, &q, out));
-    if (out->vertical.above < 0 || out->vertical.below < 0 ||
+    if (out->vertical.above < 0 || out->vertical.below < 0 || out->vertical.ascent < 0 ||
+        out->vertical.ascent > out->vertical.above ||
         out->vertical.above > INT64_MAX - out->vertical.below)
     {
         b->report.outcome = LITRYN_PARAGRAPH_OPTIMIZER_INVALID_INTRINSIC_POLICY;
@@ -1434,7 +1455,8 @@ static litryn_result vertical_index(builder *b, size_t p, size_t first, size_t e
         const bool opening = i == first;
         facts->is_uniform =
             facts->is_uniform && (opening || (joined.above == facts->uniform.above &&
-                                              joined.below == facts->uniform.below));
+                                              joined.below == facts->uniform.below &&
+                                              joined.ascent == facts->uniform.ascent));
         facts->uniform = joined;
     }
     paragraph_vertical_facts *facts = &paragraphs[p];
@@ -1733,9 +1755,16 @@ static litryn_result space_index(builder *b, size_t first, size_t end)
     TRY(cluster_entries(&b->fast->blocks, &b->fast->block_at, &b->fast->block_used,
                         &b->fast->space_runs, sizeof(space_point), _Alignof(space_point), first,
                         end, (void **)&points));
+    /* Clusters, scalars and glyphs in order: each reader seeks a paragraph's piece once. */
+    litryn_typesetting_reader clusters =
+        litryn_typesetting_read(&b->text, LITRYN_TYPESETTING_CLUSTERS);
+    litryn_typesetting_reader scalars =
+        litryn_typesetting_read(&b->text, LITRYN_TYPESETTING_SCALARS);
+    litryn_typesetting_reader glyphs = litryn_typesetting_read(&b->text, LITRYN_TYPESETTING_GLYPHS);
     for (size_t i = first; i < end; ++i)
     {
-        const litryn_typesetting_cluster c_value = litryn_typesetting_cluster_at(&b->text, i);
+        const litryn_typesetting_cluster c_value =
+            litryn_typesetting_cluster_in(litryn_typesetting_reader_piece(&clusters, i), i);
         const litryn_typesetting_cluster *c = &c_value;
         const litryn_typesetting_run *r = &b->text.runs[c->run];
         bool barrier = r->paragraph != previous_paragraph;
@@ -1751,14 +1780,18 @@ static litryn_result space_index(builder *b, size_t first, size_t end)
             bad = 0;
             unsuppressed = suppressed = 0;
         }
-        while (scalar < b->text.scalar_count &&
-               litryn_typesetting_scalar_at(&b->text, scalar).logical_start < c->logical_start)
+        while (
+            scalar < b->text.scalar_count &&
+            litryn_typesetting_scalar_in(litryn_typesetting_reader_piece(&scalars, scalar), scalar)
+                    .logical_start < c->logical_start)
         {
             ++scalar;
         }
         const litryn_typesetting_scalar s_value =
-            scalar < b->text.scalar_count ? litryn_typesetting_scalar_at(&b->text, scalar)
-                                          : (litryn_typesetting_scalar){0};
+            scalar < b->text.scalar_count
+                ? litryn_typesetting_scalar_in(litryn_typesetting_reader_piece(&scalars, scalar),
+                                               scalar)
+                : (litryn_typesetting_scalar){0};
         const litryn_typesetting_scalar *s = scalar < b->text.scalar_count ? &s_value : NULL;
         /* Every possible L1/L2 boundary is a cluster boundary, without constructing a candidate
          * bidi line, where the cluster is one scalar or several of text at its paragraph's base
@@ -1786,8 +1819,8 @@ static litryn_result space_index(builder *b, size_t first, size_t end)
             if (p.ordinary && i > first && !barrier)
             {
                 const space_point *previous = &points[i - 1 - first];
-                const litryn_typesetting_cluster pc_value =
-                    litryn_typesetting_cluster_at(&b->text, i - 1);
+                const litryn_typesetting_cluster pc_value = litryn_typesetting_cluster_in(
+                    litryn_typesetting_reader_piece(&clusters, i - 1), i - 1);
                 const litryn_typesetting_cluster *pc = &pc_value;
                 if (previous->ordinary &&
                     pc->logical_start + pc->logical_length == c->logical_start)
@@ -1800,7 +1833,11 @@ static litryn_result space_index(builder *b, size_t first, size_t end)
                 int64_t design = 0;
                 for (size_t g = c->first_glyph; g < c->first_glyph + c->glyph_count; ++g)
                 {
-                    TRY(add(design, litryn_typesetting_glyph_at(&b->text, g).x_advance, &design));
+                    TRY(add(
+                        design,
+                        litryn_typesetting_glyph_in(litryn_typesetting_reader_piece(&glyphs, g), g)
+                            .x_advance,
+                        &design));
                 }
                 litryn_spacing_intrinsic_request q = {.linebreak = b->request->linebreak,
                                                       .space = kind,
@@ -2734,8 +2771,11 @@ litryn_result litryn_optimizer_fast_edge(builder *b, candidate *c, size_t start,
 
 bool litryn_optimizer_fast_widening(const builder *b)
 {
-    return !b->fast || (!litryn_flow_tracking_negative(b->fast->flow) &&
-                        !litryn_flow_desired_negative(b->fast->flow));
+    /* Without the index, the engine the search measures this story with. */
+    const litryn_flow_engine *flow =
+        b->fast ? b->fast->flow
+                : litryn_compose_evaluator_flow(b->evaluator, b->request->max_inline_advance);
+    return flow && !litryn_flow_tracking_negative(flow) && !litryn_flow_desired_negative(flow);
 }
 
 litryn_result litryn_optimizer_fast_select(builder *b, const state *s)
@@ -2811,28 +2851,26 @@ litryn_result litryn_optimizer_prepared_verify(builder *b)
     return LITRYN_OK;
 }
 
-litryn_result litryn_optimizer_fast_verify(builder *b, const litryn_justification_view *v)
+/* The opportunities of one searched line against the spaces its search kept. */
+static litryn_result verify_line(builder *b, const litryn_line_compose_view *composed,
+                                 litryn_justification_reader *reader, size_t line, size_t first,
+                                 size_t count)
 {
-    if (!b->fast)
-    {
-        return LITRYN_OK;
-    }
-    TRY(points_release(b));
-    litryn_line_compose_view composed;
-    TRY(litryn_line_compose_get(b->result->composition, &composed));
-    const bool *selected = b->result->fast_lines.data;
-    litryn_justification_reader reader = {.view = v};
-    for (size_t i = 0; i < v->opportunity_count; ++i)
+    for (size_t i = first; i < first + count; ++i)
     {
         const litryn_spacing_opportunity opportunity =
-            litryn_justification_opportunity_at(&reader, i);
+            litryn_justification_opportunity_at(reader, i);
         const litryn_spacing_opportunity *o = &opportunity;
-        if (!selected[o->line] || o->line_end_suppressed)
+        if (o->line != line)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        if (o->line_end_suppressed)
         {
             continue;
         }
         const size_t index = litryn_flow_cluster_lower(
-            b->fast->flow, litryn_line_compose_cluster_at(&composed, o->cluster).logical_start);
+            b->fast->flow, litryn_line_compose_cluster_at(composed, o->cluster).logical_start);
         const kept_space *k = b->fast->spaces.data;
         size_t lo = 0;
         size_t hi = b->fast->spaces.length;
@@ -2855,6 +2893,34 @@ litryn_result litryn_optimizer_fast_verify(builder *b, const litryn_justificatio
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_optimizer_fast_verify(builder *b, const litryn_justification_view *v,
+                                           size_t first_line, size_t end_line)
+{
+    if (!b->fast)
+    {
+        return LITRYN_OK;
+    }
+    TRY(points_release(b));
+    if (end_line > v->line_count || end_line > b->result->fast_lines.length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_line_compose_view composed;
+    TRY(litryn_line_compose_get(b->result->composition, &composed));
+    const bool *selected = b->result->fast_lines.data;
+    litryn_justification_reader reader = {.view = v};
+    for (size_t line = first_line; line < end_line; ++line)
+    {
+        if (!selected[line])
+        {
+            continue;
+        }
+        const litryn_justification_line l = litryn_justification_line_at(&reader, line);
+        TRY(verify_line(b, &composed, &reader, line, l.first_opportunity, l.opportunity_count));
     }
     return LITRYN_OK;
 }

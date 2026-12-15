@@ -1,6 +1,7 @@
-// The quick fixes and notes a problem offers (edits/problem_fixes.ts, with the name tables and the
-// value matrix's Expected texts it reads) are their own chunk, fetched once a source first has a
-// problem: a document without one never loads them (docs/EDITOR_APP.md, Loading).
+// The quick fixes a problem offers and the commands an unknown option belongs to
+// (edits/problem_fixes.ts, with the name tables it reads) are their own chunk, fetched once a source
+// first has a problem: a document without one never loads them (docs/EDITOR_APP.md, Loading). What
+// a value's option takes comes with its problem from the worker.
 type ProblemHelp = typeof import('./problem_fixes');
 
 let help: ProblemHelp | undefined;

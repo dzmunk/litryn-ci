@@ -80,6 +80,9 @@ typedef struct litryn_inspection_view
     bool framed;
     const litryn_line_box *line_boxes;
     size_t segment_count;
+    /* The regions read and checked one by one when it was made; the others were in segments
+     * proved by their extents (litryn_native_inspection_assemble). */
+    size_t checked_regions;
 } litryn_inspection_view;
 
 /* One page's regions and contributors, relative to that page (PUBLISHING
@@ -119,6 +122,10 @@ typedef struct litryn_inspection_chunk_extent
     bool has_clusters, has_targets, has_components;
     bool placed; /* Holds a blank or gap region, whose position the page's body bounds. */
     litryn_i64 left, top, right, bottom;
+    /* The top of its highest cell and the bottom of its lowest (has_cells): a cell lies within its
+     * line box's height, an outline need not. */
+    bool has_cells;
+    litryn_i64 cell_top, cell_bottom;
 } litryn_inspection_chunk_extent;
 
 /* Where a run of one chunk's regions stands in an inspection: its page, the global numbers of its
@@ -191,6 +198,12 @@ litryn_inspection_segment_region(const litryn_inspection_segment *s, size_t i)
         .edit_target = targeted ? s->target + c->edit_target : 0};
 }
 
+/* The global line of region i of a segment: litryn_inspection_segment_region's, unboxed. */
+static inline size_t litryn_inspection_segment_line(const litryn_inspection_segment *s, size_t i)
+{
+    return s->line + s->regions[i].line;
+}
+
 typedef struct litryn_inspection_limits
 {
     size_t records, storage_bytes, depth, query_visits, candidates, coverage;
@@ -247,12 +260,12 @@ litryn_result litryn_native_inspection_create(litryn_allocator,
                                               litryn_native_inspection **);
 
 /* An inspection from page chunks instead of record arrays: the descriptors give every count and
- * no regions or contributors; the segments partition them in order (one per page with regions,
- * pages increasing). Validated as create validates; on success the inspection holds its own
- * reference on each chunk, so the caller keeps (and releases) its references either way. With
- * sources (and from), segment k whose chunk is segment from[k] of inspection sources[k] (or NULL)
- * is checked by its extent, page box and line boxes instead of region by region, as when that
- * inspection was made, when those still hold. */
+ * no regions or contributors; the segments partition them in order (pages not decreasing).
+ * Validated as create validates; on success the inspection holds its own reference on each chunk,
+ * so the caller keeps (and releases) its references either way. With sources (and from), segment k
+ * that is segment from[k] of inspection sources[k] (or NULL), or a range of it moved with its line
+ * boxes, is checked by its extent, page box and line boxes instead of region by region, as when
+ * that inspection was made, when those still hold. */
 litryn_result litryn_native_inspection_assemble(
     litryn_allocator, const litryn_inspection_descriptors *, const litryn_inspection_segment *,
     const litryn_native_inspection *const *sources, const size_t *from, size_t,
@@ -267,6 +280,29 @@ void litryn_inspection_chunk_release(const litryn_inspection_chunk *);
 
 /* How many regions a chunk holds. */
 size_t litryn_inspection_chunk_regions(const litryn_inspection_chunk *);
+
+/* One line's regions in a segment, from the chunk's line table: they end at `end` (relative to
+ * the segment), the kinds they hold (bit 1 << kind), and whether any is an edit target or has
+ * contributors. */
+typedef struct litryn_inspection_line_run
+{
+    size_t end;
+    unsigned kinds;
+    bool targets, contributors;
+    /* Every number global: the first region's first contributor and the line's contributor count,
+     * whether each region's contributors follow the last's (tiled), the bounds of its regions and
+     * their smallest cluster, edit target and component (has_: some region has one). */
+    size_t first_contributor, contributor_count;
+    bool tiled;
+    litryn_i64 left, top, right, bottom;
+    size_t min_cluster, min_target, min_component;
+    bool has_cluster, has_target, has_component;
+} litryn_inspection_line_run;
+
+/* The line whose regions start at region `at` of g, when g's chunk keeps a line table, a line
+ * starts there and its regions lie within g: false otherwise (nothing written). */
+bool litryn_inspection_segment_line_run(const litryn_inspection_segment *g, size_t at,
+                                        litryn_inspection_line_run *out);
 /* Regions [first, end) of segment g on their own, as a segment of the same chunk: its bases,
  * offsets and global numbers g's (first_region and first_contributor the caller's to set), its
  * extent theirs. */

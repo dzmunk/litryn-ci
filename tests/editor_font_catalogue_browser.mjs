@@ -1,6 +1,7 @@
 // The browser app reads a catalogue family's faces the first time a document names it (LANGUAGE
-// "Font catalogue"): nothing is fetched before; opening the Font catalogue example fetches the faces
-// of the five families it names and no other, and composes with no missing font; Edit Style's font
+// "Font catalogue"): nothing is fetched before; a document with code fetches the code face alone;
+// opening the Font catalogue example fetches the faces of the five families it names and no other,
+// and composes with no missing font; Edit Style's font
 // lists offer the catalogue's families beside the document's, and choosing Crimson Pro writes it
 // and fetches its faces alone. A family that cannot be fetched leaves its text a missing font,
 // without a reload; back online the engine asks again and the page renders in it, the source
@@ -72,11 +73,26 @@ try {
             'The release lists its catalogue families',
         );
         check(!facesAsked().length, 'No catalogue face is fetched before a document names one');
+        // Code reads the release's code face, which no setting names: its faces and no other.
+        const started = await state();
+        const code = path.join(b.downloadDir, 'code.litryn');
+        fs.writeFileSync(code, '\\paginate(t){Run \\verb{make}.}\n');
+        await b.files(hook('file.open-input'), [code]);
+        const coded = await settled(
+            (s) => s.document !== started.document && s.preview === 'current' && s.phase === 0,
+        );
+        check(
+            !coded.problems.length && same(facesAsked(), stems('JetBrains Mono')),
+            `Opening a document with code fetches the code face alone: ${facesAsked()}`,
+        );
 
         await b.clickElement(hook('menu.file'));
         await b.clickElement(hook('file.examples'));
         await clickExample(b, 'Font catalogue');
-        const opened = await settled((s) => s.preview === 'current' && s.phase === 0);
+        // The code document's state is current too: the example's is a document of its own.
+        const opened = await settled(
+            (s) => s.document !== coded.document && s.preview === 'current' && s.phase === 0,
+        );
         const named = [
             'EB Garamond',
             'Literata',

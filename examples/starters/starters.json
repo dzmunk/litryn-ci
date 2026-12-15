@@ -18,5 +18,10 @@
         "id": "editorial",
         "name": "Editorial",
         "description": "Fixed cover with an image, a growing body flow and a fixed back page."
+    },
+    {
+        "id": "book",
+        "name": "Book",
+        "description": "Bound A5 pages with sides; chapters open on a right-hand page."
     }
 ]

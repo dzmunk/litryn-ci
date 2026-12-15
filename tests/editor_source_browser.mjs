@@ -2,7 +2,12 @@ import { headingJourney } from './editor_heading_journey.mjs';
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { withEditorBrowser, check, openSourcePane } from './editor_browser_driver.mjs';
+import {
+    withEditorBrowser,
+    check,
+    openSourcePane,
+    awaitPublication,
+} from './editor_browser_driver.mjs';
 import { storySource, caretAtOffset } from './story_fixture.mjs';
 import { hook, jsHook, jsHookKey } from './editor_hooks.mjs';
 
@@ -22,6 +27,13 @@ try {
         await b.viewport(1440, 900);
         await b.navigate(app.url);
         await b.wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
+        // The document opens with its caret and the keyboard on the page, which keeps them when
+        // Source opens.
+        await b.wait(() =>
+            b.evaluate(
+                `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().nativeSelection`,
+            ),
+        );
         await openSourcePane(b);
         const clicks = [];
         const click = async (selector) => {
@@ -37,13 +49,11 @@ try {
             if (clicks.length > 16) clicks.shift();
             await b.clickElement(selector);
         };
-        await b.wait(() =>
-            b.evaluate(
-                `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().nativeSelection`,
-            ),
-        );
         const starter = app.snapshot().projection;
         check(starter.includes('\\paginate(text){}'), 'New holds an empty paginate and no marker');
+        // F6 takes the keyboard to Source, and F6 again back to the page, where Z is typed.
+        await b.key('F6');
+        await b.wait(() => b.evaluate('document.activeElement?.classList.contains("cm-content")'));
         await b.key('F6');
         await b.type('Z');
         await b.wait(
@@ -63,11 +73,7 @@ try {
                 app.snapshot().projection === inStory('Hello world.') &&
                 app.snapshot().preview === 'current',
         );
-        await b.wait(() =>
-            b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()`,
-            ),
-        );
+        await awaitPublication(b);
         check(
             await b.evaluate(
                 `(()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,p=w.litrynPreview,layers=w.document.querySelectorAll("#document svg.page foreignObject[data-glyphs] canvas"),first=p&&w.litrynPreviewInstallation.diagnostic(p.publication,0,0);return layers.length>0&&!!first&&/^g[0-9]+$/.test(first.outline)&&first.fields.length===15;})()`,
@@ -105,6 +111,7 @@ try {
                     cursor: s.cursor,
                     preview: s.preview,
                     clicks,
+                    // Not a wait for the current page: what the page showed, reported.
                     ui: await b.evaluate(
                         `({busy:document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy'),diagnostics:document.querySelector('#diagnostic-data')?.textContent.slice(0,8000),identity:document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.identity,active:document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()})`,
                     ),
@@ -433,11 +440,7 @@ try {
             }
             await b.wait(() => !app.snapshot().problems.length);
         }
-        await b.wait(() =>
-            b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()`,
-            ),
-        );
+        await awaitPublication(b);
         const storyPoint = await b.evaluate(
             `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=(await ${snapshotExpression('w')}),bytes=w.litrynFlatPacket(d.native),v=new DataView(bytes.buffer),n=o=>Number(v.getBigUint64(o,true)),at=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;if(!n(120))throw Error('No direct story cells');const x=Number(v.getBigInt64(at+48,true))/4294967296+(Number(v.getBigInt64(at+64,true)-v.getBigInt64(at+48,true))/4294967296)*0.2,y=Number(v.getBigInt64(at+56,true)+v.getBigInt64(at+72,true))/8589934592,svg=w.document.querySelector('svg.page'),p=new w.DOMPoint(x,y).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};})()`,
         );
