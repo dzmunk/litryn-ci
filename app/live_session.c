@@ -2786,6 +2786,7 @@ static void native_report_copy(litryn_live_session *s, litryn_live_report *repor
     report->packet_bytes = native_report->packet_bytes;
     report->svg_bytes = native_report->svg_bytes;
     report->kept_units = native_report->kept_units;
+    report->edge_targets = native_report->edge_targets;
     report->native_has_origin = false;
     if (native_report->has_origin)
     {
@@ -4762,6 +4763,7 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
                     s->policy.editable ? document_authored(s) : NULL, report.publication, &native,
                     s->policy.projection, s->policy.html_bytes, &s->post, &p->native,
                     &native_report);
+                native_report.edge_targets = p->native.interaction.edge_targets;
             }
             native_report_copy(s, &report, &native_report);
             if (native_report.layout.unavailable_policy)

@@ -210,6 +210,7 @@ typedef struct litryn_native_report
     litryn_evaluated_work projection;
     litryn_inspection_work inspection;
     size_t inspection_capture_visits, gap_visits;
+    size_t edge_targets; /* litryn_native_edit_capture.edge_targets. */
     /* CPU microseconds of the worker's thread (litryn_native_cpu_now): semantic preview, shaping,
      * linebreak,
      * discovery, selection/replay, geometry, display capture, outlines, inspection, serialization.
