@@ -178,7 +178,7 @@ export function createPublishing(
         | 'queryLibraries'
         | 'licenseEmbedding'
     >,
-): { refreshPublishing(): void; revealSubject(): boolean } {
+) {
     // The Layers part loads when first shown, or when the Object menu first acts: until then no
     // object is hidden or locked, and there is nothing to draw.
     let layers: ReturnType<typeof createLayersPanel> | null = null;
@@ -3131,7 +3131,7 @@ export function createPublishing(
         if (!preview) return;
         frameMode = false;
         tool = 'select';
-        canvas.sync(null);
+        canvas.sync(null, false, { tool, guidesOnly: true });
         const refused = textStates().find((s) => s.id === frame.id)?.state === 'refused';
         if (refused || !preview.focusStory(preview.publication, story, frame.id)) {
             if (refused) textRefused(frame);
@@ -3632,5 +3632,5 @@ export function createPublishing(
         show(choice.value);
     });
     $('publishing-canvas').addEventListener('click', () => show(null));
-    return { refreshPublishing, revealSubject };
+    return { refreshPublishing, revealSubject, presses: canvas.presses };
 }

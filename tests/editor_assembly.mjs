@@ -25,6 +25,9 @@ globalThis.litrynComposition = {
             made: {
                 continuation: { active: false, recovery: '', recoveryActions: [] },
                 interrupt() {},
+                holdPresses(presses) {
+                    this.presses = presses;
+                },
             },
         }),
     createFilesService: (deps) => record('files', { deps, made: { download() {} } }),
@@ -76,7 +79,7 @@ globalThis.litrynComposition = {
     createPublishing: (ports) =>
         record('publishing', {
             ports,
-            made: { refreshPublishing() {}, revealSubject: () => false },
+            made: { refreshPublishing() {}, revealSubject: () => false, presses: 'presses-1' },
         }),
 };
 const replaced = {
@@ -188,6 +191,7 @@ assert.equal(ports.view, 'view-1');
 assert.equal(ports.frame, 'frame-1');
 assert.equal(ports.upToDate(), true);
 assert.equal(ports.continuation, input.made.continuation);
+assert.equal(input.made.presses, 'presses-1', "the canvas holds the page's presses in text");
 // Only the active pane is written through it.
 ports.activePane = 'document';
 assert.equal(ui.made.activePane, 'document');

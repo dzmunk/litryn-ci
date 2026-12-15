@@ -477,13 +477,23 @@ handle, a drawing tool's press, and a press in a story's text.
   The handle losing the pointer ends nothing. One commit or none, never two.
 - **Ending.** Escape gives a waiting press up silently, and so does another tool the person chooses;
   replacing the source or the document ends it. One whose object or text is gone, or that nothing
-  takes within ten seconds, is said on the canvas line, never dropped silently; what was typed after
-  a press in text that ended so is kept for recovery, never written elsewhere.
+  takes within ten seconds, is said (an object's on the canvas line), never dropped silently; what
+  was typed after a press in text that ended so is kept for recovery, never written elsewhere.
 
 The page's presses on objects, Crop handles and drawing tools follow this rule
 ([PUBLISHING](PUBLISHING.md), `apps/editor/src/ui/canvas/waiting_press.ts`,
-`tests/editor_publishing_browser.mjs` `canvas-drag-held-*`). A press in a story's text is not yet
-held to it: that is the next change to text presses.
+`tests/editor_publishing_browser.mjs` `canvas-drag-held-*`), and so does a press in a story's text
+made while typed input or an edit lands. The typing's continuation orders it among the keys and
+takes it in its turn; meanwhile the canvas holds it as its one waiting press, the page busy at once
+(`apps/editor/src/ui/canvas/text_press.ts`, `core/visual_text_press.ts`). Released before its turn,
+its selection reaches the place in the text where it came up, followed through each edit as the
+press's own place is; taken still down, its drag goes on, on whichever page is then shown. Escape
+gives it up with the typing, as Escape on the page does. One that waited ten seconds says the
+document is still updating, and one whose text has gone asks for the press again
+(`core/visual_press.test.ts`, `ui/canvas/waiting_press.browser-test.ts`,
+`tests/editor_press_turn_browser.mjs`). A press on a page still pending is held so too, typed input
+waiting or not: the pages are completed and it is taken at its point once its page is exact
+([PUBLISHING](PUBLISHING.md) "Update transport"; `tests/editor_publication_reuse_browser.mjs`).
 
 ### One keyboard owner
 
@@ -500,16 +510,23 @@ the page's own key would, and text, Backspace or Delete after a range they made 
 it. A key the page refuses is said, even while its page is being replaced; one pressed on a current
 page that shows no caret asks for one.
 
-What is typed on the page belongs in the document wherever the person goes next. Escape, a press on
-the page, a hidden tab, a lost connection or text gone from under it end the continuation, its input
-kept for recovery; leaving the page does not, for nothing outside moves its caret. What waits lands
-before what the person does next: a command of a menu or Properties takes its turn, and source typed
-meanwhile shows in Source at once and is sent after it (`core/source_following.ts`). A command
-pressed away from the page, and Undo or Redo anywhere, waits only until what was typed is sent, not
-for the pages that brings (`commands/settle.ts`, `core/visual_turns.ts`); one that has waited ten
-seconds says it waits. Once that
-source touches the paragraph the page's caret stands in, or the break either side of it, what still
-waits is refused and kept, never written to another place (`core/source_following.test.ts`).
+What is typed belongs in the document wherever the person presses next. Escape, a hidden tab, a lost
+connection or text gone from under it end the continuation, its input kept for recovery; leaving the
+page does not, for nothing outside moves its caret. What waits lands before what the person does
+next: a command of a menu or Properties takes its turn, and source typed meanwhile shows in Source at
+once and is sent after it (`core/source_following.ts`). A command pressed away from the page, and
+Undo or Redo anywhere, waits only until what was typed is sent, not for the pages that brings
+(`commands/settle.ts`, `core/visual_turns.ts`); one that has waited ten seconds says it waits. Once
+that source touches the paragraph the page's caret stands in, or the break either side of it, what
+still waits is refused and kept, never written to another place. A press on the page takes its turn
+too: it goes to the same place in the text, not the same point of the screen, once what was typed
+before it has landed, and what is typed after it lands there. The page keeps the place
+(`litrynTextPlaces` in `app/native_geometry.js`) and follows it through each edit; only the last
+press counts, after the last thing typed, and one whose text has gone asks for the press again,
+what was typed after it kept for recovery. Between an edit's publication and the next, the page's last reader still
+answers where a press is (`core/text_places.test.ts`, `core/visual_press.test.ts`,
+`core/source_following.test.ts`; `tests/editor_press_turn_browser.mjs` presses at eight moments of
+an edit, in both browsers).
 
 Only a frame replaced whole takes its field with it, the new field taking the keyboard in the same
 task. While the person has
@@ -626,7 +643,7 @@ the view going with it. A move that reaches a page still pending (PUBLISHING "Pe
 Ctrl+Home, Ctrl+End or Ctrl+A whose story's edge may stand on one, or PageUp and PageDown whose
 view's worth of lines goes on to one, is handed to the editor, which completes every page and then
 makes it, so the caret is placed only on an exact page; what is typed after it lands after it, and
-a press of the pointer drops it.
+a press of the pointer with nothing typed between them drops it.
 A page that lands late undoes nothing the person did since. What puts in, takes out, joins or moves
 content (typing, Paste, Cut, Delete, inserting an object, a note, a page or a break, Merge Table
 Cells, Undo and Redo), moves the caret or shows a place (Find, an outline entry, Show on Page)

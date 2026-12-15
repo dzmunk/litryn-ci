@@ -1611,10 +1611,12 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   publication was loaded whole into its frame, lacks the page or drew it under other outlines,
   shows what this publication carries, marked alike. The geometry answers a point on a pending page `pending` without a native query,
   refuses a range with a stop on it, offers no stop on it and draws no hit region, mark or match
-  there: caret, selection and hover stand on exact pages only. A press on a pending page waits in
-  that page's own coordinates, the pointer shown busy, and the first publication in which the page
-  is exact takes it as it is adopted; a newer press replaces it, and a key pressed meanwhile acts at
-  the caret shown, the editor saying the press was not taken. `tests/native_packet.mjs` runs the
+  there: caret, selection and hover stand on exact pages only. In the editor a press on a pending page
+  is its waiting press ([EDITOR_APP](EDITOR_APP.md#a-press-that-meets-pending-work)): kept in that
+  page's own coordinates, the page shown busy, it has the pages completed and is taken there once
+  the page is exact, before any key pressed after it; a newer press replaces it. A page shown alone
+  holds such a press itself until a publication makes the page exact, a key pressed meanwhile
+  acting at the caret shown. `tests/native_packet.mjs` runs the
   geometry over a pending page; `editor_publication_reuse_browser` installs a synthetic page table
   with completion held (`window.litrynCompletionHeld`), then lets the quiet session complete it and
   take the waiting press; `editor_sections_native.mjs` completes a stopped publication through

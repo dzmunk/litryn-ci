@@ -354,7 +354,11 @@ function compose(): Promise<void> {
         () => void root.commands.run('file.save'),
         () => parts.session.current && parts.recovery.checkpoint(parts.session.current),
     );
-    owners.publishing = createPublishing(ports);
+    const publishing = createPublishing(ports);
+    owners.publishing = publishing;
+    // A press in the page's text waits as the canvas's one waiting press (EDITOR_APP "A press
+    // that meets pending work").
+    parts.input.holdPresses(publishing.presses);
     return parts.session.connect();
 }
 

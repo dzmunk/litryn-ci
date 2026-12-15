@@ -24,8 +24,16 @@ export type NativePreview = {
     positionInput: (token: string) => boolean;
     /** Moves the caret by a caret key carried while an edit landed, or one that waited for
      * pending pages (an arrow, Home, End, PageUp, PageDown, or Ctrl+A as `a` with `unit`); false
-     * with no caret. */
+     * with no caret. Or takes a carried press in its turn; false when the text it was on has gone. */
     moveCaret?: (token: string, move: CaretMove) => boolean;
+    /** Moves the presses still waiting with the text of the page shown (`CaretMove.press`);
+     * `anywhere` after a command that need not act at the caret. */
+    carryPresses?: (token: string, presses: object[], anywhere?: boolean) => void;
+    /** The place in the text at a point of the window, on this page's paint or on what it last
+     * showed; null on no text. */
+    placeAt?: (x: number, y: number) => object | null;
+    /** A press taken still down drags its selection's end to a point of the window. */
+    dragTo?: (token: string, x: number, y: number) => void;
     inspectionSelection: (token: string) => string[] | null;
     /** Moves the selection to native stops, in view; the keyboard comes too unless `take` is
      * false. */
@@ -135,8 +143,8 @@ declare global {
             defer: (frame: Window, action: number, word?: boolean) => void;
             /** Whether the continuation holds input typed while an edit lands. */
             continuing: (frame: Window) => boolean;
-            /** Input typed while an edit lands: text, a paste, an action, a deletion by word or a
-             * cancel. */
+            /** Input given while an edit lands: text, a paste, an action, a deletion by word, a
+             * caret key or press, or a cancel. */
             pending: (frame: Window, kind: string, value?: unknown) => void;
             /** A caret key whose move reaches a page still pending: made once every page is. */
             complete: (frame: Window, move: CaretMove) => void;
