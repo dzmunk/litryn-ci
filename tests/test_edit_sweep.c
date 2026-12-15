@@ -3,7 +3,8 @@
  * deleted, typed over and replaced by Enter, and Backspace at the later text's first stop. Each
  * edit either commits or is refused for a reason that is not a missing edit; a committed edit's
  * bytes hold no more problems than the bytes before it (an independent full lex, parse and
- * lowering) and evaluate as they did, and Undo gives the bytes back exactly. A paragraph's
+ * lowering) and evaluate as they did, and Undo gives the bytes back exactly, laid out again as
+ * they were when opened; a document not laid out when opened fails. A paragraph's
  * whole text is deleted too, and Backspace pressed where it stood. A long document is sampled, and
  * the line it prints says so; --edges 0 and --firsts 0 try every boundary and every paragraph.
  * --table prints every refusal by its reason and the structure its selection crosses, the worklist
@@ -46,6 +47,8 @@ typedef struct sweep_row
 static sweep_row rows[SWEEP_ROWS];
 static size_t row_count;
 static size_t tried, committed, refused_count, failures, first_tried, emptied;
+/* Whether the document being swept was laid out when it was opened. */
+static bool opened_laid_out;
 static bool verbose; /* --verbose: each refusal with the source around its selection. */
 
 /* The problems of `bytes` lexed, parsed and lowered on their own: syntax diagnostics and lowering
@@ -328,6 +331,20 @@ static bool evaluates_control(void)
     return true;
 }
 
+/* Bytes Undo gave back that were laid out when they were opened are laid out again: an edit and
+ * its Undo leave no text the layout refuses. */
+static bool laid_out_again(const litryn_live_report *report, const char *example)
+{
+    if (opened_laid_out && (report->phase != LITRYN_LIVE_READY || report->status != LITRYN_OK))
+    {
+        fprintf(stderr, "FAIL %s: the bytes Undo gave back could not be laid out (%s)\n", example,
+                litryn_result_string(report->status));
+        ++failures;
+        return false;
+    }
+    return true;
+}
+
 /* One edit at a boundary: its outcome recorded; committed, its bytes checked and undone. */
 static bool sweep_edit(litryn_editor_session *session, const char *example, unsigned action,
                        size_t anchor, size_t focus, litryn_u64 *sequence)
@@ -335,7 +352,8 @@ static bool sweep_edit(litryn_editor_session *session, const char *example, unsi
     litryn_live_report report;
     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK);
     litryn_live_edit_target target;
-    if (report.phase != LITRYN_LIVE_READY || !snapshot_target(session, anchor, focus, &target))
+    if (!laid_out_again(&report, example) || report.phase != LITRYN_LIVE_READY ||
+        !snapshot_target(session, anchor, focus, &target))
     {
         return true; /* No stop there now: nothing to try. */
     }
@@ -607,7 +625,8 @@ static bool sweep_first_stop(litryn_editor_session *session, const char *example
     litryn_live_report report;
     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK);
     litryn_live_edit_target target;
-    if (report.phase != LITRYN_LIVE_READY || !snapshot_target(session, id, id, &target))
+    if (!laid_out_again(&report, example) || report.phase != LITRYN_LIVE_READY ||
+        !snapshot_target(session, id, id, &target))
     {
         return true;
     }
@@ -790,6 +809,23 @@ static bool sweep_emptied(litryn_editor_session *session, const char *example, s
     return true;
 }
 
+/* Documents the sweep may find not laid out when opened: it loads no catalogue or variable fonts,
+ * no fonts for maths and the scripts these set, and its build may run no Lua. */
+static bool unloaded(const char *example)
+{
+    static const char *const names[] = {
+        "font-catalogue.litryn", "generated-report.litryn",   "maths.litryn",
+        "multilingual.litryn",   "thai-line-breaking.litryn", "variable-fonts.litryn"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
+    {
+        if (!strcmp(example, names[i]))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool sweep_document(const char *path, size_t edges_wanted, size_t firsts_wanted)
 {
     FILE *file = fopen(path, "rb");
@@ -811,13 +847,24 @@ static bool sweep_document(const char *path, size_t edges_wanted, size_t firsts_
     CHECK(litryn_editor_session_execute(session, &trust, &receipt) == LITRYN_OK);
     litryn_live_report report;
     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK);
+    opened_laid_out = report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK;
+    if (!opened_laid_out && !unloaded(example))
+    {
+        /* Every other swept document is laid out when opened; one that is not has nothing to
+         * sweep, and is a failure, never a skip. */
+        fprintf(stderr, "FAIL %s: could not be laid out when opened (%s)\n", example,
+                litryn_result_string(report.status));
+        ++failures;
+        litryn_editor_session_destroy(session);
+        return true;
+    }
     litryn_live_snapshot snap;
     litryn_native_edit_view geometry;
-    if (report.phase != LITRYN_LIVE_READY ||
-        litryn_editor_session_snapshot(session, &snap) != LITRYN_OK || !snap.interaction ||
-        litryn_native_edit_get(snap.interaction, &geometry) != LITRYN_OK)
+    if (!opened_laid_out || litryn_editor_session_snapshot(session, &snap) != LITRYN_OK ||
+        !snap.interaction || litryn_native_edit_get(snap.interaction, &geometry) != LITRYN_OK)
     {
-        printf("SKIP %s: no caret stops\n", example);
+        printf("SKIP %s: %s\n", example,
+               opened_laid_out ? "no caret stops" : "not laid out without its fonts or Lua");
         litryn_editor_session_destroy(session);
         return true;
     }

@@ -2566,7 +2566,7 @@ litryn_result litryn_publishing_graphic_paint(const litryn_publishing *p,
         named != SIZE_MAX && values[named].kind == LITRYN_PUBLISHING_VALUE_GRADIENT;
     const bool known = named != SIZE_MAX
                            ? values[named].kind == LITRYN_PUBLISHING_VALUE_COLOR || gradient
-                           : litryn_color_builtin(color, NULL, NULL) || cmyk_record(color);
+                           : litryn_color_release(color, NULL, NULL) || cmyk_record(color);
     const size_t at = litryn_publish_leaf_named(p, LITRYN_PUBLISHING_NODE_GRAPHIC, graphic);
     if (!known || at == SIZE_MAX || !length)
     {

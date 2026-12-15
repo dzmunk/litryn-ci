@@ -58,12 +58,36 @@ size_t litryn_font_catalogue_find(const unsigned char *name, size_t length);
 
 /* Marks named[f] (one entry a family, cleared first) for each catalogue family the document
  * names in a literal `font-family` or `math-font` (litryn_document_literals) that none of its
- * `\font`s declares (`declared` may be NULL: none). *any is whether one was marked. */
+ * `\font`s declares (`declared` may be NULL: none), and the code family (`code`, NULL: none) where
+ * the document has code: a `\verb` or `\verbatim`, its own or a library's, or Lua that writes
+ * `verb`. *any is whether one was marked. */
 litryn_result litryn_font_catalogue_named(litryn_allocator, const litryn_authored_result *,
                                           const litryn_source *document,
                                           const litryn_library_bank *,
-                                          const litryn_publishing_view *declared, bool *named,
-                                          bool *any);
+                                          const litryn_publishing_view *declared, const char *code,
+                                          bool *named, bool *any);
+
+/* The literals litryn_font_catalogue_named and litryn_font_catalogue_lists read, held in `held`
+ * (made here; the caller destroys it) in the order litryn_document_literals finds them. */
+litryn_result litryn_font_catalogue_literals(litryn_allocator, const litryn_authored_result *,
+                                             const litryn_source *document,
+                                             const litryn_library_bank *, litryn_vector *held);
+/* Whether the subtrees at `roots` may hold one of those literals
+ * (litryn_document_literals_may_hold): when neither the subtrees an edit removed nor those it made
+ * may, the held literals stay the document's. `stack` is a vector of handles to work in. */
+litryn_result litryn_font_catalogue_literals_may_hold(const litryn_authored_result *,
+                                                      const litryn_authored_handle *roots,
+                                                      size_t root_count, litryn_vector *stack,
+                                                      bool *may);
+/* Whether the document has code (litryn_font_catalogue_named): a `\verb` or `\verbatim` with a
+ * body, its own or a library's, or Lua that writes `verb`. */
+litryn_result litryn_font_catalogue_code(const litryn_authored_result *,
+                                         const litryn_source *document, const litryn_library_bank *,
+                                         bool *written);
+/* litryn_font_catalogue_named from held literals and whether the document has code. */
+void litryn_font_catalogue_named_from(const litryn_vector *held, bool written,
+                                      const litryn_publishing_view *declared, const char *code,
+                                      bool *named, bool *any);
 
 /* The characters a release fallback family sets (LANGUAGE "Selection"): how many distinct ones,
  * and the first of them in code point order. */
@@ -94,6 +118,10 @@ litryn_result litryn_font_catalogue_lists(litryn_allocator, const litryn_authore
                                           const char *family, size_t family_length,
                                           const litryn_source *document,
                                           const litryn_library_bank *, litryn_vector *lists);
+/* litryn_font_catalogue_lists from held literals. */
+litryn_result litryn_font_catalogue_lists_from(litryn_allocator, const litryn_vector *held,
+                                               const char *family, size_t family_length,
+                                               litryn_vector *lists);
 /* litryn_font_catalogue_fallback with the lists made. */
 litryn_result litryn_font_catalogue_fallback_of(litryn_allocator, const litryn_font_opentype *base,
                                                 const litryn_vector *lists,

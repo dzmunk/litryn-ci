@@ -1893,7 +1893,8 @@ static int load_release_fonts(job *j)
     {
         memset(faces, 0, slots * sizeof(*faces));
         r = litryn_font_catalogue_named(j->allocator, j->authored, j->source, j->libraries,
-                                        view.font_count ? &view : NULL, named, &any);
+                                        view.font_count ? &view : NULL,
+                                        LITRYN_PUBLICATION_CODE_FAMILY, named, &any);
     }
     bool fallback = false;
     if (r == LITRYN_OK)
@@ -2976,14 +2977,14 @@ static int route_refusal(job *j, litryn_result r)
     return EXIT_LANGUAGE;
 }
 
-/* Each pass of this compile takes the plans of the one before: one store a story for both sizing
- * and production, since neither comes back to its own (litryn_publication_stores.acquire). */
-static litryn_result job_stores(void *user, const litryn_publishing_view *graph, bool sizing,
-                                litryn_paragraph_reuse **out)
+/* Each pass of this compile takes the plans of the one before: one store a story for every use,
+ * since no pass comes back to its own (litryn_publication_stores.acquire). */
+static litryn_result job_stores(void *user, const litryn_publishing_view *graph,
+                                litryn_publication_store_use use, litryn_paragraph_reuse **out)
 {
-    (void)sizing;
+    (void)use;
     job *j = user;
-    return litryn_plan_stores_take(&j->plans, graph, j->fonts, false, out);
+    return litryn_plan_stores_take(&j->plans, graph, j->fonts, LITRYN_PUBLICATION_STORE_FIRST, out);
 }
 
 static litryn_result compile_route(job *j)
@@ -3018,6 +3019,7 @@ static int compose(job *j)
     j->policy = litryn_preview_policy(j->source, j->authored);
     j->policy.baseline.font_family = LITRYN_PUBLICATION_BASELINE_FAMILY;
     j->policy.baseline.font_family_length = strlen(LITRYN_PUBLICATION_BASELINE_FAMILY);
+    j->policy.baseline.code_family = j->fonts ? LITRYN_PUBLICATION_CODE_FAMILY : NULL;
     litryn_result r = compile_route(j);
     /* A file only Lua in text names is found missing once that Lua has run (LANGUAGE §9): each
      * round reads those the composed graph lists, or the one that stopped it, each tried once,

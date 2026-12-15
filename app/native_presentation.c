@@ -187,15 +187,10 @@ static litryn_result last_stop(const litryn_native_presentation *p,
     return s;
 }
 
-litryn_result litryn_native_presentation_relocation(const litryn_native_presentation *p,
-                                                    const litryn_authored_edit_post_selection *post,
-                                                    bool initial_marker,
-                                                    litryn_native_html_parts *out)
+static litryn_result relocate(const litryn_native_presentation *p,
+                              const litryn_authored_edit_post_selection *post, bool initial_marker,
+                              litryn_native_html_parts *out)
 {
-    if (!p || !p->frame || !out)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
     litryn_evaluated_snapshot view;
     litryn_result s = litryn_evaluated_get(litryn_render_frame_semantics(p->frame), &view);
     if (s != LITRYN_OK)
@@ -287,10 +282,11 @@ litryn_result litryn_native_presentation_relocation(const litryn_native_presenta
                         source.position != SIZE_MAX &&
                         ((const litryn_forward_target *)p->edits.targets.data)[cell.target].kind ==
                             LITRYN_FORWARD_TARGET_EMPTY_STORY;
-                    /* A restored caret, which may stand anywhere, takes no side without a stop
-                     * (an inline formula's inside). */
+                    /* Undo's and Redo's place, which may stand anywhere, takes no side without a
+                     * stop (an inline formula's inside). */
                     if (source.position == SIZE_MAX ||
-                        (restored && !litryn_native_edit_has_stop(&cell, i % 2 != 0)) ||
+                        ((restored || post->selected) &&
+                         !litryn_native_edit_has_stop(&cell, i % 2 != 0)) ||
                         (post->kind == LITRYN_AUTHORED_EDIT_POST_BLANKLINE) !=
                             (!empty_story && cell.kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH) ||
                         /* A caret left in a body by its last text's deletion is that body's. */
@@ -342,7 +338,7 @@ litryn_result litryn_native_presentation_relocation(const litryn_native_presenta
                               post->start - post->space_before, &stops[0], &found);
                 matches[0] = s == LITRYN_OK && found;
                 /* Before or after every distance below. */
-                parts.relocation_rank = turn ? SIZE_MAX - 1 : tries;
+                parts.relocation_rank = turn ? SIZE_MAX - 2 : tries;
                 continue;
             }
             size_t nearest = 0;
@@ -368,9 +364,15 @@ litryn_result litryn_native_presentation_relocation(const litryn_native_presenta
             s = soft_wrap_stop(p->interaction.geometry, post->upstream, &stops[0]);
         }
         parts.relocated = s == LITRYN_OK && matches[0] == 1 && (sides == 1 || matches[1] == 1);
-        parts.relocation_reveal = restored;
+        parts.relocation_reveal = restored || post->selected;
         if (parts.relocated)
         {
+            if (sides == 2 && post->backward)
+            {
+                const size_t first_stop = stops[0];
+                stops[0] = stops[1];
+                stops[1] = first_stop;
+            }
             parts.relocation_stop = stops[0];
             litryn_native_edit_cell first = {0};
             s = litryn_native_edit_read(&cells, stops[0] / 2, &first);
@@ -427,6 +429,35 @@ litryn_result litryn_native_presentation_relocation(const litryn_native_presenta
     if (s == LITRYN_OK)
     {
         *out = parts;
+    }
+    return s;
+}
+
+litryn_result litryn_native_presentation_relocation(const litryn_native_presentation *p,
+                                                    const litryn_authored_edit_post_selection *post,
+                                                    bool initial_marker,
+                                                    litryn_native_html_parts *out)
+{
+    if (!p || !p->frame || !out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_result s = relocate(p, post, initial_marker, out);
+    if (s != LITRYN_OK || out->relocated || !post || !post->selected)
+    {
+        return s;
+    }
+    /* No stop at the place beside the step: the restored text's caret, after every story's. */
+    litryn_authored_edit_post_selection text = *post;
+    text.kind = LITRYN_AUTHORED_EDIT_POST_RESTORED;
+    text.start = post->restored_start;
+    text.length = post->restored_length;
+    text.start_affinity = text.end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
+    text.selected = text.backward = text.upstream = false;
+    s = relocate(p, &text, initial_marker, out);
+    if (s == LITRYN_OK && out->relocated)
+    {
+        ++out->relocation_rank;
     }
     return s;
 }
@@ -1017,6 +1048,79 @@ static size_t caption_table(const litryn_text_itemization_view *iv, size_t i)
 {
     const litryn_typography_table_place place = context_table(iv, i);
     return place.row ? 0 : place.table;
+}
+
+/* Whether a box draws a fill, or a line at its top (edge 0) or bottom (2). */
+static bool box_draws(const litryn_paragraph_box *box, unsigned edge)
+{
+    return (box->paint.paints & LITRYN_PUBLISHING_FILLED) ||
+           (box->edged ? (box->edges.written & (1u << edge)) && box->edges.edge[edge].line.painted
+                       : (box->paint.paints & LITRYN_PUBLISHING_STROKED) != 0);
+}
+
+/* Whether a table draws a line or a fill at its top (edge 0) or bottom (2): its own box, its first
+ * or last row's, or a cell's there. `at` is its first or last paragraph. */
+static bool table_draws(const litryn_text_itemization_view *iv, const litryn_table *t, size_t at,
+                        unsigned edge)
+{
+    const litryn_typography_result *r = iv->typography;
+    const unsigned end = edge ? t->rows - 1 : 0;
+    const litryn_table_part *row = litryn_typography_table_part_at(r, t->first_row + end + 1);
+    const litryn_table_part *bare = row ? litryn_typography_table_part_at(r, row->bare) : NULL;
+    if (!row || box_draws(&t->box, edge) || box_draws(&row->box, edge) ||
+        (bare && box_draws(&bare->box, edge)) ||
+        (t->alternating && !row->header && !row->footer && (end - t->header_rows) % 2 == 1 &&
+         box_draws(&t->alternate, edge)))
+    {
+        return row != NULL;
+    }
+    /* Its written cells, one of an earlier row where it spans down to the last. */
+    const size_t table = context_table(iv, at).table;
+    for (size_t i = at; i < iv->paragraph_count; i = edge ? i - 1 : i + 1)
+    {
+        const litryn_typography_table_place place = context_table(iv, i);
+        const litryn_table_part *cell = litryn_typography_table_part_at(r, place.cell);
+        const litryn_table_part *own = litryn_typography_table_part_at(r, place.row);
+        if (place.table != table || !own || (!edge && own != row))
+        {
+            break;
+        }
+        const unsigned down = cell && cell->row_span > 1 ? cell->row_span - 1 : 0;
+        if (cell && (!edge || own->ordinal + down >= end) && box_draws(&cell->box, edge))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The space above the table paragraph i opens and below the one it closes (LANGUAGE "Built-in
+ * looks"): text beside an edge that draws stands 6pt off it, or the space after a paragraph there
+ * where that is more; its caption there keeps its own. `above` is the space what came before left,
+ * negative with nothing before it. */
+static litryn_result table_spaces(const litryn_text_itemization_view *iv, size_t i, size_t table,
+                                  unsigned char cell, litryn_layout_unit above,
+                                  litryn_layout_unit out[2])
+{
+    const litryn_table *t = litryn_typography_table_at(iv->typography, table);
+    litryn_layout_unit least, own = 0;
+    TRY(litryn_layout_from_length(
+        (litryn_quantity_length){.absolute = {1, 12, false}, .em = {0, 1, false}}, &least));
+    if (t->space_after.absolute.numerator)
+    {
+        TRY(litryn_layout_from_length(t->space_after, &own));
+    }
+    if ((cell & LITRYN_PUBLISHING_TABLE_OPENS) && above >= 0 && above < least &&
+        !(i && caption_table(iv, i - 1) == table + 1) && table_draws(iv, t, i, 0))
+    {
+        out[0] = least - above;
+    }
+    if ((cell & LITRYN_PUBLISHING_TABLE_CLOSES) && caption_table(iv, i + 1) != table + 1 &&
+        table_draws(iv, t, i, 2))
+    {
+        out[1] = own > least ? own : least;
+    }
+    return LITRYN_OK;
 }
 
 /* A margin note's place (LANGUAGE §5): beside its anchor line, the first line of the paragraph
@@ -5486,6 +5590,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     litryn_vector frame_gutters = {0};    /* Per paragraph: its lanes' gutter, resolved. */
     litryn_vector frame_cells = {0};      /* Per paragraph: its place in a table (LANGUAGE §8). */
     litryn_vector frame_rows = {0};       /* Per paragraph: a row's least height, on its last. */
+    litryn_vector frame_spaces = {0};     /* Per paragraph: space above and below its table. */
     litryn_vector frame_roles = {0};      /* Per paragraph: its row's part of its table. */
     litryn_vector frame_row_spans = {0};  /* Per paragraph: the rows its cell spans, 0: one. */
     litryn_vector frame_turns = {0};      /* Per paragraph: its cell's quarter turns. */
@@ -5735,6 +5840,11 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         }
         if (s == LITRYN_OK)
         {
+            s = litryn_vector_init(&frame_spaces, a, sizeof(litryn_layout_unit),
+                                   _Alignof(litryn_layout_unit));
+        }
+        if (s == LITRYN_OK)
+        {
             s = litryn_vector_init(&frame_roles, a, 1, 1);
         }
         if (s == LITRYN_OK)
@@ -5816,6 +5926,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             }
             s = s == LITRYN_OK ? litryn_vector_append(&p.table_spans, &spanned, 1) : s;
         }
+        litryn_layout_unit above = -1; /* The space what came before left (table_spaces). */
         for (size_t i = 0; s == LITRYN_OK && i < iv.paragraph_count; ++i)
         {
             /* This built-in spacing policy depends only on resolved paragraph
@@ -6302,6 +6413,25 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             {
                 s = litryn_vector_append(&frame_kept, &kept, 1);
             }
+            if (s == LITRYN_OK)
+            {
+                litryn_layout_unit spaces[2] = {0, 0};
+                if (here.table)
+                {
+                    s = table_spaces(&iv, i, here.table_index, cell, above, spaces);
+                }
+                /* What the next paragraph stands below: not a marker, nor an object its text goes
+                 * around. */
+                if (here.table)
+                {
+                    above = spaces[1];
+                }
+                else if (!hanging && !margin && !unroomed && !iv.paragraphs[i].edge)
+                {
+                    above = spacing.after;
+                }
+                s = s == LITRYN_OK ? litryn_vector_append(&frame_spaces, spaces, 2) : s;
+            }
             if (s == LITRYN_OK && closes && !hanging)
             {
                 s = spacing.after > INT64_MAX - sides[2] ? LITRYN_ERROR_LIMIT : LITRYN_OK;
@@ -6483,6 +6613,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         }
         frames.cells = has_cells ? frame_cells.data : NULL;
         frames.row_heights = has_cells ? frame_rows.data : NULL;
+        frames.table_spaces = has_cells ? frame_spaces.data : NULL;
         frames.row_roles = has_cells && has_roles ? frame_roles.data : NULL;
         frames.row_spans = has_cells && has_row_spans ? frame_row_spans.data : NULL;
         frames.cell_turns = has_cells && has_turns ? frame_turns.data : NULL;
@@ -7643,6 +7774,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     litryn_vector_destroy(&frame_insets);
     litryn_vector_destroy(&frame_cells);
     litryn_vector_destroy(&frame_rows);
+    litryn_vector_destroy(&frame_spaces);
     litryn_vector_destroy(&frame_roles);
     litryn_vector_destroy(&frame_row_spans);
     litryn_vector_destroy(&frame_turns);

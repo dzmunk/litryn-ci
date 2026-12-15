@@ -180,11 +180,11 @@ static void composed_release(composed *c)
     litryn_source_destroy(c->source);
 }
 
-static litryn_result plans_take(void *plans, const litryn_publishing_view *graph, bool sizing,
-                                litryn_paragraph_reuse **out)
+static litryn_result plans_take(void *plans, const litryn_publishing_view *graph,
+                                litryn_publication_store_use use, litryn_paragraph_reuse **out)
 {
-    (void)sizing;
-    return litryn_plan_stores_take(plans, graph, fonts, false, out);
+    (void)use;
+    return litryn_plan_stores_take(plans, graph, fonts, LITRYN_PUBLICATION_STORE_FIRST, out);
 }
 
 /* The source composed as `litryn compile` composes it, its passes' plans in `plans`, or with NULL

@@ -101,7 +101,7 @@ session edits the main file alone.
 
 ### Paginate and page order
 
-A paginate's options and defaults are LANGUAGE §4 and §7 (A4, 0.75in margins, a 4mm gutter, one
+A paginate's options and defaults are LANGUAGE §4 and §7 (A4, 1in margins, a 4mm gutter, one
 column), so `\paginate{...}` is complete. Its optional subject names both the paginate and its text.
 Id-less objects have derived names no source can spell: `@frameN` (a frame holding its own text),
 `@paginateN` and `@pageN` (numbered in source order among the id-less of their kind), the text
@@ -801,6 +801,9 @@ and paints from each column's left against that measure, continuing past a regio
   with the first body row, the last body row with the footer rows, a caption with the row beside it. A
   row that does not fit moves as a kept paragraph, one taller than any column is overset. A cell
   spanning rows chains them into one group and makes its last row as deep as it reaches.
+- **Space at its edges** (LANGUAGE "Built-in looks"). The host gives a table whose top or bottom edge
+  draws a space above and one below (`table_spaces`), apart from its cells' own: the first is what the
+  paragraph above leaves of 6pt and is dropped at a region's top, the second is cut at a region's end.
 - **Repeated rows.** The optimizer opens a body row continuing in another region below the header rows'
   extent and, once the table breaks, ends body rows above the footer rows' extent, placing the table
   again from its keep group when needed. Row roles enter no plan key; where a row may stand is decided
@@ -1427,6 +1430,17 @@ inspection targets, page semantics, the face selection's fallback marks and the 
 statement. With m = n = 1 realization and the evaluated view take it too, and the semantic lists are
 the last ones; a split or join realizes the story again.
 
+The questions the face selection asks of the whole document, which catalogue families its literal
+`font-family` and `math-font` values name, which `font-family` lists it writes, whether its text
+sets maths or holds Lua and whether it or a library has code, are answered once and kept with their
+revision. An edit made as one splice inside a story's text keeps them when neither the paragraphs
+it removed nor those it made hold maths, an equation, Lua, a `\verb` or `\verbatim` with a body, or
+a binding whose name is one segment as long as `font-family` or
+`math-font` (no byte is read, so the removed paragraphs, of the revision before, are judged alike);
+any other edit, a book, another file's edit, a library change or the full control answers them
+from the whole document again, and verification answers them again at every revision and refuses
+a kept answer that differs.
+
 The inspection targets and the semantic lists read records and logical positions, never lines, so
 the structural proof alone moves them, when the placement proof fails too (a paragraph split in
 spaced text moves every later line). The semantic lists keep a mark per paragraph (their lengths,
@@ -1500,8 +1514,10 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   A line moved from the last publication is that line's unit there, the rest after it likewise when
   its bytes are; so after an Enter only the moved lines' headers (their new places) travel with the
   changed paragraph, not every later page's paint. The snapshot (version 6) is
-  position-relative, per paragraph chunks with bases bound per unit. A story's bindings (each chunk's
-  bases less the previous chunk's) and the edit targets (each start less the previous target's end)
+  position-relative, per paragraph chunks with bases bound per unit; a chunk's source base is its
+  least source position (authored text or source trivia), and a generated origin, which is none, is
+  written as it is, so an edit before a chunk holding a note's mark leaves its bytes. A story's
+  bindings (each chunk's bases less the previous chunk's) and the edit targets (each start less the previous target's end)
   are lists of units ending with null, cut after a paragraph whose first 16 text bytes hash to one
   value in 32, or after 128 paragraphs: a cut depends on its paragraph alone, so a typed character
   changes the unit holding it and the next binding unit, and a paragraph inserted moves no later cut.

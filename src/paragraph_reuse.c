@@ -57,6 +57,9 @@ struct litryn_paragraph_reuse
     litryn_u64 identities, identity_end;
     /* Consulted on a miss, never written: see litryn_paragraph_reuse_partner. */
     litryn_paragraph_reuse *partner;
+    /* The next of the stores joined to it, round to itself; NULL when alone: a miss consults each
+     * of them (litryn_paragraph_reuse_join). Partners are joined. */
+    litryn_paragraph_reuse *next;
     /* The composition of this generation's search and each of its paragraphs' plan identity
      * (zero none), held by reference; one per story: the partner's is released when this one is
      * set. Read through its arrays only, after its render (litryn_line_compose_reuse). */
@@ -123,12 +126,29 @@ static void touch(litryn_paragraph_reuse *r)
     }
 }
 
+void litryn_paragraph_reuse_join(litryn_paragraph_reuse *x, litryn_paragraph_reuse *y)
+{
+    if (x && y && x != y && !y->next)
+    {
+        y->next = x->next ? x->next : x;
+        x->next = y;
+    }
+}
+
+/* The store joined after `at`, NULL once every one after `r` has been given. */
+static const litryn_paragraph_reuse *joined(const litryn_paragraph_reuse *r,
+                                            const litryn_paragraph_reuse *at)
+{
+    return at->next && at->next != r ? at->next : NULL;
+}
+
 void litryn_paragraph_reuse_partner(litryn_paragraph_reuse *x, litryn_paragraph_reuse *y)
 {
     if (x && y && x != y && !x->partner && !y->partner)
     {
         x->partner = y;
         y->partner = x;
+        litryn_paragraph_reuse_join(x, y);
         touch(x);
     }
 }
@@ -136,15 +156,10 @@ void litryn_paragraph_reuse_partner(litryn_paragraph_reuse *x, litryn_paragraph_
 litryn_u64 litryn_paragraph_reuse_first_generation(const litryn_paragraph_reuse *r)
 {
     litryn_u64 most = 0;
-    const litryn_paragraph_reuse *both[2] = {r, r ? r->partner : NULL};
-    for (size_t i = 0; i < 2; ++i)
+    for (const litryn_paragraph_reuse *at = r; at; at = joined(r, at))
     {
-        if (!both[i])
-        {
-            continue;
-        }
-        const litryn_u64 seen[2] = {both[i]->generation,
-                                    litryn_typesetting_generation(both[i]->shaping.shaping)};
+        const litryn_u64 seen[2] = {at->generation,
+                                    litryn_typesetting_generation(at->shaping.shaping)};
         for (size_t k = 0; k < 2; ++k)
         {
             most = seen[k] > most ? seen[k] : most;
@@ -354,6 +369,15 @@ void litryn_paragraph_reuse_destroy(litryn_paragraph_reuse *r)
     {
         ++r->partner->stamp;
         r->partner->partner = NULL;
+    }
+    if (r->next)
+    {
+        litryn_paragraph_reuse *before = r->next;
+        while (before->next != r)
+        {
+            before = before->next;
+        }
+        before->next = r->next != before ? r->next : NULL;
     }
     if (r->lines_kept.destroy)
     {
@@ -1268,22 +1292,22 @@ litryn_result litryn_optimizer_reuse_load(litryn_optimizer_builder *b, size_t pi
         *hit = true;
         return LITRYN_OK;
     }
-    /* The store's last generation, then its partner's: keys are exact inputs, so an equal key in
-     * either is the same plan. */
-    const litryn_paragraph_reuse *stores[2] = {b->request->reuse, b->request->reuse->partner};
+    /* The store's last generation, then those of the stores joined to it: keys are exact inputs,
+     * so an equal key in any is the same plan. */
     const litryn_paragraph_reuse *equal_in = NULL;
     size_t equal = SIZE_MAX;
-    for (size_t at = 0; at < 2 && stores[at]; ++at)
+    for (const litryn_paragraph_reuse *at = b->request->reuse; at;
+         at = joined(b->request->reuse, at))
     {
         size_t found = equal_in ? equal : SIZE_MAX; /* One equal key is enough. */
-        TRY(probe(b, pi, stores[at], made, free, hit, &found));
+        TRY(probe(b, pi, at, made, free, hit, &found));
         if (*hit)
         {
             return LITRYN_OK;
         }
         if (!equal_in && found != SIZE_MAX)
         {
-            equal_in = stores[at];
+            equal_in = at;
             equal = found;
         }
     }

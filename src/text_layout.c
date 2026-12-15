@@ -92,6 +92,11 @@ void litryn_text_layout_reuse_partner(litryn_paragraph_reuse *x, litryn_paragrap
     litryn_paragraph_reuse_partner(x, y);
 }
 
+void litryn_text_layout_reuse_join(litryn_paragraph_reuse *x, litryn_paragraph_reuse *y)
+{
+    litryn_paragraph_reuse_join(x, y);
+}
+
 static litryn_result hyphenation_off(void *user, const litryn_hyphenation_provider_request *q,
                                      litryn_hyphenation_emit_fn emit, void *sink, bool *available)
 {
@@ -2271,7 +2276,8 @@ static litryn_result frame_setup(frame_composition *f, const litryn_linebreak_re
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if ((input->row_roles || input->row_spans || input->cell_turns) && !input->cells)
+    if ((input->row_roles || input->row_spans || input->cell_turns || input->table_spaces) &&
+        !input->cells)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -2326,6 +2332,7 @@ static litryn_result frame_setup(frame_composition *f, const litryn_linebreak_re
     f->flow.cell_measures = f->measures;
     f->flow.cells = input->cells;
     f->flow.row_heights = input->row_heights;
+    f->flow.table_spaces = input->table_spaces;
     f->flow.cell_count = input->cells ? f->paragraphs : 0;
     f->flow.row_roles = input->row_roles;
     f->flow.opens_page = input->opens_page;
@@ -6115,6 +6122,7 @@ shaping:
             .opens_page = q->frames->opens_page,
             .cells = q->frames->cells,
             .row_heights = q->frames->row_heights,
+            .table_spaces = q->frames->table_spaces,
             .row_roles = q->frames->row_roles,
             .row_spans = q->frames->row_spans,
             .cell_measures = frames.flow.cell_measures,

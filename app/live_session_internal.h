@@ -47,6 +47,18 @@ typedef struct faces_held
     bool any;
 } faces_held;
 
+/* What the questions asked of the whole document's fonts read (LANGUAGE "Font catalogue",
+ * "Maths"): its `font-family` and `math-font` literals (litryn_font_catalogue_literals),
+ * whether its own text sets maths or holds Lua, and whether it or a library has code
+ * (litryn_font_catalogue_code); of `revision` and the library bank's generation `bank`. */
+typedef struct questions_held
+{
+    bool held;
+    litryn_u64 revision, bank;
+    bool maths, code;
+    litryn_vector literals;
+} questions_held;
+
 struct litryn_live_session
 {
     litryn_allocator caller, allocator;
@@ -174,6 +186,8 @@ struct litryn_live_session
     bool growing;
 #endif
     litryn_authored_edit_post_selection post;
+    /* The running command's (litryn_live_before). */
+    litryn_authored_edit_post_selection before;
     litryn_library_bank *libraries; /* Project library files, each with its own source. */
     litryn_font_opentype *fonts;    /* The document's faces: its declared ones, else the host's. */
 
@@ -185,6 +199,7 @@ struct litryn_live_session
      * release fallback families the text needs. */
     const litryn_font_opentype *release_base;
     faces_held faces;
+    questions_held questions;
     bool faces_kept; /* The last selection took the fallback's marks without the scan. */
     /* Each font set created in this session takes the next identity; 1 is the base fonts'. An
      * identity names one set's exact bytes, so layout reuse may key on it. */

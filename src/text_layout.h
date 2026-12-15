@@ -20,6 +20,8 @@ void litryn_text_layout_reuse_destroy(litryn_paragraph_reuse *);
 void litryn_text_layout_reuse_identities(litryn_paragraph_reuse *, litryn_u64 base, litryn_u64 end);
 /* See litryn_paragraph_reuse_partner. */
 void litryn_text_layout_reuse_partner(litryn_paragraph_reuse *, litryn_paragraph_reuse *);
+/* See litryn_paragraph_reuse_join. */
+void litryn_text_layout_reuse_join(litryn_paragraph_reuse *, litryn_paragraph_reuse *);
 #endif
 
 typedef enum litryn_text_layout_phase
@@ -102,6 +104,9 @@ typedef struct litryn_text_layout_frames
      * none. */
     const unsigned char *cells;
     const litryn_layout_unit *row_heights;
+    /* Optional with cells, two per input paragraph: the space above the table it opens and below
+     * the one it closes (litryn_paragraph_flow.table_spaces). NULL: none. */
+    const litryn_layout_unit *table_spaces;
     /* Optional with cells, one per input paragraph: its row's part of its table, header or
      * footer rows repeated after every break (litryn_paragraph_flow.row_roles). NULL: none. */
     const unsigned char *row_roles;

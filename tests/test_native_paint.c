@@ -2129,12 +2129,12 @@ static bool blank_history(void)
                     ++blanks;
                     if (chosen == SIZE_MAX)
                         chosen = 2 * i;
-                    /* Page coordinates: a default flow's body starts at its 0.75in
-                     * margin and spans its A4 measure, 1719/254in. */
-                    const litryn_layout_unit margin = LITRYN_LAYOUT_ONE_INCH * 3 / 4;
+                    /* Page coordinates: a default flow's body starts at its 1in
+                     * margin and spans its A4 measure, 796/127in. */
+                    const litryn_layout_unit margin = LITRYN_LAYOUT_ONE_INCH;
                     litryn_layout_unit measure = 0;
                     CHECK(litryn_layout_from_length(
-                              (litryn_quantity_length){.absolute = {1719, 254, false},
+                              (litryn_quantity_length){.absolute = {796, 127, false},
                                                        .em = {0, 1, false}},
                               &measure) == LITRYN_OK);
                     CHECK(c->cluster == SIZE_MAX && !c->length && c->left == margin &&
@@ -3113,7 +3113,7 @@ int main(int argc, char **argv)
                    : 1;
     if (argc == 2 && !strcmp(argv[1], "--plan-reuse"))
         return plan_reuse_pipeline() && plan_reuse_bounds() && plan_reuse_partner() &&
-                       plan_reuse_generations() && plan_reuse_composition() &&
+                       plan_reuse_join() && plan_reuse_generations() && plan_reuse_composition() &&
                        plan_reuse_amounts() && plan_reuse_splice()
                    ? 0
                    : 1;

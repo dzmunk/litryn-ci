@@ -1076,13 +1076,21 @@ static unsigned char plan_role(const litryn_publishing_flow_plan *plan, size_t p
                                                 : LITRYN_PUBLISHING_ROW_BODY;
 }
 
+/* The space above the table paragraph opens, or below the one it closes
+ * (litryn_publishing_flow_plan.table_spaces). */
+static litryn_layout_unit plan_space(const litryn_publishing_flow_plan *plan, size_t paragraph,
+                                     bool below)
+{
+    return plan->table_spaces ? plan->table_spaces[2 * paragraph + below] : 0;
+}
+
 /* A row opens where the column stands (past a full one); a later cell starts at its top again. A
  * body row after a body row in another column than it continues the table there: from the
  * column's top, below the table's header rows' extent repeated there (LANGUAGE §8). */
 static litryn_result table_open(litryn_publishing_flow_result *r, unsigned char cell,
                                 unsigned char role, bool opens_group, unsigned row_span,
-                                bool turned, size_t *column, size_t first_line,
-                                litryn_layout_unit *virtual_used, table_row *row)
+                                bool turned, litryn_layout_unit space, size_t *column,
+                                size_t first_line, litryn_layout_unit *virtual_used, table_row *row)
 {
     if (cell & LITRYN_PUBLISHING_TABLE_OPENS)
     {
@@ -1094,7 +1102,11 @@ static litryn_result table_open(litryn_publishing_flow_result *r, unsigned char 
     if (cell & LITRYN_PUBLISHING_ROW_OPENS)
     {
         const size_t before = row->column;
-        (void)column_top(r, column, first_line);
+        if (!column_top(r, column, first_line) && space)
+        {
+            TRY(cut_spacing(r, *column, space, virtual_used));
+            (void)column_top(r, column, first_line); /* Past a column the space filled. */
+        }
         if (!(cell & LITRYN_PUBLISHING_TABLE_OPENS) && row->spans && *column != before)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT; /* The rows a cell spans stand in one column. */
@@ -1830,8 +1842,9 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
         {
             TRY(table_open(r, cell, plan_role(plan, pi, blocks->paragraph_count),
                            !pi || pi > plan->keep_count || !plan->keeps[pi - 1].with_next,
-                           plan->row_spans ? plan->row_spans[pi] : 0, turn_measure != 0, &column,
-                           p->first_line, &virtual_used, row));
+                           plan->row_spans ? plan->row_spans[pi] : 0, turn_measure != 0,
+                           (cell & LITRYN_PUBLISHING_TABLE_OPENS) ? plan_space(plan, pi, false) : 0,
+                           &column, p->first_line, &virtual_used, row));
         }
         if (turn_measure)
         {
@@ -1851,6 +1864,9 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
                                 plan_role(plan, pi + 1, blocks->paragraph_count) !=
                                     plan_role(plan, pi, blocks->paragraph_count),
                             plan->row_heights[pi], column, &virtual_used, row));
+            TRY(cut_spacing(
+                r, column, (cell & LITRYN_PUBLISHING_TABLE_CLOSES) ? plan_space(plan, pi, true) : 0,
+                &virtual_used));
             continue;
         }
         const bool hanging = plan->indent_count && plan->hanging_ends[p->input_paragraph];
@@ -2151,6 +2167,9 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
                             (cell & LITRYN_PUBLISHING_TABLE_CLOSES) ||
                                 plan_role(plan, pi + 1, blocks->paragraph_count) != role,
                             plan->row_heights[pi], column, &virtual_used, row));
+            TRY(cut_spacing(
+                r, column, (cell & LITRYN_PUBLISHING_TABLE_CLOSES) ? plan_space(plan, pi, true) : 0,
+                &virtual_used));
         }
     }
     for (size_t i = column + (column < r->columns.length); i < r->columns.length; ++i)
@@ -2779,6 +2798,13 @@ litryn_result litryn_publishing_flow_build(litryn_allocator allocator,
         for (size_t i = 0; i < q->plan->break_count; ++i)
         {
             if (q->plan->break_before[i] > 5 || blocks.paragraphs[i].input_paragraph != i)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+        }
+        for (size_t i = 0; q->plan->table_spaces && i < 2 * blocks.paragraph_count; ++i)
+        {
+            if (!q->plan->cells || q->plan->table_spaces[i] < 0)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }

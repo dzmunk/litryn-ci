@@ -6,10 +6,19 @@ import type { HighlightStyle } from '@codemirror/language';
 import { Annotation, type ChangeSet, type EditorState, type Extension } from '@codemirror/state';
 import type { EditorView, Panel } from '@codemirror/view';
 import type { SessionService } from './session';
+import type { Places } from './source_queue';
 import type { MessageKind } from '../messages/say';
 
 /** Marks a change the worker made, never queued as the person's input. */
 export const remote = Annotation.define<boolean>();
+/** Marks a command's edit made at Source's selection, also while the person works on the page. */
+export const atCaret = Annotation.define<boolean>();
+
+/** Where Source's caret or selection stood before an edit and after it. */
+export function placesOf(before: EditorState, after: EditorState): Places {
+    const at = ({ selection: { main } }: EditorState) => ({ anchor: main.anchor, head: main.head });
+    return { before: at(before), after: at(after) };
+}
 
 /** The CodeMirror extensions that render the source pane's own views (`ui/source/`). */
 export interface SourceViews {
@@ -29,7 +38,7 @@ export interface SourceDeps {
     readonly host: HTMLElement;
     readonly session: Pick<
         SessionService,
-        'current' | 'busy' | 'pending' | 'sourceBoundary' | 'queueSource' | 'command' | 'pump'
+        'current' | 'busy' | 'pending' | 'sourceBoundary' | 'queueSource' | 'pump'
     >;
     readonly publication: { retire(): void };
     /** Typing on the page that waits for its caret, and the selection's format states. */
@@ -38,6 +47,8 @@ export interface SourceDeps {
     /** The editor's typing rest, told of each key typed in Source (core/typing_rest.ts); the
      * problem marks wait for it. */
     readonly rest: Pick<TypingRest, 'typed' | 'typing' | 'onRest'>;
+    /** Undo, or Redo, as its command. */
+    stepHistory(redo: boolean): void;
     /** The source pane took the keyboard. */
     focused(): void;
     /** The person moved the source caret or edited in Source. */

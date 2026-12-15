@@ -1873,8 +1873,9 @@ static bool tab_stops_place_text(void)
     {
         CHECK(at[2 * k] == (litryn_layout_unit)k * inch / 4);
     }
-    /* A tab inside \\verbatim is a tab: B at the default stop, where \\tab puts it. */
-    CHECK(tab_draws("tab-stops: []", "A\\tab B", at, width, 32, &n));
+    /* A tab inside \\verbatim is a tab: B at the default stop, where \\tab puts it in text of
+     * code's size. */
+    CHECK(tab_draws("tab-stops: [], font-size: 0.85em", "A\\tab B", at, width, 32, &n));
     CHECK(n == 3 && at[2] > 0);
     const litryn_layout_unit stop = at[2];
     CHECK(tab_draws("tab-stops: []", "\\verbatim{A\tB}", at, width, 32, &n));

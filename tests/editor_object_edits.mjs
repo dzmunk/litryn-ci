@@ -283,9 +283,10 @@ const flowEdits = () => [
         {
             flow: 'text',
             field,
+            // A margin of 1in is its default, which is not written.
             value: {
                 numerator: field === 'width' || field === 'height' ? '9' : '1',
-                denominator: '1',
+                denominator: field.startsWith('margin.') ? '2' : '1',
             },
             unit: 'in',
         },

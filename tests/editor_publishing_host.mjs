@@ -496,6 +496,26 @@ try {
     await command('undo');
     await command('undo');
     assert.equal(current.projection, headings);
+    {
+        // Document layers have no ceiling: an artwork drawing on the first and the twentieth
+        // reads back as two parts, the second on that layer.
+        const names = Array.from({ length: 20 }, (_, k) => `l${k + 1}`);
+        const layered =
+            `\\document(layers: [${names.join(', ')}], default-layer: l1)\n` +
+            '\\artwork(stamp){\\group(layer: l1){\\rectangle(x: 1in, y: 1in, width: 1in, ' +
+            'height: 1in)}\n\\group(layer: l20){\\rectangle(x: 2in, y: 1in, width: 1in, ' +
+            'height: 1in)}}\n' +
+            '\\paginate(t, width: 4in, height: 4in, decorations: [stamp]){Text.}\n';
+        current = await post('open', {
+            sequence: String(BigInt(current.highWater) + 1n),
+            bytes: Buffer.from(layered).toString('base64'),
+            name: 'Layers.litryn',
+        });
+        const state = await post('publishing-state');
+        assert.equal(state.status, 0);
+        assert.equal(state.publishing.documentLayers.length, 20);
+        assert(state.publishing.layers.some((layer) => layer.part === 19));
+    }
     current = await post('open', {
         sequence: String(BigInt(current.highWater) + 1n),
         bytes: Buffer.from(named).toString('base64'),

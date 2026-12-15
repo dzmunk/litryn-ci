@@ -259,7 +259,7 @@ static const struct
     {3321u, "an \\item stands in a \\list, a \\caption in a \\figure or \\table, a \\row in a \\table and a \\cell in a \\row: move it into one", LITRYN_PROBLEM_CLASS_TEXT},
     {3322u, "only `|` separates a row's cells: a cell of paragraphs is written \\cell{...}", LITRYN_PROBLEM_CLASS_TEXT},
     {3324u, "this command is not written in this form: give it the options and body its form takes", LITRYN_PROBLEM_CLASS_OBJECT},
-    {3325u, "this names no colour: a paint by name is none, a built-in colour (black, white, paper or registration), or a colour or gradient declared with \\let; declare it, or choose one of these", LITRYN_PROBLEM_CLASS_OPTION},
+    {3325u, "this names no colour: a paint by name is none, a built-in colour (black, white, paper, registration, red, green, blue, cyan, magenta, yellow or gray), or a colour or gradient declared with \\let; declare it, or choose one of these", LITRYN_PROBLEM_CLASS_OPTION},
     {3326u, "a comment stands in this paginate's width: or height:, which the named paper replaces: move the comment out of the option, or write size: in Source", LITRYN_PROBLEM_CLASS_OPTION},
     {3330u, "the subject is written once, first without its name or anywhere by its name: remove this one", LITRYN_PROBLEM_CLASS_OPTION},
     {3331u, "a length is a number and its unit: write 2in, 5mm, 0.5cm, 12pt or 1pc", LITRYN_PROBLEM_CLASS_OPTION},

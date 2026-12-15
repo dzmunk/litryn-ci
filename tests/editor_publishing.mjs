@@ -2619,6 +2619,9 @@ console.log(
     await drain();
     panelPorts.querying = true;
     selectGate = deferred();
+    const [last] = panelPorts.frame.contentDocument.querySelectorAll('svg.page');
+    const shown = [];
+    last.scrollIntoView = ({ block }) => shown.push(block);
     element('pages-add').dispatchEvent(new Event('click'));
     await drain();
     assert.equal(composers.length, asked, 'nothing is asked before the graph of its source');
@@ -2627,9 +2630,11 @@ console.log(
     panelPorts.querying = false;
     await drain();
     assert.deepEqual(composers.at(-1), [{ kind: 'page-create', pageId: 'p' }, '1', '2']);
+    assert.deepEqual(shown, [], 'nothing is shown before the page is there');
     selectGate.resolve();
     await drain();
     assert.equal(element('publishing-canvas-error').textContent, '');
+    assert.deepEqual(shown, ['start'], 'the page added is shown');
     // A read of the current source (the selection's typography once typing rests) leaves the
     // controls and tools offered: a click then is not lost.
     await refresh();

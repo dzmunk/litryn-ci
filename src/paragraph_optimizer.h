@@ -80,6 +80,10 @@ void litryn_paragraph_reuse_identities(litryn_paragraph_reuse *, litryn_u64 base
  * plan found there is the same plan; it keeps its identity, so give the two disjoint identity
  * ranges. Refused (no change) when either already has a partner. Destroying either unpairs them. */
 void litryn_paragraph_reuse_partner(litryn_paragraph_reuse *, litryn_paragraph_reuse *);
+/* Joins `y`, alone until then, to `x` and every store joined to it: a miss in any consults the
+ * others' last generations as a partner's, but each keeps a shaping, kept lines and composition of
+ * its own. Destroying one parts it from the others. Give each a disjoint identity range. */
+void litryn_paragraph_reuse_join(litryn_paragraph_reuse *x, litryn_paragraph_reuse *y);
 
 /* The story's retained shaping result (litryn_typesetting_request.previous) with its line-break
  * analysis and hyphenation discovery, one set for a store and its partner, made with the store's
@@ -364,6 +368,10 @@ typedef struct litryn_paragraph_flow
     const unsigned char *cells;
     const litryn_layout_unit *row_heights;
     size_t cell_count;
+    /* Optional with cells, two per input paragraph: on the one opening a table the space above it,
+     * none at its region's top, and on the one closing it the space below it, both cut at their
+     * region's end as any spacing is. NULL: none. */
+    const litryn_layout_unit *table_spaces;
     /* Optional with cells, one per input paragraph: its row's part of its table,
      * LITRYN_FLOW_ROW_*; NULL: every row a body row. A table breaks between keep groups of rows:
      * a body row after a body row that opens in another region continues the table there, below
