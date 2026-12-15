@@ -228,6 +228,7 @@ export const MESSAGES = Object.freeze({
     "input.move-again": "Too many keys were pressed while the document updated: move the caret again.",
     "input.paste-again": "The document is still updating, so that was not pasted: paste it again.",
     "input.place-caret": "Click in the text to place the caret: that key had no caret to act at.",
+    "input.press-again": "The text you clicked in changed meanwhile: click there again.",
     "input.retype": "The document is still updating, so that was not typed: type it again.",
     "input.select-to-copy": "Select text to copy or cut.",
     "input.selection-changed": "The selection changed meanwhile: select the text again.",
@@ -746,6 +747,7 @@ export interface MessageValues {
     "input.move-again": {};
     "input.paste-again": {};
     "input.place-caret": {};
+    "input.press-again": {};
     "input.retype": {};
     "input.select-to-copy": {};
     "input.selection-changed": {};

@@ -119,11 +119,11 @@ test('a carried move that reaches a pending page waits there in its turn, comman
     assert.deepEqual([log, messages], [['a', 'a', 'command', 'y'], []]);
 });
 
-test('a press while a move waits for its page drops the move and what follows it is kept', async () => {
+test('Escape while a move waits for its page drops the move and what follows it is kept', async () => {
     const { v, log, messages, end } = setup();
     awaitPages(v, { key: 'End', shift: false, unit: true });
     pendingInput(v, 'text', 'x');
-    interrupt(v, 'pointer');
+    interrupt(v, 'cancelled');
     await end();
     assert.deepEqual(log, []);
     assert.equal(v.state.continuation.recovery, 'x');

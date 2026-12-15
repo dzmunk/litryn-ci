@@ -1,7 +1,7 @@
 /** A caret key (an arrow, Home, End, PageUp or PageDown): an arrow by word or paragraph with
  * `unit`, Home and End to the story's edge with it, `a` with it the whole story; extending the
- * selection with `shift`. */
-export type CaretMove = { key: string; shift: boolean; unit: boolean };
+ * selection with `shift`. Or a `press` on the page, as the page described it. */
+export type CaretMove = { key: string; shift: boolean; unit: boolean; press?: object };
 /** A command that takes its turn among the keys typed (core/visual_turns.ts): run in its turn, or
  * told it was dropped; one that `joins` runs with others that do straight after it. */
 export interface Turn {
@@ -105,18 +105,43 @@ export class VisualContinuation {
     appendMove(move: CaretMove) {
         if (
             !this.open ||
-            !(CARET_KEYS.includes(move?.key) || (move?.key === 'a' && move.unit)) ||
+            !(
+                CARET_KEYS.includes(move?.key) ||
+                (move?.key === 'a' && move.unit) ||
+                (move?.key === 'press' && move.press)
+            ) ||
             (move.key.startsWith('Page') && move.unit) ||
-            this.values.length === this.maxEvents
+            (!move.press && this.values.length === this.maxEvents)
         )
             return false;
+        // Only the last press counts: it undoes the presses and the caret keys before it, down to
+        // what is typed there; extending with Shift, it undoes only one that did.
+        const last = () => this.values.at(-1)?.move;
+        if (move.press) {
+            if (!move.shift) while (last()) this.values.pop();
+            else if (last()?.press && last()!.shift) this.values.pop();
+            if (!move.shift && !this.values.length && this.held?.move) this.held = null;
+        }
         this.values.push({
             text: '',
             bytes: 0,
             action: 0,
-            move: { key: move.key, shift: !!move.shift, unit: !!move.unit },
+            move: {
+                key: move.key,
+                shift: !!move.shift,
+                unit: !!move.unit,
+                ...(move.press ? { press: move.press } : {}),
+            },
         });
         return true;
+    }
+    /** Whether a press is what comes next: it places the caret itself, where none stands. */
+    get pressNext() {
+        return !!(this.held ?? this.values[0])?.move?.press;
+    }
+    /** The presses that wait, as the page described them. */
+    get presses() {
+        return [this.held?.move, ...this.values.map((v) => v.move)].flatMap((m) => m?.press ?? []);
     }
     /** Puts `intention` before everything that waits; false when one is held there already. */
     hold(intention: Intention) {

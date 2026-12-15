@@ -5,7 +5,7 @@
 // there names. A press while the publication is on its way to the page waits for it
 // (waiting_press.ts).
 import { say, shown } from '../../messages/say';
-import type { Gestures, Installation, Press } from './installation';
+import type { Gestures, Installation, ObjectPress } from './installation';
 import { pagePoint, setAttributes } from './svg';
 import { captured, carryPress, waitPress } from './waiting_press';
 
@@ -153,7 +153,13 @@ function begin(
 
 // A press that waited, taken by this installation's page: still down, the drawing starts from
 // it; released meanwhile, what the drag drew is placed.
-function taken(inst: Installation, gestures: Gestures, s: Surface, drawing: Drawing, press: Press) {
+function taken(
+    inst: Installation,
+    gestures: Gestures,
+    s: Surface,
+    drawing: Drawing,
+    press: ObjectPress,
+) {
     if (press.down) {
         // Its pointer is followed on the page and around it (waiting_press.ts `carryPress`).
         const carry = () =>

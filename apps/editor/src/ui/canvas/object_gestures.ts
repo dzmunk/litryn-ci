@@ -2,7 +2,7 @@
 // resize), the drag shows its exact displacement, and the release commits it once. A read in
 // flight changes neither the publication nor the source, so a press starts through it. While the
 // publication is not current a press waits for the next one with the drag made meanwhile
-// (installation.ts `Press`), on the new page too. Enter or a double click edits a frame's text; Delete and Ctrl+D delete and duplicate; the arrows nudge,
+// (installation.ts `ObjectPress`), on the new page too. Enter or a double click edits a frame's text; Delete and Ctrl+D delete and duplicate; the arrows nudge,
 // Alt+arrows resize, Shift takes an eighth of an inch.
 import {
     fittingGroup,
@@ -15,7 +15,7 @@ import {
 } from '../../edits/geometry';
 import { objectChange, type CanvasObject } from '../../edits/object_change';
 import { refusal, say, shown } from '../../messages/say';
-import type { Press } from './installation';
+import type { ObjectPress } from './installation';
 import type { Handles } from './object_handles';
 import { pagePoint } from './svg';
 import { captured, carryPress, followPress, pressLife } from './waiting_press';
@@ -105,7 +105,7 @@ function grab(h: Handles, o: ObjectHandle, pointer: number, at: At, resize: bool
 
 // A press that waited, taken by this installation's object, with the way the pointer went
 // meanwhile: still down, the drag goes on from there; released, it is committed.
-function taken(h: Handles, o: ObjectHandle, press: Press) {
+function taken(h: Handles, o: ObjectHandle, press: ObjectPress) {
     const at = { clientX: press.x, clientY: press.y };
     const to = press.to && { clientX: press.to.x, clientY: press.to.y };
     if (press.down) {
@@ -148,7 +148,8 @@ function wait(h: Handles, o: ObjectHandle, event: PointerEvent, resize: boolean)
         if (event.target !== host) waiting.keyboard = false;
     };
     outside?.addEventListener('focusin', moved, true);
-    const waiting: Press = {
+    const waiting: ObjectPress = {
+        kind: 'object',
         key: objectKey(o.object),
         shape: treeShape(context.graph),
         ordinals: ordinalShape(context.graph),
