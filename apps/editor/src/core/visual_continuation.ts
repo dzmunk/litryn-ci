@@ -64,7 +64,8 @@ export class VisualContinuation {
         return this.open && !this.commanding;
     }
     begin(document: string, revision: string) {
-        if (this.open || this.values.length || this.kept) return false;
+        if (this.open || this.values.length || this.recovery || this.recoveryActions.length)
+            return false;
         this.open = true;
         this.document = document;
         this.revision = revision;
@@ -197,30 +198,8 @@ export class VisualContinuation {
     take() {
         return this.takeCommand()?.text || '';
     }
-    /** The text typed that waits to land. */
-    private get waiting() {
-        return (this.held?.text ?? '') + this.values.map((v) => v.text).join('');
-    }
-    /** What was typed on the page and is not in the source: its text, and whether a deletion or
-     * Enter is among it. */
-    get unsent() {
-        const { held, values, recoveryActions } = this;
-        return {
-            text: this.recovery + this.waiting,
-            keys: [...(held ? [held] : []), ...values, ...recoveryActions].some((v) => v.action),
-        };
-    }
-    /** What an ended continuation had not sent, until it is dismissed or the document replaced. */
-    get kept() {
-        const { recovery: text, recoveryActions: actions } = this;
-        return text || actions.length ? { text, keys: actions.some((v) => v.action) } : null;
-    }
-    forgetKept() {
-        this.recovery = '';
-        this.recoveryActions = [];
-    }
     interrupt(uncertain = '') {
-        this.recovery = uncertain + this.waiting;
+        this.recovery = uncertain + this.values.map((v) => v.text).join('');
         // A caret key moves nothing in the text kept, and a command is told it was not run.
         const kept = [
             ...(this.held ? [this.held] : []),

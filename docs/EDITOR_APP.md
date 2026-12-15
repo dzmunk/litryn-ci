@@ -828,10 +828,8 @@ dispatching only through the fresh, uniquely relocated caret of the uninterrupte
 coalesce into replacements of about 64 KiB (a larger paste is its own); deletion keys may join
 same-target adjacency edges into one range deletion; no source offsets or future stops are kept.
 Selection, pane, source, history or document changes, or a missing relocation, break the chain,
-keeping unsent intentions for recovery apart from acknowledged bytes: Problems shows their text
-first, to copy, until the person dismisses it or opens another document, and no continuation begins
-before then. Composition and navigation during a continuation refuse. At most 256 events await
-dispatch.
+keeping unsent intentions for recovery apart from acknowledged bytes. Composition and navigation
+during a continuation refuse. At most 256 events await dispatch.
 
 A page with transformed frames is ready once its revision's graph gives their matrices; until then a
 deletion waits for the exact caret, while typing and Enter need no frame. A key nothing can take, a
@@ -905,18 +903,7 @@ request and changes no source, history, publication, saved identity or file; New
 reconnect keeps it, Save As adopts the chosen file's name unless the person renamed meanwhile. Open
 validates bytes before replacement and runs no imported Lua without consent. Save As writes an exact
 revision-bound snapshot and says Saved only after a successful close; Download records an export,
-never a save.
-
-Save and Download of the source need no engine. With the session well the file holds the session's
-own export. When the connection is lost, or the export does not answer in ten seconds, the page
-writes the text it holds (`apps/editor/src/core/kept_source.ts`): the bytes the session last
-acknowledged with every edit Source shows since, so a byte no edit touched is the file's own. The
-message says so, and quotes or names what that text lacks: letters typed on the page that no reply
-confirmed, deletions and line breaks made there, a command whose answer was lost. The document stays
-unsaved, so leaving it asks first. A project is packed by the engine: it is refused then, naming the
-source's Save.
-
-The local host serves only bounded capability routes with Host, Origin and CSP
+never a save. The local host serves only bounded capability routes with Host, Origin and CSP
 protections and no browser-supplied paths. Rich visual paste, collapsed formatting state,
 cross-authority navigation and colour-managed commercial print are outside the editor; PDF/X-4 is
 its press format.

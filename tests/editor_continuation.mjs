@@ -163,25 +163,13 @@ assert.equal(moves.takeCommand().move.key, 'End');
 assert(moves.appendMove({ key: 'ArrowDown', shift: false, unit: false }));
 assert(moves.append('d'));
 moves.moved = true;
-// What waits is told before it is interrupted and after, for a Save without the session.
-const unsent = { text: 'd', keys: true };
-assert.deepEqual(moves.unsent, unsent);
-assert.equal(moves.kept, null);
 moves.interrupt();
-assert.deepEqual(moves.unsent, unsent);
-// Kept until it is dismissed, which lets typing be carried again.
-assert.deepEqual(moves.kept, unsent);
-assert(!moves.begin('1', '2'));
 assert.equal(moves.recovery, 'd');
 assert.deepEqual(moves.recoveryActions, [
     { text: '', action: 2 },
     { text: 'd', action: 0 },
 ]);
 assert(!moves.moved);
-moves.forgetKept();
-assert.equal(moves.kept, null);
-assert.deepEqual(moves.unsent, { text: '', keys: false });
-assert(moves.begin('1', '2'));
 console.log(
     'PASS caret keys and line breaks carried in order between typing and deletions, never recovered as text',
 );

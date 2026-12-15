@@ -45,7 +45,6 @@ import type { UiContext } from './ui/shell/context';
 import { createPageFind } from './ui/canvas/page_find';
 import { createShell, type Shell } from './ui/shell/shell';
 import { mountRecoveryItem } from './ui/shell/recovery_item';
-import { unsentText } from './ui/shell/unsent_text';
 import { createCompletion } from './ui/source/completion';
 import { findBar, openReplace } from './ui/source/find_bar';
 import { sourceBlink, sourceHighlight, sourceTheme } from './ui/source/highlight';
@@ -67,8 +66,6 @@ const events = createEvents();
 const selection = createSelection(writers.selection);
 let shell: Shell | null = null;
 let sourcePane: ReturnType<typeof createSourcePane> | null = null;
-// Draws the typing Problems keeps, once there is a shell.
-let drawUnsent = () => {};
 // The services, filled in creation order, and the owners not yet moved to components.
 const parts = {} as Parts;
 const owners = {} as Owners;
@@ -228,10 +225,7 @@ function createRoot(): RootPorts {
             },
             close: () => shell?.menuBar.menus.close(),
         },
-        mirror() {
-            mirror(parts.session, parts.publication, parts.source.composing);
-            drawUnsent();
-        },
+        mirror: () => mirror(parts.session, parts.publication, parts.source.composing),
         mirrorCommit: () => mirror.commit(parts.session, parts.source.composing),
         showObject: selection.object,
         // The page's text holds a caret or a range: text is the subject, and the typography
@@ -351,7 +345,6 @@ function compose(): Promise<void> {
     });
     owners.ui = createUi(ports);
     composeServices(root);
-    if (shell) drawUnsent = unsentText(element('unsent-text'), parts.input.continuation, owners.ui);
     // File › Dependencies… loads its dialog when first opened.
     let dependencies: Promise<{ openDependencies(): void }> | null = null;
     owners.dependencies = {

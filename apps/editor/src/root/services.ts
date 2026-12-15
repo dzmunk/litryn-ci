@@ -160,9 +160,6 @@ function createFiles(root: ServiceRoot, parts: Parts) {
             setBusy: (busy) => (session().busy = busy),
             turn: () => session().turn(),
             pending: () => session().pending,
-            lost: () => session().disconnected,
-            unjoined: () => session().unjoined,
-            unanswered: () => session().unanswered,
             composing: () => parts.source.composing,
             discardPending() {
                 session().pending = [];
@@ -199,7 +196,7 @@ function createSession(root: ServiceRoot, parts: Parts) {
                 return continuation.active;
             },
             get holding() {
-                return !!continuation.kept;
+                return !!continuation.recovery || continuation.recoveryActions.length > 0;
             },
             get onPage() {
                 return root.ui().activePane === 'document';

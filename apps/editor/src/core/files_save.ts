@@ -1,19 +1,12 @@
 // Save, Save As and Download (EDITOR_APP "Application and files"): the destination is chosen
 // while the person's activation lasts, the exported bytes are those of the session's export
 // snapshot after the source barrier, and the copy is marked saved or exported only once it is
-// written and the document is still the one copied. When the session is lost or does not answer,
-// the bytes are those this page holds (core/kept_source.ts), and what they lack is named.
+// written and the document is still the one copied.
 import { Refusal, fault, refusal, say, shown } from '../messages/say';
 import { base64Decode } from '../edits/base64';
 import type { Snapshot } from '../protocol';
 import { bytes, download, renameDocument, type Files } from './files_document';
-import { keptSource } from './kept_source';
 import { problemName } from './problem_names';
-
-/** How long, in milliseconds, Save waits for the session before it writes what the page holds. */
-const PATIENCE = 10000;
-/** As much for a project, which packs the document's faces and files. */
-const PROJECT_PATIENCE = 120000;
 
 /** A save in progress: the document, its destination and whether it is a project. */
 interface Copy {
@@ -53,13 +46,13 @@ async function chosen(picker: ReturnType<typeof destination>) {
 }
 
 /** The bytes to write: the export snapshot's source, or the project captured with it. */
-async function copiedBytes(f: Files, copy: Copy, snapshot: Snapshot) {
-    const { deps } = f;
+async function copiedBytes({ deps }: Files, copy: Copy, snapshot: Snapshot) {
     if (!copy.project) return { data: bytes(snapshot.source), warnings: [] };
-    const capture = () =>
-        deps.session.captureProject(copy.documentId, snapshot.revision, snapshot.snapshot);
-    const captured = await answered(f, capture, PROJECT_PATIENCE);
-    if (!captured) throw refusal('files.project-needs-engine');
+    const captured = await deps.session.captureProject(
+        copy.documentId,
+        snapshot.revision,
+        snapshot.snapshot,
+    );
     if (
         captured.status ||
         !captured.project ||
@@ -96,88 +89,23 @@ function savedMessage(copy: Copy, marked: Snapshot) {
     return say(copy.project ? 'files.downloaded-project' : 'files.downloaded');
 }
 
-/** What `answer` gives; null when the session is lost, or has not answered within `patience`. */
-async function answered<T>(
-    { deps: { session } }: Files,
-    answer: () => Promise<T>,
-    patience: number,
-) {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), patience);
-    });
-    // A session lost while it is asked refuses: what it was asked for is not to be had.
-    const given = answer().catch((error: unknown) => {
-        if (session.lost()) return null;
-        throw error;
-    });
-    // One too late to be used may still fail.
-    given.catch(() => {});
-    return Promise.race([given, late]).finally(() => clearTimeout(timer));
-}
-
-/** The session's export snapshot after everything queued is in it; null when it can give none. */
-const exported = (f: Files, copy: Copy) =>
-    answered(
-        f,
-        async () => {
-            const { session } = f.deps;
-            await session.sourceBarrier();
-            if (session.current()?.document !== copy.documentId)
-                throw refusal('editor.other-document');
-            const snapshot = await session.command('export');
-            return snapshot && !snapshot.status && snapshot.snapshot !== '0' ? snapshot : null;
-        },
-        PATIENCE,
-    );
-
-/** What was done and is not in the bytes this page holds, or may not be, each in words. */
-function lacking({ deps: { session, continuation } }: Files) {
-    const { text: waiting, keys } = continuation.unsent,
-        sent = session.unanswered(),
-        text = (sent?.text ?? '') + waiting;
-    return [
-        ...(text ? [say('files.lacks-typed', { text })] : []),
-        ...(keys ? [say('files.lacks-keys')] : []),
-        ...(sent && !sent.text ? [say('files.may-lack-command')] : []),
-    ];
-}
-
-/** Writes the text as this page holds it, with every edit the session has not acknowledged: what
- * Save does when the session cannot answer. The document is not marked saved. */
-async function copyHeld(f: Files, copy: Copy) {
-    const { session, draft } = f.deps;
-    if (copy.project) throw refusal('files.project-needs-engine');
-    const current = session.current()!;
-    if (current.document !== copy.documentId) throw refusal('editor.other-document');
-    const data = keptSource({
-        current,
-        shown: session.unjoined(),
-        edits: session.pending().map(({ set }) => set),
-        text: draft(),
-    });
-    const said = [
-        say(copy.handle ? 'files.saved-by-page' : 'files.downloaded-by-page'),
-        ...lacking(f),
-    ];
-    await write(copy, data, current.name);
-    return said.join(' ');
-}
-
-/** Writes the copy and marks the document's checkpoint saved or exported; what to say of it. */
+/** Writes the copy and marks the document's checkpoint saved or exported. */
 async function copyDocument(f: Files, copy: Copy) {
     const { session } = f.deps;
-    const snapshot = await exported(f, copy);
-    if (!snapshot) return copyHeld(f, copy);
+    await session.sourceBarrier();
+    if (session.current()?.document !== copy.documentId) throw refusal('editor.other-document');
+    const snapshot = await session.command('export');
+    if (!snapshot || snapshot.status || snapshot.snapshot === '0')
+        throw Error('The session gave no copy of the document.');
     const { data, warnings } = await copiedBytes(f, copy, snapshot);
     await write(copy, data, snapshot.name);
-    const mark = async () => {
-        await session.sourceBarrier();
-        if (session.current()?.document !== copy.documentId)
-            throw refusal('files.written-for-previous');
-        return session.command('mark', { snapshot: snapshot.snapshot, saved: !!copy.handle });
-    };
-    const marked = await answered(f, mark, PATIENCE);
+    await session.sourceBarrier();
+    if (session.current()?.document !== copy.documentId)
+        throw refusal('files.written-for-previous');
+    const marked = await session.command('mark', {
+        snapshot: snapshot.snapshot,
+        saved: !!copy.handle,
+    });
     if (!marked || marked.status) throw refusal('files.written-unmarked');
     // A source saved under a new file name takes that name.
     const current = session.current();
@@ -188,7 +116,7 @@ async function copyDocument(f: Files, copy: Copy) {
         current.name === snapshot.name
     )
         await renameDocument(f, copy.handle.name);
-    return warned(savedMessage(copy, marked), warnings);
+    return { marked, warnings };
 }
 
 export async function save(f: Files, downloadOnly = false, project = false) {
@@ -206,8 +134,8 @@ export async function save(f: Files, downloadOnly = false, project = false) {
         const picker = destination(current.name, downloadOnly, project);
         const handle = picker ? await chosen(picker) : null;
         const copy: Copy = { documentId: current.document, project, handle };
-        const said = await copyDocument(f, copy);
-        deps.message(said, 'confirmation');
+        const { marked, warnings } = await copyDocument(f, copy);
+        deps.message(warned(savedMessage(copy, marked), warnings), 'confirmation');
         deps.status();
     } catch (error) {
         // A write the browser refused or the session's own failure: the document was not saved,
