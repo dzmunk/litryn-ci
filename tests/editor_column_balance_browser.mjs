@@ -319,25 +319,32 @@ try {
             // glyphs, the text before it being the same) and the count of inked glyphs.
             const sample = () =>
                 b.evaluate(
-                    `(()=>{const inked=(w)=>w.litrynPreviewInstallation.glyphs(w.litrynPreview?.publication)?.filter((g)=>g.ink)??null,w=${frame}.contentWindow,now=inked(w),letter=now.filter((g)=>g.page===0).length-1,log=[];let known=null,word=0,count=now.length;window.__held={log,on:true};const tick=()=>{if(!window.__held.on)return;const x=${frame}.contentWindow,s=x.litrynPreview?.selectionState();const drawn=(${drawnOn})(x);const p=x.litrynPreview;if(p&&p.publication!==known){const g=inked(x);if(g){known=p.publication;word=g[letter]?.page??null;count=g.length;}}log.push({drawn,selected:s?.nativeSelection?s.focusPage:null,word,inked:count});requestAnimationFrame(tick);};requestAnimationFrame(tick);})()`,
+                    `(()=>{const inked=(w)=>w.litrynPreviewInstallation.glyphs(w.litrynPreview?.publication)?.filter((g)=>g.ink)??null,w=${frame}.contentWindow,now=inked(w),letter=now.filter((g)=>g.page===0).length-1,log=[];let known=null,word=0,count=now.length;window.__held={log,on:true};const tick=()=>{if(!window.__held.on)return;const x=${frame}.contentWindow,s=x.litrynPreview?.selectionState();const drawn=(${drawnOn})(x);const p=x.litrynPreview;if(p&&p.publication!==known){const g=inked(x);if(g){known=p.publication;word=g[letter]?.page??null;count=g.length;}}log.push({drawn,selected:s?.nativeSelection?s.focusPage:null,word,inked:count,publication:p?.publication??null});requestAnimationFrame(tick);};requestAnimationFrame(tick);})()`,
                 );
             const sampled = () => b.evaluate('(window.__held.on=false,window.__held.log)');
             // The pages the drawn caret moved to, and the first frames that drew it on a page its
-            // publication's selection (`of`: or the letter before the caret) is not on (null: none). A publication lands between two
-            // frames and the caret follows at the next, so a page differing for one frame is that
-            // landing; a frame with no selection (between a publication's install and its
-            // selection) says nothing. Between moves the caret stands, as while an edit lands.
+            // publication's selection (`of`: or the letter before the caret) is not on (null: none).
+            // The caret is placed in the page's own animation frame, which runs after this window's
+            // reading, so the frame a publication lands in reads the caret the last one placed: a
+            // page differing there is that landing, for each publication, however close they come.
+            // A frame with no selection (between a publication's install and its selection) says
+            // nothing. Between moves the caret stands, as while an edit lands.
             const moves = (log, of = 'selected') => {
                 const pages = [];
                 let shown = null,
-                    off = 0;
+                    off = 0,
+                    publication,
+                    landed = false;
                 for (const [i, f] of log.entries()) {
                     if (f.drawn !== null && f.drawn !== shown) {
                         if (shown !== null) pages.push(f.drawn);
                         shown = f.drawn;
                     }
+                    if (f.publication !== publication) landed = true;
+                    publication = f.publication;
                     if (f.drawn === null || f[of] === null) continue;
-                    off = f.drawn === f[of] ? 0 : off + 1;
+                    off = f.drawn === f[of] ? 0 : landed ? 1 : off + 1;
+                    landed = false;
                     if (off > 1)
                         return {
                             pages,

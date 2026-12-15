@@ -74,7 +74,8 @@ static bool persistent_empty_layout(void)
         chain c = {0};
         CHECK(derive(cr.result, false, &c));
         CHECK(c.gv.line_count == count && c.gv.fragment_count == texts && c.struts == count &&
-              c.metrics == texts);
+              c.metrics == c.g.work.metric_calls &&
+              c.g.work.metric_calls + c.g.work.metrics_reused == texts);
         for (size_t i = 0; i < count; ++i)
         {
             if (pattern[i] != 'E')

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import type { Registry } from '../commands/registry';
 import { createSessionState, releaseWaits } from '../core/session_state';
-import { inSlot, pump, QUIET, settled, untilSlot } from '../core/session_queue';
+import { inSlot, pump, QUIET, settled, untilFree, untilSlot } from '../core/session_queue';
 import { queryRecoveryFiles } from '../core/session_queries';
 import { createVisualInputService } from '../core/visual_input';
 
@@ -148,10 +148,14 @@ const facade = (s: ReturnType<typeof createSessionState>, command: unknown) => (
     disconnected: false,
     wantedRender: false,
     pending: s.state.pending,
+    following: s.state.following,
+    follow() {},
     sourceBoundary: 0,
     settled: () => settled(s),
     waitSlot: () => untilSlot(s),
-    ask: (run: () => unknown) => run(),
+    turn: () => untilFree(s),
+    // As the session's own: a read takes the host slot in its turn.
+    ask: (run: () => Promise<unknown>) => inSlot(s, run),
     command,
 });
 
@@ -239,6 +243,37 @@ function shownMessages() {
     return { messages, message };
 }
 
+/** The completion answered and the session free: what waited for it goes on. */
+function answered(s: Session, held: ReturnType<typeof heldSession>['held']) {
+    held.reply();
+    s.state.busy = false;
+    releaseWaits(s);
+}
+
+const body = { id: 'body' };
+const keyboardIn = (activeElement: unknown) =>
+    Object.assign(globalThis, { document: { activeElement, body } });
+
+/** The pages an edit brings, `show`n at once unless held, until shown; and where the keyboard is,
+ * on the page's `frame`, in a field of the shell, or nowhere while the frame is replaced. */
+function heldPages(show: () => void, frame: unknown) {
+    let held = false;
+    const waiting: (() => void)[] = [];
+    keyboardIn(frame);
+    return {
+        adopted: () => void (held ? waiting.push(show) : show()),
+        controls: {
+            holdPages: () => void (held = true),
+            showPages() {
+                held = false;
+                for (const next of waiting.splice(0)) next();
+            },
+            keyboard: (onPage: boolean) => keyboardIn(onPage ? frame : { id: 'field' }),
+            frameReplaced: () => keyboardIn(body),
+        },
+    };
+}
+
 /** The page with its completion in flight, or with `quiet` nothing in flight. */
 export async function completing(commandsOver = noCommands, quiet = false) {
     const landed: string[] = [],
@@ -247,11 +282,8 @@ export async function completing(commandsOver = noCommands, quiet = false) {
     const { shown, target, win } = page;
     shown.pending = !quiet;
     const { s, publication, held, post } = heldSession(page, message);
-    Object.assign(globalThis, { document: { activeElement: publication.frame } });
-    const session = facade(
-        s,
-        answering(page, s, landed, () => void input.continueVisual()),
-    );
+    const pages = heldPages(() => void input.continueVisual(), publication.frame);
+    const session = facade(s, answering(page, s, landed, pages.adopted));
     const shared = { session, publication, onPage: () => true, post },
         chosen = { object: false },
         // The format states the shell shows: none, being read, or read.
@@ -288,14 +320,14 @@ export async function completing(commandsOver = noCommands, quiet = false) {
         bridge: window.litrynEditorFrame!,
         ...sending(page),
         ...reads(s, shown),
+        ...pages.controls,
         // Nothing typed waits any longer.
         async rest() {
             for (let i = 0; i < 40 && (i < 4 || input.continuation.open); ++i) await pause(20);
         },
         // The completion answered, then every page that brings.
         async end() {
-            held.reply();
-            s.state.busy = false;
+            answered(s, held);
             await this.rest();
         },
     };

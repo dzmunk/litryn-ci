@@ -59,6 +59,7 @@ typedef struct carried_lines
 {
     litryn_allocator allocator;
     litryn_margin_protrusion_result *protrusion;
+    litryn_line_geometry_result *geometry; /* Built on `protrusion`; NULL for none. */
 } carried_lines;
 
 static void carried_destroy(void *state)
@@ -66,6 +67,7 @@ static void carried_destroy(void *state)
     carried_lines *c = state;
     if (c)
     {
+        litryn_line_geometry_destroy(c->geometry);
         litryn_margin_protrusion_destroy(c->protrusion);
         litryn_deallocate(c->allocator, c, sizeof(*c), _Alignof(carried_lines));
     }
@@ -234,9 +236,10 @@ static bool justifies_last(const litryn_composition_spec *p)
 
 /* Where a paragraph's lines that fill no measure sit: centre or end, or the start (0); a fully
  * justified paragraph's underfull lines stay at the start. */
-static unsigned char line_placement(const litryn_composition_spec *p)
+static unsigned char line_placement(const composition_context *c, const litryn_composition_spec *p,
+                                    size_t pi)
 {
-    return p->placement == LITRYN_COMPOSITION_PLACE_JUSTIFIED ? 0 : (unsigned char)p->placement;
+    return p ? (unsigned char)litryn_composition_line_placement(p, right_to_left(c, pi)) : 0;
 }
 
 /* The `protrusion-amounts` table a digest names, from whichever store holds it; false for one
@@ -249,10 +252,13 @@ static bool amounts_of(const composition_context *c, litryn_u64 digest,
 }
 
 /* What a protruded paragraph's edges hang by: its faces' margin data and its table, if any. */
-static bool margins_of(const composition_context *c, const litryn_composition_spec *p,
+static bool margins_of(const composition_context *c, const litryn_composition_spec *p, size_t pi,
                        litryn_prose_margins *out)
 {
-    *out = (litryn_prose_margins){p, c->margins, c->margin_count, NULL, 0};
+    *out = (litryn_prose_margins){.spec = p,
+                                  .faces = c->margins,
+                                  .face_count = c->margin_count,
+                                  .right_to_left = right_to_left(c, pi)};
     return !p->protrusion_amounts ||
            amounts_of(c, p->protrusion_amounts, &out->amounts, &out->amount_count);
 }
@@ -424,7 +430,7 @@ static litryn_result scoped_fitting(void *user, const litryn_optical_fitting_req
         return LITRYN_OK;
     }
     litryn_prose_margins margins;
-    if (!margins_of(user, p, &margins))
+    if (!margins_of(user, p, q->composition->lines[q->line].paragraph, &margins))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -541,7 +547,7 @@ static litryn_result scoped_protrusion(void *user, const litryn_margin_protrusio
         return LITRYN_OK;
     }
     litryn_prose_margins margins;
-    if (!margins_of(user, p, &margins))
+    if (!margins_of(user, p, q->paragraph, &margins))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -619,7 +625,7 @@ static litryn_result scoped_fitting_intrinsic(void *user, const litryn_fitting_i
     }
     const composition_context *c = user;
     litryn_prose_margins margins;
-    if (!margins_of(c, p, &margins))
+    if (!margins_of(c, p, q->paragraph, &margins))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -5045,6 +5051,7 @@ static litryn_result text_layout(litryn_allocator a, const litryn_text_layout_re
     litryn_margin_protrusion_report protrude = {0};
     litryn_allocator line_allocator = a;
     litryn_margin_protrusion_result *was_protrusion = NULL;
+    const litryn_line_geometry_result *was_geometry = NULL;
 #ifdef LITRYN_TEXT_OPTIMIZER
     /* The last layout's line records, carried where the composition's patch kept lines. */
     litryn_paragraph_reuse_lines carried =
@@ -5057,6 +5064,7 @@ static litryn_result text_layout(litryn_allocator a, const litryn_text_layout_re
     if (carried.state)
     {
         was_protrusion = ((const carried_lines *)carried.state)->protrusion;
+        was_geometry = ((const carried_lines *)carried.state)->geometry;
     }
     if (q->reuse)
     {
@@ -5937,8 +5945,8 @@ shaping:
             (rtl == (adjustment->side == LITRYN_MARGIN_PROTRUSION_RIGHT));
         r.optical_edges += aligned && adjustment->amount != 0;
     }
-    litryn_line_geometry_request lq = {protrude.result, q->metrics, q->metrics_user, q->strut,
-                                       q->strut_user};
+    litryn_line_geometry_request lq = {protrude.result, q->metrics,    q->metrics_user,
+                                       q->strut,        q->strut_user, was_geometry};
 #ifdef LITRYN_TEXT_OPTIMIZER
     if (q->frames)
     {
@@ -5946,10 +5954,25 @@ shaping:
         lq.strut_user = &frames;
     }
 #endif
-    RUN(litryn_line_geometry_build(a, &lq, &lines));
+    RUN(litryn_line_geometry_build(line_allocator, &lq, &lines));
     if (!lines.result)
     {
         goto cleanup;
+    }
+    r.geometry_carried_lines = lines.work.carried_lines;
+    if (q->verify_reuse && lines.work.carried_lines)
+    {
+        /* The oracle: built without the carried paragraphs, every record the same. */
+        litryn_line_geometry_request cold = lq;
+        cold.previous = NULL;
+        litryn_line_geometry_report fresh = {0};
+        RUN(litryn_line_geometry_build(a, &cold, &fresh));
+        const bool equal = litryn_line_geometry_equal(lines.result, fresh.result);
+        litryn_line_geometry_destroy(fresh.result);
+        if (!equal)
+        {
+            RUN(LITRYN_ERROR_INVALID_ARGUMENT);
+        }
     }
     litryn_block_layout_request bq = {lines.result, q->spacing, q->spacing_user};
 #ifdef LITRYN_TEXT_OPTIMIZER
@@ -6260,7 +6283,7 @@ shaping:
     for (size_t i = 0; i < items.paragraph_count && !placements; ++i)
     {
         const litryn_composition_spec *policy_at = paragraph_policy(&context, i);
-        if ((policy_at && line_placement(policy_at)) || items.paragraphs[i].lone_placement)
+        if (line_placement(&context, policy_at, i) || items.paragraphs[i].lone_placement)
         {
             RUN(litryn_allocate(a, items.paragraph_count, 1, (void **)&placements));
             memset(placements, 0, items.paragraph_count);
@@ -6270,7 +6293,7 @@ shaping:
     for (size_t i = 0; placements && i < items.paragraph_count; ++i)
     {
         const litryn_composition_spec *policy_at = paragraph_policy(&context, i);
-        placements[i] = (unsigned char)((policy_at ? line_placement(policy_at) : 0) |
+        placements[i] = (unsigned char)(line_placement(&context, policy_at, i) |
                                         items.paragraphs[i].lone_placement << 2);
     }
     /* Decorations and the display request come first: with plan identities, a signer reads them
@@ -6581,7 +6604,6 @@ cleanup:
     litryn_publishing_flow_destroy(frame_flow);
     litryn_pagination_destroy(pages.result);
     litryn_block_layout_destroy(blocks.result);
-    litryn_line_geometry_destroy(lines.result);
 #ifdef LITRYN_TEXT_OPTIMIZER
     /* This layout's line records replace the last ones in the store, when there are some. */
     if (s == LITRYN_OK && q->reuse && protrude.result)
@@ -6594,9 +6616,12 @@ cleanup:
         }
         if (c)
         {
+            litryn_line_geometry_destroy(c->geometry);
             litryn_margin_protrusion_destroy(c->protrusion);
             c->protrusion = protrude.result;
             protrude.result = NULL;
+            c->geometry = lines.result;
+            lines.result = NULL;
             carried = (litryn_paragraph_reuse_lines){c, carried_destroy};
         }
     }
@@ -6611,6 +6636,7 @@ cleanup:
         carried.destroy(carried.state);
     }
 #endif
+    litryn_line_geometry_destroy(lines.result);
     litryn_margin_protrusion_destroy(protrude.result);
     litryn_tracking_destroy(track.result);
     litryn_font_expansion_destroy(expand.result);

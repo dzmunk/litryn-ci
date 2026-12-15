@@ -1,3 +1,4 @@
+#include "hash_slot.h"
 #include "paragraph_key.h"
 #include "paragraph_optimizer_internal.h"
 #include <string.h>
@@ -1561,7 +1562,7 @@ litryn_result litryn_optimizer_reuse_composition(litryn_optimizer_builder *b,
         {
             continue;
         }
-        size_t k = (size_t)(was[i] * UINT64_C(0x9e3779b97f4a7c15)) & (slots - 1);
+        size_t k = litryn_hash_slot(was[i], slots - 1);
         while (table[k] && was[table[k] - 1] != was[i])
         {
             k = (k + 1) & (slots - 1);
@@ -1600,8 +1601,7 @@ litryn_result litryn_optimizer_reuse_composition(litryn_optimizer_builder *b,
             found[at] = from_back;
             continue;
         }
-        for (size_t k = (size_t)(id * UINT64_C(0x9e3779b97f4a7c15)) & (slots - 1); table[k];
-             k = (k + 1) & (slots - 1))
+        for (size_t k = litryn_hash_slot(id, slots - 1); table[k]; k = (k + 1) & (slots - 1))
         {
             if (was[table[k] - 1] == id)
             {
@@ -2160,26 +2160,38 @@ litryn_result litryn_optimizer_splice_finish(litryn_optimizer_builder *b, size_t
     const litryn_paragraph_optimizer_paragraph *ps = b->result->paragraphs.data;
     const size_t count = b->result->paragraphs.length;
     /* The range's paragraphs made, as many lines as the last ones from the same first line, none
-     * floored, and the cursor its last one left. */
+     * floored, and the cursor its last one left. A range ending the text places no paragraph
+     * after it: its lines, as many as it makes, and the cursor it leaves are its own. */
+    const bool ends = p + n == b->breaks.paragraph_count;
     size_t old_lines = 0;
     for (size_t i = 0; i < m; ++i)
     {
         old_lines += old[i].line_count;
     }
     bool same = count == p + n && ps[p].first_line == old->first_line &&
-                litryn_optimizer_same_cursor(&b->cursor, &old[m - 1].cursor);
+                (ends || litryn_optimizer_same_cursor(&b->cursor, &old[m - 1].cursor));
+    const litryn_paragraph_reuse *r = b->reuse_staging;
+    const reuse_entry *staged = r->entries.data;
     size_t made_lines = 0;
     for (size_t i = 0; same && i < n; ++i)
     {
         const litryn_paragraph_optimizer_paragraph *made = &ps[p + i];
+        /* None floored, or, one paragraph for one, floored as the last one was: a widow rule that
+         * moved it whole to the next region moved it there before too, its lines compared below. */
+        const reuse_entry *e = r->entries.length > p + i ? &staged[p + i] : NULL;
         same = made->input_paragraph == p + i && made->first_line == old->first_line + made_lines &&
-               made->floor_reason == LITRYN_PARAGRAPH_KEEP_NONE;
+               (made->floor_reason == LITRYN_PARAGRAPH_KEEP_NONE ||
+                (m == n && e && made->floor_reason == old[i].paragraph.floor_reason &&
+                 made->floor_cause == old[i].paragraph.floor_cause &&
+                 made->start_region_floor == old[i].paragraph.start_region_floor &&
+                 e->floor == old[i].floor && e->cut.line == old[i].cut.line &&
+                 e->cut.region == old[i].cut.region));
         made_lines += made->line_count;
     }
-    same = same && made_lines == old_lines;
+    same = same && (ends || made_lines == old_lines);
     const litryn_paragraph_optimizer_line *lines = b->result->lines.data;
     const reuse_line *last = (const reuse_line *)was->lines.data + old->first_line;
-    for (size_t i = 0; same && i < old_lines; ++i)
+    for (size_t i = 0; same && !ends && i < old_lines; ++i)
     {
         const litryn_paragraph_flow_line *x = &lines[old->first_line + i].flow;
         const litryn_paragraph_flow_line *y = &last[i].value.flow;
@@ -2187,9 +2199,8 @@ litryn_result litryn_optimizer_splice_finish(litryn_optimizer_builder *b, size_t
                x->below == y->below && x->lane == y->lane && x->area == y->area;
     }
     /* The staged entries the range made, ready, with their lines where the old ones stood. */
-    const litryn_paragraph_reuse *r = b->reuse_staging;
-    const reuse_entry *staged = r->entries.data;
-    same = same && r->entries.length == p + n && r->lines.length == old->first_line + old_lines;
+    same = same && r->entries.length == p + n &&
+           r->lines.length == old->first_line + (ends ? made_lines : old_lines);
     for (size_t i = 0; same && i < n; ++i)
     {
         same = staged[p + i].ready;
@@ -2201,10 +2212,12 @@ litryn_result litryn_optimizer_splice_finish(litryn_optimizer_builder *b, size_t
     }
     /* Its lines, read before the rest are staged: staging them grows the paragraphs. */
     b->splice_lines[0] = old->first_line;
-    b->splice_lines[1] = old->first_line + old_lines;
-    const size_t now = b->breaks.paragraph_count;
-    TRY(splice_range(b, p + n, now, p + m));
-    b->cursor = ((const reuse_entry *)was->entries.data)[was->entries.length - 1].cursor;
+    b->splice_lines[1] = old->first_line + made_lines;
+    if (!ends)
+    {
+        TRY(splice_range(b, p + n, b->breaks.paragraph_count, p + m));
+        b->cursor = ((const reuse_entry *)was->entries.data)[was->entries.length - 1].cursor;
+    }
     b->splice = LITRYN_PARAGRAPH_SPLICE_TAKEN;
     *spliced = true;
     return LITRYN_OK;

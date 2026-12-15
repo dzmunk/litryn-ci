@@ -1,4 +1,5 @@
 #include "authored_reuse.h"
+#include "hash_slot.h"
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
 #include "test.h"
@@ -1245,10 +1246,51 @@ static bool packed_records(void)
     return true;
 }
 
+/* Keys that differ only above their low half, as a locator's page above its slot in that page or
+ * a face above its glyph, spread over a table: half full, no key's probe passes 32 places. */
+static bool hash_slots(void)
+{
+    enum
+    {
+        SLOTS = 8192
+    };
+
+    static litryn_u64 table[SLOTS];
+
+    const struct
+    {
+        litryn_u64 high, low;
+    } shapes[] = {{256, 16}, {64, 64}, {16, 256}};
+
+    for (size_t s = 0; s < sizeof(shapes) / sizeof(*shapes); ++s)
+    {
+        memset(table, 0, sizeof(table));
+        size_t longest = 0;
+        for (litryn_u64 high = 1; high <= shapes[s].high; ++high)
+        {
+            for (litryn_u64 low = 0; low < shapes[s].low; ++low)
+            {
+                const litryn_u64 key = high << 32 | low;
+                size_t at = litryn_hash_slot(key, SLOTS - 1);
+                size_t probe = 1;
+                while (table[at])
+                {
+                    at = (at + 1) & (SLOTS - 1);
+                    ++probe;
+                }
+                table[at] = key;
+                longest = probe > longest ? probe : longest;
+            }
+        }
+        CHECK(longest <= 32);
+    }
+    return true;
+}
+
 int main(void)
 {
-    if (!presentation_flow() || !block_style_paragraphs() || !cases() || !exact_maps() ||
-        !invalid_utf8() || !suppliers() || !lifetime_failures() || !work() ||
+    if (!hash_slots() || !presentation_flow() || !block_style_paragraphs() || !cases() ||
+        !exact_maps() || !invalid_utf8() || !suppliers() || !lifetime_failures() || !work() ||
         !full_body_failures() || !depth_and_partial() || !document_defaults() || !packed_records())
     {
         return 1;

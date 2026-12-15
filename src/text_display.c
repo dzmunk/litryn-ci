@@ -1,3 +1,4 @@
+#include "hash_slot.h"
 #include "text_display_internal.h"
 #include "turn_map.h"
 #include <string.h>
@@ -77,7 +78,7 @@ static void uses_clear(litryn_u64 *table, size_t slots, const litryn_u64 *uses, 
 {
     for (size_t k = 0; k < use_count; ++k)
     {
-        size_t at = (size_t)((uses[k] * UINT64_C(0x9e3779b97f4a7c15)) >> 17) & (slots - 1);
+        size_t at = litryn_hash_slot(uses[k], slots - 1);
         while (table[at] != uses[k])
         {
             at = (at + 1) & (slots - 1);
@@ -107,7 +108,7 @@ static bool uses_add(const litryn_text_draw *draws, const litryn_text_display_ch
         }
         /* A face is at least 1, so no key is zero, the empty slot. */
         const litryn_u64 key = (litryn_u64)d.geometry.face.value << 32 | d.geometry.glyph;
-        size_t at = (size_t)((key * UINT64_C(0x9e3779b97f4a7c15)) >> 17) & (slots - 1);
+        size_t at = litryn_hash_slot(key, slots - 1);
         while (table[at] && table[at] != key)
         {
             at = (at + 1) & (slots - 1);

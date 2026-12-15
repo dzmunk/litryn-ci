@@ -65,6 +65,9 @@ typedef struct builder
     litryn_publishing_flow_view flow;
     litryn_publishing_view model;
     size_t *frame_order;
+    /* Each frame's columns in the flow's order: the first (SIZE_MAX for none) of each frame, then
+     * the next of each column. */
+    size_t *frame_column, *next_column;
     bool threaded;
     litryn_block_layout_view blocks;
     litryn_line_geometry_view geometry;
@@ -1994,6 +1997,16 @@ static litryn_result build_thread(builder *b)
         }
         b->frame_order[j] = i;
     }
+    for (size_t i = 0; i < b->model.frame_count; ++i)
+    {
+        b->frame_column[i] = SIZE_MAX;
+    }
+    for (size_t ci = b->flow.column_count; ci-- > 0;)
+    {
+        const size_t frame = b->flow.columns[ci].box.frame; /* thread_topology checked it. */
+        b->next_column[ci] = b->frame_column[frame];
+        b->frame_column[frame] = ci;
+    }
     litryn_glyph_geometry_view *v = &b->result->view;
     size_t output_line = 0;
     size_t next_frame = 0;
@@ -2016,13 +2029,9 @@ static litryn_result build_thread(builder *b)
             {
                 continue;
             }
-            for (size_t ci = 0; ci < b->flow.column_count; ++ci)
+            for (size_t ci = b->frame_column[frame]; ci != SIZE_MAX; ci = b->next_column[ci])
             {
                 const litryn_publishing_flow_column *column = &b->flow.columns[ci];
-                if (column->box.frame != frame)
-                {
-                    continue;
-                }
                 const size_t column_first = output_line;
                 for (size_t i = 0; i < column->line_count; ++i)
                 {
@@ -2252,6 +2261,16 @@ litryn_result litryn_glyph_geometry_build(litryn_allocator a,
     {
         status = allocate(a, b.model.frame_count, sizeof(*b.frame_order), _Alignof(size_t),
                           (void **)&b.frame_order);
+        if (status == LITRYN_OK)
+        {
+            status = allocate(a, b.model.frame_count, sizeof(*b.frame_column), _Alignof(size_t),
+                              (void **)&b.frame_column);
+        }
+        if (status == LITRYN_OK)
+        {
+            status = allocate(a, b.flow.column_count, sizeof(*b.next_column), _Alignof(size_t),
+                              (void **)&b.next_column);
+        }
         if (status != LITRYN_OK)
         {
             goto done;
@@ -2269,6 +2288,10 @@ done:
     litryn_deallocate(a, b.line_path, b.result ? b.result->view.line_count * sizeof(size_t) : 0,
                       _Alignof(size_t));
     litryn_deallocate(a, b.frame_order, b.model.frame_count * sizeof(*b.frame_order),
+                      _Alignof(size_t));
+    litryn_deallocate(a, b.frame_column, b.model.frame_count * sizeof(*b.frame_column),
+                      _Alignof(size_t));
+    litryn_deallocate(a, b.next_column, b.flow.column_count * sizeof(*b.next_column),
                       _Alignof(size_t));
     litryn_deallocate(a, b.facts, b.fact_capacity * sizeof(*b.facts), _Alignof(cluster_fact));
     litryn_vector_destroy(&b.spanning);

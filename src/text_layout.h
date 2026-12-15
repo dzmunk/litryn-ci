@@ -378,6 +378,8 @@ typedef struct litryn_text_layout_report
     size_t line_usage_count, provider_calls, total_shaper_calls;
     litryn_composition_line_usage line_usage[LITRYN_COMPOSITION_DIAGNOSTIC_LINES];
     size_t expanded_fragments, tracked_pairs, optical_edges, overfull_lines;
+    /* Lines whose geometry the last layout's gave (litryn_line_geometry_request.previous). */
+    size_t geometry_carried_lines;
     /* unavailable_language_spans: the spans of hyphenating paragraphs in a language with no
      * patterns, kept paragraphs' too, set unhyphenated; unpatterned_runs the runs they form in
      * their paragraphs where the release has no patterns for the language, the first runs' text

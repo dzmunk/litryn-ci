@@ -63,6 +63,13 @@ const INSERTS = [
     ['equation', { item: hook('menu.equation') }, /words\.Q\n\n\\equation\{\}/],
     ['tab', { item: hook('menu.tab') }, /words\.Q\\tab\n/],
     ['code', { item: hook('insert.code'), select: true }, /words\.\\verb\{Q\}/],
+    // A title opens the text, the caret in it; a date is written as text unless it updates.
+    ['title', { item: hook('menu.title') }, /\{\n\\title\{\}\n\nFirst paragraph has words\.Q/],
+    [
+        'date',
+        { item: hook('menu.date'), then: hook('date.insert') },
+        /words\.Q[A-Z][a-z]+ \d{1,2}, \d{4}\n/,
+    ],
 ];
 let stage = 'start';
 try {
@@ -133,6 +140,7 @@ try {
             else {
                 await click(hook('menu.insert'));
                 await click(how.item);
+                if (how.then) await click(how.then);
             }
             await until((s) => expected.test(s.projection), 15000).catch(async () => {
                 throw Error(

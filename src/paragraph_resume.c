@@ -462,6 +462,9 @@ static void opportunities_differ(const litryn_optimizer_resume *r, const litryn_
     }
 }
 
+/* A hyphenation point as its edges read it: where it breaks, not how far its word runs (an edge
+ * reads its word's start only within its own line, litryn_optimizer_zone_start, and a state's
+ * line takes its word from this search's candidate, resume_states and take_state). */
 static void hyphens_differ(const litryn_optimizer_resume *r, const builder *b, size_t *at)
 {
     const litryn_hyphenation_candidate *was = r->hyphens.data;
@@ -471,19 +474,19 @@ static void hyphens_differ(const litryn_optimizer_resume *r, const builder *b, s
     {
         const litryn_hyphenation_candidate *x = &was[i];
         const litryn_hyphenation_candidate *y = &now[i];
-        if (x->paragraph != y->paragraph || x->span != y->span || x->word_start != y->word_start ||
-            x->word_length != y->word_length || x->logical_boundary != y->logical_boundary)
+        if (x->paragraph != y->paragraph || x->span != y->span ||
+            x->logical_boundary != y->logical_boundary)
         {
-            *at = minimum(*at, minimum(x->word_start, y->word_start));
+            *at = minimum(*at, minimum(x->logical_boundary, y->logical_boundary));
         }
     }
     for (size_t i = n; i < r->hyphens.length; ++i)
     {
-        *at = minimum(*at, was[i].word_start);
+        *at = minimum(*at, was[i].logical_boundary);
     }
     for (size_t i = n; i < b->hyphen_count; ++i)
     {
-        *at = minimum(*at, now[i].word_start);
+        *at = minimum(*at, now[i].logical_boundary);
     }
 }
 
@@ -528,7 +531,6 @@ static bool same_candidate(const kept_candidate *x, const candidate *y)
            a->logical_start == c->logical_start && a->visible_end == c->visible_end &&
            a->consumed_boundary == c->consumed_boundary && a->end == c->end &&
            a->source == c->source && a->source_index == c->source_index &&
-           a->word_start == c->word_start && a->word_length == c->word_length &&
            a->continuation == c->continuation;
 }
 
@@ -779,18 +781,16 @@ static void hyphens_tail(const litryn_optimizer_resume *r, const builder *b, con
         const litryn_hyphenation_candidate *x = &was[a - i];
         const litryn_hyphenation_candidate *y = &now[z - i];
         if (x->paragraph != y->paragraph || y->span != x->span + span ||
-            y->word_start != x->word_start + d->bytes || x->word_length != y->word_length ||
             y->logical_boundary != x->logical_boundary + d->bytes)
         {
-            later(last, y->word_start + y->word_length, x->word_start + x->word_length, d->bytes);
+            later(last, y->logical_boundary, x->logical_boundary, d->bytes);
             return;
         }
     }
     if (a != z)
     {
         const litryn_hyphenation_candidate *e = a < z ? &now[z - n - 1] : &was[a - n - 1];
-        later(last, a < z ? e->word_start + e->word_length : 0,
-              a < z ? 0 : e->word_start + e->word_length, d->bytes);
+        later(last, a < z ? e->logical_boundary : 0, a < z ? 0 : e->logical_boundary, d->bytes);
     }
 }
 
@@ -841,9 +841,7 @@ static bool same_candidate_moved(const kept_candidate *x, const candidate *y,
            c->consumed_boundary == a->consumed_boundary + d->bytes && a->end == c->end &&
            a->source == c->source &&
            c->source_index == a->source_index + (automatic ? d->hyphens : d->opportunities) &&
-           (automatic ? c->word_start == a->word_start + d->bytes
-                      : a->word_start == c->word_start) &&
-           a->word_length == c->word_length && a->continuation == c->continuation;
+           a->continuation == c->continuation;
 }
 
 /* Where the edit's inputs end and the candidates from which every one, and every input its edges

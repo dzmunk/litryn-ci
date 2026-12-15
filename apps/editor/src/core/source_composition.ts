@@ -43,7 +43,8 @@ function begin(c: Composing, event: Event) {
         cancel(c);
         return;
     }
-    if (deps.session.busy || deps.session.pending.length) {
+    const { busy, pending, following } = deps.session;
+    if (busy || pending.length || following.length || deps.input.active) {
         deps.message(say('session.typing-backlog'));
         return;
     }

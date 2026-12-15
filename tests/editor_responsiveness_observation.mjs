@@ -19,7 +19,8 @@ export function endpoints(o, expected) {
     const acknowledged =
         same(o.document, expected.document) &&
         same(o.revision, expected.revision) &&
-        o.model === expected.source;
+        o.model === true &&
+        o.expectedSource === expected.source;
     const publication =
         acknowledged &&
         o.active === true &&
@@ -46,8 +47,26 @@ export function endpoints(o, expected) {
 
 // Evaluated in the top Window. All timestamps use that Window's clock; iframe
 // marks remain raw and retain their own timeOrigin. No Worker clock subtraction.
+// `model` says whether the editor's document is the source the driver expects
+// (`litrynExpectedSource`, sent once per source), or null with none: a poll never
+// copies the whole source out of the page. The comparison is made once per document
+// state, in a cache the usable-frame probe shares, so polls cost the page little
+// while an edit lands.
 export function observe() {
     const d = JSON.parse(document.querySelector('#diagnostics').textContent);
+    const expected = window.litrynExpectedSource,
+        doc = document.querySelector('.cm-content')?.cmTile?.root?.view.state.doc;
+    let model = null;
+    if (typeof expected === 'string') {
+        const c = window.litrynModelCheck;
+        if (!c || c.doc !== doc || c.source !== expected)
+            window.litrynModelCheck = {
+                doc,
+                source: expected,
+                matches: !!doc && doc.length === expected.length && doc.toString() === expected,
+            };
+        model = window.litrynModelCheck.matches;
+    }
     const f = document.querySelector('#native-frame'),
         p = f?.contentWindow?.litrynPreview;
     const caret = f?.contentDocument?.querySelector('[data-native-edit=caret]');
@@ -57,7 +76,7 @@ export function observe() {
         document: d.document,
         revision: d.revision,
         queue: d.queue,
-        model: document.querySelector('.cm-content')?.cmTile?.root?.view.state.doc.toString(),
+        model,
         identity: p?.identity,
         // Not a wait for the current page: what the page shows, measured.
         active: p?.isActive() === true,
@@ -86,7 +105,6 @@ export function armUsableFrame(armed) {
     m.usable = null;
     m.usableArmed = armed;
     m.usableTicks = 0;
-    m.usableDoc = undefined;
     const tick = (frameTime) => {
         const a = m.usableArmed,
             callbackAt = performance.now();
@@ -100,15 +118,18 @@ export function armUsableFrame(armed) {
             p = f?.contentWindow?.litrynPreview,
             doc = document.querySelector('.cm-content')?.cmTile?.root?.view.state.doc;
         // A frame's probe stays cheap: the source is compared once per document state (states
-        // are immutable), and only when its length matches.
-        if (doc !== m.usableDoc) {
-            m.usableDoc = doc;
-            m.usableModel = !!doc && doc.length === a.source.length && doc.toString() === a.source;
-        }
+        // are immutable), and only when its length matches, in the cache observe() shares.
+        const c = window.litrynModelCheck;
+        if (!c || c.doc !== doc || c.source !== a.source)
+            window.litrynModelCheck = {
+                doc,
+                source: a.source,
+                matches: !!doc && doc.length === a.source.length && doc.toString() === a.source,
+            };
         const revealed =
             !a.reveal || m.secondary.some((r) => r.route === 'reveal' && r.start >= a.after);
         // Not a wait for the current page: what the page shows, measured.
-        if (p?.isActive() === true && m.usableModel && revealed) {
+        if (p?.isActive() === true && window.litrynModelCheck.matches && revealed) {
             const id = p.identity,
                 c = p.commandSelection(p.publication),
                 caret = f.contentDocument?.querySelector('[data-native-edit=caret]');

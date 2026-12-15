@@ -128,6 +128,26 @@ test('a range read before is read again once another one was being read', async 
     assert.equal(c.formats.shown, 'ready');
 });
 
+test('a format read the session put off is made once it is free, never dropped', async () => {
+    // A page installed while the session reads (its panels' reads after a new page frame), or a
+    // format command pressed then, asks for its states: they are read when the read ends, and
+    // the ask settles only then, so the command acts on them rather than being refused.
+    const c = await completing(commandsOver, true);
+    const release = c.holding();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    let settled = false;
+    const asked = c.input.refreshFormats(true).then(() => (settled = true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(c.reads(), 0, 'nothing is read while the session reads');
+    assert.equal(settled, false, 'the ask waits for the read');
+    release();
+    await asked;
+    const read = c.reads();
+    assert.equal(read > 0, true, 'read once the session is free, before the ask settles');
+    await c.input.refreshFormats(true);
+    assert.equal(c.reads(), read, 'and not again for the same selection');
+});
+
 test('Emphasis at a caret pressed while a read holds the session goes with the next text, whatever reads next', async () => {
     const c = await completing(commandsOver, true);
     // A panel reads the page; the command waits for it, and behind the command another read waits

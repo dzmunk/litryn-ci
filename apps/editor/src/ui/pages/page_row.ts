@@ -70,6 +70,33 @@ function groupHead(graph: PublishingState, index: number) {
     return head;
 }
 
+/** What page `index`'s row shows: its row is built again only when this changes. Text typed on
+ * a page changes none of it. */
+export function rowKey(
+    graph: PublishingState,
+    index: number,
+    decorationsOf: (graph: PublishingState, owner: string) => string[] | null,
+) {
+    const page = graph.pages[index]!;
+    const flow = page.flow === null ? null : graph.flows[page.flow]!.id;
+    const producer = producerOf(graph, index);
+    let run = 0;
+    if (index === 0 || producerOf(graph, index - 1) !== producer)
+        while (index + run < graph.pages.length && producerOf(graph, index + run) === producer)
+            ++run;
+    const objects = [graph.frames, graph.images, graph.graphics].map((list) =>
+        list.filter((o) => o.page === index).map((o) => o.lengths),
+    );
+    return JSON.stringify([
+        index,
+        page,
+        flow === null ? null : producerName(graph, flow),
+        run ? [producerName(graph, producer), run] : null,
+        objects,
+        decorationsOf(graph, flow ?? page.id),
+    ]);
+}
+
 /** Page `index`'s row and its button, read-only where a paginate, a break or a spread made it;
  * `decorationsOf` names the decorations of a page or paginate by id. */
 export function pageRow(

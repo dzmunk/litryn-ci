@@ -405,9 +405,63 @@ static litryn_result own_text(builder *b, size_t *text_owner, size_t *text_candi
     return LITRYN_OK;
 }
 
-/* Its `protrusion-amounts` table, held by digest where it is written (an inherited one is). */
+/* Its `align: outside` or `inside` by the side of the page its text stands on (LANGUAGE "Inside
+ * and outside"), which only text set again for each page knows as it is composed: a header's, a
+ * footer's and an artwork's. Running text's, whose pages follow its lines, is not implemented. */
+litryn_result litryn_typography_page_side(builder *b, bool *known, bool *left)
+{
+    litryn_publishing_view view;
+    TRY(litryn_publishing_get(b->request->publishing, &view));
+    const size_t instance = view.stories[b->request->story].instance;
+    *known = instance != 0;
+    *left = instance &&
+            view.pages[view.instances[instance - 1].page].side == LITRYN_PUBLISHING_SIDE_LEFT;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_typography_spine_align(builder *b, litryn_authored_handle value,
+                                            unsigned char *align)
+{
+    if (*align < LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE)
+    {
+        return LITRYN_OK;
+    }
+    bool known = false;
+    bool left = false;
+    TRY(litryn_typography_page_side(b, &known, &left));
+    *align = (*align == LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE) != left ? 2 : 0;
+    return known
+               ? LITRYN_OK
+               : refuse(b, LITRYN_TYPOGRAPHY_ALIGN_SPINE, value, LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
+}
+
+static litryn_result composition_side(builder *b, litryn_composition_resolution *out)
+{
+    litryn_composition_spec *s = &out->spec;
+    if (out->outcome != LITRYN_DOCUMENT_CONFIG_RESOLVED ||
+        (s->placement != LITRYN_COMPOSITION_PLACE_OUTSIDE &&
+         s->placement != LITRYN_COMPOSITION_PLACE_INSIDE))
+    {
+        return LITRYN_OK;
+    }
+    bool known = false;
+    TRY(litryn_typography_page_side(b, &known, &s->left_page));
+    if (known)
+    {
+        return LITRYN_OK;
+    }
+    s->placement = LITRYN_COMPOSITION_PLACE_START;
+    const litryn_authored_handle written = out->values[LITRYN_COMPOSITION_ALIGNMENT];
+    return litryn_authored_handle_is_valid(written)
+               ? refuse(b, LITRYN_TYPOGRAPHY_ALIGN_SPINE, written, LITRYN_TYPOGRAPHY_PROPERTY_COUNT)
+               : LITRYN_OK;
+}
+
+/* Its `protrusion-amounts` table, held by digest where it is written (an inherited one is), and
+ * its page's side. */
 static litryn_result composition_amounts(builder *b, litryn_composition_resolution *out)
 {
+    TRY(composition_side(b, out));
     return out->outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED
                ? litryn_composition_amounts_intern(b->result->allocator, out, b->budget,
                                                    &b->result->store->protrusion)

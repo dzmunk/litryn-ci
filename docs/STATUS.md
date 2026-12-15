@@ -54,6 +54,7 @@ the engine cannot build is refused where written.
 | Anchored objects at top or bottom | partial | [LANGUAGE](LANGUAGE.md) "Anchored objects" | not in text with footnotes, table header or footer rows, split or spanning paragraphs, the baseline grid, or balancing columns (3096); not in a table's cell (3419); a table at the top or bottom |
 | Objects in text | partial | [LANGUAGE](LANGUAGE.md) "Anchored objects" | a wrap on an object in its line (3308), a figure or a table (3351) |
 | Tables anchored other than above | not built | [LANGUAGE](LANGUAGE.md) "Tables" | refused at `anchor` |
+| `align: outside` and `inside` in running text | not built | [LANGUAGE](LANGUAGE.md#inside-outside) | on a paragraph, figure, table, equation or object in running text: 3432 at the value, the default standing in; a header's, a footer's and an artwork's text take them |
 | Drop cap: caret height at the cap | not built | [EDITOR_APP](EDITOR_APP.md#structure-on-the-page) | the caret takes its first line's height |
 | Lua results of other kinds | partial | [LANGUAGE](LANGUAGE.md) §9 | a result other than a number's in a Content option, a style, or a field other than a colour or paint field (refused at the call) |
 | Unequal-measure stories with no wrap | not built | [ROADMAP](ROADMAP.md) "Language rulings" | refused |
@@ -74,7 +75,7 @@ The engine implements the frozen language of [LANGUAGE](LANGUAGE.md) and [FRONTE
 | Angles | works | [PUBLISHING](PUBLISHING.md#exact-values) | `deg` makes an Angle; rotations and gradient `angle` take only an Angle, every other field refuses one where written; Lua passes rotation as degrees |
 | Literal groups, `\verb`, `\verbatim` | works | [LANGUAGE](LANGUAGE.md) "Literal text" | In JetBrains Mono at 0.85em, read only when a document has code; `\verb` shows a tab as one space; literal inputs edited in Source; inline code is hyphenated; Source highlights literal groups only after a name or in options |
 | Numbered elements | works | [LANGUAGE](LANGUAGE.md) §8 "Numbered elements" | Numbered by default where the number is presented; items and notes take ids and are `\ref` and page-reference targets; `contents: false` on headings, figures and tables; equations take `anchor: above`, `align`, `span` (a number with `align: end` 3345); every counter's `start` 1–4294967295 |
-| One spelling per concept | works | [LANGUAGE](LANGUAGE.md) §5 | `inside` and `outside` are the binding-relative sides for `margin:`, `anchor:` and `wrap-side:`; a line record's `position: inside \| center \| outside` says where a stroke stands, and `align` only where text or a box stands across its measure |
+| One spelling per concept | works | [LANGUAGE](LANGUAGE.md) §5 | `inside`/`outside`: the sides by the spine (a right page's unbound) for `margin:`, `bleed:`, `slug:`, `anchor:`, `wrap-side:`, `wrap-gap:`; a line's `position:` says where a stroke stands; `align` only where text or a box stands across its measure |
 | Reserved command names | works | [LANGUAGE](LANGUAGE.md) §12 "Names" | One list, every built-in command (`\tab` and `\blankline` among them) and the planned names, refuses a `\command`, `\artwork` or outline `\let` so named |
 | Command subjects | works | [LANGUAGE](LANGUAGE.md) §3 "The command rule" | A subject is written first or by its one name (`id`, `name`, `to`, the applied value's name); lowering reads both alike. Twice 3330, a second unnamed value 3314; the editor writes the short form |
 | Root admits declarations only | works | [PUBLISHING](PUBLISHING.md#the-root) | Root text and bare Content are located diagnostics (3006), decided without executing anything |
@@ -159,6 +160,9 @@ Objects anchored in text, text wrap, shaped, aligned, growing and path frames, t
 | Spreads and document layers | works | [LANGUAGE](LANGUAGE.md) §7 | 3054, 3055; per-layer Hide and Lock; moving content to a layer only in Source; dropping onto a layer and part-row actions not built; a paginate's text ignores Hide |
 | Optional page ids | works | [PUBLISHING](PUBLISHING.md#paginate-and-page-order) | `@paginateN`, `@pageN`, `@@paginateN/k`; pages are no `\ref` target; SDK client refuses `@` ids; after Undo of a page move the chosen page stays |
 | Master pages, Detach, mask tool | works | [PUBLISHING](PUBLISHING.md#source-authoring-assistance) | Detach refuses `not-copyable`, `decoration-order`, `layered` cases (decoration with inputs, a Lua command call) |
+| Dates | works | [LANGUAGE](LANGUAGE.md#today) | `\today(format)`: `\document(date:)`, else `--date`, `SOURCE_DATE_EPOCH` or today; CLDR names, else ISO; `doc.today()`; Insert › Date… |
+| Title and author | works | [LANGUAGE](LANGUAGE.md#title-author) | `\title`, `\author`: the PDF's title and author unless written; `\ref(\title)`; Insert › Title; Report and Book starters |
+| Headers and footers | works | [LANGUAGE](LANGUAGE.md#headers-and-footers) | `header:`, `footer:` by page; `area:`, `align:` in them; Insert › Page Number, Header, Footer; Properties › Header and footer |
 
 ### Open defects
 
@@ -325,6 +329,7 @@ The editor is a canvas-first page editor over one authoritative source and journ
 | Capability | State | Contract | Pending, refused or broken |
 | --- | --- | --- | --- |
 | Workspace shell | works | [EDITOR_APP](EDITOR_APP.md#workspace-rebuild) | not built: the dock's other tabs, the tools rail, the Review workspace, the palette |
+| Typing in a header or footer on the page | not built | [EDITOR_APP](EDITOR_APP.md#gui-controls) | its text takes no caret on the page; it is written in Properties › Header and footer or in Source |
 | Workspace rebuild | partial | [EDITOR_APP](EDITOR_APP.md#workspace-rebuild) | not built: the rest of Properties, the left panels, Review, the dialogs, the finish; the second review not held |
 | Properties with nothing selected | partial | [EDITOR_APP](EDITOR_APP.md#workspace-rebuild) | the page's numbering and paginate page box, the document, paper and output, composition and layers; not built: decorations and page order |
 | Properties for text | partial | [EDITOR_APP](EDITOR_APP.md#workspace-rebuild), [GUI controls](EDITOR_APP.md#gui-controls) | sections by task, Enabled switches; not built: box switch, number fields; several paragraphs read, not written; refused: a scope holding other paragraphs, a fill naming no colour (3325), a numbering style setting nothing (3280); a caret in markup shows none |

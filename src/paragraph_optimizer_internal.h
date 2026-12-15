@@ -716,12 +716,13 @@ typedef struct litryn_optimizer_resume_taken
  * kept search, which had one. */
 bool litryn_optimizer_resumption_prefixed(const litryn_optimizer_resumption *, size_t state);
 
-/* How far into its paragraph the edges ending at a candidate read: its line and hyphenated word,
- * its patch and the prefixes its states begin their next lines with. */
+/* How far into its paragraph the edges ending at a candidate read: its line, its patch and the
+ * prefixes its states begin their next lines with. A hyphenation break's word is read only within
+ * the line (where it starts, for hyphenate-zone), never how far it runs. */
 size_t litryn_optimizer_fast_reach(const litryn_optimizer_builder *,
                                    const litryn_optimizer_candidate *);
-/* The earliest byte the edges starting or ending at a candidate read: its break, hyphenated word,
- * patch and its states' prefixes. */
+/* The earliest byte the edges starting or ending at a candidate read: its break, patch and its
+ * states' prefixes. */
 size_t litryn_optimizer_fast_back(const litryn_optimizer_builder *,
                                   const litryn_optimizer_candidate *);
 void litryn_optimizer_resume_destroy(litryn_optimizer_resume *);

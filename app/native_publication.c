@@ -320,6 +320,7 @@ static litryn_result report_add(litryn_native_report *total, const litryn_native
     }
     TRY(add_size(&total->bounds.calls, child->bounds.calls));
     TRY(add_size(&total->regions, child->regions));
+    TRY(add_size(&total->edge_targets, child->edge_targets));
     TRY(add_size(&total->query_bytes, child->query_bytes));
     TRY(add_size(&total->projection.bytes, child->projection.bytes));
     TRY(add_size(&total->projection.records, child->projection.records));
@@ -1633,6 +1634,7 @@ static litryn_result produce(litryn_native_publication *p,
         }
         if (r == LITRYN_OK)
         {
+            report->native.edge_targets = child.interaction.edge_targets;
             r = capture_debit(&report->capture_remaining, &report->projection_remaining, &input,
                               &child, &report->native);
         }

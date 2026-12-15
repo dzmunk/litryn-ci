@@ -8,8 +8,6 @@ typedef struct litryn_discretionary_intrinsic_request
 {
     size_t paragraph, boundary, trigger_start, trigger_length;
     litryn_line_discretionary_trigger trigger;
-    bool has_word_context;
-    size_t word_start, word_length;
     const litryn_typesetting_view *text;
     const unsigned char *logical_utf8;
     size_t logical_length;

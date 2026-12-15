@@ -34,6 +34,9 @@ typedef struct litryn_native_edit_capture
     size_t sources_kept; /* Segments placed from the last capture's chunks (diagnostic). */
     size_t lines_passed; /* Moved lines whose cells were the last capture's (diagnostic). */
     size_t word_bytes, word_boundaries, word_visits;
+    /* Targets whose word and sentence edges were read: with reuse, those the cells hold and the
+     * other targets of their paragraphs; from nothing, every target, for each of the two. */
+    size_t edge_targets;
     /* Every text target with cells had its word edges classified: only then may a later capture
      * keep the edges of cells it copies from this one. */
     bool words_complete;
@@ -139,7 +142,9 @@ typedef struct litryn_page_semantics
  * records changed, every later source position moved by `source` (wrapping), the targets and
  * components the last capture's. A matched page none of whose lines is the paragraph's and none
  * of whose items is one of its items (here [first_item, first_item + item_count)) is that page
- * moved, read nowhere: its items part is copied without comparing its items. */
+ * moved, read nowhere: its items part is copied without comparing its items. A page after the
+ * paragraphs is so only when their lines kept their places (`later`): else its lines may start
+ * elsewhere in the text. */
 typedef struct litryn_page_semantics_local
 {
     /* Paragraphs [paragraph, paragraph + count), items [first_item, first_item + item_count) of
@@ -147,6 +152,7 @@ typedef struct litryn_page_semantics_local
      * (modular). */
     size_t paragraph, count, first_item, item_count;
     size_t source, targets;
+    bool later;
 } litryn_page_semantics_local;
 
 typedef struct litryn_page_semantics_previous

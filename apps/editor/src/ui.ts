@@ -1,12 +1,11 @@
 import { $, encoder } from './dom';
 import { writeField } from './form_draft';
 import type { EditorPorts } from './editor_ports';
-import { problemName } from './core/problem_names';
 import type { KeyContext } from './commands/keymap';
 import type { ZoomChoice } from './commands/registry';
 import { fitPageScale, zoomBounded } from './ui/canvas/page_scale';
 import { createPinch, keepCaret, keepPoint } from './ui/canvas/pinch';
-import { problemRow } from './ui/shell/problem_row';
+import { statusLists } from './status_lists';
 import { declaredCommands } from './ui/shell/declared_commands';
 import type { Example, Starter } from './ui/dialogs/example_list';
 import { installIcons } from './ui/kit/icons';
@@ -170,6 +169,11 @@ export function createUi(
         declared,
         redraw: () => status(),
     };
+    const statusList = statusLists(
+        $('problem-list'),
+        $<HTMLSelectElement>('diagnostic-line'),
+        problemPorts,
+    );
     function statusNow() {
         ports.mirror();
         syncMenuFrame();
@@ -253,36 +257,7 @@ export function createUi(
                 : 'Trust and run this document';
         if (trust.textContent !== trustLabel) trust.textContent = trustLabel;
         // Undo and Redo's enabled state is the menus', from the store (edit.undo's spec).
-        $('problem-list').textContent =
-            ports.current.diagnostic ||
-            (ports.current.preview === 'outdated'
-                ? say(
-                      ports.current.renderStatus === 2
-                          ? 'editor.needs-memory'
-                          : 'editor.pages-failed',
-                  )
-                : ports.current.problems?.length
-                  ? '' // Its rows follow: never "no problems" beside them.
-                  : say('editor.no-problems'));
-        if (!ports.pending.length && !ports.sourceComposition)
-            for (const p of ports.current.problems || [])
-                $('problem-list').append(...problemRow(p, problemName(p), problemPorts));
-        const lineSelect = $<HTMLSelectElement>('diagnostic-line');
-        const lineKey =
-            ports.current.document + ':' + ports.current.revision + ':' + ports.current.preview;
-        if (lineSelect.dataset.revision !== lineKey) {
-            const selected = lineSelect.value;
-            lineSelect.replaceChildren();
-            for (const row of ports.current.usage.lineDetails) {
-                const option = document.createElement('option');
-                option.value = String(row.line);
-                option.textContent = `Line ${row.line + 1}, page ${row.page + 1}`;
-                lineSelect.append(option);
-            }
-            lineSelect.value = selected || '0';
-            if (lineSelect.selectedIndex < 0) lineSelect.selectedIndex = 0;
-            lineSelect.dataset.revision = lineKey;
-        }
+        statusList.show(ports.current, !ports.pending.length && !ports.sourceComposition);
         showLineFacts();
         $('diagnostics').textContent = JSON.stringify(
             {

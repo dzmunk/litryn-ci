@@ -210,6 +210,7 @@ typedef struct litryn_native_report
     litryn_evaluated_work projection;
     litryn_inspection_work inspection;
     size_t inspection_capture_visits, gap_visits;
+    size_t edge_targets; /* litryn_native_edit_capture.edge_targets. */
     /* CPU microseconds of the worker's thread (litryn_native_cpu_now): semantic preview, shaping,
      * linebreak,
      * discovery, selection/replay, geometry, display capture, outlines, inspection, serialization.
@@ -436,6 +437,9 @@ typedef struct litryn_native_presentation
      * no paragraph has a box. A line standing apart from the boxes (an object at its column's top
      * or bottom, a margin note) is true in line_apart: a run's part passes over it. */
     litryn_vector boxes, box_runs, line_runs, line_apart;
+    /* Whether a line outside a footnote area stands in a box run: such a run can span pages,
+     * where a footnote area's is its page's own. */
+    bool text_boxed;
     /* The lists its boxes name (litryn_paragraph_box_translate), its own, so a retained
      * presentation's boxes outlive the typography that read them. */
     litryn_stop_table stops;

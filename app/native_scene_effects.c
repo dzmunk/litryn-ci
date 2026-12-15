@@ -2,6 +2,7 @@
  * cache. */
 #include "effect_raster.h"
 #include "glyph_geometry.h"
+#include "hash_slot.h"
 #include "integer_ratio.h"
 #include "native_scene_internal.h"
 #include "png_header.h"
@@ -148,9 +149,8 @@ static const litryn_glyph_geometry_line *scene_line(const litryn_native_scene *s
 static litryn_result glyph_find(shade_text *x, size_t story, litryn_u64 face, litryn_u32 glyph,
                                 glyph_entry **out)
 {
-    size_t at = (size_t)(((story * UINT64_C(0x9e3779b97f4a7c15)) ^ (face << 32) ^ glyph) *
-                         UINT64_C(11400714819323198485)) &
-                (x->slots - 1);
+    size_t at = litryn_hash_slot((story * UINT64_C(0x9e3779b97f4a7c15)) ^ (face << 32) ^ glyph,
+                                 x->slots - 1);
     while (x->table[at].used && (x->table[at].story != story || x->table[at].face != face ||
                                  x->table[at].glyph != glyph))
     {

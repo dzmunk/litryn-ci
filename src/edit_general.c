@@ -170,9 +170,9 @@ static const char *const inline_names[] = {"format", "color", "nobreak", "link",
                                            "strong", "emph",  "strike",  "underline"};
 /* Commands that end the paragraph before them and start one after (LANGUAGE "Blocks inside a
  * paragraph"): a kept end stops at them. */
-static const char *const block_names[] = {"heading",  "block",    "quote",    "list",    "item",
-                                          "figure",   "caption",  "table",    "row",     "cell",
-                                          "equation", "verbatim", "contents", "endnotes"};
+static const char *const block_names[] = {
+    "heading", "block", "quote", "title", "author",   "list",     "item",     "figure",
+    "caption", "table", "row",   "cell",  "equation", "verbatim", "contents", "endnotes"};
 
 /* Whether `id` is a scope, and its parts. */
 static bool scope_of(const general_context *c, size_t id, const litryn_syntax_node_info *info,
@@ -225,8 +225,10 @@ static bool scope_of(const general_context *c, size_t id, const litryn_syntax_no
         item = kind == SCOPE_BLOCK && n == 4 && !memcmp(name, "item", 4);
         note = kind == SCOPE_BLOCK && ((n == 8 && !memcmp(name, "footnote", 8)) ||
                                        (n == 7 && !memcmp(name, "endnote", 7)));
-        flow = single || (kind == SCOPE_BLOCK && n == 5 &&
-                          (!memcmp(name, "block", 5) || !memcmp(name, "quote", 5)));
+        flow = single || (kind == SCOPE_BLOCK &&
+                          ((n == 5 && (!memcmp(name, "block", 5) || !memcmp(name, "quote", 5) ||
+                                       !memcmp(name, "title", 5))) ||
+                           (n == 6 && !memcmp(name, "author", 6))));
     }
     /* The body's opening token ends its header; its closing token, or the missing one, ends it. */
     const size_t open = first_child(c, body);
@@ -3234,8 +3236,8 @@ static litryn_result held_call_within(const general_context *c, size_t id, size_
              * field or a note's mark is part of the text it joins; any other call is a thing of
              * its own. */
             static const char *const inline_calls[] = {
-                "blankline", "break",       "space",      "newline",  "tab",    "verb",
-                "ref",       "page-number", "page-count", "footnote", "endnote"};
+                "blankline", "break",       "space",      "newline",  "tab",     "verb",
+                "ref",       "page-number", "page-count", "footnote", "endnote", "today"};
             char name[GENERAL_NAME];
             const size_t n = command_name(c, child, name);
             *out = !name_is(name, n, inline_calls, sizeof(inline_calls) / sizeof(*inline_calls)) &&

@@ -750,8 +750,8 @@ concat proof. Forced separator bytes stay outside visible display text.
 
 Discretionary policy requests distinguish authored SOFT_HYPHEN (a real nonempty
 trigger range which LEFT must consume) and AUTOMATIC_HYPHENATION (a zero-length
-anchor with validated whole-word context). Automatic transforms can insert a mark,
-change spelling on either side, or emit no mark. The generic service chooses no
+anchor inside a validated word, whose extent the policy is not given). Automatic
+transforms can insert a mark, change spelling on either side, or emit no mark. The generic service chooses no
 hyphen character and inserts no logical SHY. Its automatic mechanism is private to
 the composition engine; the standalone SHY entry remains tied to a real handoff.
 
@@ -1831,10 +1831,13 @@ its segments' furthest line from tolerance before fit-first.
 ## Resumed search
 
 A search's states at a candidate follow from the edges ending there, and an edge reads only its
-line's text and shaping, the patches at its two ends, its break's admission and its hyphenated
-word. A paragraph searched again after an edit therefore takes the states of its last search for
-every candidate whose edges read nothing the edit changed, and searches from the first one that
-did (`paragraph_resume.c`, `resume_states` in `paragraph_optimizer_fast.c`):
+line's text and shaping, the patches at its two ends and its break's admission. Of a hyphenated
+word it reads where the line breaks and, for `hyphenate-zone`, where the word starts within the
+line, never how far the word runs: a discretionary transform is decided by its boundary, trigger
+and runs alone, and a state's line takes its word from the search it is taken into. A paragraph
+searched again after an edit therefore takes the states of its last search for every candidate
+whose edges read nothing the edit changed, and searches from the first one that did
+(`paragraph_resume.c`, `resume_states` in `paragraph_optimizer_fast.c`):
 
 - **Kept.** After each successful search of a whole paragraph in the interactive index (the
   uniform route, the paragraph one mandatory segment) the plan store's staged generation keeps,
@@ -1844,8 +1847,8 @@ did (`paragraph_resume.c`, `resume_states` in `paragraph_optimizer_fast.c`):
   scoring), the search's own settings (pass, retirement, window, incoming totals, measures,
   indents, policies present), the paragraph's fields and its items and styled ranges without
   their places (`litryn_paragraph_resume_key`), and its scalars, graphemes, runs, clusters and
-  glyphs, break opportunities, hyphenation candidates and candidate lines, with how far into the
-  paragraph each candidate's edges read (its line, word, patch and the prefixes its states hold,
+  glyphs, break opportunities, hyphenation points and candidate lines, with how far into the
+  paragraph each candidate's edges read (its line, patch and the prefixes its states hold,
   `litryn_optimizer_fast_reach`), and every edge it scored, in order: its start state, its outcome
   (the slot among its candidate's states it was admitted to, a refusal by the tolerance pass, or a
   prune by the bound at the segment's end) and what its lines add to the start's totals. The
@@ -1902,6 +1905,25 @@ paragraph's start and every state must be equal, or the build is refused; plan r
 (`LITRYN_NATIVE_PLAN_REUSE=off`) keeps no store and so resumes nothing. `resumed_search`
 (`tests/test_paragraph_optimizer.c`) edits a paragraph in its middle, near its end, at its start
 and by a deletion under that control, each converging a few candidates after the edit.
+`resumed_long_word` types into a word hyphenated over ten lines: at its end the search takes
+every state of its earlier lines and composes less than a third of a search from the start; in its
+middle it takes those before the edit (and, in that word of one repeated alphabet, searches on to
+its end).
+
+Measured (15 December 2026, laptop, editor worker replay, instructions of each keystroke's
+publication, 16 A4 pages of Tinos, one letter a keystroke): typing a word with no spaces at the
+end of the last paragraph costs 25.1, 25.6, 29.2, 36.0 and 37.1 M at 10, 30, 100, 200 and 300
+letters, as typing words with spaces does (25.2, 25.6 and 28.0 M at 10, 30 and 100 letters);
+before the word's extent left the edges, 25.1, 26.2, 31.5, 53.7 and 56.9 M, since every line of
+the word was searched again on each keystroke. A word over about four lines (370 letters at that
+measure) is searched in a later tolerance pass of many more states: 75 M a letter at 400 letters
+(267 M before).
+
+Two known limits remain. A word over about four lines needs the last tolerance pass (about 700
+states where the first pass holds 50), 209 M on the keystroke that first needs it and 60–75 M a
+letter after. A letter typed in the middle of a long word gains little, since the search resumes
+at the edit but searches the word's later lines again: 50.5 to 43.4 M three quarters into a
+258-letter word, 47.5 to 46.2 M halfway.
 
 Measured (4 December 2026, second machine, editor worker, `justify-2000-three`: a 2000-word
 justified, hyphenated Tinos paragraph between two short ones; median edit-and-publish wall time of

@@ -10,7 +10,7 @@
 -- the chapters' format sets each title at the heading's next tab stop, and {{ and }} would write
 -- a brace. The captions' label-separator: puts a colon between label and text ("Figure 1.1:
 -- Depths at the weir."); the contents lists show the label alone.
-\document(font-size: 11pt, leading: 15pt, space-after: 6pt)
+\document(font-size: 11pt, leading: 15pt)
 
 \style(label, font-weight: 700, color: (r: 140, g: 30, b: 30))
 \style(for: \heading(level: 1), numbering: "Chapter {n}{tab}", label-style: label, break-before: page)
@@ -26,9 +26,9 @@
   fill: (r: 200, g: 150, b: 90))}
 
 \paginate(text){
-\contents(\figure(kind: plate), page-numbers: true)
+\contents(\figure(kind: plate))
 
-\contents(\figure, page-numbers: true)
+\contents(\figure)
 
 \heading{The river}
 

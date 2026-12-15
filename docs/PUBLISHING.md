@@ -121,8 +121,8 @@ source spans and editing tokens.
 - **Paper.** `size:` is exact (a millimetre is 5/127 inch); with `width:` or `height:` it is 3051.
   **Paper** writes or replaces `size:` in one step (None removes it), replacing a written `width:` and
   `height:` in the same edit, and a comment inside them refuses (3326).
-- **Insets.** An edge record naming an unknown edge or one edge twice, `inside` or `outside` without a
-  binding, or both those and `left` or `right`, is 3052. Properties writes one edge, adding the record
+- **Insets.** An edge record naming an unknown edge or one edge twice, or `inside` or `outside` beside
+  `left` or `right`, is 3052. Properties writes one edge, adding the record
   or splitting a single length into four edges. Document defaults reach each producer nearest first, records merging by edge and
   decorations by key, a decorations list replacing every key; an inherited `first:` does not apply to
   a designed page, and one written there is 3050.
@@ -378,15 +378,16 @@ copies it to the frames it adds.
   starts on a left page, a blank page `@blankN` inserted where needed; in text it waits for a generated
   page ending on a right page, one blank page inserted only when the text ends on the wrong side. Pages
   marks a spread's first page *spread* and the others *beside*.
-- **Sides.** With a binding every page has a side from its place in page order. `area: margins` and
-  `bleed` follow the side; a group, one transform for every page it reaches, may not take a box that
-  depends on the side (3053). Side breaks need a binding (3175); the blank page one inserts belongs to
-  the paginate, counts in numbering, paints nothing (no decorations or column rule), is never source and
-  warns of nothing. A page that a `break-before:` of `page`, `left` or `right` opens takes the
-  paginate's `first:` decorations; one a `\break` alone opens takes `left`, `right` or `rest`, since the
-  itemizer marks a paragraph whose break is a `\break`'s (`litryn_text_paragraph.written_break`).
-  Composition marks the occurrences a `break-before` opens and the blank ones
-  (`litryn_publishing_occurrences.marks`) through the flow report, speculation and the live session.
+- **Sides.** With a binding every page has a side from its place in page order. `area: margins`,
+  `header`, `footer` and `bleed` follow the side; a group, one transform for every page it reaches,
+  may not take a box that depends on the side (3053). Side breaks need a binding (3175); the blank
+  page one inserts belongs to the paginate, counts in numbering, paints nothing (no decorations or
+  column rule), is never source and warns of nothing. A page that a `break-before:` of `page`,
+  `left` or `right` opens takes the paginate's `first:` decorations; one a `\break` alone opens
+  takes `left`, `right` or `rest`, since the itemizer marks a paragraph whose break is a `\break`'s
+  (`litryn_text_paragraph.written_break`). Composition marks the occurrences a `break-before` opens
+  and the blank ones (`litryn_publishing_occurrences.marks`) through the flow report, speculation
+  and the live session.
 - **Numbering** (LANGUAGE §7): every page counts in page order, printed or not; letters and symbols
   repeat past their alphabet as a PDF page label does (27 is `aa`), and every PDF carries `/PageLabels`
   when any page is not numbered 1, 2, 3, …; misuse is 3056. Pages → Page numbering writes `numbering:`
@@ -1254,15 +1255,22 @@ copies; a retained story, several stories or any reordering builds its own.
   revision, publication and graph, has one pointer, and submits one checked transaction on release;
   nothing changes during motion. Source, graph or document replacement retires the controls and any
   pending gesture; a read never does (a press's own, the selection's typography read once typing
-  rests): the gesture goes on, and its transaction waits the read out; Enter or a double click into
-  a frame's text goes on too, and waits for a publication on its way to the page. While the canvas
-  has no current graph, handles from the last one stand inert; a press waits, shown busy, and takes
-  the object of the same key when a current graph arrives (an `#N` object only in a graph of the
-  same tree shape), taking the keyboard too unless the person moved it outside the page meanwhile;
-  a Crop handle's press is taken by the same image's part and a drawing tool's by the same page,
-  each also committing a crop or drawing dragged and released while it waited. One the graph cannot
-  take (gone, another tool, none within ten seconds) is said on the canvas line, never dropped
-  silently. Images, rectangles and lines move through their own transactions (an image keeps
+  rests): a press starts and the gesture goes on through it, and its transaction waits the read out;
+  Enter or a double click into a frame's text goes on too, and waits for a publication on its way to
+  the page. While the canvas has no current graph, handles from the last one stand inert; a press
+  waits, shown busy, and takes the object of the same key when a current graph arrives (an `#N`
+  object only in a graph of the same tree shape), taking the keyboard too unless the person moved it
+  outside the page meanwhile, and with the way the pointer went meanwhile: a drag still held goes on
+  from there, and one released is committed once, on that graph. Escape gives a waiting press up, and
+  nothing moves. A Crop handle's press is taken by the same image's part and a drawing tool's by the
+  same page, each also committing a crop or drawing dragged and released while it waited. A waiting
+  press hears its pointer on the page and around it, so a release on a handle drawn anew before the
+  press is taken is still its own; taken still down, it is followed the same way, whether or not its
+  new handle holds the pointer (a browser may refuse or take back capture there): a move with the
+  button down goes on with the gesture, its release commits it there, and a move with no button or
+  another press commits it where the pointer last went. One the graph cannot take (gone, another tool, none within ten seconds) is
+  said on the canvas line, never dropped silently (EDITOR_APP
+  ["A press that meets pending work"](EDITOR_APP.md#a-press-that-meets-pending-work)). Images, rectangles and lines move through their own transactions (an image keeps
   resource, clip and fit; a line's handle moves its signed end, coincident ends refusing).
   Inch rulers and grid lines (at most 33 ticks per axis, power-of-two intervals no finer than 1/4
   inch) capture no input and never enter source, recovery or output; there is no magnetic
@@ -1330,8 +1338,11 @@ the paragraph-local edit again.
   the rest are built and spliced, and a paragraph with the same identity and lines takes its records
   as a piece of the composition that built them; a mismatch refuses rather than falls back.
   Justification, font expansion and margin protrusion keep per-paragraph or per-line records by
-  reference in the same way. Glyph geometry checks only partitions story-wide and each line's records
-  when it emits the line.
+  reference in the same way. Line geometry copies a paragraph's records from the last layout's when
+  the patch kept all its lines in place, protrusion carried them, and its strut is the one they were
+  made with: a line's height follows from its runs, its protrusion, that strut and its fonts' metrics
+  alone. Glyph geometry checks only partitions story-wide and each line's records when it emits the
+  line.
 - **Stamps.** A stage taking from its previous output publishes a session-unique stamp, the stamp it
   took from and each kept region's base differences; a consumer skips a content check for a unit only
   when its own previous output was built from that stamp and the unit lies in one kept region. A
@@ -1411,24 +1422,38 @@ keep their count and places. Two exact proofs; when either fails the full build 
    before the range and moved by n − m after it, and the range before and after holds nothing
    another paragraph or page reads or that reads it (no generated mapping, marker, heading, note
    mark, label, link, object, maths, drop cap, tab, lane, span or first-line style), in a story with
-   no links, maths, spans, labels, headings, figures, tables or paragraph boxes. The evaluated views
-   differ in exactly the range's chunks, later chunks moved by its differences
+   no links, maths, labels, headings, figures, tables or paragraph boxes but footnote areas'
+   (footnote marks elsewhere are spans, which the edit moves). The evaluated views differ in
+   exactly the range's chunks, later chunks moved by its differences
    (`litryn_snapshot_chunks_range`); when m ≠ n every context and occurrence outside the range is
    the last one, moved past it by its growth, with each index it holds mapped alike
-   (`litryn_snapshot_range_match`).
+   (`litryn_snapshot_range_match`). A later chunk's source moved by the edit's difference in
+   length, or not at all where it stands before every one that moved: a footnote's body is set
+   after the text, so the body of a mark before the range is a later paragraph whose source did
+   not move.
 2. *Placement*: the range has as many lines as before, each with the same page, frame, column and
    block extents, and passes on exactly the last build's flow state (block position, pending
    spacing, keep and widow state, `after_break`), so every later line stands where it stood and
    page count, references and running heads are unchanged. A space typed beside a space changes no
    line; a split or join keeps the lines only in text with no space between paragraphs, where the
-   two parts' lines are the one paragraph's.
+   two parts' lines are the one paragraph's. A range that ends its story places no line after it,
+   so there its lines may change count and place: typing at a text's end that wraps a line is
+   taken, and the pages that hold none of its lines are the last build's. Every other line on the
+   range's pages, and on a page the display did not take whole at its index (one holding footnote
+   bodies of marks before the range, whose logical places moved where the text's did not), is
+   built from the last line at its index, with its signature and place.
 
 Every record past the range then equals the last build's moved by one difference per kind, and the
 composer (earlier paragraphs restored unkeyed, the range searched from its cursor, later ones
-restored at their index moved when the range leaves the same cursor), geometry and display,
+restored at their index moved when the range leaves the same cursor; a paragraph a widow or orphan
+rule moved whole to the next region is the range when the last build moved it alike, with the same
+floor and cut), geometry and display,
 inspection targets, page semantics, the face selection's fallback marks and the sections take that
 statement. With m = n = 1 realization and the evaluated view take it too, and the semantic lists are
-the last ones; a split or join realizes the story again.
+the last ones (moved, when a footnote's mark is a span); a split or join realizes the story again.
+Realization and the evaluated view take only a story with no footnotes, and page semantics move
+pages after the range whole only when every later paragraph's source moved; otherwise each such
+page is proved by its own items.
 
 The questions the face selection asks of the whole document, which catalogue families its literal
 `font-family` and `math-font` values name, which `font-family` lists it writes, whether its text
@@ -1443,16 +1468,20 @@ a kept answer that differs.
 
 The inspection targets and the semantic lists read records and logical positions, never lines, so
 the structural proof alone moves them, when the placement proof fails too (a paragraph split in
-spaced text moves every later line). The semantic lists keep a mark per paragraph (their lengths,
-the language read, its tag); the range is collected again when no structure is open at either end
-of it and nothing in it, then or now, carries a figure, a caption, an object, a note or a note's
-mark to a later paragraph, and the lists past it are the last ones with each tag, byte offset and
-logical position moved. A link or span reaching either end, or a language read past the range
-that changed, collects them whole. The snapshot's `paragraphEdits` counts each story's outcome
-(`litryn_paragraph_edit_outcome`: none, taken, or the first failed part), the composer's
-(`litryn_paragraph_splice`), each stage that took it (`litryn_paragraph_stage`) and the paragraphs
-whose semantic lists were made rather than moved. A Text's kept admission answer is no authority: a
-text edit re-runs the scoped query when planned, and verify queries every Text.
+spaced text moves every later line). So does a page's items part, on a page before the range that
+the display matched to the same page of the last capture: typing that wraps a line copies every page
+before it. A page after the range is the last one moved only under the placement proof, since a line
+the range took in or gave up starts later pages elsewhere in the text. The semantic lists keep a
+mark per paragraph (their lengths, the language read, its tag); the range is collected again when no
+structure is open at either end of it and nothing in it, then or now, carries a figure, a caption,
+an object, a note or a note's mark to a later paragraph, and the lists past it are the last ones
+with each tag, byte offset and logical position moved. A link or span reaching either end, or a
+language read past the range that changed, collects them whole. The snapshot's `paragraphEdits`
+counts each story's outcome (`litryn_paragraph_edit_outcome`: none, taken, or the first failed
+part), the composer's (`litryn_paragraph_splice`), each stage that took it
+(`litryn_paragraph_stage`) and the paragraphs whose semantic lists were made rather than moved. A
+Text's kept admission answer is no authority: a text edit re-runs the scoped query when planned, and
+verify queries every Text.
 
 The compile builds one graph (`litryn_publication_compile_request.counted`). When the last ready
 composition continued a flow, grew a frame or placed text written in text, stood no object with a
@@ -1478,8 +1507,8 @@ captured again:
 
 1. one paragraph's records alone changed, a plain one by the paragraph-local edit's structural
    proof, whatever else its story holds. A heading, a caption, a paragraph with a note, an object
-   or generated text, and one a target stands in, are not plain, and the proof takes no edit in a
-   story with notes;
+   or generated text, and one a target stands in, are not plain; a paragraph beside the notes of
+   its story is;
 2. the story's own text holds no `\page-number` or `\page-count`, which is found by its place in the
    text;
 3. the paragraph's line breaks are its measure's alone, every place the story's text can go to has

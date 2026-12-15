@@ -236,7 +236,8 @@ static litryn_result anchored_plan(litryn_allocator allocator,
             (construct.complete && (construct.core_form == LITRYN_AUTHORED_CORE_NOTE ||
                                     construct.core_form == LITRYN_AUTHORED_CORE_REF ||
                                     construct.core_form == LITRYN_AUTHORED_CORE_PAGE_NUMBER ||
-                                    construct.core_form == LITRYN_AUTHORED_CORE_PAGE_COUNT)))
+                                    construct.core_form == LITRYN_AUTHORED_CORE_PAGE_COUNT ||
+                                    construct.core_form == LITRYN_AUTHORED_CORE_TODAY)))
         {
             break; /* The object (or field) itself: the range must be all of it. */
         }

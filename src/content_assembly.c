@@ -743,6 +743,7 @@ static litryn_result enter(litryn_content_assembly *a, assembly_frame *f)
             else if (call.core_form == LITRYN_AUTHORED_CORE_REF ||
                      call.core_form == LITRYN_AUTHORED_CORE_PAGE_NUMBER ||
                      call.core_form == LITRYN_AUTHORED_CORE_PAGE_COUNT ||
+                     call.core_form == LITRYN_AUTHORED_CORE_TODAY ||
                      call.core_form == LITRYN_AUTHORED_CORE_CONTENTS ||
                      call.core_form == LITRYN_AUTHORED_CORE_FIGURE_VISUAL ||
                      call.core_form == LITRYN_AUTHORED_CORE_ANCHORED ||

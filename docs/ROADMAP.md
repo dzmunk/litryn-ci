@@ -349,12 +349,44 @@ measured at 16, 100 and 256 pages before and after it.
 | 2. The loops of the line composer's results that read every paragraph or line: composition, justification, scaling, tracking, protrusion | 28.6 M left, about 13 M of it the copies that stay | Landed: 29.1, 138.2 and 335.7 to 28.4, 133.8 and 324.4 M (−2, −3 and −3 %) | a check narrowed past a line it must read |
 | 3. The questions asked of the whole document's fonts and maths, answered once for what they depend on; then shaping, itemization, breaks, hyphenation and realized text | 57 M (17 %): the font questions 20, shaping 18, the layout's own loops 8, analysis 5, hyphenation 4 | In part, the font questions: 29.1, 138.5 and 336.2 to 27.3, 126.3 and 304.8 M (−6, −9 and −9 %) | an answer kept past a change to a font or a maths construct: held to the whole document's under verification, and in `test_editor_session_typography.c` |
 | 4. After exact pages land: the page sequence, under the reply's directory and the units kept between replies | 90 M (28 %): serialization 48, the sections reply 42 | — | a page's state changes while its records do not |
-| 5. Line and glyph geometry, flow and display | 56 M (17 %): flow 16, line geometry 15, glyph geometry 15, display 6 | — | a number left absolute is wrong only after an edit before it |
+| 5. Line and glyph geometry, flow and display | 56 M (17 %): flow 16, line geometry 15, glyph geometry 15, display 6 | Stopped at 17 M: 27.3, 126.3 and 304.8 to 26.5, 119.8 and 287.8 M (−3, −5 and −6 %); a letter that wraps a line at the end, 426.4 to 311.4 M | a number left absolute is wrong only after an edit before it |
 | 6. The scene, and the capture's own tables | 25 M (8 %) | — | paint order |
-| 7. Regions, cells, targets and semantic lists | 43 M (13 %): edit capture 15, visual targets 12, inspection bands 9, page semantics 8 | — | records that name each other across paragraphs: a note and its mark, a link over two |
+| 7. Regions, cells, targets and semantic lists | 43 M (13 %): edit capture 15, visual targets 12, inspection bands 9, page semantics 8 | Landed with the edit capture's word edges read for the edited paragraphs alone (about 8 M): 26.5, 119.8 and 287.7 to 26.0, 115.2 and 267.7 M (−2, −4 and −7 %) before them | records that name each other across paragraphs: a note and its mark, a link over two |
 
 The rest, about 20 M, is the preview graph (12 M) and loops too small to list. The order is 3, 5
 and 7; 4 follows exact pages.
+
+**Step 5 stops at 17 M of its 56.** The flow reads its frames once, line geometry asks a font's
+metrics once for a run of the same identity and takes a kept paragraph's records from the last
+layout, its fragments no longer repeating their runs' identity, and glyph geometry finds a frame's
+columns by a chain. A letter that wraps a line at the text's end is taken by the composer, and the
+pages before it copy their items part. What is left is each stage's walk over every line: glyph
+geometry's check of every placed line against flow, blocks and line geometry (3 to 5 M), the flow's
+placing of every paragraph (6.5 M), display capture (6.2 M), and placing lines and signing pages
+(3 M). Taking them stage by stage needs a checkpoint of each walk's state at every paragraph and a
+proof that the frames are unchanged, for about 2 % of a letter each: work the paragraph and page
+sequences replace, so they are left for them.
+
+**Step 7 has landed.** Inspection checks a cluster's line against its own page's clusters, not an array
+over the document's; every table keyed by a locator token or a face and glyph places its keys by the
+folded product, where the low bits sent every page's keys to the same few places; a story with no
+table or figure reads none of its paragraphs for their first lines; and page semantics sorts line
+starts only when they are out of order; the edit capture reads word and sentence edges only for
+the paragraphs its new cells stand in. Left to the sequences: the labels' and semantic lists' walks
+over every paragraph, the visual targets' walk over every target, and the copies the page sequences
+replace.
+
+**A story with footnotes is the next work.** A letter in such a story is taken as its paragraph's
+since the paragraph-local proof admits notes: the marks are spans the edit moves, a footnote body of
+an earlier mark is a later paragraph whose source does not move, and a page holding such bodies is
+proved line by line. Yet in 16 pages with a note every third paragraph a letter takes 183 M where a
+story without notes takes 32 M, since every stage after the proof still refuses a story with notes and
+makes it again whole: the composer's splice (a flow with notes places them, `notes_from`,
+`note_count`), realization (a note's mark, its call and its area's box are not plain, and its splice
+moves every later supplier's source alike), the evaluated view, the editing targets, the pages'
+items and the display, which matches no page holding bodies of earlier marks, their logical places
+having moved. Each is taken in that order, the composer first (a third of the letter), each equal to
+the full build under verify.
 
 **Step 2 keeps copied arrays.** Of a letter's growth in the line composer's stages at 256 pages,
 copying kept paragraphs' records and moving their numbers is about 13 M instructions, 4 % of the
@@ -450,6 +482,15 @@ screen coordinate. The editor opens on a view listing recent documents and the e
 returns to it from any document. **Owner:** `apps/editor`. **Acceptance:** a browser journey that
 drags to each target and reads the written source; the starting view by the walkthrough's first
 step.
+
+### Typing in a header or footer on the page
+
+**Design:** as in Word, a double-click on a header or footer puts the caret in that page's copy and
+dims the page's text; Escape or a click in the text goes back. Typing changes the one `header:` or
+`footer:` value that page shows, as one Undo step, and every page showing it follows;
+`\page-number` and running heads stay read-only atoms. **Owner:** `apps/editor` and the editor
+session. **Until then:** the text is written in Properties › Header and footer or in Source
+([STATUS](STATUS.md)).
 
 ### PSD and AI placement
 

@@ -335,8 +335,7 @@ static litryn_result policy(void *user, const litryn_line_discretionary_policy_r
     backend *b = user;
     ++b->policies;
     if (q->trigger == LITRYN_LINE_DISCRETIONARY_AUTOMATIC_HYPHENATION &&
-        (!q->has_word_context || q->trigger_length != 0 || q->trigger_start != q->boundary ||
-         q->word_start >= q->boundary || q->word_length <= q->boundary - q->word_start))
+        (q->trigger_length != 0 || q->trigger_start != q->boundary))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -6387,6 +6386,114 @@ static bool resumed_search(void)
     return true;
 }
 
+/* A long word's hyphenation points: before each of its letters a, d, g and so on (as a pattern
+ * reads the letters about a point), two letters in from each end. */
+typedef struct long_word
+{
+    const char *text;
+    size_t start, length;
+} long_word;
+
+static litryn_result provide_long(void *user, const litryn_hyphenation_provider_request *q,
+                                  litryn_hyphenation_emit_fn emit, void *sink, bool *available)
+{
+    const long_word *w = user;
+    *available = true;
+    if (w->start < q->logical_start || w->start >= q->logical_start + q->logical_length)
+        return LITRYN_OK;
+    for (size_t at = w->start + 2; at + 2 <= w->start + w->length; ++at)
+    {
+        litryn_result status =
+            (w->text[at] - 'a') % 3 ? LITRYN_OK : emit(sink, w->start, w->length, at);
+        if (status != LITRYN_OK)
+            return status;
+    }
+    return LITRYN_OK;
+}
+
+/* A word hyphenated over many lines and typed in: an edge reads where its line breaks, never how
+ * far its word runs, so typing on at the word's end takes every state of its earlier lines and
+ * searches only its last few, and an edit in its middle takes those before the edit
+ * (PARAGRAPH_OPTIMIZATION "Resumed search"); with reuse_verify every state equals a search from
+ * the paragraph's start. */
+static bool resumed_long_word(void)
+{
+    char text[512];
+    long_word w = {.text = text, .start = 8, .length = 160};
+    memcpy(text, "lead in ", 8);
+    for (size_t i = 0; i < w.length; ++i)
+        text[w.start + i] = (char)('a' + i % 26);
+    strcpy(text + w.start + w.length, " and out");
+    litryn_paragraph_reuse *reuse;
+    CHECK(litryn_paragraph_reuse_create(litryn_allocator_system(), &reuse) == LITRYN_OK);
+    const unsigned char identity[] = {9};
+
+    /* Where each edit types a letter, from the word's start, whether the search takes states of
+     * the last one (not after an edit in the paragraph's first line) and whether it composes less
+     * than a third of a search from the paragraph's start. */
+    static const struct
+    {
+        size_t at;
+        bool resumes, few;
+    } edits[] = {{SIZE_MAX, false, false}, {160, true, true}, {161, true, true},
+                 {162, true, true},        {163, true, true}, {80, true, false},
+                 {0, false, false},        {165, true, true}, {40, true, false}};
+
+    for (size_t e = 0; e < sizeof(edits) / sizeof(*edits); ++e)
+    {
+        if (edits[e].at != SIZE_MAX)
+        {
+            char *at = text + w.start + edits[e].at;
+            memmove(at + 1, at, strlen(at) + 1);
+            *at = (char)('a' + e);
+            ++w.length;
+        }
+        setup s = {0};
+        backend b = {.concat = true, .patch_advance = 10, .mark_advance = 5};
+        spacing p = {.stretch = 15, .shrink = 10};
+        CHECK(prepare(&s, text, 0, &b, LITRYN_TYPESETTING_AUTO));
+        litryn_hyphenation_request hq = {
+            .linebreak = s.breaks.result, .provider = provide_long, .provider_user = &w};
+        litryn_hyphenation_report hr;
+        CHECK(litryn_hyphenation_discover(litryn_allocator_system(), &hq, &hr) == LITRYN_OK &&
+              hr.result);
+        litryn_paragraph_optimizer_request q = request(&s, hr.result, &b, &p, 200);
+        const litryn_paragraph_interactive_options o = {.spacing_intrinsic = intrinsic,
+                                                        .spacing_intrinsic_user = &p,
+                                                        .discretionary_intrinsic = certify_bounded,
+                                                        .discretionary_intrinsic_user = &b};
+        litryn_paragraph_optimizer_report cold;
+        CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &o,
+                                                           &cold) == LITRYN_OK &&
+              cold.result);
+        litryn_paragraph_optimizer_view expected;
+        CHECK(litryn_paragraph_optimizer_get(cold.result, &expected) == LITRYN_OK &&
+              expected.line_count > 8);
+        q.reuse = reuse;
+        q.reuse_identity = identity;
+        q.reuse_identity_length = sizeof(identity);
+        q.reuse_verify = true;
+        litryn_paragraph_optimizer_report r;
+        CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &o, &r) ==
+                  LITRYN_OK &&
+              r.result);
+        litryn_paragraph_optimizer_view v;
+        CHECK(litryn_paragraph_optimizer_get(r.result, &v) == LITRYN_OK);
+        CHECK(value_fingerprint(&v) == value_fingerprint(&expected));
+        CHECK((r.interactive.resumed_states != 0) == edits[e].resumes);
+        /* Verified, the build searches from the start too: what it composes beyond that is the
+         * resumed search's. */
+        CHECK(3 * (r.work.edges - cold.work.edges) < cold.work.edges || !edits[e].few);
+        litryn_paragraph_optimizer_destroy(r.result);
+        litryn_paragraph_optimizer_destroy(cold.result);
+        litryn_hyphenation_destroy(hr.result);
+        cleanup(&s);
+    }
+    litryn_paragraph_reuse_destroy(reuse);
+    puts("PASS a word typed over many lines resumes the search at its last lines");
+    return true;
+}
+
 static bool measured_reuse_scope(void)
 {
     setup s = {0};
@@ -6547,11 +6654,11 @@ static bool measured_search(void)
         cleanup(&s);
     }
     puts("PASS variable-measure exhaustive objective, forced boundaries and exact plan reuse");
-    return resumed_search() && measured_reuse_scope() && measured_refinement() &&
-           region_top_spacing() && first_line_indents() && explicit_region_transitions() &&
-           continuing_region_transitions() && region_search() && line_oriented_search() &&
-           paragraph_composers() && kept_regions() && column_balance() && split_lanes() &&
-           span_bands() && grid_lines() && footnote_areas() && footnote_balance();
+    return resumed_search() && resumed_long_word() && measured_reuse_scope() &&
+           measured_refinement() && region_top_spacing() && first_line_indents() &&
+           explicit_region_transitions() && continuing_region_transitions() && region_search() &&
+           line_oriented_search() && paragraph_composers() && kept_regions() && column_balance() &&
+           split_lanes() && span_bands() && grid_lines() && footnote_areas() && footnote_balance();
 }
 
 #ifdef LITRYN_TEST_HARFBUZZ

@@ -678,10 +678,12 @@ FORMAT_GENERATED = {
     "src/hyphenation_liang_languages.h",
     "app/font_catalogue_faces.h",
     "apps/editor/host/protocol_constants.mjs",
+    "apps/editor/host/protocol_constants.d.mts",
     "src/problem_text.c",
     "src/problem_text.h",
     "app/command_options.h",
     "cli/starter_catalogue.h",
+    "src/date_names.c",
 }
 
 
@@ -761,6 +763,8 @@ DISPLAY_CONSUMERS = {
     "native_presentation.h",
     "native_page_targets.c",
     "native_page_targets.h",
+    "native_paragraph_edit.c",
+    "native_paragraph_edit.h",
     "native_scene.c",
     "native_scene.h",
     "native_scene_internal.h",
@@ -1080,6 +1084,8 @@ def module_check() -> None:
         ROOT / "src/space_kind.h",
         # Integer trigonometry, a leaf: a slant's exact tangent, resolved once with its angle.
         ROOT / "src/affine.h",
+        # Dates, a leaf: \\today's text in its context's language.
+        ROOT / "src/date_names.h",
         ROOT / "include/litryn/vector.h",
         # The builder's parts share its private state and their calls into each other.
         ROOT / "src/typography_internal.h",
@@ -1107,6 +1113,8 @@ def module_check() -> None:
         ROOT / "src/source_cursor.h",
         # A generated `\space(kind)` (doc.space) names its scalar as source does: a core leaf.
         ROOT / "src/space_kind.h",
+        # Its chunk set's table places locator tokens as every token-keyed table does: a core leaf.
+        ROOT / "src/hash_slot.h",
         ROOT / "src/utf8.h",
         ROOT / "include/litryn/vector.h",
     }
@@ -2351,6 +2359,8 @@ def module_check() -> None:
             "pdf.h",
             # A placed SVG: its natural size and refusals, read whole, as a PDF's page is.
             "svg.h",
+            # The document's `date:`, read as \\today reads it.
+            "date_names.h",
         },
         "publishing_plans.c": {
             "publishing_internal.h",
@@ -2452,6 +2462,11 @@ def module_check() -> None:
         "held_text.c": {"held_text.h"},
         "counter_format.h": set(),
         "counter_format.c": {"counter_format.h"},
+        # Dates as \\today prints them (LANGUAGE "\\today"), a leaf: the graph reads `date:`, typography
+        # writes a date, the hosts give one; its names are generated (tools/date_names.mjs).
+        "date_names.h": set(),
+        "date_text.c": {"date_names.h"},
+        "date_names.c": {"date_names.h"},
         # Maths notation (LANGUAGE §12), a leaf on the caller's allocator: the graph refuses
         # where maths stands and shaping lays its atoms out.
         "math_parse.h": {"litryn/allocator.h", "litryn/types.h"},
@@ -2499,7 +2514,8 @@ def module_check() -> None:
             "utf8.h",
         },
         "native_inspection.h": {"litryn/allocator.h", "litryn/types.h", "page_box.h"},
-        "native_inspection.c": {"native_inspection.h"},
+        "native_inspection.c": {"native_inspection.h", "hash_slot.h"},
+        "hash_slot.h": {"litryn/types.h"},
         "native_inspection_packet.h": {"native_edit.h", "litryn/vector.h"},
         "native_inspection_packet.c": {"native_inspection_packet.h", "turn_map.h"},
         "inspection_capture.h": {"native_inspection.h", "render_frame.h", "native_gap.h"},
@@ -2511,14 +2527,19 @@ def module_check() -> None:
             "litryn/vector.h",
             "publishing.h",
         },
-        "forward_targets.c": {"forward_targets.h", "authored_profile.h"},
+        "forward_targets.c": {"forward_targets.h", "authored_profile.h", "hash_slot.h"},
         "editor_range.h": {"editor_delete.h"},
         "editor_range.c": {"editor_range.h"},
         "forward_range.h": {"forward_targets.h", "editor_range.h"},
         "forward_range.c": {"forward_range.h"},
         "inspection_capture.c": {"inspection_capture.h", "litryn/vector.h", "turn_map.h"},
         "font_outline.h": {"inspection_capture.h", "litryn/vector.h"},
-        "font_outline.c": {"font_outline.h", "font_opentype_internal.h", "integer_ratio.h"},
+        "font_outline.c": {
+            "font_outline.h",
+            "font_opentype_internal.h",
+            "hash_slot.h",
+            "integer_ratio.h",
+        },
         "font_resources.h": {"litryn/allocator.h", "litryn/types.h"},
         "font_resources.c": {"font_resources.h"},
         "text_display.h": {
@@ -2532,7 +2553,7 @@ def module_check() -> None:
         # turn_map.h: a rule on a line bent onto a path is told from a turned cell's by its glyphs'
         # one map, read by the arithmetic that placed them.
         "text_display_internal.h": {"text_display.h"},
-        "text_display.c": {"text_display_internal.h", "turn_map.h"},
+        "text_display.c": {"text_display_internal.h", "hash_slot.h", "turn_map.h"},
         "text_display_signature.c": {"text_display_internal.h"},
         "text_layout.h": {"text_display.h", "document_config.h", "composition_diagnostics.h"},
         "text_layout.c": {
@@ -2599,7 +2620,13 @@ def module_check() -> None:
         # A publication's fonts, and the PDF objects its pages hold.
         "text_svg_publication.c": {"text_svg_internal.h", "font_opentype_internal.h", "pdf.h"},
         # The writer the text files share: its PDF objects, Flate streams and font tables.
-        "text_svg_internal.h": {"text_svg.h", "deflate.h", "font_opentype_internal.h", "pdf.h"},
+        "text_svg_internal.h": {
+            "text_svg.h",
+            "deflate.h",
+            "font_opentype_internal.h",
+            "hash_slot.h",
+            "pdf.h",
+        },
         "glyph_geometry.h": {"pagination.h"},
         # A path's effects stand its clusters in axes by the one turn arithmetic (turn_map.h).
         "glyph_geometry.c": {"glyph_geometry.h", "fragment_measure.h", "turn_map.h"},
@@ -2694,7 +2721,7 @@ def module_check() -> None:
             "paragraph_score.h",
             "integer_ratio.h",
         },
-        "paragraph_reuse.c": {"paragraph_optimizer_internal.h", "paragraph_key.h"},
+        "paragraph_reuse.c": {"paragraph_optimizer_internal.h", "paragraph_key.h", "hash_slot.h"},
         "paragraph_balance.c": {"paragraph_optimizer_internal.h"},
         "paragraph_bands.c": {"paragraph_optimizer_internal.h"},
         "paragraph_notes.c": {"paragraph_optimizer_internal.h"},

@@ -1031,12 +1031,82 @@ static bool compact_regions(void)
     return true;
 }
 
+/* A cluster's regions stand on one line: refused when one of them is on another line of its
+ * page, and when one is on a later page; checked over a page's many clusters, as allocation
+ * failure leaves nothing. */
+static bool cluster_lines(void)
+{
+    enum
+    {
+        CELLS = 100
+    };
+
+    litryn_page_box pages[2];
+    test_page_boxes(pages, 2);
+    litryn_line_box lines[3] = {
+        {0, 10, 100, 30, 0, 0, 0}, {0, 30, 100, 50, 0, 1, 0}, {0, 10, 100, 30, 1, 2, 0}};
+    litryn_inspection_region regions[CELLS + 1];
+    for (size_t i = 0; i <= CELLS; ++i)
+    {
+        /* Two regions a cluster, in reverse on the second line; the last on page 1. */
+        const size_t line = i == CELLS ? 2 : i >= CELLS / 2;
+        const size_t cluster = line == 2 ? CELLS : line ? CELLS - 1 - i / 2 : i / 2;
+        regions[i] = (litryn_inspection_region){.left = 5,
+                                                .top = lines[line].top,
+                                                .right = 50,
+                                                .bottom = lines[line].bottom,
+                                                .page = (litryn_u32)lines[line].page,
+                                                .line = (litryn_u32)line,
+                                                .cluster = cluster,
+                                                .kind = LITRYN_INSPECTION_CELL,
+                                                .ordinary = true};
+    }
+    litryn_inspection_descriptors d = {.identity = {1, 2, 3, 4, 5, 6},
+                                       .pages = 2,
+                                       .lines = 3,
+                                       .clusters = CELLS + 1,
+                                       .regions = regions,
+                                       .region_count = CELLS + 1,
+                                       .page_boxes = pages,
+                                       .framed = true,
+                                       .line_boxes = lines};
+    const litryn_inspection_limits limits = {1000, 1000000, 10, 1000, 10, 10, true, false, 0};
+    test_allocator_state t = {0};
+    litryn_native_inspection *v = NULL;
+    CHECK(litryn_native_inspection_create(test_allocator_make(&t), &d, limits, &v) == LITRYN_OK);
+    litryn_native_inspection_destroy(v);
+    for (size_t i = 1; i <= t.attempts; ++i)
+    {
+        test_allocator_state fail = {.fail_on_attempt = i};
+        v = NULL;
+        CHECK(litryn_native_inspection_create(test_allocator_make(&fail), &d, limits, &v) ==
+                  LITRYN_ERROR_OUT_OF_MEMORY &&
+              !v && !fail.live_count);
+    }
+    /* Line 1's first region holding line 0's last cluster. */
+    regions[CELLS / 2].cluster = CELLS / 4 - 1;
+    CHECK(litryn_native_inspection_create(litryn_allocator_system(), &d, limits, &v) ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          !v);
+    regions[CELLS / 2].cluster = CELLS - 1 - CELLS / 4;
+    CHECK(litryn_native_inspection_create(litryn_allocator_system(), &d, limits, &v) == LITRYN_OK);
+    litryn_native_inspection_destroy(v);
+    /* Page 1's region holding a cluster of page 0. */
+    regions[CELLS].cluster = 0;
+    v = NULL;
+    CHECK(litryn_native_inspection_create(litryn_allocator_system(), &d, limits, &v) ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          !v);
+    printf("PASS a cluster's regions stand on one line, over a page of many clusters\n");
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 1 && (argc != 3 || strcmp(argv[1], "--packet")))
         return 2;
     return queries(argc == 3 ? argv[2] : NULL) && locality() && direct_source_regions() &&
-                   trusted_segments() && nearest_columns() && compact_regions()
+                   trusted_segments() && nearest_columns() && compact_regions() && cluster_lines()
                ? 0
                : 1;
 }

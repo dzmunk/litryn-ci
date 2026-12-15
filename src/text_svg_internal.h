@@ -4,6 +4,7 @@
 
 #include "deflate.h"
 #include "font_opentype_internal.h"
+#include "hash_slot.h"
 #include "pdf.h"
 #include "text_svg.h"
 #include <hb.h>
@@ -485,7 +486,7 @@ static inline void bound(writer *w, double x, double y)
 
 static inline size_t slot(entry *entries, size_t count, litryn_u64 face, litryn_u32 glyph)
 {
-    size_t at = (size_t)((face * UINT64_C(11400714819323198485)) ^ glyph) & (count - 1);
+    size_t at = litryn_hash_slot(face * UINT64_C(11400714819323198485) ^ glyph, count - 1);
     while (entries[at].face && (entries[at].face != face || entries[at].glyph != glyph))
     {
         at = (at + 1) & (count - 1);

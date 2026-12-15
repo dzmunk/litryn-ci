@@ -1041,7 +1041,7 @@ static bool settings(void)
                         "\\paginate(s){Body}",
                         "\\document\n"
                         "\\paginate(s){Body}",
-                        LITRYN_COMPOSITION_ALIGNMENT, 7, false));
+                        LITRYN_COMPOSITION_ALIGNMENT, 9, false));
 
     CHECK(settings_case("\\document(align:start)\n"
                         "\\paginate(s){Body}",
@@ -1195,14 +1195,18 @@ static bool settings(void)
                         "\n"
                         "\\paginate(s){Hello}\n",
                         LITRYN_COMPOSITION_ALIGNMENT, 5, true));
-    /* Justified, the last line at the end; nothing past it. */
+    /* Justified, the last line at the end. */
     CHECK(settings_case("\\paginate(s){Hello}\n",
                         "\\document(align: end-justify)\n"
                         "\n"
                         "\\paginate(s){Hello}\n",
                         LITRYN_COMPOSITION_ALIGNMENT, 6, true));
+    /* The edge away from the binding, and at it; nothing past them. */
+    CHECK(settings_case("\\document(binding: left)\n\\paginate(s){Hello}\n",
+                        "\\document(align: inside, binding: left)\n\\paginate(s){Hello}\n",
+                        LITRYN_COMPOSITION_ALIGNMENT, 8, true));
     CHECK(settings_case("\\paginate(s){Hello}\n", "\\paginate(s){Hello}\n",
-                        LITRYN_COMPOSITION_ALIGNMENT, 7, false));
+                        LITRYN_COMPOSITION_ALIGNMENT, 9, false));
     CHECK(settings_case("\357\273\277\\paginate(s){Hello\r\n"
                         "Tail\rEnd}\n",
                         "\357\273\277\\document(align: justify)\r\n"
