@@ -1,0 +1,23 @@
+-- A book in three files, as InDesign's books are: this main file sets the document, its styles
+-- and the opening pages, and \include splices each chapter's pages in place. Page numbers,
+-- heading numbers, references and the contents continue across the files. Each chapter is its
+-- own file with its own history: open it from Files to edit it.
+\document(size: a6, margin: (top: 14mm, bottom: 18mm, left: 12mm, right: 12mm),
+          title: "The Lower Reach", decorations: folio)
+\style(for: \heading(level: 1), numbering: "{n}", break-before: page)
+\style(for: \contents, tab-stops: (at: end, align: end, leader: ". "))
+\artwork(folio){
+  \frame(number, x: 12mm, y: 136mm, width: 81mm, height: 6mm){\page-number}
+}
+
+\paginate(opening){
+\heading(contents, numbering: none){The Lower Reach}
+
+A survey of the river from the weir to the sea, walked over three summers. The weir is described
+in chapter \ref(weir) on page \ref(weir, show: page), and the tide in chapter \ref(tide).
+
+\contents(depth: 1, page-numbers: true)
+}
+
+\include("chapters/one.litryn")
+\include("chapters/two.litryn")

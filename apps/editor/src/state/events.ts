@@ -1,0 +1,97 @@
+// One-shot requests between owners (docs/EDITOR_APP.md, "One state owner"): a
+// consumer decides whether to act. Emitting is synchronous, so a request lands before the
+// emitter's next step, as the direct calls it replaces did.
+
+import type { LeftTab } from './slices';
+
+export type DialogName =
+    | 'about'
+    | 'examples'
+    | 'new-publication'
+    | 'document-info'
+    | 'export'
+    | 'new-style'
+    | 'new-style-from-selection';
+/** Properties, or a tab of the left panel. */
+type PanelName = LeftTab | 'properties';
+/** A tab of the dock under Properties. */
+type DockTab = 'styles';
+/** A verb of the Object menu: Layers acts on the selected objects. */
+export type ObjectAction =
+    | 'front'
+    | 'forward'
+    | 'backward'
+    | 'back'
+    | 'group'
+    | 'ungroup'
+    | 'isolate';
+/** A verb of the Page menu: Pages acts on the page the selection is about. */
+export type PageAction = 'add' | 'delete' | 'earlier' | 'later' | 'decorations' | 'copy-layout';
+/** One target the Reference dialog lists: its kind, what names it, and what a reference to it
+ * may show, the first the default. */
+export interface ReferenceRow {
+    kind: string;
+    text: string;
+    shows: readonly string[];
+}
+/** Insert › Reference…: the targets to choose from, what is shown at first, and what to do with
+ * the person's choice, a row's index and what it shows. */
+export interface ReferencePick {
+    rows: readonly ReferenceRow[];
+    shown: string;
+    choose(index: number, shown: string): void;
+}
+/** A menu verb for the owner that acts on it, with where to say why it did nothing ('' when
+ * it acted). */
+interface Verb<A> {
+    action: A;
+    done(reason: string): void;
+}
+type EditorEvents = {
+    /** Move focus to the source pane, unless a menu or dialog the person opened holds it. */
+    'focus-source': undefined;
+    /** Return the keyboard to the page or the source pane, whichever was in use. */
+    'focus-page': undefined;
+    /** Undo or Redo took an object's step: select the object whose source holds the restored
+     * interval once the publication of that revision is read, and show it (edits/history_object). */
+    'history-object': { from: number; to: number; revision: string };
+    'open-dialog': DialogName;
+    'close-dialog': DialogName;
+    'toggle-panel': PanelName;
+    /** Shows the left panel on this tab. */
+    'show-panel': LeftTab;
+    /** Window › Styles: the dock shows the tab and takes the keyboard. */
+    'show-dock': DockTab;
+    /** File › Document Settings: select nothing, so Properties shows the page and the document. */
+    'show-document': undefined;
+    'object-action': Verb<ObjectAction>;
+    'page-action': Verb<PageAction>;
+    /** Find on the page (Ctrl+F while the page holds the keyboard); true opens its Replace row. */
+    'open-page-find': boolean;
+    /** Opens the Reference dialog on these targets. */
+    'pick-reference': ReferencePick;
+};
+
+export interface Events<E extends Record<string, unknown> = EditorEvents> {
+    on<K extends keyof E>(name: K, handler: (payload: E[K]) => void): () => void;
+    /** Calls every consumer of `name`; false when nothing consumes it. */
+    emit<K extends keyof E>(name: K, ...payload: E[K] extends undefined ? [] : [E[K]]): boolean;
+}
+
+export function createEvents<E extends Record<string, unknown> = EditorEvents>(): Events<E> {
+    const handlers = new Map<keyof E, Set<(payload: never) => void>>();
+    return {
+        on(name, handler) {
+            const set = handlers.get(name) ?? new Set();
+            handlers.set(name, set);
+            set.add(handler as (payload: never) => void);
+            return () => void set.delete(handler as (payload: never) => void);
+        },
+        emit(name, ...payload) {
+            const set = handlers.get(name);
+            if (!set?.size) return false;
+            for (const handler of [...set]) (handler as (value: unknown) => void)(payload[0]);
+            return true;
+        },
+    };
+}

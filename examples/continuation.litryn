@@ -1,0 +1,55 @@
+-- Continuous pages: a fixed cover, a body that grows and shrinks with the text,
+-- and a fixed back page. The guide is a paginate between the fixed pages,
+-- and the pages it derives are never written to source.
+\document(font-size: 11pt)
+
+\page(cover, width: 6in, height: 9in){
+  \frame(title-frame, x: 0.75in, y: 3in, width: 4.5in, height: 2in, text-style: title-style){A Field Guide to Slow Walking}
+}
+\paginate(guide, width: 6in, height: 9in, decorations: folios){
+This guide begins on the page after the cover. Type anywhere in it: when a page fills, the next line moves to a new page made from the body flow, and the back page stays last. Delete text and the extra pages disappear again. Undo restores the exact source, and with it the original number of pages.
+
+Slow walking is not a sport and has no rules worth writing down. It asks only that you leave a little earlier than you need to, carry less than you think you will want, and agree with yourself in advance that arriving is optional. The route matters less than the attention you bring to it.
+
+Begin at a door you use every day. Before you step through, notice the handle, the hinge and the sound the latch makes. Most walks start with a small act of noticing that is easy to skip. The first hundred steps decide the pace of the next thousand, so keep them shorter than feels natural.
+
+Choose a direction by the light rather than by the map. Morning light from the east makes long shadows on the western sides of walls; walking toward it shows you textures that disappear by noon. In the evening the same street turns over, and the surfaces you ignored at breakfast become the ones that glow.
+
+Count something. Count gates, or chimneys, or birds that land within arm's reach of a bench. The count is not a record; it is a way to keep the eyes moving at the speed of the feet. When you lose the number, start again from one without regret.
+
+Stop where water is. A gutter after rain, a fountain, a canal lock or a puddle with a reflection of a lamp post will all do. Water slows people down without asking, and standing beside it for a minute resets the pace you brought from the house.
+
+Walk past one place you have never entered. Read the notice in the window, look at the steps, and guess what the room inside is used for. Do not go in. A guide like this one is mostly a list of doors left closed so that the next walk has somewhere to go.
+
+Carry a pencil and a folded sheet of paper. Draw the outline of a roof line, a tree against the sky, or the shape of a junction from above. The drawing will be wrong, and that is the point: the eye corrects the hand, and you see the thing twice.
+
+Notice the edges of paths. Where a lawn meets a pavement, where cobbles give way to tarmac, where a hedge has been cut back and the stems show their rings. Edges keep the history of a place better than its centre does, because fewer people step on them.
+
+Listen for a sound you cannot name. It may be a ventilation fan, a distant train, a gate swinging on a loose hinge or a bird you have never learned. Keep walking until the sound fades, and let it stay unnamed. Not every question on a walk needs an answer before you get home.
+
+Take the long way at one junction only. If every turn is a detour the walk becomes a puzzle; one detour is a gift. Choose the junction late, when you already know roughly how tired you are and how much light is left.
+
+Rest without sitting. Lean on a railing, stand under a tree or wait at a crossing after the light has changed. Resting while standing keeps the body ready to move on and the mind slightly alert, which is the state in which small things are easiest to see.
+
+Meet the weather where it is. Rain changes the colour of stone; wind rearranges the sounds of a street; fog removes the distance and makes a familiar road feel newly long. A walk in poor weather is shorter and remembered for longer.
+
+Return by a different road if you can, and by the same road if you cannot. Walking back the same way shows you everything from behind: the backs of signs, the far sides of trees, the shadows now pointing the other way. It is a second walk folded inside the first.
+
+At the door, stop again. Notice the handle, the hinge and the latch, and compare them with the first time. Nothing has changed except you, and that is the only measurement this guide asks you to take.
+
+Some walkers keep a list of the walks they have taken, with a date, a direction and one thing they noticed. The list grows slowly and is rarely read, but on a grey day it is a good reminder that every street near home has already given you something.
+
+Others prefer to keep nothing at all. They trust that the walks they need to remember will come back on their own, triggered by a smell of cut grass or the sound of a particular gate. Both habits are sound; choose the one that leaves you more willing to go out again.
+
+If you walk with someone else, agree on silence for the first ten minutes. Conversation will come, but it comes better after the pace has settled. Two people walking quietly side by side notice more than either would alone, because each one points without speaking.
+
+Children are the best slow walkers. They stop for snails, for gaps in fences and for the exact moment a streetlight comes on. Walking at their speed for an afternoon is the quickest way to unlearn the habit of only looking ahead.
+
+When the guide runs out, keep the last page empty. The back page of this booklet stays where it is however long the guide becomes; the space before it belongs to whatever you add next.
+}
+\page(back, width: 6in, height: 9in){
+  \frame(colophon-frame, x: 0.75in, y: 7in, width: 4.5in, height: 1in){Set in Tinos. The pages between the cover and this page were derived from the body flow while you typed.}
+}
+
+\style(title-style, font-size: 28pt, leading: 34pt, composer: line)
+\artwork(folios){\frame(folio, x: 0.75in, y: 8.4in, width: 4.5in, height: 0.3in){\page-number}}
