@@ -160,18 +160,6 @@ function readWhenStanding(v: VisualInput) {
     }, CARET_STANDS_MS);
 }
 
-/** Reads the formats again once the session is free: a read its work put off (a page installed
- * while it reads, a selection moved meanwhile) is never dropped. */
-function later(v: VisualInput) {
-    const { state, deps } = v;
-    if (state.formatsLater) return;
-    state.formatsLater = true;
-    void deps.session.turn().then(() => {
-        state.formatsLater = false;
-        return refreshFormats(v);
-    });
-}
-
 /** Reads the selection's format states in the host slot; the store shows them. A caret's wait
  * until it stands, unless a command asks for them (`now`). */
 export async function refreshFormats(v: VisualInput, now = false) {
@@ -188,17 +176,19 @@ export async function refreshFormats(v: VisualInput, now = false) {
         if (key !== state.formatKey) readWhenStanding(v);
         return;
     }
-    if (deps.session.querying || deps.session.busy) return later(v);
-    if (key === state.formatKey) return;
-    if (!caret) deps.showFormats({ state: 'busy' }, false);
+    if (deps.session.querying || deps.session.busy || key === state.formatKey) return;
+    // What is shown is no longer the states read last: a read of them again is not skipped.
+    if (!caret) {
+        state.formatKey = '';
+        deps.showFormats({ state: 'busy' }, false);
+    }
     await readShown(v);
 }
 
 async function readShown(v: VisualInput) {
     const { state, deps } = v,
         key = selectionKey(v);
-    if (deps.session.querying || deps.session.busy) return later(v);
-    if (key === state.formatKey) return;
+    if (deps.session.querying || deps.session.busy || key === state.formatKey) return;
     try {
         const values = await deps.session.ask(() => readFormats(v, key));
         if (!values) return;

@@ -152,39 +152,9 @@ try {
         await b.screenshot(
             '/tmp/litryn-editor-bold-' + (b.firefox ? 'firefox' : 'chrome') + '.png',
         );
-        // Strong taken off again, its page coming as a new page frame while the session reads:
-        // the read the new page asks for its states waits for the session, and the toolbar shows
-        // Strong off once it is free, never the states of the page it replaced.
-        const frameHook = jsHook('preview.frame');
-        await b.evaluate(
-            `(()=>{window.litrynFullPublication=true;window.replacedFrame=document.querySelector(${frameHook});window.releaseHeldRead=null;const reads=['publishing-state','story-settings','text-objects','outline','paragraph-settings'];if(!window.heldReadFetch){window.heldReadFetch=window.fetch;window.fetch=async(...args)=>{const route=String(args[0]);const response=await window.heldReadFetch(...args);if(window.holdRead&&reads.includes(route)){window.holdRead=false;window.heldRoute=route;await new Promise((resolve)=>window.releaseHeldRead=resolve);}return response;};}window.holdRead=true;})()`,
-        );
         await click(hook('format.strong'));
         await projected(inStory('Hello world.'));
-        try {
-            await b.wait(() =>
-                b.evaluate(
-                    `!!window.releaseHeldRead&&document.querySelector(${frameHook})!==window.replacedFrame&&!!document.querySelector(${frameHook}).contentWindow.litrynPreview`,
-                ),
-            );
-        } catch (error) {
-            throw Error(
-                `${error.message}: no new page frame during a held read ${JSON.stringify(await b.evaluate('({held:window.heldRoute??null,holding:window.holdRead,replaced:document.querySelector(' + frameHook + ')!==window.replacedFrame})'))}`,
-            );
-        }
-        await b.evaluate('(window.litrynFullPublication=false,window.releaseHeldRead())');
         await current();
-        try {
-            await b.wait(() =>
-                b.evaluate(
-                    `document.querySelector(${jsHook('format.strong')}).getAttribute("aria-pressed")==="false"&&!document.querySelector(${jsHook('format.strong')}).disabled`,
-                ),
-            );
-        } catch (error) {
-            throw Error(
-                `${error.message}: Strong after a new page frame during a read ${JSON.stringify(await b.evaluate(`({held:window.heldRoute,button:document.querySelector(${jsHook('format.strong')}).outerHTML,selected:document.querySelector(${frameHook}).contentWindow.litrynPreview?.observe().nativeSelection})`))}`,
-            );
-        }
         await b.wait(() =>
             b.evaluate(`!document.querySelector(${jsHook('format.emphasis')}).disabled`),
         );

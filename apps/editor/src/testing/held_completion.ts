@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import type { Registry } from '../commands/registry';
 import { createSessionState, releaseWaits } from '../core/session_state';
-import { inSlot, pump, QUIET, settled, untilFree, untilSlot } from '../core/session_queue';
+import { inSlot, pump, QUIET, settled, untilSlot } from '../core/session_queue';
 import { queryRecoveryFiles } from '../core/session_queries';
 import { createVisualInputService } from '../core/visual_input';
 
@@ -151,7 +151,6 @@ const facade = (s: ReturnType<typeof createSessionState>, command: unknown) => (
     sourceBoundary: 0,
     settled: () => settled(s),
     waitSlot: () => untilSlot(s),
-    turn: () => untilFree(s),
     ask: (run: () => unknown) => run(),
     command,
 });
@@ -217,7 +216,6 @@ const stillEditor = {
     takePage() {},
     moved() {},
     status() {},
-    showFormats() {},
 };
 
 /** The messages the editor shows, confirmations left out. */
@@ -244,11 +242,14 @@ export async function completing(commandsOver = noCommands, quiet = false) {
     );
     const shared = { session, publication, onPage: () => true, post },
         chosen = { object: false },
+        // The format states the shell shows: none, being read, or read.
+        formats = { shown: 'none' },
         source = { ready: true, composing: false };
     const input = createVisualInputService({
         ...shared,
         source,
         ...stillEditor,
+        showFormats: (next: { state: string }) => void (formats.shown = next.state),
         objectChosen: () => chosen.object,
         history: (redo: boolean) => void commands.run(redo ? 'edit.redo' : 'edit.undo'),
         message,
@@ -265,6 +266,7 @@ export async function completing(commandsOver = noCommands, quiet = false) {
         messages,
         shown,
         chosen,
+        formats,
         /** The format states asked of the worker so far. */
         reads: () => held.reads,
         commands,
@@ -282,7 +284,6 @@ export async function completing(commandsOver = noCommands, quiet = false) {
         async end() {
             held.reply();
             s.state.busy = false;
-            releaseWaits(s);
             await this.rest();
         },
     };
