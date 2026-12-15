@@ -2440,15 +2440,16 @@ static litryn_result graphic_edit(const litryn_publishing *p, const litryn_sourc
     if (added_length)
     {
         /* Each added option ends with its separator, kept before the options written; alone in
-         * its list it has none. */
+         * its list, or in a new list of its own, it has none. */
         const litryn_publish_option_place place =
             litryn_publish_first_option(current->whole, compact);
+        const bool before_written = !place.before[0] && place.after[0];
         size_t kept = added_length;
-        while (!place.after[0] && kept && (added[kept - 1] == ',' || added[kept - 1] == ' '))
+        while (!before_written && kept && (added[kept - 1] == ',' || added[kept - 1] == ' '))
         {
             --kept;
         }
-        const int n = place.after[0] ? snprintf(listed, sizeof(listed), "%s", added)
+        const int n = before_written ? snprintf(listed, sizeof(listed), "%s", added)
                                      : snprintf(listed, sizeof(listed), "%s%.*s%s", place.before,
                                                 (int)kept, added, place.after);
         if (n < 0 || (size_t)n >= sizeof(listed))

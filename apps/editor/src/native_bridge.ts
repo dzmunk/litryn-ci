@@ -170,6 +170,18 @@ declare global {
         /** The last page in the preview's viewport plus one, 0 before a page is shown
          * (app/evaluated_preview.js). */
         litrynViewportEnd?: () => number;
+        /** Whether the view still owes the person their caret: each thing they do asks for it, a
+         * scroll or zoom after that ends it (app/evaluated_preview.js). */
+        litrynView?: {
+            act(): void;
+            leave(): void;
+            /** Whether the person scrolled or zoomed since they last asked for the caret. */
+            left(): boolean;
+            /** The editor itself moved the view. */
+            placed(): void;
+            state(): number[];
+            follow(state: number[]): void;
+        };
         /** The page's caret layer (app/native_caret.js). */
         litrynCaret?: {
             typed(kind: TypedKind): void;

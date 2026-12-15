@@ -78,6 +78,7 @@ function createSource(root: ServiceRoot, parts: Parts) {
             refreshFormats: () => parts.input.refreshFormats(),
         },
         views: root.sourceViews,
+        stepHistory: (redo) => void root.commands().run(redo ? 'edit.redo' : 'edit.undo'),
         focused: () => (root.ui().activePane = 'source'),
         caretMoved: () => root.showSourceCaret(),
         get rest() {
@@ -249,7 +250,7 @@ function createMarks(root: ServiceRoot, parts: Parts) {
             text: () => parts.source.text(),
             atoms: () => parts.source.atoms(),
             selection: () => parts.source.selection(),
-            edit: (changes, caret, userEvent) => parts.source.edit(changes, caret, userEvent),
+            edit: (...edit) => parts.source.edit(...edit),
             show: (from, to) => parts.source.show(from, to),
             focus: () => parts.source.focus(),
         },

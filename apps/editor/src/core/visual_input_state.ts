@@ -73,6 +73,8 @@ interface VisualInputState {
     completing: boolean;
     /** The command having its turn, with those that joined it. */
     running: Running | null;
+    /** A key pressed on the page is being taken: the command it runs was given there. */
+    key: boolean;
 }
 
 export interface VisualInput {
@@ -94,6 +96,7 @@ export function createVisualInputState(deps: VisualInputDeps): VisualInput {
             moving: false,
             completing: false,
             running: null,
+            key: false,
         },
     };
 }

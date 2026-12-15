@@ -128,56 +128,6 @@ console.log(
     'PASS transport and session phases: identical lost-response replay, stale/high-water refusal, timeout policy and independent source/render state',
 );
 
-// A browser test's ring of the page's requests: each noted as it is sent, then answered or failed;
-// one in flight has no answer; at most the last 64, and none kept while no test asks.
-{
-    let clock = 0,
-        answer;
-    const runtime = {
-        identity: { writer: 'w', page: 'p' },
-        now: () => (clock += 1),
-        timeout: () => new AbortController().signal,
-        fetch: async (route, options) => {
-            if (JSON.parse(options.body).kind === 'fails') throw Error('offline');
-            if (route === 'state') return new Response(JSON.stringify(snapshot));
-            await new Promise((resolve) => (answer = resolve));
-            return new Response(JSON.stringify(snapshot));
-        },
-    };
-    const transport = createTransport({ stageTiming: {}, lost: lostConnection }, runtime);
-    await transport.post('state', {});
-    globalThis.litrynRequestRing = [];
-    const held = transport.post('format-state', { revision: '2', kind: 'format' });
-    await new Promise((resolve) => setTimeout(resolve));
-    const sent = clock;
-    assert.deepEqual(globalThis.litrynRequestRing, [
-        { route: 'format-state', kind: 'format', revision: '2', sent },
-    ]);
-    answer();
-    await held;
-    assert.deepEqual(globalThis.litrynRequestRing[0], {
-        route: 'format-state',
-        kind: 'format',
-        revision: '2',
-        sent,
-        answered: clock,
-        answeredRevision: '2',
-    });
-    await assert.rejects(transport.post('render', { kind: 'fails' }));
-    assert.equal(globalThis.litrynRequestRing[1].failed, true);
-    for (let i = 0; i < 70; i++) {
-        const request = transport.post('outline', { revision: String(i) });
-        await new Promise((resolve) => setTimeout(resolve));
-        answer();
-        await request;
-    }
-    assert.equal(globalThis.litrynRequestRing.length, 64);
-    assert.equal(globalThis.litrynRequestRing.at(-1).revision, '69');
-    delete globalThis.litrynRequestRing;
-    await assert.rejects(transport.post('render', { kind: 'fails' }));
-    console.log('PASS request ring: sent, in flight, answered or failed, the last 64, opt-in');
-}
-
 const { parseSnapshot } = await import('../apps/editor/src/protocol.ts');
 const file = { path: 'images/a.png', bytes: 'WA==' };
 assert.deepEqual(

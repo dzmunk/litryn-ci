@@ -304,6 +304,8 @@ window.litrynNativeInput = ({
         // Observed Chrome/Anthy protocol, not a buffer diff or end-only policy.
         // Every update is uncommitted until update -> empty formats -> trusted end.
         listen(context, 'textupdate', (event) => {
+            // An input method's text may come with no key and no `beforeinput`.
+            window.litrynView?.act();
             renew();
             const { updateRangeStart: from, updateRangeEnd: to, text } = event;
             if (orphan) return;

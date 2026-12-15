@@ -201,7 +201,7 @@ comment inside a span an edit would change refuses. JSON intentions name fields
 
 | Session and text                                                       |                                                                                                                                                                                                                                                                                                                                                                                             |
 | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 `open`; 2 `source_edit`; 3 `visual_edit`                             | Validated bytes with an explicit discard and trust decision; ordered UTF-16 changes against a projection; a plan against the current publication's opaque stops, committed with exact relocation.                                                                                                                                                                                           |
+| 1 `open`; 2 `source_edit`; 3 `visual_edit`                             | Validated bytes with an explicit discard and trust decision; ordered UTF-16 changes against a projection, then optionally the Source pane's caret or selection before and after them (anchor and head of each, 32 bytes; [Undo and Redo](EDITING.md#undo-and-redo)); a plan against the current publication's opaque stops, committed with exact relocation.                                |
 | 4 `undo`, 5 `redo`; 11 `export_snapshot`, 12 `mark_snapshot`           | [History and checkpoints](#history-and-checkpoints).                                                                                                                                                                                                                                                                                                                                        |
 | 6 `prepare`, 19 `prepare_sections`, 101 `complete`; 23 `prepare_story` | A publication ([PUBLISHING](PUBLISHING.md#update-transport)), 101 the shown one's [pending pages](PUBLISHING.md#pending-pages) made exact through the pages its 8-byte payload states, 0 for every page (route `render` with `complete`); one selected story's, changing publication authority only (an unknown one fails with no fallback; the host keeps the choice until replacement).   |
 | 7 `status`; 8 `trust`; 9 `format_state`, 10 `set_format`               | Status; evaluation trust; [format](#gestures-and-commitment).                                                                                                                                                                                                                                                                                                                               |
@@ -438,41 +438,6 @@ nothing, and a write accepted before the selection changed is reported as copied
 shows the wrapper on and refuses removing it, as a scope's own `font-weight` or `italic` does for
 Strong and Emphasis. Collapsed carets issue no format queries per keystroke.
 
-### A press that meets pending work
-
-One rule holds for a press on the page while earlier work is pending: an object's or a Crop
-handle, a drawing tool's press, and a press in a story's text.
-
-- **Order.** A press takes effect after everything the person did before it (typed keys still
-  landing, a command in its turn) and before everything after it. Keys typed after a press never
-  drop it: they wait for it and act where it put the caret or selection.
-- **What starts at once.** The busy mark and what the pointer does. While the canvas stands on the
-  current graph, which a read in flight leaves as it is, the gesture starts too: capture, its drag
-  feedback, and its transaction queued behind the read. Otherwise (a publication on its way, typed
-  input still waiting, composition) nothing is drawn: the press only keeps the pointer's path, or
-  its place in the text.
-- **What waits.** The press's effect on the document: the caret placed, the selection made, the
-  object's transaction. It waits for earlier input to land, for a read to end and for a publication
-  on its way. A read alone never ends a press.
-- **Identity.** A press in text is a place in the text, followed through each edit; an object's is
-  its key, an `#N` object only in a graph of the same tree shape. A new graph or publication is what
-  takes a waiting press: still down, the gesture goes on from where it was pressed; released, it is
-  committed once, there.
-- **A pointer the new handle cannot take.** A press still down whose new handle cannot capture its
-  pointer (on a page frame that replaced the one it was pressed on, and in Firefox on a handle drawn
-  anew on the same page) follows the pointer's next event on that page or around it: a move with the
-  button down goes on, its release commits there, and a move with no button or another press
-  commits it where the pointer last went. One commit or none, never two.
-- **Ending.** Escape gives a waiting press up silently, and so does another tool the person chooses;
-  replacing the source or the document ends it. One whose object or text is gone, or that nothing
-  takes within ten seconds, is said on the canvas line, never dropped silently; what was typed after
-  a press in text that ended so is kept for recovery, never written elsewhere.
-
-The page's presses on objects, Crop handles and drawing tools follow this rule
-([PUBLISHING](PUBLISHING.md), `apps/editor/src/ui/canvas/waiting_press.ts`,
-`tests/editor_publishing_browser.mjs` `canvas-drag-held-*`). A press in a story's text is not yet
-held to it: that is the next change to text presses.
-
 ### One keyboard owner
 
 The page has one input field for its window's life, owning the keyboard while the person types: it
@@ -601,12 +566,23 @@ Ctrl+Home, Ctrl+End or Ctrl+A whose story's edge may stand on one, or PageUp and
 view's worth of lines goes on to one, is handed to the editor, which completes every page and then
 makes it, so the caret is placed only on an exact page; what is typed after it lands after it, and
 a press of the pointer drops it.
-Nothing else scrolls: after a wheel or scrollbar scroll the view stays where
-it was put until the caret next moves, and an edit made in Source leaves the page's view be
-(`tests/editor_caret_view_browser.mjs`). `tests/native_caret.mjs` and
-`tests/editor_selection_delete_browser.mjs` (a selection by click, keys or drag deleted by
-Backspace, Delete or Cut, in ragged and justified text, on both routes) prove it. The one
-typing-rest signal (`apps/editor/src/core/typing_rest.ts`) rests 400 ms after the last typed key (at
+A page that lands late undoes nothing the person did since. What puts in, takes out, joins or moves
+content (typing, Paste, Cut, Delete, inserting an object, a note, a page or a break, Merge Table
+Cells, Undo and Redo), moves the caret or shows a place (Find, an outline entry, Show on Page)
+brings the view to it wherever it is pressed; what turns the paragraph or text already there into
+something else (a heading, a list, code), sets how it looks or a setting does only by a key pressed
+on the page, so Ctrl+B brings a scrolled view back and the toolbar's Bold leaves it. Each asks once,
+as it is pressed, however late its page lands, and a wheel, scrollbar or touch scroll or a zoom
+after it ends the asking (`litrynView` in `app/evaluated_preview.js`, `shows` in
+`commands/registry.ts`); a caret taken away (Escape, a press on no text, Document Settings) stays
+away. Add Page shows the new page and Undo of an object the object, by the same rule; an object
+drawn or dropped on the page stands where the person looks and asks for nothing. Nothing else
+scrolls: the view stays where it was put until the person next asks, through the landing of what
+they typed before and the completion of pending pages (`tests/editor_completion_keys_browser.mjs`),
+and an edit made in Source leaves the page's view be (`tests/editor_caret_view_browser.mjs`).
+`tests/native_caret.mjs` and `tests/editor_selection_delete_browser.mjs` (a selection by click, keys
+or drag deleted by Backspace, Delete or Cut, in ragged and justified text, on both routes) prove it.
+The one typing-rest signal (`apps/editor/src/core/typing_rest.ts`) rests 400 ms after the last typed key (at
 once for a caret-only key or a press); blink, Properties' reading and Source's problem marks settle
 on it. `tests/editor_typing_feel_browser.mjs` holds keys against `apps/editor/typing-budget.json`,
 whose `--write` only lowers ([EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md#typing-latency)).

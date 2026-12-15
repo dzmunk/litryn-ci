@@ -10,6 +10,7 @@ import { licenseEmbedding, loadLicences } from '../state/embedding_licences';
 import { adopt } from './session_adopt';
 import { command } from './session_command';
 import { changePublishing, queryProof, selectStory } from './session_publishing';
+import type { Places } from './source_queue';
 import * as queries from './session_queries';
 import {
     type ReadAt,
@@ -55,7 +56,7 @@ export interface SessionService extends Fields {
     readonly historyWaiting: number;
     readonly trustWaiting: number;
     adopt(next: Snapshot, replaceSource?: boolean, acknowledgement?: boolean): void;
-    queueSource(changes: ChangeSet, group?: string, typing?: number): void;
+    queueSource(changes: ChangeSet, group?: string, typing?: number, places?: Places): void;
     scheduleRender(immediate?: boolean): void;
     pump(): Promise<void>;
     command(kind: string, extra?: Record<string, unknown>): Promise<Snapshot | null>;
@@ -254,8 +255,8 @@ function methods(s: Session): PropertyDescriptorMap {
         adopt: value((next: Snapshot, replace?: boolean, ack?: boolean) =>
             adopt(s, next, replace, ack),
         ),
-        queueSource: value((changes: ChangeSet, group?: string, typing?: number) =>
-            queueSource(s, changes, group, typing),
+        queueSource: value((changes: ChangeSet, group?: string, typing?: number, places?: Places) =>
+            queueSource(s, changes, group, typing, places),
         ),
         scheduleRender: value((immediate?: boolean) => scheduleRender(s, immediate)),
         pump: value(() => pump(s)),

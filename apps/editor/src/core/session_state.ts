@@ -9,6 +9,7 @@ import type { PublicationService } from './publication';
 import type { SourceAtoms } from './source_atoms';
 import { RenderSchedule } from './render_schedule';
 import { type SessionPhase, sessionPhase } from './session_phase';
+import type { Places } from './source_queue';
 import type { StageTiming } from './stage_timing';
 import type { MessageKind } from '../messages/say';
 import { revealShell } from './shell_reveal';
@@ -22,6 +23,7 @@ export type Intent = {
     group: string;
     // The typing run of typed text, else 0 (EDITOR_APP "Typing and Undo").
     typing: number;
+    places?: Places;
 };
 
 /** The source projection as the session drives it: the worker's changes, never the person's. */

@@ -4,7 +4,7 @@ endif()
 
 string(ASCII 1 control_byte)
 set(input "${LITRYN_TEST_DIRECTORY}/lex_dump_fixture.bin")
-file(WRITE "${input}" "@figure(\r\n\"a\\\"b\" // note\n${control_byte}")
+file(WRITE "${input}" "\\figure(\r\n\"a\\\"b\"\n-- note\n${control_byte}")
 execute_process(COMMAND "${LITRYN_LEX_DUMP}" "${input}"
     RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors)
 if(NOT status EQUAL 0)

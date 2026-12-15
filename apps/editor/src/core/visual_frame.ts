@@ -188,6 +188,16 @@ function selection(v: VisualInput, win: Window) {
     return keyboard;
 }
 
+/** A key pressed on the page: the command it runs, if any, was given there. */
+function pageKey({ state, deps }: VisualInput, event: KeyboardEvent) {
+    state.key = true;
+    try {
+        return deps.shortcut(event);
+    } finally {
+        state.key = false;
+    }
+}
+
 export function installFrameBridge(v: VisualInput) {
     const { state, deps } = v;
     window.litrynEditorFrame = {
@@ -222,7 +232,7 @@ export function installFrameBridge(v: VisualInput) {
             if (shown(v, win)) deps.history(redo);
         },
         selection: (win) => selection(v, win),
-        keydown: (win, event) => shown(v, win) && deps.shortcut(event),
+        keydown: (win, event) => shown(v, win) && pageKey(v, event),
         problem: (win, invocation, x, y) => {
             if (shown(v, win) && deps.publication.upToDate()) deps.problem(invocation, x, y);
         },

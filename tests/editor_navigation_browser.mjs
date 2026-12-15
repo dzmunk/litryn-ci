@@ -104,7 +104,8 @@ await withEditorBrowser(browser, async (b) => {
             () => b.viewport(1440, 1000),
             (error) => {
                 assert.match(error.message, /BiDi timeout browsingContext.setViewport/);
-                assert.equal(error.command.id, held.id);
+                assert.equal(error.command.id, 4);
+                assert.equal(held.id, 4);
                 const d = error.viewport;
                 assert.deepEqual(d.requested, {
                     context: held.params.context,
