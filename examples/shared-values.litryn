@@ -1,0 +1,40 @@
+-- A shared margin and column width. Change one definition and every reader follows; the fields
+-- that read them stay relationships until you choose a fixed value for one. A value function
+-- computes a field from arguments: \lines(20) is twenty lines of leading, with no Lua to trust.
+\let(page-width: 8.5in)
+\let(page-height: 11in)
+\let(margin: 0.75in)
+\let(gutter: 0.25in)
+\let(measure: (page-width - 2 * margin - gutter) / 2)
+\let(body-size: 11pt)
+\let(rule-tint: 40%)
+-- A string or a number written as a command is shown as text, \edition; a record's fields are read
+-- one at a time, rule.weight; a list keeps its entries as written.
+\let(edition: "Second printing", printed: 2026)
+\let(rule: (weight: 2pt, inset: 0.375in))
+\let(steps: [1, 2, 3])
+\command(lines, inputs: (count: integer, leading: 22pt), subject: count, value: count * leading)
+
+\document(font-size: body-size)
+\style(lead, font-size: body-size * 3 / 2, leading: body-size * 2, space-after: gutter)
+
+\page(spread, width: page-width, height: page-height){
+  \group(opacity: rule-tint){
+    \rectangle(x: margin, y: rule.inset, width: page-width - 2 * margin,
+               height: rule.weight, fill: (r: 40, g: 60, b: 80))
+  }
+  \frame(left, x: margin, y: margin, width: measure, height: \lines(13)){
+\block(lead){Two columns from one set of numbers.}
+
+The column width is derived from the page width, the margin and the gutter, so changing any of them
+moves both frames and recomposes both stories. Nothing measures the text to decide it.
+}
+  \frame(right, x: margin + measure + gutter, y: margin, width: measure,
+         height: \lines(13)){
+\format(font-size: body-size - 1pt){This story reads the body size directly, one point smaller.}
+
+Its frame's position is arithmetic over the same values: the margin, the column and the gutter.
+
+This is the \edition of \printed.
+}
+}
