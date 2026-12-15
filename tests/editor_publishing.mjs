@@ -905,8 +905,21 @@ assert.deepEqual(
 );
 // Small DOM/event adapter executes the real gesture owner. Real trusted input,
 // SVG transforms and focus remain independently exercised in the browser suite.
+// A document's capture listeners, which hear its elements' events before they do, as the DOM's.
+function capturing(doc) {
+    const add = doc.addEventListener;
+    doc.capturing = [];
+    doc.addEventListener = (type, fn, options) => {
+        if (options?.capture) doc.capturing.push({ type, fn, signal: options.signal });
+        add?.call(doc, type, fn, options);
+    };
+    return doc;
+}
+// The document of an element made with no other.
+const pageDocument = capturing({});
 class SvgElement {
     constructor(name) {
+        this.ownerDocument = pageDocument;
         this.viewBox = { baseVal: { width: 8, height: 10 } };
         this.name = name;
         this.attrs = {};
@@ -962,20 +975,25 @@ class SvgElement {
         };
     }
     event(name, props = {}) {
+        // The button is down unless the event says it came up.
+        let stopped = false;
+        const event = {
+            type: name,
+            isTrusted: true,
+            button: 0,
+            buttons: name === 'pointerup' || name === 'pointercancel' ? 0 : 1,
+            pointerId: 7,
+            clientX: 1,
+            clientY: 1,
+            target: this,
+            preventDefault() {},
+            stopImmediatePropagation: () => (stopped = true),
+            ...props,
+        };
+        for (const c of [...(this.ownerDocument?.capturing ?? [])])
+            if (!stopped && c.type === name && !c.signal?.aborted) c.fn(event);
         const l = this.listeners.get(name);
-        if (l && !l.signal?.aborted)
-            l.fn({
-                type: name,
-                isTrusted: true,
-                button: 0,
-                pointerId: 7,
-                clientX: 1,
-                clientY: 1,
-                target: this,
-                preventDefault() {},
-                stopImmediatePropagation() {},
-                ...props,
-            });
+        if (!stopped && l && !l.signal?.aborted) l.fn(event);
     }
 }
 const svg = new SvgElement('svg');
@@ -1174,6 +1192,13 @@ await control('a read keeps a gesture on its publication; a change of it ends th
         ],
         'no Enter into the text is lost',
     );
+    // A whole drag, pressed, moved and released while one read runs, moves the frame.
+    layer.event('pointerdown', { pointerId: 4 });
+    layer.event('pointermove', { pointerId: 4, clientX: 1.25 });
+    layer.event('pointerup', { pointerId: 4, clientX: 1.25 });
+    assert.equal(changes.length, 2, 'a drag made during a read is sent');
+    assert.deepEqual(changes[1].intention, changes[0].intention);
+    changes.length = 1;
     live = c;
     owner.sync(c);
     // The publication or source changes under a moved drag: it ends, and says so.
@@ -1267,15 +1292,54 @@ await control('a crop pressed while its publication is on its way waits for it',
     assert.equal(changes.length, 2);
     assert.deepEqual(changes[1].i.window[3], { ...exact(7, 2), negative: false });
     assert.deepEqual(reports.filter(Boolean), []);
+    // Still down when the publication lands as a new page, which cannot take the pointer: its
+    // release there commits the crop.
+    class Uncaptured extends SvgElement {
+        setPointerCapture() {}
+    }
+    const heard = [],
+        page2 = new Uncaptured('svg'),
+        doc2 = {
+            addEventListener: (type, fn, options) =>
+                heard.push({ type, fn, signal: options.signal }),
+            querySelectorAll: () => [page2],
+            createElementNS: (_, name) =>
+                Object.assign(new Uncaptured(name), { ownerDocument: doc2 }),
+        };
+    page2.querySelector = () => null;
+    live = null;
+    owner.sync(null, true);
+    [layer, edge] = bottom();
+    layer.event('pointerdown', { pointerId: 5, target: edge, clientY: 4 });
+    live = { ...at('4'), root: doc2 };
+    owner.sync(live);
+    await settled();
+    for (const l of heard)
+        if (l.type === 'pointerup' && !l.signal.aborted)
+            l.fn({
+                ...{ type: 'pointerup', pointerId: 5, clientX: 1, clientY: 4.5, buttons: 0 },
+                ...{ preventDefault() {}, stopImmediatePropagation() {} },
+            });
+    assert.equal(changes.length, 3, 'a crop taken on a new page lands there');
+    assert.deepEqual(changes[2].i.window[3], { ...exact(7, 2), negative: false });
+    assert(heard.every((l) => !l.type.startsWith('pointer') || l.signal.aborted));
     owner.sync(null);
 });
 await control('a press on a handle standing without a current graph waits for it', async () => {
     const page = new SvgElement('svg'),
-        doc = {
-            addEventListener() {},
+        keys = new Set(),
+        keyEvent = { preventDefault() {}, stopImmediatePropagation() {} },
+        doc = capturing({
+            addEventListener(type, fn, options) {
+                if (type !== 'keydown' || !options?.capture) return;
+                keys.add(fn);
+                options.signal.addEventListener('abort', () => keys.delete(fn));
+            },
+            removeEventListener() {},
             querySelectorAll: () => [page],
-            createElementNS: (_, name) => new SvgElement(name),
-        };
+            createElementNS: (_, name) =>
+                Object.assign(new SvgElement(name), { ownerDocument: doc }),
+        });
     // An object of no id is `#0`, node 0 of its revision; `shape` names that node's tree.
     const graph = (shape = 'f') => ({
         outcome: 0,
@@ -1351,10 +1415,176 @@ await control('a press on a handle standing without a current graph waits for it
     layer = page.children[0];
     assert.equal(layer.captured, 4, 'the new handle takes the pointer still down');
     layer.event('pointermove', { pointerId: 4, clientX: 1.125 });
-    layer.event('pointerup', { pointerId: 4 });
+    // A browser may take the pointer back from a handle drawn anew (Chrome does, on a new page
+    // frame) with the button still down: the drag goes on.
+    layer.event('lostpointercapture', { pointerId: 4 });
+    layer.event('pointerup', { pointerId: 4, clientX: 1.125 });
     assert.equal(changes.length, 1);
     assert.deepEqual(changes[0].i.values, { x: exact(11, 24), y: exact(1) });
     assert.equal(changes[0].c, live, 'committed against the graph it was taken in');
+    // Moved before the graph lands, and then only released: the way it went is kept.
+    live = null;
+    owner.sync(null, true);
+    layer.event('pointerdown', { pointerId: 10 });
+    layer.event('pointermove', { pointerId: 10, clientX: 1.125 });
+    live = at('3b');
+    owner.sync(live);
+    await settled();
+    layer = page.children[0];
+    layer.event('pointerup', { pointerId: 10, clientX: 1.125 });
+    assert.equal(changes.length, 2, 'a move made while the press waited is not lost');
+    assert.deepEqual(changes[1].i, changes[0].i);
+    // Dragged and released before the graph lands: committed once, on that graph.
+    live = null;
+    owner.sync(null, true);
+    layer.event('pointerdown', { pointerId: 11 });
+    layer.event('pointermove', { pointerId: 11, clientX: 1.0625 });
+    layer.event('pointerup', { pointerId: 11, clientX: 1.125 });
+    assert.equal(changes.length, 2, 'nothing is sent from a graph that is not current');
+    live = at('3c');
+    owner.sync(live);
+    await settled();
+    assert.equal(changes.length, 3, 'a drag released while the press waited is not lost');
+    assert.deepEqual(changes[2].i, changes[0].i);
+    assert.equal(changes[2].c, live);
+    layer = page.children[0];
+    // One the browser takes over (pointercancel) moves nothing.
+    live = null;
+    owner.sync(null, true);
+    layer.event('pointerdown', { pointerId: 12 });
+    layer.event('pointermove', { pointerId: 12, clientX: 1.125 });
+    layer.event('pointercancel', { pointerId: 12 });
+    live = at('3d');
+    owner.sync(live);
+    await settled();
+    assert.equal(changes.length, 3, 'a cancelled drag is not made');
+    assert.deepEqual(reports.filter(Boolean), []);
+    // Escape while the press waits gives it up: nothing is moved, and nothing said.
+    live = null;
+    owner.sync(null, true);
+    selected.length = 0;
+    layer = page.children[0];
+    layer.event('pointerdown', { pointerId: 13 });
+    layer.event('pointermove', { pointerId: 13, clientX: 1.125 });
+    for (const heard of [...keys]) heard({ ...keyEvent, key: 'a' });
+    assert.equal(layer.attrs['aria-busy'], 'true', 'another key leaves it waiting');
+    for (const heard of [...keys]) heard({ ...keyEvent, key: 'Escape' });
+    assert.equal(layer.attrs['aria-busy'], undefined);
+    assert.equal(keys.size, 0, 'nothing listens once the press is given up');
+    layer.event('pointerup', { pointerId: 13, clientX: 1.125 });
+    live = at('3e');
+    owner.sync(live);
+    await settled();
+    assert.deepEqual([changes.length, selected], [3, []], 'a drag given up is not made');
+    assert.deepEqual(reports.filter(Boolean), []);
+    // Moved and released on the handle drawn anew before its installation took the press: the
+    // way the pointer went is still the press's, and the drag lands once.
+    live = null;
+    owner.sync(null, true);
+    layer = page.children[0];
+    layer.event('pointerdown', { pointerId: 14 });
+    live = at('3f');
+    owner.sync(live);
+    assert.notEqual(page.children[0], layer, 'the handle is drawn anew');
+    layer = page.children[0];
+    layer.event('pointermove', { pointerId: 14, clientX: 1.125 });
+    layer.event('pointerup', { pointerId: 14, clientX: 1.125 });
+    await settled();
+    assert.equal(changes.length, 4, 'a release on the new handle before it took the press lands');
+    assert.deepEqual(changes[3].i, changes[0].i);
+    assert.equal(changes[3].c, live);
+    assert.deepEqual(reports.filter(Boolean), []);
+    // Taken on a new page (the publication came as a new frame, where the pointer cannot be
+    // captured): the new page's next event of that pointer says where the drag is.
+    class Uncaptured extends SvgElement {
+        setPointerCapture() {}
+    }
+    const heard = [],
+        hostHeard = [],
+        host = {
+            addEventListener: (type, fn, options) =>
+                hostHeard.push({ type, fn, signal: options.signal }),
+        },
+        page2 = new Uncaptured('svg'),
+        doc2 = {
+            defaultView: {
+                frameElement: {
+                    ownerDocument: host,
+                    clientLeft: 0,
+                    clientTop: 0,
+                    getBoundingClientRect: () => ({ left: 0.5, top: 0 }),
+                },
+            },
+            addEventListener(type, fn, options) {
+                if (type.startsWith('pointer')) heard.push({ type, fn, signal: options.signal });
+                else doc.addEventListener(type, fn, options);
+            },
+            removeEventListener() {},
+            querySelectorAll: () => [page2],
+            createElementNS: (_, name) =>
+                Object.assign(new Uncaptured(name), { ownerDocument: doc2 }),
+        };
+    const fire = (list, type, props) => {
+        for (const l of [...list])
+            if (l.type === type && !l.signal.aborted)
+                l.fn({
+                    type,
+                    isTrusted: true,
+                    button: 0,
+                    buttons: 0,
+                    clientX: 1,
+                    clientY: 1,
+                    preventDefault() {},
+                    stopImmediatePropagation() {},
+                    ...props,
+                });
+    };
+    const onPage2 = (type, props) => fire(heard, type, props);
+    const pressedThenNewPage = async (pointerId, revision) => {
+        live = at(`${revision}-old`);
+        owner.sync(live);
+        live = null;
+        owner.sync(null, true);
+        layer = page.children[0];
+        layer.event('pointerdown', { pointerId });
+        layer.event('pointermove', { pointerId, clientX: 1.0625 });
+        live = { ...at(revision), root: doc2 };
+        owner.sync(live);
+        await settled();
+        assert.equal(page2.children[0].captured, null, 'the new page takes no capture');
+    };
+    await pressedThenNewPage(14, '3f');
+    assert.equal(changes.length, 4, 'nothing is sent before the pointer is heard again');
+    onPage2('pointermove', { pointerId: 14, buttons: 1, clientX: 1.125 });
+    onPage2('pointerup', { pointerId: 14, clientX: 1.125 });
+    assert.equal(changes.length, 5, 'a drag still down goes on, and lands, on the new page');
+    assert.deepEqual(changes[4].i, changes[0].i);
+    assert.equal(changes[4].c, live);
+    // Its release gone with the old page: the next move, with no button, commits where it went.
+    await pressedThenNewPage(15, '3g');
+    onPage2('pointermove', { pointerId: 15, clientX: 4 });
+    assert.equal(changes.length, 6, 'a release the old page took is not lost');
+    assert.deepEqual(changes[5].i.values, { x: exact(19, 48), y: exact(1) }, 'where it went down');
+    // Another press before the new page heard the pointer: the drag lands once, where it went,
+    // and a release heard later adds nothing.
+    await pressedThenNewPage(16, '3h');
+    onPage2('pointerdown', { pointerId: 17 });
+    assert.equal(changes.length, 7, 'another press lands the drag');
+    assert.deepEqual(changes[6].i.values, { x: exact(19, 48), y: exact(1) });
+    onPage2('pointerup', { pointerId: 16, clientX: 3 });
+    assert.equal(changes.length, 7, 'never twice');
+    // Released around the page, in the shell: mapped through the frame's offset, landed once.
+    await pressedThenNewPage(18, '3i');
+    fire(hostHeard, 'pointerup', { pointerId: 18, clientX: 1.625 });
+    assert.equal(changes.length, 8, 'a release around the page lands the drag');
+    assert.deepEqual(changes[7].i, changes[0].i);
+    fire(hostHeard, 'pointerup', { pointerId: 18, clientX: 1.625 });
+    assert.equal(changes.length, 8, 'never twice');
+    assert(
+        [...heard, ...hostHeard].every((l) => !l.type.startsWith('pointer') || l.signal.aborted),
+        'nothing listens once the drag has landed',
+    );
+    assert.deepEqual(reports.filter(Boolean), []);
     // An object of no id is found again only in a tree of the same shape.
     const unnamed = { ...canvasFrame, id: '', node: 0 };
     live = { ...at('4'), graph: { ...graph(), frames: [unnamed] } };

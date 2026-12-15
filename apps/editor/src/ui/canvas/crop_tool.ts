@@ -16,7 +16,7 @@ import { refusal, say, shown } from '../../messages/say';
 import type { PublishingChange, PublishingState } from '../../protocol';
 import { cropView, type CropPart, type CropView } from './crop_view';
 import type { Gestures, Installation, Press } from './installation';
-import { waitPress, waitingEnded } from './waiting_press';
+import { captured, carryPress, waitPress } from './waiting_press';
 import { pagePoint } from './svg';
 
 type Image = PublishingState['images'][number];
@@ -68,7 +68,7 @@ function bindCrop(c: Cropping) {
     layer.addEventListener('pointermove', (event) => move(c, event), { signal });
     layer.addEventListener('pointerup', (event) => finish(c, event), { signal });
     for (const type of ['pointercancel', 'lostpointercapture'])
-        layer.addEventListener(type, (event) => lost(c, event as PointerEvent), { signal });
+        layer.addEventListener(type, () => lost(c), { signal });
     // Escape ends the crop under way without a word: the person ended it.
     c.inst.context.root.addEventListener(
         'keydown',
@@ -86,8 +86,7 @@ function settle(c: Cropping) {
     c.view.rest();
 }
 
-function lost(c: Cropping, event: PointerEvent) {
-    waitingEnded(c.gestures, c.view.layer, event);
+function lost(c: Cropping) {
     if (!c.gestures.crop) return;
     settle(c);
     c.inst.report(say('canvas.drag-interrupted'));
@@ -112,14 +111,17 @@ function begin(
     part: CropPart,
     pointer: number,
     at: { clientX: number; clientY: number },
+    carry?: () => void,
 ) {
     try {
         const p = pagePoint(c.page, at);
         c.gestures.crop = { pointer, x: p.x, y: p.y };
         c.active = part;
-        c.view.layer.setPointerCapture(pointer);
-        // A pointer released while the press waited takes no gesture here.
-        if (!c.view.layer.hasPointerCapture(pointer)) settle(c);
+        // A press taken still down is carried, whether or not the layer could take the pointer;
+        // any other pointer the layer cannot capture was released.
+        const held = captured(c.view.layer, pointer);
+        if (carry) carry();
+        else if (!held) settle(c);
     } catch (error) {
         settle(c);
         c.inst.report(shown(error));
@@ -130,7 +132,21 @@ function begin(
 // released meanwhile, the drag it made is committed here.
 function taken(c: Cropping, part: CropPart, press: Press) {
     if (c.gestures.crop) return c.inst.report(say('canvas.finish-gesture'));
-    if (press.down) return begin(c, part, press.pointer, { clientX: press.x, clientY: press.y });
+    if (press.down) {
+        // Its pointer is followed on the page and around it (waiting_press.ts `carryPress`).
+        const carry = () =>
+            carryPress(
+                c.inst,
+                c.view.layer.ownerDocument,
+                press,
+                () => !!c.gestures.crop,
+                (e) => move(c, e),
+                (e) => finish(c, e),
+                () => lost(c),
+            );
+        const at = { clientX: press.x, clientY: press.y };
+        return begin(c, part, press.pointer, at, carry);
+    }
     if (!press.to) return;
     try {
         const from = pagePoint(c.page, { clientX: press.x, clientY: press.y });
@@ -161,7 +177,6 @@ function move(c: Cropping, event: PointerEvent) {
 }
 
 function finish(c: Cropping, event: PointerEvent) {
-    waitingEnded(c.gestures, c.view.layer, event);
     const start = c.gestures.crop,
         part = c.active;
     if (!start || !part || start.pointer !== event.pointerId) return;
