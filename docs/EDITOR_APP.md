@@ -453,16 +453,23 @@ the page's own key would, and text, Backspace or Delete after a range they made 
 it. A key the page refuses is said, even while its page is being replaced; one pressed on a current
 page that shows no caret asks for one.
 
-What is typed on the page belongs in the document wherever the person goes next. Escape, a press on
-the page, a hidden tab, a lost connection or text gone from under it end the continuation, its input
-kept for recovery; leaving the page does not, for nothing outside moves its caret. What waits lands
-before what the person does next: a command of a menu or Properties takes its turn, and source typed
-meanwhile shows in Source at once and is sent after it (`core/source_following.ts`). A command
-pressed away from the page, and Undo or Redo anywhere, waits only until what was typed is sent, not
-for the pages that brings (`commands/settle.ts`, `core/visual_turns.ts`); one that has waited ten
-seconds says it waits. Once that
-source touches the paragraph the page's caret stands in, or the break either side of it, what still
-waits is refused and kept, never written to another place (`core/source_following.test.ts`).
+What is typed belongs in the document wherever the person presses next. Escape, a hidden tab, a lost
+connection or text gone from under it end the continuation, its input kept for recovery; leaving the
+page does not, for nothing outside moves its caret. What waits lands before what the person does
+next: a command of a menu or Properties takes its turn, and source typed meanwhile shows in Source at
+once and is sent after it (`core/source_following.ts`). A command pressed away from the page, and
+Undo or Redo anywhere, waits only until what was typed is sent, not for the pages that brings
+(`commands/settle.ts`, `core/visual_turns.ts`); one that has waited ten seconds says it waits. Once
+that source touches the paragraph the page's caret stands in, or the break either side of it, what
+still waits is refused and kept, never written to another place. A press on the page takes its turn
+too: it goes to the same place in the text, not the same point of the screen, once what was typed
+before it has landed, and what is typed after it lands there. The page keeps the place
+(`litrynTextPlaces` in `app/native_geometry.js`) and follows it through each edit; only the last
+press counts, after the last thing typed, and one whose text has gone is dropped, what was typed
+after it kept for recovery. Between an edit's publication and the next, the page's last reader still
+answers where a press is (`core/text_places.test.ts`, `core/visual_press.test.ts`,
+`core/source_following.test.ts`; `tests/editor_press_turn_browser.mjs` presses at eight moments of
+an edit, in both browsers).
 
 Only a frame replaced whole takes its field with it, the new field taking the keyboard in the same
 task. While the person has
@@ -500,8 +507,10 @@ placed, already in the source, so a phone's keyboard can read, correct and delet
 a real edit, once: added text typed at the caret, removed text Backspace per grapheme, a correction
 Backspace for what differs and the rest typed, in the field's order. The field empties when the
 caret moves other than by this keyboard, on losing focus and after a word deletion; an update out of
-step refuses visibly and empties it. A composition the page gives up writes nothing,
-and says so unless Escape ended it. The Firefox
+step refuses visibly and empties it. A word being composed is written before the person goes
+elsewhere (a press, the field or the window left, Tab, a paste), as at its own end; the platform's
+end still to come writes nothing. A composition the page gives up writes nothing, and says so unless
+Escape ended it. The Firefox
 textarea empties after each commit (`tests/editor_phone_keyboard_browser.mjs`).
 
 ### Composition and platform input
@@ -509,7 +518,9 @@ textarea empties after each commit (`tests/editor_phone_keyboard_browser.mjs`).
 Preedit is transient and never mutates source; neither the field's text nor a composition end grants
 commitment. Composition captures one publication-bound selection or, begun while an edit lands or
 spanning an adoption, none, its committed word going to the continuation; stale, cancelled and
-unsupported sequences refuse. The page's frame map arriving meanwhile only paints the same selection
+unsupported sequences refuse. A word the person leaves goes through that same edit, at the selection
+it began at, which must still be the current one, or is refused with a message. A pointer passing
+over the page or a scroll ends no composition. The page's frame map arriving meanwhile only paints the same selection
 in its frame: the composition goes on, unless the map refuses that frame. Source composition while
 an acknowledgement is awaited is deferred visibly; preedit cannot attach to a superseded projection.
 Platform input is positioned by native caret geometry. Simulated composition is not proof of desktop
@@ -579,7 +590,7 @@ the view going with it. A move that reaches a page still pending (PUBLISHING "Pe
 Ctrl+Home, Ctrl+End or Ctrl+A whose story's edge may stand on one, or PageUp and PageDown whose
 view's worth of lines goes on to one, is handed to the editor, which completes every page and then
 makes it, so the caret is placed only on an exact page; what is typed after it lands after it, and
-a press of the pointer drops it.
+a press of the pointer with nothing typed between them drops it.
 A page that lands late undoes nothing the person did since. What puts in, takes out, joins or moves
 content (typing, Paste, Cut, Delete, inserting an object, a note, a page or a break, Merge Table
 Cells, Undo and Redo), moves the caret or shows a place (Find, an outline entry, Show on Page)

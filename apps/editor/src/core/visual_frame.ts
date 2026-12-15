@@ -237,10 +237,10 @@ export function installFrameBridge(v: VisualInput) {
         readerVerify: /(^#|&)reader-verify=1(&|$)/.test(globalThis.location?.hash ?? ''),
         pointer: (win) => {
             if (!shown(v, win)) return;
-            deps.session.sourceBoundary++;
+            // What is typed before the press still lands, in its typing run; the press follows.
+            if (!state.continuation.open) deps.session.sourceBoundary++;
             // A press places the caret: typing rests at once, as a move of the caret does.
             deps.rest.typed('move');
-            interrupt(v, 'pointer');
             // The person went to the page: it holds the keyboard from here, a field of the shell
             // they left included (the page's press takes no focus of its own).
             deps.publication.frame.focus({ preventScroll: true });

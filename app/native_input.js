@@ -52,7 +52,9 @@ window.litrynNativeInput = ({
         tail = '',
         after = '',
         platform = false,
-        orphan = null;
+        orphan = null,
+        // What a composition had composed when the page wrote it, its platform end still to come.
+        written = null;
     const RUN = 512;
     const encoder = new TextEncoder();
     const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -134,8 +136,7 @@ window.litrynNativeInput = ({
         clear();
         resync(report);
     };
-    // A composition ended by something else than the person's Escape (a press, the field left, the
-    // caret moved): what it had composed is not written, and that is said.
+    // A composition whose caret has gone: what it had composed is not written, and that is said.
     const abandon = () => {
         const lost = intent !== null && !!(candidate || tail || terminal);
         cancel();
@@ -156,9 +157,14 @@ window.litrynNativeInput = ({
         )
             state = 'IDLE';
     };
-    const commit = (value) => {
+    const commit = (value, leaving = false) => {
         const bytes = payload(value);
-        if (!['COMPOSING', 'FINALIZING'].includes(state) || !bytes || !intent || !holds()) {
+        if (
+            !['COMPOSING', 'FINALIZING'].includes(state) ||
+            !bytes ||
+            !intent ||
+            !(leaving || holds())
+        ) {
             cancel();
             if (bytes) refused();
             return;
@@ -174,6 +180,27 @@ window.litrynNativeInput = ({
         committed = value;
         if (continued) forward('text', value);
         else submit(value, captured, bytes);
+    };
+    // What a composition in the field composed, taken out of it: the text it replaces of the run
+    // and what stands there instead, with the selection it began at.
+    const taken = () => {
+        const at = base < 0 ? run.length : base,
+            edit = {
+                removed: run.slice(at),
+                text: candidate + tail + after,
+                captured: intent,
+                continued: forwarded(),
+            };
+        state = 'FINALIZING';
+        stateOwner = owner();
+        intent = null;
+        terminal = null;
+        candidate = '';
+        base = -1;
+        tail = '';
+        after = '';
+        run = run.slice(0, at) + edit.text;
+        return edit;
     };
     // `removed`, the field's text just before the caret, replaced by `text`, as the keyboard
     // changed the field: the page's Backspace for each grapheme after what they share, then the
@@ -203,6 +230,30 @@ window.litrynNativeInput = ({
         } else if (captured) submit(typed, captured, bytes, true);
         else refused();
     };
+    // The person goes elsewhere (a press, the field left, Tab, a paste) while a word is composed:
+    // it is written first, as at its own end, by the edit at the selection it began at, which must
+    // still be the current one. The platform's end, still to come, then writes nothing.
+    const finish = () => {
+        if (intent === null) return;
+        const still = forwarded() ? !!forward : eligible() && selection() === intent;
+        const composed = candidate || tail || terminal || base >= 0;
+        if (!still || !composed) {
+            abandon();
+            return;
+        }
+        if (!context) {
+            const ended = terminal !== null,
+                value = terminal ?? candidate;
+            commit(value, true);
+            if (!ended && state === 'FINALIZING') written = value;
+            return;
+        }
+        written = candidate;
+        orphan = 'silent';
+        const { removed, text, captured, continued } = taken();
+        resync();
+        replaceBefore(removed, text, captured, continued);
+    };
     const compositionTarget = context ?? sink;
     listen(compositionTarget, 'compositionstart', (event) => {
         if (!event.isTrusted) {
@@ -228,7 +279,10 @@ window.litrynNativeInput = ({
             // A selection it replaces is no text the field holds.
             if (current() && selection() && !selection().collapsed) resync();
             platform = true;
-        } else cancel();
+        } else {
+            cancel();
+            written = null;
+        }
         if (superseded) return;
         // Begun while an edit lands: its words go to the continuation.
         if (forwarding()) {
@@ -260,9 +314,14 @@ window.litrynNativeInput = ({
         if (context) {
             platform = false;
             if (orphan) {
-                // Its text was not written: the keyboard sees the field emptied.
-                const report = orphan === 'report' && event.isTrusted && event.data !== '';
+                // Its text is not written here: the keyboard sees the field emptied. What it
+                // composed after the page wrote it (`finish`) is not written at all.
+                const report =
+                    event.isTrusted &&
+                    !!event.data &&
+                    (written === null ? orphan === 'report' : event.data !== written);
                 orphan = null;
+                written = null;
                 resync();
                 if (report) refused();
                 return;
@@ -276,24 +335,17 @@ window.litrynNativeInput = ({
                 if (lost) refused();
                 return;
             }
-            const captured = intent,
-                continued = forwarded(),
-                at = base < 0 ? run.length : base,
-                removed = run.slice(at),
-                text = candidate + tail + after;
-            state = 'FINALIZING';
-            stateOwner = owner();
-            intent = null;
-            terminal = null;
-            candidate = '';
-            base = -1;
-            tail = '';
-            after = '';
-            run = run.slice(0, at) + text;
+            const { removed, text, captured, continued } = taken();
             // The page's caret ends after it all: so does the field's.
             context.updateSelection(run.length, run.length);
             replaceBefore(removed, text, captured, continued);
             trim();
+            return;
+        }
+        if (event.isTrusted && written !== null) {
+            if (event.data && event.data !== written) refused();
+            else committed = written;
+            written = null;
             return;
         }
         if (!event.isTrusted || state !== 'COMPOSING') return;
@@ -383,17 +435,6 @@ window.litrynNativeInput = ({
         });
         listen(context, 'characterboundsupdate', () => position());
     }
-    // Firefox may finalize before pointerdown/blur. A pointer interruption
-    // conservatively cancels intent before that default platform completion.
-    for (const type of ['pointermove', 'pointerdown'])
-        listen(
-            sink.ownerDocument,
-            type,
-            () => {
-                if (intent) abandon();
-            },
-            true,
-        );
     // A deletion the keyboard names no key for (an Android keyboard's Backspace: key 229, then
     // this): the page deletes as its own Backspace or Delete, by character or by word. A word's
     // composition edits its own preedit instead, and the page's own keys never reach here.
@@ -466,7 +507,8 @@ window.litrynNativeInput = ({
         if (!event.isTrusted || !event.cancelable || (intent ? !holds() : !current())) {
             if (intent) cancel();
             clear();
-            if (event.isTrusted && type === 'insertText' && event.data) refused();
+            if (event.isTrusted && type === 'insertText' && event.data && event.data !== written)
+                refused();
             return;
         }
         if (
@@ -527,17 +569,11 @@ window.litrynNativeInput = ({
     listen(sink, 'paste', (event) => {
         event.preventDefault();
         renew();
-        // A composition still open, not one whose words are already written.
-        const conflicted = intent !== null;
+        const taken = event.isTrusted && event.cancelable;
+        // A word still being composed is written before it.
+        if (taken) finish();
         cancel();
-        if (!event.isTrusted || !event.cancelable) return;
-        if (conflicted) {
-            report(
-                'Paste refused',
-                'A word was still being composed: neither it nor the paste was written.',
-            );
-            return;
-        }
+        if (!taken) return;
         // Pasted while an edit lands: the continuation takes it, bounded and normalized there.
         if (forwarding()) {
             const raw = event.clipboardData?.getData('text/plain');
@@ -573,7 +609,8 @@ window.litrynNativeInput = ({
     // Leaving the field (a menu, a command, another pane) may move the caret: the field starts
     // again empty when the keyboard comes back.
     const lostFocus = () => {
-        if (state === 'COMPOSING' || state === 'FINALIZING') abandon();
+        if (intent !== null) finish();
+        else if (state === 'COMPOSING' || state === 'FINALIZING') cancel();
         else resync();
     };
     listen(sink, 'blur', lostFocus);
@@ -586,16 +623,17 @@ window.litrynNativeInput = ({
         selectionChanged: () => {
             if (intent !== null && !forwarded()) abandon();
         },
-        // The caret placed or moved other than by this keyboard (a tap, a find, a command): the
-        // field starts again empty, and a composition at the old caret ends unwritten.
+        // The caret is about to be placed or moved other than by this keyboard (a press, a find, a
+        // command): a word being composed at the old one is written first, and the field starts
+        // again empty.
         moved: () => {
-            if (intent !== null && !forwarded()) abandon();
+            if (intent !== null) finish();
             else if (state !== 'COMPOSING') resync();
         },
         keydown: (event) => {
             if (!event.isTrusted) return true;
             if (event.key === 'Tab' && intent) {
-                abandon();
+                finish();
                 return false;
             }
             if (event.key === 'Escape') {

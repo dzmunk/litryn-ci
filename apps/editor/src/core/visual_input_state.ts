@@ -64,6 +64,9 @@ interface Running {
 
 interface VisualInputState {
     readonly continuation: VisualContinuation;
+    /** A command that need not act at the caret has run since the waiting presses were last
+     * followed (visual_continue.ts `followPresses`). */
+    anywhere: boolean;
     /** Commands pressed in Source behind source that waits for the continuation: run once it has
      * ended and that source is queued. */
     readonly after: (() => void)[];
@@ -108,6 +111,7 @@ export function createVisualInputState(deps: VisualInputDeps): VisualInput {
         state: {
             continuation: new VisualContinuation(ended),
             after,
+            anywhere: false,
             reason: '',
             formatKey: '',
             formats: [],
