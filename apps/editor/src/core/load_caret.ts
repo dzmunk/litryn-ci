@@ -174,6 +174,7 @@ function mayTake(deps: LoadCaretDeps, s: State) {
 
 /** The first page's caret: at a kept place that resolves, else at the start of the text. */
 function placeFirst(deps: LoadCaretDeps, s: State, p: NativePreview, current: Snapshot) {
+    deps.page()?.litrynView?.act();
     const take = mayTake(deps, s);
     const length = deps.length();
     const kept = read(deps.storage).filter((e) => e.length === length);

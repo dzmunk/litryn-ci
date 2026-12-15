@@ -2851,28 +2851,26 @@ litryn_result litryn_optimizer_prepared_verify(builder *b)
     return LITRYN_OK;
 }
 
-litryn_result litryn_optimizer_fast_verify(builder *b, const litryn_justification_view *v)
+/* The opportunities of one searched line against the spaces its search kept. */
+static litryn_result verify_line(builder *b, const litryn_line_compose_view *composed,
+                                 litryn_justification_reader *reader, size_t line, size_t first,
+                                 size_t count)
 {
-    if (!b->fast)
-    {
-        return LITRYN_OK;
-    }
-    TRY(points_release(b));
-    litryn_line_compose_view composed;
-    TRY(litryn_line_compose_get(b->result->composition, &composed));
-    const bool *selected = b->result->fast_lines.data;
-    litryn_justification_reader reader = {.view = v};
-    for (size_t i = 0; i < v->opportunity_count; ++i)
+    for (size_t i = first; i < first + count; ++i)
     {
         const litryn_spacing_opportunity opportunity =
-            litryn_justification_opportunity_at(&reader, i);
+            litryn_justification_opportunity_at(reader, i);
         const litryn_spacing_opportunity *o = &opportunity;
-        if (!selected[o->line] || o->line_end_suppressed)
+        if (o->line != line)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        if (o->line_end_suppressed)
         {
             continue;
         }
         const size_t index = litryn_flow_cluster_lower(
-            b->fast->flow, litryn_line_compose_cluster_at(&composed, o->cluster).logical_start);
+            b->fast->flow, litryn_line_compose_cluster_at(composed, o->cluster).logical_start);
         const kept_space *k = b->fast->spaces.data;
         size_t lo = 0;
         size_t hi = b->fast->spaces.length;
@@ -2895,6 +2893,34 @@ litryn_result litryn_optimizer_fast_verify(builder *b, const litryn_justificatio
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_optimizer_fast_verify(builder *b, const litryn_justification_view *v,
+                                           size_t first_line, size_t end_line)
+{
+    if (!b->fast)
+    {
+        return LITRYN_OK;
+    }
+    TRY(points_release(b));
+    if (end_line > v->line_count || end_line > b->result->fast_lines.length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_line_compose_view composed;
+    TRY(litryn_line_compose_get(b->result->composition, &composed));
+    const bool *selected = b->result->fast_lines.data;
+    litryn_justification_reader reader = {.view = v};
+    for (size_t line = first_line; line < end_line; ++line)
+    {
+        if (!selected[line])
+        {
+            continue;
+        }
+        const litryn_justification_line l = litryn_justification_line_at(&reader, line);
+        TRY(verify_line(b, &composed, &reader, line, l.first_opportunity, l.opportunity_count));
     }
     return LITRYN_OK;
 }

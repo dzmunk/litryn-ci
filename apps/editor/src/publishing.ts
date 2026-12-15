@@ -6,12 +6,12 @@ import { EditorView } from '@codemirror/view';
 import type { createLayersPanel } from './layers_panel';
 import { createOutlinePanel } from './outline_panel';
 import { restoredTarget, type Restored } from './edits/history_object';
-import { showRestored, watchChoice } from './ui/canvas/show_object';
+import { showAdded, showRestored, watchChoice } from './ui/canvas/show_object';
 import { objectByKey, objectChange, type CanvasObject } from './edits/object_change';
 import { createCanvasOverlay, type CanvasContext, type CanvasTool } from './ui/canvas/overlay';
 import { $ } from './dom';
 import { whenShown } from './ui/kit/dom';
-import { colorOf, paintOf } from './edits/paint_values';
+import { colorOf, paintOf, releaseColours } from './edits/paint_values';
 import {
     carryDrafts,
     clearDrafts,
@@ -139,8 +139,8 @@ function paintChoices(
     if (lead) option('', lead);
     option('none', 'None');
     if (paint?.kind === 'written') option('', 'As written in Source');
-    const builtin = ['black', 'white', 'paper', 'registration'];
-    for (const name of builtin) option(name);
+    for (const name of ['black', 'white', 'paper', 'registration']) option(name);
+    for (const { id } of releaseColours(graph?.values ?? [])) option(id);
     for (const v of graph?.values ?? []) if (colorOf(v.spelled) || paintOf(v.spelled)) option(v.id);
     select.value =
         !paint || paint.kind === 'none'
@@ -352,7 +352,7 @@ export function createPublishing(
     // disables that list and would end the gesture). Until it is read, and for text no story ID
     // names (a frame's own), the composer control is off.
     const addressable = (story: string) =>
-        /^@@paginate[1-9][0-9]{0,5}$/.test(story) ||
+        /^@@paginate[1-9][0-9]*$/.test(story) ||
         (story.length < 64 && /^[A-Za-z_][A-Za-z0-9_-]*$/.test(story));
     const composerWanted = () =>
         ports.current && choice.value ? `${sourceKey()}:${choice.value}` : '';
@@ -1591,8 +1591,7 @@ export function createPublishing(
         else if (target) await ports.commands.run('object.select-in-text', target.key);
         const page =
             object?.page ?? objects?.find((o) => `${o.story} ${o.figure}` === target?.key)?.page;
-        const doc = ports.frame.contentDocument;
-        if (target && doc) requestAnimationFrame(() => showRestored(doc, target, page ?? null));
+        if (target) requestAnimationFrame(() => showRestored(ports.frame, target, page ?? null));
     }
     const canvas = createCanvasOverlay({
         context: canvasContext,
@@ -2117,8 +2116,10 @@ export function createPublishing(
                 q ? exactText(q) : i === 4 ? '1/72' : i < 2 ? '1' : '2',
             );
         });
+        // A chosen shape's colour: a new one is drawn as its defaults draw it.
         ['r', 'g', 'b'].forEach((field, i) => {
             writeField(input('graphic-' + field), owner, String(g?.rgb[i] ?? 0));
+            input('graphic-' + field).disabled = !g;
         });
         swatches(g ? objectKey(g) : null);
         strokeValues(g ?? null);
@@ -2149,6 +2150,7 @@ export function createPublishing(
             ...named,
             { id: 'black', paint: 'rgb(0 0 0)' },
             { id: 'white', paint: 'rgb(255 255 255)' },
+            ...releaseColours(graph?.values ?? []),
         ];
         $('publishing-graphic-swatches').replaceChildren(
             ...all.map(({ id, paint }) => {
@@ -2252,7 +2254,9 @@ export function createPublishing(
                         pageId: graphicPage.value,
                         shape,
                         lengths,
-                        rgb: ['r', 'g', 'b'].map((f) => integer(f, 255)),
+                        rgb: ['r', 'g', 'b'].map((f) =>
+                            operation === 'create' ? 0 : integer(f, 255),
+                        ),
                     };
                 }
                 await ports.changePublishing(intention, captured.document, captured.revision);
@@ -3249,7 +3253,8 @@ export function createPublishing(
                 const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
                     .map((n) => n.toString(16).padStart(2, '0'))
                     .join('');
-                if (canvasContext()?.key !== context.key || tool !== activeTool || placing !== file)
+                // A background read in flight is no change: workspaceChange waits it out.
+                if (canvasKey() !== context.key || tool !== activeTool || placing !== file)
                     throw refusal('publishing.place-cancelled');
                 change = {
                     kind: 'image-edit',
@@ -3271,7 +3276,7 @@ export function createPublishing(
                 activeTool === 'ellipse' ||
                 activeTool === 'line'
             ) {
-                // `\rectangle` and `\ellipse` filled, a `\line` stroked 1pt (LANGUAGE §5).
+                // Unpainted, so each draws its default 1pt black line (LANGUAGE §5).
                 change = {
                     kind: 'graphic-edit',
                     operation: 'create',
@@ -3282,7 +3287,7 @@ export function createPublishing(
                         ...q.map((v) => ({ ...v, negative: false })),
                         { ...inches(activeTool === 'line' ? '1/72' : '0'), negative: false },
                     ],
-                    rgb: [49, 92, 199],
+                    rgb: [0, 0, 0],
                 };
             } else return;
             if (await workspaceChange(change, context)) {
@@ -3472,9 +3477,10 @@ export function createPublishing(
         $('publishing-canvas-error').textContent || say(key);
     async function addPage() {
         if (!selectedPage) return say('editor.no-document');
-        return (await workspaceChange({ kind: 'page-create', pageId: selectedPage }))
-            ? ''
-            : refusedWith('publishing.page-not-added');
+        const add = () => workspaceChange({ kind: 'page-create', pageId: selectedPage });
+        const read = () => graphOf(sourceKey());
+        const added = await showAdded(() => ports.frame, add, read);
+        return added ? '' : refusedWith('publishing.page-not-added');
     }
     for (const id of ['page-add', 'pages-add'])
         $(id).addEventListener('click', () => void addPage());

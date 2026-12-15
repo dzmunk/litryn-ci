@@ -52,9 +52,9 @@ litryn_result litryn_layout_from_length(litryn_quantity_length length, litryn_la
 }
 
 litryn_result litryn_layout_from_span(litryn_quantity_length start, litryn_quantity_length end,
-                                      litryn_layout_unit *origin, litryn_layout_unit *advance)
+                                      litryn_layout_unit *advance)
 {
-    if (origin == NULL || advance == NULL)
+    if (advance == NULL)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -80,7 +80,6 @@ litryn_result litryn_layout_from_span(litryn_quantity_length start, litryn_quant
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    *origin = a;
     *advance = z - a;
     return LITRYN_OK;
 }

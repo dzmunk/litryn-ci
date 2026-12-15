@@ -206,6 +206,9 @@ typedef struct litryn_typography_baseline
     litryn_typography_weight weight;
     litryn_typography_style style;
     litryn_u32 decoration;
+    /* The family `\\verb` and `\\verbatim` are set in where nothing else says (LANGUAGE "Built-in
+     * looks"), NUL-terminated; NULL: the text's own. */
+    const char *code_family;
     litryn_u64 origin_id; /* Caller-defined baseline identity, never a source origin. */
 } litryn_typography_baseline;
 
@@ -539,6 +542,9 @@ typedef struct litryn_table
     /* Its start and end indents, absolute (LANGUAGE §6 step 4): its own or the enclosing
      * scope's, a list item's included; it stands in the measure they leave. */
     litryn_quantity_length indent[2];
+    /* The space after a paragraph where it stands, absolute: its own or inherited, layout's 6pt
+     * where nothing writes one. */
+    litryn_quantity_length space_after;
 } litryn_table;
 
 /* One cell of a table's row, as its row is read (LANGUAGE §8): the column it starts in (its row's
@@ -631,6 +637,9 @@ typedef struct litryn_typography_context
      * ordinal of the cell among its row's cells, counted at the row's `|` separators. Packed
      * beside `nobreak`, as every context of a deep nesting holds them. */
     unsigned char table_kind;
+    /* A caption's paragraph scope (LANGUAGE §8), inherited by its text: 1 + where its paragraph's
+     * one line sits when it has one line, its figure's or table's `align`; zero for none. */
+    unsigned char lone_placement;
     uint32_t table_at, table_ordinal;
     /* How many prose scripts hold its text (LANGUAGE §12), inherited: a context deeper than
      * its parent is a script's own, whose values.position is that script's kind. */

@@ -548,9 +548,12 @@ typedef enum litryn_native_edit_word_direction
     LITRYN_NATIVE_EDIT_WORD_FORWARD
 } litryn_native_edit_word_direction;
 
-/* Logical target-local token boundaries, never physical arrow order. Required
- * before/after affinity wins; remaining distinct placements are AMBIGUOUS.
- * O(log W + ties), zero allocation. No source/evaluated text retained. */
+/* Logical word boundaries, never physical arrow order: the next word's end forward, the word's or
+ * the one before's start backward, on through the Texts of one paragraph. With no word left there,
+ * the paragraph's end (start); from that, the next paragraph's or cell's start, or the last word
+ * of the one before, an empty line being a place of its own. In one Text the required
+ * before/after affinity wins and remaining distinct placements are AMBIGUOUS. O(log W + ties) a
+ * Text passed, zero allocation. No source/evaluated text retained. */
 litryn_result litryn_native_edit_word_move(const litryn_native_edit *, litryn_inspection_identity,
                                            size_t, litryn_native_edit_word_direction,
                                            litryn_native_edit_hit *);

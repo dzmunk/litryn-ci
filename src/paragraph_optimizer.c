@@ -614,6 +614,14 @@ litryn_result litryn_optimizer_table_open(builder *b, size_t pi,
             b->cursor.region = f->start_regions[pi];
             b->cursor.used = 0;
         }
+        if ((cell & LITRYN_FLOW_TABLE_OPENS) && f->table_spaces &&
+            (b->cursor.used || b->cursor.region >= f->region_count ||
+             litryn_optimizer_inner_top(b, b->cursor.region)))
+        {
+            /* Its space above, which may end its region. */
+            TRY(litryn_optimizer_flow_spacing(b, f->table_spaces[2 * pi]));
+            litryn_optimizer_skip_full(b, &b->cursor);
+        }
         /* A body row after a body row opens a part of its own: a header row's place is with the
          * rows after it, and the last body row's with the footer rows, in one keep group. */
         if (!(cell & LITRYN_FLOW_TABLE_OPENS) && row_role(f, pi) == LITRYN_FLOW_ROW_BODY &&
@@ -874,6 +882,11 @@ litryn_result litryn_optimizer_table_close(builder *b, size_t pi,
                 b->table_again = b->table_group;
                 b->table_redo = true;
             }
+        }
+        if ((cell & LITRYN_FLOW_TABLE_CLOSES) && f->table_spaces && !b->table_overflow &&
+            !b->table_redo)
+        {
+            TRY(litryn_optimizer_flow_spacing(b, f->table_spaces[2 * pi + 1]));
         }
     }
     return LITRYN_OK;

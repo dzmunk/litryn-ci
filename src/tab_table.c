@@ -13,6 +13,11 @@ typedef struct list
  * none for the measure itself (tab_stop.h). */
 static const litryn_tab_stop line_end[] = {
     {.at_denominator = 1, .align = LITRYN_TAB_ALIGN_END, .end = true}};
+static const unsigned char dots[] = {'.', ' '};
+static const litryn_tab_stop line_end_dots[] = {{.at_denominator = 1,
+                                                 .align = LITRYN_TAB_ALIGN_END,
+                                                 .end = true,
+                                                 .leader_length = sizeof(dots)}};
 static const litryn_tab_stop equation[] = {
     {.at_numerator = 1, .at_denominator = 2, .align = LITRYN_TAB_ALIGN_CENTER, .end = true},
     {.at_denominator = 1, .align = LITRYN_TAB_ALIGN_END, .end = true}};
@@ -201,6 +206,8 @@ static litryn_tab_stops built_in(size_t handle)
     {
         case LITRYN_TAB_LIST_LINE_END:
             return (litryn_tab_stops){.stop = line_end, .count = 1};
+        case LITRYN_TAB_LIST_LINE_END_DOTS:
+            return (litryn_tab_stops){.stop = line_end_dots, .count = 1, .text = dots};
         case LITRYN_TAB_LIST_EQUATION:
             return (litryn_tab_stops){.stop = equation, .count = 2};
         case LITRYN_TAB_LIST_EQUATION_END:

@@ -184,6 +184,18 @@ litryn_result litryn_line_moves_create(litryn_allocator, const litryn_render_fra
                                        const litryn_forward_targets *previous_targets,
                                        litryn_vector *out);
 
+/* Adds the same proof for the lines of each page the display took whole from a page of the last
+ * display (matches) whose items are not that page's (same_pages[page] SIZE_MAX, one per page): each
+ * against the line at its place there. The page after a paragraph being typed in reads that
+ * paragraph's end, so it is not the last one's, though all its lines but the first are. Moves holds
+ * a litryn_line_move per line of the frame's display. */
+litryn_result litryn_line_moves_add_pages(const litryn_render_frame *,
+                                          const litryn_forward_targets *,
+                                          const litryn_native_gap_placements *,
+                                          const litryn_render_frame *previous,
+                                          const litryn_forward_targets *previous_targets,
+                                          const size_t *same_pages, litryn_vector *moves);
+
 /* Whether page p of a and page q of b have equal semantic signatures. */
 bool litryn_page_semantics_equal(const litryn_page_semantics *a, size_t p,
                                  const litryn_page_semantics *b, size_t q);

@@ -745,7 +745,7 @@ static bool quote_editing(void)
         {"\\@{ab cd}", STRUCTURE_ENTER_RANGE, 1, 2, "\\@{a\n\n\\space()cd}"},
         {"\\@{ab cd}", STRUCTURE_STRONG, 0, 2, "\\@{\\strong{ab} cd}"},
         {"\\@{ab cd}", STRUCTURE_LINE_BREAK, 1, 2, "\\@{a\\newline\\space()cd}"},
-        {"\\@{ab cd}", STRUCTURE_DELETE, 0, 5, "\\blankline"},
+        {"\\@{ab cd}", STRUCTURE_DELETE, 0, 5, "\\@{}"},
         {"\\@{ab cd\n\nef}", STRUCTURE_DELETE, 1, 2, "\\@{a cd\n\nef}"},
         {"\\@{ab cd\n\nef}", STRUCTURE_DELETE, 0, 5, "\\@{\\blankline\n\nef}"},
         {"\\@{ab cd\n\nef}", STRUCTURE_BACKSPACE, 5, 5, "\\@{ab cdef}"},
@@ -1045,6 +1045,87 @@ static bool caret_walk(const char *source, const char *places)
     }
     litryn_editor_session_destroy(session);
     CHECK(!memory.live_count);
+    return true;
+}
+
+/* Ctrl+Right from the text's first caret place until it stays, or Ctrl+Left from its last: the
+ * logical offsets passed, as caret_walk writes them. */
+static bool word_walk(const char *source, bool forward, const char *places)
+{
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    litryn_editor_session *session;
+    litryn_live_report report;
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1953, &policy,
+                                                  source, strlen(source), NULL, 0, NULL,
+                                                  &session) == LITRYN_OK &&
+          litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY &&
+          litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
+          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+    litryn_live_edit_target start;
+    CHECK(stop_target(session, (size_t)(places[0] - '0'), !forward, &start));
+    char walked[64];
+    size_t n = 0;
+    for (size_t stop = start.anchor;;)
+    {
+        litryn_native_edit_stop at;
+        litryn_native_edit_hit hit;
+        CHECK(litryn_native_edit_stop_get(snap.interaction, geometry.identity, stop, &at) ==
+                  LITRYN_OK &&
+              n + 1 < sizeof(walked) && at.logical < 10);
+        walked[n++] = (char)('0' + at.logical);
+        CHECK(litryn_native_edit_word_move(snap.interaction, geometry.identity, stop,
+                                           forward ? LITRYN_NATIVE_EDIT_WORD_FORWARD
+                                                   : LITRYN_NATIVE_EDIT_WORD_BACKWARD,
+                                           &hit) == LITRYN_OK);
+        if (hit.outcome != LITRYN_NATIVE_EDIT_CARET)
+        {
+            CHECK(hit.outcome == LITRYN_NATIVE_EDIT_NONE);
+            break;
+        }
+        stop = hit.stop.id;
+    }
+    walked[n] = 0;
+    if (strcmp(walked, places))
+    {
+        fprintf(stderr, "Ctrl+%s of %s walked %s, not %s\n", forward ? "Right" : "Left", source,
+                walked, places);
+        CHECK(false);
+    }
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+    return true;
+}
+
+static bool word_moves_cross_paragraphs(void)
+{
+    static const struct
+    {
+        const char *source, *right, *left;
+    } walks[] = {
+        {"\\paginate(s){\\table{\\row{ab cd | ef}}}\n", "02557", "7530"},
+        {"\\paginate(s){\\table{\\row{ab | \\cell{} | cd}}}\n", "02224", "4220"},
+        {"\\paginate(s){\\heading{ab cd}\n\nef\n}\n", "02557", "7530"},
+        {"\\paginate(s){ab\n\n\\blankline\n\ncd\n}\n", "02224", "4220"},
+        /* A space after the last word: the paragraph's end is a place after it. */
+        {"\\paginate(s){ab\\space()\n\ncd\n}\n", "02335", "530"},
+        /* A paragraph's Texts are passed through: a word's end and start in each. */
+        {"\\paginate(s){ab\\strong{cd} ef\n}\n", "0247", "7520"},
+        {"\\paginate(s){ab \\strong{cd}\n\n\\emph{ef}\n}\n", "02557", "7530"},
+    };
+
+    for (size_t i = 0; i < sizeof(walks) / sizeof(*walks); ++i)
+    {
+        CHECK(word_walk(walks[i].source, true, walks[i].right));
+        CHECK(word_walk(walks[i].source, false, walks[i].left));
+    }
+    puts(
+        "PASS Ctrl+Right at a paragraph's or cell's end goes on to the next one's start, and "
+        "Ctrl+Left at a start to the last word before it, an empty one between them its own place");
     return true;
 }
 
@@ -2426,6 +2507,7 @@ static bool publication_cases(case_selection *selection)
     SESSION_CASE(quote_editing());
     SESSION_CASE(container_text_editing());
     SESSION_CASE(paragraph_edges_are_places());
+    SESSION_CASE(word_moves_cross_paragraphs());
     SESSION_CASE(cell_enter_and_empty());
     SESSION_CASE(cell_interior_paragraphs());
     SESSION_CASE(turned_cell_breaks());

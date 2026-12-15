@@ -177,15 +177,15 @@ static size_t glyph_uses(const char *body, const char *name)
     return uses;
 }
 
-/* One drawn glyph of an SVG proof (text_svg's data-draw): its glyph, block origin, materialized
+/* One drawn glyph of an SVG proof (text_svg's data-draw): its glyph, origin, materialized
  * size and exact size, and its cluster's logical start. */
 typedef struct drawn_glyph
 {
     unsigned long long glyph, logical, size_numerator, size_denominator;
-    long long block, materialized;
+    long long inline_at, block, materialized;
 } drawn_glyph;
 
-/* The glyphs of a one-line SVG proof, in drawing order; SIZE_MAX when none could be read. */
+/* The glyphs of an SVG proof, in drawing order; SIZE_MAX when none could be read. */
 static size_t drawn_glyphs(const bytes *svg, drawn_glyph *out, size_t capacity)
 {
     size_t count = 0;
@@ -193,12 +193,11 @@ static size_t drawn_glyphs(const bytes *svg, drawn_glyph *out, size_t capacity)
          (at = find_in(at, svg->length - (size_t)(at - svg->data), "data-draw=\"3 ")) != NULL; ++at)
     {
         unsigned long long line, face, upem, sn, sd, cluster, length;
-        long long inline_origin;
         drawn_glyph g;
         if (count == capacity ||
             sscanf((const char *)at + 12,
                    "%llu %llu %llu %lld %lld %lld %llu %llu %llu %llu %llu %llu %llu %llu", &line,
-                   &face, &g.glyph, &inline_origin, &g.block, &g.materialized, &g.size_numerator,
+                   &face, &g.glyph, &g.inline_at, &g.block, &g.materialized, &g.size_numerator,
                    &g.size_denominator, &upem, &sn, &sd, &cluster, &g.logical, &length) != 14)
         {
             return SIZE_MAX;
@@ -316,6 +315,66 @@ static bool math_script_evidence(void)
     return true;
 }
 
+/* Inline maths of any length is set: 800 equal terms, several times the extent of a part that
+ * cannot break, each line's glyphs where the second line's stand, and the last term's rule with its
+ * fraction. */
+static bool math_long_evidence(void)
+{
+    enum
+    {
+        TERMS = 800,
+        CAP = 4 * TERMS
+    };
+
+    static char source[4 * TERMS + 256];
+    static drawn_glyph g[CAP];
+    char extra[1200];
+    snprintf(
+        extra, sizeof(extra),
+        "--format svg --math-font '%s/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'",
+        root);
+    size_t length =
+        (size_t)snprintf(source, sizeof(source), "\\paginate(t, width: 6in, height: 30in){Set \\(");
+    for (int t = 0; t < TERMS; ++t)
+    {
+        length += (size_t)snprintf(source + length, sizeof(source) - length, "x + ");
+    }
+    snprintf(source + length, sizeof(source) - length, "\\frac{a}{b}\\)}\n");
+    bytes svg = {0};
+    CHECK(output_of(source, "maths-long", ".svg", extra, &svg));
+    const size_t n = drawn_glyphs(&svg, g, CAP);
+    CHECK(n != SIZE_MAX);
+    size_t second = 0, lines = 1, equal = 0;
+    while (second < n && g[second].block == g[0].block)
+    {
+        ++second;
+    }
+    for (size_t i = second, start = second; i < n; ++i)
+    {
+        if (g[i].block > g[start].block && g[i].logical > g[start].logical + 3)
+        {
+            start = i;
+            ++lines;
+        }
+        const size_t k = second + (i - start);
+        if (g[i].glyph == g[k].glyph && g[i].block == g[start].block)
+        {
+            CHECK(close_to((double)g[i].inline_at, (double)g[k].inline_at, 2));
+            ++equal;
+        }
+    }
+    CHECK(lines > 20 && equal > 2 * (TERMS - 60));
+    const unsigned char *rule = find_in(svg.data, svg.length, "data-rule=\"");
+    long long from = 0, to = 0, top = 0, bottom = 0;
+    CHECK(rule && sscanf((const char *)rule + 11, "%*s %*s %*s %lld %lld %lld %lld", &from, &top,
+                         &to, &bottom) == 4);
+    bytes_free(&svg);
+    const drawn_glyph *under = &g[n - 1], *over = &g[n - 2];
+    CHECK(from <= over->inline_at && over->inline_at < to && from <= under->inline_at &&
+          under->inline_at < to && over->block < top && bottom < under->block);
+    return true;
+}
+
 static bool math_evidence(void)
 {
     enum
@@ -400,6 +459,18 @@ static bool math_evidence(void)
     CHECK(
         read_file(path, &message) &&
         strstr((const char *)message.data, "missing font: the maths face needs no-such-face.otf"));
+    bytes_free(&message);
+    /* A part that cannot break, past its extent: refused at the maths (3203). */
+    char wide[1100];
+    size_t length =
+        (size_t)snprintf(wide, sizeof(wide), "\\paginate(t, width: 4in, height: 8in){Set \\(");
+    memset(wide + length, 'x', 1000);
+    snprintf(wide + length + 1000, sizeof(wide) - length - 1000, "\\) here.}\n");
+    CHECK(compile_as(wide, "maths-wide", ".pdf", extra) == 3);
+    snprintf(path, sizeof(path), "%s/maths-wide.err", work);
+    CHECK(read_file(path, &message) &&
+          strstr((const char *)message.data,
+                 "maths-wide.litryn:1:43: this maths has a part too large to place"));
     bytes_free(&message);
     /* A character the maths face has no glyph for: refused at the maths (3153). */
     CHECK(compile_as("\\paginate(t, width: 4in, height: 3in){Set \\(x + \xe4\xb8\xad\\) here.}\n",
@@ -2007,7 +2078,8 @@ static bool tagged_nested_list_first(void)
 {
     static const char source[] =
         "\\paginate(p,width:4in,height:4in,margin:0.5in){\\list(kind: numbered){\\item{"
-        "\\list(kind: numbered){\\item{inner}\\item{second}}}\\item{outer}}}\n";
+        "\\list(kind: numbered, numbering: "
+        "\"{n}.\"){\\item{inner}\\item{second}}}\\item{outer}}}\n";
     bytes pdf = {0};
     CHECK(output_of(source, "tag-nested-first", ".pdf", "", &pdf));
     CHECK(count(&pdf, "/S /L ") == 2 && count(&pdf, "/S /LI ") == 4 &&
@@ -2309,7 +2381,8 @@ static bool note_span_evidence(void)
     snprintf(extra, sizeof(extra),
              "--math-font '%s/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'", root);
     bytes pdf = {0};
-    CHECK(output_of("\\paginate(t, width: 4in, height: 4in){First\\footnote{Note one.} paragraph "
+    CHECK(output_of("\\paginate(t, width: 4in, height: 4in, margin: 0.75in){First\\footnote{Note "
+                    "one.} paragraph "
                     "\\link(\"https://example.org\"){in a \\format(language: de){deutsch \\(x^2\\) "
                     "Wort} link}.\n\nSecond \\format(language: de){deutsch Wort} paragraph"
                     "\\endnote{End note.}.\n\n\\format(language: fr){Un paragraphe "
@@ -2525,11 +2598,12 @@ static bool math_site_evidence(void)
         "\\style(for: \\heading(level: 1), numbering: \"{n}\", break-before: page)\n"
         "\\artwork(head){\\frame(h, x: 0.5in, y: 0.1in, width: 3in, height: 0.3in)"
         "{\\ref(\\heading(level: 1), show: title)}}\n"
-        "\\paginate(t, width: 4in, height: 3in){\\contents(depth: 1)\n\n"
+        "\\paginate(t, width: 4in, height: 3in, margin: 0.75in){\\contents(depth: 1, page-numbers: "
+        "false)\n\n"
         "\\heading(area, level: 1){Area of \\(\\pi r^2\\) discs}\n\n"
         "See \\ref(area, show: title).\n\n"
         "\\table{\\row{a | b}\\caption{Values of \\(x_i\\)}}\n\n"
-        "\\contents(\\table)\n\n"
+        "\\contents(\\table, page-numbers: false)\n\n"
         "\\figure(ramp){\\group(width: 1in, height: 0.4in, alt: \"A ramp\")"
         "{\\image(\"resources/gradient.png\")}\\caption{Ramp of \\(s^2\\)}}\n\n"
         "As \\ref(ramp, show: title) shows.\n\n"
@@ -2646,8 +2720,8 @@ static bool math_site_evidence(void)
     char part[1024], library[2400];
     snprintf(part, sizeof(part), "%s/maths-part.litryn", work);
     snprintf(library, sizeof(library), "%s --library-root '%s'", extra, work);
-    static const char *const main_file =
-        "\\paginate(t, width: 4in, height: 3in){Main \\(a\\).}\n\\include(\"maths-part.litryn\")\n";
+    static const char *const main_file = "\\paginate(t, width: 4in, height: 3in){Main "
+                                         "\\(a\\).}\n\\include(\"maths-part.litryn\")\n";
     static const char part_text[] =
         "\\paginate(p, width: 4in, height: 3in){Part \\(x^2\\) and, running on past the main "
         "file's last byte,\n\\equation{y = \\frac{1}{2}}\nend of it.\n\nA second paragraph.}\n";
@@ -3751,18 +3825,21 @@ static bool nudged_tables(void)
         size_t glyphs, paths;
     } cases[] = {
         {"\\table(@fill: (r: 200, g: 220, b: 240), row-rule: (width: 0.5pt, paint: black), "
-         "header-rows: 1){\\row{Aa | \\image(\"resources/gradient.png\", width: 0.2in)}\n\\row{Cc "
+         "header-rows: 1, header-style: plain, stroke: none){\\row{Aa | "
+         "\\image(\"resources/gradient.png\", width: 0.2in)}\n\\row{Cc "
          "| "
          "Dd}\n\\caption{Tab cap.}}",
          24, 2},
-        {"\\table(@header-rows: 1, row-rule: (width: 0.5pt, paint: black)){\\row{Head | Er}\n"
+        {"\\table(@header-rows: 1, header-style: plain, stroke: none, row-rule: (width: 0.5pt, "
+         "paint: black)){\\row{Head | Er}\n"
          "\\row{1 | one}\n\\row{2 | two}\n\\row{3 | three}\n\\row{4 | four}\n\\row{5 | five}\n"
          "\\row{6 | six}\n\\row{7 | seven}\n\\row{8 | eight}\n\\row{9 | nine}\n\\row{10 | "
          "ten}\n\\row{11 | eleven}\n\\row{12 | twelve}}",
          78, 12},
         /* A captioned figure nudged in a cell and in a paragraph box: its caption moves, the
          * table's row and the box stay where layout set them. */
-        {"\\table(fill: (r: 200, g: 220, b: 240), row-rule: (width: 0.5pt, paint: black)){\\row{"
+        {"\\table(stroke: none, fill: (r: 200, g: 220, b: 240), row-rule: (width: 0.5pt, paint: "
+         "black)){\\row{"
          "\\cell{\\figure(@align: start){\\group(width: 0.3in, height: 0.2in){" NUDGE_TABLE_IMAGE
          "}\n\\caption{Cap.}}} | Bb}\n\\row{Cc | Dd}}",
          14, 0},
@@ -3777,11 +3854,13 @@ static bool nudged_tables(void)
         char plain[2048], nudged[2048], name[64];
         const char *at = strchr(cases[i].body, '@');
         snprintf(plain, sizeof(plain),
-                 "\\paginate(t, width: 5in, height: 4.5in, columns: %s, margin: "
+                 "\\style(plain, font-weight: 400, stroke: none)\n\\paginate(t, width: 5in, "
+                 "height: 4.5in, columns: %s, margin: "
                  "1in){A.\n\n%.*s%s\n\nB.}\n",
                  i == 1 ? "2" : "1", (int)(at - cases[i].body), cases[i].body, at + 1);
         snprintf(nudged, sizeof(nudged),
-                 "\\paginate(t, width: 5in, height: 4.5in, columns: %s, margin: 1in){A.\n\n%.*sx: "
+                 "\\style(plain, font-weight: 400, stroke: none)\n\\paginate(t, width: 5in, "
+                 "height: 4.5in, columns: %s, margin: 1in){A.\n\n%.*sx: "
                  "0.125in, y: -0.0625in, %s\n\nB.}\n",
                  i == 1 ? "2" : "1", (int)(at - cases[i].body), cases[i].body, at + 1);
         bytes a = {0}, b = {0};
@@ -3811,10 +3890,10 @@ static bool nudged_tables(void)
             snprintf(none, sizeof(none), "%.*s%s", (int)(at - cases[i].body), cases[i].body,
                      at + 1 + strlen("header-rows: 1, "));
             char whole[2300];
-            snprintf(
-                whole, sizeof(whole),
-                "\\paginate(t, width: 5in, height: 4in, columns: 2, margin: 1in){A.\n\n%s\n\nB.}\n",
-                none);
+            snprintf(whole, sizeof(whole),
+                     "\\style(plain, font-weight: 400, stroke: none)\n\\paginate(t, width: 5in, "
+                     "height: 4in, columns: 2, margin: 1in){A.\n\n%s\n\nB.}\n",
+                     none);
             bytes c = {0};
             CHECK(output_of(whole, "nudge-table-unheaded", ".svg", "--format svg", &c));
             size_t with = 0, without = 0;

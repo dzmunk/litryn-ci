@@ -312,7 +312,7 @@ try {
             // and only with it.
             const frame = `document.querySelector(${jsHook('preview.frame')})`;
             // The page the caret is drawn on in the preview's window, null without one.
-            const drawnOn = `(x)=>{const e=x.document.getElementById('litryn-caret');let drawn=null;if(e&&!e.hidden){const r=e.getBoundingClientRect(),cx=r.x+r.width/2,cy=r.y+r.height/2;x.document.querySelectorAll('svg.page').forEach((g,i)=>{const b=g.getBoundingClientRect();if(cx>=b.left&&cx<=b.right&&cy>=b.top&&cy<=b.bottom)drawn=i;});}return drawn;}`;
+            const drawnOn = `(x)=>{const e=x.document.querySelector('[data-native-edit=caret-layer]');let drawn=null;if(e&&!e.hidden){const r=e.getBoundingClientRect(),cx=r.x+r.width/2,cy=r.y+r.height/2;x.document.querySelectorAll('svg.page').forEach((g,i)=>{const b=g.getBoundingClientRect();if(cx>=b.left&&cx<=b.right&&cy>=b.top&&cy<=b.bottom)drawn=i;});}return drawn;}`;
             // Each frame from now: the page the caret is drawn on, the page its current publication's
             // selection stands on, the page of the letter before the caret (the last inked glyph of
             // the first page now, found again in each publication by its place among the inked

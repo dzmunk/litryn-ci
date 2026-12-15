@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { createEvents } from '../state/events';
 import { initialState } from '../state/slices';
 import { createStore } from '../state/store';
-import { createRegistry, type CommandSpec } from './registry';
+import { createRegistry, type CommandContext, type CommandSpec } from './registry';
 import type { CommandServices } from './services';
 import { menuBar } from './menus';
 import { commandSpecs } from './specs';
 
 /** Services that record the session commands they are asked for; nothing is unfinished. */
-const fakeServices = (dispatched: string[]) =>
+const fakeServices = (dispatched: string[], asked: boolean[]) =>
     ({
         session: {
             command: async (kind: string) => {
@@ -21,7 +21,12 @@ const fakeServices = (dispatched: string[]) =>
             busy: false,
             pending: [],
         },
-        input: { continuation: { active: false }, interrupt() {} },
+        input: {
+            continuation: { active: false },
+            interrupt() {},
+            inTurn: (run: () => unknown) => run(),
+            asksCaret: (always: boolean) => void asked.push(always),
+        },
         source: { composing: false },
         publication: { frame: {} },
     }) as unknown as CommandServices;
@@ -29,10 +34,11 @@ const fakeServices = (dispatched: string[]) =>
 const setup = (specs: readonly CommandSpec[] = commandSpecs) => {
     const { store, writers } = createStore(initialState());
     const dispatched: string[] = [],
+        asked: boolean[] = [],
         notices: string[] = [],
         events = createEvents();
     const context = {
-        services: fakeServices(dispatched),
+        services: fakeServices(dispatched, asked),
         switchPane: () => dispatched.push('switch-pane'),
         sourcePane: (open: boolean) => dispatched.push(`source pane ${open}`),
         zoom: (value: number | 'fit' | 'page') => dispatched.push(`zoom ${value}`),
@@ -46,6 +52,7 @@ const setup = (specs: readonly CommandSpec[] = commandSpecs) => {
         registry: createRegistry(specs, context, store, writers.feedback),
         store,
         dispatched,
+        asked,
         notices,
         events,
     };
@@ -73,11 +80,12 @@ test('a session refusal stays under its command until that command runs again', 
             id: 'a.fail',
             label: 'Fail',
             scope: 'application',
+            shows: false,
             run: () => {
                 throw Error('refused by the session');
             },
         },
-        { id: 'a.ok', label: 'Ok', scope: 'application', run: () => {} },
+        { id: 'a.ok', label: 'Ok', scope: 'application', shows: false, run: () => {} },
     ];
     const { registry, store } = setup(specs);
     await registry.run('a.fail');
@@ -163,4 +171,50 @@ test('the source pane toggle opens and closes the pane; zoom steps through the m
     await registry.run('view.zoom-out');
     await registry.run('view.fit-page');
     assert.deepEqual(dispatched.slice(1), ['zoom 1.25', 'zoom 0.75', 'zoom page']);
+});
+
+test('a command asks for the caret in sight as it is pressed, by its own answer', async () => {
+    const run = () => {};
+    const base = { label: '', scope: 'application' as const, run };
+    const { registry, asked } = setup([
+        { ...base, id: 'content', shows: true },
+        { ...base, id: 'look', shows: false, turn: 'waits' },
+        { ...base, id: 'setting', shows: false },
+        { ...base, id: 'find', shows: (arg) => arg === 'next' },
+    ]);
+    await registry.run('content');
+    // At the caret, so a key pressed on the page shows it (core/visual_input.ts).
+    await registry.run('look');
+    await registry.run('setting');
+    await registry.run('find', 'typed');
+    await registry.run('find', 'next');
+    assert.deepEqual(asked, [true, false, true]);
+});
+
+test('Save and Download write at once while what was typed still waits, never queued behind it', async () => {
+    for (const id of ['file.save', 'file.download-source', 'file.save-project']) {
+        const { store, writers } = createStore(initialState());
+        const saved: string[] = [];
+        const services = {
+            // Typing on the page waits to be sent: an engine that does not answer would hold it
+            // for ever.
+            session: { current: { document: '1', revision: '1' }, busy: true, pending: [1] },
+            input: { continuation: { active: true, pending: 1 }, asksCaret() {} },
+            source: { composing: false },
+            publication: { frame: {} },
+            files: { save: async () => void saved.push(id) },
+        } as unknown as CommandServices;
+        const context = {
+            services,
+            workspace: writers.workspace,
+            state: () => store.get(),
+            events: createEvents(),
+            notify() {},
+        } as unknown as CommandContext;
+        const registry = createRegistry(commandSpecs, context, store, writers.feedback);
+        const ran = registry.run(id);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        assert.deepEqual(saved, [id], `${id} is not held by what waits`);
+        assert.equal((await ran).kind, 'ok');
+    }
 });

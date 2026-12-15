@@ -883,7 +883,8 @@ litryn_result litryn_publish_insets(collector *c, litryn_authored_handle h,
                                     bool *record);
 
 void litryn_publish_margins_for(const litryn_publishing_edges *const *levels, size_t count,
-                                unsigned side, litryn_quantity_length out[4]);
+                                unsigned side, litryn_quantity_length width,
+                                litryn_quantity_length height, litryn_quantity_length out[4]);
 
 void litryn_publish_edges_for(const litryn_publishing_edges *const *levels, size_t count,
                               unsigned side, litryn_quantity_length fallback,
@@ -1395,6 +1396,18 @@ litryn_result litryn_publish_line_part_edit(const litryn_publishing *p, const li
                                             const litryn_publishing_line_part *lp, unsigned part,
                                             const char *value, char *bytes, size_t capacity,
                                             litryn_publishing_graphic_plan *out, bool compact);
+
+/* Where a call's new first option goes, and what is written around it. */
+typedef struct litryn_publish_option_place
+{
+    size_t start;
+    const char *before, *after;
+} litryn_publish_option_place;
+
+/* The place of a new option first in `list`, the whole `(...)` of a call with no subject: before
+ * the options written there, alone in an empty list, or in a list of its own where the call has
+ * none (`\\dot`, `\\path{...}`), whose origin is then empty and stands after the call's name. */
+litryn_publish_option_place litryn_publish_first_option(litryn_authored_origin list, bool compact);
 
 litryn_result litryn_publish_option_add(const litryn_source *source, litryn_u64 revision,
                                         litryn_authored_origin list, const char *name,
