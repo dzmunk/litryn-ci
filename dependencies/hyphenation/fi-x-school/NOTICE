@@ -1,0 +1,9 @@
+Hyphenation patterns for Finnish according to the method taught in schools (fi-x-school), version 1.0 2021-03-21.
+Copyright (C) 2020 Teemu Likonen, Arthur Rosendahl
+Authors: Teemu Likonen, Arthur Rosendahl.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-fi-x-school.tex is the original source, and upstream/hyph-fi-x-school.pat.txt its plain patterns, copied unchanged.
+Litryn's packs/fi-x-school.hyph is generated from hyph-fi-x-school.pat.txt by tools/compile_hyphenation.py.
+
+Licence: MIT; see LICENSE.

@@ -1,0 +1,66 @@
+// The commands on one object written in text (EDITOR_APP "Objects in text"), loaded with the first
+// one chosen: one chosen as the selection's subject once its publication's objects are read, its
+// command shown in Source, and an option written, one Undo step. A change of `anchor` converts
+// what the new anchor reads otherwise (the session's text_object_set).
+import { refusal, say, shown } from '../messages/say';
+import { currentTextObjects, inTextSubject, textObjectKey } from '../core/text_objects_reading';
+import type { Outcome } from '../state/slices';
+import { change, refused } from './property_commands';
+import type { CommandContext } from './registry';
+
+// The ui reads the objects shown through here.
+export { inTextSubject, shownTextObjects, textObjectKey } from '../core/text_objects_reading';
+
+const objects = (context: CommandContext) =>
+    currentTextObjects(context.state(), context.services.session.current);
+
+/** Chooses the object `story figure` (once its publication's objects are read); '' clears. */
+export async function selectInText(context: CommandContext, arg: unknown): Promise<Outcome> {
+    const key = typeof arg === 'string' ? arg : '';
+    if (!key) {
+        context.services.selectInText(null);
+        return { kind: 'ok' };
+    }
+    try {
+        await context.services.queries.textObjects();
+    } catch (error) {
+        return refused(shown(error));
+    }
+    const o = objects(context)?.find((each) => textObjectKey(each) === key);
+    const publication = context.services.session.current?.artifact?.publication ?? '';
+    if (!o) return refused(say('editor.still-updating'));
+    context.services.selectInText(inTextSubject(o, publication));
+    return { kind: 'ok' };
+}
+
+/** Shows the selected object's command in Source. */
+export function revealInText(context: CommandContext, key: string) {
+    const o = objects(context)?.find((each) => textObjectKey(each) === key);
+    if (!o) {
+        context.notify(say('editor.still-updating'));
+        return;
+    }
+    context.services.showSource('source');
+    context.services.source.show(o.source[0], o.source[1]);
+    context.services.source.focus();
+}
+
+/** One option of the object `key`: its name and its spelling, '' removing it. */
+type TextObjectOption = { key: string; name: string; value: string };
+
+export function setInText(context: CommandContext, arg: unknown): Promise<Outcome> {
+    const { key, name, value } = arg as TextObjectOption;
+    const { session } = context.services;
+    return change(context, async () => {
+        // A field committed after another stands on the publication that one made.
+        await context.services.queries.textObjects();
+        const o = objects(context)?.find((each) => textObjectKey(each) === key);
+        const live = session.current;
+        if (!o || !live) throw refusal('editor.still-updating');
+        await session.changePublishing(
+            { kind: 'text-object-set', story: o.story, figure: o.figure, options: [[name, value]] },
+            live.document,
+            live.revision,
+        );
+    });
+}
