@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { ChangeSet } from '../apps/editor/node_modules/@codemirror/state/dist/index.js';
 import {
     readProjectEntries,
     writeProjectEntries,
@@ -348,6 +349,9 @@ const filesDeps = (fake) => ({
         setBusy: (busy) => (fake.busy = busy),
         turn: () => fake.turn(),
         pending: () => fake.pending,
+        lost: () => !!fake.lost,
+        unjoined: () => fake.unjoined ?? null,
+        unanswered: () => fake.unanswered ?? null,
         composing: () => fake.sourceComposition,
         discardPending() {
             fake.pending = [];
@@ -405,8 +409,11 @@ URL.createObjectURL = (blob) => {
     return key;
 };
 URL.revokeObjectURL = () => {};
+// A download's address is kept a minute; every other wait is Save's patience, which runs out when
+// the test says so.
+let runOut = null;
 globalThis.setTimeout = (fn, ms) => {
-    assert.equal(ms, 60000);
+    if (ms !== 60000) runOut = fn;
     return 0;
 };
 const deferred = () => {
@@ -454,7 +461,13 @@ const ports = {
     busy: false,
     pending: [],
     sourceComposition: false,
-    continuation: { recovery: '', recoveryActions: [] },
+    continuation: {
+        recovery: '',
+        recoveryActions: [],
+        unsent: { text: '', keys: false },
+        kept: null,
+        forgetKept() {},
+    },
     checkpoint() {},
     message: (m) => {
         messages.push(m);
@@ -563,6 +576,106 @@ try {
     assert(!ports.busy);
     assert(!owner.saving);
     assert(messages.at(-1).includes('The document was not saved'));
+    {
+        // A session that is lost, or does not answer, keeps no one from saving the source: the
+        // file holds the text the page shows, its untouched bytes as they were, and what it
+        // lacks is named. The document is not marked saved.
+        const { barrier, command } = { barrier: ports.sourceBarrier, command: ports.command };
+        const never = () => new Promise(() => {}),
+            lose = () => {
+                ports.lost = true;
+                throw Error('Connection lost');
+            };
+        const held = Buffer.concat([
+            Buffer.from([0xef, 0xbb, 0xbf]),
+            Buffer.from('a\r\nb\n'),
+            Buffer.from([0, 0xff]),
+        ]);
+        const typed = ChangeSet.of({ from: 1, insert: '!\n' }, 6);
+        const saved = async (project = false) => {
+            commands = [];
+            const before = downloads.length,
+                done = owner.save(true, project);
+            for (let i = 0; i < 40; i++) await Promise.resolve();
+            runOut?.();
+            await done;
+            assert(!owner.saving);
+            return downloads.length === before
+                ? null
+                : Buffer.from(await blobs.get(downloads.at(-1).url).arrayBuffer());
+        };
+        const expected = Buffer.concat([
+            held.subarray(0, 4),
+            Buffer.from('!\r\n'),
+            held.subarray(4),
+        ]);
+        const cases = {
+            'lost before': () => (ports.lost = true),
+            'lost as it waits': () => (ports.sourceBarrier = async () => lose()),
+            'lost as it exports': () => (ports.command = async () => lose()),
+            'the queue never empties': () => (ports.sourceBarrier = never),
+            'the export never answers': () => (ports.command = never),
+        };
+        const restore = () => {
+            ports.lost = false;
+            ports.unanswered = null;
+            ports.pending = [];
+            ports.continuation.unsent = { text: '', keys: false };
+            ports.sourceBarrier = barrier;
+            ports.command = command;
+            runOut = null;
+        };
+        const shown = { ...ports.view };
+        for (const [name, arrange] of Object.entries(cases)) {
+            ports.current = {
+                ...fresh(),
+                source: held.toString('base64'),
+                projection: 'a\nb\n\ufffd\ufffd',
+                atoms: [4, 8, 1, 5, 9, 1],
+                eol: 'CRLF',
+                bom: true,
+            };
+            ports.pending = [{ set: typed }];
+            ports.view = { state: { doc: { toString: () => 'a!\n\nb\n\ufffd\ufffd' } } };
+            if (name === 'lost before')
+                ports.sourceBarrier = async () => {
+                    throw Error('lost');
+                };
+            arrange();
+            const bytes = await saved();
+            assert.deepEqual(bytes, expected, name);
+            assert.match(messages.at(-1), /^Downloaded from this page, .*not saved\.$/, name);
+            // What the page could not put in the source is named, exactly.
+            ports.continuation.unsent = { text: 'later', keys: true };
+            ports.unanswered = { text: '“sent” ' };
+            await saved();
+            assert.match(messages.at(-1), /Not in the file: ““sent” later”/, name);
+            assert.match(messages.at(-1), /deletions or line breaks/, name);
+            ports.continuation.unsent = { text: '', keys: false };
+            ports.unanswered = { text: '' };
+            await saved();
+            assert.match(messages.at(-1), /The last change may not be in the file/, name);
+            assert(!commands.some(({ kind }) => kind === 'mark'), name);
+            // A project is packed by the session: refused, naming what can be saved.
+            assert.equal(await saved(true), null, name);
+            assert.match(messages.at(-1), /Save the source instead/, name);
+            restore();
+        }
+        // Healthy, the bytes are the session's own whatever the page would make of them.
+        ports.current = { ...fresh(), projection: 'other', atoms: [], eol: 'LF', bom: false };
+        assert.deepEqual(await saved(), source);
+        assert.deepEqual(
+            commands.map(({ kind }) => kind),
+            ['export', 'mark'],
+        );
+        assert.equal(messages.at(-1), 'Downloaded a copy of the source.');
+        // Written and then lost: the file is there, and said to be.
+        ports.command = async (kind) => (kind === 'export' ? { ...ports.current } : lose());
+        assert.deepEqual(await saved(), source);
+        assert.match(messages.at(-1), /^The file was written, but/);
+        restore();
+        ports.view = shown;
+    }
     const open = (name, bytes) => {
         fileOutcome = deferred();
         fileRead = deferred();
