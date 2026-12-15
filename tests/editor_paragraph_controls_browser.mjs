@@ -65,19 +65,21 @@ try {
                     return false;
                 }
             });
-        // An opened document is authorized, or shows 'Trust and run'. The page may still show the
-        // document before it: it is waited for until Trust shows exactly while the session's
-        // document is not authorized.
-        const authorize = async () => {
-            const trustShown = () =>
-                b.evaluate(`!document.querySelector(${jsHook('scripts.trust')}).hidden`);
-            await b.wait(async () => (await state()).authorized !== (await trustShown()));
-            if (!(await state()).authorized) await click(hook('scripts.trust'));
-            await b.wait(async () => (await state()).authorized);
-        };
         const click = async (selector) => {
             await b.reveal(selector);
             await b.clickElement(selector);
+        };
+        // Examples opens the document and then authorizes it. Wait for both operations
+        // before reading its publication, even if the previous document was trusted.
+        const openExample = async (name) => {
+            const previous = (await state()).document;
+            await click(hook('file.examples'));
+            await clickExample(b, name);
+            await b.wait(async () => {
+                const s = await state();
+                return s.document !== previous && s.authorized;
+            });
+            await ready();
         };
         // Properties for text shows the caret's paragraph as read now: its reading (the text's
         // data-revision) names the page's selection, and its fields are writable. The last reading
@@ -119,7 +121,15 @@ try {
         await b.evaluate('window.confirm=()=>true');
         await b.files(hook('file.open-input'), [file]);
         await b.wait(async () => (await state()).document === '2');
-        await authorize();
+        // The script-free fixture may already be authorized. Otherwise wait for the
+        // new document's Trust control before using it.
+        await b.wait(
+            async () =>
+                (await state()).authorized !==
+                (await b.evaluate(`!document.querySelector(${jsHook('scripts.trust')}).hidden`)),
+        );
+        if (!(await state()).authorized) await click(hook('scripts.trust'));
+        await b.wait(async () => (await state()).authorized);
         await ready();
         const first = async () => {
             const p = await b.evaluate(
@@ -662,10 +672,7 @@ try {
         // and committing it asks; Change for All Readers writes the value's definition, one Undo
         // step.
         stage = 'shared-value';
-        await click(hook('file.examples'));
-        await clickExample(b, 'Shared values');
-        await authorize();
-        await ready();
+        await openExample('Shared values');
         const shared = (await state()).projection;
         await openSourcePane(b);
         const lead = shared.indexOf('Two columns from') + 4;
@@ -763,10 +770,7 @@ try {
         assert.equal((await state()).projection, shared, 'a string where a length belongs');
         await closeSourcePane(b);
         stage = 'bundled-typography';
-        await click(hook('file.examples'));
-        await clickExample(b, 'Paragraph typography');
-        await authorize();
-        await ready();
+        await openExample('Paragraph typography');
         await first();
         for (const [width, height] of [
             [1440, 1000],
