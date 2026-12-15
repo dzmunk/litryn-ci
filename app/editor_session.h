@@ -71,11 +71,6 @@ typedef enum litryn_editor_command_kind
                                       * hyphenation exceptions, text its tag, NUL, its words. */
     LITRYN_EDITOR_PAGE_NUMBERING,    /* style: the page or paginate; furniture_field 0 numbering,
                                       * 1 start; text the value. */
-    LITRYN_EDITOR_MARGIN_TEXT,       /* style: the page or paginate, empty for the document;
-                                      * furniture_field 0 header, 1 footer; composition_value each
-                                      * slot's litryn_publishing_margin_kind in two bits, slot 0
-                                      * lowest; text the slots' texts, a NUL after each but the
-                                      * last. */
     LITRYN_EDITOR_COUNTER_STYLE,     /* furniture_field 1 heading, 2 figure, 3 numbered list;
                                       * frame_columns the level; text the numbering. */
     LITRYN_EDITOR_GRAPHIC_PAINT,     /* style: the graphic; text the colour's name. */

@@ -817,56 +817,39 @@ static litryn_result render(const litryn_semantic_numbering *n, const char *fall
                             unsigned value, const counters *c, const char *parent,
                             size_t parent_length, litryn_vector *out, size_t span[2]);
 
-/* The built-in look of a list at `level` (LANGUAGE "Built-in looks"), repeating every three: its
- * bullet, "•", "–" and "•", and its numbering, "{n}.", "({n:a})" and "{n:i}.". */
-static const char *list_bullet(unsigned level)
-{
-    return level % 3 == 2 ? "\xE2\x80\x93" : "\xE2\x80\xA2"; /* "–" and "•". */
-}
-
-static litryn_semantic_numbering list_numbering(unsigned level)
-{
-    static const struct
-    {
-        unsigned char style;
-        const char *format;
-    } levels[] = {{LITRYN_COUNTER_ROMAN, "{n:i}."},
-                  {LITRYN_COUNTER_ARABIC, "{n}."},
-                  {LITRYN_COUNTER_ALPHA, "({n:a})"}};
-
-    const char *format = levels[level % 3].format;
-    return (litryn_semantic_numbering){
-        .style = levels[level % 3].style, .format = format, .length = strlen(format)};
-}
-
-litryn_result litryn_semantic_item_marker(bool ordered, unsigned level, size_t number,
+litryn_result litryn_semantic_item_marker(bool ordered, size_t number,
                                           const litryn_semantic_numbering *numbering,
                                           const char *parent, size_t parent_length,
                                           litryn_vector *out)
 {
-    if (!ordered)
+    if (ordered && numbering && (numbering->style || numbering->length))
     {
-        const char *bullet = list_bullet(level);
-        return litryn_vector_append(out, bullet, strlen(bullet));
+        litryn_semantic_numbering n = *numbering;
+        n.style = n.style ? n.style : LITRYN_COUNTER_ARABIC;
+        const counters none = {{0}, {0}};
+        size_t span[2];
+        /* A generated item stands outside the index: no heading's number for it; `{p}` is the
+         * enclosing item's label. */
+        size_t fault = 0;
+        const bool own =
+            litryn_counter_format_fault(n.format, n.length,
+                                        LITRYN_COUNTER_TAKES_LIST & ~LITRYN_COUNTER_TAKES_HEADINGS,
+                                        &fault) == n.length;
+        if (!own || n.style == LITRYN_COUNTER_NONE || number > (unsigned)-1)
+        {
+            return LITRYN_OK;
+        }
+        return render(&n, n.length ? "" : "{n}.", (unsigned)number, &none, parent, parent_length,
+                      out, span);
     }
-    litryn_semantic_numbering n =
-        numbering && (numbering->style || numbering->length) ? *numbering : list_numbering(level);
-    n.style = n.style ? n.style : LITRYN_COUNTER_ARABIC;
-    const counters none = {{0}, {0}};
-    size_t span[2];
-    /* A generated item stands outside the index: no heading's number for it; `{p}` is the
-     * enclosing item's label. */
-    size_t fault = 0;
-    const bool own =
-        litryn_counter_format_fault(n.format, n.length,
-                                    LITRYN_COUNTER_TAKES_LIST & ~LITRYN_COUNTER_TAKES_HEADINGS,
-                                    &fault) == n.length;
-    if (!own || n.style == LITRYN_COUNTER_NONE || number > (unsigned)-1)
+    if (ordered)
     {
-        return LITRYN_OK;
+        char text[32];
+        const int n = snprintf(text, sizeof(text), "%zu.", number);
+        return n < 0 || (size_t)n >= sizeof(text) ? LITRYN_ERROR_OVERFLOW
+                                                  : litryn_vector_append(out, text, (size_t)n);
     }
-    return render(&n, n.length ? "" : "{n}.", (unsigned)number, &none, parent, parent_length, out,
-                  span);
+    return litryn_vector_append(out, "\xE2\x80\xA2", 3); /* LANGUAGE §6: "•". */
 }
 
 static litryn_result visit_item(walker *w, litryn_authored_handle node,
@@ -882,10 +865,9 @@ static litryn_result visit_item(walker *w, litryn_authored_handle node,
     entry.style = w->list_style;
     /* Its id, a reference's target (LANGUAGE §8 "Numbered elements"). */
     TRY(symbol_option(w, node, "id", &entry.label, &entry.label_origin));
-    /* Its marker until numbering: its level's bullet, or its value and a full stop. */
-    char marker[32];
-    const int written = ordered ? snprintf(marker, sizeof(marker), "%u.", *counter)
-                                : snprintf(marker, sizeof(marker), "%s", list_bullet(entry.level));
+    /* Its marker until numbering: "•", or its value and a full stop. */
+    char marker[32] = "\xE2\x80\xA2";
+    const int written = ordered ? snprintf(marker, sizeof(marker), "%u.", *counter) : 3;
     if (written < 0 || (size_t)written >= sizeof(marker))
     {
         return LITRYN_ERROR_OVERFLOW;
@@ -1466,7 +1448,7 @@ static litryn_result build_stories(walker *w, litryn_semantic_index *x,
 }
 
 /* The numbering that applies: its own, else its named style's through `base`, else the `for:`
- * style of its kind (an exact level before any level), else a list's built-in one, else unset. */
+ * style of its kind (an exact level before any level), else unset. */
 static litryn_semantic_numbering numbering_of(const litryn_semantic_index *x,
                                               const litryn_semantic_entry *e, unsigned char command)
 {
@@ -1505,7 +1487,7 @@ static litryn_semantic_numbering numbering_of(const litryn_semantic_index *x,
             }
         }
     }
-    return command == 3 ? list_numbering(e->level) : (litryn_semantic_numbering){0};
+    return (litryn_semantic_numbering){0};
 }
 
 litryn_semantic_numbering litryn_semantic_item_numbering(const litryn_semantic_index *x,
@@ -1898,7 +1880,7 @@ static litryn_result finish(litryn_semantic_index *x, bool defer_missing,
         }
         else if (e->kind == LITRYN_SEMANTIC_ITEM && e->numbered)
         {
-            /* A numbered item: its list's numbering, its level's by default; `{p}` its parent's. */
+            /* A numbered item: its list's numbering, "{n}." by default; `{p}` its parent's. */
             litryn_semantic_numbering n = numbering_of(x, e, 3);
             n.style = n.style ? n.style : LITRYN_COUNTER_ARABIC;
             const char *parent = e->parent < i ? entries[e->parent].number : "";

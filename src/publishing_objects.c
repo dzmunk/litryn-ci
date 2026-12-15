@@ -836,9 +836,29 @@ litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h)
     }
     if (litryn_authored_handle_is_valid(v[23]))
     {
+        /* Where its composed text stands: a shape's room
+         * changes with height, so its lines stay where composition set them. */
+        static const char *const aligns[] = {"top", "center", "bottom", "justify"};
+        TRY(litryn_publish_whole(c, v[23], &f.align_value));
         litryn_authored_origin unused;
         TRY(litryn_publish_field_binding(c, h, "vertical-align", &unused, &f.align_binding));
-        TRY(litryn_publish_vertical_align(c, v[23], shaped, &f.vertical_align, &f.align_value));
+        litryn_authored_node_info n;
+        TRY(node(c, v[23], &n));
+        const char *word = "";
+        if (n.kind == LITRYN_AUTHORED_SYMBOL)
+        {
+            TRY(litryn_publish_name(c, v[23], &word));
+        }
+        size_t chosen = 4;
+        for (size_t j = 0; j < 4 && chosen == 4; ++j)
+        {
+            chosen = !strcmp(word, aligns[j]) ? j : chosen;
+        }
+        if (chosen == 4 || (chosen && shaped))
+        {
+            return hinted(c, f.align_value, LITRYN_PUBLISHING_HINT_FRAME_ALIGN);
+        }
+        f.vertical_align = (unsigned char)chosen;
     }
     if (litryn_authored_handle_is_valid(v[24]))
     {
@@ -1468,6 +1488,7 @@ static litryn_result stroke_ends(collector *c, const litryn_publishing_graphic *
 /* A paint written as a bare name, for the editor's choices (litryn_publishing_graphic). */
 static litryn_result paint_name(collector *c, litryn_authored_handle h, size_t *out)
 {
+    static const char *const builtin[] = {"black", "white", "paper", "registration"};
     *out = 0;
     litryn_authored_node_info n;
     TRY(node(c, h, &n));
@@ -1490,8 +1511,16 @@ static litryn_result paint_name(collector *c, litryn_authored_handle h, size_t *
     const litryn_result read = litryn_publish_name(c, h, &spelled);
     c->own_ids = own;
     TRY(read);
-    const size_t at = find(&c->model->values, spelled), built_in = litryn_color_release_at(spelled);
-    *out = at != SIZE_MAX ? at + LITRYN_COLOR_NAMES + 1 : built_in != SIZE_MAX ? built_in + 1 : 0;
+    for (size_t k = 0; k < 4; ++k)
+    {
+        if (!strcmp(spelled, builtin[k]))
+        {
+            *out = k + 1;
+            return LITRYN_OK;
+        }
+    }
+    const size_t at = find(&c->model->values, spelled);
+    *out = at == SIZE_MAX ? 0 : at + 5;
     return LITRYN_OK;
 }
 
@@ -1883,7 +1912,8 @@ litryn_result litryn_publish_wrap_kind(collector *c, litryn_authored_handle wrap
     return LITRYN_OK;
 }
 
-/* `wrap-gap:` and `wrap-side:` into out, each refused where written. */
+/* `wrap-gap:` and `wrap-side:` into out, each refused where written; a side towards or away from
+ * the spine only with a binding, unless `spine` admits it to be checked where it is used. */
 /* A `wrap-side:` word as its litryn_publishing_wrap side, 6 for none. */
 static unsigned wrap_side(const char *word)
 {
@@ -1897,7 +1927,8 @@ static unsigned wrap_side(const char *word)
 }
 
 litryn_result litryn_publish_wrap_parts(collector *c, litryn_authored_handle gap,
-                                        litryn_authored_handle side, litryn_publishing_wrap *out)
+                                        litryn_authored_handle side, bool spine,
+                                        litryn_publishing_wrap *out)
 {
     litryn_authored_origin spelled;
     litryn_authored_node_info n;
@@ -1926,7 +1957,7 @@ litryn_result litryn_publish_wrap_parts(collector *c, litryn_authored_handle gap
             TRY(litryn_publish_name(c, side, &sided));
         }
         const unsigned at = wrap_side(sided);
-        if (at == 6)
+        if (at == 6 || ((at == 3 || at == 4) && !spine))
         {
             return hinted(c, spelled, LITRYN_PUBLISHING_HINT_WRAP_FORM);
         }
@@ -1956,12 +1987,13 @@ static litryn_result wrap_options(collector *c, litryn_authored_handle h,
     TRY(litryn_publish_field_binding(c, h, "wrap", &out->value, &out->binding));
     TRY(litryn_publish_field_binding(c, h, "wrap-gap", &out->gap_value, &out->gap_binding));
     TRY(litryn_publish_field_binding(c, h, "wrap-side", &out->side_value, &out->side_binding));
-    return litryn_publish_wrap_parts(c, gap, side, out);
+    return litryn_publish_wrap_parts(c, gap, side, c->model->binding != 0, out);
 }
 
 /* wrap_options with a library style's wrap, gap or side (litryn_publish_style_object; objects[0] to
  * [2], each a row of style_objects or SIZE_MAX, from litryn_publish_object_style, which kept a
- * styled gap or side only beside a wrap) laid over what the object reads. */
+ * styled gap or side only beside a wrap) laid over what the object reads; a styled side towards or
+ * away from the spine without a binding refuses at the object's `style:`. */
 litryn_result litryn_publish_styled_wrap_options(collector *c, litryn_authored_handle h,
                                                  litryn_authored_handle wrap,
                                                  litryn_authored_handle gap,
@@ -1985,7 +2017,7 @@ litryn_result litryn_publish_styled_wrap_options(collector *c, litryn_authored_h
         }
         TRY(litryn_publish_field_binding(c, h, "wrap-gap", &out->gap_value, &out->gap_binding));
         TRY(litryn_publish_field_binding(c, h, "wrap-side", &out->side_value, &out->side_binding));
-        TRY(litryn_publish_wrap_parts(c, gap, side, out));
+        TRY(litryn_publish_wrap_parts(c, gap, side, c->model->binding != 0, out));
     }
     if (objects[1] != SIZE_MAX)
     {
@@ -1994,6 +2026,12 @@ litryn_result litryn_publish_styled_wrap_options(collector *c, litryn_authored_h
     if (objects[2] != SIZE_MAX)
     {
         out->side = rows[objects[2]].wrap.side;
+        if ((out->side == 3 || out->side == 4) && !c->model->binding)
+        {
+            litryn_authored_origin at;
+            TRY(litryn_publish_style_at(c, h, &at));
+            return hinted(c, at, LITRYN_PUBLISHING_HINT_WRAP_FORM);
+        }
     }
     return LITRYN_OK;
 }

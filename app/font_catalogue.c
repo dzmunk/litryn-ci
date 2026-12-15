@@ -121,92 +121,17 @@ static litryn_result family_named(void *user, size_t kind, const unsigned char *
     return LITRYN_OK;
 }
 
-/* How much of `verb` the bytes read so far end with, or all of it once they held it. */
-static litryn_result verb_bytes(void *user, const unsigned char *bytes, size_t length)
-{
-    size_t *matched = user;
-    for (size_t i = 0; i < length && *matched < 4; ++i)
-    {
-        *matched =
-            bytes[i] == (unsigned char)"verb"[*matched] ? *matched + 1 : (size_t)(bytes[i] == 'v');
-    }
-    return LITRYN_OK;
-}
-
-/* Whether a file, or one it includes, has code: a `\verb` or `\verbatim` with a body, or Lua whose
- * text has `verb`, as `doc.verb` and `doc.verbatim` do. */
-static litryn_result has_code(const litryn_authored_result *authored, const litryn_source *source,
-                              const litryn_library_bank *bank, bool *code)
-{
-    const size_t count = authored && source ? litryn_authored_result_node_count(authored) : 0;
-    for (size_t i = 0; i < count && !*code; ++i)
-    {
-        const litryn_authored_handle h = {(litryn_u32)i};
-        litryn_authored_node_info info;
-        litryn_authored_construct_info construct = {0};
-        litryn_result r = litryn_authored_result_node(authored, h, &info);
-        if (r == LITRYN_OK && info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
-        {
-            r = litryn_authored_result_construct(authored, h, &construct);
-            *code = info.entry_count && (construct.core_form == LITRYN_AUTHORED_CORE_CODE ||
-                                         construct.core_form == LITRYN_AUTHORED_CORE_LISTING);
-        }
-        for (size_t k = 0; r == LITRYN_OK && !*code && k < info.origin_count; ++k)
-        {
-            litryn_authored_origin at;
-            r = litryn_authored_result_origin(authored, h, k, &at);
-            if (r == LITRYN_OK && at.length &&
-                (info.kind == LITRYN_AUTHORED_LUA || at.role == LITRYN_AUTHORED_ORIGIN_LUA_BODY))
-            {
-                size_t matched = 0;
-                litryn_source_id id;
-                const litryn_source *own =
-                    litryn_document_origin_source(source, bank, authored, &at, &id);
-                r = own ? litryn_source_visit(own, litryn_source_revision(own), at.start, at.length,
-                                              verb_bytes, &matched)
-                        : LITRYN_ERROR_INVALID_ARGUMENT;
-                *code = matched == 4;
-            }
-        }
-        if (r != LITRYN_OK)
-        {
-            return r;
-        }
-    }
-    return LITRYN_OK;
-}
-
-litryn_result litryn_font_catalogue_named(litryn_allocator allocator,
-                                          const litryn_authored_result *authored,
-                                          const litryn_source *document,
-                                          const litryn_library_bank *bank,
-                                          const litryn_publishing_view *declared, const char *code,
-                                          bool *named, bool *any)
+litryn_result
+litryn_font_catalogue_named(litryn_allocator allocator, const litryn_authored_result *authored,
+                            const litryn_source *document, const litryn_library_bank *bank,
+                            const litryn_publishing_view *declared, bool *named, bool *any)
 {
     static const litryn_document_literal_kind kinds[] = {
         {"font-family", LITRYN_PRESENTATION_FAMILY}, {"math-font", LITRYN_PRESENTATION_MATH_FONT}};
     memset(named, 0, FAMILIES * sizeof(*named));
     naming n = {declared, named, false};
-    litryn_result r =
+    const litryn_result r =
         litryn_document_literals(allocator, authored, document, bank, kinds, 2, family_named, &n);
-    bool written = false;
-    r = r == LITRYN_OK && code ? has_code(authored, document, bank, &written) : r;
-    for (size_t i = 0;
-         r == LITRYN_OK && code && !written && bank && i < litryn_library_bank_count(bank); ++i)
-    {
-        const char *path;
-        const litryn_library_module *module;
-        r = litryn_library_bank_at(bank, i, &path, &module);
-        if (r == LITRYN_OK && module)
-        {
-            const litryn_library_view view = litryn_library_module_view(module);
-            r = has_code(view.authored, view.source, bank, &written);
-        }
-    }
-    if (r == LITRYN_OK && written)
-    {
-        name_one(&n, (const unsigned char *)code, strlen(code));
-    }
     *any = r == LITRYN_OK && n.any;
     return r;
 }

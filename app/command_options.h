@@ -996,21 +996,7 @@ static const char *const litryn_command_options[][2] = {
     {"verbatim", "vertical-scale"},
 };
 
-/* clang-format off */
-static const char *const litryn_built_in_colours[] = {
-    "black",
-    "white",
-    "paper",
-    "registration",
-    "red",
-    "green",
-    "blue",
-    "cyan",
-    "magenta",
-    "yellow",
-    "gray",
-};
-/* clang-format on */
+static const char *const litryn_built_in_colours[] = {"black", "white", "paper", "registration"};
 
 /* The value matrix contexts each built-in command's options are read in, nearest first: what an
  * option whose value is refused takes is its row's Expected in the first that has it. */

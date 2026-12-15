@@ -107,8 +107,6 @@ static bool native_scene_checks(const char *html_path, const char *proof_path)
     CHECK(native_print_gradients(fonts));
     CHECK(native_box_insets(fonts));
     CHECK(native_table_geometry(fonts));
-    CHECK(native_table_spaces(fonts));
-    CHECK(native_table_insets(fonts));
     CHECK(native_table_turned(fonts));
     CHECK(native_table_quarter(fonts));
     CHECK(native_table_quarter_terms(fonts));

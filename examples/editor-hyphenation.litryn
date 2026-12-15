@@ -1,6 +1,5 @@
 \document(align: justify, hyphenate: true)
-\paginate(text, width: 2.5in, height: 5in,
-  margin: (top: 0.5in, right: 0.75in, bottom: 0.5in, left: 0.75in)){
+\paginate(text, width: 2.5in, height: 5in, margin: (top: 0.5in, bottom: 0.5in)){
 Some hyphenation
 
 Some hyphenation

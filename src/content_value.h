@@ -251,11 +251,6 @@ typedef enum litryn_content_setting_kind
     LITRYN_CONTENT_SETTING_COLOR
 } litryn_content_setting_kind;
 
-/* On a VERB or VERBATIM a document holds in place of what it could not set (LANGUAGE "Problems and
- * their stand-ins"): its bytes exactly, but no code, so set as the text around it is. */
-#define LITRYN_CONTENT_STAND_IN \
-    {.kind = LITRYN_CONTENT_SETTING_BOOLEAN, .key = "stand-in", .boolean = true}
-
 typedef struct litryn_content_setting
 {
     litryn_content_setting_kind kind;

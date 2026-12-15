@@ -1826,8 +1826,8 @@ for (const [at, n] of [
     else assert.equal(graphDecode(groupResponse(bytes)).publishing.nodes[0].values.rotation, null);
 }
 // A frame node's own paint and corner (LANGUAGE §5), literal offsets 808 fill and 816 stroke
-// paint (0 none, 1 written but not as a name, 2 to 12 the built-in colours, 13 + k shared value k),
-// 824 the stroke's form, 832 its width, 856 the corner's form, 864 its top-left radius
+// paint (0 none, 1 written but not as a name, 2-5 black, white, paper, registration, 6 + k shared
+// value k), 824 the stroke's form, 832 its width, 856 the corner's form, 864 its top-left radius
 // and, from 1088, the other three, 1160 what it takes from its object style (bit 0
 // fill, 1 stroke, 2 corner). A group carries none of it.
 {
@@ -1888,7 +1888,7 @@ for (const [at, n] of [
     });
     // No shared value 0 here, no fifth stroke form or third corner form, and a stroke has a width;
     // no radius past the first without a corner, no fourth style bit.
-    for (const words of [[[808, 13]], [[824, 5]], [[856, 3]], [[816, 2]], [[1096, 1]], [[1160, 8]]])
+    for (const words of [[[808, 6]], [[824, 5]], [[856, 3]], [[816, 2]], [[1096, 1]], [[1160, 8]]])
         assert.throws(() => graphDecode(framed(words)), /publishing graph/);
     // A stroke by edge (LANGUAGE §12): form 4 at 824, then each edge, top, right, bottom and
     // left, 40 bytes from 888: its form (0 not written, 1 a paint, 2 a record, 3 a line's name),

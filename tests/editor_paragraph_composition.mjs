@@ -13,7 +13,7 @@ const make = () =>
 const root = (composition) =>
     `\\style(basic,font-family:"Tinos",font-size:12pt,language:"en-us",${composition})
 \\document(style:basic)\n`;
-const text = '\\paginate(text,width:2.5in,margin:(top:0in,right:0.75in,bottom:0in,left:0.75in))';
+const text = '\\paginate(text,width:2.5in,margin:(top:0in,bottom:0in))';
 const inStory = (body) => `${text}{${body}}\n`;
 const defaults = 'align:justify,hyphenate:true';
 const rows = [
@@ -215,7 +215,7 @@ for (const generated of [false, true]) {
 for (const width of ['2.5in', '9in']) {
     const source = `\\style(basic,font-family:"Tinos",font-size:10pt,align:justify)
 \\document(style:basic)
-\\paginate(text,width:${width},margin:(top:0in,right:0.75in,bottom:0in,left:0.75in)){A paragraph with incomprehensibilities and characteristically extraordinary words.}
+\\paginate(text,width:${width},margin:(top:0in,bottom:0in)){A paragraph with incomprehensibilities and characteristically extraordinary words.}
 `;
     const w = make();
     try {

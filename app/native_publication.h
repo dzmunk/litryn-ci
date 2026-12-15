@@ -129,12 +129,6 @@ typedef struct litryn_native_publication_request
      * geometry, and the publication fails, its report's native.layout.placement_stopped set and
      * `story` that story (litryn_native_publication_flow_estimate_stopped). */
     bool counts_exact;
-    /* Optional (PUBLISHING "The first pass's pages"): the publication is of use only where every
-     * story captured changes no line's place in any composition, each story's one measure being
-     * the one here by its place in the graph (litryn_native_publication_flow_measures; zero none).
-     * Another fails as counts_exact's does, before its layout or once its lines are chosen. */
-    const litryn_layout_unit *hold_measures;
-    size_t hold_measure_count;
 } litryn_native_publication_request;
 
 typedef struct litryn_native_publication_report
@@ -158,10 +152,6 @@ typedef struct litryn_native_publication_report
     litryn_native_capture_limits capture_remaining;
 } litryn_native_publication_report;
 
-/* The one measure of each source story's text, by its place in the graph, replacing `out`
- * (litryn_layout_unit): zero where it has several or none, or keeps no result. */
-litryn_result litryn_native_publication_flow_measures(const litryn_native_publication *,
-                                                      size_t stories, litryn_vector *out);
 /* The fewest exact pages of its stopped stories (SIZE_MAX when every story is whole), and the stop
  * it asked of its last story (PUBLISHING "Pending pages"): the request's exact_pages raised by
  * every story's exact sources. A story stopped at fewer leaves pending what another's sources

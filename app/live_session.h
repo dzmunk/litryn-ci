@@ -124,11 +124,6 @@ typedef struct litryn_live_report
     unsigned flow_speculation_stops;
     /* Compositions until page references settled (LANGUAGE §12): 1 when none are read. */
     unsigned page_passes;
-    /* Paragraphs whose lines those before the last searched, no plan kept for them. */
-    size_t page_pass_searches;
-    /* The first of them was not composed: the pages it set were known
-     * (litryn_publication_compile_request.first_pages). */
-    bool first_pages_held;
     /* Compositions until the places of objects in text with a wrap held (LANGUAGE "Text wrap"),
      * in the last of those: 1 when there are none. */
     unsigned wrap_passes;

@@ -1969,8 +1969,9 @@ static litryn_result tree_shade(tree_stage *t, const litryn_publishing_effect *e
         {
             case 0:
             {
+                litryn_u32 rgb = 0;
                 const litryn_publishing_value *values = t->p->values.data;
-                bool named = q->name[0] && litryn_color_release(q->name, NULL, NULL);
+                bool named = q->name[0] && litryn_color_builtin(q->name, &rgb, NULL);
                 /* Any colour by name, or a gradient for a blurred shade (a hard one has no
                  * pixels for it to span). */
                 for (size_t k = 0; q->name[0] && !named && k < t->p->values.length; ++k)
@@ -2199,7 +2200,7 @@ static litryn_result tree_wrap(tree_stage *t, const litryn_publishing_node *node
     {
         ++k;
     }
-    if (k == 6)
+    if (k == 6 || ((k == 3 || k == 4) && !t->p->binding))
     {
         return tree_refuse(t, LITRYN_PUBLISHING_TREE_GEOMETRY);
     }
@@ -3969,59 +3970,30 @@ static litryn_result tree_page_delete(tree_stage *t, const litryn_publishing_tre
     return r == LITRYN_OK ? tree_edit(t, gone.start, gone.length, NULL, 0) : r;
 }
 
-/* What a page paints besides its content (LANGUAGE §7): its decorations, header and footer. */
-enum
+/* Page `row`'s own `decorations:` becomes `list`: its value replaced, or the option added last
+ * in its argument list (after its name for a page written without options). */
+static litryn_result copy_page_decorations(tree_stage *t, size_t row, const char *list,
+                                           size_t length)
 {
-    PAGE_PAINT_OPTIONS = 3
-};
-
-static const litryn_authored_origin *page_paint(const litryn_publishing_page *page, size_t option)
-{
-    return option ? &page->margin_text_origins[option - 1] : &page->decorations_origin;
-}
-
-typedef struct page_paint_value
-{
-    const char *text; /* NULL leaves the option as it is. */
-    size_t length;
-} page_paint_value;
-
-/* Page `row`'s own `decorations:`, `header:` and `footer:` become `values`: one written is
- * replaced, and the others are added last in its argument list (after its name for a page written
- * without options). */
-static litryn_result set_page_paint(tree_stage *t, size_t row,
-                                    const page_paint_value values[PAGE_PAINT_OPTIONS])
-{
-    static const char *const names[PAGE_PAINT_OPTIONS] = {"decorations: ", "header: ", "footer: "};
     const litryn_publishing_page *page = (const litryn_publishing_page *)t->p->pages.data + row;
-    size_t room = 32;
-    bool adds = false;
-    for (size_t k = 0; k < PAGE_PAINT_OPTIONS; ++k)
+    const litryn_authored_origin value = page->decorations_origin;
+    if (value.length)
     {
-        const litryn_authored_origin value = *page_paint(page, k);
-        if (values[k].text && value.length)
-        {
-            TRY(tree_no_comment(t, value));
-            TRY(tree_edit(t, value.start, value.length, values[k].text, values[k].length));
-        }
-        else if (values[k].text)
-        {
-            adds = true;
-            room += values[k].length + 32;
-        }
-    }
-    if (!adds)
-    {
-        return LITRYN_OK;
+        TRY(tree_no_comment(t, value));
+        return tree_edit(t, value.start, value.length, list, length);
     }
     const litryn_authored_origin whole = page->whole;
     char *inserted = NULL;
+    const size_t room = length + 32;
     TRY(litryn_allocate(t->bytes.allocator, room, 1, (void **)&inserted));
     size_t used = 0;
     size_t at = whole.start;
     litryn_result r = LITRYN_OK;
-    const char *before = "(";
-    if (whole.length)
+    if (!whole.length)
+    {
+        r = litryn_publish_text_add(inserted, room, &used, "(decorations: ");
+    }
+    else
     {
         at = whole.start + whole.length - 1;
         unsigned char last = 0;
@@ -4033,24 +4005,18 @@ static litryn_result set_page_paint(tree_stage *t, size_t row,
                 break;
             }
         }
-        before = last == ',' || last == '(' || last == 0 ? "" : ", ";
+        r = r == LITRYN_OK
+                ? litryn_publish_text_add(
+                      inserted, room, &used,
+                      last == ',' || last == '(' || last == 0 ? "decorations: " : ", decorations: ")
+                : r;
     }
-    for (size_t k = 0; r == LITRYN_OK && k < PAGE_PAINT_OPTIONS; ++k)
+    if (r == LITRYN_OK)
     {
-        if (!values[k].text || page_paint(page, k)->length)
-        {
-            continue;
-        }
-        r = litryn_publish_text_add(inserted, room, &used, before);
-        r = r == LITRYN_OK ? litryn_publish_text_add(inserted, room, &used, names[k]) : r;
-        if (r == LITRYN_OK)
-        {
-            memcpy(inserted + used, values[k].text, values[k].length);
-            used += values[k].length;
-            before = ", ";
-        }
+        memcpy(inserted + used, list, length);
+        used += length;
+        r = whole.length ? LITRYN_OK : litryn_publish_text_add(inserted, room, &used, ")");
     }
-    r = r == LITRYN_OK && !whole.length ? litryn_publish_text_add(inserted, room, &used, ")") : r;
     r = r == LITRYN_OK ? tree_edit(t, at, 0, inserted, used) : r;
     litryn_deallocate(t->bytes.allocator, inserted, room, 1);
     return r;
@@ -4093,8 +4059,7 @@ static void copy_names_destroy(tree_stage *t, copy_names *c)
 }
 
 /* A master page applied: ids[0]'s content copied into `target`, after what it holds in each
- * layer; ids[0]'s own `decorations:`, `header:` and `footer:` become the target's (LANGUAGE §4,
- * the GUI's). */
+ * layer; ids[0]'s own `decorations:` becomes the target's (LANGUAGE §4, the GUI's). */
 static litryn_result tree_page_copy(tree_stage *t, const litryn_publishing_tree_request *q)
 {
     if (q->count != 1)
@@ -4112,38 +4077,17 @@ static litryn_result tree_page_copy(tree_stage *t, const litryn_publishing_tree_
     TRY(copy_names_init(t, &c, from));
     litryn_result r = copy_children(t, &c, from, to, false);
     copy_names_destroy(t, &c);
-    if (r != LITRYN_OK)
+    const litryn_authored_origin value =
+        ((const litryn_publishing_page *)t->p->pages.data)[from_row].decorations_origin;
+    if (r != LITRYN_OK || !value.length)
     {
         return r;
     }
-    const litryn_publishing_page *page =
-        (const litryn_publishing_page *)t->p->pages.data + from_row;
-    size_t length = 0;
-    for (size_t k = 0; k < PAGE_PAINT_OPTIONS; ++k)
-    {
-        length += page_paint(page, k)->length;
-    }
-    if (!length)
-    {
-        return LITRYN_OK;
-    }
-    char *text = NULL;
-    TRY(litryn_allocate(t->bytes.allocator, length, 1, (void **)&text));
-    page_paint_value values[PAGE_PAINT_OPTIONS] = {{0}};
-    size_t used = 0;
-    for (size_t k = 0; r == LITRYN_OK && k < PAGE_PAINT_OPTIONS; ++k)
-    {
-        const litryn_authored_origin value = *page_paint(page, k);
-        if (value.length)
-        {
-            r = litryn_source_copy(t->p->source, t->revision, value.start, value.length,
-                                   text + used);
-            values[k] = (page_paint_value){.text = text + used, .length = value.length};
-            used += value.length;
-        }
-    }
-    r = r == LITRYN_OK ? set_page_paint(t, to_row, values) : r;
-    litryn_deallocate(t->bytes.allocator, text, length, 1);
+    char *list = NULL;
+    TRY(litryn_allocate(t->bytes.allocator, value.length, 1, (void **)&list));
+    r = litryn_source_copy(t->p->source, t->revision, value.start, value.length, list);
+    r = r == LITRYN_OK ? copy_page_decorations(t, to_row, list, value.length) : r;
+    litryn_deallocate(t->bytes.allocator, list, value.length, 1);
     return r;
 }
 
@@ -4162,8 +4106,7 @@ static litryn_result tree_detach(tree_stage *t, const litryn_publishing_tree_req
     for (size_t k = t->owners[owner].first; k < t->owners[owner].end; k = t->nodes[k].end)
     {
         const litryn_publishing_node *node = t->nodes + k;
-        if (node->kind != LITRYN_PUBLISHING_NODE_INSTANCE || placements[node->object].use ||
-            node->margin_text)
+        if (node->kind != LITRYN_PUBLISHING_NODE_INSTANCE || placements[node->object].use)
         {
             continue;
         }
@@ -4216,8 +4159,7 @@ static litryn_result tree_detach(tree_stage *t, const litryn_publishing_tree_req
     for (size_t k = t->owners[owner].first; r == LITRYN_OK && k < at; k = t->nodes[k].end)
     {
         const litryn_publishing_node *node = t->nodes + k;
-        if (node->kind != LITRYN_PUBLISHING_NODE_INSTANCE || placements[node->object].use ||
-            node->margin_text)
+        if (node->kind != LITRYN_PUBLISHING_NODE_INSTANCE || placements[node->object].use)
         {
             continue;
         }
@@ -4238,8 +4180,7 @@ static litryn_result tree_detach(tree_stage *t, const litryn_publishing_tree_req
         memmove(list, list + 1, used - 2);
         used -= 2;
     }
-    const page_paint_value values[PAGE_PAINT_OPTIONS] = {{.text = list, .length = used}};
-    r = r == LITRYN_OK ? set_page_paint(t, row, values) : r;
+    r = r == LITRYN_OK ? copy_page_decorations(t, row, list, used) : r;
     litryn_deallocate(t->bytes.allocator, list, length, 1);
     return r;
 }
@@ -4346,8 +4287,7 @@ static bool tree_page_own(const tree_stage *t, const char *id, bool copied, bool
     }
     const litryn_publishing_page *page = (const litryn_publishing_page *)t->p->pages.data + row;
     return !page->whole.source_entry && !page->declaration.source_entry &&
-           !page->decorations_origin.source_entry && !page->margin_text_origins[0].source_entry &&
-           !page->margin_text_origins[1].source_entry &&
+           !page->decorations_origin.source_entry &&
            (page->owner >= t->p->owners.length || tree_owner_own(t, page->owner, copied, content));
 }
 

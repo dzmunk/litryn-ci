@@ -1,6 +1,5 @@
 \document(language: "da", align: justify)
-\paginate(text, width: 2.75in, height: 4in,
-  margin: (top: 0.5in, right: 0.75in, bottom: 0.5in, left: 0.75in)){
+\paginate(text, width: 2.75in, height: 4in, margin: (top: 0.5in, bottom: 0.5in)){
 Vi ser København.
 
 Æbler og blåbær.

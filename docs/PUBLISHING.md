@@ -101,7 +101,7 @@ session edits the main file alone.
 
 ### Paginate and page order
 
-A paginate's options and defaults are LANGUAGE §4 and §7 (A4, 1in margins, a 4mm gutter, one
+A paginate's options and defaults are LANGUAGE §4 and §7 (A4, 0.75in margins, a 4mm gutter, one
 column), so `\paginate{...}` is complete. Its optional subject names both the paginate and its text.
 Id-less objects have derived names no source can spell: `@frameN` (a frame holding its own text),
 `@paginateN` and `@pageN` (numbered in source order among the id-less of their kind), the text
@@ -121,8 +121,8 @@ source spans and editing tokens.
 - **Paper.** `size:` is exact (a millimetre is 5/127 inch); with `width:` or `height:` it is 3051.
   **Paper** writes or replaces `size:` in one step (None removes it), replacing a written `width:` and
   `height:` in the same edit, and a comment inside them refuses (3326).
-- **Insets.** An edge record naming an unknown edge or one edge twice, or `inside` or `outside` beside
-  `left` or `right`, is 3052. Properties writes one edge, adding the record
+- **Insets.** An edge record naming an unknown edge or one edge twice, `inside` or `outside` without a
+  binding, or both those and `left` or `right`, is 3052. Properties writes one edge, adding the record
   or splitting a single length into four edges. Document defaults reach each producer nearest first, records merging by edge and
   decorations by key, a decorations list replacing every key; an inherited `first:` does not apply to
   a designed page, and one written there is 3050.
@@ -378,16 +378,15 @@ copies it to the frames it adds.
   starts on a left page, a blank page `@blankN` inserted where needed; in text it waits for a generated
   page ending on a right page, one blank page inserted only when the text ends on the wrong side. Pages
   marks a spread's first page *spread* and the others *beside*.
-- **Sides.** With a binding every page has a side from its place in page order. `area: margins`,
-  `header`, `footer` and `bleed` follow the side; a group, one transform for every page it reaches,
-  may not take a box that depends on the side (3053). Side breaks need a binding (3175); the blank
-  page one inserts belongs to the paginate, counts in numbering, paints nothing (no decorations or
-  column rule), is never source and warns of nothing. A page that a `break-before:` of `page`,
-  `left` or `right` opens takes the paginate's `first:` decorations; one a `\break` alone opens
-  takes `left`, `right` or `rest`, since the itemizer marks a paragraph whose break is a `\break`'s
-  (`litryn_text_paragraph.written_break`). Composition marks the occurrences a `break-before` opens
-  and the blank ones (`litryn_publishing_occurrences.marks`) through the flow report, speculation
-  and the live session.
+- **Sides.** With a binding every page has a side from its place in page order. `area: margins` and
+  `bleed` follow the side; a group, one transform for every page it reaches, may not take a box that
+  depends on the side (3053). Side breaks need a binding (3175); the blank page one inserts belongs to
+  the paginate, counts in numbering, paints nothing (no decorations or column rule), is never source and
+  warns of nothing. A page that a `break-before:` of `page`, `left` or `right` opens takes the
+  paginate's `first:` decorations; one a `\break` alone opens takes `left`, `right` or `rest`, since the
+  itemizer marks a paragraph whose break is a `\break`'s (`litryn_text_paragraph.written_break`).
+  Composition marks the occurrences a `break-before` opens and the blank ones
+  (`litryn_publishing_occurrences.marks`) through the flow report, speculation and the live session.
 - **Numbering** (LANGUAGE §7): every page counts in page order, printed or not; letters and symbols
   repeat past their alphabet as a PDF page label does (27 is `aa`), and every PDF carries `/PageLabels`
   when any page is not numbered 1, 2, 3, …; misuse is 3056. Pages → Page numbering writes `numbering:`
@@ -802,9 +801,6 @@ and paints from each column's left against that measure, continuing past a regio
   with the first body row, the last body row with the footer rows, a caption with the row beside it. A
   row that does not fit moves as a kept paragraph, one taller than any column is overset. A cell
   spanning rows chains them into one group and makes its last row as deep as it reaches.
-- **Space at its edges** (LANGUAGE "Built-in looks"). The host gives a table whose top or bottom edge
-  draws a space above and one below (`table_spaces`), apart from its cells' own: the first is what the
-  paragraph above leaves of 6pt and is dropped at a region's top, the second is cut at a region's end.
 - **Repeated rows.** The optimizer opens a body row continuing in another region below the header rows'
   extent and, once the table breaks, ends body rows above the footer rows' extent, placing the table
   again from its keep group when needed. Row roles enter no plan key; where a row may stand is decided
@@ -1452,34 +1448,6 @@ story has calls, or neither the speculation nor its estimate is kept, the minimu
 declare the same faces and read the same. A graph computes a frame's column boxes once per
 geometry: a frame whose boxes one of the last four computed frames gives takes them, so a flow's
 facing pages cost two computations.
-
-#### The first pass's pages
-
-Text that shows page numbers is composed with an assumed page for each target, then with the pages
-that composition set them on ([LANGUAGE](LANGUAGE.md#link-ref)). The first composition gives
-nothing else, so an edit that cannot change its pages needs only the second. The session keeps them
-(`litryn_publication_first_pages`) with the revision they are of, and the next compile begins with
-them when they are of the revision before the edit. They stand when, in every story the edit has
-captured again:
-
-1. one paragraph's records alone changed, a plain one by the paragraph-local edit's structural
-   proof, whatever else its story holds. A heading, a caption, a paragraph with a note, an object
-   or generated text, and one a target stands in, are not plain, and the proof takes no edit in a
-   story with notes;
-2. the story's own text holds no `\page-number` or `\page-count`, which is found by its place in the
-   text;
-3. the paragraph's line breaks are its measure's alone, every place the story's text can go to has
-   that measure, and had it in the first composition, with nothing to go around;
-4. it has as many lines as before, each as high above and below its baseline
-   (`litryn_paragraph_optimizer_request.hold`).
-
-Then every line of the first composition stands where it stood. The paragraph's line breaks show
-whether they do before anything is placed; when they do not, or a record shows it earlier, that
-composition stops, the retained story results are put back, and both are run. The result is a
-function of the source alone either way: under verify a cold compile's first composition must set
-the pages held. A change of a library's or a picture's bytes, trust
-given, and text going around an object written in text keep none. The report's `first_pages_held`
-says which way a compile took.
 
 #### Not built
 

@@ -172,24 +172,10 @@ const litryn_publishing_value *litryn_typography_graph_value(const litryn_publis
                                                              const char *litryn_typography_name,
                                                              size_t length);
 
-/* What a box has where its own options, its style and its `for:` styles write none (LANGUAGE
- * "Built-in looks"): a paragraph's inset where it paints, a table's edges above and below it, the
- * edge below a table's header. */
-typedef enum litryn_typography_box_look
-{
-    LITRYN_TYPOGRAPHY_BOX_PLAIN,
-    LITRYN_TYPOGRAPHY_BOX_PARAGRAPH,
-    LITRYN_TYPOGRAPHY_BOX_TABLE,
-    LITRYN_TYPOGRAPHY_BOX_HEADER
-} litryn_typography_box_look;
+litryn_result litryn_typography_box_read_with(builder *b, const shape *s, const native_box *own,
+                                              litryn_paragraph_box *out);
 
-/* A scope's box from what `s` collected, under the values a script gives itself (`own`, NULL for
- * source) and over its look; `inset` is what each side of its inset keeps where no record names it,
- * zero when NULL. */
-litryn_result litryn_typography_box_read(builder *b, const shape *s, const native_box *own,
-                                         litryn_typography_box_look look,
-                                         const litryn_quantity_length inset[4],
-                                         litryn_paragraph_box *out);
+litryn_result litryn_typography_box_read(builder *b, const shape *s, litryn_paragraph_box *out);
 
 void litryn_typography_note_rule(const litryn_publishing_note_area *area,
                                  litryn_paragraph_box *box);
@@ -277,13 +263,8 @@ litryn_result litryn_typography_collect_named_value(builder *b, litryn_authored_
 
 litryn_result litryn_typography_collect_defaults(builder *b);
 
-/* An element's built-in space before and after where its options and styles write none, each one
- * over that many to an inch: 6 is 12pt, 12 is 6pt. */
-void litryn_typography_space_look(litryn_publishing_paragraph *p, unsigned before, unsigned after);
-
-litryn_result litryn_typography_text_look(builder *b, const litryn_typography_look *look,
-                                          size_t parent, litryn_authored_handle supplier,
-                                          const bool *set);
+litryn_result litryn_typography_heading_defaults(builder *b, unsigned level, size_t parent,
+                                                 litryn_authored_handle supplier, const bool *set);
 
 litryn_result litryn_typography_generated_bytes(builder *b, shape *out, const void *bytes,
                                                 size_t length, const char *after);
@@ -337,7 +318,7 @@ litryn_result litryn_typography_collect_contents(builder *b, litryn_authored_han
                                                  shape *out);
 
 litryn_result litryn_typography_contents_paragraph(builder *b, litryn_authored_handle node,
-                                                   unsigned level, shape *out);
+                                                   const char *own_id, shape *out);
 
 litryn_result litryn_typography_counter_style_of(builder *b, litryn_authored_handle node,
                                                  litryn_authored_handle own, const char *named,
@@ -414,25 +395,6 @@ litryn_result litryn_typography_collect_caption(builder *b, litryn_authored_hand
 litryn_result litryn_typography_table_integer(builder *b, litryn_authored_handle value,
                                               unsigned limit, unsigned *out);
 
-/* The page a story set on one page stands on: whether it is a left-hand one. Not `known` for
- * running text, whose pages follow its composition. */
-litryn_result litryn_typography_page_side(builder *b, bool *known, bool *left);
-
-/* The words an object's `align:` takes, in this order (LANGUAGE "Anchored objects"). */
-enum
-{
-    LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE = 3,
-    LITRYN_TYPOGRAPHY_ALIGN_INSIDE
-};
-
-/* An object's `align:` read from its word's index: `outside` and `inside` become 0 (start) or 2
- * (end) by the page's side, and are refused at `value` in running text. */
-litryn_result litryn_typography_spine_align(builder *b, litryn_authored_handle value,
-                                            unsigned char *align);
-litryn_result litryn_typography_align_word(builder *b, litryn_authored_handle value,
-                                           unsigned char *align);
-litryn_result litryn_typography_native_align(builder *b, const litryn_content_setting *s,
-                                             unsigned char *align);
 litryn_result litryn_typography_table_word(builder *b, litryn_authored_handle value,
                                            const char *const *words, unsigned char *out);
 
@@ -468,7 +430,7 @@ litryn_result litryn_typography_collect_literal_command(builder *b, litryn_autho
                                                         shape *out, bool listing);
 
 litryn_result litryn_typography_literal_scope(builder *b, litryn_authored_handle node, bool listing,
-                                              bool code, shape *out);
+                                              shape *out);
 
 litryn_result litryn_typography_collect_equation(builder *b, litryn_authored_handle node,
                                                  shape *out);

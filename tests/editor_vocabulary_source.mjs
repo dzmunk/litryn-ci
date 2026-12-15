@@ -64,16 +64,16 @@ assert.equal(apply('See .', referenceChanges('See .', 4, 4, 'steps')), 'See \\re
 assert.equal(apply('a\n\nb', contentsChanges('a\n\nb', 2, 2)), 'a\n\\contents(depth: 3)\nb');
 assert.equal(
     apply('a\n\nb', contentsChanges('a\n\nb', 2, 2, 'tables')),
-    'a\n\\contents(\\table)\nb',
+    'a\n\\contents(\\table, page-numbers: true)\nb',
 );
 // The caret in text, as the page's always is: the block follows its paragraph.
 assert.equal(
     apply('text\n}', contentsChanges('text\n}', 1, 1, 'tables')),
-    'text\n\\contents(\\table)\n}',
+    'text\n\\contents(\\table, page-numbers: true)\n}',
 );
 assert.equal(
     apply('a\n\nb', contentsChanges('a\n\nb', 2, 2, 'figures')),
-    'a\n\\contents(\\figure)\nb',
+    'a\n\\contents(\\figure, page-numbers: true)\nb',
 );
 for (const [doc, at, expected] of [
     ['a\n\n\n\nb', 3, 'a\n\n\\contents(depth: 3)\n\nb'],

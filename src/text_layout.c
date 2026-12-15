@@ -92,11 +92,6 @@ void litryn_text_layout_reuse_partner(litryn_paragraph_reuse *x, litryn_paragrap
     litryn_paragraph_reuse_partner(x, y);
 }
 
-void litryn_text_layout_reuse_join(litryn_paragraph_reuse *x, litryn_paragraph_reuse *y)
-{
-    litryn_paragraph_reuse_join(x, y);
-}
-
 static litryn_result hyphenation_off(void *user, const litryn_hyphenation_provider_request *q,
                                      litryn_hyphenation_emit_fn emit, void *sink, bool *available)
 {
@@ -239,10 +234,9 @@ static bool justifies_last(const litryn_composition_spec *p)
 
 /* Where a paragraph's lines that fill no measure sit: centre or end, or the start (0); a fully
  * justified paragraph's underfull lines stay at the start. */
-static unsigned char line_placement(const composition_context *c, const litryn_composition_spec *p,
-                                    size_t pi)
+static unsigned char line_placement(const litryn_composition_spec *p)
 {
-    return p ? (unsigned char)litryn_composition_line_placement(p, right_to_left(c, pi)) : 0;
+    return p->placement == LITRYN_COMPOSITION_PLACE_JUSTIFIED ? 0 : (unsigned char)p->placement;
 }
 
 /* The `protrusion-amounts` table a digest names, from whichever store holds it; false for one
@@ -255,13 +249,10 @@ static bool amounts_of(const composition_context *c, litryn_u64 digest,
 }
 
 /* What a protruded paragraph's edges hang by: its faces' margin data and its table, if any. */
-static bool margins_of(const composition_context *c, const litryn_composition_spec *p, size_t pi,
+static bool margins_of(const composition_context *c, const litryn_composition_spec *p,
                        litryn_prose_margins *out)
 {
-    *out = (litryn_prose_margins){.spec = p,
-                                  .faces = c->margins,
-                                  .face_count = c->margin_count,
-                                  .right_to_left = right_to_left(c, pi)};
+    *out = (litryn_prose_margins){p, c->margins, c->margin_count, NULL, 0};
     return !p->protrusion_amounts ||
            amounts_of(c, p->protrusion_amounts, &out->amounts, &out->amount_count);
 }
@@ -433,7 +424,7 @@ static litryn_result scoped_fitting(void *user, const litryn_optical_fitting_req
         return LITRYN_OK;
     }
     litryn_prose_margins margins;
-    if (!margins_of(user, p, q->composition->lines[q->line].paragraph, &margins))
+    if (!margins_of(user, p, &margins))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -550,7 +541,7 @@ static litryn_result scoped_protrusion(void *user, const litryn_margin_protrusio
         return LITRYN_OK;
     }
     litryn_prose_margins margins;
-    if (!margins_of(user, p, q->paragraph, &margins))
+    if (!margins_of(user, p, &margins))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -628,7 +619,7 @@ static litryn_result scoped_fitting_intrinsic(void *user, const litryn_fitting_i
     }
     const composition_context *c = user;
     litryn_prose_margins margins;
-    if (!margins_of(c, p, q->paragraph, &margins))
+    if (!margins_of(c, p, &margins))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -2220,8 +2211,7 @@ static litryn_result frame_setup(frame_composition *f, const litryn_linebreak_re
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if ((input->row_roles || input->row_spans || input->cell_turns || input->table_spaces) &&
-        !input->cells)
+    if ((input->row_roles || input->row_spans || input->cell_turns) && !input->cells)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -2276,7 +2266,6 @@ static litryn_result frame_setup(frame_composition *f, const litryn_linebreak_re
     f->flow.cell_measures = f->measures;
     f->flow.cells = input->cells;
     f->flow.row_heights = input->row_heights;
-    f->flow.table_spaces = input->table_spaces;
     f->flow.cell_count = input->cells ? f->paragraphs : 0;
     f->flow.row_roles = input->row_roles;
     f->flow.opens_page = input->opens_page;
@@ -5377,11 +5366,6 @@ shaping:
         phase(q, &r, LITRYN_TEXT_LAYOUT_COMPOSE);
         context.cap_lines = q->frames ? frames.flow.cap_lines : NULL;
         context.cap_count = q->frames ? frames.flow.cap_count : 0;
-        /* Shaping signs what it reads of a paragraph; hyphenation's word rules and the packs at
-         * hand it does not, and the plans read the candidates they give. */
-        litryn_typesetting_report planned = shape;
-        planned.front = hyphens.work.front;
-        planned.back = hyphens.work.back;
         /* Value identity of the immutable product environment. Shape/run keys,
          * candidates and paragraph inputs are compared independently by the store. */
         litryn_paragraph_optimizer_request oq = {
@@ -5390,9 +5374,6 @@ shaping:
             .local_paragraph = q->local_paragraph,
             .local_count = q->local_count,
             .local_was = q->local_was,
-            .hold = q->hold,
-            .hold_paragraph = q->hold_paragraph,
-            .hold_measure = q->hold_measure,
             .flow = q->frames ? &frames.flow : NULL,
             .line_oriented = frames.line_oriented,
             .observe_work = q->observe_optimizer,
@@ -5402,7 +5383,7 @@ shaping:
             .reuse_verify = q->verify_reuse,
             /* The composition keeps a patch from the one the display it reads was made from. */
             .reuse_reach = litryn_text_display_composition(q->previous),
-            .shaped = &planned,
+            .shaped = &shape,
             .reuse_identity = (const unsigned char *)reuse_identity,
             .reuse_identity_length = sizeof(reuse_identity),
             .hyphenation = hyphens.result,
@@ -5570,12 +5551,6 @@ shaping:
                 r.refusal = LITRYN_TEXT_LAYOUT_REFUSAL_WRAP_ANCHOR;
                 r.logical_start = context.shaped.paragraphs[optimized.paragraph].logical_start;
             }
-            goto cleanup;
-        }
-        r.flow_measure = optimized.flow_measure;
-        if (q->hold && !optimized.held)
-        {
-            r.placement_stopped = true;
             goto cleanup;
         }
         litryn_paragraph_optimizer_view view;
@@ -6074,7 +6049,6 @@ shaping:
             .opens_page = q->frames->opens_page,
             .cells = q->frames->cells,
             .row_heights = q->frames->row_heights,
-            .table_spaces = q->frames->table_spaces,
             .row_roles = q->frames->row_roles,
             .row_spans = q->frames->row_spans,
             .cell_measures = frames.flow.cell_measures,
@@ -6208,7 +6182,7 @@ shaping:
     for (size_t i = 0; i < items.paragraph_count && !placements; ++i)
     {
         const litryn_composition_spec *policy_at = paragraph_policy(&context, i);
-        if (line_placement(&context, policy_at, i) || items.paragraphs[i].lone_placement)
+        if ((policy_at && line_placement(policy_at)) || items.paragraphs[i].lone_placement)
         {
             RUN(litryn_allocate(a, items.paragraph_count, 1, (void **)&placements));
             memset(placements, 0, items.paragraph_count);
@@ -6218,7 +6192,7 @@ shaping:
     for (size_t i = 0; placements && i < items.paragraph_count; ++i)
     {
         const litryn_composition_spec *policy_at = paragraph_policy(&context, i);
-        placements[i] = (unsigned char)(line_placement(&context, policy_at, i) |
+        placements[i] = (unsigned char)((policy_at ? line_placement(policy_at) : 0) |
                                         items.paragraphs[i].lone_placement << 2);
     }
     /* Decorations and the display request come first: with plan identities, a signer reads them

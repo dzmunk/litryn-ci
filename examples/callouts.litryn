@@ -19,7 +19,7 @@
 \style(tag, fill: sand, box-width: text, inset: (left: 1mm, right: 1mm))
 \style(short-rule, stroke: (top: ink), box-width: 20mm, inset: (top: 1.5mm))
 
-\paginate(article, size: a6, margin: 0.75in){\heading{Harbour notes}
+\paginate(article, size: a6){\heading{Harbour notes}
 
 The harbour wakes before the town does. Boats leave on the tide, and the first of the gulls
 follow them out past the light.

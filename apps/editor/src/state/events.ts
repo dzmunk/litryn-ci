@@ -70,9 +70,6 @@ type EditorEvents = {
     'open-page-find': boolean;
     /** Opens the Reference dialog on these targets. */
     'pick-reference': ReferencePick;
-    /** Insert › Header or Footer: Properties' Header and footer section takes the keyboard in the
-     * document's field. */
-    'edit-margin-text': 'header' | 'footer';
 };
 
 export interface Events<E extends Record<string, unknown> = EditorEvents> {

@@ -134,7 +134,7 @@ try {
         assert.equal((await state()).cursor, 0, 'opening writes nothing');
 
         stage = 'the first character goes between the braces';
-        await clickPage(0, 2, 1.1);
+        await clickPage(0, 2, 0.85);
         await b.type('H');
         await until(inStory('H'));
         await b.type('ello world.');
@@ -156,7 +156,7 @@ try {
         await undoTo(inStory('Hello world.\n\nSecond'));
 
         stage = 'a selection across paragraphs deletes';
-        await b.drag(await pagePoint(0, 1.35, 1.1), await pagePoint(0, 1.35, 1.3));
+        await b.drag(await pagePoint(0, 1.1, 0.85), await pagePoint(0, 1.1, 1.05));
         await b.wait(() => preview(`.selectionState().nativeSelection?.collapsed===false`));
         await b.key('Delete');
         await b.wait(async () => !(await source()).includes('world.\n\nSec'));
@@ -165,7 +165,7 @@ try {
         await undoTo(inStory('Hello world.\n\nSecond'));
 
         stage = 'formatting';
-        await clickPage(0, 2, 1.1);
+        await clickPage(0, 2, 0.85);
         await b.key('End');
         for (let i = 0; i < 6; i++) await b.key('ArrowLeft', ['Shift']);
         await b.wait(() => preview(`.selectionState().nativeSelection?.collapsed===false`));
@@ -179,7 +179,7 @@ try {
 
         stage = 'deleting the last text leaves the story empty, with no marker';
         await undoTo(inStory('Hello world.'));
-        await clickPage(0, 2, 1.1);
+        await clickPage(0, 2, 0.85);
         await b.key('End');
         for (let i = 0; i < 12; i++) await b.key('Backspace');
         await until(inStory(''));
@@ -195,7 +195,7 @@ try {
         await until(blank);
 
         stage = 'Enter in an empty story makes real empty paragraphs';
-        await clickPage(0, 2, 1.1);
+        await clickPage(0, 2, 0.85);
         await b.wait(() => preview(`.selectionState().story==='text'`));
         await b.key('Enter');
         await until(inStory('\\blankline\n\n\\blankline'));
@@ -207,7 +207,7 @@ try {
         const split = inStory('\n');
         await open('split.litryn', split);
         await ready();
-        await clickPage(0, 2, 1.1);
+        await clickPage(0, 2, 0.85);
         await b.wait(() => preview(`.selectionState().story==='text'`));
         await b.key('Enter');
         await b.wait(async () => (await source()).includes('\\blankline'));
@@ -219,7 +219,7 @@ try {
         const lined = inStory('\nHello.\n');
         await open('lined.litryn', lined);
         await ready();
-        await clickPage(0, 2, 1.1);
+        await clickPage(0, 2, 0.85);
         await b.key('End');
         await b.key('Enter');
         await until(inStory('\nHello.\n\n\\blankline\n'));
@@ -235,7 +235,7 @@ try {
             const spaced = inStory('Hello world.');
             await open(`spaced-${back}.litryn`, spaced);
             await ready();
-            await clickPage(0, 2, 1.1);
+            await clickPage(0, 2, 0.85);
             await b.key('End');
             for (let i = 0; i < back; i++) await b.key('ArrowLeft');
             await b.key('Enter');
@@ -259,7 +259,7 @@ try {
         await ready();
         const pages = await preview(`.selectionState().pages`);
         assert(pages >= 2, `${pages} pages`);
-        await clickPage(1, 2, 1.1);
+        await clickPage(1, 2, 1);
         await b.type('Z');
         await b.wait(async () => (await source()).length === growing.length + 1);
         await ready();
@@ -267,7 +267,7 @@ try {
         await undoTo(growing);
 
         stage = 'sustained typing keeps every character, in order';
-        await clickPage(0, 2, 1.1);
+        await clickPage(0, 2, 0.85);
         await b.key('Home');
         const sustained = 'Sustained typing into a story. ';
         for (const letter of sustained) await b.type(letter);
@@ -285,7 +285,7 @@ try {
         await ready();
         // A click in the heading's line, then down into the paragraph: a letter lands there and
         // Backspace takes it away again.
-        await clickPage(0, 2, 1.1);
+        await clickPage(0, 2, 0.85);
         await b.key('ArrowDown');
         await b.type('X');
         let typed = '';
@@ -305,7 +305,7 @@ try {
         await ready();
         await undoTo(blocked);
         await ready();
-        await clickPage(0, 2, 1.1);
+        await clickPage(0, 2, 0.85);
         await b.key('ArrowDown');
         await b.type('Y');
         await b.wait(async () => {
@@ -316,7 +316,7 @@ try {
         await undoTo(blocked);
 
         stage = 'Enter over a selection beside a heading in a block breaks its own paragraph';
-        await clickPage(0, 2, 1.1);
+        await clickPage(0, 2, 0.85);
         await b.key('ArrowDown');
         for (let i = 0; i < 4; i++) await b.key('ArrowLeft');
         for (let i = 0; i < 2; i++) await b.key('ArrowRight', ['Shift']);
@@ -337,7 +337,7 @@ try {
         stage = "Enter in a heading's text splits it, as in Word: the rest is a heading of its own";
         // In "Notes", after "No": "tes" is a second heading of the same level and style, and a
         // letter typed next lands at its start.
-        await clickPage(0, 2, 1.1);
+        await clickPage(0, 2, 0.85);
         await b.key('Home');
         for (let i = 0; i < 2; i++) await b.key('ArrowRight');
         await b.key('Enter');
@@ -351,7 +351,7 @@ try {
         await ready();
 
         stage = 'Backspace after a heading split joins it back';
-        await clickPage(0, 2, 1.1);
+        await clickPage(0, 2, 0.85);
         await b.key('Home');
         for (let i = 0; i < 2; i++) await b.key('ArrowRight');
         await b.key('Enter');
@@ -371,7 +371,7 @@ try {
         assert(headings.includes(heading));
         await open('headings.litryn', headings);
         await ready();
-        await clickPage(0, 2, 1.1);
+        await clickPage(0, 2, 0.85);
         for (let i = 0; i < 3; i++) await b.key('ArrowUp', ['Control']);
         for (let i = 0; i < 4; i++) await b.key('ArrowRight');
         await b.key('Enter');
@@ -383,7 +383,7 @@ try {
         await b.type('Z');
         await until(headingRest.replace('{verable', '{Zverable'));
         await undoTo(headings);
-        await clickPage(0, 2, 1.1);
+        await clickPage(0, 2, 0.85);
         for (let i = 0; i < 3; i++) await b.key('ArrowUp', ['Control']);
         await b.key('ArrowDown', ['Control']);
         await b.key('Enter');
@@ -400,7 +400,7 @@ try {
         await ready();
         // At the first item's end: a new empty item after it; Enter again there ends the list:
         // an empty paragraph between two lists.
-        await clickPage(0, 2, 1.1);
+        await clickPage(0, 2, 0.85);
         await b.key('End');
         await b.key('Enter');
         const opened = listed.replace('\\item{Oars}', '\\item{Oars}\n\\item{}');
@@ -417,7 +417,7 @@ try {
         await undoTo(listed);
         await ready();
         // The new empty item takes a letter typed next.
-        await clickPage(0, 2, 1.1);
+        await clickPage(0, 2, 0.85);
         await b.key('End');
         await b.key('Enter');
         await until(opened);
@@ -436,7 +436,7 @@ try {
                 '\\item{Oars}\n\\item{Rope}',
                 `\\item{${before}}}\n\n${text}\n\n\\list{\\item{Rope}`,
             );
-        await clickPage(0, 2, 1.1);
+        await clickPage(0, 2, 0.85);
         await b.key('End');
         await b.key('Enter');
         await until(opened);
@@ -467,7 +467,7 @@ try {
         // Right at "Oars"'s end stands at "Rope"'s start (past the marker), where Backspace makes
         // "Rope" a paragraph and a second joins it to "Oars", as in Word; Down from "Oars" reaches
         // "Rope" and Up from "Rope" comes back to "Oars".
-        await clickPage(0, 2, 1.1);
+        await clickPage(0, 2, 0.85);
         await b.key('End');
         await b.key('ArrowRight');
         await b.key('Backspace');
@@ -478,7 +478,7 @@ try {
         await ready();
         await undoTo(listed);
         await ready();
-        await clickPage(0, 2, 1.1);
+        await clickPage(0, 2, 0.85);
         await b.key('End');
         await b.key('ArrowDown');
         await b.key('End');
@@ -504,14 +504,14 @@ try {
         await ready();
         // End puts the caret after the last picture, so Backspace removes that picture; Home
         // puts it before the first, so Delete removes that one. Each undone.
-        await clickPage(0, 1.6, 1.1);
+        await clickPage(0, 1.6, 0.85);
         await b.key('End');
         await b.key('Backspace');
         await until(pictured.replace(`Lead ${picture}\\newline`, 'Lead \\newline'));
         await ready();
         await undoTo(pictured);
         await ready();
-        await clickPage(0, 1.6, 1.1);
+        await clickPage(0, 1.6, 0.85);
         await b.key('Home');
         await b.key('Delete');
         await until(pictured.replace(`{${picture} Lead`, '{Lead'));
@@ -520,7 +520,7 @@ try {
         await ready();
         // Shift+Home from after the last picture selects the whole line, both pictures in it (a
         // selection across their targets), and Backspace removes it, the line break kept.
-        await clickPage(0, 1.6, 1.1);
+        await clickPage(0, 1.6, 0.85);
         await b.key('End');
         await b.key('Home', ['Shift']);
         await b.wait(() =>
@@ -543,14 +543,14 @@ try {
         );
         await open('edged.litryn', edged);
         await ready();
-        await clickPage(0, 1.6, 1.1);
+        await clickPage(0, 1.6, 0.85);
         await b.key('End');
         await b.type('Zed');
         await until(edged.replace(`Lead ${picture}}`, `Lead ${picture}Zed}`));
         await ready();
         await undoTo(edged);
         await ready();
-        await clickPage(0, 1.6, 1.1);
+        await clickPage(0, 1.6, 0.85);
         await b.key('Home');
         await b.type('Ab');
         await until(edged.replace(`{${picture} Lead`, `{Ab${picture} Lead`));
@@ -568,21 +568,21 @@ try {
         );
         await open('numbered.litryn', numbered);
         await ready();
-        await clickPage(0, 1.6, 1.1);
+        await clickPage(0, 1.6, 0.85);
         await b.key('End');
         await b.type('Z');
         await until(numbered.replace('\\page-number}', '\\page-number()Z}'));
         await ready();
         await undoTo(numbered);
         await ready();
-        await clickPage(0, 1.6, 1.1);
+        await clickPage(0, 1.6, 0.85);
         await b.key('End');
         await b.key('Enter');
         await until(numbered.replace('\\page-number}', '\\page-number\n\n\\blankline}'));
         await ready();
         await undoTo(numbered);
         await ready();
-        await clickPage(0, 1.6, 1.1);
+        await clickPage(0, 1.6, 0.85);
         await b.key('End');
         await b.key('ArrowLeft');
         await b.key('Enter');
@@ -617,7 +617,7 @@ try {
         const noted = inStory('Oars and\\footnote{Wet.} rope.');
         await open('noted.litryn', noted);
         await ready();
-        await clickPage(0, 1.6, 1.1);
+        await clickPage(0, 1.6, 0.85);
         await b.key('Home');
         for (let i = 0; i < 4; i++) await b.key('ArrowRight');
         await b.key('End', ['Shift']);
@@ -639,7 +639,7 @@ try {
         await open('item-noted.litryn', itemNoted);
         await ready();
         // The item's text stands right of its marker, as in the list stage above.
-        await clickPage(0, 2, 1.1);
+        await clickPage(0, 2, 0.85);
         await b.key('Home');
         for (let i = 0; i < 4; i++) await b.key('ArrowRight');
         await b.key('End', ['Shift']);
@@ -669,7 +669,7 @@ try {
         );
         await open('wrapped.litryn', wrapped);
         await ready();
-        await clickPage(0, 1.6, 1.1);
+        await clickPage(0, 1.6, 0.85);
         await b.key('ArrowDown', ['Shift']);
         // The focus on the next line, still in the anchor's Text.
         await b.wait(() =>

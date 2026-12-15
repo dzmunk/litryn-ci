@@ -241,8 +241,8 @@ try {
         console.log(`PASS ${stage}`);
 
         stage = "Anchor: Top moves the figure to the column's top, one Undo step";
-        // A5 with a 15 mm margin at the top: the column's top is 15/210 of the page down.
-        const columnTop = 15 / 210;
+        // A5 with an 18 mm margin: the column's top is 18/210 of the page down.
+        const columnTop = 18 / 210;
         assert(centred.top > columnTop + 0.05, 'Figure 1 starts below the heading');
         const again = await painted();
         await b.click(again.x, again.y);

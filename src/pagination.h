@@ -218,9 +218,6 @@ typedef struct litryn_publishing_flow_plan
      * rounded down. NULL: none. */
     const unsigned char *cells;
     const litryn_layout_unit *row_heights;
-    /* Optional with cells, two per input paragraph: the space above the table it opens and below
-     * the one it closes (litryn_paragraph_flow.table_spaces). NULL: none. */
-    const litryn_layout_unit *table_spaces;
     /* Optional with cells, one per input paragraph: its row's part of its table,
      * LITRYN_PUBLISHING_ROW_*; NULL: every row a body row. Checked apart from the optimizer: the
      * header rows' extent is measured where they stand, in one column, from the first's top to

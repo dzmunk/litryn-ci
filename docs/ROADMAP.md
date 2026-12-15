@@ -197,6 +197,7 @@ and the maintainer deferred them; every other item LANGUAGE marks not implemente
 | Construct | Design | Until then |
 | --- | --- | --- |
 | Running heads in a text owner's own text | [Layout-dependent fields](#layout-dependent-fields-in-body-text) | Refused, located; in repeated text they work ([LANGUAGE](LANGUAGE.md#link-ref)) |
+| Per-level `entry-style` for `\contents` | [Layout-dependent fields](#layout-dependent-fields-in-body-text) | An unknown option; a `for: \contents` style sets the entries |
 | Citations, bibliography, index and glossary | [Citations](#citations-and-bibliography) | The names `cite`, `bibliography`, `index` and `glossary` are reserved only ([SCRIPTING](SCRIPTING.md#commands)) |
 | Conformance claims for tagged output | [Conformance](#tagged-output-conformance) | The tagged profile exists; no standard is claimed |
 | Input bounds, documentation strings, record and repeated Content inputs | [Signatures](#richer-command-signatures) | No spelling; LANGUAGE's own input types are not this item |
@@ -213,13 +214,14 @@ workspace designs follow with their own dependencies, and PDF/X-1a comes last.
 
 ### Layout-dependent fields in body text
 
-**Design:** running heads in a text owner's own text resolve by the bounded recomposition page
-references use (`page_references_settle`): a deterministic comparison, a width change that alters
-pagination counting as one iteration, and a document built to oscillate reporting nonconvergence and
-blocking output rather than guessing. Callbacks never query final layout. **Initial use:** a running
-head in a chapter's opening paragraph. **Owner:** `src/semantic_index.c`,
-`app/publication_compile.c`. **Acceptance:** convergence within the bound on the report; output
-independent of edit history; sizing and final passes agree.
+**Design:** running heads in a text owner's own text, and a per-level `entry-style` for `\contents`,
+resolve by the bounded recomposition page references use (`page_references_settle`): a deterministic
+comparison, a width change that alters pagination counting as one iteration, and a document built to
+oscillate reporting nonconvergence and blocking output rather than guessing. Callbacks never query
+final layout. **Initial use:** a running head in a chapter's opening paragraph; a contents list
+styling its level-1 entries apart. **Owner:** `src/semantic_index.c`, `app/publication_compile.c`.
+**Acceptance:** convergence within the bound on the report; output independent of edit history;
+sizing and final passes agree.
 
 ### Citations and bibliography
 

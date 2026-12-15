@@ -19,21 +19,3 @@ export function paintOf(spelled: string): string | null {
     if (rgb) return `rgb(${rgb.join(' ')})`;
     return /^(linear|radial)-gradient\(.*\)$/.test(spelled) ? spelled : null;
 }
-
-/** The colours the release itself declares (LANGUAGE §3 "Names"), each with its screen colour. */
-const RELEASE_COLOURS: readonly (readonly [string, string])[] = [
-    ['red', 'rgb(255 0 0)'],
-    ['green', 'rgb(0 255 0)'],
-    ['blue', 'rgb(0 0 255)'],
-    ['cyan', 'rgb(0 255 255)'],
-    ['magenta', 'rgb(255 0 255)'],
-    ['yellow', 'rgb(255 255 0)'],
-    ['gray', 'rgb(128 128 128)'],
-];
-
-/** The release's colours a document can name: all it declares no value of that name for. */
-export function releaseColours(values: readonly { id: string }[]): { id: string; paint: string }[] {
-    return RELEASE_COLOURS.filter(([id]) => !values.some((v) => v.id === id)).map(
-        ([id, paint]) => ({ id, paint }),
-    );
-}

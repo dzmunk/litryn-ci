@@ -3,10 +3,10 @@ import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { storyBody } from './story_fixture.mjs';
 const bytes = readFileSync(new URL('../examples/editor-archive.litryn', import.meta.url));
-assert.equal(bytes.length, 4371);
+assert.equal(bytes.length, 4355);
 assert.equal(
     createHash('sha256').update(bytes).digest('hex'),
-    'de2e3ab15bcb5a2f7d6e18776866cc68f7415edc9a8ff2a54d2785bdde7aa104',
+    'fc0f7e384c004f7139e0548ed1c6aa75f197399e53b6e48ce16cec3896094f25',
 );
 export const archive = {
     name: 'archive',

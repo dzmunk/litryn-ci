@@ -1606,9 +1606,8 @@ static bool maths_editing(void)
         static const char *const heading[] = {"On \\(\\pi r^2\\) discs", "On pi discs"};
         char text[512];
         snprintf(text, sizeof(text),
-                 MA_HEAD
-                 "\\contents(depth: 1, page-numbers: false)\n\n\\heading(h, level: 1){%s}\n\n"
-                 "See \\ref(h, show: title).}\n",
+                 MA_HEAD "\\contents(depth: 1)\n\n\\heading(h, level: 1){%s}\n\n"
+                         "See \\ref(h, show: title).}\n",
                  heading[plain]);
         const size_t title = plain ? 11 : 12; /* "On pi discs", "On U+FFFC discs". */
         test_allocator_state memory = {0};

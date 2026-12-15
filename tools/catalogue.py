@@ -754,10 +754,7 @@ static const char *const litryn_command_options[][2] = {{
 {c_rows}
 }};
 
-/* clang-format off */
-static const char *const litryn_built_in_colours[] = {{
-{"".join(f"    {json.dumps(c)},{chr(10)}" for c in colours)}}};
-/* clang-format on */
+static const char *const litryn_built_in_colours[] = {{{", ".join(json.dumps(c) for c in colours)}}};
 
 /* The value matrix contexts each built-in command's options are read in, nearest first: what an
  * option whose value is refused takes is its row's Expected in the first that has it. */

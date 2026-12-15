@@ -496,9 +496,10 @@ static litryn_result figure_group_picture(builder *b, litryn_authored_handle bod
 }
 
 /* `wrap-gap:` (LANGUAGE "Text wrap"): one length, every edge, or a record of `top`, `right`,
- * `bottom`, `left`, `inside` and `outside`, each absolute and zero or more; an unknown or repeated
- * part at its binding. */
-static litryn_result wrap_gap(builder *b, litryn_authored_handle h, litryn_publishing_edges *out)
+ * `bottom`, `left`, and with a binding `inside` and `outside`, each absolute and zero or more; an
+ * unknown or repeated part, or a side of the spine without a binding, at its binding. */
+static litryn_result wrap_gap(builder *b, litryn_authored_handle h, bool sided,
+                              litryn_publishing_edges *out)
 {
     static const char *const parts[6] = {"top", "right", "bottom", "left", "inside", "outside"};
     TRY(litryn_typography_named_box_record(b, h, &h));
@@ -533,7 +534,7 @@ static litryn_result wrap_gap(builder *b, litryn_authored_handle h, litryn_publi
         {
             ++k;
         }
-        if (k == 6 || (out->set & (1u << k)) || binding.entry_count != 1)
+        if (k == 6 || (out->set & (1u << k)) || binding.entry_count != 1 || (k >= 4 && !sided))
         {
             return refuse(b, LITRYN_TYPOGRAPHY_WRAP_FORM, e.target,
                           LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
@@ -580,6 +581,16 @@ litryn_result litryn_typography_anchored_wrap(builder *b, const litryn_authored_
         }
         return LITRYN_OK;
     }
+    /* Inside and outside are the spine's: they need pages with sides (a binding). */
+    bool sided = false;
+    litryn_publishing_view view;
+    if (b->request->publishing && litryn_publishing_get(b->request->publishing, &view) == LITRYN_OK)
+    {
+        for (size_t i = 0; i < view.page_count && !sided; ++i)
+        {
+            sided = view.pages[i].side != LITRYN_PUBLISHING_SIDE_NONE;
+        }
+    }
     litryn_publishing_wrap *w = &out->object_wrap;
     TRY(litryn_typography_whole(b, values[0], &w->value));
     litryn_authored_node_info n;
@@ -616,7 +627,7 @@ litryn_result litryn_typography_anchored_wrap(builder *b, const litryn_authored_
     if (litryn_authored_handle_is_valid(values[1]))
     {
         TRY(litryn_typography_whole(b, values[1], &w->gap_value));
-        TRY(wrap_gap(b, values[1], &w->gap));
+        TRY(wrap_gap(b, values[1], sided, &w->gap));
         if (b->resolution.outcome == LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE ||
             b->resolution.outcome == LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR)
         {
@@ -641,7 +652,7 @@ litryn_result litryn_typography_anchored_wrap(builder *b, const litryn_authored_
         {
             ++side;
         }
-        if (!fits || side == 6)
+        if (!fits || side == 6 || ((side == 3 || side == 4) && !sided))
         {
             return refuse(b, LITRYN_TYPOGRAPHY_WRAP_FORM, values[2],
                           LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
@@ -974,8 +985,9 @@ litryn_result litryn_typography_collect_figure_visual(builder *b, litryn_authore
         if (b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED &&
             litryn_authored_handle_is_valid(values[7]))
         {
+            static const char *const aligns[] = {"start", "center", "end", NULL};
             unsigned char align = 0;
-            TRY(litryn_typography_align_word(b, values[7], &align));
+            TRY(litryn_typography_table_word(b, values[7], aligns, &align));
             out->object_place |= align; /* Beside its edge, if any. */
         }
         else if (!out->inline_object && !(out->object_place & LITRYN_TYPOGRAPHY_OBJECT_BESIDE))
@@ -1378,7 +1390,8 @@ litryn_result litryn_typography_collect_figure(builder *b, litryn_authored_handl
     if (b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED &&
         litryn_authored_handle_is_valid(values[4]))
     {
-        /* Within its column (LANGUAGE §5), centred unless written. */
+        /* Within its column (LANGUAGE §5): start, center (the default) or end. */
+        static const char *const aligns[] = {"start", "center", "end", NULL};
         if (out->object_place & LITRYN_TYPOGRAPHY_OBJECT_MARGIN)
         {
             /* A margin note stands one gutter from the text, not within a column. */
@@ -1386,7 +1399,7 @@ litryn_result litryn_typography_collect_figure(builder *b, litryn_authored_handl
                           LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
         }
         unsigned char align = 0;
-        TRY(litryn_typography_align_word(b, values[4], &align));
+        TRY(litryn_typography_table_word(b, values[4], aligns, &align));
         out->object_place |= align; /* Beside its edge, if any. */
     }
     else if (!(out->object_place & LITRYN_TYPOGRAPHY_OBJECT_MARGIN))
@@ -1519,14 +1532,6 @@ static litryn_result caption_placement(builder *b, const litryn_semantic_index *
     {
         *out = !strcmp(word, aligns[k]) ? (unsigned char)(k + 1) : *out;
     }
-    const bool outside = !strcmp(word, "outside");
-    if (outside || !strcmp(word, "inside"))
-    {
-        bool known = false;
-        bool left = false;
-        TRY(litryn_typography_page_side(b, &known, &left));
-        *out = !known ? *out : outside != left ? 3 : 1;
-    }
     return LITRYN_OK;
 }
 
@@ -1611,58 +1616,6 @@ litryn_result litryn_typography_caption_separator(builder *b, litryn_authored_ha
     return LITRYN_OK;
 }
 
-/* Whether `caption` is the first part of its figure's or table's `body`, whose admission left only
- * layout whitespace beside its parts. */
-static litryn_result leads(builder *b, litryn_authored_handle body, litryn_authored_handle caption,
-                           bool *found, bool *first)
-{
-    litryn_authored_node_info info;
-    TRY(litryn_authored_result_node(b->request->authored, body, &info));
-    for (size_t i = 0; i < info.child_count && !*found; ++i)
-    {
-        litryn_authored_handle child;
-        litryn_authored_node_info c;
-        TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, 1));
-        TRY(litryn_authored_result_child(b->request->authored, body, i, &child));
-        TRY(litryn_authored_result_node(b->request->authored, child, &c));
-        if (c.kind == LITRYN_AUTHORED_PARAGRAPH)
-        {
-            TRY(leads(b, child, caption, found, first));
-        }
-        else if (c.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION &&
-                 !litryn_publishing_omits(b->request->publishing, child))
-        {
-            *found = true;
-            *first = litryn_authored_handle_equal(child, caption);
-        }
-    }
-    return LITRYN_OK;
-}
-
-/* Whether a caption stands above its figure's picture or its table's rows. */
-static litryn_result caption_leads(builder *b, const litryn_semantic_index *index,
-                                   const litryn_semantic_entry *entry, bool *first)
-{
-    const litryn_semantic_entry *owner = NULL;
-    TRY(caption_owner(b, index, entry, &owner));
-    litryn_authored_node_info info = {0};
-    if (owner && litryn_authored_handle_is_valid(owner->node))
-    {
-        TRY(litryn_authored_result_node(b->request->authored, owner->node, &info));
-    }
-    bool found = false;
-    for (size_t i = 0; i < info.entry_count && !found; ++i)
-    {
-        litryn_authored_entry body;
-        TRY(litryn_authored_result_entry(b->request->authored, owner->node, i, &body));
-        if (body.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT)
-        {
-            TRY(leads(b, body.target, entry->node, &found, first));
-        }
-    }
-    return LITRYN_OK;
-}
-
 /* \\caption{inline}: the figure's paragraph, styled by the declared `caption` style, its label
  * and separator before its text. */
 litryn_result litryn_typography_collect_caption(builder *b, litryn_authored_handle node, shape *out)
@@ -1677,7 +1630,6 @@ litryn_result litryn_typography_collect_caption(builder *b, litryn_authored_hand
     }
     out->own_style = values[0];
     out->style = out->paragraph = true;
-    bool above = false;
     const litryn_semantic_index *index = index_of(b);
     const litryn_semantic_entry *entry = index ? litryn_semantic_find_node(index, node) : NULL;
     if (entry)
@@ -1709,11 +1661,9 @@ litryn_result litryn_typography_collect_caption(builder *b, litryn_authored_hand
         {
             return LITRYN_OK;
         }
-        TRY(caption_leads(b, index, entry, &above));
     }
     TRY(litryn_typography_collect_for(b, "caption", 0, "", node, out->own_style,
                                       &out->paragraph_defaults, &out->paragraph_style, NULL));
-    litryn_typography_space_look(&out->paragraph_defaults, 12, above ? 12 : 6);
     return LITRYN_OK;
 }
 
@@ -1751,16 +1701,19 @@ static litryn_result generated_figure_place(builder *b, const litryn_content_val
     const bool margin = (out->object_place & LITRYN_TYPOGRAPHY_OBJECT_MARGIN) != 0;
     if (litryn_content_setting_find(value, node, "align", &s))
     {
+        static const char *const aligns[] = {"start", "center", "end"};
         unsigned char align = 0;
-        if (margin)
+        while (align < 3 && (s.text_length != strlen(aligns[align]) ||
+                             memcmp(s.text, aligns[align], s.text_length)))
         {
-            return refuse(b, LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE, none,
-                          LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
+            ++align;
         }
-        TRY(litryn_typography_native_align(b, &s, &align));
-        if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
+        if (margin || align == 3)
         {
-            return LITRYN_OK;
+            return refuse(b,
+                          margin ? LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE
+                                 : LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE,
+                          none, LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
         }
         out->object_place |= align;
     }

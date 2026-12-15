@@ -247,12 +247,12 @@ litryn_result litryn_semantic_page_read(const litryn_semantic_pages *, const cha
 litryn_result litryn_semantic_note_footnote(const litryn_source *, litryn_source_id,
                                             const litryn_authored_result *, litryn_authored_handle,
                                             bool *footnote);
-/* An item's marker, its bytes appended to `out` (a vector of char): its level's bullet, or its
- * number, its level's unless `numbering` (null for none) names a style, then "{n}.", or a format; a
+/* An item's marker, its bytes appended to `out` (a vector of char): the bullet "•" at every
+ * depth, or its number, "{n}." unless `numbering` (null for none) names a style or a format; a
  * format here gives `{n}` and `{p}`, the `parent_length` bytes of `parent`, the enclosing item's
  * label, as a generated list's does (doc.list, SCRIPTING); a heading's number makes it none.
  * A label that cannot be written is none, as in source. */
-litryn_result litryn_semantic_item_marker(bool ordered, unsigned level, size_t number,
+litryn_result litryn_semantic_item_marker(bool ordered, size_t number,
                                           const litryn_semantic_numbering *numbering,
                                           const char *parent, size_t parent_length,
                                           litryn_vector *out);

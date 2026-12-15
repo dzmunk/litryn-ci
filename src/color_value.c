@@ -12,69 +12,38 @@
         } \
     } while (0)
 
-#define ONE LITRYN_INK_ONE
-#define RGB_COLOR {0} /* Printed as its preview. */
-#define CMYK_COLOR(...) \
-    { \
-        .space = LITRYN_INK_CMYK, .value = {__VA_ARGS__} \
-    }
-
-/* The words first, then the release's own declarations. Black is K100; white and paper no ink;
- * registration every ink; cyan, magenta and yellow one whole ink; gray half of black. */
-static const struct
-{
-    const char *name;
-    litryn_u32 rgb; /* A CMYK colour's preview is its ink's (litryn_ink_preview). */
-    litryn_ink ink;
-} builtins[] = {{"black",
-                 0x000000u,
-                 {.space = LITRYN_INK_CMYK, .flags = LITRYN_INK_BLACK, .value = {0, 0, 0, ONE}}},
-                {"white", 0xffffffu, {.space = LITRYN_INK_CMYK, .flags = LITRYN_INK_BLANK}},
-                {"paper", 0xffffffu, {.space = LITRYN_INK_CMYK, .flags = LITRYN_INK_BLANK}},
-                {"registration", 0, {.space = LITRYN_INK_REGISTRATION, .value = {ONE}}},
-                {"red", 0xff0000u, RGB_COLOR},
-                {"green", 0x00ff00u, RGB_COLOR},
-                {"blue", 0x0000ffu, RGB_COLOR},
-                {"cyan", 0, CMYK_COLOR(ONE, 0, 0, 0)},
-                {"magenta", 0, CMYK_COLOR(0, ONE, 0, 0)},
-                {"yellow", 0, CMYK_COLOR(0, 0, ONE, 0)},
-                {"gray", 0, CMYK_COLOR(0, 0, 0, ONE / 2)}};
-
-size_t litryn_color_release_at(const char *name)
-{
-    size_t k = 0;
-    while (k < sizeof(builtins) / sizeof(*builtins) && strcmp(name, builtins[k].name))
-    {
-        ++k;
-    }
-    return k < sizeof(builtins) / sizeof(*builtins) ? k : SIZE_MAX;
-}
-
-static bool builtin_color(size_t k, litryn_u32 *rgb, litryn_ink *ink)
-{
-    if (rgb)
-    {
-        *rgb = k >= LITRYN_COLOR_WORDS && builtins[k].ink.space == LITRYN_INK_CMYK
-                   ? litryn_ink_preview(&builtins[k].ink, NULL)
-                   : builtins[k].rgb;
-    }
-    if (ink)
-    {
-        *ink = builtins[k].ink;
-    }
-    return true;
-}
-
 bool litryn_color_builtin(const char *name, litryn_u32 *rgb, litryn_ink *ink)
 {
-    const size_t k = litryn_color_release_at(name);
-    return k < LITRYN_COLOR_WORDS && builtin_color(k, rgb, ink);
-}
+    /* black is K100; white and paper no ink; registration every ink. */
+    static const struct
+    {
+        const char *name;
+        litryn_u32 rgb;
+        litryn_ink ink;
+    } builtins[] = {
+        {"black",
+         0x000000u,
+         {.space = LITRYN_INK_CMYK, .flags = LITRYN_INK_BLACK, .value = {0, 0, 0, LITRYN_INK_ONE}}},
+        {"white", 0xffffffu, {.space = LITRYN_INK_CMYK, .flags = LITRYN_INK_BLANK}},
+        {"paper", 0xffffffu, {.space = LITRYN_INK_CMYK, .flags = LITRYN_INK_BLANK}},
+        {"registration", 0, {.space = LITRYN_INK_REGISTRATION, .value = {LITRYN_INK_ONE}}}};
 
-bool litryn_color_release(const char *name, litryn_u32 *rgb, litryn_ink *ink)
-{
-    const size_t k = litryn_color_release_at(name);
-    return k != SIZE_MAX && builtin_color(k, rgb, ink);
+    for (size_t i = 0; i < sizeof(builtins) / sizeof(*builtins); ++i)
+    {
+        if (!strcmp(name, builtins[i].name))
+        {
+            if (rgb)
+            {
+                *rgb = builtins[i].rgb;
+            }
+            if (ink)
+            {
+                *ink = builtins[i].ink;
+            }
+            return true;
+        }
+    }
+    return false;
 }
 
 /* One unqualified name's bytes, NUL-terminated; empty when it does not fit or is qualified. */
@@ -727,10 +696,7 @@ static litryn_result evaluate(const reader *r, litryn_authored_handle value, uns
         }
         char name[64];
         TRY(name_text(r->authored, r->source, r->id, value, name));
-        /* A reader of names has tried the release's own itself: a name it knows as something else
-         * is no colour. */
-        if (r->colors ? litryn_color_builtin(name, &out->rgb, &out->ink)
-                      : litryn_color_release(name, &out->rgb, &out->ink))
+        if (litryn_color_builtin(name, &out->rgb, &out->ink))
         {
             out->outcome = LITRYN_COLOR_EVALUATED;
         }

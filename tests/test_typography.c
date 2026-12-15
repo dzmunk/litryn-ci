@@ -839,7 +839,7 @@ static bool refusals(void)
         {"\\format(font-size: 12pt, font-size: 10pt){x}", LITRYN_TYPOGRAPHY_AMBIGUOUS_CONTRIBUTION},
         {"\\format(font-weight: 700, font-weight: 700){x}",
          LITRYN_TYPOGRAPHY_AMBIGUOUS_CONTRIBUTION},
-        {"\\format(color: plum){x}", LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR},
+        {"\\format(color: red){x}", LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR},
         {"\\format(shadow: red){x}", LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE},
         {"\\format(name: true){x}", LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE},
         {"\\format(target: true){x}", LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE},

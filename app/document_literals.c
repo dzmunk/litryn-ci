@@ -2,11 +2,13 @@
 #include "litryn/vector.h"
 #include <string.h>
 
-const litryn_source *litryn_document_origin_source(const litryn_source *document,
-                                                   const litryn_library_bank *bank,
-                                                   const litryn_authored_result *authored,
-                                                   const litryn_authored_origin *origin,
-                                                   litryn_source_id *id)
+/* The source an origin of the document's authored result lies in: the document's own, or an
+ * included file's in the project's bank. */
+static const litryn_source *origin_source(const litryn_source *document,
+                                          const litryn_library_bank *bank,
+                                          const litryn_authored_result *authored,
+                                          const litryn_authored_origin *origin,
+                                          litryn_source_id *id)
 {
     litryn_authored_source_entry entry;
     if (litryn_authored_result_source(authored, origin->source_entry, &entry) != LITRYN_OK)
@@ -46,8 +48,7 @@ static litryn_result spelled(walk *w, const litryn_authored_origin *origin, bool
 {
     *ok = false;
     litryn_source_id id;
-    const litryn_source *source =
-        litryn_document_origin_source(w->document, w->bank, w->authored, origin, &id);
+    const litryn_source *source = origin_source(w->document, w->bank, w->authored, origin, &id);
     if (!source)
     {
         return LITRYN_OK;

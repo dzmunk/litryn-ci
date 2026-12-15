@@ -40,7 +40,7 @@
      weed: (r: 40, g: 120, b: 70), amber: (r: 220, g: 160, b: 30), sea: (r: 30, g: 90, b: 160))
 \style(for: \figure, numbering: "Figure {n}")
 \document(font-size: 10pt, leading: 13pt, space-after: 5pt, size: a5,
-  margin: (top: 15mm, right: 18mm, bottom: 15mm, left: 18mm))
+  margin: 18mm)
 \artwork(buoy){
   \rectangle(width: 1.6in, height: 0.7in, fill: sand)
   \ellipse(x: 0.55in, y: 0.1in, width: 0.5in, height: 0.5in, fill: rust)

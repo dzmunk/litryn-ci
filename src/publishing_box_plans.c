@@ -298,7 +298,7 @@ bool litryn_publishing_paint_named(const litryn_publishing *p, const char *value
     return !strcmp(value, "none") ||
            (named != SIZE_MAX ? values[named].kind == LITRYN_PUBLISHING_VALUE_COLOR ||
                                     values[named].kind == LITRYN_PUBLISHING_VALUE_GRADIENT
-                              : litryn_color_release(value, NULL, NULL));
+                              : litryn_color_builtin(value, NULL, NULL));
 }
 
 /* `text` with `length` bytes at `at` replaced by `insert`, in place, within `capacity`. */
@@ -807,7 +807,7 @@ static litryn_result box_field_edit(const litryn_publishing *p, const litryn_sou
         const bool known =
             none || (named != SIZE_MAX ? values[named].kind == LITRYN_PUBLISHING_VALUE_COLOR ||
                                              (gradient && field <= 1)
-                                       : litryn_color_release(value, NULL, NULL));
+                                       : litryn_color_builtin(value, NULL, NULL));
         if (!known)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1008,7 +1008,8 @@ litryn_result litryn_publishing_box_edit(const litryn_publishing *p, const litry
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         const bool remove = !strcmp(value, "none");
-        bool named = remove || litryn_color_release(value, NULL, NULL);
+        litryn_u32 rgb = 0;
+        bool named = remove || litryn_color_builtin(value, &rgb, NULL);
         const litryn_publishing_value *values = p->values.data;
         for (size_t k = 0; !named && k < p->values.length; ++k)
         {
@@ -1212,7 +1213,8 @@ litryn_result litryn_publishing_box_spelling(const litryn_publishing *p, unsigne
         {
             return LITRYN_OK;
         }
-        bool named = litryn_color_release(value, NULL, NULL);
+        litryn_u32 rgb = 0;
+        bool named = litryn_color_builtin(value, &rgb, NULL);
         const litryn_publishing_value *values = p->values.data;
         for (size_t k = 0; !named && k < p->values.length; ++k)
         {
@@ -1437,7 +1439,7 @@ static litryn_result paper_box_edit(const litryn_publishing *p, const litryn_sou
                                      LITRYN_PUBLISHING_VALUE_COLOR;
         if (!declared &&
             (strlen(spelling.bytes) != length ||
-             !litryn_color_release(spelling.bytes, NULL, NULL) || !strcmp(spelling.bytes, "paper")))
+             !litryn_color_builtin(spelling.bytes, NULL, NULL) || !strcmp(spelling.bytes, "paper")))
         {
             r = LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -1476,211 +1478,6 @@ static litryn_result paper_box_edit(const litryn_publishing *p, const litryn_sou
                 : r;
     }
     litryn_spelling_destroy(&declaration);
-    litryn_spelling_destroy(&spelling);
-    return r;
-}
-
-/* Text that stands between braces as written: one line whose braces pair, `\\` escaping the
- * character after it. */
-static bool margin_text_fits(const char *text, size_t length)
-{
-    size_t depth = 0;
-    for (size_t i = 0; i < length; ++i)
-    {
-        const unsigned char b = (unsigned char)text[i];
-        if (b < 0x20 || b == 0x7f)
-        {
-            return false;
-        }
-        if (b == '\\')
-        {
-            if (++i == length || (unsigned char)text[i] < 0x20)
-            {
-                return false;
-            }
-        }
-        else if (b == '{')
-        {
-            ++depth;
-        }
-        else if (b == '}' && !depth--)
-        {
-            return false;
-        }
-    }
-    return !depth;
-}
-
-/* The written `header:` or `footer:` of the owner litryn_publishing_margin_text_edit names, with
- * the record its option is in; NULL when it names none an editor writes to. */
-static const litryn_publishing_margin_written *margin_owner(const litryn_publishing *p,
-                                                            const char *owner, unsigned field,
-                                                            litryn_authored_origin *record,
-                                                            bool *page)
-{
-    *page = false;
-    if (!*owner)
-    {
-        *record = p->document_record;
-        return document_elsewhere(p) ? NULL : &p->document_margins[field];
-    }
-    const size_t flow = find(&p->sequences, owner);
-    const litryn_publishing_margin_written *now = NULL;
-    if (flow != SIZE_MAX)
-    {
-        const litryn_publishing_sequence *t =
-            (const litryn_publishing_sequence *)p->sequences.data + flow;
-        now = &t->margin_written[field];
-        *record = t->whole;
-    }
-    const litryn_publishing_page *pages = p->pages.data;
-    for (size_t i = 0; i < p->pages.length && !now; ++i)
-    {
-        if (pages[i].sequence == SIZE_MAX && pages[i].opening != LITRYN_PUBLISHING_PAGE_BLANK &&
-            !strcmp(pages[i].id, owner))
-        {
-            now = &pages[i].margin_written[field];
-            *record = pages[i].whole;
-            *page = true;
-        }
-    }
-    /* A producer of another file of the book is that file's to edit. */
-    return now && (record->length || record->start) && !record->source_entry ? now : NULL;
-}
-
-/* The value litryn_publishing_margin_text_edit writes: `{text}`, `none`, or a record of the keys.
- */
-static litryn_result margin_spelling(litryn_spelling *out, const unsigned char *kinds,
-                                     const char *const *texts, const size_t *lengths, bool keyed)
-{
-    static const char *const keys[LITRYN_PUBLISHING_MARGIN_SLOTS] = {"", "first", "left", "right",
-                                                                     "rest"};
-    litryn_result r = keyed ? litryn_spelling_add(out, "(") : LITRYN_OK;
-    bool first = true;
-    for (size_t k = keyed ? 1 : 0; r == LITRYN_OK && k < LITRYN_PUBLISHING_MARGIN_SLOTS; ++k)
-    {
-        if (!kinds[k])
-        {
-            continue;
-        }
-        if (keyed)
-        {
-            r = first ? r : litryn_spelling_add(out, ", ");
-            r = r == LITRYN_OK ? litryn_spelling_add(out, keys[k]) : r;
-            r = r == LITRYN_OK ? litryn_spelling_add(out, ": ") : r;
-            first = false;
-        }
-        if (kinds[k] == LITRYN_PUBLISHING_MARGIN_NONE)
-        {
-            r = r == LITRYN_OK ? litryn_spelling_add(out, "none") : r;
-        }
-        else
-        {
-            r = r == LITRYN_OK ? litryn_spelling_add(out, "{") : r;
-            r = r == LITRYN_OK ? litryn_spelling_append(out, texts[k], lengths[k]) : r;
-            r = r == LITRYN_OK ? litryn_spelling_add(out, "}") : r;
-        }
-    }
-    return r == LITRYN_OK && keyed ? litryn_spelling_add(out, ")") : r;
-}
-
-litryn_result litryn_publishing_margin_text_edit(const litryn_publishing *p,
-                                                 const litryn_source *source, litryn_source_id id,
-                                                 litryn_u64 revision, const char *owner,
-                                                 unsigned field, const unsigned char *kinds,
-                                                 const char *const *texts, const size_t *lengths,
-                                                 char *bytes, size_t capacity,
-                                                 litryn_source_edit *out)
-{
-    if (!litryn_publish_mutation_source(p, source, id, revision) || !owner || field > 1 || !kinds ||
-        !texts || !lengths || !bytes || !out)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_authored_origin record = {0};
-    bool page = false;
-    const litryn_publishing_margin_written *now = margin_owner(p, owner, field, &record, &page);
-    if (!now)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    /* Slot 0 alone, or keys alone: `first` not on a designed page, `left` and `right` with a
-     * binding (LANGUAGE "Headers and footers"). */
-    bool keyed = false, any = false;
-    for (size_t k = 0; k < LITRYN_PUBLISHING_MARGIN_SLOTS; ++k)
-    {
-        if (kinds[k] > LITRYN_PUBLISHING_MARGIN_TEXT ||
-            (kinds[k] == LITRYN_PUBLISHING_MARGIN_TEXT &&
-             (!texts[k] || !margin_text_fits(texts[k], lengths[k]))) ||
-            (kinds[k] && ((k == 1 && page) || ((k == 2 || k == 3) && !p->binding))))
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        keyed |= k > 0 && kinds[k];
-        any |= kinds[k] != 0;
-    }
-    if (keyed && kinds[0])
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    const char *name = field ? "footer" : "header";
-    if (!any)
-    {
-        if (!now->value.length)
-        {
-            *out = (litryn_source_edit){0};
-            return LITRYN_OK;
-        }
-        litryn_authored_origin binding, gone;
-        TRY(litryn_publish_option_binding(source, revision, name, now->value, &binding));
-        TRY(litryn_publish_option_removal(source, revision, binding, &gone));
-        litryn_source_edit edit = {.start = gone.start, .delete_length = gone.length};
-        TRY(litryn_publish_mutation_size(source, &edit, 1));
-        *out = edit;
-        return LITRYN_OK;
-    }
-    litryn_spelling spelling;
-    litryn_spelling_init(&spelling, p->allocator);
-    litryn_result r = margin_spelling(&spelling, kinds, texts, lengths, keyed);
-    /* Unchanged is no edit. */
-    bool same = false;
-    if (r == LITRYN_OK && now->value.length == spelling.length)
-    {
-        char *written = NULL;
-        r = litryn_allocate(p->allocator, spelling.length, 1, (void **)&written);
-        if (r == LITRYN_OK)
-        {
-            r = litryn_source_copy(source, revision, now->value.start, now->value.length, written);
-            same = r == LITRYN_OK && !memcmp(written, spelling.bytes, spelling.length);
-            litryn_deallocate(p->allocator, written, spelling.length, 1);
-        }
-    }
-    if (r == LITRYN_OK && same)
-    {
-        *out = (litryn_source_edit){0};
-    }
-    else if (r == LITRYN_OK && (record.length || record.start))
-    {
-        r = litryn_publish_field_edit(source, revision, record, now->value, name, spelling.bytes,
-                                      bytes, capacity, out);
-    }
-    else if (r == LITRYN_OK)
-    {
-        /* No \\document yet: one, with this option. */
-        litryn_spelling declaration;
-        litryn_spelling_init(&declaration, p->allocator);
-        r = litryn_spelling_add(&declaration, "\\document(");
-        r = r == LITRYN_OK ? litryn_spelling_add(&declaration, name) : r;
-        r = r == LITRYN_OK ? litryn_spelling_add(&declaration, ": ") : r;
-        r = r == LITRYN_OK ? litryn_spelling_append(&declaration, spelling.bytes, spelling.length)
-                           : r;
-        r = r == LITRYN_OK ? litryn_spelling_add(&declaration, ")") : r;
-        r = r == LITRYN_OK
-                ? litryn_publish_declaration_edit(p, source, revision, declaration.bytes,
-                                                  declaration.length, bytes, capacity, out)
-                : r;
-        litryn_spelling_destroy(&declaration);
-    }
     litryn_spelling_destroy(&spelling);
     return r;
 }

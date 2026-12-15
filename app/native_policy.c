@@ -49,9 +49,9 @@ static bool point_measure(const char *s, litryn_layout_unit *out)
 
 bool litryn_native_default_body(litryn_layout_unit *measure, litryn_layout_unit *extent)
 {
-    /* In inches: 796/127 by 1231/127. */
-    const litryn_quantity_length width = {.absolute = {796, 127, false}, .em = {0, 1, false}};
-    const litryn_quantity_length height = {.absolute = {1231, 127, false}, .em = {0, 1, false}};
+    /* In inches: 1719/254 by 2589/254. */
+    const litryn_quantity_length width = {.absolute = {1719, 254, false}, .em = {0, 1, false}};
+    const litryn_quantity_length height = {.absolute = {2589, 254, false}, .em = {0, 1, false}};
     return litryn_layout_from_length(width, measure) == LITRYN_OK &&
            litryn_layout_from_length(height, extent) == LITRYN_OK;
 }

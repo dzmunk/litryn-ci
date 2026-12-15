@@ -5,14 +5,6 @@
 #include "litryn/authored.h"
 #include "presentation_value.h"
 
-/* The source an origin of a document's authored result lies in, and its id: the document's own, or
- * an included file's in the project's bank. NULL: no such origin. */
-const litryn_source *litryn_document_origin_source(const litryn_source *document,
-                                                   const litryn_library_bank *bank,
-                                                   const litryn_authored_result *authored,
-                                                   const litryn_authored_origin *origin,
-                                                   litryn_source_id *id);
-
 /* A presentation property the hosts read from source before composing: its written name and its
  * typed kind in a library's styles. */
 typedef struct litryn_document_literal_kind

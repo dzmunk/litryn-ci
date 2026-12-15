@@ -5,7 +5,7 @@
 #include <stdint.h>
 struct litryn_hyphenation_liang_registry;
 /* The language's flow body (sequence_defaults in src/publishing_values.c): an A4 page, 210mm by
- * 297mm, less its 1in margins, 159.2mm by 246.2mm: the measure and extent a publication with no
+ * 297mm, less its 0.75in margins, 171.9mm by 258.9mm: the measure and extent a publication with no
  * page composes against. */
 bool litryn_native_default_body(litryn_layout_unit *measure, litryn_layout_unit *extent);
 /* The bytes a host's allocator may hold (DEVELOPMENT "No artificial limits": no fixed ceiling, the
