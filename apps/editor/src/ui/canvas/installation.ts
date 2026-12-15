@@ -119,8 +119,6 @@ export interface Gestures {
     drag: Drag | null;
     crop: { pointer: number; x: number; y: number } | null;
     waiting: Press | null;
-    /** A drawing tool's drag is under way. */
-    drawing: boolean;
     /** The selected object's key, and the one to focus again after the next installation. */
     selected: string;
     focusFrame: string;

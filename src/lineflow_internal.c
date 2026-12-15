@@ -619,15 +619,26 @@ static bool run_before_in(const builder *b, size_t run, size_t in, litryn_u64 *o
     return true;
 }
 
-/* An aligned point's distance counted in paragraph `in`'s runs (run_before_in). */
+/* An aligned point's distance counted in paragraph `in`'s runs (run_before_in). A paragraph without
+ * runs has one place, its start and end, where a point stands at the end of the run before it or at
+ * the start of the run after it: 0. */
 static bool distance_in(const builder *b, point p, size_t in, litryn_u64 *out)
 {
+    const run_measure *rm = b->runs.data;
     litryn_u64 before;
+    if (p.run != LITRYN_LINEFLOW_NONE && in < b->text.paragraph_count &&
+        !b->text.paragraphs[in].run_count)
+    {
+        const size_t next = b->text.paragraphs[in].first_run;
+        *out = 0;
+        return (p.run + 1 == next && p.distance == rm[p.run].after) ||
+               (p.run == next && p.distance == rm[p.run].before);
+    }
     if (p.run == LITRYN_LINEFLOW_NONE || !run_before_in(b, p.run, in, &before))
     {
         return false;
     }
-    const litryn_u64 width = p.distance - ((const run_measure *)b->runs.data)[p.run].before;
+    const litryn_u64 width = p.distance - rm[p.run].before;
     if (width > UINT64_MAX - before)
     {
         return false;

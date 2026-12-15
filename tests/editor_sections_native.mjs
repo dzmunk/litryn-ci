@@ -182,7 +182,7 @@ for (const row of rows) {
         );
         assert.equal(edited.status, 0);
         const revision = Number(edited.revision);
-        w.viewport = [0, 1];
+        w.viewport = 1;
         const stopped = await w.request(19, 1, 0, revision);
         const first = exact(stopped).indexOf(0);
         assert(first >= 1 && first < pages - 1, `exact through ${first} of ${pages}`);
@@ -210,75 +210,6 @@ for (const row of rows) {
         console.log(
             JSON.stringify({ case: 'completion', pages, stopped: first, completedWhole: true }),
         );
-    } finally {
-        w.close();
-    }
-}
-// Keys while pages are pending (PUBLISHING "Pending pages"): with the viewport on the first page, an
-// edit there leaves later pages pending; two keys at the last page then each publish only what
-// changed, referring to the units the last publication sent (a pending page's empty packet head
-// among them) rather than sending the sections whole; and after a completion a key is served.
-{
-    const row = rows.find((r) => r.name === 'varied-prose-100');
-    const w = new EditorWorker(executable, [
-        'Tinos',
-        ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
-            (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
-        ),
-    ]);
-    let written = 0;
-    w.child.stdout.on('data', (chunk) => (written += chunk.length));
-    const pending = (reply) => {
-        const table = sections(reply.sections).pageTable;
-        return Array.from(
-            { length: (table.length - 16) / 40 },
-            (_, i) => !(table.readUInt32BE(16 + 40 * i + 4) & 1),
-        ).filter(Boolean).length;
-    };
-    try {
-        assert.equal((await w.request(1, 1, 0, 0, Buffer.from(row.source))).status, 0);
-        assert.equal((await w.request(8, 1, 1, 1)).status, 0);
-        assert.equal((await w.request(19, 1, 0, 1)).renderStatus, 0);
-        let revision = 1,
-            sequence = 2,
-            source = row.source;
-        const type = async (at, text) => {
-            const typed = await w.request(
-                2,
-                1,
-                sequence++,
-                revision,
-                encodeChanges([{ from: at, to: at, text }]),
-                1,
-            );
-            assert.equal(typed.status, 0);
-            revision = Number(typed.revision);
-            source = source.slice(0, at) + text + source.slice(at);
-            written = 0;
-            const reply = await w.request(19, 1, 0, revision);
-            assert.equal(reply.renderStatus, 0);
-            return { reply, bytes: written };
-        };
-        w.viewport = [0, 1];
-        const at = source.indexOf('Composition begins');
-        const first = await type(
-            at,
-            'Words added here make the paragraph longer by more than two whole lines of its ' +
-                'page, so that every later line moves down and each later page changes with it. ',
-        );
-        assert(pending(first.reply) > 0, 'later pages pending');
-        const keys = [];
-        for (let k = 0; k < 2; ++k) {
-            const { reply, bytes } = await type(source.lastIndexOf('.'), 'Z');
-            assert(pending(reply) > 0, 'pages stay pending');
-            assert(bytes < reply.sections.length / 2, `${bytes} of ${reply.sections.length} sent`);
-            keys.push([bytes, reply.sections.length]);
-        }
-        const stop = Buffer.alloc(8);
-        assert.equal((await w.request(101, 1, 0, revision, stop)).renderStatus, 0);
-        const after = await type(source.lastIndexOf('.'), 'Z');
-        assert(after.bytes < after.reply.sections.length / 2);
-        console.log(JSON.stringify({ case: 'keys while pending', keys }));
     } finally {
         w.close();
     }
@@ -352,7 +283,7 @@ for (const row of rows) {
             try {
                 assert.equal((await w.request(1, 1, 0, 0, Buffer.from(source))).status, 0);
                 assert.equal((await w.request(8, 1, 1, 1)).status, 0);
-                w.viewport = [0, 4];
+                w.viewport = 4;
                 assert.equal((await w.request(19, 1, 0, 1)).renderStatus, 0);
                 const sent = [];
                 let revision = 1,
@@ -385,140 +316,4 @@ for (const row of rows) {
                 w.close();
             }
         }
-}
-
-// What a key sends with pages pending, as a count: typed far from the view (`first`) and where the
-// view then is (`scroll`), in two bursts with a completion between, each burst's first key parting a
-// paragraph. A key that makes no other page exact sends the units of the line it changed and what
-// every publication sends anew, never a page that stands as it was, nor a pending page's packet head
-// or a blank one's paint again; and every key's page is exact.
-for (const mode of ['first', 'scroll']) {
-    const row = rows.find((r) => r.name === 'varied-prose-100');
-    const w = new EditorWorker(executable, [
-        'Tinos',
-        ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
-            (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
-        ),
-    ]);
-    const exact = (reply) => {
-        const table = sections(reply.sections).pageTable;
-        return Array.from(
-            { length: (table.length - 16) / 40 },
-            (_, i) => table.readUInt32BE(16 + 40 * i + 4) & 1,
-        ).flatMap((state, i) => (state ? [i] : []));
-    };
-    // The pages whose packet head is sent: a head counts the line units after it.
-    const headsSent = (reply) => {
-        const packet = reply.sectionUnits.filter((unit) => unit.kind === 2).slice(2);
-        const sent = [];
-        for (let at = 0, page = 0; at < packet.length; ++page) {
-            if (!packet[at].referenced) sent.push(page);
-            at += 1 + Buffer.from(packet[at].bytes).readUInt32LE(64);
-        }
-        return sent;
-    };
-    try {
-        assert.equal((await w.request(1, 1, 0, 0, Buffer.from(row.source))).status, 0);
-        assert.equal((await w.request(8, 1, 1, 1)).status, 0);
-        w.viewport = [0, 1];
-        assert.equal((await w.request(19, 1, 0, 1)).renderStatus, 0);
-        let revision = 1,
-            at = row.source.indexOf(' ', row.source.length >> 1) + 1,
-            edited = null,
-            near = null;
-        const steady = [];
-        for (let key = 0, before = ''; key < 12; ++key) {
-            const text = key % 6 ? 'Z' : '\n\n';
-            if (mode === 'scroll') w.viewport = key % 6 > 1 ? near : [0, 1];
-            const change = encodeChanges([{ from: at, to: at, text }]);
-            const typed = await w.request(2, 1, 2 + key, revision, change, 1);
-            assert.equal(typed.status, 0);
-            revision = Number(typed.revision);
-            at += text.length;
-            const reply = await w.request(19, 1, 0, revision);
-            assert.equal(reply.renderStatus, 0);
-            const pages = exact(reply);
-            // The pages the first key made exact past the view's, and the view about them.
-            edited ??= pages.find((page) => page > 1);
-            near ??= [edited - 1, pages.at(-1) + 1];
-            assert(
-                pages.includes(edited),
-                `${mode}, key ${key + 1}: the edit's page is exact, of ${pages}`,
-            );
-            const sent = reply.sectionUnits.filter((unit) => !unit.referenced).length;
-            if (pages.join() === before) {
-                steady.push([sent, reply.sectionUnits.length]);
-                const again = headsSent(reply).filter((page) => !pages.includes(page));
-                assert.deepEqual(again, [], `${mode}, key ${key + 1}: pending pages' heads sent`);
-                // A blank page's paint is its empty svg alone, which it sent when it became blank.
-                const blank = reply.sectionUnits.filter(
-                    (unit) =>
-                        !unit.referenced &&
-                        /^<svg class="page"[^>]*><\/svg>$/.test(Buffer.from(unit.bytes).toString()),
-                );
-                assert.equal(blank.length, 0, `${mode}, key ${key + 1}: blank pages' paint sent`);
-            }
-            before = pages.join();
-            if (key === 5) {
-                const stop = Buffer.alloc(8);
-                assert.equal((await w.request(101, 1, 0, revision, stop)).renderStatus, 0);
-                before = '';
-            }
-        }
-        assert(steady.length >= 6, `${mode}: ${steady.length} keys made no other page exact`);
-        for (const [sent, units] of steady)
-            assert(sent <= 40 && units > 500, `${mode}: a key sent ${sent} of ${units} units`);
-        console.log(JSON.stringify({ case: `units sent a key, ${mode}`, steady }));
-    } finally {
-        w.close();
-    }
-}
-// A key on the first page that brings a new last page: that page has no last picture, so it is
-// pending and blank, and the key sends what another that moves every page does, not the document.
-{
-    const row = rows.find((r) => r.name === 'varied-prose-100');
-    const w = new EditorWorker(executable, [
-        'Tinos',
-        ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
-            (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
-        ),
-    ]);
-    const states = (reply) => {
-        const table = sections(reply.sections).pageTable;
-        return Array.from({ length: (table.length - 16) / 40 }, (_, i) =>
-            table.readUInt32BE(16 + 40 * i + 4),
-        );
-    };
-    try {
-        assert.equal((await w.request(1, 1, 0, 0, Buffer.from(row.source))).status, 0);
-        assert.equal((await w.request(8, 1, 1, 1)).status, 0);
-        // Whole first, so that every page but a new one has a last picture.
-        const opened = states(await w.request(19, 1, 0, 1));
-        assert(opened.every((state) => state & 1));
-        w.viewport = [0, 1];
-        let revision = 1,
-            at = row.source.indexOf(' ', row.source.indexOf('\n\n') + 2) + 1,
-            moved = 0;
-        for (let key = 0; ; ++key) {
-            assert(key < 60, 'no key brought a new last page');
-            const change = encodeChanges([{ from: at, to: at, text: 'Z\n\n' }]);
-            const typed = await w.request(2, 1, 2 + key, revision, change, 1);
-            assert.equal(typed.status, 0);
-            revision = Number(typed.revision);
-            at += 3;
-            const reply = await w.request(19, 1, 0, revision);
-            assert.equal(reply.renderStatus, 0);
-            const now = states(reply);
-            const sent = reply.sectionUnits.filter((unit) => !unit.referenced).length;
-            if (now.length > opened.length) {
-                assert.equal(now.at(-1), 4, 'the new last page is pending and blank');
-                assert(key && sent <= 2 * moved, `the key sent ${sent} units, another ${moved}`);
-                console.log(JSON.stringify({ case: 'units sent, a new last page', sent, moved }));
-                break;
-            }
-            moved = Math.max(moved, sent);
-        }
-    } finally {
-        w.close();
-    }
 }

@@ -8,9 +8,7 @@ typedef struct slot
 {
     char *id; /* Its story's, whole, in id_bytes allocated bytes. */
     size_t id_bytes;
-    /* By litryn_publication_store_use, each made at its first use but the first composition's,
-     * made with the slot: the sizing one its partner, the placed one joined to them. */
-    litryn_paragraph_reuse *stores[LITRYN_PUBLICATION_STORE_USES];
+    litryn_paragraph_reuse *store, *sizing;
 } slot;
 
 void litryn_plan_stores_init(litryn_plan_stores *p, litryn_allocator allocator)
@@ -22,10 +20,8 @@ void litryn_plan_stores_init(litryn_plan_stores *p, litryn_allocator allocator)
 
 static void slot_release(litryn_plan_stores *p, const slot *s)
 {
-    for (size_t i = 0; i < LITRYN_PUBLICATION_STORE_USES; ++i)
-    {
-        litryn_text_layout_reuse_destroy(s->stores[i]);
-    }
+    litryn_text_layout_reuse_destroy(s->store);
+    litryn_text_layout_reuse_destroy(s->sizing);
     litryn_deallocate(p->allocator, s->id, s->id_bytes, 1);
 }
 
@@ -66,7 +62,7 @@ static litryn_result store_make(litryn_plan_stores *p, litryn_paragraph_reuse **
     return r;
 }
 
-/* A slot of the story `id`, its first composition's store made. */
+/* A slot of the story `id`, its final pass's store made. */
 static litryn_result slot_add(litryn_plan_stores *p, const char *id)
 {
     slot made = {.id_bytes = strlen(id) + 1};
@@ -76,7 +72,7 @@ static litryn_result slot_add(litryn_plan_stores *p, const char *id)
         return r;
     }
     memcpy(made.id, id, made.id_bytes);
-    r = store_make(p, &made.stores[LITRYN_PUBLICATION_STORE_FIRST]);
+    r = store_make(p, &made.store);
     r = r == LITRYN_OK ? litryn_vector_append(&p->slots, &made, 1) : r;
     if (r != LITRYN_OK)
     {
@@ -131,8 +127,7 @@ void litryn_plan_stores_clear(litryn_plan_stores *p)
 }
 
 litryn_result litryn_plan_stores_take(litryn_plan_stores *p, const litryn_publishing_view *graph,
-                                      const litryn_font_opentype *fonts,
-                                      litryn_publication_store_use use,
+                                      const litryn_font_opentype *fonts, bool sizing,
                                       litryn_paragraph_reuse **out)
 {
     if (p->fonts != fonts)
@@ -152,30 +147,19 @@ litryn_result litryn_plan_stores_take(litryn_plan_stores *p, const litryn_publis
                 return r;
             }
         }
-        litryn_paragraph_reuse **stores = ((slot *)p->slots.data)[at].stores;
-        litryn_paragraph_reuse *first = stores[LITRYN_PUBLICATION_STORE_FIRST];
-        if (!stores[use])
+        slot *s = &((slot *)p->slots.data)[at];
+        if (sizing && !s->sizing)
         {
-            const litryn_result r = store_make(p, &stores[use]);
+            const litryn_result r = store_make(p, &s->sizing);
             if (r != LITRYN_OK)
             {
                 return r;
             }
-            if (use == LITRYN_PUBLICATION_STORE_SIZING)
-            {
-                /* The first composition finds what sizing searched, and sizing what the
-                 * compositions did, since the two keys of a position-free paragraph are equal
-                 * (disjoint identities). */
-                litryn_text_layout_reuse_partner(first, stores[use]);
-            }
-            else
-            {
-                /* A later composition reads the pages and wraps the first one set, which edits
-                 * rarely move: its plans stay here while the first one's stay there. */
-                litryn_text_layout_reuse_join(first, stores[use]);
-            }
+            /* The final pass finds what sizing searched, and sizing what the final passes did,
+             * since the two keys of a position-free paragraph are equal (disjoint identities). */
+            litryn_text_layout_reuse_partner(s->store, s->sizing);
         }
-        out[k] = stores[use];
+        out[k] = sizing ? s->sizing : s->store;
     }
     return LITRYN_OK;
 }

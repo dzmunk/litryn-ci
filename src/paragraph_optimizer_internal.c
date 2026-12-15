@@ -2824,6 +2824,8 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
     if (status == LITRYN_OK && b.report.outcome == LITRYN_PARAGRAPH_OPTIMIZER_READY && !probe)
     {
         status = litryn_optimizer_reuse_seal(&b);
+        b.report.held = b.request->hold && litryn_optimizer_lines_held(&b);
+        b.report.flow_measure = b.uniform_flow ? b.request->flow->regions[0].measure : 0;
     }
     if (!probe)
     {

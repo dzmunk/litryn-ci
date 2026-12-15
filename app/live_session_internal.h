@@ -97,10 +97,6 @@ struct litryn_live_session
     /* What the edits since the last publication's revision did, stated to the next one
      * (litryn_document_local_edit). */
     litryn_document_local_edit local;
-    /* Where the last edit of the Source ended, at the revision it made: the end `local` leaves
-     * unstated when an edit splits or joins paragraphs. */
-    size_t edit_end;
-    litryn_u64 edit_revision;
     bool limited;
     /* The last visual edit's named refusal and its source bytes (litryn_live_edit_refused). */
     litryn_live_edit_refusal refusal;
@@ -176,7 +172,11 @@ struct litryn_live_session
     litryn_plan_stores plans; /* Every story's, and the numbers of `reuse`'s paragraphs. */
 
     litryn_publication_retention *retention;
-    litryn_story_store *stories;  /* Retained story results; created with plan reuse. */
+    litryn_story_store *stories; /* Retained story results; created with plan reuse. */
+    /* The pages the first pass of a compile set at that revision; zero when none are known
+     * (litryn_publication_compile_request.first_pages). */
+    litryn_publication_first_pages first_pages;
+    litryn_u64 first_pages_revision;
     litryn_effect_cache *effects; /* Kept shadows and glows; created with plan reuse. */
 #endif
 #if LITRYN_NATIVE_RASTER

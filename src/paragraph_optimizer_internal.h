@@ -641,6 +641,9 @@ litryn_result litryn_optimizer_splice_begin(litryn_optimizer_builder *, size_t *
  * build goes on with the next paragraph. */
 litryn_result litryn_optimizer_splice_finish(litryn_optimizer_builder *, size_t paragraph,
                                              bool *spliced);
+/* See litryn_paragraph_optimizer_request.hold: once the generation is complete, before it is
+ * adopted. */
+bool litryn_optimizer_lines_held(const litryn_optimizer_builder *);
 /* A complete staged generation keeps what it holds, not its doubled growth. Before adoption, so
  * its failure fails the build and adopts nothing. */
 litryn_result litryn_optimizer_reuse_seal(litryn_optimizer_builder *);

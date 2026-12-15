@@ -40,6 +40,15 @@ struct font_set
     unsigned char *release;
 };
 
+/* Nothing the last publication composed is of use to the next: an input it reads beside the source
+ * changed, or it did not compose. */
+static void flow_drop(litryn_live_session *s)
+{
+    s->flow_valid = false;
+    s->flow_ready = false;
+    s->first_pages_revision = 0;
+}
+
 static void faces_drop(litryn_live_session *);
 static bool questions_edit_kept(const litryn_live_session *, const litryn_authored_result *was,
                                 const litryn_authored_result *made,
@@ -506,6 +515,7 @@ litryn_result litryn_live_trust(litryn_live_session *s)
     if (r == LITRYN_OK)
     {
         s->trusted = true;
+        s->first_pages_revision = 0; /* Values Lua computes are inputs of every page. */
         memcpy(s->trusted_lua, s->lua, sizeof(s->lua));
     }
     return r;
@@ -668,8 +678,7 @@ static litryn_result library_supply(litryn_live_session *s, const char *path, co
         r = recompose(s);
         /* Library bytes are a publication input with no source revision of their own:
          * sized occurrences are stale and the next prepare resolves afresh. */
-        s->flow_valid = false;
-        s->flow_ready = false;
+        flow_drop(s);
     }
     return r;
 }
@@ -702,8 +711,7 @@ litryn_result litryn_live_book_context(litryn_live_session *s, const char *book,
     drop_snapshot(&s->candidate);
     drop_snapshot(&s->good);
     s->book_valid = false;
-    s->flow_valid = false;
-    s->flow_ready = false;
+    flow_drop(s);
     return recompose(s);
 }
 
@@ -1374,10 +1382,6 @@ litryn_result litryn_live_free_anchor(litryn_live_session *s, litryn_u64 revisio
     litryn_layout_unit best_down = 0, best_across = 0;
     for (size_t l = 0; l < d.exact_lines; ++l)
     {
-        if (!litryn_text_display_line_exact(&d, l))
-        {
-            continue;
-        }
         const litryn_glyph_geometry_line *line = &d.lines[l];
         const size_t frame = d.line_frames[l];
         size_t written = 0;
@@ -1621,6 +1625,7 @@ void litryn_live_destroy(litryn_live_session *s)
     litryn_publication_retention_destroy(s->retention);
     litryn_document_semantics_release(s->composed);
     litryn_story_store_destroy(s->stories);
+    litryn_publication_first_pages_release(&s->first_pages);
     litryn_effect_cache_destroy(s->effects);
     litryn_text_layout_reuse_destroy(s->reuse);
     litryn_plan_stores_destroy(&s->plans);
@@ -2295,14 +2300,6 @@ litryn_result litryn_live_apply_book(litryn_live_session *s, litryn_u64 epoch, l
                : apply(s, epoch, revision, edits, count, files, file_count, replay, out);
 }
 
-/* Where the last change of a transaction ends in its new revision. */
-static size_t transition_end(const litryn_text_transition *t)
-{
-    const litryn_text_change *last = &t->changes[t->count - 1];
-    return (size_t)((litryn_i64)(last->old_start + last->old_length) + (litryn_i64)t->new_length -
-                    (litryn_i64)t->old_length);
-}
-
 /* An edit the authored update made as one splice inside a story's text, one item for one, extends
  * the statement it continues; any other edit ends it until the next publication states anew. */
 static void state_local_edit(litryn_document_local_edit *local, const litryn_text_transition *t,
@@ -2322,7 +2319,7 @@ static void state_local_edit(litryn_document_local_edit *local, const litryn_tex
     const litryn_text_change *last = &t->changes[t->count - 1];
     const litryn_i64 difference = (litryn_i64)t->new_length - (litryn_i64)t->old_length;
     const size_t old_end = last->old_start + last->old_length;
-    const size_t new_end = transition_end(t);
+    const size_t new_end = (size_t)((litryn_i64)old_end + difference);
     if (!local->edited)
     {
         local->start = first->old_start;
@@ -2491,8 +2488,7 @@ static litryn_result apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 
         }
         if (committed)
         {
-            s->flow_valid = false;
-            s->flow_ready = false;
+            flow_drop(s);
         }
         staged_close(s, staged);
     }
@@ -2509,11 +2505,6 @@ static litryn_result apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 
     {
         s->post = (litryn_authored_edit_post_selection){0};
         litryn_text_transition t = {revision, next, size, s->state.source_length, changes, count};
-        if (count)
-        {
-            s->edit_end = transition_end(&t);
-            s->edit_revision = next;
-        }
         litryn_syntax_evidence *evidence = NULL;
         if (s->state.derived)
         {
@@ -3622,8 +3613,8 @@ static litryn_typesetting_harfbuzz_cache *session_shaping(litryn_live_session *s
     return s->shaping;
 }
 
-static litryn_result session_stores(void *user, const litryn_publishing_view *graph,
-                                    litryn_publication_store_use use, litryn_paragraph_reuse **out)
+static litryn_result session_stores(void *user, const litryn_publishing_view *graph, bool sizing,
+                                    litryn_paragraph_reuse **out)
 {
     litryn_live_session *s = user;
     if (!s->policy.native->reuse_plans)
@@ -3631,7 +3622,7 @@ static litryn_result session_stores(void *user, const litryn_publishing_view *gr
         litryn_plan_stores_clear(&s->plans);
         return LITRYN_OK;
     }
-    return litryn_plan_stores_take(&s->plans, graph, s->fonts, use, out);
+    return litryn_plan_stores_take(&s->plans, graph, s->fonts, sizing, out);
 }
 
 /* The session's half of a complete publication: the shared route composes, and this
@@ -3842,19 +3833,13 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
      * (PUBLISHING "Pending pages"). */
     size_t sources[3];
     size_t source_count = 0;
-    size_t spans = 0;
     if (s->local.stated && s->local.edited && s->local.revision == request.revision)
     {
         sources[source_count++] = s->local.end;
     }
-    else if (s->edit_revision == request.revision)
-    {
-        sources[source_count++] = s->edit_end;
-    }
     if (s->post.revision == request.revision &&
         s->post.source_id.value == request.document.source_id.value)
     {
-        spans = 1; /* The selection, a Find hit's included. */
         sources[source_count++] = s->post.start;
         sources[source_count++] = s->post.start + s->post.length;
     }
@@ -3876,12 +3861,11 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         .effects = s->effects,
         .pages = (litryn_publication_reuse)s->policy.native->publication_reuse,
         .exact_pages = s->policy.native->exact_pages,
-        .exact_set = s->policy.native->exact_set,
-        .exact_from = s->policy.native->exact_from,
-        .exact_prefix = s->policy.native->exact_prefix,
         .exact_sources = source_count ? sources : NULL,
         .exact_source_count = source_count,
-        .exact_spans = spans,
+        .painted_pages = litryn_publication_retention_painted(
+            s->retention,
+            litryn_font_resources_namespace(litryn_font_opentype_resources(s->fonts))),
         .paragraph_edits_full = s->policy.native->paragraph_edits_full,
         .authored_lineage = s->authored_lineage,
         .local = s->local.stated && s->local.revision == request.revision
@@ -3896,7 +3880,11 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         .minimum = s->font_graph.result && s->policy.native->reuse_plans && !s->font_counted
                        ? &s->font_graph
                        : NULL,
-        .counted = s->font_graph.result && s->font_counted ? &s->font_graph : NULL};
+        .counted = s->font_graph.result && s->font_counted ? &s->font_graph : NULL,
+        .first_pages =
+            s->first_pages_revision && s->local.stated && s->local.since == s->first_pages_revision
+                ? &s->first_pages
+                : NULL};
     expected_fields(s, &q);
     litryn_publication_compiled compiled = {0};
     /* The session holds the compile report (about 30 KB): a frame stays within its budget. */
@@ -3909,6 +3897,15 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
     report->page_passes = c->page_passes;
     report->page_pass_searches = c->page_pass_searches;
     report->wrap_passes = c->wrap_passes;
+    report->first_pages_held = c->first_pages_held;
+    /* The first pass's pages at this revision: the ones it was given, still, or its own. */
+    if (r == LITRYN_OK && (c->first_pages.known || !c->first_pages_held))
+    {
+        litryn_publication_first_pages_release(&s->first_pages);
+        s->first_pages = c->first_pages;
+        c->first_pages = (litryn_publication_first_pages){0};
+    }
+    s->first_pages_revision = r == LITRYN_OK && s->first_pages.known ? request.revision : 0;
     litryn_publishing_report_destroy(&s->font_graph);
     s->font_graph = (litryn_publishing_report){0};
     s->composed_missing_revision = 0;
@@ -4239,14 +4236,12 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         }
         else if (c->sized)
         {
-            s->flow_valid = false;
-            s->flow_ready = false;
+            flow_drop(s);
         }
     }
     else
     {
-        s->flow_valid = false;
-        s->flow_ready = false;
+        flow_drop(s);
     }
     if (c->stage < LITRYN_PUBLICATION_COMPILE_PRODUCE)
     {

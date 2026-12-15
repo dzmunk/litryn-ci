@@ -2977,14 +2977,14 @@ static int route_refusal(job *j, litryn_result r)
     return EXIT_LANGUAGE;
 }
 
-/* Each pass of this compile takes the plans of the one before: one store a story for every use,
- * since no pass comes back to its own (litryn_publication_stores.acquire). */
-static litryn_result job_stores(void *user, const litryn_publishing_view *graph,
-                                litryn_publication_store_use use, litryn_paragraph_reuse **out)
+/* Each pass of this compile takes the plans of the one before: one store a story for both sizing
+ * and production, since neither comes back to its own (litryn_publication_stores.acquire). */
+static litryn_result job_stores(void *user, const litryn_publishing_view *graph, bool sizing,
+                                litryn_paragraph_reuse **out)
 {
-    (void)use;
+    (void)sizing;
     job *j = user;
-    return litryn_plan_stores_take(&j->plans, graph, j->fonts, LITRYN_PUBLICATION_STORE_FIRST, out);
+    return litryn_plan_stores_take(&j->plans, graph, j->fonts, false, out);
 }
 
 static litryn_result compile_route(job *j)

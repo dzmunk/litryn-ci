@@ -3417,35 +3417,6 @@ static litryn_result glyph_run(writer *w, const litryn_text_display_view *v, siz
     return literal(w, "\"/>");
 }
 
-/* The opening of page p's svg element: its paper's size in CSS pixels and in inches. */
-static litryn_result page_svg_open(writer *w, const litryn_text_display_view *v, size_t p)
-{
-    TRY(literal(w, "<svg class=\"page\" xmlns=\"http://www.w3.org/2000/svg\" fill=\"black\" "
-                   "fill-rule=\"nonzero\" width=\""));
-    TRY(number(w, (double)v->page_boxes[p].paper_width / 4294967296.0 * 96));
-    TRY(literal(w, "\" height=\""));
-    TRY(number(w, (double)v->page_boxes[p].paper_height / 4294967296.0 * 96));
-    TRY(literal(w, "\" viewBox=\"0 0 "));
-    TRY(number(w, (double)v->page_boxes[p].paper_width / 4294967296.0));
-    TRY(literal(w, " "));
-    TRY(number(w, (double)v->page_boxes[p].paper_height / 4294967296.0));
-    return literal(w, "\">");
-}
-
-/* Whether page p drawn blank (its svg empty) is `old`'s paint, which the writer then leaves as it
- * was: the bytes are written to compare and taken back. */
-static litryn_result blank_same(writer *w, const litryn_text_display_view *v, size_t p,
-                                const litryn_text_svg_page_retained *old, bool *same)
-{
-    const size_t start = w->bytes.length;
-    TRY(page_svg_open(w, v, p));
-    TRY(literal(w, "</svg>"));
-    *same = w->bytes.length - start == old->paint_length &&
-            !memcmp((const unsigned char *)w->bytes.data + start, old->paint, old->paint_length);
-    w->bytes.length = start;
-    return LITRYN_OK;
-}
-
 /* A page of a spread in the editor's preview (litryn_text_svg_spread_page): its role and its
  * place in CSS pixels, which the preview's style turns into margins and offsets so that the pages
  * stand side by side while each stays one section in page order. */
@@ -3571,7 +3542,7 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
     /* A pending page refers to paint drawn with the retained outlines, so they stay defined, in
      * their order and before any new one: with no new glyph the element is the retained one. */
     const bool pending_outlines =
-        paging && paging->retained_definitions && (v->exact_pages < v->page_count || v->pending);
+        paging && paging->retained_definitions && v->exact_pages < v->page_count;
     for (size_t k = 0; pending_outlines && k < paging->retained_glyphs_length / 16; ++k)
     {
         litryn_u64 pair[2];
@@ -3722,8 +3693,7 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
     if (paging && paging->image_units)
     {
         w->image_refer = true;
-        TRY(image_definitions(w, v->exact_pages < v->page_count || v->pending,
-                              paging->image_units));
+        TRY(image_definitions(w, v->exact_pages < v->page_count, paging->image_units));
     }
     if (w->observe)
     {
@@ -3732,14 +3702,14 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
     size_t next_graphic = 0;
     size_t next_rule = 0;
     /* Output of a display with pending pages is the editor's paged fragment alone. */
-    if ((v->exact_pages < v->page_count || v->pending) && (proof || !w->paging))
+    if (v->exact_pages < v->page_count && (proof || !w->paging))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     for (size_t p = 0; p < v->page_count; ++p)
     {
         const litryn_glyph_geometry_page *page = &v->pages[p];
-        const bool pending = !litryn_text_display_page_exact(v, p);
+        const bool pending = p >= v->exact_pages;
         if (proof && p != w->proof_page)
         {
             while (next_graphic < w->graphic_count && w->graphics[next_graphic].page == p)
@@ -3758,28 +3728,20 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
              * attributes too. */
             bool same = false;
             bool refer = false;
-            bool blank = false;
             const litryn_text_svg_page_retained *old =
                 w->paging && w->paging->retained ? &w->paging->retained[p] : NULL;
             if (w->paging && pending)
             {
                 /* A pending page (PUBLISHING "Pending pages") keeps the paint, frames and key it
                  * was last painted with, referred to: they describe that paint, so a later page
-                 * with that very key may take it. One with none is blank. */
+                 * with that very key may take it. A page with none to keep is never pending. */
                 refer = w->paging->refer && w->paging->reused;
                 same = old && old->paint && old->key && w->paging->retained_definitions;
-                blank = !same;
-                /* A blank page's paint is kept with no key: referred to while it is the same. */
-                if (blank && refer && old && old->paint && !old->key)
+                if (!same)
                 {
-                    TRY(blank_same(w, v, p, old, &same));
+                    return LITRYN_ERROR_INVALID_ARGUMENT;
                 }
-                w->paging->blank_pages += blank;
                 ++w->paging->pending_pages;
-                if (w->paging->states)
-                {
-                    w->paging->states[p] = (unsigned char)(1u | (blank ? 2u : 0u));
-                }
                 w->paging->key_ends[p] = w->paging->keys->length;
             }
             else if (w->paging)
@@ -3911,14 +3873,19 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
                 {
                     ++next_graphic;
                 }
-                if (blank)
-                {
-                    TRY(page_svg_open(w, v, p));
-                    TRY(literal(w, "</svg>"));
-                }
                 goto painted;
             }
-            TRY(page_svg_open(w, v, p));
+            TRY(literal(w,
+                        "<svg class=\"page\" xmlns=\"http://www.w3.org/2000/svg\" fill=\"black\" "
+                        "fill-rule=\"nonzero\" width=\""));
+            TRY(number(w, (double)v->page_boxes[p].paper_width / 4294967296.0 * 96));
+            TRY(literal(w, "\" height=\""));
+            TRY(number(w, (double)v->page_boxes[p].paper_height / 4294967296.0 * 96));
+            TRY(literal(w, "\" viewBox=\"0 0 "));
+            TRY(number(w, (double)v->page_boxes[p].paper_width / 4294967296.0));
+            TRY(literal(w, " "));
+            TRY(number(w, (double)v->page_boxes[p].paper_height / 4294967296.0));
+            TRY(literal(w, "\">"));
         }
         /* Diagnostic line/cluster/logical-start values are page-relative: an
          * earlier insertion shifts document positions without changing this

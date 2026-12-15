@@ -44,7 +44,6 @@ class CanvasOverlay {
         this.gestures = {
             drag: null,
             crop: null,
-            drawing: false,
             waiting: null,
             selected: '',
             focusFrame: '',
@@ -84,10 +83,10 @@ class CanvasOverlay {
         return this.moving() || !!this.gestures.waiting;
     }
 
-    /** A drag, crop or drawing under way, which a new publication would end. A waiting press is
-     * not: it waits for that publication. */
+    /** A drag or crop under way, which a new publication would end. A waiting press is not: it
+     * waits for that publication. */
     moving() {
-        return !!this.gestures.drag || !!this.gestures.crop || this.gestures.drawing;
+        return !!this.gestures.drag || !!this.gestures.crop;
     }
 
     /** Whether a gesture on `context` may go on: a read (the press's own, a reading of the
@@ -198,10 +197,9 @@ class CanvasOverlay {
 
     private clear() {
         const { installed, gestures } = this;
-        if (this.moving() && installed)
+        if ((gestures.drag || gestures.crop) && installed)
             this.ports.report(say('editor.changed-meanwhile'), installed);
         gestures.drag = gestures.crop = null;
-        gestures.drawing = false;
         this.lifetime?.abort();
         this.lifetime = null;
         for (const layer of this.layers) layer.remove();
