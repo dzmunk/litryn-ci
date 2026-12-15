@@ -30,7 +30,8 @@ export function inTurn<T>(v: VisualInput, run: () => Promise<T>, joins = false):
         else if (!waits && !running) void takeTurn(v, turn);
         else if (!continuation.appendTurn(turn)) {
             interrupt(v, 'limit');
-            if (!continuation.kept) v.deps.message(say('input.command-again'));
+            if (!continuation.recovery && !continuation.recoveryActions.length)
+                v.deps.message(say('input.command-again'));
             turn.dropped();
         }
     });

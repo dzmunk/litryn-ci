@@ -8,14 +8,7 @@ import { carried, continueVisual, continueWhenSettled, visualCommand } from './v
 import { refreshFormats } from './visual_formats';
 import { type PendingKind, awaitPages, pendingInput } from './visual_pending';
 import { inTurn } from './visual_turns';
-import {
-    type VisualInput,
-    interrupt,
-    notTaken,
-    preview,
-    settling,
-    shown,
-} from './visual_input_state';
+import { type VisualInput, interrupt, preview, settling, shown } from './visual_input_state';
 
 /** Whether a page target names the session's current document, revision and publication. */
 function currentTarget({ deps }: VisualInput, target: string[]) {
@@ -68,9 +61,7 @@ async function submit(
         return { committed: false };
     }
     const result = await visualCommand(v, target, action, text, typed);
-    if (started && !carried(v, result)) notTaken(v, 'edit-refused', text, current.document);
-    // Text is kept by earlier ones already: what the lost session did not take joins it.
-    else if (!started && !result && deps.session.disconnected) state.continuation.recovery += text;
+    if (started && !carried(v, result)) interrupt(v, 'edit-refused', text);
     return { committed: !!result?.committed, continuing: state.continuation.open };
 }
 
@@ -168,7 +159,8 @@ function defer(v: VisualInput, win: Window, action: number, word = false) {
     ) {
         interrupt(v, 'limit');
         // Typing it kept says so itself (interrupt).
-        if (!continuation.kept) deps.message(say('input.retype'));
+        if (!continuation.recovery && !continuation.recoveryActions.length)
+            deps.message(say('input.retype'));
     }
 }
 

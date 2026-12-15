@@ -3,7 +3,7 @@
 import type { Snapshot } from '../protocol';
 import { shown } from '../messages/say';
 import type { CaretMove, Intention, Turn } from './visual_continuation';
-import { type VisualInput, interrupt, notTaken, preview, settling } from './visual_input_state';
+import { type VisualInput, interrupt, preview, settling } from './visual_input_state';
 
 /** A visual command at `target`; typed text or a typed deletion names the typing run it extends
  * (Enter, action 1, is never typed). */
@@ -220,9 +220,8 @@ async function continueOnce(v: VisualInput) {
     }
     // Pending keys typed name the typing run (EDITOR_APP "Typing and Undo"); a pending paste
     // names none, so it is an Undo step of its own and closes the run.
-    const { document } = continuation;
     if (!carried(v, await visualCommand(v, target, action, text, !paste))) {
-        notTaken(v, 'edit-refused', text, document);
+        interrupt(v, 'edit-refused', text);
         p?.focusInput(p.publication);
     }
 }
