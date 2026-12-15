@@ -1629,7 +1629,8 @@ names, and a box's `stroke:` may be a record of its edges.
 
 1. Select the sand box: Properties shows its **Corner (pt)**. Type `10`: Source writes
    `corner: 10pt`. Choose **Corners** Top right and type `0`: Source writes the record of the
-   other three corners. Undo both.
+   four corners, `top-right: 0pt`. Empty the field: that corner goes, leaving the other three.
+   Undo all three.
 2. Select the note's frame: choose **Fill** sand, **Stroke** ink and **Stroke width (pt)** `2`.
    Each is one edit of the `\frame`, and its text keeps its lines. Undo.
 3. The two-tone card is clipped by `card`, a rounded rectangle named with `\let`: in Source change
