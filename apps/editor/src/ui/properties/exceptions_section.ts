@@ -42,7 +42,6 @@ const TAG = /^[A-Za-z][A-Za-z0-9-]*$/;
 function languageFields(commit: Commit, error: Refusal) {
     const rows = make('div');
     const fields = new Map<string, KitTextField>();
-    let shown = '';
     const field = (language: string) => {
         const known = fields.get(language);
         if (known) return known;
@@ -57,14 +56,23 @@ function languageFields(commit: Commit, error: Refusal) {
         fields.set(language, made);
         return made;
     };
-    /** One field per language; the listed ones show their words. Rows change only when the
-     * languages do, so a refusal stays under its field. */
+    /** One field per language, kept by its language and placed in order in place: a field moves
+     * only when out of place, and the one with the focus is never removed or moved under the
+     * person (it stays, last, until they leave it). The listed ones show their words. */
     const render = (languages: readonly string[], listed: readonly Exception[]) => {
-        if (languages.join('\n') !== shown) {
-            shown = languages.join('\n');
-            for (const language of fields.keys())
-                if (!languages.includes(language)) fields.delete(language);
-            rows.replaceChildren(...languages.map((language) => field(language).element));
+        const focused = [...fields].find(([, f]) => f.element.contains(document.activeElement));
+        const order =
+            focused && !languages.includes(focused[0]) ? [...languages, focused[0]] : languages;
+        for (const [language, f] of fields)
+            if (!order.includes(language)) {
+                f.element.remove();
+                fields.delete(language);
+            }
+        let at = rows.firstElementChild;
+        for (const language of order) {
+            const element = field(language).element;
+            if (element === at) at = at.nextElementSibling;
+            else rows.insertBefore(element, at);
         }
         for (const e of listed) showValue(field(e.language), e.words);
     };
@@ -108,12 +116,15 @@ export function exceptionsSection(ui: UiContext, commit: Commit) {
     const destroy = ui.store.watch(
         listedExceptions,
         (exceptions) => {
-            listed = exceptions ?? [];
+            // With no reading the rows stay as last read, waiting (a field being typed in keeps
+            // the focus, kit/field.ts); a reading replaces them in place.
+            for (const f of [...languages.all(), add]) f.setDisabled(!exceptions);
+            if (!exceptions) return;
+            listed = exceptions;
             // A language once listed needs Add language again after it is removed.
             for (const e of listed)
                 if (added.includes(e.language)) added.splice(added.indexOf(e.language), 1);
             render();
-            for (const f of [...languages.all(), add]) f.setDisabled(!exceptions);
         },
         sameExceptions,
     );

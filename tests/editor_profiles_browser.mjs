@@ -7,7 +7,7 @@ import {
     awaitPublication,
     check,
     clickExample,
-    commitChoice,
+    chooseValue,
     compositionAt,
     compositionReady,
     enterField,
@@ -84,10 +84,7 @@ try {
             const control = controls[field];
             if (field === 'protrusion') {
                 await compositionReady(b, control);
-                await b.evaluate(
-                    `document.querySelector(${JSON.stringify(control)}).value=${JSON.stringify(String(value))}`,
-                );
-                await commitChoice(b, control);
+                await chooseValue(b, control, String(value));
             } else await enterField(b, control, String(value));
             try {
                 await b.wait(

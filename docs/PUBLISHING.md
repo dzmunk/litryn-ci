@@ -398,7 +398,7 @@ copies it to the frames it adds.
   Undo step, keywords typed `river, survey` written as a list.
 - **Print colour.** Text in the built-in `black` overprints its fill; a K100 record, sRGB black and a
   tint of black do not; text's `overprint:` (Edit Style's **Overprint**) overprints any colour or
-  knocks out even built-in black. A shape's **Use CMYK** writes the four shares as its whole fill and
+  knocks out even built-in black. A shape's **CMYK** field writes the four shares as its whole fill and
   **Overprint** its `overprint:`. `\document(cmyk-profile:)` names a project file (3074, 3076), chosen
   in **Properties › Paper and output › CMYK profile**; with it transparency blends in CMYK in the PDF,
   without it in RGB ([OUTPUT](OUTPUT.md#print-colour)). Not implemented: spot inks in Lua, removing
@@ -1874,7 +1874,8 @@ using it, so an unchanged file is never sent again; every other output embeds ea
 **Ownership and acquisition.** The publication borrows the resource bank during construction and keeps
 each used resource for the scene's life; missing or ambiguous identities refuse, as do builds without
 the optional image provider. Image paint has no text-edit authority. The image planner stages exact
-create and update transactions (Crop, Fit and Fit once act on the group; Delete is the page tree's),
+create and update transactions (Crop, Fit and Fit once act on the group; Delete is the page tree's, a picture's taking the group
+that holds it alone),
 changing only unequal values. The live session stages a file with its mutation, checking identity and
 placement before the journal reservation; there is no bound on pixels, sides, memory or size (an
 allocation failure is 3217, size arithmetic checked), nothing external is fetched, and resources stay
