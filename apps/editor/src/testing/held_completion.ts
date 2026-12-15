@@ -216,6 +216,7 @@ const stillEditor = {
     takePage() {},
     moved() {},
     status() {},
+    showFormats() {},
 };
 
 /** The messages the editor shows, confirmations left out. */
@@ -242,14 +243,11 @@ export async function completing(commandsOver = noCommands, quiet = false) {
     );
     const shared = { session, publication, onPage: () => true, post },
         chosen = { object: false },
-        // The format states the shell shows: none, being read, or read.
-        formats = { shown: 'none' },
         source = { ready: true, composing: false };
     const input = createVisualInputService({
         ...shared,
         source,
         ...stillEditor,
-        showFormats: (next: { state: string }) => void (formats.shown = next.state),
         objectChosen: () => chosen.object,
         history: (redo: boolean) => void commands.run(redo ? 'edit.redo' : 'edit.undo'),
         message,
@@ -266,7 +264,6 @@ export async function completing(commandsOver = noCommands, quiet = false) {
         messages,
         shown,
         chosen,
-        formats,
         /** The format states asked of the worker so far. */
         reads: () => held.reads,
         commands,

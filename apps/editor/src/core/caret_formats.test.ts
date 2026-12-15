@@ -106,24 +106,3 @@ test('a standing caret is read once, and not while an object is chosen', async (
     await new Promise((resolve) => setTimeout(resolve, 200));
     assert.equal(c.reads(), read);
 });
-
-test('a range read before is read again once another one was being read', async () => {
-    const c = await completing(commandsOver, true);
-    const choose = async (range: boolean, caret: number) => {
-        c.shown.range = range;
-        c.shown.caret = caret;
-        c.bridge.selection(c.win);
-        await Promise.resolve();
-    };
-    // A range read, then a caret, which shows what was read last.
-    await choose(true, 4);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(c.formats.shown, 'ready');
-    await choose(false, 4);
-    // A range being read when the person goes back to the first, as Shift+arrows do.
-    await choose(true, 5);
-    assert.equal(c.formats.shown, 'busy');
-    await choose(true, 4);
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    assert.equal(c.formats.shown, 'ready');
-});

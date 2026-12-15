@@ -177,11 +177,7 @@ export async function refreshFormats(v: VisualInput, now = false) {
         return;
     }
     if (deps.session.querying || deps.session.busy || key === state.formatKey) return;
-    // What is shown is no longer the states read last: a read of them again is not skipped.
-    if (!caret) {
-        state.formatKey = '';
-        deps.showFormats({ state: 'busy' }, false);
-    }
+    if (!caret) deps.showFormats({ state: 'busy' }, false);
     await readShown(v);
 }
 
