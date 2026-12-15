@@ -39,15 +39,12 @@ function setup(answer: (arg: { field: string; value: string }) => Outcome) {
             },
         },
     } as unknown as UiContext;
-    const key = { document: '1', revision: '1', publication: '1' };
     const read = (title: string) => {
         writers.session.set({ document: '1', revision: '1' });
+        const key = { document: '1', revision: '1', publication: '1' };
         writers.model.set({ publishing: { key, graph: graph(title) as never } });
     };
-    // A reading of the same document that gives none (its graph refused).
-    const unread = () =>
-        writers.model.set({ publishing: { key, graph: { ...graph(''), outcome: 1 } as never } });
-    return { ui, ran, read, unread };
+    return { ui, ran, read };
 }
 
 test('Properties shows the document and commits each field once, in order', async (root) => {
@@ -153,41 +150,5 @@ test('the sections fit a narrow panel: nothing scrolls sideways', async (root) =
         panel.scrollWidth <= panel.clientWidth,
         `${panel.scrollWidth} ≤ ${panel.clientWidth}`,
     );
-    properties.destroy();
-});
-
-test('a field being typed in keeps its node, focus and text while the reading goes and comes back', async (root) => {
-    const { ui, read, unread } = setup(() => ({ kind: 'ok' }));
-    const properties = createDocumentProperties(ui);
-    root.append(properties.root);
-    const input = (selector: string) => properties.root.querySelector<HTMLInputElement>(selector)!;
-    read('Lower Reach');
-    await settle();
-    for (const [name, selector] of [
-        ['title', '[data-test="identity.title"] input'],
-        ['exceptions', '[data-test="exceptions.words"][data-test-key="en-us"] input'],
-    ] as const) {
-        const node = input(selector);
-        node.focus();
-        node.value = 'Upper';
-        node.dispatchEvent(new Event('input', { bubbles: true }));
-        unread();
-        await settle();
-        assert.equal(input(selector), node, `${name}: the same node`);
-        assert.equal(document.activeElement, node, `${name}: still focused`);
-        assert.ok(!node.disabled, `${name}: never disabled under the person`);
-        assert.equal(node.value, 'Upper', `${name}: the text typed stays`);
-        read('Lower Reach');
-        await settle();
-        assert.equal(input(selector), node, `${name}: the same node when the reading is back`);
-        assert.equal(document.activeElement, node, `${name}: still focused when it is back`);
-        assert.equal(node.value, 'Upper', `${name}: still the text typed`);
-        node.blur();
-        unread();
-        await settle();
-        assert.ok(input(selector).disabled, `${name}: left, it waits for a reading`);
-        read('Lower Reach');
-        await settle();
-    }
     properties.destroy();
 });

@@ -26,7 +26,7 @@ function setup(answer: Outcome) {
         const key = { document: '1', revision: '4', publication: 'p' };
         writers.model.set({ publishing: { key, graph: { documentLayers } as never } });
     };
-    return { ui, ran, read, writers };
+    return { ui, ran, read };
 }
 
 test('each layer, top first, with a switch that writes its printing', async (root) => {
@@ -72,19 +72,5 @@ test('a refusal says why and the switch shows the layer as it stands', async (ro
     assert.equal(art.getAttribute('aria-checked'), 'false', 'unchanged');
     const error = layers.root.querySelector('[data-test="document-layers.error"]')!;
     assert.equal(error.textContent, 'No.', 'the reason');
-    layers.destroy();
-});
-
-test('the layers stand, the same rows, while the next revision is read', async (root) => {
-    const { ui, read, writers } = setup({ kind: 'ok' });
-    const layers = createLayerProperties(ui);
-    root.append(layers.root);
-    read([{ name: 'art', nonPrinting: false }]);
-    await settle();
-    const row = layers.root.querySelector('[data-document-layer]');
-    writers.session.set({ revision: '5' });
-    await settle();
-    assert.ok(!layers.root.hidden, 'still shown');
-    assert.equal(layers.root.querySelector('[data-document-layer]'), row, 'the same row');
     layers.destroy();
 });

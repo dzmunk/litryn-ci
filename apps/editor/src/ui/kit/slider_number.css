@@ -12,17 +12,9 @@
 }
 .kit-slider-number__ends {
     display: flex;
-    min-width: 0;
     grid-column: 2;
-    gap: var(--s-2);
     justify-content: space-between;
     margin-left: calc(var(--kit-slider-number-width) + var(--s-2));
     color: var(--c-fg-3);
     font-size: var(--fs-xs);
-}
-/* In a narrow panel the ends shorten rather than widen the row. */
-.kit-slider-number__ends > span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }

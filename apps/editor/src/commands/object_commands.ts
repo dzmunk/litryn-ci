@@ -149,6 +149,15 @@ export const pageMenuSpecs: readonly CommandSpec[] = [
     ),
     pageVerb(
         {
+            id: 'page-menu.copy-layout',
+            label: 'Copy Layout from Page…',
+            menuTest: 'page-menu.copy-layout',
+            shows: false,
+        },
+        'copy-layout',
+    ),
+    pageVerb(
+        {
             id: 'page-menu.decorations',
             label: 'Decorations…',
             menuTest: 'page-menu.decorations',

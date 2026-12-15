@@ -325,26 +325,6 @@ static litryn_result wrap_supplied(collector *c, size_t at, const char *name)
     return LITRYN_OK;
 }
 
-/* Whether a style gives `command` the property `name`: the object's own, `own` (SIZE_MAX for
- * none), or any `for: \\command` style. */
-static litryn_result style_gives(collector *c, size_t own, const char *command, const char *name,
-                                 bool *out)
-{
-    const litryn_publishing_style *styles = c->model->styles.data;
-    for (size_t i = 0; !*out && i < c->model->styles.length; ++i)
-    {
-        if (i != own && strcmp(styles[i].for_command, command))
-        {
-            continue;
-        }
-        litryn_authored_handle value;
-        size_t supplied;
-        TRY(chain_value(c, i, name, &value, &supplied));
-        *out = litryn_authored_handle_is_valid(value) || supplied != SIZE_MAX;
-    }
-    return LITRYN_OK;
-}
-
 /* An object's style (LANGUAGE §6): each object-style property among `names` the object does
  * not write takes its own `style:`'s (names[style_slot], through its `base:` chain), else the
  * `for: \\command` styles' (the document's, a later declaration first; one built on another
@@ -354,12 +334,12 @@ litryn_result litryn_publish_object_style(collector *c, litryn_authored_handle h
                                           const char *command, const char *const *names,
                                           size_t count, size_t style_slot,
                                           litryn_authored_handle *v, litryn_u64 *styled,
-                                          litryn_publishing_style_paint *paint, size_t *objects)
+                                          size_t library[3], size_t *objects)
 {
     *styled = 0;
-    if (paint)
+    if (library)
     {
-        *paint = (litryn_publishing_style_paint){0};
+        library[0] = library[1] = library[2] = 0;
     }
     for (size_t k = 0; k < count; ++k)
     {
@@ -395,17 +375,6 @@ litryn_result litryn_publish_object_style(collector *c, litryn_authored_handle h
     for (size_t k = 0; k < count && k < 64; ++k)
     {
         supplier[k] = SIZE_MAX;
-        const unsigned slot = paint_slot(names[k]);
-        if (paint && slot < 2 && litryn_authored_handle_is_valid(v[k]))
-        {
-            bool given = false;
-            TRY(style_gives(c, own, command, names[k], &given));
-            if (given)
-            {
-                paint->covered = (unsigned char)(paint->covered |
-                                                 (unsigned)LITRYN_PUBLISHING_COVERED_FILL << slot);
-            }
-        }
         if (litryn_authored_handle_is_valid(v[k]) || !litryn_publish_object_property(names[k]))
         {
             continue;
@@ -460,9 +429,10 @@ litryn_result litryn_publish_object_style(collector *c, litryn_authored_handle h
             /* A library style's paint, or its other object property, as its library read it:
              * the caller lays it over (litryn_publish_library_paint, library_frame and the like).
              */
-            if (slot < 3 && paint)
+            const unsigned slot = paint_slot(names[k]);
+            if (slot < 3 && library)
             {
-                paint->library[slot] = styles[chosen_library].paint_box;
+                library[slot] = styles[chosen_library].paint_box;
             }
             else if (slot == 3)
             {
@@ -585,19 +555,17 @@ litryn_result litryn_publish_unstyle_graphic(collector *c, litryn_publishing_gra
 }
 
 /* What a library's style gives a frame or drawn shape (LANGUAGE §6, §9): its fill, stroke or
- * corner as the library read it in its own names (paint->library[k], one more than the merged row
- * in the frame paints, from litryn_publish_object_style), laid over what the object reads; a line's
- * stroke is its `rgb`. Its origins stay empty and its bit in `styled_options` is set, so an editor
- * writes the object's own option. A stroke by edge is a box's only: elsewhere it is refused at the
+ * corner as the library read it in its own names (library[k], one more than the merged row in the
+ * frame paints, from litryn_publish_object_style), laid over what the object reads; a line's stroke
+ * is its `rgb`. Its origins stay empty and its bit in `styled_options` is set, so an editor writes
+ * the object's own option. A stroke by edge is a box's only: elsewhere it is refused at the
  * object's `style:`, or the object itself where a `for:` style gives it. */
 litryn_result litryn_publish_library_paint(collector *c, litryn_authored_handle h,
-                                           const litryn_publishing_style_paint *paint, bool box,
+                                           const size_t library[3], bool box,
                                            litryn_publishing_graphic *g,
                                            litryn_publishing_parts *parts)
 {
     const litryn_publishing_graphic *rows = c->model->frame_paints.data;
-    const size_t *const library = paint->library;
-    g->styled_options |= paint->covered;
     if (library[0])
     {
         const litryn_publishing_graphic *from = rows + library[0] - 1;
@@ -691,9 +659,8 @@ litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h)
     const litryn_authored_origin spelled = c->report.origin;
     TRY(litryn_publish_fields(c, h, names, 31, 0, v));
     litryn_u64 styled = 0;
-    litryn_publishing_style_paint from;
-    size_t objects[28];
-    TRY(litryn_publish_object_style(c, h, "frame", names, 28, 26, v, &styled, &from, objects));
+    size_t library[3], objects[28];
+    TRY(litryn_publish_object_style(c, h, "frame", names, 28, 26, v, &styled, library, objects));
     if (!litryn_authored_handle_is_valid(v[0]) && !litryn_authored_handle_is_valid(v[8]))
     {
         /* Only a story's `through:` list can give it text, and that list names it. */
@@ -963,7 +930,7 @@ litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h)
             TRY(litryn_publish_field_binding(c, h, names[3 + k], &unused, &f.size_bindings[k]));
         }
     }
-    TRY(litryn_publish_frame_paint(c, h, v + 11, &from, f.node, &f.paint_box));
+    TRY(litryn_publish_frame_paint(c, h, v + 11, library, f.node, &f.paint_box));
     TRY(litryn_publish_column_rule(c, v[25], f.node, &f.rule_box));
     if (litryn_authored_handle_is_valid(v[25]))
     {
@@ -2151,13 +2118,12 @@ litryn_result litryn_publish_graphic(collector *c, litryn_authored_handle h, con
         ++style_slot;
     }
     litryn_u64 styled = 0;
-    litryn_publishing_style_paint paint;
-    size_t objects[sizeof(boxed) / sizeof(boxed[0]) + 3], from[SLOTS];
+    size_t library[3], objects[sizeof(boxed) / sizeof(boxed[0]) + 3], from[SLOTS];
     {
         /* A drawn outline is styled as a path is; a boolean by its own name. */
         const char *styled_as = outline != SIZE_MAX ? "path" : command;
         TRY(litryn_publish_object_style(c, h, styled_as, names, count, style_slot, got, &styled,
-                                        &paint, objects));
+                                        library, objects));
     }
     for (size_t i = 0; i < SLOTS; ++i)
     {
@@ -2291,8 +2257,8 @@ litryn_result litryn_publish_graphic(collector *c, litryn_authored_handle h, con
     {
         TRY(litryn_publish_corner_field(c, v[CORNER], &parts.corner));
     }
-    TRY(litryn_publish_library_paint(c, h, &paint, box, &g, &parts));
-    if (!line && !paint.library[1] && !litryn_authored_handle_is_valid(v[STROKE]) &&
+    TRY(litryn_publish_library_paint(c, h, library, box, &g, &parts));
+    if (!line && !library[1] && !litryn_authored_handle_is_valid(v[STROKE]) &&
         !(g.paints & LITRYN_PUBLISHING_FILLED) && !parts.gradients.fill.count)
     {
         /* A shape given neither a stroke nor a fill that paints draws the default line as its
