@@ -1,6 +1,6 @@
 import { convertibleType, convertOnPlace } from './image_repair';
 import { trapFocus } from './ui/kit/dialog';
-import { pageRow, pageRowMenu } from './ui/pages/page_row';
+import { pageList } from './ui/pages/page_list';
 import { embeddingOffers } from './ui/dialogs/embedding_licence';
 import { EditorView } from '@codemirror/view';
 import type { createLayersPanel } from './layers_panel';
@@ -9,7 +9,7 @@ import { restoredTarget, type Restored } from './edits/history_object';
 import { showAdded, showRestored, watchChoice } from './ui/canvas/show_object';
 import { objectByKey, objectChange, type CanvasObject } from './edits/object_change';
 import { createCanvasOverlay, type CanvasContext, type CanvasTool } from './ui/canvas/overlay';
-import { $ } from './dom';
+import { $, attribute, hide } from './dom';
 import { whenShown } from './ui/kit/dom';
 import { colorOf, paintOf, releaseColours } from './edits/paint_values';
 import {
@@ -17,6 +17,7 @@ import {
     clearDrafts,
     keepChoice,
     formFields,
+    offer,
     writeChecked,
     writeField,
     writeRebuilt,
@@ -294,7 +295,9 @@ export function createPublishing(
     // The unit the editor's own page move just placed, and the source it moved it from.
     let movedUnit: { index: number; from: string } | null = null,
         followUnit: string | null = null;
-    let workspaceKey = '';
+    // The source the Pages list shows: a press on a row of another is refused.
+    let listed = '',
+        threadShown = '';
     let displayedSelection: ReturnType<
         NonNullable<Window['litrynPreview']>['selectionState']
     > | null = null;
@@ -425,6 +428,39 @@ export function createPublishing(
             shown.dataset.open = 'false';
         }
     }
+    const pages = pageList($('page-list'), {
+        choose(page, index) {
+            if (listed !== sourceKey() || pendingInput()) {
+                text('publishing-canvas-error', busy().message);
+                return;
+            }
+            selectedPage = page.id;
+            movedUnit = null;
+            selectedObject = '';
+            // The page is the subject: no object, no text selection.
+            ports.frame.contentWindow?.litrynPreview?.clearSelection?.();
+            displayedSelection = null;
+            ports.showPage(page.id, true);
+            pageOrder.value = pageUnit(graph!, page.id);
+            decorationOwner.value = decorationOwnerOf(graph!, page.id);
+            decorationValues();
+            ports.frame.contentDocument
+                ?.querySelectorAll('svg.page')
+                [index]?.scrollIntoView({ block: 'start' });
+            // Properties shows the chosen page; page actions (order, parent) act on it.
+            panel.hidden = false;
+            panel.dataset.open = 'true';
+            sync();
+        },
+        // The Page menu's verbs on the row's page: choosing it first.
+        act(page, _index, action, button) {
+            button.click();
+            if (selectedPage === page.id)
+                void pageAction(action).then(
+                    (said) => said && text('publishing-canvas-error', said),
+                );
+        },
+    });
     function sync() {
         workflowPanels();
         if (documentId !== (ports.current?.document ?? null)) {
@@ -436,7 +472,8 @@ export function createPublishing(
             displayedSelection = null;
             frameMode = false;
             tool = 'select';
-            selectedObject = selectedPage = threadAfter = workspaceKey = '';
+            selectedObject = selectedPage = threadAfter = listed = threadShown = '';
+            pages.clear();
             layers?.reset();
             placing = null;
             attempt++;
@@ -2093,10 +2130,7 @@ export function createPublishing(
     function graphicChoices() {
         const old = graphicChoice.value;
         graphicChoice.replaceChildren();
-        keepChoice(graphicPage, () => {
-            graphicPage.replaceChildren();
-            if (graph?.outcome === 0) for (const p of graph.pages) addOption(graphicPage, p.id);
-        });
+        offer(graphicPage, graph?.outcome === 0 ? graph.pages.map((p) => [p.id, p.id]) : []);
         if (graph?.outcome === 0) {
             for (const g of graph.graphics) addOption(graphicChoice, objectKey(g), leafLabel(g));
             if (graph.graphics.some((g) => objectKey(g) === old)) graphicChoice.value = old;
@@ -2296,10 +2330,7 @@ export function createPublishing(
         const old = imageFollow || imageChoice.value;
         imageFollow = '';
         imageChoice.replaceChildren();
-        keepChoice(imagePage, () => {
-            imagePage.replaceChildren();
-            if (graph?.outcome === 0) for (const page of graph.pages) addOption(imagePage, page.id);
-        });
+        offer(imagePage, graph?.outcome === 0 ? graph.pages.map((p) => [p.id, p.id]) : []);
         if (graph?.outcome === 0) {
             for (const image of graph.images)
                 addOption(imageChoice, objectKey(image), leafLabel(image));
@@ -3008,16 +3039,16 @@ export function createPublishing(
         // Advanced publication is an explicit inventory. Selecting a canvas object
         // leaves that inventory and restores its contextual properties.
         const advanced = $<HTMLDetailsElement>('publication-advanced').open;
-        panel.dataset.advanced = String(advanced);
+        attribute(panel, 'data-advanced', String(advanced));
         for (const section of panel.querySelectorAll<HTMLElement>('[data-context]'))
-            section.hidden = !advanced && !section.dataset.context!.split(' ').includes(scope);
+            hide(section, !advanced && !section.dataset.context!.split(' ').includes(scope));
         // A refused story has no laid-out frame to select; its composer stays
         // reachable from page scope and names the story it changes.
         text(
             'publishing-composer-label',
             choice.value ? `Story composer — ${choice.value}` : 'Story composer',
         );
-        $('object-actions').hidden = !object || !frameMode;
+        hide($('object-actions'), !object || !frameMode);
         if (graph && object && object.node !== null && objectStyleOf !== selectedObject) {
             // A newly selected object's own `style:`, as its call writes it.
             objectStyleOf = selectedObject;
@@ -3033,7 +3064,7 @@ export function createPublishing(
             choice.value = own;
             if (choice.selectedIndex < 0) choice.value = '';
         }
-        $('relationships').hidden = !graph || (!graph.values.length && !pendingRelationship);
+        hide($('relationships'), !graph || (!graph.values.length && !pendingRelationship));
         if (graph && object && 'digest' in object) {
             // Stating the placement never converts it: moving between an image placed on a page
             // and a figure that follows text stays an explicit source edit.
@@ -3043,66 +3074,30 @@ export function createPublishing(
             );
         }
         for (const name of ['frame', 'image', 'rectangle', 'ellipse', 'line', 'crop'])
-            $('tool-' + name).setAttribute('aria-pressed', String(frameMode && tool === name));
+            attribute($('tool-' + name), 'aria-pressed', String(frameMode && tool === name));
         if (!available || !graph) return;
         if (!graph.pages.some((p) => p.id === selectedPage))
             selectedPage = graph.pages[0]?.id ?? '';
         ports.showPage(selectedPage);
-        const signature = `${key}:${readPublication}:${selectedPage}:${selectedObject}:${frameMode}`;
-        if (workspaceKey === signature) return;
-        workspaceKey = signature;
-        const captured = sourceKey();
-        const list = $('page-list');
-        list.replaceChildren();
+        // The list shows the pages: a row is built again only where what it shows changed.
+        listed = key;
+        pages.show(graph, selectedPage, decorationsOf);
         masterValues();
-        for (const [index, page] of graph.pages.entries()) {
-            const { li, button } = pageRow(graph, index, decorationsOf);
-            if (page.id === selectedPage) button.setAttribute('aria-current', 'page');
-            button.addEventListener('click', () => {
-                if (captured !== sourceKey() || pendingInput()) {
-                    text('publishing-canvas-error', busy().message);
-                    return;
-                }
-                selectedPage = page.id;
-                movedUnit = null;
-                selectedObject = '';
-                // The page is the subject: no object, no text selection.
-                ports.frame.contentWindow?.litrynPreview?.clearSelection?.();
-                displayedSelection = null;
-                ports.showPage(page.id, true);
-                pageOrder.value = pageUnit(graph!, page.id);
-                decorationOwner.value = decorationOwnerOf(graph!, page.id);
-                decorationValues();
-                ports.frame.contentDocument
-                    ?.querySelectorAll('svg.page')
-                    [index]?.scrollIntoView({ block: 'start' });
-                // Properties shows the chosen page; page actions (order, parent) act on it.
-                panel.hidden = false;
-                panel.dataset.open = 'true';
-                sync();
-            });
-            // Its menu acts on it as the Page menu does on the page chosen: choosing it first.
-            pageRowMenu(button, index, page, (action) => {
-                button.click();
-                if (selectedPage === page.id)
-                    void pageAction(action).then(
-                        (said) => said && text('publishing-canvas-error', said),
-                    );
-            });
-            li.append(button);
-            list.append(li);
+        // The chosen frame's thread, drawn again only when its frames or their pages change.
+        const ordered: PublishingState['frames'] = [];
+        let at = object && 'story' in object ? graph.stories[object.story].firstFrame : null;
+        while (at !== null && ordered.length < graph.frames.length) {
+            const f = graph.frames[at];
+            if (f.generated) break;
+            ordered.push(f);
+            at = f.next;
         }
+        const thread = JSON.stringify([object?.id, ordered.map((f) => [f.id, f.page])]);
+        if (thread === threadShown) return;
+        threadShown = thread;
         const threads = $('thread-list');
         threads.replaceChildren();
         if (object && 'story' in object) {
-            const ordered: PublishingState['frames'] = [];
-            let at = graph.stories[object.story].firstFrame;
-            while (at !== null && ordered.length < graph.frames.length) {
-                const f = graph.frames[at];
-                if (f.generated) break;
-                ordered.push(f);
-                at = f.next;
-            }
             for (const [index, frame] of ordered.entries()) {
                 const li = document.createElement('li');
                 li.textContent = `Page ${frame.page + 1}${frame.id === object.id ? ' · selected' : ''} `;
@@ -3118,7 +3113,7 @@ export function createPublishing(
                     );
                     button.disabled = index + delta < 0 || index + delta >= ordered.length;
                     button.addEventListener('click', () => {
-                        if (captured !== sourceKey()) return;
+                        if (listed !== sourceKey()) return;
                         const order = ordered.map((f) => f.id);
                         [order[index], order[index + delta]] = [order[index + delta], order[index]];
                         void workspaceChange({
@@ -3518,13 +3513,16 @@ export function createPublishing(
     /** Master pages (LANGUAGE §4, the GUI's): any other designed page, copied once. */
     function masterValues() {
         const master = $<HTMLSelectElement>('pages-master');
-        const chosen = master.value;
-        master.replaceChildren();
-        if (graph?.outcome === 0)
-            for (const [index, page] of graph.pages.entries())
-                if (page.flow === null && page.id !== selectedPage)
-                    addOption(master, page.id, pageLabel(graph, index));
-        master.value = chosen;
+        offer(
+            master,
+            graph?.outcome === 0
+                ? graph.pages.flatMap((page, index) =>
+                      page.flow === null && page.id !== selectedPage
+                          ? [[page.id, pageLabel(graph!, index)] as const]
+                          : [],
+                  )
+                : [],
+        );
         if (master.selectedIndex < 0 && master.options.length) master.selectedIndex = 0;
         $<HTMLButtonElement>('pages-master-apply').disabled =
             !master.value ||

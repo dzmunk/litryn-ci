@@ -1139,7 +1139,12 @@ moving core code or the store runs the responsiveness journeys
 ### Calm while typing
 
 A panel keeps its last reading until the next arrives, then changes in place only the fields whose
-values changed: nothing rebuilt, emptied, collapsed or scrolled. Properties for text reads the
+values changed: nothing rebuilt, emptied, collapsed or scrolled. A list is keyed on what it shows,
+never on the source's revision or the publication: Pages keeps each page's row while its place,
+producer, objects and decorations stand (`ui/pages/page_list.ts`); a frame's thread, the page
+choices (`form_draft.ts` `offer`), the Problems list and the Diagnostics line select
+(`status_lists.ts`) keep theirs likewise; a state written only when it changes is never written by
+a key typed. Properties for text reads the
 caret's paragraph at once when the caret moves to another paragraph or the edit was not typed, else
 once typing rests (`apps/editor/src/core/paragraph_reading.ts`). During a continuation the shell is
 rebuilt once its page is painted, the character and caret first (`status_schedule.ts`), and at

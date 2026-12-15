@@ -432,6 +432,7 @@ class Element extends EventTarget {
         this.attributes = new Map();
     }
     replaceChildren(...children) {
+        for (const child of this.children) if (child instanceof Element) child.parent = null;
         this.children = [];
         this.value = '';
         this.append(...children);
@@ -442,9 +443,32 @@ class Element extends EventTarget {
     }
     append(...children) {
         for (const child of children) {
+            child.parent?.children && child.remove?.();
             this.children.push(child);
+            if (child instanceof Element) child.parent = this;
             if (!this.value) this.value = child.value;
         }
+    }
+    // The Pages list keeps its rows and moves one out of its place.
+    get firstElementChild() {
+        return this.children[0] ?? null;
+    }
+    get nextElementSibling() {
+        const siblings = this.parent?.children ?? [];
+        return siblings[siblings.indexOf(this) + 1] ?? null;
+    }
+    insertBefore(child, before) {
+        if (!before) return this.append(child);
+        child.parent?.children && child.remove();
+        this.children.splice(this.children.indexOf(before), 0, child);
+        child.parent = this;
+    }
+    remove() {
+        if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this);
+        this.parent = null;
+    }
+    removeAttribute(name) {
+        this.attributes.delete(name);
     }
     // The Outline's tree stands before its note.
     before() {}
