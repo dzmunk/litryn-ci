@@ -67,6 +67,7 @@
         {"name": "editor_kit_browser", "lane": "acceptance", "seconds": 30},
         {"name": "editor_layers_browser", "lane": "acceptance", "routes": ["native", "wasm"], "args": ["{worker}", "{browser}", "{route}", "{cli}"], "seconds": 39},
         {"name": "editor_values_browser", "lane": "acceptance", "routes": ["native", "wasm"], "args": ["{worker}", "{browser}", "{route}"], "seconds": 41},
+        {"name": "editor_save_kept_browser", "lane": "acceptance", "routes": ["native", "wasm"], "args": ["{worker}", "{browser}", "{route}"], "seconds": 75},
         {"name": "editor_composition_browser", "lane": "acceptance", "routes": ["native", "wasm"], "args": ["{worker}", "{browser}", "{route}"], "seconds": 96},
         {"name": "editor_lines_browser", "lane": "acceptance", "seconds": 30},
         {"name": "editor_print_colour_browser", "lane": "acceptance", "seconds": 30},

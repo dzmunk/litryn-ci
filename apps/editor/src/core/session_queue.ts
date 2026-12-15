@@ -23,10 +23,12 @@ export function queueSource(s: Session, changes: ChangeSet, group = '', typing =
     deps.input.interrupt('source-input');
     let { items, bytes } = deps.source.changes(changes);
     if (!items.length) return;
-    if (state.pending.length >= PENDING_LIMIT) return disconnect(s, say('session.lost-text-kept'));
+    // Past the limit nothing more is sent, but every edit is still kept, for Save.
+    const full = state.pending.length >= PENDING_LIMIT;
+    if (full && !state.disconnected) disconnect(s, say('session.lost-text-kept'));
     let queuedAt = performance.now();
     const last = state.pending.at(-1);
-    if (group && last && last !== state.inFlightSource && last.group === group) {
+    if (last && last !== state.inFlightSource && (full || (group && last.group === group))) {
         queuedAt = last.queuedAt;
         changes = last.set.compose(changes);
         state.pending.pop();
