@@ -1,0 +1,12 @@
+\document(word-spacing: (min: 75%, max: 150%))
+\paginate(text, width: 6in, height: 9in, margin: (right: 1.1in, left: 0.9in)){
+Typography begins with the rhythm of ordinary prose. The same words can form an uneven edge or a carefully justified column. Open Typography and change Alignment to Justify. Native word spaces absorb a bounded part of the remaining width; the last line stays ragged.
+
+Read this paragraph from either side of the editor. Select a word, replace it, and use Undo to bring it back. Changing a document setting uses that same history. The source stores the exact policy, and a downloaded copy carries those choices with it.
+
+Narrow measures make the differences easy to inspect. A line may remain underfull when its spaces cannot absorb the available width. This is a visible limit of the chosen policy, rather than a reason to stretch the paper or change the font size. Compare a word-spacing maximum of one hundred and of two hundred percent.
+
+\blankline
+
+The paragraph after this persistent blank is still ordinary editable text. A short final line remains short.
+}

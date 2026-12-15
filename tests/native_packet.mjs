@@ -1,0 +1,515 @@
+// Independent bytes and malformed-envelope oracle for the production wrapper.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import vm from 'node:vm';
+import { execFileSync } from 'node:child_process';
+import { canonicalSvg, decodeDraw, renderedSvg } from './native_svg_oracle.mjs';
+import { packetOracle, base64Packet, flatPacket } from './native_packet_oracle.mjs';
+import { temporaryDirectory } from './temporary_directory.mjs';
+import { inspectionAbi } from '../tools/inspection_abi.mjs';
+// Literal independent markup witnesses: script strings are not paint, and a
+// nested clipped image cannot truncate the containing page or its following ink.
+const literalPage =
+    '<svg class="page"><svg data-image="1"><image href="data:image/png;base64,AA=="/></svg><path d="M0 0L1 1"/></svg>';
+assert.deepEqual(
+    canonicalSvg(literalPage + '<script>const specimen="<svg>not paint</svg>";</script>'),
+    [literalPage],
+);
+assert.deepEqual(
+    canonicalSvg('<script>const specimen="<svg>not paint</svg>";</script>' + literalPage),
+    [literalPage],
+);
+assert.deepEqual(renderedSvg('<svg/><svg><svg/></svg>'), ['<svg/>', '<svg><svg/></svg>']);
+for (const broken of ['<svg>', '</svg>', '<svg></svg><script>', '<script>const x="<svg/>";'])
+    assert.throws(() => renderedSvg(broken));
+const good =
+    '<use href="#g0" data-draw="3 0 1 2 -3 4 5 1 6 2048 1 1 0 0 1" transform="matrix(1 0 0 -1 0 0)"/>';
+assert.deepEqual(decodeDraw(good).values, [
+    '0',
+    '1',
+    '2',
+    '-3',
+    '4',
+    '5',
+    '1',
+    '6',
+    '2048',
+    '1',
+    '1',
+    '0',
+    '0',
+    '1',
+]);
+for (const bad of [
+    good.replace('"3 ', '"4 '),
+    good.replace(' -3 ', ' -0 '),
+    good.replace(' 2048 ', ' x '),
+    good.replace(' 0 0 1"', ' 0 1"'),
+    good.replace(' 1 2 ', ' -1 2 '),
+    good.replace(' -3 ', ' -9223372036854775809 '),
+    good.replace('/>', ' extra="0"/>'),
+])
+    assert.throws(() => decodeDraw(bad));
+const source = await fs.readFile('app/native_geometry.js', 'utf8');
+const end = source.indexOf('// Geometry adapter');
+assert(end > 0);
+let allocations = 0;
+const window = {};
+vm.runInNewContext(source.slice(0, end), {
+    window,
+    atob,
+    Uint8Array: new Proxy(Uint8Array, {
+        construct(target, args) {
+            allocations++;
+            return new target(...args);
+        },
+    }),
+});
+const decode = window.litrynDecodePacket;
+// The base line each line's unit had: found in step, so a typed character's lines index nothing,
+// lines an edit inserted or removed move the rest alike, and lines moved far are found by key.
+{
+    let maps = 0;
+    const scope = {};
+    vm.runInNewContext(source.slice(0, end), {
+        window: scope,
+        Map: new Proxy(Map, {
+            construct(target, args) {
+                maps++;
+                return new target(...args);
+            },
+        }),
+    });
+    const lines = (n, f = (i) => 'k' + i) => Array.from({ length: n }, (_, i) => f(i)),
+        none = 0xffffffff,
+        base = lines(5000);
+    const typed = base.map((k, i) => (i === 2500 ? 'new' : k));
+    assert.deepEqual(
+        [...scope.litrynReusedLines(typed, base)],
+        lines(5000, (i) => (i === 2500 ? none : i)),
+    );
+    // Two lines inserted after line 10 and one removed at line 3000.
+    const inserted = [...base.slice(0, 11), 'x', 'y', ...base.slice(11, 3000), ...base.slice(3001)];
+    assert.deepEqual(
+        [...scope.litrynReusedLines(inserted, base)],
+        inserted.map((k) => (k === 'x' || k === 'y' ? none : Number(k.slice(1)))),
+    );
+    assert.equal(maps, 0);
+    // The halves swapped: past many lines not found near, every base line is indexed by key.
+    const swapped = [...base.slice(2500), ...base.slice(0, 2500)];
+    assert.deepEqual(
+        [...scope.litrynReusedLines(swapped, base)],
+        swapped.map((k) => Number(k.slice(1))),
+    );
+    assert.equal(maps, 1);
+}
+// A publication's pages are its units' bytes as they arrived, never copied.
+{
+    const first = Buffer.from([1, 65, 66]),
+        second = Buffer.from([0, 0, 0, 67]),
+        native = {
+            packetEncoding: 'bytes-v1',
+            packetLength: first.length + second.length,
+            packet: null,
+            packetUnits: [
+                { key: 'a', bytes: first },
+                { key: 'b', bytes: second },
+            ],
+        };
+    const made = window.litrynDecodedPages(native);
+    assert.equal(made.size, native.packetLength);
+    assert.equal(made.pages[0], first);
+    assert.equal(made.pages[1], second);
+    assert.throws(() => window.litrynDecodedPages({ ...native, packetLength: 6 }));
+}
+for (const length of [1, 2, 3, 127, 128, 129, 256, 65536, 16000000]) {
+    const expected = Buffer.alloc(length);
+    for (let i = 0; i < length; i++) expected[i] = i % 256;
+    const input = base64Packet(expected);
+    const bytes = new Uint8Array(expected);
+    // Sections give the bytes themselves: they are the packet.
+    assert.equal(decode({ ...input, packetEncoding: 'bytes-v1', packet: bytes }), bytes);
+    assert.deepEqual(Buffer.from(decode(input)), expected);
+    assert.deepEqual(packetOracle(input), expected);
+}
+for (const packet of [null, [], new Uint16Array([255, 1]), new Uint8Array([1]), 'AAA=']) {
+    const before = allocations;
+    assert.throws(() => decode({ packetEncoding: 'bytes-v1', packetLength: 2, packet }), /Invalid/);
+    assert.equal(allocations, before);
+}
+const valid = base64Packet(Buffer.from([0, 0, 65, 66, 0]));
+assert.deepEqual(Buffer.from(decode(valid)), Buffer.from([0, 0, 65, 66, 0]));
+for (const bad of [
+    null,
+    {},
+    { ...valid, packetEncoding: 'hex' },
+    { ...valid, packetLength: 0 },
+    { ...valid, packetLength: 4 },
+    { ...valid, packetLength: 6 },
+    { ...valid, packetLength: 16000001 },
+    { ...valid, packet: 'AA' },
+    { ...valid, packet: 'AA==' },
+    { ...valid, packet: 'AB==' },
+    { ...valid, packet: 'A===' },
+    { ...valid, packet: '!!!!' },
+    { ...valid, packet: 'AA\n=' },
+    { ...valid, packet: 'A'.repeat(16777220) },
+    { ...valid, packet: new Uint8Array([0, 0, 65, 66, 0]) },
+]) {
+    const before = allocations;
+    assert.throws(() => decode(bad), /Invalid native packet encoding/);
+    assert.equal(allocations, before, 'Malformed input must not allocate decoded storage');
+}
+const offsetBacking = new Uint8Array([77, 77, 0, 0, 65, 66, 0, 77]);
+const offsetInput = {
+    packetEncoding: 'bytes-v1',
+    packetLength: 5,
+    packet: offsetBacking.subarray(2, 7),
+};
+assert.deepEqual(Buffer.from(decode(offsetInput)), Buffer.from([0, 0, 65, 66, 0]));
+assert.deepEqual([...offsetBacking], [77, 77, 0, 0, 65, 66, 0, 77]);
+
+// Execute the real geometry owner with a controlled fresh engine. No copied
+// admission/lifetime model: the fake only supplies native calls and linear memory.
+async function geometryCase(kind) {
+    const memory = new WebAssembly.Memory({ initial: 1, maximum: 3 }),
+        events = [],
+        seen = [];
+    let retired = 0,
+        valueReads = 0,
+        mallocs = 0,
+        loads = 0,
+        oldHeap;
+    const expected = Buffer.from([0, 0, 65, 66, 0]),
+        pointer = 32;
+    const engine = {
+        HEAPU8: new Uint8Array(memory.buffer),
+        _litryn_edit_pointer: () => 0,
+        _litryn_edit_frame_pointer: () => 0,
+        _litryn_edit_range: () => 0,
+        _litryn_edit_cell_field: () => 0n,
+        _litryn_inspection_visits: () => 0,
+        _litryn_inspection_count: () => 250000,
+        _litryn_inspection_value: (i) => (++valueReads, i),
+        _litryn_inspection_abi_version: () => inspectionAbi() - (kind === 'abi' ? 1 : 0),
+        _litryn_inspection_generation: () => 1,
+        _malloc(size) {
+            mallocs++;
+            assert.equal(size, expected.length);
+            if (kind === 'malloc-throw') throw Error('malloc fault');
+            if (kind === 'malloc-refuse') return 0;
+            if (kind === 'growth') {
+                oldHeap = this.HEAPU8;
+                memory.grow(1);
+                this.HEAPU8 = new Uint8Array(memory.buffer);
+                assert.equal(oldHeap.byteLength, 0);
+            }
+            this.HEAPU8.fill(173);
+            if (kind === 'bounds') return this.HEAPU8.length - 2;
+            if (kind === 'write')
+                this.HEAPU8.set = () => {
+                    throw Error('write fault');
+                };
+            return pointer;
+        },
+        _free(p) {
+            seen.push(p);
+        },
+        _litryn_inspection_load(p, n) {
+            loads++;
+            assert.equal(p, pointer);
+            assert.equal(n, expected.length);
+            assert.deepEqual(
+                Buffer.from(this.HEAPU8.subarray(p, p + n)),
+                expected,
+                'Complete dirty destination including zero runs',
+            );
+            assert.equal(this.HEAPU8[p - 1], 173);
+            assert.equal(this.HEAPU8[p + n], 173);
+            if (kind === 'load-throw') throw Error('load fault');
+            return kind === 'load-refuse' ? 7 : 0;
+        },
+        _litryn_inspection_identity_field: () => (kind === 'identity' ? 2n : 1n),
+        _litryn_inspection_count_field: () => 0,
+        _litryn_edit_stop_count: () => 4,
+        _litryn_edit_stop_field: (generation, id, field) =>
+            BigInt(
+                field === 0
+                    ? [9, 3, 3, 18446744073709551615n][id]
+                    : field === 7
+                      ? [0, 8, 0, 0][id]
+                      : 0,
+            ),
+        _litryn_inspection_retire() {
+            retired++;
+        },
+    };
+    const data = {
+        publication: '1',
+        evaluation: '1',
+        sourceId: '1',
+        revision: '1',
+        sourceLength: '1',
+        components: [],
+        native: { ...valid, resources: '1' },
+    };
+    if (kind === 'malformed') data.native = { ...base64Packet(Buffer.from([65])), packetLength: 2 };
+    const lifetime = { retired: false };
+    let release;
+    const creation = new Promise((resolve) => {
+        release = resolve;
+    });
+    const parent = {
+            litrynEditorFrame: {
+                createInspectionEngine: () =>
+                    kind === 'retired' ? creation : Promise.resolve(engine),
+            },
+        },
+        ownerWindow = { parent };
+    // The worker writes the reader's interface version in when it embeds the adapter.
+    vm.runInNewContext(source, {
+        LITRYN_INSPECTION_ABI: inspectionAbi(),
+        window: ownerWindow,
+        document: { documentElement: { dataset: { litrynEditor: 'true' } } },
+        performance: { mark: (name) => events.push(name) },
+        atob,
+        Uint8Array,
+    });
+    let owner;
+    const run = () =>
+        ownerWindow.litrynNativeGeometry(data, { querySelectorAll: () => [] }, () => {}, lifetime);
+    const errors = {
+        abi: /version mismatch/,
+        malformed: /Invalid native packet encoding/,
+        'malloc-refuse': /storage refused/,
+        'malloc-throw': /malloc fault/,
+        bounds: /offset is out of bounds/,
+        write: /write fault/,
+        'load-refuse': /import refused \(7\)/,
+        'load-throw': /load fault/,
+        identity: /association mismatch/,
+    };
+    if (errors[kind]) await assert.rejects(run, errors[kind]);
+    else if (kind === 'retired') {
+        const pending = run();
+        lifetime.retired = true;
+        release(engine);
+        owner = await pending;
+    } else owner = await run();
+    const noAllocation = ['abi', 'malformed', 'retired'].includes(kind);
+    assert.equal(mallocs, noAllocation ? 0 : 1, kind);
+    const allocated = !noAllocation && !['malloc-refuse', 'malloc-throw'].includes(kind);
+    assert.deepEqual(
+        seen,
+        allocated ? [kind === 'bounds' ? engine.HEAPU8.length - 2 : pointer] : [],
+        `${kind}: exactly one free`,
+    );
+    assert.equal(
+        loads,
+        ['success', 'growth', 'identity', 'load-refuse', 'load-throw'].includes(kind) ? 1 : 0,
+        kind,
+    );
+    if (kind === 'success' || kind === 'growth') {
+        assert(owner);
+        assert.equal(retired, 0);
+        assert.equal(data.native.packet, null);
+        assert(events.includes('litryn-geometry-owner'));
+        assert.equal(owner.firstEditable(3, 1), 2);
+        assert.equal(owner.firstEditable(4, 4), null);
+        assert.equal(owner.firstEditable(9, 1), 0);
+        for (const args of [
+            [-1, 1],
+            [0, 0],
+            [1, Number.MAX_SAFE_INTEGER],
+            [0.5, 1],
+        ])
+            assert.equal(owner.firstEditable(...args), null);
+        // A query's output is read whole, however many values: 250,000 cells of one range.
+        assert.throws(() => owner.findRanges([[0, 1]]));
+        assert.equal(valueReads, 250000);
+        owner.retire();
+        assert.equal(owner.firstEditable(3, 1), null);
+        owner.retire();
+        assert.equal(retired, 1);
+    } else {
+        assert(!owner);
+        // Only a loaded generation is retired: a failure before the load leaves none.
+        assert.equal(retired >= 1, kind === 'identity', `${kind}: generation retirement`);
+    }
+}
+for (const kind of [
+    'success',
+    'growth',
+    'abi',
+    'malformed',
+    'malloc-refuse',
+    'malloc-throw',
+    'bounds',
+    'write',
+    'load-refuse',
+    'load-throw',
+    'identity',
+    'retired',
+])
+    await geometryCase(kind);
+console.log(
+    'PASS offset bytes, complete preflight and actual geometry growth/allocation/import/retirement',
+);
+// A pending page (PUBLISHING "Update transport"): the real geometry owner over two
+// pages, the second pending, answers a point on it `pending` without a native query, refuses a
+// range with an end on it, and offers no stop on it; the exact page answers as before.
+{
+    const memory = new WebAssembly.Memory({ initial: 1, maximum: 1 }),
+        calls = { point: 0, range: 0 };
+    // Stops 0 and 1 on page 0, stop 2 on page 1; stops 1 and 2 hold target 3, stop 2 first.
+    const stopPages = [0, 0, 1],
+        stopTargets = [9, 3, 3],
+        stopLogical = [0, 8, 0];
+    const engine = {
+        HEAPU8: new Uint8Array(memory.buffer),
+        _litryn_edit_pointer: () => calls.point++,
+        _litryn_edit_frame_pointer: () => calls.point++,
+        _litryn_inspection_point: () => calls.point++,
+        _litryn_inspection_abi_version: () => 14,
+        _litryn_inspection_generation: () => 1,
+        _malloc: () => 32,
+        _free() {},
+        _litryn_inspection_load: () => 0,
+        _litryn_inspection_identity_field: () => 1n,
+        _litryn_inspection_count_field: (generation, field) => (field === 0 ? 2 : 0),
+        _litryn_inspection_page_box_field: (generation, page, field) => (field ? 200n : 100n),
+        _litryn_inspection_page_field: () => 0n,
+        _litryn_edit_stop_count: () => 3,
+        _litryn_edit_stop_field: (generation, id, field) =>
+            BigInt(
+                field === 0
+                    ? stopTargets[id]
+                    : field === 1
+                      ? stopPages[id]
+                      : field === 7
+                        ? stopLogical[id]
+                        : 0,
+            ),
+        // The range keeps its focus (one story): litryn_edit_stop answers it.
+        _litryn_edit_range: (anchor, focus) => (calls.range++, (calls.focus = focus), 0),
+        _litryn_edit_stop: () => calls.focus,
+        _litryn_inspection_visits: () => 0,
+        _litryn_inspection_retire() {},
+    };
+    const element = () => ({
+        attributes: new Map(),
+        dataset: {},
+        children: [],
+        setAttribute(name, value) {
+            this.attributes.set(name, String(value));
+        },
+        getAttribute(name) {
+            return this.attributes.get(name) ?? null;
+        },
+        append(...nodes) {
+            this.children.push(...nodes);
+        },
+        replaceChildren(...nodes) {
+            this.children = nodes;
+        },
+        querySelector() {
+            return null;
+        },
+    });
+    const svgs = [element(), element()];
+    const sections = svgs.map((svg, i) => {
+        const section = element();
+        for (const [name, value] of [
+            ['data-page', i],
+            ['data-resource', '1'],
+            // The pending page's tag is the shown publication's: another size is not compared.
+            ['data-measure', i ? 300 : 100],
+            ['data-extent', 200],
+        ])
+            section.setAttribute(name, value);
+        section.querySelector = () => svg;
+        svg.closest = () => svg;
+        return section;
+    });
+    const ownerWindow = {
+        parent: { litrynEditorFrame: { createInspectionEngine: async () => engine } },
+    };
+    vm.runInNewContext(source, {
+        LITRYN_INSPECTION_ABI: inspectionAbi(),
+        window: ownerWindow,
+        document: {
+            documentElement: { dataset: { litrynEditor: 'true' } },
+            createElementNS: element,
+        },
+        performance: { mark() {} },
+        atob,
+        Uint8Array,
+    });
+    const owner = await ownerWindow.litrynNativeGeometry(
+        {
+            publication: '1',
+            evaluation: '1',
+            sourceId: '1',
+            revision: '1',
+            sourceLength: '1',
+            components: [],
+            native: { ...valid, resources: '1' },
+        },
+        { querySelectorAll: () => sections },
+        () => {},
+        { retired: false, pendingPages: [false, true] },
+    );
+    assert.deepEqual([owner.pagePending(0), owner.pagePending(1)], [false, true]);
+    assert.deepEqual(JSON.parse(JSON.stringify(owner.point({ target: svgs[1] }))), {
+        ids: [],
+        ordinary: false,
+        pending: 1,
+    });
+    assert.equal(calls.point, 0, 'A pending page asks the reader nothing');
+    for (const [anchor, focus] of [
+        [2, 2],
+        [0, 2],
+        [2, 0],
+    ])
+        assert.throws(() => owner.editRange(anchor, focus), /still being laid out/);
+    assert.equal(calls.range, 0, 'A range ending on a pending page is refused before the reader');
+    assert.equal(owner.editRange(0, 1, false).anchorTarget, 9);
+    assert.equal(calls.range, 1);
+    // Stop 2 would be target 3's first; on a pending page it is not offered.
+    assert.equal(owner.firstEditable(3, 1), 1);
+    assert.equal(owner.firstInPageOrder(), 1);
+    owner.retire();
+}
+console.log('PASS a pending page answers no point, range or stop, its exact neighbour as before');
+const directory = temporaryDirectory('litryn-packet-');
+try {
+    const [raw, answers, html] = ['raw', 'answers', 'html'].map((n) => path.join(directory, n));
+    execFileSync(
+        process.argv[2]?.endsWith('litryn_editor_worker')
+            ? path.join(path.dirname(process.argv[2]), 'litryn_native_paint_tests')
+            : process.argv[2] || 'build-editor-prose-native/litryn_native_paint_tests',
+        ['--wrapped-packet', raw, answers, html],
+    );
+    const expected = await fs.readFile(raw),
+        markup = await fs.readFile(html, 'utf8'),
+        data = JSON.parse(markup.match(/<script[^>]*id="snapshot"[^>]*>([\s\S]*?)<\/script>/)[1]);
+    assert.deepEqual(packetOracle(data.native), expected);
+    assert.deepEqual(Buffer.from(flatPacket(decode(data.native))), expected);
+    canonicalSvg(markup);
+    assert(data.native.packet.length < expected.length * 2);
+    console.log(
+        JSON.stringify({
+            test: 'native packet wrapper',
+            rawBytes: expected.length,
+            hexBytes: expected.length * 2,
+            encodedBytes: data.native.packet.length,
+            aggregateBytes: Buffer.byteLength(markup),
+            allocationBeforeValidation: false,
+            packetVersion: expected[3],
+        }),
+    );
+} finally {
+    await fs.rm(directory, { recursive: true, force: true });
+}
