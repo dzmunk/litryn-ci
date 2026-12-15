@@ -1,0 +1,1561 @@
+#include "blocks.h"
+#include <assert.h>
+#include <limits.h>
+#include <string.h>
+
+struct litryn_block
+{
+    size_t references, count, allocation_size;
+    max_align_t alignment;
+    unsigned char data[];
+};
+
+typedef enum block_index_kind
+{
+    BLOCK_INDEX_LEAF,
+    BLOCK_INDEX_INTERNAL
+} block_index_kind;
+
+struct litryn_block_index
+{
+    size_t references, records, views, leaves, nodes;
+    litryn_block_metric total;
+    unsigned char height, kind;
+};
+
+typedef struct block_index_leaf
+{
+    litryn_block_index base;
+    size_t count;
+    litryn_block_view views[LITRYN_BLOCK_VIEW_LEAF_CAPACITY];
+} block_index_leaf;
+
+typedef struct block_index_internal
+{
+    litryn_block_index base;
+    litryn_block_index *left, *right;
+} block_index_internal;
+
+static litryn_block_metric empty_metric(void)
+{
+    const litryn_block_metric metric = {
+        .sum = {0, 0, 0},
+        .minimum = SIZE_MAX,
+    };
+    return metric;
+}
+
+static void count_work(size_t *value, size_t amount)
+{
+    *value = amount > SIZE_MAX - *value ? SIZE_MAX : *value + amount;
+}
+
+static bool add_metric(litryn_block_metric *left, litryn_block_metric right)
+{
+    for (size_t metric = 0; metric < LITRYN_BLOCK_METRICS; ++metric)
+    {
+        if (right.sum[metric] > SIZE_MAX - left->sum[metric])
+        {
+            return false;
+        }
+    }
+    for (size_t metric = 0; metric < LITRYN_BLOCK_METRICS; ++metric)
+    {
+        left->sum[metric] += right.sum[metric];
+    }
+    if (right.minimum < left->minimum)
+    {
+        left->minimum = right.minimum;
+    }
+    return true;
+}
+
+static bool equal_metric(litryn_block_metric left, litryn_block_metric right)
+{
+    if (left.minimum != right.minimum)
+    {
+        return false;
+    }
+    for (size_t metric = 0; metric < LITRYN_BLOCK_METRICS; ++metric)
+    {
+        if (left.sum[metric] != right.sum[metric])
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool same_allocator(litryn_allocator left, litryn_allocator right)
+{
+    return left.user == right.user && left.allocate == right.allocate &&
+           left.deallocate == right.deallocate;
+}
+
+static size_t node_height(const litryn_block_index *node)
+{
+    return node == NULL ? 0 : node->height;
+}
+
+static litryn_result check_retain(litryn_blocks *blocks)
+{
+    if (blocks->fail_retain_countdown == 0)
+    {
+        return LITRYN_OK;
+    }
+    if (blocks->fail_retain_countdown == 1)
+    {
+        blocks->fail_retain_countdown = 0;
+        return LITRYN_ERROR_LIMIT;
+    }
+    --blocks->fail_retain_countdown;
+    return LITRYN_OK;
+}
+
+static litryn_result block_retain(litryn_blocks *blocks, litryn_block *block)
+{
+    const litryn_result status = check_retain(blocks);
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    if (block->references == SIZE_MAX)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    ++block->references;
+    count_work(&blocks->work.payload_retains, 1);
+    return LITRYN_OK;
+}
+
+static void block_release(litryn_allocator allocator, litryn_block *block, litryn_blocks_work *work)
+{
+    assert(block != NULL && block->references != 0);
+    --block->references;
+    count_work(&work->payload_releases, 1);
+    if (block->references == 0)
+    {
+        count_work(&work->payload_blocks_reclaimed, 1);
+        litryn_deallocate(allocator, block, block->allocation_size, _Alignof(litryn_block));
+    }
+}
+
+static litryn_result node_retain(litryn_blocks *blocks, litryn_block_index *node)
+{
+    if (node == NULL)
+    {
+        return LITRYN_OK;
+    }
+    {
+        const litryn_result status = check_retain(blocks);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+    }
+    if (node->references == SIZE_MAX)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    ++node->references;
+    count_work(&blocks->work.index_retains, 1);
+    return LITRYN_OK;
+}
+
+static void node_release(litryn_allocator allocator, litryn_block_index *node,
+                         litryn_blocks_work *work)
+{
+    if (node == NULL)
+    {
+        return;
+    }
+    assert(node->references != 0);
+    --node->references;
+    count_work(&work->index_releases, 1);
+    if (node->references != 0)
+    {
+        return;
+    }
+    count_work(&work->index_nodes_reclaimed, 1);
+    if (node->kind == BLOCK_INDEX_LEAF)
+    {
+        block_index_leaf *leaf = (block_index_leaf *)node;
+        for (size_t index = 0; index < leaf->count; ++index)
+        {
+            block_release(allocator, leaf->views[index].block, work);
+        }
+        litryn_deallocate(allocator, leaf, sizeof(*leaf), _Alignof(block_index_leaf));
+    }
+    else
+    {
+        block_index_internal *internal = (block_index_internal *)node;
+        node_release(allocator, internal->left, work);
+        node_release(allocator, internal->right, work);
+        litryn_deallocate(allocator, internal, sizeof(*internal), _Alignof(block_index_internal));
+    }
+}
+
+static void pending_release(litryn_blocks *blocks)
+{
+    litryn_block_view *views = blocks->pending.data;
+    for (size_t index = 0; index < blocks->pending.length; ++index)
+    {
+        block_release(blocks->allocator, views[index].block, &blocks->work);
+    }
+    blocks->pending.length = 0;
+}
+
+static void pending_discard_capacity(litryn_blocks *blocks)
+{
+    litryn_result status;
+    litryn_vector_destroy(&blocks->pending);
+    status = litryn_vector_init(&blocks->pending, blocks->allocator, sizeof(litryn_block_view),
+                                _Alignof(litryn_block_view));
+    assert(status == LITRYN_OK);
+    (void)status;
+}
+
+static litryn_result leaf_create(litryn_blocks *blocks, const litryn_block_view *source,
+                                 size_t count, block_index_leaf **out)
+{
+    block_index_leaf *leaf = NULL;
+    litryn_result status;
+    if (count == 0 || count > LITRYN_BLOCK_VIEW_LEAF_CAPACITY)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    status = litryn_allocate(blocks->allocator, sizeof(*leaf), _Alignof(block_index_leaf),
+                             (void **)&leaf);
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    memset(leaf, 0, sizeof(*leaf));
+    leaf->base.references = 1;
+    leaf->base.kind = BLOCK_INDEX_LEAF;
+    leaf->base.height = 1;
+    leaf->base.total = empty_metric();
+    for (size_t index = 0; index < count; ++index)
+    {
+        litryn_block_view view = source[index];
+        if (view.count == 0 || view.first > view.block->count ||
+            view.count > view.block->count - view.first ||
+            view.count > SIZE_MAX - leaf->base.records ||
+            !add_metric(&leaf->base.total, view.total))
+        {
+            status = LITRYN_ERROR_INVALID_ARGUMENT;
+            break;
+        }
+        if (leaf->count != 0)
+        {
+            litryn_block_view *previous = &leaf->views[leaf->count - 1];
+            if (previous->block == view.block && previous->first <= SIZE_MAX - previous->count &&
+                previous->first + previous->count == view.first)
+            {
+                if (view.count > SIZE_MAX - previous->count ||
+                    !add_metric(&previous->total, view.total))
+                {
+                    status = LITRYN_ERROR_OVERFLOW;
+                    break;
+                }
+                previous->count += view.count;
+                leaf->base.records += view.count;
+                continue;
+            }
+        }
+        status = block_retain(blocks, view.block);
+        if (status != LITRYN_OK)
+        {
+            break;
+        }
+        leaf->views[leaf->count++] = view;
+        leaf->base.records += view.count;
+    }
+    if (status == LITRYN_OK)
+    {
+        leaf->base.views = leaf->count;
+        leaf->base.leaves = 1;
+        leaf->base.nodes = 1;
+        count_work(&blocks->work.descriptors_created, leaf->count);
+        count_work(&blocks->work.index_nodes_created, 1);
+        *out = leaf;
+    }
+    else
+    {
+        for (size_t index = 0; index < leaf->count; ++index)
+        {
+            block_release(blocks->allocator, leaf->views[index].block, &blocks->work);
+        }
+        litryn_deallocate(blocks->allocator, leaf, sizeof(*leaf), _Alignof(block_index_leaf));
+    }
+    return status;
+}
+
+static litryn_result internal_create_owned(litryn_blocks *blocks, litryn_block_index *left,
+                                           litryn_block_index *right, litryn_block_index **out)
+{
+    block_index_internal *internal = NULL;
+    litryn_result status;
+    litryn_block_metric total;
+    if (left == NULL || right == NULL ||
+        (left->height + 1 < right->height || right->height + 1 < left->height))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (right->records > SIZE_MAX - left->records || right->views > SIZE_MAX - left->views ||
+        right->leaves > SIZE_MAX - left->leaves || left->nodes == SIZE_MAX ||
+        right->nodes > SIZE_MAX - left->nodes - 1 ||
+        (left->height > right->height ? left->height : right->height) == UCHAR_MAX)
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    total = left->total;
+    if (!add_metric(&total, right->total))
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    status = litryn_allocate(blocks->allocator, sizeof(*internal), _Alignof(block_index_internal),
+                             (void **)&internal);
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    *internal = (block_index_internal){0};
+    internal->base.references = 1;
+    internal->base.kind = BLOCK_INDEX_INTERNAL;
+    internal->base.height =
+        (unsigned char)(left->height > right->height ? left->height + 1 : right->height + 1);
+    internal->base.records = left->records + right->records;
+    internal->base.views = left->views + right->views;
+    internal->base.leaves = left->leaves + right->leaves;
+    internal->base.nodes = left->nodes + right->nodes + 1;
+    internal->base.total = total;
+    internal->left = left;
+    internal->right = right;
+    count_work(&blocks->work.index_nodes_created, 1);
+    *out = &internal->base;
+    return LITRYN_OK;
+}
+
+static litryn_result internal_create_borrowed(litryn_blocks *blocks, litryn_block_index *left,
+                                              litryn_block_index *right, litryn_block_index **out)
+{
+    litryn_result status;
+    if (left == NULL || right == NULL)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    status = node_retain(blocks, left);
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    status = node_retain(blocks, right);
+    if (status != LITRYN_OK)
+    {
+        node_release(blocks->allocator, left, &blocks->work);
+        return status;
+    }
+    status = internal_create_owned(blocks, left, right, out);
+    if (status != LITRYN_OK)
+    {
+        node_release(blocks->allocator, right, &blocks->work);
+        node_release(blocks->allocator, left, &blocks->work);
+    }
+    return status;
+}
+
+static litryn_result balance_borrowed(litryn_blocks *blocks, litryn_block_index *left,
+                                      litryn_block_index *right, litryn_block_index **out)
+{
+    const size_t left_height = node_height(left);
+    const size_t right_height = node_height(right);
+    if (left_height <= right_height + 1 && right_height <= left_height + 1)
+    {
+        return internal_create_borrowed(blocks, left, right, out);
+    }
+    if (left_height > right_height + 1)
+    {
+        const block_index_internal *branch = (const block_index_internal *)left;
+        if (node_height(branch->left) >= node_height(branch->right))
+        {
+            litryn_block_index *new_right = NULL;
+            litryn_result status =
+                internal_create_borrowed(blocks, branch->right, right, &new_right);
+            if (status == LITRYN_OK)
+            {
+                status = internal_create_borrowed(blocks, branch->left, new_right, out);
+            }
+            node_release(blocks->allocator, new_right, &blocks->work);
+            return status;
+        }
+        else
+        {
+            const block_index_internal *middle = (const block_index_internal *)branch->right;
+            litryn_block_index *new_left = NULL;
+            litryn_block_index *new_right = NULL;
+            litryn_result status =
+                internal_create_borrowed(blocks, branch->left, middle->left, &new_left);
+            if (status == LITRYN_OK)
+            {
+                status = internal_create_borrowed(blocks, middle->right, right, &new_right);
+            }
+            if (status == LITRYN_OK)
+            {
+                status = internal_create_borrowed(blocks, new_left, new_right, out);
+            }
+            node_release(blocks->allocator, new_right, &blocks->work);
+            node_release(blocks->allocator, new_left, &blocks->work);
+            return status;
+        }
+    }
+    {
+        const block_index_internal *branch = (const block_index_internal *)right;
+        if (node_height(branch->right) >= node_height(branch->left))
+        {
+            litryn_block_index *new_left = NULL;
+            litryn_result status = internal_create_borrowed(blocks, left, branch->left, &new_left);
+            if (status == LITRYN_OK)
+            {
+                status = internal_create_borrowed(blocks, new_left, branch->right, out);
+            }
+            node_release(blocks->allocator, new_left, &blocks->work);
+            return status;
+        }
+        else
+        {
+            const block_index_internal *middle = (const block_index_internal *)branch->left;
+            litryn_block_index *new_left = NULL;
+            litryn_block_index *new_right = NULL;
+            litryn_result status = internal_create_borrowed(blocks, left, middle->left, &new_left);
+            if (status == LITRYN_OK)
+            {
+                status = internal_create_borrowed(blocks, middle->right, branch->right, &new_right);
+            }
+            if (status == LITRYN_OK)
+            {
+                status = internal_create_borrowed(blocks, new_left, new_right, out);
+            }
+            node_release(blocks->allocator, new_right, &blocks->work);
+            node_release(blocks->allocator, new_left, &blocks->work);
+            return status;
+        }
+    }
+}
+
+static litryn_result join_nodes(litryn_blocks *blocks, litryn_block_index *left,
+                                litryn_block_index *right, litryn_block_index **out)
+{
+    litryn_result status;
+    count_work(&blocks->work.index_nodes_visited, 1);
+    if (left == NULL || right == NULL)
+    {
+        litryn_block_index *node = left == NULL ? right : left;
+        status = node_retain(blocks, node);
+        if (status == LITRYN_OK)
+        {
+            *out = node;
+        }
+        return status;
+    }
+    if (left->kind == BLOCK_INDEX_LEAF && right->kind == BLOCK_INDEX_LEAF &&
+        left->views + right->views <= LITRYN_BLOCK_VIEW_LEAF_CAPACITY)
+    {
+        litryn_block_view views[LITRYN_BLOCK_VIEW_LEAF_CAPACITY];
+        const block_index_leaf *a = (const block_index_leaf *)left;
+        const block_index_leaf *b = (const block_index_leaf *)right;
+        memcpy(views, a->views, a->count * sizeof(views[0]));
+        memcpy(views + a->count, b->views, b->count * sizeof(views[0]));
+        block_index_leaf *leaf = NULL;
+        status = leaf_create(blocks, views, a->count + b->count, &leaf);
+        if (status == LITRYN_OK)
+        {
+            *out = &leaf->base;
+        }
+        return status;
+    }
+    if (left->height > right->height + 1)
+    {
+        const block_index_internal *branch = (const block_index_internal *)left;
+        litryn_block_index *joined = NULL;
+        status = join_nodes(blocks, branch->right, right, &joined);
+        if (status == LITRYN_OK)
+        {
+            status = balance_borrowed(blocks, branch->left, joined, out);
+        }
+        node_release(blocks->allocator, joined, &blocks->work);
+        return status;
+    }
+    if (right->height > left->height + 1)
+    {
+        const block_index_internal *branch = (const block_index_internal *)right;
+        litryn_block_index *joined = NULL;
+        status = join_nodes(blocks, left, branch->left, &joined);
+        if (status == LITRYN_OK)
+        {
+            status = balance_borrowed(blocks, joined, branch->right, out);
+        }
+        node_release(blocks->allocator, joined, &blocks->work);
+        return status;
+    }
+    return internal_create_borrowed(blocks, left, right, out);
+}
+
+static litryn_result build_views(litryn_blocks *blocks, const litryn_block_view *views,
+                                 size_t count, litryn_block_index **out)
+{
+    if (count <= LITRYN_BLOCK_VIEW_LEAF_CAPACITY)
+    {
+        block_index_leaf *leaf = NULL;
+        const litryn_result status = leaf_create(blocks, views, count, &leaf);
+        if (status == LITRYN_OK)
+        {
+            *out = &leaf->base;
+        }
+        return status;
+    }
+    {
+        const size_t leaf_count = (count - 1) / LITRYN_BLOCK_VIEW_LEAF_CAPACITY + 1;
+        const size_t left_leaves = leaf_count / 2;
+        const size_t left_count = left_leaves * LITRYN_BLOCK_VIEW_LEAF_CAPACITY;
+        litryn_block_index *left = NULL;
+        litryn_block_index *right = NULL;
+        litryn_block_index *root = NULL;
+        litryn_result status = build_views(blocks, views, left_count, &left);
+        if (status == LITRYN_OK)
+        {
+            status = build_views(blocks, views + left_count, count - left_count, &right);
+        }
+        if (status == LITRYN_OK)
+        {
+            status = internal_create_owned(blocks, left, right, &root);
+        }
+        if (status == LITRYN_OK)
+        {
+            left = NULL;
+            right = NULL;
+            *out = root;
+        }
+        node_release(blocks->allocator, right, &blocks->work);
+        node_release(blocks->allocator, left, &blocks->work);
+        return status;
+    }
+}
+
+static litryn_result sliced_view(litryn_blocks *blocks, const litryn_block_view *source,
+                                 size_t skip, size_t count, litryn_block_view *out)
+{
+    litryn_block_view view = *source;
+    if (skip > source->count || count == 0 || count > source->count - skip)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    view.first += skip;
+    view.count = count;
+    if (skip != 0 || count != source->count)
+    {
+        view.total = empty_metric();
+        for (size_t index = 0; index < count; ++index)
+        {
+            const litryn_block_metric metric =
+                blocks->measure(view.block->data + (view.first + index) * blocks->entry_size);
+            if (!add_metric(&view.total, metric))
+            {
+                return LITRYN_ERROR_OVERFLOW;
+            }
+            count_work(&blocks->work.boundary_records_measured, 1);
+        }
+    }
+    *out = view;
+    return LITRYN_OK;
+}
+
+static litryn_result slice_leaf(litryn_blocks *blocks, const block_index_leaf *leaf, size_t first,
+                                size_t count, litryn_block_index **out)
+{
+    litryn_block_view selected[LITRYN_BLOCK_VIEW_LEAF_CAPACITY];
+    const size_t range_start = first;
+    const size_t range_end = first + count;
+    size_t selected_count = 0;
+    size_t base = 0;
+    litryn_result status = LITRYN_OK;
+    for (size_t index = 0; index < leaf->count && base < range_end; ++index)
+    {
+        const litryn_block_view *view = &leaf->views[index];
+        const size_t end = base + view->count;
+        count_work(&blocks->work.descriptors_visited, 1);
+        if (range_start < end && base < range_end)
+        {
+            const size_t start = range_start > base ? range_start : base;
+            const size_t stop = range_end < end ? range_end : end;
+            const size_t skip = start - base;
+            const size_t take = stop - start;
+            status = sliced_view(blocks, view, skip, take, &selected[selected_count++]);
+            if (status != LITRYN_OK)
+            {
+                break;
+            }
+        }
+        base = end;
+    }
+    if (status == LITRYN_OK && selected_count == 0)
+    {
+        status = LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (status == LITRYN_OK)
+    {
+        block_index_leaf *copy = NULL;
+        status = leaf_create(blocks, selected, selected_count, &copy);
+        if (status == LITRYN_OK)
+        {
+            *out = &copy->base;
+        }
+    }
+    return status;
+}
+
+static litryn_result slice_node(litryn_blocks *blocks, litryn_block_index *node, size_t first,
+                                size_t count, litryn_block_index **out)
+{
+    count_work(&blocks->work.index_nodes_visited, 1);
+    if (first > node->records || count == 0 || count > node->records - first)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (first == 0 && count == node->records)
+    {
+        const litryn_result status = node_retain(blocks, node);
+        if (status == LITRYN_OK)
+        {
+            count_work(&blocks->work.shared_subtrees, 1);
+            *out = node;
+        }
+        return status;
+    }
+    if (node->kind == BLOCK_INDEX_LEAF)
+    {
+        return slice_leaf(blocks, (const block_index_leaf *)node, first, count, out);
+    }
+    {
+        const block_index_internal *internal = (const block_index_internal *)node;
+        const size_t left_count = internal->left->records;
+        if (first + count <= left_count)
+        {
+            return slice_node(blocks, internal->left, first, count, out);
+        }
+        if (first >= left_count)
+        {
+            return slice_node(blocks, internal->right, first - left_count, count, out);
+        }
+        {
+            litryn_block_index *left = NULL;
+            litryn_block_index *right = NULL;
+            litryn_block_index *joined = NULL;
+            const size_t left_take = left_count - first;
+            litryn_result status = slice_node(blocks, internal->left, first, left_take, &left);
+            if (status == LITRYN_OK)
+            {
+                status = slice_node(blocks, internal->right, 0, count - left_take, &right);
+            }
+            if (status == LITRYN_OK)
+            {
+                status = join_nodes(blocks, left, right, &joined);
+            }
+            if (status == LITRYN_OK)
+            {
+                *out = joined;
+            }
+            node_release(blocks->allocator, right, &blocks->work);
+            node_release(blocks->allocator, left, &blocks->work);
+            return status;
+        }
+    }
+}
+
+litryn_result litryn_blocks_init(litryn_blocks *blocks, litryn_allocator allocator,
+                                 size_t entry_size, litryn_block_measure measure)
+{
+    if (blocks == NULL)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *blocks = (litryn_blocks){0};
+    blocks->allocator = allocator;
+    blocks->entry_size = entry_size;
+    blocks->measure = measure;
+    if (entry_size == 0 || measure == NULL ||
+        entry_size > (SIZE_MAX - sizeof(litryn_block)) / LITRYN_BLOCK_CAPACITY)
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    return litryn_vector_init(&blocks->pending, allocator, sizeof(litryn_block_view),
+                              _Alignof(litryn_block_view));
+}
+
+void litryn_blocks_destroy(litryn_blocks *blocks)
+{
+    if (blocks == NULL)
+    {
+        return;
+    }
+    node_release(blocks->allocator, blocks->root, &blocks->work);
+    blocks->root = NULL;
+    pending_release(blocks);
+    litryn_vector_destroy(&blocks->pending);
+    blocks->count = 0;
+    memset(blocks->total, 0, sizeof(blocks->total));
+}
+
+litryn_result litryn_blocks_finish(litryn_blocks *blocks)
+{
+    litryn_block_index *piece = NULL;
+    litryn_block_index *combined = NULL;
+    litryn_result status;
+    if (blocks == NULL)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (blocks->pending.length == 0)
+    {
+        return LITRYN_OK;
+    }
+    status = build_views(blocks, blocks->pending.data, blocks->pending.length, &piece);
+    if (status == LITRYN_OK)
+    {
+        status = join_nodes(blocks, blocks->root, piece, &combined);
+    }
+    if (status == LITRYN_OK)
+    {
+        node_release(blocks->allocator, blocks->root, &blocks->work);
+        blocks->root = combined;
+        combined = NULL;
+        pending_release(blocks);
+        pending_discard_capacity(blocks);
+    }
+    node_release(blocks->allocator, combined, &blocks->work);
+    node_release(blocks->allocator, piece, &blocks->work);
+    return status;
+}
+
+litryn_result litryn_blocks_append(litryn_blocks *blocks, const void *entry)
+{
+    litryn_block_view *last;
+    litryn_block_metric metric;
+    litryn_result status;
+    if (blocks == NULL || entry == NULL)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    last = blocks->pending.length == 0
+               ? NULL
+               : &((litryn_block_view *)blocks->pending.data)[blocks->pending.length - 1];
+    metric = blocks->measure(entry);
+    if (blocks->count == SIZE_MAX)
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    for (size_t index = 0; index < LITRYN_BLOCK_METRICS; ++index)
+    {
+        if (metric.sum[index] > SIZE_MAX - blocks->total[index])
+        {
+            return LITRYN_ERROR_OVERFLOW;
+        }
+    }
+    if (last != NULL && last->first == 0 && last->count == last->block->count &&
+        last->block->references == 1 && last->block->count < LITRYN_BLOCK_CAPACITY)
+    {
+        litryn_block *block = last->block;
+        memcpy(block->data + block->count * blocks->entry_size, entry, blocks->entry_size);
+        ++block->count;
+        ++last->count;
+        ++blocks->count;
+        {
+            const bool added = add_metric(&last->total, metric);
+            assert(added);
+            (void)added;
+        }
+        for (size_t index = 0; index < LITRYN_BLOCK_METRICS; ++index)
+        {
+            blocks->total[index] += metric.sum[index];
+        }
+        count_work(&blocks->work.payload_records_appended, 1);
+        return LITRYN_OK;
+    }
+    {
+        litryn_block *block = NULL;
+        const size_t allocation_size =
+            sizeof(litryn_block) + LITRYN_BLOCK_CAPACITY * blocks->entry_size;
+        litryn_block_view view = {0};
+        status = litryn_allocate(blocks->allocator, allocation_size, _Alignof(litryn_block),
+                                 (void **)&block);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        block->references = 1;
+        block->count = 1;
+        block->allocation_size = allocation_size;
+        memcpy(block->data, entry, blocks->entry_size);
+        view.block = block;
+        view.count = 1;
+        view.total = metric;
+        status = litryn_vector_append(&blocks->pending, &view, 1);
+        if (status != LITRYN_OK)
+        {
+            litryn_deallocate(blocks->allocator, block, allocation_size, _Alignof(litryn_block));
+            return status;
+        }
+    }
+    ++blocks->count;
+    count_work(&blocks->work.payload_records_appended, 1);
+    for (size_t index = 0; index < LITRYN_BLOCK_METRICS; ++index)
+    {
+        blocks->total[index] += metric.sum[index];
+    }
+    return LITRYN_OK;
+}
+
+bool litryn_blocks_can_share(const litryn_blocks *blocks, const litryn_blocks *old)
+{
+    return blocks != NULL && old != NULL && blocks != old &&
+           same_allocator(blocks->allocator, old->allocator) &&
+           blocks->entry_size == old->entry_size && blocks->measure == old->measure;
+}
+
+litryn_result litryn_blocks_share(litryn_blocks *blocks, const litryn_blocks *old, size_t first,
+                                  size_t count)
+{
+    litryn_block_index *piece = NULL;
+    litryn_block_index *combined = NULL;
+    litryn_result status;
+    if (blocks == NULL || old == NULL || blocks == old ||
+        !same_allocator(blocks->allocator, old->allocator) ||
+        blocks->entry_size != old->entry_size || blocks->measure != old->measure ||
+        old->pending.length != 0 || first > old->count || count > old->count - first)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    status = litryn_blocks_finish(blocks);
+    if (status != LITRYN_OK || count == 0)
+    {
+        return status;
+    }
+    status = slice_node(blocks, old->root, first, count, &piece);
+    if (status == LITRYN_OK)
+    {
+        status = join_nodes(blocks, blocks->root, piece, &combined);
+    }
+    if (status == LITRYN_OK)
+    {
+        node_release(blocks->allocator, blocks->root, &blocks->work);
+        blocks->root = combined;
+        combined = NULL;
+        blocks->count = blocks->root->records;
+        memcpy(blocks->total, blocks->root->total.sum, sizeof(blocks->total));
+    }
+    node_release(blocks->allocator, combined, &blocks->work);
+    node_release(blocks->allocator, piece, &blocks->work);
+    return status;
+}
+
+static void count_optional(size_t *value, size_t amount)
+{
+    if (value != NULL)
+    {
+        count_work(value, amount);
+    }
+}
+
+static const block_index_leaf *leaf_at(const litryn_blocks *blocks, size_t index, size_t *within,
+                                       size_t *views_before, litryn_blocks_work *work)
+{
+    const litryn_block_index *node = blocks->root;
+    size_t view_prefix = 0;
+    assert(blocks->pending.length == 0 && index < blocks->count);
+    while (node->kind == BLOCK_INDEX_INTERNAL)
+    {
+        const block_index_internal *internal = (const block_index_internal *)node;
+        count_optional(work == NULL ? NULL : &work->query_index_nodes, 1);
+        if (index < internal->left->records)
+        {
+            node = internal->left;
+        }
+        else
+        {
+            index -= internal->left->records;
+            view_prefix += internal->left->views;
+            node = internal->right;
+        }
+    }
+    count_optional(work == NULL ? NULL : &work->query_index_nodes, 1);
+    *within = index;
+    if (views_before != NULL)
+    {
+        *views_before = view_prefix;
+    }
+    return (const block_index_leaf *)node;
+}
+
+const void *litryn_blocks_get(const litryn_blocks *blocks, size_t index)
+{
+    return litryn_blocks_get_counted(blocks, index, NULL);
+}
+
+const void *litryn_blocks_get_counted(const litryn_blocks *blocks, size_t index,
+                                      litryn_blocks_work *work)
+{
+    size_t within;
+    const block_index_leaf *leaf = leaf_at(blocks, index, &within, NULL, work);
+    for (size_t view_index = 0; view_index < leaf->count; ++view_index)
+    {
+        const litryn_block_view *view = &leaf->views[view_index];
+        count_optional(work == NULL ? NULL : &work->query_descriptors, 1);
+        if (within < view->count)
+        {
+            return view->block->data + (view->first + within) * blocks->entry_size;
+        }
+        within -= view->count;
+    }
+    assert(false);
+    return NULL;
+}
+
+void litryn_blocks_prefix(const litryn_blocks *blocks, size_t index,
+                          size_t prefix[LITRYN_BLOCK_METRICS])
+{
+    litryn_blocks_prefix_counted(blocks, index, prefix, NULL);
+}
+
+void litryn_blocks_prefix_counted(const litryn_blocks *blocks, size_t index,
+                                  size_t prefix[LITRYN_BLOCK_METRICS], litryn_blocks_work *work)
+{
+    const litryn_block_index *node = blocks->root;
+    memset(prefix, 0, LITRYN_BLOCK_METRICS * sizeof(prefix[0]));
+    assert(blocks->pending.length == 0 && index <= blocks->count);
+    if (index == blocks->count)
+    {
+        memcpy(prefix, blocks->total, sizeof(blocks->total));
+        return;
+    }
+    while (node->kind == BLOCK_INDEX_INTERNAL)
+    {
+        const block_index_internal *internal = (const block_index_internal *)node;
+        count_optional(work == NULL ? NULL : &work->query_index_nodes, 1);
+        if (index < internal->left->records)
+        {
+            node = internal->left;
+        }
+        else
+        {
+            index -= internal->left->records;
+            for (size_t metric = 0; metric < LITRYN_BLOCK_METRICS; ++metric)
+            {
+                prefix[metric] += internal->left->total.sum[metric];
+            }
+            node = internal->right;
+        }
+    }
+    {
+        const block_index_leaf *leaf = (const block_index_leaf *)node;
+        count_optional(work == NULL ? NULL : &work->query_index_nodes, 1);
+        for (size_t view_index = 0; view_index < leaf->count; ++view_index)
+        {
+            const litryn_block_view *view = &leaf->views[view_index];
+            count_optional(work == NULL ? NULL : &work->query_descriptors, 1);
+            if (index < view->count)
+            {
+                for (size_t entry = 0; entry < index; ++entry)
+                {
+                    const litryn_block_metric metric = blocks->measure(
+                        view->block->data + (view->first + entry) * blocks->entry_size);
+                    count_optional(work == NULL ? NULL : &work->query_records_measured, 1);
+                    for (size_t k = 0; k < LITRYN_BLOCK_METRICS; ++k)
+                    {
+                        prefix[k] += metric.sum[k];
+                    }
+                }
+                return;
+            }
+            index -= view->count;
+            for (size_t metric = 0; metric < LITRYN_BLOCK_METRICS; ++metric)
+            {
+                prefix[metric] += view->total.sum[metric];
+            }
+        }
+    }
+    assert(false);
+}
+
+size_t litryn_blocks_find(const litryn_blocks *blocks, size_t metric_index, size_t unit)
+{
+    return litryn_blocks_find_counted(blocks, metric_index, unit, NULL);
+}
+
+size_t litryn_blocks_find_counted(const litryn_blocks *blocks, size_t metric_index, size_t unit,
+                                  litryn_blocks_work *work)
+{
+    const litryn_block_index *node = blocks->root;
+    size_t record_prefix = 0;
+    assert(blocks->pending.length == 0 && metric_index < LITRYN_BLOCK_METRICS &&
+           unit <= blocks->total[metric_index]);
+    if (unit == blocks->total[metric_index])
+    {
+        return blocks->count;
+    }
+    while (node->kind == BLOCK_INDEX_INTERNAL)
+    {
+        const block_index_internal *internal = (const block_index_internal *)node;
+        count_optional(work == NULL ? NULL : &work->query_index_nodes, 1);
+        if (internal->left->total.sum[metric_index] > unit)
+        {
+            node = internal->left;
+        }
+        else
+        {
+            unit -= internal->left->total.sum[metric_index];
+            record_prefix += internal->left->records;
+            node = internal->right;
+        }
+    }
+    {
+        const block_index_leaf *leaf = (const block_index_leaf *)node;
+        count_optional(work == NULL ? NULL : &work->query_index_nodes, 1);
+        for (size_t view_index = 0; view_index < leaf->count; ++view_index)
+        {
+            const litryn_block_view *view = &leaf->views[view_index];
+            count_optional(work == NULL ? NULL : &work->query_descriptors, 1);
+            if (view->total.sum[metric_index] > unit)
+            {
+                for (size_t entry = 0; entry < view->count; ++entry)
+                {
+                    const litryn_block_metric metric = blocks->measure(
+                        view->block->data + (view->first + entry) * blocks->entry_size);
+                    count_optional(work == NULL ? NULL : &work->query_records_measured, 1);
+                    if (unit < metric.sum[metric_index])
+                    {
+                        return record_prefix + entry;
+                    }
+                    unit -= metric.sum[metric_index];
+                }
+            }
+            else
+            {
+                unit -= view->total.sum[metric_index];
+            }
+            record_prefix += view->count;
+        }
+    }
+    assert(false);
+    return blocks->count;
+}
+
+static bool previous_minimum(const litryn_blocks *blocks, const litryn_block_index *node,
+                             size_t base, size_t before, size_t ceiling, size_t *out,
+                             litryn_blocks_work *work)
+{
+    count_optional(work == NULL ? NULL : &work->query_index_nodes, 1);
+    if (before == 0 || node->total.minimum >= ceiling)
+    {
+        return false;
+    }
+    if (node->kind == BLOCK_INDEX_INTERNAL)
+    {
+        const block_index_internal *internal = (const block_index_internal *)node;
+        const size_t left_count = internal->left->records;
+        if (before > left_count && previous_minimum(blocks, internal->right, base + left_count,
+                                                    before - left_count, ceiling, out, work))
+        {
+            return true;
+        }
+        return previous_minimum(blocks, internal->left, base,
+                                before < left_count ? before : left_count, ceiling, out, work);
+    }
+    {
+        const block_index_leaf *leaf = (const block_index_leaf *)node;
+        size_t view_bases[LITRYN_BLOCK_VIEW_LEAF_CAPACITY];
+        size_t view_base = 0;
+        for (size_t view_index = 0; view_index < leaf->count; ++view_index)
+        {
+            view_bases[view_index] = view_base;
+            view_base += leaf->views[view_index].count;
+        }
+        for (size_t view_index = leaf->count; view_index != 0; --view_index)
+        {
+            const size_t index = view_index - 1;
+            const litryn_block_view *view = &leaf->views[index];
+            count_optional(work == NULL ? NULL : &work->query_descriptors, 1);
+            view_base = view_bases[index];
+            if (view_base < before && view->total.minimum < ceiling)
+            {
+                size_t take = before - view_base;
+                if (take > view->count)
+                {
+                    take = view->count;
+                }
+                for (size_t entry = take; entry != 0; --entry)
+                {
+                    const litryn_block_metric metric = blocks->measure(
+                        view->block->data + (view->first + entry - 1) * blocks->entry_size);
+                    count_optional(work == NULL ? NULL : &work->query_records_measured, 1);
+                    if (metric.minimum < ceiling)
+                    {
+                        *out = base + view_base + entry - 1;
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
+size_t litryn_blocks_find_previous_minimum(const litryn_blocks *blocks, size_t before,
+                                           size_t ceiling)
+{
+    return litryn_blocks_find_previous_minimum_counted(blocks, before, ceiling, NULL);
+}
+
+size_t litryn_blocks_find_previous_minimum_counted(const litryn_blocks *blocks, size_t before,
+                                                   size_t ceiling, litryn_blocks_work *work)
+{
+    size_t result = SIZE_MAX;
+    assert(blocks != NULL && blocks->pending.length == 0 && before <= blocks->count);
+    if (blocks->root != NULL)
+    {
+        (void)previous_minimum(blocks, blocks->root, 0, before, ceiling, &result, work);
+    }
+    return result;
+}
+
+static size_t view_ordinal(const litryn_blocks *blocks, size_t index)
+{
+    size_t within;
+    size_t views_before;
+    const block_index_leaf *leaf = leaf_at(blocks, index, &within, &views_before, NULL);
+    for (size_t view_index = 0; view_index < leaf->count; ++view_index)
+    {
+        if (within < leaf->views[view_index].count)
+        {
+            return views_before + view_index;
+        }
+        within -= leaf->views[view_index].count;
+    }
+    assert(false);
+    return SIZE_MAX;
+}
+
+size_t litryn_blocks_range_views(const litryn_blocks *blocks, size_t first, size_t count)
+{
+    return count == 0 ? 0
+                      : view_ordinal(blocks, first + count - 1) - view_ordinal(blocks, first) + 1;
+}
+
+size_t litryn_blocks_view_count(const litryn_blocks *blocks)
+{
+    assert(blocks != NULL && blocks->pending.length == 0);
+    return blocks->root == NULL ? 0 : blocks->root->views;
+}
+
+static litryn_result litryn_blocks_cursor_begin_counted(const litryn_blocks *blocks, size_t index,
+                                                        litryn_blocks_cursor *cursor,
+                                                        litryn_blocks_work *work)
+{
+    const litryn_block_index *node;
+    if (blocks == NULL || cursor == NULL || blocks->pending.length != 0 || index > blocks->count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *cursor = (litryn_blocks_cursor){0};
+    cursor->blocks = blocks;
+    cursor->index = index;
+    cursor->work = work;
+    if (index == blocks->count)
+    {
+        return LITRYN_OK;
+    }
+    node = blocks->root;
+    while (node->kind == BLOCK_INDEX_INTERNAL)
+    {
+        const block_index_internal *internal = (const block_index_internal *)node;
+        count_optional(work == NULL ? NULL : &work->query_index_nodes, 1);
+        if (cursor->depth == LITRYN_BLOCK_CURSOR_DEPTH)
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        cursor->path[cursor->depth++] = node;
+        if (index < internal->left->records)
+        {
+            node = internal->left;
+        }
+        else
+        {
+            index -= internal->left->records;
+            node = internal->right;
+        }
+    }
+    cursor->leaf = node;
+    count_optional(work == NULL ? NULL : &work->query_index_nodes, 1);
+    {
+        const block_index_leaf *leaf = (const block_index_leaf *)node;
+        for (size_t view = 0; view < leaf->count; ++view)
+        {
+            count_optional(work == NULL ? NULL : &work->query_descriptors, 1);
+            if (index < leaf->views[view].count)
+            {
+                cursor->view = view;
+                cursor->offset = index;
+                return LITRYN_OK;
+            }
+            index -= leaf->views[view].count;
+        }
+    }
+    return LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+litryn_result litryn_blocks_cursor_begin(const litryn_blocks *blocks, size_t index,
+                                         litryn_blocks_cursor *cursor)
+{
+    return litryn_blocks_cursor_begin_counted(blocks, index, cursor, NULL);
+}
+
+const void *litryn_blocks_cursor_get(const litryn_blocks_cursor *cursor)
+{
+    const block_index_leaf *leaf;
+    const litryn_block_view *view;
+    if (cursor == NULL || cursor->leaf == NULL || cursor->index >= cursor->blocks->count)
+    {
+        return NULL;
+    }
+    leaf = (const block_index_leaf *)cursor->leaf;
+    view = &leaf->views[cursor->view];
+    return view->block->data + (view->first + cursor->offset) * cursor->blocks->entry_size;
+}
+
+bool litryn_blocks_cursor_next(litryn_blocks_cursor *cursor)
+{
+    const block_index_leaf *leaf;
+    const litryn_block_index *child;
+    if (cursor == NULL || cursor->leaf == NULL || cursor->index + 1 >= cursor->blocks->count)
+    {
+        if (cursor != NULL && cursor->blocks != NULL)
+        {
+            cursor->index = cursor->blocks->count;
+            cursor->leaf = NULL;
+        }
+        return false;
+    }
+    ++cursor->index;
+    leaf = (const block_index_leaf *)cursor->leaf;
+    if (++cursor->offset < leaf->views[cursor->view].count)
+    {
+        return true;
+    }
+    cursor->offset = 0;
+    if (++cursor->view < leaf->count)
+    {
+        count_optional(cursor->work == NULL ? NULL : &cursor->work->query_descriptors, 1);
+        return true;
+    }
+    child = cursor->leaf;
+    while (cursor->depth != 0)
+    {
+        const block_index_internal *parent =
+            (const block_index_internal *)cursor->path[cursor->depth - 1];
+        count_optional(cursor->work == NULL ? NULL : &cursor->work->query_index_nodes, 1);
+        if (parent->left == child)
+        {
+            const litryn_block_index *node = parent->right;
+            while (node->kind == BLOCK_INDEX_INTERNAL)
+            {
+                const block_index_internal *internal = (const block_index_internal *)node;
+                if (cursor->depth == LITRYN_BLOCK_CURSOR_DEPTH)
+                {
+                    return false;
+                }
+                cursor->path[cursor->depth++] = node;
+                count_optional(cursor->work == NULL ? NULL : &cursor->work->query_index_nodes, 1);
+                node = internal->left;
+            }
+            cursor->leaf = node;
+            cursor->view = 0;
+            count_optional(cursor->work == NULL ? NULL : &cursor->work->query_index_nodes, 1);
+            count_optional(cursor->work == NULL ? NULL : &cursor->work->query_descriptors, 1);
+            return true;
+        }
+        --cursor->depth;
+        child = &parent->base;
+    }
+    cursor->leaf = NULL;
+    return false;
+}
+
+litryn_result litryn_blocks_copy(litryn_blocks *blocks, const litryn_blocks *old, size_t first,
+                                 size_t count)
+{
+    litryn_blocks_cursor cursor;
+    litryn_result status;
+    if (blocks == NULL || old == NULL || blocks == old || blocks->entry_size != old->entry_size ||
+        old->pending.length != 0 || first > old->count || count > old->count - first)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (count == 0)
+    {
+        return LITRYN_OK;
+    }
+    status = litryn_blocks_cursor_begin_counted(old, first, &cursor, &blocks->work);
+    for (size_t index = 0; status == LITRYN_OK && index < count; ++index)
+    {
+        status = litryn_blocks_append(blocks, litryn_blocks_cursor_get(&cursor));
+        if (status == LITRYN_OK)
+        {
+            count_work(&blocks->work.payload_records_copied, 1);
+        }
+        if (index + 1 < count && !litryn_blocks_cursor_next(&cursor))
+        {
+            status = LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    return status;
+}
+
+litryn_result litryn_blocks_index_info_get(const litryn_blocks *blocks,
+                                           litryn_blocks_index_info *out)
+{
+    if (blocks == NULL || out == NULL || blocks->pending.length != 0)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out = (litryn_blocks_index_info){0};
+    if (blocks->root != NULL)
+    {
+        out->records = blocks->root->records;
+        out->views = blocks->root->views;
+        out->leaves = blocks->root->leaves;
+        out->nodes = blocks->root->nodes;
+        out->height = blocks->root->height;
+        if (out->leaves > SIZE_MAX / LITRYN_BLOCK_VIEW_LEAF_CAPACITY)
+        {
+            return LITRYN_ERROR_OVERFLOW;
+        }
+        out->unused_view_slots = out->leaves * LITRYN_BLOCK_VIEW_LEAF_CAPACITY - out->views;
+    }
+    return LITRYN_OK;
+}
+
+static litryn_result check_node(const litryn_blocks *blocks, const litryn_block_index *node,
+                                litryn_block_metric *total, size_t *records, size_t *views,
+                                size_t *leaves, size_t *nodes, size_t *height,
+                                litryn_blocks_work *work)
+{
+    count_optional(work == NULL ? NULL : &work->validation_index_nodes, 1);
+    if (node == NULL || node->references == 0)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (node->kind == BLOCK_INDEX_LEAF)
+    {
+        const block_index_leaf *leaf = (const block_index_leaf *)node;
+        litryn_block_metric measured = empty_metric();
+        size_t record_count = 0;
+        if (leaf->count == 0 || leaf->count > LITRYN_BLOCK_VIEW_LEAF_CAPACITY || node->height != 1)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        for (size_t index = 0; index < leaf->count; ++index)
+        {
+            const litryn_block_view *view = &leaf->views[index];
+            litryn_block_metric view_total = empty_metric();
+            count_optional(work == NULL ? NULL : &work->validation_descriptors, 1);
+            if (view->block == NULL || view->block->references == 0 || view->count == 0 ||
+                view->first > view->block->count || view->count > view->block->count - view->first)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            for (size_t entry = 0; entry < view->count; ++entry)
+            {
+                count_optional(work == NULL ? NULL : &work->validation_records, 1);
+                if (!add_metric(&view_total,
+                                blocks->measure(view->block->data +
+                                                (view->first + entry) * blocks->entry_size)))
+                {
+                    return LITRYN_ERROR_OVERFLOW;
+                }
+            }
+            if (!equal_metric(view_total, view->total) || view->count > SIZE_MAX - record_count ||
+                !add_metric(&measured, view_total))
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            record_count += view->count;
+        }
+        *total = measured;
+        *records = record_count;
+        *views = leaf->count;
+        *leaves = 1;
+        *nodes = 1;
+        *height = 1;
+    }
+    else if (node->kind == BLOCK_INDEX_INTERNAL)
+    {
+        const block_index_internal *internal = (const block_index_internal *)node;
+        litryn_block_metric left_total;
+        litryn_block_metric right_total;
+        size_t left_records;
+        size_t right_records;
+        size_t left_views;
+        size_t right_views;
+        size_t left_leaves;
+        size_t right_leaves;
+        size_t left_nodes;
+        size_t right_nodes;
+        size_t left_height;
+        size_t right_height;
+        litryn_result status =
+            check_node(blocks, internal->left, &left_total, &left_records, &left_views,
+                       &left_leaves, &left_nodes, &left_height, work);
+        if (status == LITRYN_OK)
+        {
+            status = check_node(blocks, internal->right, &right_total, &right_records, &right_views,
+                                &right_leaves, &right_nodes, &right_height, work);
+        }
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (left_height > right_height + 1 || right_height > left_height + 1 ||
+            right_records > SIZE_MAX - left_records || right_views > SIZE_MAX - left_views ||
+            right_leaves > SIZE_MAX - left_leaves || left_nodes == SIZE_MAX ||
+            right_nodes > SIZE_MAX - left_nodes - 1 || !add_metric(&left_total, right_total))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        *total = left_total;
+        *records = left_records + right_records;
+        *views = left_views + right_views;
+        *leaves = left_leaves + right_leaves;
+        *nodes = left_nodes + right_nodes + 1;
+        *height = (left_height > right_height ? left_height : right_height) + 1;
+    }
+    else
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (*records != node->records || *views != node->views || *leaves != node->leaves ||
+        *nodes != node->nodes || *height != node->height || !equal_metric(*total, node->total))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_blocks_check(const litryn_blocks *blocks)
+{
+    return litryn_blocks_check_counted(blocks, NULL);
+}
+
+litryn_result litryn_blocks_check_counted(const litryn_blocks *blocks, litryn_blocks_work *work)
+{
+    litryn_block_metric total;
+    size_t records;
+    size_t views;
+    size_t leaves;
+    size_t nodes;
+    size_t height;
+    litryn_result status;
+    if (blocks == NULL || blocks->pending.length != 0)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (blocks->root == NULL)
+    {
+        return blocks->count == 0 && blocks->total[0] == 0 && blocks->total[1] == 0 &&
+                       blocks->total[2] == 0
+                   ? LITRYN_OK
+                   : LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    status =
+        check_node(blocks, blocks->root, &total, &records, &views, &leaves, &nodes, &height, work);
+    if (status != LITRYN_OK || records != blocks->count ||
+        memcmp(total.sum, blocks->total, sizeof(blocks->total)) != 0)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    return LITRYN_OK;
+}
+
+static size_t work_delta(size_t after, size_t before)
+{
+    return after >= before ? after - before : 0;
+}
+
+litryn_blocks_work litryn_blocks_work_delta(litryn_blocks_work after, litryn_blocks_work before)
+{
+    litryn_blocks_work result = {0};
+    result.payload_records_appended =
+        work_delta(after.payload_records_appended, before.payload_records_appended);
+    result.payload_records_copied =
+        work_delta(after.payload_records_copied, before.payload_records_copied);
+    result.descriptors_visited = work_delta(after.descriptors_visited, before.descriptors_visited);
+    result.descriptors_created = work_delta(after.descriptors_created, before.descriptors_created);
+    result.boundary_records_measured =
+        work_delta(after.boundary_records_measured, before.boundary_records_measured);
+    result.index_nodes_visited = work_delta(after.index_nodes_visited, before.index_nodes_visited);
+    result.index_nodes_created = work_delta(after.index_nodes_created, before.index_nodes_created);
+    result.shared_subtrees = work_delta(after.shared_subtrees, before.shared_subtrees);
+    result.index_retains = work_delta(after.index_retains, before.index_retains);
+    result.index_releases = work_delta(after.index_releases, before.index_releases);
+    result.index_nodes_reclaimed =
+        work_delta(after.index_nodes_reclaimed, before.index_nodes_reclaimed);
+    result.payload_retains = work_delta(after.payload_retains, before.payload_retains);
+    result.payload_releases = work_delta(after.payload_releases, before.payload_releases);
+    result.payload_blocks_reclaimed =
+        work_delta(after.payload_blocks_reclaimed, before.payload_blocks_reclaimed);
+    result.query_index_nodes = work_delta(after.query_index_nodes, before.query_index_nodes);
+    result.query_descriptors = work_delta(after.query_descriptors, before.query_descriptors);
+    result.query_records_measured =
+        work_delta(after.query_records_measured, before.query_records_measured);
+    result.validation_index_nodes =
+        work_delta(after.validation_index_nodes, before.validation_index_nodes);
+    result.validation_descriptors =
+        work_delta(after.validation_descriptors, before.validation_descriptors);
+    result.validation_records = work_delta(after.validation_records, before.validation_records);
+    return result;
+}
+
+void litryn_blocks_test_fail_retain(litryn_blocks *blocks, size_t retain_ordinal)
+{
+    if (blocks != NULL)
+    {
+        blocks->fail_retain_countdown = retain_ordinal;
+    }
+}
+
+litryn_result litryn_blocks_test_adjust_root_sum(litryn_blocks *blocks, size_t metric,
+                                                 ptrdiff_t delta)
+{
+    size_t amount;
+    if (blocks == NULL || blocks->root == NULL || metric >= LITRYN_BLOCK_METRICS)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (delta >= 0)
+    {
+        amount = (size_t)delta;
+        if (amount > SIZE_MAX - blocks->root->total.sum[metric])
+        {
+            return LITRYN_ERROR_OVERFLOW;
+        }
+        blocks->root->total.sum[metric] += amount;
+    }
+    else
+    {
+        amount = (size_t)(-(delta + 1)) + 1;
+        if (amount > blocks->root->total.sum[metric])
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        blocks->root->total.sum[metric] -= amount;
+    }
+    return LITRYN_OK;
+}
