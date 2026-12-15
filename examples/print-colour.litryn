@@ -1,0 +1,40 @@
+-- Print colour: colours as a press prints them. A CMYK colour is (c:, m:, y:, k:), shares of
+-- the four process inks; a spot colour is an ink of its own, (spot: "Name", fallback: CMYK),
+-- named once with \let, its fallback what it looks like where that ink is not printed; a tint
+-- of a spot stays that ink. Lab, (l:, a:, b:), is a colour measured on paper (D50). The
+-- built-in black is K100 alone, and text in it overprints, so a tint under black text is not
+-- knocked out; registration prints on every plate, for crop and register marks. overprint: on
+-- a shape prints its fill, its stroke or both over what is under it, and on text its glyphs:
+-- overprint: fill on any colour, none to knock out even black. The PDF carries these inks; the
+-- screen shows a preview in sRGB, without overprint.
+\let(harbour: (c: 90%, m: 45%, y: 0%, k: 25%),
+  sea-ink: (spot: "Harbour Blue", fallback: (c: 100%, m: 40%, y: 0%, k: 20%)),
+  shallow: \tint(sea-ink, amount: 30%),
+  clay: (l: 58, a: 28, b: 36))
+
+\document(font-size: 10pt, leading: 13pt)
+\style(lead, font-size: 13pt, color: harbour)
+\style(stamp, color: sea-ink, overprint: fill)
+
+\page(chart, size: a6, bleed: 3mm){
+  \rectangle(width: 105mm, height: 38mm, fill: shallow)
+  \rectangle(x: 8mm, y: 8mm, width: 26mm, height: 22mm, fill: sea-ink, corner: 2mm)
+  \ellipse(x: 40mm, y: 8mm, width: 22mm, height: 22mm, fill: clay)
+  \rectangle(x: 68mm, y: 8mm, width: 26mm, height: 22mm, fill: harbour,
+    stroke: (paint: black, width: 1pt), overprint: stroke)
+  \line(x: 4mm, y: 0mm, to: (x: 0mm, y: -3mm), stroke: (paint: registration, width: 0.25pt))
+  \line(x: 101mm, y: 0mm, to: (x: 0mm, y: -3mm), stroke: (paint: registration, width: 0.25pt))
+  \frame(caption, x: 8mm, y: 31mm, width: 89mm, height: 6mm){Black text over the tint
+overprints it.}
+  \frame(notes, x: 8mm, y: 44mm, width: 89mm, height: 90mm){
+\block(lead){The harbour chart}
+
+The water is a 30% tint of the Harbour Blue spot ink, and the square in it the ink at full
+strength: one plate on press, two tones on the page. The clay disc is a Lab colour, the harbour
+square CMYK with a black stroke that overprints its edge.
+
+Above the page, two short registration marks print on every plate. Export the PDF: its colours
+are the inks written here, its black text K100 and overprinting, and \format(stamp){these words in
+the spot ink} overprint too.
+}
+}
