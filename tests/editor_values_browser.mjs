@@ -59,7 +59,7 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
                 ),
             );
         // A source that never comes says what the editor showed instead.
@@ -68,7 +68,7 @@ try {
                 .wait(async () => (await source()) === expected)
                 .catch(async (error) => {
                     const seen = await b.evaluate(
-                        `JSON.stringify({notice:document.querySelector(${jsHook('status.notice')})?.textContent,action:document.getElementById('publishing-action-error')?.textContent,canvas:document.getElementById('publishing-canvas-error')?.textContent,graphic:document.getElementById('publishing-graphic')?.value,swatches:[...document.querySelectorAll('#publishing-graphic-swatches button')].map((s)=>s.dataset.swatch+(s.disabled?':disabled':'')),pressed:[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[aria-pressed=true]')].map((e)=>e.getAttribute('data-publishing-object')),queue:JSON.parse(document.querySelector(${jsHook('problems.diagnostics')})?.textContent||'{}').queue??null})`,
+                        `JSON.stringify({notice:document.querySelector(${jsHook('status.notice')})?.textContent,action:document.querySelector(${jsHook('properties.action-error')})?.textContent,canvas:document.querySelector(${jsHook('canvas.error')})?.textContent,graphic:document.querySelector(${jsHook('graphic.choice')})?.value,swatches:[...document.querySelectorAll(${jsHook('graphic.swatches', ' button')})].map((s)=>s.dataset.swatch+(s.disabled?':disabled':'')),pressed:[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[aria-pressed=true]')].map((e)=>e.getAttribute('data-publishing-object')),queue:JSON.parse(document.querySelector(${jsHook('problems.diagnostics')})?.textContent||'{}').queue??null})`,
                     );
                     throw Error(
                         `the source never came: ${seen} source ${JSON.stringify(await source())}`,
@@ -260,7 +260,14 @@ try {
         // Colour values (LANGUAGE §5): a swatch names a shape's fill, and a colour's
         // definition changes every reader; each is one Undo step.
         stage = 'swatches name a colour, and its definition changes every reader';
-        const swatched = await fs.readFile('examples/swatches.litryn', 'utf8');
+        // Beside the example's own colours, a gradient of many stops and a name with letters past
+        // ASCII.
+        const spread = Array.from({ length: 40 }, (_, k) => (k % 2 ? 'sand' : 'rust'));
+        const swatched = (await fs.readFile('examples/swatches.litryn', 'utf8')).replace(
+            '  shore: (',
+            `  spread: \\linear-gradient([${spread.join(', ')}], angle: 90deg),\n  place: "Ærø",\n  shore: (`,
+        );
+        assert(swatched.includes('spread: '));
         const colours = path.join(directory, 'swatches.litryn');
         await fs.writeFile(colours, swatched);
         await b.files(hook('file.open-input'), [colours]);
@@ -281,6 +288,23 @@ try {
         await b.wait(async () => (await handleAt(12 / 25.4, 30 / 25.4)) !== null);
         const marker = await handleAt(12 / 25.4, 30 / 25.4);
         await b.click(marker.x, marker.y);
+        // Each stop is in the swatch, in the shape's list and in Shared values.
+        for (const chip of [
+            jsHook('graphic.swatches', ' [data-swatch="spread"] > span'),
+            `${jsHook('shared-value.list', ' [data-shared-value="spread"] ')}+${jsHook('shared-value.swatch')}`,
+        ]) {
+            const stops = await b.evaluate(
+                `(getComputedStyle(document.querySelector(${chip})??document.documentElement).backgroundImage.match(/rgb\\(/g)??[]).length`,
+            );
+            assert.equal(stops, spread.length, `the gradient's swatch paints ${stops} stops`);
+        }
+        // A definition's field holds its source's letters, which a change writes back.
+        assert.equal(
+            await b.evaluate(
+                `document.querySelector(${jsHook('shared-value.list', ' [data-shared-value="place"] input')}).value`,
+            ),
+            '"Ærø"',
+        );
         await b.wait(() => shown(`${hook('graphic.swatches')} [data-swatch="sand"]`));
         await click(`${hook('graphic.swatches')} [data-swatch="sand"]`);
         const sanded = swatched.replace(

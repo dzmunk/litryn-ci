@@ -8,7 +8,7 @@
  * bottom-aligned cell's line sits at the row's foot. Each cell's line starts at its cell's left
  * edge, in the frame from 0.5in: A at 0.5in, B at 1.5in, C at 2.25in. Paint, behind the text: the
  * table's fill, the row rule under its first row, then its outer stroke. Text after the table
- * starts below it. */
+ * starts 6pt below its line. */
 static bool native_table_geometry(litryn_font_opentype *fonts)
 {
     static const char source[] =
@@ -42,11 +42,11 @@ static bool native_table_geometry(litryn_font_opentype *fonts)
     CHECK(v.line_count == 7);
     for (size_t i = 0; i < 7; ++i)
     {
-        if (v.lines[i].block_start != expected[i][0] * in / 4 ||
-            v.lines[i].inline_origin != expected[i][1] * in / 4)
+        const litryn_layout_unit top = expected[i][0] * in / 4 + (i == 6 ? in / 12 : 0);
+        if (v.lines[i].block_start != top || v.lines[i].inline_origin != expected[i][1] * in / 4)
             fprintf(stderr, "table line %zu: block %lld inline %lld\n", i,
                     (long long)v.lines[i].block_start, (long long)v.lines[i].inline_origin);
-        CHECK(v.lines[i].block_start == expected[i][0] * in / 4 &&
+        CHECK(v.lines[i].block_start == top &&
               v.lines[i].inline_origin == expected[i][1] * in / 4 &&
               v.lines[i].block_end - v.lines[i].block_start == in / 4);
     }
@@ -93,7 +93,7 @@ static bool native_table_turned(litryn_font_opentype *fonts)
     "\\page(p,width:4in,height:3in,bleed:0in){\n" \
     "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:2.5in,inset:0in)\n" \
     "}\n" \
-    "\\story(s,through:[a]){\\table(column-widths:[1in,1fr],cell-inset:0in){" \
+    "\\story(s,through:[a]){\\table(stroke:none,column-widths:[1in,1fr],cell-inset:0in){" \
     "\\row{Name | \\cell(" turn "){Turned over and over in its cell until it breaks}}\n" \
     "\\row{Under | Upright}}\n\nAfter.}\n"
     static const char *const sources[3] = {TURNED_SOURCE("fill:none"),
@@ -240,10 +240,10 @@ static bool native_table_turned_blank(litryn_font_opentype *fonts)
         "\\page(p,width:4in,height:4in,bleed:0in){\n"
         "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:3.5in,inset:0in)\n"
         "}\n"
-        "\\story(s,through:[a]){\\table(column-widths:[1in,1fr],cell-inset:0in){"
+        "\\story(s,through:[a]){\\table(stroke:none,column-widths:[1in,1fr],cell-inset:0in){"
         "\\row{A | Upright above}\n"
         "\\row{B | \\cell(rotation:180deg){}}\n"
-        "\\row(min-height:1in){C | \\cell(rotation:90deg){x\\newline{}}}\n"
+        "\\row(min-height:1in){C | \\cell(rotation:90deg){x\\newline()}}\n"
         "\\row{D | \\cell(rotation:180deg){One.\n\nTwo.}}\n"
         "\\row(min-height:1in){E | \\cell(rotation:270deg){Three.\n\nFour.}}\n"
         "\\row{F | Upright below}}\n\nAfter.}\n";
@@ -324,8 +324,9 @@ static bool native_table_turned_rules(litryn_font_opentype *fonts)
     "\\page(p,width:4in,height:3in,bleed:0in){\n" \
     "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:2.5in,inset:0in)\n" \
     "}\n" \
-    "\\story(s,through:[a]){\\table(column-widths:" widths ",cell-inset:0in,align:start){" \
-    "\\row{Name | \\cell(" cell "){Struck \\strike{out}\\newline{}\\underline{under} and " \
+    "\\story(s,through:[a]){\\table(stroke:none,column-widths:" widths \
+    ",cell-inset:0in,align:start){" \
+    "\\row{Name | \\cell(" cell "){Struck \\strike{out}\\newline()\\underline{under} and " \
     "\\format(overline:true){over}}}}\n\nAfter.}\n"
     static const char *const sources[4] = {RULED_SOURCE("[1in,2in]", "fill:none"),
                                            RULED_SOURCE("[1in,2in]", "rotation:180deg"),
@@ -444,8 +445,9 @@ static bool native_table_turned_pictures(litryn_font_opentype *fonts)
     "\\page(p,width:4in,height:3in,bleed:0in){\n" \
     "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:2.5in,inset:0in)\n" \
     "}\n" \
-    "\\story(s,through:[a]){\\table(column-widths:" widths ",cell-inset:0in,align:start){" \
-    "\\row{Name | \\cell(" cell "){Turned \\group(width:0.25in,height:0.3in){\\sq} on\\newline{}" \
+    "\\story(s,through:[a]){\\table(stroke:none,column-widths:" widths \
+    ",cell-inset:0in,align:start){" \
+    "\\row{Name | \\cell(" cell "){Turned \\group(width:0.25in,height:0.3in){\\sq} on\\newline()" \
     "its side}}}\n\nAfter.}\n"
     static const char *const sources[4] = {PICTURED_SOURCE("[1in,2in]", "fill:none"),
                                            PICTURED_SOURCE("[1in,2in]", "rotation:180deg"),
@@ -576,8 +578,9 @@ static bool native_table_quarter(litryn_font_opentype *fonts)
     "\\page(p,width:4in,height:3in,bleed:0in){\n" \
     "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:2.5in,inset:0in)\n" \
     "}\n" \
-    "\\story(s,through:[a]){\\table(column-widths:" widths ",cell-inset:0in,align:start){" \
-    "\\row" row "{Name | \\cell(" cell "){Turned on\\newline{}its side to read}}}\n\nAfter.}\n"
+    "\\story(s,through:[a]){\\table(stroke:none,column-widths:" widths \
+    ",cell-inset:0in,align:start){" \
+    "\\row" row "{Name | \\cell(" cell "){Turned on\\newline()its side to read}}}\n\nAfter.}\n"
     static const char *const sources[4] = {
         QUARTER_SOURCE("[1in,2in]", "", "fill:none"),
         QUARTER_SOURCE("[1in,1.5in]", "", "rotation:90deg"),
@@ -690,8 +693,9 @@ static bool native_table_quarter_terms(litryn_font_opentype *fonts)
         "\\page(p,width:5in,height:5in,bleed:0in){\n"
         "  \\frame(a,x:0.5in,y:0.25in,width:4in,height:4.5in,inset:0in)\n"
         "}\n"
-        "\\story(s,through:[a]){\\table(column-widths:[1in,1.5in],cell-inset:0in,align:start){"
-        "\\row{Name | \\cell(rotation:90deg,style:indented){\"Turned, on its side.\"\\newline{}to "
+        "\\story(s,through:[a]){\\table(stroke:none,column-widths:[1in,1.5in],cell-inset:0in,align:"
+        "start){"
+        "\\row{Name | \\cell(rotation:90deg,style:indented){\"Turned, on its side.\"\\newline()to "
         "be read.\n\n"
         "A second paragraph, longer.}}}\n\nAfter.}\n";
     fixture f;
@@ -752,7 +756,7 @@ static bool native_table_columns(litryn_font_opentype *fonts)
     "\\style(basic,font-family:\"Tinos\",font-size:10pt,leading:13pt,space-before:0pt," \
     "space-after:0pt,align:start)\n" \
     "\\style(wide,span:all)\n"
-#define COLUMNS_TABLE "\\table(cell-inset:0in){\\row{Alpha | Beta}}"
+#define COLUMNS_TABLE "\\table(stroke:none,cell-inset:0in){\\row{Alpha | Beta}}"
     static const char *const sources[] = {
         COLUMNS_HEAD "\\document(style:basic,size:a5,margin:18mm)\n"
                      "\\paginate(story,columns:2,gutter:6mm){Before.\n\n" COLUMNS_TABLE
@@ -874,25 +878,30 @@ static bool native_table_moves(litryn_font_opentype *fonts)
         long long tops[9]; /* Each placed line's top, in quarters of an inch. */
     } cases[] = {
         /* The table breaks between its rows: the first fits in frame a, the second does not. */
-        {MOVES_HEAD "\\table(cell-inset:0in){\\row{A | B}\n\\row{C | D}}\n\nAfter.}\n",
+        {MOVES_HEAD "\\table(stroke:none,cell-inset:0in){\\row{A | B}\n\\row{C | D}}\n\nAfter.}\n",
          8,
          {1, 2, 3, 4, 4, 6, 6, 7}},
-        {MOVES_HEAD "\\table(cell-inset:0in){\\caption{Cap.}\n\\row{A | B}\n\\row{C | D}}\n\n"
+        {MOVES_HEAD "\\table(stroke:none,cell-inset:0in){\\caption(space-before:0pt,space-after:"
+                    "0pt){Cap.}\n\\row{A | B}\n\\row{C | D}}\n\n"
                     "After.}\n",
          9,
          {1, 2, 3, 6, 7, 7, 8, 8, 9}},
-        {MOVES_HEAD "\\table(cell-inset:0in){\\row(min-height:0.5in){A | B}}\n\nAfter.}\n",
+        {MOVES_HEAD
+         "\\table(stroke:none,cell-inset:0in){\\row(min-height:0.5in){A | B}}\n\nAfter.}\n",
          6,
          {1, 2, 3, 6, 6, 8}},
-        {MOVES_HEAD "\\table(cell-inset:0in){\\row(min-height:1.5in){A | B}}\n\nAfter.}\n",
+        {MOVES_HEAD
+         "\\table(stroke:none,cell-inset:0in){\\row(min-height:1.5in){A | B}}\n\nAfter.}\n",
          3,
          {1, 2, 3}},
         /* Balanced columns (column-balance): plain lines balance, a table's stay as placed. */
         {BALANCE_HEAD "A.\n\nB.\n\nAfter.}\n", 5, {1, 2, 3, 1, 2}},
-        {BALANCE_HEAD "\\table(cell-inset:0in){\\row{A | B}}\n\nAfter.}\n", 5, {1, 2, 3, 3, 4}},
+        {BALANCE_HEAD "\\table(stroke:none,cell-inset:0in){\\row{A | B}}\n\nAfter.}\n",
+         5,
+         {1, 2, 3, 3, 4}},
         /* A split paragraph's lanes, then a table's cells, each side by side, unbalanced. */
-        {SPLIT_HEAD "\\block(two){A\\newline{}B\\newline{}C\\newline{}D}\n\n"
-                    "\\table(cell-inset:0in){\\row{E | F}}\n\nAfter.}\n",
+        {SPLIT_HEAD "\\block(two){A\\newline()B\\newline()C\\newline()D}\n\n"
+                    "\\table(stroke:none,cell-inset:0in){\\row{E | F}}\n\nAfter.}\n",
          7,
          {1, 2, 1, 2, 3, 3, 4}},
     };
@@ -1116,13 +1125,14 @@ static bool native_table_breaks(litryn_font_opentype *fonts)
                     at += snprintf(source + at, sizeof(source) - (size_t)at, "P%zu.\n\n", k);
                 }
                 at += snprintf(source + at, sizeof(source) - (size_t)at,
-                               "\\table(cell-inset:0in,stroke:black,header-rows:%u,"
+                               "\\table(cell-inset:0in,stroke:(top:none,bottom:none,left:black),"
+                               "header-rows:%u,"
                                "footer-rows:%u){",
                                header, footer);
                 for (size_t k = 0; k < sizeof(shape) / sizeof(shape[0]); ++k)
                 {
                     at += snprintf(source + at, sizeof(source) - (size_t)at,
-                                   shape[k] == 2 ? "\\row{R%zu\\newline{}more | x}\n"
+                                   shape[k] == 2 ? "\\row{R%zu\\newline()more | x}\n"
                                                  : "\\row{R%zu | x}\n",
                                    k);
                 }
@@ -1201,21 +1211,25 @@ static bool native_table_repeat_limits(litryn_font_opentype *fonts)
     "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt," \
     "space-after:0pt,align:start)\n" \
     "\\document(style:basic)\n" \
+    "\\style(plain,font-weight:400,stroke:none)\n" \
     "\\page(p,width:4in,height:3in,bleed:0in){\n" \
     "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:1in,inset:0in)\n" \
     "  \\frame(b,x:0.5in,y:1.5in,width:3in,height:1in,inset:0in)\n" \
     "}\n"
 #define LIMITS_TALL \
-    "{\\row{H0\\newline{}1\\newline{}2\\newline{}3\\newline{}4 | h}\n\\row{A | B}}}\n"
+    "{\\row{H0\\newline()1\\newline()2\\newline()3\\newline()4 | h}\n\\row{A | B}}}\n"
 #define LIMITS_ROOMLESS \
-    "{\\row{H0\\newline{}1 | h}\n\\row{A | B}\n\\row{C | D}\n\\row{E | F}\n" \
-    "\\row{G\\newline{}g | f}}}\n"
+    "{\\row{H0\\newline()1 | h}\n\\row{A | B}\n\\row{C | D}\n\\row{E | F}\n" \
+    "\\row{G\\newline()g | f}}}\n"
     static const char *const repeated[][2] = {
-        {LIMITS_HEAD "\\story(s,through:[a,b]){\\table(cell-inset:0in,header-rows:1)" LIMITS_TALL,
-         LIMITS_HEAD "\\story(s,through:[a,b]){\\table(cell-inset:0in)" LIMITS_TALL},
-        {LIMITS_HEAD "\\story(s,through:[a,b]){\\table(cell-inset:0in,header-rows:1,"
+        {LIMITS_HEAD "\\story(s,through:[a,b]){\\table(stroke:none,cell-inset:0in,header-rows:1,"
+                     "header-style:plain)" LIMITS_TALL,
+         LIMITS_HEAD "\\story(s,through:[a,b]){\\table(stroke:none,cell-inset:0in)" LIMITS_TALL},
+        {LIMITS_HEAD "\\story(s,through:[a,b]){\\table(stroke:none,cell-inset:0in,header-rows:1,"
+                     "header-style:plain,"
                      "footer-rows:1)" LIMITS_ROOMLESS,
-         LIMITS_HEAD "\\story(s,through:[a,b]){\\table(cell-inset:0in)" LIMITS_ROOMLESS},
+         LIMITS_HEAD
+         "\\story(s,through:[a,b]){\\table(stroke:none,cell-inset:0in)" LIMITS_ROOMLESS},
     };
 #undef LIMITS_TALL
 #undef LIMITS_ROOMLESS
@@ -1241,7 +1255,7 @@ static bool native_table_repeat_limits(litryn_font_opentype *fonts)
     {
         static const char moved[] =
             LIMITS_HEAD "\\story(s,through:[a,b]){One.\n\nTwo.\n\nThree.\n\n"
-                        "\\table(cell-inset:(top:2pt,right:0pt,bottom:0pt,left:0pt)){"
+                        "\\table(stroke:none,cell-inset:(top:2pt,right:0pt,bottom:0pt,left:0pt)){"
                         "\\row{A | B}\n\\row{C | D}}}\n";
         fixture f;
         litryn_vector svg;
@@ -1284,6 +1298,7 @@ static bool native_table_repeated(litryn_font_opentype *fonts, const char *proof
         "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt,"
         "space-after:0pt,align:start)\n"
         "\\document(style:basic)\n"
+        "\\style(plain,font-weight:400,stroke:none)\n"
         "\\page(p,width:4in,height:3in,bleed:0in){\n"
         "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:1in,inset:0in)\n"
         "  \\frame(b,x:0.5in,y:1.5in,width:3in,height:1in,inset:0in)\n"
@@ -1291,7 +1306,8 @@ static bool native_table_repeated(litryn_font_opentype *fonts, const char *proof
         "\\page(q,width:4in,height:3in,bleed:0in){\n"
         "  \\frame(c,x:0.5in,y:0.25in,width:3in,height:1.5in,inset:0in)\n"
         "}\n"
-        "\\story(s,through:[a,b,c]){\\table(cell-inset:0in,fill:sand,header-rows:1,"
+        "\\story(s,through:[a,b,c]){\\table(stroke:none,cell-inset:0in,fill:sand,header-rows:1,"
+        "header-style:plain,"
         "footer-rows:1){\\row{Head | Note}\n\\row{A | 1}\n\\row{B | 2}\n\\row{C | 3}\n"
         "\\row{D | 4}\n\\row{E | 5}\n\\row{Foot | End}}}\n";
     fixture f;
@@ -1434,20 +1450,21 @@ static bool native_table_repeat_columns(litryn_font_opentype *fonts)
         const bool grid = variant == 1;
         const char *balance = variant == 3 ? ",column-balance:true" : "";
         char source[4096];
-        int at = snprintf(
-            source, sizeof(source),
-            "\\style(basic,font-family:\"Tinos\",font-size:10pt,leading:13pt,"
-            "space-before:0pt,space-after:0pt,align:start%s)\n"
-            "\\style(wide,span:all)\n"
-            "\\document(style:basic%s)\n"
-            "\\page(p,width:4in,height:3in,bleed:0in){\\frame(a,x:0.25in,y:0.25in,"
-            "width:3.5in,height:2.5in,inset:0in,columns:2,gutter:0.25in%s)}\n"
-            "\\page(q,width:4in,height:3in,bleed:0in){\\frame(b,x:0.25in,y:0.25in,"
-            "width:3.5in,height:2.5in,inset:0in,columns:2,gutter:0.25in%s)}\n"
-            "\\story(s,through:[a,b]){%s\n\n\\table(header-rows:1,footer-rows:1,stroke:black){"
-            "\\row(min-height:0.4in){Head | \\cell(vertical-align:bottom){Low}}\n",
-            grid ? ",baseline-grid-align:true" : "", grid ? ",baseline-grid:18pt" : "", balance,
-            balance, variant == 2 ? "\\block(wide){Before.}" : "Before.");
+        int at =
+            snprintf(source, sizeof(source),
+                     "\\style(basic,font-family:\"Tinos\",font-size:10pt,leading:13pt,"
+                     "space-before:0pt,space-after:0pt,align:start%s)\n"
+                     "\\style(plain,font-weight:400,stroke:none)\n\\style(wide,span:all)\n"
+                     "\\document(style:basic%s)\n"
+                     "\\page(p,width:4in,height:3in,bleed:0in){\\frame(a,x:0.25in,y:0.25in,"
+                     "width:3.5in,height:2.5in,inset:0in,columns:2,gutter:0.25in%s)}\n"
+                     "\\page(q,width:4in,height:3in,bleed:0in){\\frame(b,x:0.25in,y:0.25in,"
+                     "width:3.5in,height:2.5in,inset:0in,columns:2,gutter:0.25in%s)}\n"
+                     "\\story(s,through:[a,b]){%s\n\n\\table(header-rows:1,header-style:plain,"
+                     "footer-rows:1,stroke:(top:none,bottom:none,left:black)){"
+                     "\\row(min-height:0.4in){Head | \\cell(vertical-align:bottom){Low}}\n",
+                     grid ? ",baseline-grid-align:true" : "", grid ? ",baseline-grid:18pt" : "",
+                     balance, balance, variant == 2 ? "\\block(wide){Before.}" : "Before.");
         for (int k = 0; k < 24; ++k)
         {
             at += snprintf(source + at, sizeof(source) - (size_t)at, "\\row{Row %d | %d}\n", k, k);
@@ -1546,11 +1563,13 @@ static bool native_table_alternate(litryn_font_opentype *fonts)
         "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt,"
         "space-after:0pt,align:start)\n"
         "\\document(style:basic)\n"
+        "\\style(plain,font-weight:400,stroke:none)\n"
         "\\page(p,width:4in,height:3in,bleed:0in){\n"
         "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:1in,inset:0in)\n"
         "  \\frame(b,x:0.5in,y:1.5in,width:3in,height:1in,inset:0in)\n"
         "}\n"
-        "\\story(s,through:[a,b]){\\table(cell-inset:0in,alternate-fill:sand,header-rows:1){"
+        "\\story(s,through:[a,b]){\\table(stroke:none,cell-inset:0in,alternate-fill:sand,header-"
+        "rows:1,header-style:plain){"
         "\\row{Head | h}\n\\row{A | 0}\n\\row{B | 1}\n\\row{C | 2}\n"
         "\\row(fill:black){D | 3}\n\\row{E | 4}\n\\row{F | 5}}}\n";
     fixture f;
@@ -1607,8 +1626,8 @@ static bool native_table_row_span(litryn_font_opentype *fonts)
     "  \\frame(b,x:0.5in,y:1.5in,width:3in,height:1in,inset:0in)\n" \
     "}\n"
 #define ROW_SPAN_TABLE \
-    "\\table(cell-inset:0in,row-rule:black){" \
-    "\\row{\\cell(row-span:2,fill:sand){A\\newline{}B\\newline{}C} | x}\n\\row{y}\n" \
+    "\\table(stroke:none,cell-inset:0in,row-rule:black){" \
+    "\\row{\\cell(row-span:2,fill:sand){A\\newline()B\\newline()C} | x}\n\\row{y}\n" \
     "\\row{p | q}}"
 
     static const struct
@@ -1629,8 +1648,8 @@ static bool native_table_row_span(litryn_font_opentype *fonts)
          {6, 7, 8, 6, 7, 9, 9},
          {2, 2, 2, 8, 8, 2, 8}},
         /* Centred in the two rows it spans, the first two lines deep: A, x, x, y, p, q. */
-        {ROW_SPAN_HEAD "\\story(s,through:[a,b]){\\table(cell-inset:0in){"
-                       "\\row{\\cell(row-span:2,vertical-align:center){A} | x\\newline{}x}\n"
+        {ROW_SPAN_HEAD "\\story(s,through:[a,b]){\\table(stroke:none,cell-inset:0in){"
+                       "\\row{\\cell(row-span:2,vertical-align:center){A} | x\\newline()x}\n"
                        "\\row{y}\n\\row{p | q}}}\n",
          0,
          6,
@@ -1638,7 +1657,7 @@ static bool native_table_row_span(litryn_font_opentype *fonts)
          {2, 8, 8, 8, 2, 8}},
         /* Two header rows, a cell spanning both, then four body rows: H, h, g, then r and its
          * number four times; frame b holds the last two below the header rows repeated. */
-        {ROW_SPAN_HEAD "\\story(s,through:[a,b]){\\table(cell-inset:0in,header-rows:2){"
+        {ROW_SPAN_HEAD "\\story(s,through:[a,b]){\\table(stroke:none,cell-inset:0in,header-rows:2){"
                        "\\row{\\cell(row-span:2,fill:sand){H} | h}\n\\row{g}\n"
                        "\\row{r | 0}\n\\row{r | 1}\n\\row{r | 2}\n\\row{r | 3}}}\n",
          0,
@@ -1647,9 +1666,10 @@ static bool native_table_row_span(litryn_font_opentype *fonts)
          {2, 8, 8, 2, 8, 2, 8, 2, 8, 2, 8}},
         /* After three paragraphs the first row, a one-line span beside x, would fit frame a's
          * last line and the second row would not: they move to frame b together. A, x, y, p, q. */
-        {ROW_SPAN_HEAD "\\story(s,through:[a,b]){One.\n\nTwo.\n\nThree.\n\n"
-                       "\\table(cell-inset:0in){\\row{\\cell(row-span:2){A} | x}\n\\row{y}\n"
-                       "\\row{p | q}}}\n",
+        {ROW_SPAN_HEAD
+         "\\story(s,through:[a,b]){One.\n\nTwo.\n\nThree.\n\n"
+         "\\table(stroke:none,cell-inset:0in){\\row{\\cell(row-span:2){A} | x}\n\\row{y}\n"
+         "\\row{p | q}}}\n",
          3,
          5,
          {6, 6, 7, 8, 8},
@@ -1753,12 +1773,15 @@ static bool native_table_spanning(litryn_font_opentype *fonts)
                       "\\style(basic,font-family:\"Tinos\",font-size:10pt,leading:13pt,"
                       "space-before:0pt,space-after:0pt,align:start)\n"
                       "\\document(style:basic)\n"
+                      "\\style(plain,font-weight:400,stroke:none)\n"
                       "\\page(p,width:4in,height:3in,bleed:0in){\\frame(a,x:0.25in,y:0.25in,"
                       "width:3.5in,height:2.5in,inset:0in,columns:2,gutter:0.25in)}\n"
                       "\\page(q,width:4in,height:3in,bleed:0in){\\frame(b,x:0.25in,y:0.25in,"
                       "width:3.5in,height:2.5in,inset:0in,columns:2,gutter:0.25in)}\n"
                       "\\story(s,through:[a,b]){Before.\n\n"
-                      "\\table(span:all,header-rows:1,stroke:black){\\row{Head | Note}\n");
+                      "\\table(span:all,header-rows:1,header-style:plain,stroke:(top:none,bottom:"
+                      "none,left:black)){"
+                      "\\row{Head | Note}\n");
     for (int k = 0; k < 16; ++k)
     {
         at += snprintf(source + at, sizeof(source) - (size_t)at, "\\row{Row %d | %d}\n", k, k);
@@ -1818,6 +1841,230 @@ static bool native_table_spanning(litryn_font_opentype *fonts)
     destroy(&f);
     puts("PASS a table spanning its frames' columns: resolved at the span's measure, broken onto "
          "the next page still spanning, its header row repeated there");
+    return true;
+}
+
+/* The space beside a table's drawn edges (LANGUAGE "Built-in looks"), every line's top in points
+ * from the source's numbers: 18pt lines in a frame from 18pt down, a table's cells with no inset.
+ * Text stands 6pt off an edge that draws, or the space in force where that is more; a caption there
+ * keeps its own spaces; an edge that draws nothing, and a table at its frame's top, add none. */
+static bool native_table_spaces(litryn_font_opentype *fonts)
+{
+    static const struct
+    {
+        const char *name, *after, *text;
+        size_t count;
+        int tops[8];
+    } cases[] = {
+        {"built-in lines",
+         "0pt",
+         "Before.\n\n\\table(cell-inset:0in){\\row{A | B}}\n\nAfter.",
+         4,
+         {18, 42, 42, 66}},
+        {"more space in force",
+         "10pt",
+         "Before.\n\n\\table(cell-inset:0in){\\row{A | B}}\n\nAfter.",
+         4,
+         {18, 46, 46, 74}},
+        {"less space in force",
+         "4pt",
+         "Before.\n\n\\table(cell-inset:0in){\\row{A | B}}\n\nAfter.",
+         4,
+         {18, 42, 42, 66}},
+        {"the table's own space",
+         "0pt",
+         "Before.\n\n\\block(space-after:9pt){\\table(cell-inset:0in){\\row{A | B}}}\n\nAfter.",
+         4,
+         {18, 42, 42, 69}},
+        {"nothing drawn",
+         "0pt",
+         "Before.\n\n\\table(cell-inset:0in,stroke:none){\\row{A | B}}\n\nAfter.",
+         4,
+         {18, 36, 36, 54}},
+        {"rules between rows",
+         "0pt",
+         "Before.\n\n\\table(cell-inset:0in,stroke:none,row-rule:black,column-rule:black)"
+         "{\\row{A | B}\\row{C | D}}\n\nAfter.",
+         6,
+         {18, 36, 36, 54, 54, 72}},
+        {"a fill",
+         "0pt",
+         "Before.\n\n\\table(cell-inset:0in,stroke:none,fill:black){\\row{A | B}}\n\nAfter.",
+         4,
+         {18, 42, 42, 66}},
+        {"a last row's cell",
+         "0pt",
+         "Before.\n\n\\table(cell-inset:0in,stroke:none){\\row{A | B}\\row{C | "
+         "\\cell(fill:black){D}}}\n\nAfter.",
+         6,
+         {18, 36, 36, 54, 54, 78}},
+        {"a cell reaching the last row",
+         "0pt",
+         "Before.\n\n\\table(cell-inset:0in,stroke:none){\\row{A | B}\\row{C | "
+         "\\cell(row-span:2,stroke:(bottom:black)){D}}\\row{E}}\n\nAfter.",
+         7,
+         {18, 36, 36, 54, 54, 72, 96}},
+        {"a header's fill",
+         "0pt",
+         "Before.\n\n\\table(cell-inset:0in,stroke:none,header-rows:1,"
+         "header-style:head){\\row{A | B}\\row{C | D}}\n\nAfter.",
+         6,
+         {18, 42, 42, 60, 60, 78}},
+        {"the frame's top",
+         "0pt",
+         "\\table(cell-inset:0in){\\row{A | B}}\n\nAfter.",
+         3,
+         {18, 18, 42}},
+        {"two tables",
+         "0pt",
+         "\\table(cell-inset:0in){\\row{A | B}}\n\n\\table(cell-inset:0in){\\row{C | D}}\n\nAfter.",
+         5,
+         {18, 18, 42, 42, 66}},
+        {"after a heading",
+         "0pt",
+         "\\heading(font-size:12pt){H}\n\n\\table(cell-inset:0in){\\row{A | B}}\n\nAfter.",
+         4,
+         {18, 42, 42, 66}},
+        {"a caption above",
+         "0pt",
+         "Before.\n\n\\table(cell-inset:0in){\\caption{Cap.}\\row{A | B}}\n\nAfter.",
+         5,
+         {18, 42, 66, 66, 90}},
+        {"a caption below",
+         "0pt",
+         "Before.\n\n\\table(cell-inset:0in){\\row{A | B}\\caption{Cap.}}\n\nAfter.",
+         5,
+         {18, 42, 42, 66, 96}},
+        {"an item opening with a table",
+         "0pt",
+         "Before.\n\n\\list{\\item{\\table(cell-inset:0in){\\row{A | B}}}}\n\nAfter.",
+         5,
+         {18, 42, 42, 42, 66}},
+    };
+
+    bool good = true;
+    for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); ++k)
+    {
+        char source[2048];
+        snprintf(source, sizeof(source),
+                 "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,"
+                 "space-before:0pt,space-after:%s,align:start)\n"
+                 "\\document(style:basic)\n"
+                 "\\style(head,fill:black,stroke:none)\n"
+                 "\\page(p,width:4in,height:4in,bleed:0in){\\frame(a,x:0.5in,y:0.25in,width:3in,"
+                 "height:3.5in,inset:0in)}\n"
+                 "\\story(s,through:[a]){%s}\n",
+                 cases[k].after, cases[k].text);
+        fixture f;
+        litryn_vector svg;
+        litryn_native_publication *publication = NULL;
+        litryn_publishing *graph = NULL;
+        CHECK(edges_page_svg(fonts, source, &svg, &publication, &graph, &f));
+        const litryn_native_presentation *child = NULL;
+        CHECK(litryn_native_scene_child(litryn_native_publication_scene(publication), 0, &child) ==
+                  LITRYN_OK &&
+              child);
+        litryn_text_display_view v;
+        CHECK(litryn_text_display_get(litryn_render_frame_display(child->frame), &v) == LITRYN_OK);
+        bool same = v.line_count == cases[k].count;
+        for (size_t i = 0; same && i < v.line_count; ++i)
+        {
+            /* Each length above rounded once, to the nearest unit. */
+            const litryn_layout_unit off =
+                v.lines[i].block_start - cases[k].tops[i] * LITRYN_LAYOUT_ONE_INCH / 72;
+            same = off >= -4 && off <= 4;
+        }
+        if (!same)
+        {
+            fprintf(stderr, "table space, %s:", cases[k].name);
+            for (size_t i = 0; i < v.line_count; ++i)
+                fprintf(stderr, " %g",
+                        (double)v.lines[i].block_start * 72 / (double)LITRYN_LAYOUT_ONE_INCH);
+            fputc('\n', stderr);
+            good = false;
+        }
+        litryn_vector_destroy(&svg);
+        litryn_native_publication_destroy(publication);
+        litryn_publishing_destroy(graph);
+        destroy(&f);
+    }
+    CHECK(good);
+    puts(
+        "PASS text stands 6pt off a table's drawn edges, or the space in force where that is more");
+    return true;
+}
+
+/* A table's text placed by its insets, each line's left and top in points from the source's
+ * numbers: 18pt lines, two 108pt columns. A side a record leaves out keeps what it stands over: the
+ * built-in 2pt and 4pt under `cell-inset`, the table's under a cell's own `inset` or every cell's
+ * style. */
+static bool native_table_insets(litryn_font_opentype *fonts)
+{
+    static const struct
+    {
+        const char *style, *table;
+        int left[3], top[3]; /* A, B and the line after the table. */
+    } cases[] = {
+        {"", "\\table(stroke:none){\\row{A | B}}", {4, 112, 0}, {2, 2, 22}},
+        {"", "\\table(stroke:none,cell-inset:(top:6pt)){\\row{A | B}}", {4, 112, 0}, {6, 6, 26}},
+        {"",
+         "\\table(stroke:none){\\row{\\cell(inset:(left:10pt)){A} | B}}",
+         {10, 112, 0},
+         {2, 2, 22}},
+        {"",
+         "\\table(stroke:none,cell-inset:(top:6pt)){\\row{\\cell(inset:(left:10pt)){A} | B}}",
+         {10, 112, 0},
+         {6, 6, 26}},
+        {"\\style(for:\\cell,inset:(left:10pt))\n",
+         "\\table(stroke:none,cell-inset:(top:6pt)){\\row{A | B}}",
+         {10, 118, 0},
+         {6, 6, 26}},
+    };
+
+    bool good = true;
+    for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); ++k)
+    {
+        char source[1024];
+        snprintf(source, sizeof(source),
+                 "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,"
+                 "space-before:0pt,space-after:0pt,align:start)\n"
+                 "\\document(style:basic)\n%s"
+                 "\\page(p,width:4in,height:4in,bleed:0in){\\frame(a,x:0.5in,y:0.25in,width:3in,"
+                 "height:3.5in,inset:0in)}\n"
+                 "\\story(s,through:[a]){%s\n\nAfter.}\n",
+                 cases[k].style, cases[k].table);
+        fixture f;
+        litryn_vector svg;
+        litryn_native_publication *publication = NULL;
+        litryn_publishing *graph = NULL;
+        CHECK(edges_page_svg(fonts, source, &svg, &publication, &graph, &f));
+        const litryn_native_presentation *child = NULL;
+        CHECK(litryn_native_scene_child(litryn_native_publication_scene(publication), 0, &child) ==
+                  LITRYN_OK &&
+              child);
+        litryn_text_display_view v;
+        CHECK(litryn_text_display_get(litryn_render_frame_display(child->frame), &v) == LITRYN_OK &&
+              v.line_count == 3);
+        for (size_t i = 0; i < 3; ++i)
+        {
+            const double point = (double)LITRYN_LAYOUT_ONE_INCH / 72;
+            const double left = (double)(v.lines[i].inline_origin - v.lines[2].inline_origin);
+            const double top = (double)v.lines[i].block_start - 18 * point;
+            if (fabs(left / point - cases[k].left[i]) > 0.001 ||
+                fabs(top / point - cases[k].top[i]) > 0.001)
+            {
+                fprintf(stderr, "table inset %zu line %zu: %g %g\n", k, i, left / point,
+                        top / point);
+                good = false;
+            }
+        }
+        litryn_vector_destroy(&svg);
+        litryn_native_publication_destroy(publication);
+        litryn_publishing_destroy(graph);
+        destroy(&f);
+    }
+    CHECK(good);
+    puts("PASS a table's and a cell's insets keep each side their record leaves out");
     return true;
 }
 

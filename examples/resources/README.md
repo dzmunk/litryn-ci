@@ -174,3 +174,13 @@ Font License 1.1; `Tinos-OFL.txt` holds its copyright notice and the licence's t
 collection example declares each face by its index.
 
 SHA-256: `dc6779c0906baa68f07cb24f23488dfc636ff2da69d5100f88fe5d9eb4968ac6`.
+
+`MarginBounds-Regular.ttf` is a demonstration font, Litryn Margin Bounds: Tinos Regular
+(`dependencies/fonts/tinos`) cut to Basic Latin, the quotation marks, dashes and Hebrew letters,
+without hinting or layout tables, and given only OpenType `lfbd` and `rtbd` features with exaggerated
+amounts. It is the bytes `tests/fonts/margin-bounds/make_font.py` writes, the test font of optical
+margin alignment by a face's own data. Tinos is under the SIL Open Font License 1.1;
+`Tinos-OFL.txt` holds its copyright notice and the licence's text. The Font margins example sets a
+paragraph in it beside one in Tinos.
+
+SHA-256: `2edbcb92470e0b75e9123413cc7e2d9c06d4231f6599524324a988b6be3f3738`.

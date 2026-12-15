@@ -11,7 +11,12 @@
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
-import { withEditorBrowser, check, openSourcePane } from './editor_browser_driver.mjs';
+import {
+    withEditorBrowser,
+    check,
+    openSourcePane,
+    awaitPublication,
+} from './editor_browser_driver.mjs';
 import { storySource } from './story_fixture.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 
@@ -39,11 +44,7 @@ try {
         };
         const current = async () => {
             await b.wait(() => app.snapshot().preview === 'current');
-            await b.wait(() =>
-                b.evaluate(
-                    `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()`,
-                ),
-            );
+            await awaitPublication(b);
         };
         const until = async (expected) => {
             try {
@@ -149,14 +150,14 @@ try {
                 `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().paragraphs?.some((p)=>p.includes(${JSON.stringify(text)}))`,
             );
         const lua = (word) =>
-            `\\command(stamp){ return doc.text('${word}') }\n` + inStory('Before \\stamp{} after.');
+            `\\command(stamp){ return doc.text('${word}') }\n` + inStory('Before \\stamp after.');
         await click('.cm-content');
         await b.key('a', ['Control']);
         await b.type(lua('Stamped'));
         await until(lua('Stamped'));
         check(!app.snapshot().authorized, 'untrusted');
         await b.wait(() => painted('Needs trust'));
-        check(await painted('\\stamp{}'), "the call's source is shown");
+        check(await painted('\\stamp'), "the call's source is shown");
         check(!(await painted('Stamped')), 'nothing ran');
         check(
             await b.evaluate(

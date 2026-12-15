@@ -1,7 +1,12 @@
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { withEditorBrowser, check, openSourcePane } from './editor_browser_driver.mjs';
+import {
+    withEditorBrowser,
+    check,
+    openSourcePane,
+    awaitPublication,
+} from './editor_browser_driver.mjs';
 import { storySource } from './story_fixture.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 import { installExchangeHold } from './editor_exchange_hold.mjs';
@@ -42,11 +47,7 @@ try {
                 app.snapshot().projection === inStory('Hello world.') &&
                 app.snapshot().preview === 'current',
         );
-        await b.wait(() =>
-            b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()`,
-            ),
-        );
+        await awaitPublication(b);
         check(
             await b.evaluate(
                 `(()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,p=w.litrynPreview,layers=w.document.querySelectorAll("#document svg.page foreignObject[data-glyphs] canvas"),first=p&&w.litrynPreviewInstallation.diagnostic(p.publication,0,0);return layers.length>0&&!!first&&/^g[0-9]+$/.test(first.outline)&&first.fields.length===15;})()`,
@@ -77,11 +78,7 @@ try {
             app.snapshot().projection === inStory('Hello world.'),
             'Redo restores exact typed source',
         );
-        await b.wait(() =>
-            b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()`,
-            ),
-        );
+        await awaitPublication(b);
         await b.evaluate(
             `(()=>{const button=document.createElement('button');button.id='continuation-clipboard-fixture';button.textContent='Set test clipboard';button.style='position:fixed;top:0;left:0;z-index:99';window.clipboardSeeded=false;button.onclick=()=>navigator.clipboard.writeText('river').then(()=>window.clipboardSeeded=true);document.body.append(button);})()`,
         );
@@ -142,7 +139,7 @@ try {
         // relocated caret, or the page refuses them while Y's edit lands.
         await b.wait(() =>
             b.evaluate(
-                `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&!!p.observe().nativeSelection})()`,
+                `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&!!p.observe().nativeSelection})()`,
             ),
         );
         await b.key('ArrowLeft');
@@ -208,7 +205,7 @@ try {
         );
         await b.wait(() =>
             b.evaluate(
-                `(()=>{const p=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)};})()`,
+                `(()=>{const p=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)};})()`,
             ),
         );
         const resumedPoint = await b.evaluate(
@@ -229,7 +226,7 @@ try {
         await b.wait(() => app.snapshot().preview === 'current');
         await b.wait(() =>
             b.evaluate(
-                `(()=>{const p=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)};})()`,
+                `(()=>{const p=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)};})()`,
             ),
         );
         await b.wait(() =>
@@ -242,6 +239,16 @@ try {
             'Interrupted continuation does not redirect queued text',
         );
         await click(hook('problems.toggle'));
+        // What could not be placed is there to read and copy, until it is dismissed (below).
+        const kept = () =>
+            b.evaluate(
+                `(()=>{const at=(name)=>document.querySelector('[data-test="problems.'+name+'"]');return{shown:at('unsent').getClientRects().length>0,text:at('unsent-text').value,keys:!at('unsent-keys').hidden}})()`,
+            );
+        check(
+            JSON.stringify(await kept()) ===
+                JSON.stringify({ shown: true, text: 'rst', keys: false }),
+            'Problems shows the interrupted text',
+        );
         await click(hook('problems.recovery-bundle'));
         await b.wait(async () => {
             try {
@@ -277,6 +284,12 @@ try {
         check(
             recovery.unsentVisualText === 'rst',
             'Recovery retains each interrupted literal exactly once',
+        );
+        await click(hook('problems.unsent-dismiss'));
+        await b.wait(async () => !(await kept()).shown);
+        check(
+            await b.evaluate(`document.querySelector(${jsHook('status.notice')}).hidden`),
+            'Dismissed typing is not mentioned again',
         );
         await b.screenshot(
             `/tmp/litryn-editor-continuation-${b.firefox ? 'firefox' : 'chrome'}.png`,

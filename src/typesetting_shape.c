@@ -264,7 +264,7 @@ litryn_result litryn_shape_publish(const litryn_typesetting_shaper_glyph *wire, 
                                                 .x_offset = (int32_t)wire[i].x_offset,
                                                 .y_offset = (int32_t)wire[i].y_offset,
                                                 .flags = wire[i].flags};
-        TRY(litryn_vector_append(glyphs, &glyph, 1));
+        TRY(litryn_vector_push(glyphs, &glyph, sizeof(glyph)));
     }
     const bool rtl = run->direction == LITRYN_TYPESETTING_RTL;
     size_t cursor = rtl ? count : 0;
@@ -294,7 +294,7 @@ litryn_result litryn_shape_publish(const litryn_typesetting_shaper_glyph *wire, 
             g->cluster = (litryn_u32)clusters->length;
             cluster.flags |= g->flags;
         }
-        TRY(litryn_vector_append(clusters, &cluster, 1));
+        TRY(litryn_vector_push(clusters, &cluster, sizeof(cluster)));
     } while (count != 0 && (rtl ? cursor != 0 : cursor != count));
     run->cluster_count = clusters->length - run->first_cluster;
     return LITRYN_OK;
@@ -349,7 +349,7 @@ litryn_result litryn_shape_joined_request(litryn_shape_joined *joined,
         if (s->logical_start >= start && s->logical_start < end)
         {
             const litryn_u32 at = (litryn_u32)(s->logical_start - lo);
-            TRY(litryn_vector_append(&joined->starts, &at, 1));
+            TRY(litryn_vector_push(&joined->starts, &at, sizeof(at)));
         }
     }
     if (covered != hi || !joined->starts.length)

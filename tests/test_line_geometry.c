@@ -50,7 +50,7 @@ static litryn_result strut(void *user, const litryn_line_geometry_strut_request 
     {
         return LITRYN_ERROR_OUT_OF_MEMORY;
     }
-    *out = (litryn_line_geometry_strut){s->above, s->below};
+    *out = (litryn_line_geometry_strut){.above_baseline = s->above, .below_baseline = s->below};
     if (s->invalid == 3)
     {
         out->above_baseline = -1;
@@ -131,7 +131,6 @@ static uint64_t lower_snapshot(const litryn_line_compose_view *c, const derived 
     S(d->tv, opportunities, opportunity_count);
     S(d->tv, adjustments, adjustment_count);
     S(d->pv, lines, line_count);
-    S(d->pv, opportunities, opportunity_count);
     S(d->pv, adjustments, adjustment_count);
 #undef S
     return h;
@@ -268,11 +267,12 @@ static bool verify(const litryn_line_compose_view *c, const derived *d,
             }
             CHECK(l->above_baseline == above && l->below_baseline == below);
             metrics_state measured_metrics = {0};
-            litryn_line_geometry_measure_request mq = {.composition = c,
-                                                       .line = i,
-                                                       .strut = {l->strut_above, l->strut_below},
-                                                       .font_metrics = metrics,
-                                                       .font_metrics_user = &measured_metrics};
+            litryn_line_geometry_measure_request mq = {
+                .composition = c,
+                .line = i,
+                .strut = {.above_baseline = l->strut_above, .below_baseline = l->strut_below},
+                .font_metrics = metrics,
+                .font_metrics_user = &measured_metrics};
             litryn_line_geometry_measurement measurement;
             CHECK(litryn_line_geometry_measure(&mq, &measurement) == LITRYN_OK &&
                   measurement.outcome == LITRYN_LINE_GEOMETRY_READY);
@@ -338,9 +338,9 @@ static bool inspect(const litryn_line_compose_result *c, const litryn_line_compo
 static bool cases(void)
 {
     const char *texts[] = {"a b c longlonglong",
-                           "\\newline{}",
-                           "\\newline{}\\newline{}",
-                           "ab\\newline{}\\newline{}cd\\newline{}",
+                           "\\newline()",
+                           "\\newline()\\newline()",
+                           "ab\\newline()\\newline()cd\\newline()",
                            "a\u2028b",
                            "אבג abc def",
                            "אבג דהו",
@@ -349,7 +349,7 @@ static bool cases(void)
                            "a­b c d eeeeeeee",
                            "a­b c d eeeeeeee",
                            "ab cd",
-                           "a\n\nb\n\n\\newline{}"};
+                           "a\n\nb\n\n\\newline()"};
     for (size_t i = 0; i < sizeof(texts) / sizeof(*texts); ++i)
     {
         setup s = {0};
@@ -411,7 +411,7 @@ static bool failures(void)
     setup s = {0};
     backend b = {.alternate_faces = true};
     CHECK(
-        prepare(&s, "a \\format(font-size: 2em){b} c\\newline{}d", 0, &b, LITRYN_TYPESETTING_LTR));
+        prepare(&s, "a \\format(font-size: 2em){b} c\\newline()d", 0, &b, LITRYN_TYPESETTING_LTR));
     litryn_line_compose_report c;
     litryn_line_compose_view cv;
     CHECK(compose(&s, &b, 100, &c, &cv));
@@ -468,11 +468,12 @@ static bool failures(void)
     {
         metrics_state mm = {.fail_metrics = bad == 0, .invalid = bad == 1 ? 1 : 0};
         litryn_line_compose_view local = cv;
-        litryn_line_geometry_measure_request mq = {.composition = &local,
-                                                   .line = 0,
-                                                   .strut = {5, 2},
-                                                   .font_metrics = metrics,
-                                                   .font_metrics_user = &mm};
+        litryn_line_geometry_measure_request mq = {
+            .composition = &local,
+            .line = 0,
+            .strut = {.above_baseline = 5, .below_baseline = 2},
+            .font_metrics = metrics,
+            .font_metrics_user = &mm};
         if (bad == 2)
             mq.strut.above_baseline = -1;
         if (bad == 3)
@@ -484,7 +485,12 @@ static bool failures(void)
         if (bad == 6)
             mq.font_metrics = NULL;
         if (bad == 7)
+        {
+            /* Neither its runs as one array nor pieces to read them through. */
             local.runs = NULL;
+            local.pieces = NULL;
+            local.piece_count = 0;
+        }
         if (bad == 8)
             local.run_count = 0;
         if (bad == 9)
@@ -533,7 +539,7 @@ static bool locality_long(void)
             memcpy(text + used, "other\n\n", 7);
             used += 7;
         }
-        const char *target = "a b c\\newline{}d e";
+        const char *target = "a b c\\newline()d e";
         memcpy(text + used, target, strlen(target));
         used += strlen(target);
         for (size_t i = 0; i < counts[n]; ++i)
@@ -576,7 +582,7 @@ static bool locality_long(void)
     size_t used = 0;
     for (size_t i = 0; i < 512; ++i)
     {
-        const char *part = "a \\format(font-size: 2em){b} c\\newline{}";
+        const char *part = "a \\format(font-size: 2em){b} c\\newline()";
         memcpy(text + used, part, strlen(part));
         used += strlen(part);
     }
@@ -603,7 +609,7 @@ static bool identities_and_rounding(void)
 {
     setup s = {0};
     backend b = {.upem = 4};
-    CHECK(prepare(&s, "ab\\space{}cd", 0, &b, LITRYN_TYPESETTING_RTL));
+    CHECK(prepare(&s, "ab\\space()cd", 0, &b, LITRYN_TYPESETTING_RTL));
     litryn_line_compose_report c;
     litryn_line_compose_view cv;
     CHECK(planned(&s, &b, 3, 9, &c, &cv));
@@ -755,11 +761,12 @@ static bool generated_and_dominance(void)
     suite = hash(suite, fingerprint(&v, &r.work));
     litryn_line_geometry_destroy(r.result);
     /* y metrics are deliberately unrelated to the typographic box. */
-    litryn_typesetting_glyph *glyphs = (litryn_typesetting_glyph *)cv.glyphs;
     for (size_t i = 0; i < cv.glyph_count; ++i)
     {
-        glyphs[i].y_offset = INT32_MAX;
-        glyphs[i].y_advance = INT32_MIN;
+        litryn_typesetting_glyph *glyph =
+            (litryn_typesetting_glyph *)litryn_line_compose_glyphs(&cv, i);
+        glyph->y_offset = INT32_MAX;
+        glyph->y_advance = INT32_MIN;
     }
     CHECK(litryn_line_geometry_build(litryn_allocator_system(), &q, &r) == LITRYN_OK && r.result);
     CHECK(litryn_line_geometry_get(r.result, &v) == LITRYN_OK &&
@@ -986,7 +993,7 @@ static bool mixed_sizes(void)
      * Content no longer manufactures an empty logical Paragraph. */
     s = (setup){0};
     b = (backend){0};
-    CHECK(prepare(&s, "\\newline{}", 0, &b, LITRYN_TYPESETTING_LTR));
+    CHECK(prepare(&s, "\\newline()", 0, &b, LITRYN_TYPESETTING_LTR));
     CHECK(compose(&s, &b, 100, &c, &cv));
     litryn_line_geometry_work w;
     CHECK(inspect(c.result, &cv, false, NULL, NULL, &w));

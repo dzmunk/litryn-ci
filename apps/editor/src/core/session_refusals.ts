@@ -1,6 +1,8 @@
 // What the person reads when the session refuses a change by name (the wire's treeRefusal,
-// fit outcome or editRefusal): each name's catalogue key, and the refusal it throws or shows.
+// fit outcome or editRefusal): each name's catalogue key, and the refusal it throws or shows; and
+// what a change refused for a document's problem gave.
 import { type MessageKey, type Refusal, refusal, say } from '../messages/say';
+import type { PublishingChange } from '../protocol';
 
 const TREE = {
     unknown: 'refusals.tree-unknown',
@@ -49,6 +51,10 @@ const FIT = {
 
 const EDIT = {
     'cell-boundary': 'refusals.edit-cell-boundary',
+    profile: 'refusals.edit-profile',
+    source: 'refusals.edit-source',
+    caption: 'refusals.edit-caption',
+    problem: 'refusals.edit-problem',
 } as const satisfies Record<string, MessageKey>;
 
 const keyOf = <T extends Record<string, MessageKey>>(
@@ -73,4 +79,59 @@ export function fitRefusal(outcome: string): Refusal {
 /** A typed edit on the page the session refused, by its reason. */
 export function editRefusal(reason: string): string {
     return say(keyOf(EDIT, reason, 'refusals.edit') as 'refusals.edit');
+}
+
+/** The labels of a paragraph box's line paints, as Properties shows them. */
+const LINE_LABELS: Readonly<Record<string, string>> = {
+    stroke: 'Stroke',
+    'rule-top': 'Rule above',
+    'rule-bottom': 'Rule below',
+};
+
+/** What a change refused with a problem gave: a fill's value (the problem names what a fill
+ * accepts), a field bound to a shared value, an element's style, a line's paint or a first line's
+ * style, a language's hyphenation exceptions, a placed use, a paper, the image it placed, an option
+ * of an object in text, else the change itself. */
+export function refusedValue(intention: PublishingChange, problem: string) {
+    const fill =
+        intention.kind === 'box-edit' && intention.field === 'fill'
+            ? intention.value
+            : intention.kind === 'paragraph-fields' && intention.box?.field === 'fill'
+              ? intention.box.value
+              : undefined;
+    if (fill !== undefined) return refusal('session.fill-refused', { value: fill, problem });
+    if (intention.kind === 'paragraph-fields' && intention.bound)
+        return refusal('session.bound-refused', { ...intention.bound, problem });
+    if (intention.kind === 'paragraph-fields' && intention.counted?.field === 'style')
+        return refusal('session.style-refused', { value: intention.counted.value, problem });
+    // A line's paint, and the style a first line takes, by the field's label.
+    const box = intention.kind === 'paragraph-fields' ? intention.box : undefined;
+    const line = box && LINE_LABELS[box.field];
+    if (line) return refusal('session.field-refused', { field: line, value: box.value, problem });
+    const lined = intention.kind === 'paragraph-fields' ? intention.paragraph : undefined;
+    if (lined?.field === 'first-line-style')
+        return refusal('session.field-refused', {
+            field: 'First line style',
+            value: lined.name ?? '',
+            problem,
+        });
+    if (intention.kind === 'use-place')
+        return refusal('session.use-refused', { artwork: intention.artwork, problem });
+    if (intention.kind === 'hyphenate-exceptions')
+        return refusal('session.field-refused', {
+            field: `Exceptions in ${intention.language}`,
+            value: intention.words,
+            problem,
+        });
+    if (intention.kind === 'text-object-set') {
+        // The panel's fields are named as their options.
+        const [[name, value]] = intention.options as [[string, string]];
+        const field = name[0]!.toUpperCase() + name.slice(1);
+        return value
+            ? refusal('session.field-refused', { field, value, problem })
+            : refusal('session.field-emptied-refused', { field, problem });
+    }
+    if (intention.kind === 'flow-set') return refusal('session.paper-refused', { problem });
+    if (intention.kind === 'image-edit') return refusal('session.image-refused', { problem });
+    return refusal('session.change-refused-because', { problem });
 }

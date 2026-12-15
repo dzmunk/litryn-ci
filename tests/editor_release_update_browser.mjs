@@ -88,6 +88,7 @@ const PROBE = `(async () => {
         editable: performance.getEntriesByName('litryn-editable').length > 0,
     };
 })()`;
+// Not a wait for the current page: a release's first page after a reload.
 // B's editor, its pages shown.
 const B_SHOWN = `(() => {
     const frame = document.querySelector(${jsHook('preview.frame')});
@@ -95,6 +96,7 @@ const B_SHOWN = `(() => {
     return globalThis.litrynRelease === 'B' && !!preview?.isActive() &&
         document.querySelector(${jsHook('preview.pane')})?.getAttribute('aria-busy') === 'false';
 })()`;
+// Not a wait for the current page: a release's first page after a reload.
 const PAGES_SHOWN = `(() => {
     const preview = document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;
     return !!preview?.isActive();
@@ -163,7 +165,7 @@ for (const [host, make] of Object.entries(hosts)) {
                 // The page that stays (after its redirect to a path of its own) fetched past the
                 // worker, as Shift+Reload fetches it; nothing after it is.
                 await until(
-                    '!window.litrynLoaded && !document.body.hidden',
+                    "!window.litrynLoaded && document.documentElement.dataset.starting !== 'held'",
                     30,
                     'the page reloads past the service worker',
                 );
@@ -188,6 +190,7 @@ for (const [host, make] of Object.entries(hosts)) {
             app.gone(null);
             await next();
             if (tabs) {
+                // Not a wait for the current page: a release's first page after a reload.
                 // Another page of A open: reloaded, it keeps A, which this page holds too.
                 const otherPages = (test) => `(() => {
                     const w = window.litrynOther;
@@ -232,7 +235,7 @@ for (const [host, make] of Object.entries(hosts)) {
             await until(B_SHOWN, 90, `one reload shows B's pages (host ${host})`);
             check(
                 await b.evaluate(
-                    `!document.querySelector(${jsHook('release.gone')}) && !document.querySelector('#start-notice:not([hidden])')`,
+                    `new Promise((resolve) => requestAnimationFrame(() => resolve(!document.querySelector(${jsHook('release.gone')}) && !document.documentElement.hasAttribute('data-starting'))))`,
                 ),
                 'Nothing to say after the update',
             );

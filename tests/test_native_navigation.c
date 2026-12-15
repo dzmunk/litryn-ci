@@ -408,6 +408,8 @@ static bool co_located_pair(litryn_native_edit_stop a, litryn_native_edit_stop b
     return one_boundary(a, b) && a.line == b.line && a.x == b.x;
 }
 
+#include "test_blank_navigation.h"
+
 static litryn_native_edit_hit oracle(size_t id, unsigned direction, litryn_i64 x)
 {
     litryn_native_edit_hit h = {0};
@@ -429,6 +431,10 @@ static litryn_native_edit_hit oracle(size_t id, unsigned direction, litryn_i64 x
         litryn_native_edit_stop p;
         if (!b.after && (next || br != 0) && at_rank(a.target, next ? br + 1 : br - 1, &p) &&
             co_located_pair(b, p))
+            b = p;
+        /* Right onto a soft line end stands at the next line's start (downstream). */
+        else if (next && b.after && at_rank(a.target, br + 1, &p) && one_boundary(b, p) &&
+                 p.line != b.line)
             b = p;
         return (litryn_native_edit_hit){.outcome = LITRYN_NATIVE_EDIT_CARET, .stop = b};
     }
@@ -469,22 +475,13 @@ static litryn_native_edit_hit oracle(size_t id, unsigned direction, litryn_i64 x
                 h.outcome = LITRYN_NATIVE_EDIT_CARET;
                 h.stop = b;
             }
-            else if (distance == best && co_located_pair(b, h.stop))
-            {
-                if (b.after)
-                    h.stop = b;
-            }
             else if (distance == best &&
-                     (h.stop.logical != b.logical || h.stop.after != b.after || h.stop.x != b.x))
-                h.outcome = LITRYN_NATIVE_EDIT_AMBIGUOUS;
+                     tie_first(cells, sizeof(cells) / sizeof(*cells), b, h.stop))
+                h.stop = b;
         }
     }
-    if (h.outcome != LITRYN_NATIVE_EDIT_CARET)
-        h.stop = (litryn_native_edit_stop){0};
     return h;
 }
-
-#include "test_blank_navigation.h"
 
 int main(int argc, char **argv)
 {
@@ -561,8 +558,23 @@ int main(int argc, char **argv)
      * current boundary is not a separate stop. */
     CHECK(litryn_native_edit_move(v, identity, 3, LITRYN_NATIVE_EDIT_RIGHT, 0, &h) == LITRYN_OK &&
           h.stop.id == 5 && h.stop.logical == edge(3).logical + 1 && h.stop.after);
+    /* At a soft wrap (cell 1 ends line 0 where cell 2 starts line 1, one logical boundary):
+     * Right onto it stands at the next line's start, where typing appears; Left from there onto
+     * it stays there and the next Left leaves it; End gives the line end's place, Home the next
+     * line's start. */
+    CHECK(litryn_native_edit_move(v, identity, 2, LITRYN_NATIVE_EDIT_RIGHT, 0, &h) == LITRYN_OK &&
+          h.stop.id == 4 && h.stop.line == 1 && h.stop.logical == 2);
+    CHECK(litryn_native_edit_move(v, identity, 5, LITRYN_NATIVE_EDIT_LEFT, 0, &h) == LITRYN_OK &&
+          h.stop.id == 4);
+    CHECK(litryn_native_edit_move(v, identity, 4, LITRYN_NATIVE_EDIT_LEFT, 0, &h) == LITRYN_OK &&
+          h.stop.id == 2);
+    CHECK(litryn_native_edit_line_edge(v, identity, 2, true, &h) == LITRYN_OK && h.stop.id == 3 &&
+          h.stop.line == 0);
+    CHECK(litryn_native_edit_line_edge(v, identity, 5, false, &h) == LITRYN_OK && h.stop.id == 4);
+    /* Midway between two places of the next line, Down takes the left one: it never stands still
+     * with a line below. */
     CHECK(litryn_native_edit_move(v, identity, 3, LITRYN_NATIVE_EDIT_DOWN, 54, &h) == LITRYN_OK &&
-          h.outcome == LITRYN_NATIVE_EDIT_AMBIGUOUS);
+          h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.x < 54);
     CHECK(litryn_native_edit_move(v, identity, 2, LITRYN_NATIVE_EDIT_DOWN, 50, &h) == LITRYN_OK &&
           h.stop.x == 28);
     size_t middle = h.stop.id;
@@ -756,9 +768,12 @@ int main(int argc, char **argv)
         CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &md, ml, &large) ==
               LITRYN_OK);
         size_t before = allocations.attempts;
+        /* A step within a line reads two records; onto a line's end, one more to stand at the
+         * next line's start (one cell a line here, so a wrap after the first). */
         CHECK(litryn_native_edit_move(large, identity, 0, LITRYN_NATIVE_EDIT_RIGHT, 0, &h) ==
                   LITRYN_OK &&
-              h.visits == 2);
+              h.visits == (width == 1 ? 3u : 2u) && h.stop.logical == 1 &&
+              h.stop.line == (width == 1 ? 1u : 0u));
         CHECK(litryn_native_edit_move(large, identity, 0, LITRYN_NATIVE_EDIT_DOWN, 0, &h) ==
                   LITRYN_OK &&
               h.stop.id == 2 * width && h.visits <= 22);

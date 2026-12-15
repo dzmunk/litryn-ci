@@ -948,8 +948,9 @@ static bool grown_frame_follows_edits(void)
         CHECK(equals_reference(session, &report));
         size_t length = 0;
         const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
-        CHECK(strstr(bytes, "inset:0.1in){AInside the quay,\n\nbeside") &&
-              strstr(bytes, "through:[b,c]){AInside the quay,\n\nbeside"));
+        /* The space after the break starts the next paragraph, as written. */
+        CHECK(strstr(bytes, "inset:0.1in){AInside the quay,\n\n beside") &&
+              strstr(bytes, "through:[b,c]){AInside the quay,\n\n beside"));
         /* Undo the last paragraph break: c shrinks back by a line. */
         litryn_editor_command undo = {.sequence = sequence++,
                                       .revision = litryn_editor_session_state(session).revision,
@@ -2718,12 +2719,10 @@ static bool text_wrap_example_journey(void)
         {"\\group(x: 98mm, y: 80mm, width: 32mm,", "\\group(x: 104.35mm, y: 80mm, width: 25.65mm,"},
         {"y: 103mm, fill: weed, wrap: outline,", "y: 103mm, fill: weed, wrap: bounds,"},
     };
-    static test_allocation tracking[65536];
     for (int mode = 0; mode < 2; ++mode)
     {
         litryn_live_native_policy worker = worker_policy(false);
-        memset(tracking, 0, sizeof(tracking));
-        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 65536};
+        test_allocator_state memory = {0};
         litryn_live_policy policy = session_policy();
         policy.editable = true;
         if (mode)

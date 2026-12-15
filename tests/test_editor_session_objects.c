@@ -65,37 +65,129 @@ static bool figure_caption_typing(void)
     return true;
 }
 
-/* As delete_adjacent, refused: the bytes are kept. */
-static bool delete_adjacent_refused(litryn_editor_session *session, size_t at, bool after,
-                                    bool forward, size_t to, bool to_after, size_t sequence)
+/* Each caret stop's x and line, in order, as `source` publishes them; false when it does not
+ * compose or holds more stops than `room`. */
+static bool published_stops(const char *source, litryn_i64 *x, size_t *line, size_t room,
+                            size_t *count)
 {
-    litryn_live_edit_target caret;
-    CHECK(stop_target(session, at, after, &caret));
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1960, &policy,
+                                                  source, strlen(source), NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
     litryn_live_snapshot snap;
     litryn_native_edit_view geometry;
-    litryn_native_edit_hit hit;
-    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
-          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK &&
-          litryn_native_edit_adjacent(snap.interaction, geometry.identity, caret.anchor, forward,
-                                      &hit) == LITRYN_OK);
-    CHECK(hit.outcome == LITRYN_NATIVE_EDIT_CARET && hit.stop.logical == to &&
-          hit.stop.after == to_after);
-    caret.focus = hit.stop.id;
-    litryn_editor_command c = {.sequence = sequence,
-                               .revision = litryn_editor_session_state(session).revision,
-                               .kind = LITRYN_EDITOR_VISUAL_EDIT,
-                               .target = caret,
-                               .action = LITRYN_LIVE_EDIT_REPLACE_RANGE};
-    litryn_editor_receipt receipt;
-    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
-          !(receipt.status == LITRYN_OK && receipt.update.committed));
+    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
+          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+    *count = 0;
+    for (size_t i = 0; i < geometry.count * 2; ++i)
+    {
+        litryn_native_edit_stop stop;
+        if (litryn_native_edit_stop_get(snap.interaction, geometry.identity, i, &stop) == LITRYN_OK)
+        {
+            CHECK(*count < room);
+            x[*count] = stop.x;
+            line[*count] = stop.line;
+            ++*count;
+        }
+    }
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+    return true;
+}
+
+/* Whether two sources publish every caret stop at the same place. */
+static bool same_stops(const char *a, const char *b, bool *same)
+{
+    litryn_i64 xa[512], xb[512];
+    size_t la[512], lb[512], na = 0, nb = 0;
+    CHECK(published_stops(a, xa, la, 512, &na) && published_stops(b, xb, lb, 512, &nb));
+    *same = na == nb && na;
+    for (size_t i = 0; *same && i < na; ++i)
+    {
+        *same = xa[i] == xb[i] && la[i] == lb[i];
+    }
+    return true;
+}
+
+/* A caption of one line sits where its figure or table does (LANGUAGE §8): under a figure
+ * aligned start, centred (the default) or end, spanning columns, or above a table, it is placed
+ * as the same caption written with that `align`; a caption of two lines is an ordinary paragraph
+ * of its style; an `align` on the caption or in a `for: \caption` style places it instead. Each
+ * equality has its control: the rule's placement differs from the paragraph's own. */
+static bool captions_follow_their_figures(void)
+{
+#define CAP_HEAD "\\paginate(s,width:4in,height:4in,margin:0.5in%s){"
+#define CAP_FIGURE "\\figure%s{\\rectangle(width:1in,height:1in)\n\\caption%s{%s}}\n\nAfter.}\n"
+#define LONG_CAPTION \
+    "A caption long enough to need a second line in this column, so it is set as a paragraph."
+
+    static const struct
+    {
+        const char *columns, *figure, *text, *rule, *same, *other, *style;
+    } cases[] = {
+        {"", "", "Dusk.", "", "(align:center)", "(align:start)", ""},
+        {"", "(align:start)", "Dusk.", "", "(align:start)", "(align:center)", ""},
+        {"", "(align:center)", "Dusk.", "", "(align:center)", "(align:start)", ""},
+        {"", "(align:end)", "Dusk.", "", "(align:end)", "(align:start)", ""},
+        /* Spanning both columns: centred in both. */
+        {",columns:2", "(span:all)", "Dusk.", "", "(align:center)", "(align:start)", ""},
+        /* Two lines: the paragraph's own placement, the start. */
+        {"", "", LONG_CAPTION, "", "(align:start)", "(align:center)", ""},
+        /* Its own `align` and a `for: \caption` style's place it, one line or not. */
+        {"", "(align:start)", "Dusk.", "(align:end)", "(align:end)", "(align:start)", ""},
+        {"", "(align:start)", "Dusk.", "", "(align:end)", "(align:start)",
+         "\\style(for:\\caption,align:end)\n"},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+    {
+        char rule[1024], same[1024], other[1024];
+        char head[128];
+        snprintf(head, sizeof(head), CAP_HEAD, cases[i].columns);
+        snprintf(rule, sizeof(rule), "%s%s" CAP_FIGURE, cases[i].style, head, cases[i].figure,
+                 cases[i].rule, cases[i].text);
+        snprintf(same, sizeof(same), "%s" CAP_FIGURE, head, cases[i].figure, cases[i].same,
+                 cases[i].text);
+        snprintf(other, sizeof(other), "%s" CAP_FIGURE, head, cases[i].figure, cases[i].other,
+                 cases[i].text);
+        bool equal = false, different = true;
+        CHECK(same_stops(rule, same, &equal) && same_stops(rule, other, &different));
+        if (!equal || different)
+        {
+            printf("caption case %zu: %s\n", i, rule);
+        }
+        CHECK(equal && !different);
+    }
+    /* A table's caption above it, by the table's `align`. */
+    static const char *const tables[3] = {
+        "\\paginate(s,width:4in,height:4in,margin:0.5in){"
+        "\\table(align:end,column-widths:[1in,1in]){\\caption{Tides.}\n\\row{a | b}}\n\nAfter.}\n",
+        "\\paginate(s,width:4in,height:4in,margin:0.5in){"
+        "\\table(align:end,column-widths:[1in,1in]){\\caption(align:end){Tides.}\n\\row{a | b}}"
+        "\n\nAfter.}\n",
+        "\\paginate(s,width:4in,height:4in,margin:0.5in){"
+        "\\table(align:end,column-widths:[1in,1in]){\\caption(align:start){Tides.}\n\\row{a | b}}"
+        "\n\nAfter.}\n"};
+    bool equal = false, different = true;
+    CHECK(same_stops(tables[0], tables[1], &equal) && same_stops(tables[0], tables[2], &different));
+    CHECK(equal && !different);
+#undef CAP_HEAD
+#undef CAP_FIGURE
+#undef LONG_CAPTION
+    puts("PASS a one-line caption sits as its figure or table does; a longer one, or one aligned "
+         "by itself or its style, as its paragraph");
     return true;
 }
 
 /* Anchored objects (LANGUAGE §5): a sized group written in text, anchored above and aligned,
  * stands on its own lines and moves with its text. Typing before it, enough to push it onto the
  * next page and back, equals a cold compile each time; its line has no caret; Backspace at the
- * paragraph after it refuses (it is no text to join), and deletion in that paragraph works. */
+ * paragraph after it takes it whole, and deletion in that paragraph works. */
 static bool anchored_objects_follow_edits(void)
 {
 #define AO_HEAD \
@@ -148,9 +240,14 @@ static bool anchored_objects_follow_edits(void)
     /* "Lead." 0-4, "One." 5-8, "Two." 9-12, "Three." 13-18, "Four." 19-23, "After it." 24 on:
      * the object's line takes no logical byte and no stop. */
     bool committed;
-    CHECK(caret_delete(session, 24, false, 0, false, 40, &committed) && !committed &&
-          bytes_are(session, source));
-    CHECK(range_edit(session, 25, false, 26, true, "", false, 41, &committed) && committed);
+    /* Backspace there takes the object whole, the text moving up (EDITING "The general
+     * edit"); Undo brings it back. */
+    CHECK(caret_delete(session, 24, false, 0, false, 40, &committed) && committed &&
+          bytes_are(session, AO_HEAD "Lead.\n\nOne.\n\nTwo.\n\nThree.\n\nFour.\n\nAfter it.}\n"));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+    CHECK(undo_step(session, 41, false, &report) && bytes_are(session, source));
+    CHECK(range_edit(session, 25, false, 26, true, "", false, 42, &committed) && committed);
     CHECK(bytes_are(session, AO_HEAD "Lead.\n\nOne.\n\nTwo.\n\nThree.\n\nFour."
                                      "\n\n\\group(width:1in,height:1in,alt:\"x\",anchor:above,"
                                      "align:center){\\mark}\n\nAter it.}\n"));
@@ -160,7 +257,8 @@ static bool anchored_objects_follow_edits(void)
     CHECK(!memory.live_count);
 #undef AO_HEAD
 #undef AO_TAIL
-    puts("PASS anchored objects follow their text, equal to cold; no caret on them");
+    puts("PASS anchored objects follow their text, equal to cold; no caret on them, Backspace "
+         "after one taking it whole");
     return true;
 }
 
@@ -1258,7 +1356,7 @@ static bool margin_note_line_edits(const char *note, const char *tail, const cha
     snprintf(second, sizeof(second), "Next%s paragraph.", note);
     char typed_after[64], split_after[64];
     snprintf(typed_after, sizeof(typed_after), "%sX gamma", tail);
-    snprintf(split_after, sizeof(split_after), "%s\n\ngamma", tail);
+    snprintf(split_after, sizeof(split_after), "%s \n\ngamma", tail);
     const size_t note_at = strlen("Alpha beta");
     litryn_live_native_policy worker = session_native;
     worker.reuse_plans = worker.update_sections = worker.glyph_runs = true;
@@ -1319,8 +1417,8 @@ static bool margin_note_line_edits(const char *note, const char *tail, const cha
         ML_UNDO();
         CHECK(bytes_are(session, source));
         /* After it: typed just after it, a range across it deleted, Enter after it (the space
-         * there taken into the break). "Alpha " 0-5, "beta" 6-9, the note 10-12, a space 13,
-         * "gamma" from 14. */
+         * there ending the paragraph, as written). "Alpha " 0-5, "beta" 6-9, the note 10-12, a
+         * space 13, "gamma" from 14. */
         {
             static const struct
             {
@@ -1620,7 +1718,7 @@ static bool artwork_use_editing(void)
         AU_SETTLED(AU_HEAD "Lead X\\mark tail.}\n");
         AU_UNDO();
         CHECK(type_at(session, 8, 0, "Y", sequence++));
-        AU_SETTLED(AU_HEAD "Lead \\mark{}Y tail.}\n");
+        AU_SETTLED(AU_HEAD "Lead \\mark()Y tail.}\n");
         AU_UNDO();
         static const char *const steps[][2] = {
             {"width:0.25in,height:0.25in", "width:0.75in,height:0.5in"},
@@ -1779,8 +1877,8 @@ static bool artwork_use_editing(void)
              PARAGRAPH_STYLE, "\\row{\\cell(style:b){Lead \\mark tail} | x}"},
             {AU_HEAD "\\list{\\item{Lead \\mark tail.}}}\n", 3, 17, false, PARAGRAPH_STYLE,
              "\\item(style:b){Lead \\mark tail.}"},
-            {source, 5, 5, false, ENTER, "Lead\n\n\\mark tail."},
-            {source, 8, 8, true, ENTER, "Lead \\mark\n\ntail."},
+            {source, 5, 5, false, ENTER, "Lead \n\n\\mark tail."},
+            {source, 8, 8, true, ENTER, "Lead \\mark\n\n tail."},
             /* Refused for another reason (`\\color`, which only a window reads), with no atom: the
              * windowed retry is not taken, the whole projection's refusal stands. An underline is
              * a fixed wrapper the whole projection reads, as a strike is. */
@@ -1899,10 +1997,11 @@ static bool warnings_only(const litryn_editor_session *session, const litryn_liv
  * CRLF line endings, and among a scope's paragraphs; and in a \\block followed on the next line by
  * a \\heading or \\endnotes, which stand alone there (LANGUAGE §12 "Paragraphs"). Each written
  * exactly, with no problem, and equal to cold, as the session's default and with the worker's
- * plan, section and page reuse verified. Delete at the end of the paragraph and Backspace at the
- * start of the next one never join it to a \\heading or \\endnotes after it; Backspace at the start
- * of a paragraph after a heading joins it to the heading (EDITING "Enter in a heading or
- * a list item"). */
+ * plan, section and page reuse verified. Delete at the end of the paragraph does nothing before
+ * \\endnotes and takes a \\heading's text after it into the paragraph, as in Word; Backspace at the
+ * start of a paragraph after a heading joins it to the heading, and at a heading's start after a
+ * block joins the heading's text to the block's paragraph (EDITING "Enter in a heading or a list
+ * item"). */
 static bool paragraph_scopes_keep_separators(void)
 {
 #define PS_HEAD \
@@ -1939,17 +2038,21 @@ static bool paragraph_scopes_keep_separators(void)
          PS_HEAD "\\block(c){\\block(b){One.}\n\nTwo.}\n\n\\endnotes}\n"},
         {PS_HEAD "\\block(c){One.\n\nTwo.}\n\n\\endnotes}\n", 4, 7, STYLE,
          PS_HEAD "\\block(c){One.\n\n\\block(b){Two.}}\n\n\\endnotes}\n"},
-        {PS_HEAD "More.\n\n\\endnotes}\n", 4, 4, DELETE, NULL},
-        {PS_HEAD "More.\n\n\\heading{H}}\n", 4, 4, DELETE, NULL},
+        {PS_HEAD "More.\n\n\\endnotes}\n", 5, 5, DELETE, NULL},
+        {PS_HEAD "More.\n\n\\heading{H}}\n", 5, 5, DELETE, PS_HEAD "More.H}\n"},
         /* Backspace after a heading joins the paragraph to it, as after Enter's split. */
         {PS_HEAD "\\heading{H}\n\nMore.}\n", 1, 1, BACKSPACE, PS_HEAD "\\heading{HMore.}}\n"},
         {PS_HEAD "\\block(c){More.}\n\\heading{H}}\n", 0, 4, STYLE,
          PS_HEAD "\\block(b){More.}\n\\heading{H}}\n"},
         {PS_HEAD "\\block(c){More.}\n\\endnotes}\n", 0, 4, COMPOSITION,
          PS_HEAD "\\block(c,hyphenate:false){More.}\n\\endnotes}\n"},
-        {PS_HEAD "\\block(c){More.}\n\\heading{H}}\n", 4, 4, DELETE, NULL},
-        {PS_HEAD "\\block(c){More.}\n\\heading{H}}\n", 5, 5, BACKSPACE, NULL},
-        {PS_HEAD "\\block(c){More.}\n\\endnotes}\n", 4, 4, DELETE, NULL},
+        {PS_HEAD "\\block(c){More.}\n\\heading{H}}\n", 5, 5, DELETE,
+         PS_HEAD "\\block(c){More.H}}\n"},
+        /* Backspace at a heading's start joins its text to the block's paragraph before it, the
+         * earlier one's kind kept, as Word joins paragraphs. */
+        {PS_HEAD "\\block(c){More.}\n\\heading{H}}\n", 5, 5, BACKSPACE,
+         PS_HEAD "\\block(c){More.H}}\n"},
+        {PS_HEAD "\\block(c){More.}\n\\endnotes}\n", 5, 5, DELETE, NULL},
         /* Limit: a paragraph sharing its source paragraph with a heading before it takes no
          * paragraph style yet (as with no \\block before the heading). */
         {PS_HEAD "\\heading{H}\n\\block(c){More.}\n\\heading{I}\nNext.}\n", 7, 11, STYLE, NULL},
@@ -2055,15 +2158,15 @@ static bool beside_atoms_editing(void)
         const char *expected;
     } rows[] = {
         {"\\paginate(s){ab\\footnote{N} cd ef.}\n", 6, 6, true,
-         "\\paginate(s){ab\\footnote{N} cd\n\nef.}\n"},
+         "\\paginate(s){ab\\footnote{N} cd\n\n ef.}\n"},
         {"\\paginate(s){ab\\endnote{N} cd ef.\n\n\\endnotes}\n", 6, 6, true,
-         "\\paginate(s){ab\\endnote{N} cd\n\nef.\n\n\\endnotes}\n"},
+         "\\paginate(s){ab\\endnote{N} cd\n\n ef.\n\n\\endnotes}\n"},
         {"\\paginate(s){ab\\footnote{N} cd ef.}\n", 4, 7, false,
          "\\paginate(s){ab\\footnote{N} ef.}\n"},
         {"\\paginate(s){ab\\footnote{N} cd ef.}\n", 3, 6, false,
          "\\paginate(s){ab\\footnote{N} ef.}\n"},
         {"\\paginate(s){\\heading(t){T}\n\nab\\ref(t) cd ef.}\n", 8, 8, true,
-         "\\paginate(s){\\heading(t){T}\n\nab\\ref(t) cd\n\nef.}\n"},
+         "\\paginate(s){\\heading(t){T}\n\nab\\ref(t) cd \n\nef.}\n"},
         {"\\paginate(s){\\heading(t){T}\n\nab\\ref(t) cd ef.}\n", 4, 7, false,
          "\\paginate(s){\\heading(t){T}\n\nab\\ref(t) ef.}\n"},
         {"\\style(c,leading:16pt)\n" BA_ART "\\paginate(s){\\block(c){Lead \\mark tail.}}\n", 2, 2,
@@ -2368,9 +2471,12 @@ static bool inline_object_editing(void)
         CHECK(litryn_editor_session_extract(session, a, NULL, 0, &copied) == LITRYN_OK &&
               copied == 2);
     }
-    /* Typing over a selection holding it is refused: the object is no text to replace. */
+    /* Typing over a selection holding it replaces it with the rest (EDITING "The general
+     * edit"). */
     CHECK(range_edit(session, 2, false, 10, false, "Z", false, sequence++, &committed) &&
-          !committed);
+          committed);
+    IO_SETTLED(IO_HEAD "LeZail.}\n");
+    IO_UNDO();
     /* Typing at its stops and beside them goes into the neighbouring text. */
     CHECK(type_at(session, 5, 0, "X", sequence++));
     IO_SETTLED(IO_HEAD "Lead X" IO_OBJECT " tail.}\n");
@@ -2408,8 +2514,8 @@ static bool inline_object_editing(void)
     printf("inline objects: %zu of 40 random edits committed\n", commits);
     litryn_editor_session_destroy(session);
     CHECK(!memory.live_count);
-    /* An object alone in its paragraph leaves that paragraph empty, a `\blankline{}`, as deleting
-     * a whole paragraph's text does; alone in its story it stays (Source removes it). */
+    /* An object alone in its paragraph leaves that paragraph empty, a `\blankline`, as deleting
+     * a whole paragraph's text does; alone in its story it leaves the story's braces empty. */
     static const char alone[] = IO_HEAD "Lead.\n\n" IO_OBJECT "\n\nTail.}\n";
     CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1982, &policy,
                                                   alone, sizeof(alone) - 1, NULL, 0, NULL,
@@ -2417,7 +2523,7 @@ static bool inline_object_editing(void)
     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
           report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
     CHECK(delete_adjacent(session, 8, true, false, 5, false, sequence++));
-    CHECK(bytes_are(session, IO_HEAD "Lead.\n\n\\blankline{}\n\nTail.}\n"));
+    CHECK(bytes_are(session, IO_HEAD "Lead.\n\n\\blankline\n\nTail.}\n"));
     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
           report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
     litryn_editor_session_destroy(session);
@@ -2428,8 +2534,10 @@ static bool inline_object_editing(void)
                                                   &session) == LITRYN_OK);
     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
           report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
-    CHECK(delete_adjacent_refused(session, 3, true, false, 0, false, sequence++));
-    CHECK(bytes_are(session, only));
+    CHECK(delete_adjacent(session, 3, true, false, 0, false, sequence++));
+    CHECK(bytes_are(session, IO_HEAD "}\n"));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
     litryn_editor_session_destroy(session);
     CHECK(!memory.live_count);
     /* With plans reused: Source edits to an object's width, height or picture alone, its text
@@ -2768,6 +2876,7 @@ static bool publication_cases(case_selection *selection)
 {
     bool passed = true;
     SESSION_CASE(figure_caption_typing());
+    SESSION_CASE(captions_follow_their_figures());
     return passed;
 }
 
@@ -2784,8 +2893,8 @@ int main(int argc, char **argv)
         const bool passed =
             natural_sizes_follow_their_sources() && styled_wraps_follow_their_styles() &&
             figure_pictures_follow_edits() && figure_styles_follow_edits() &&
-            figure_caption_typing() && artwork_use_editing() && drawn_shape_editing() &&
-            repeated_row_objects_editing() && nudged_object_editing() &&
+            figure_caption_typing() && captions_follow_their_figures() && artwork_use_editing() &&
+            drawn_shape_editing() && repeated_row_objects_editing() && nudged_object_editing() &&
             margin_note_line_editing() && paragraph_scopes_keep_separators() &&
             beside_atoms_editing() && fields_in_text_editing() && svg_text_follows_edits();
         litryn_font_opentype_destroy(session_native.fonts);

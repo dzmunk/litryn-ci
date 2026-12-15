@@ -1,6 +1,6 @@
 // The action bar: the selection's subject, then the verbs for it. It holds verbs only,
-// never a value or a field: the text verbs (formats, Link, Reference, Footnote, Insert ▾, Find)
-// and Show in Source. A format verb, and Show in Source, keep focus where the text is, so the
+// never a value or a field: the text verbs (formats, Link, Reference, Footnote, Insert ▾, Find),
+// Float for an object written in text, and Show in Source. A format verb, and Show in Source, keep focus where the text is, so the
 // selection they act on stays.
 import './action_bar.css';
 import { insertVerbItems } from '../../commands/menus';
@@ -73,9 +73,11 @@ function verbButton(ui: UiContext, verb: Verb) {
     return b;
 }
 
-// A verb's state: enabled or why not (its tooltip), and pressed for a format in force.
+// A verb's state: shown or not, enabled or why not (its tooltip), and pressed for a format in
+// force or Float for a free object.
 function showVerb(ui: UiContext, verb: Verb, b: KitButton) {
     const shown = ui.commands.present(verb.id, ui.store.get());
+    if (b.hidden !== shown.hidden) b.hidden = shown.hidden;
     if (b.disabled !== !!shown.disabled) b.disabled = !!shown.disabled;
     const tip = shown.disabled || ui.commands.title(verb.id);
     if (b.dataset.tooltip !== tip) b.dataset.tooltip = tip;
@@ -108,11 +110,11 @@ function insertMenu(ui: UiContext) {
 // The subject's kind in strong type, then where it is: "Text frame · page 2". Written only when
 // it changes: the selection is mirrored again on every key.
 function showSubject(element: HTMLElement, subject: Subject) {
-    const shown =
-        subject.kind === 'object' ? `object ${subject.what} ${subject.page}` : subject.kind;
+    const object = subject.kind === 'object' || subject.kind === 'in-text';
+    const shown = object ? `${subject.kind} ${subject.what} ${subject.page}` : subject.kind;
     if (element.dataset.shown === shown) return;
     element.dataset.shown = shown;
-    if (subject.kind === 'object')
+    if (object)
         element.replaceChildren(
             make('strong', 'action-bar__kind', subject.what),
             ` · page ${subject.page}`,
@@ -137,6 +139,7 @@ export function createActionBar(ui: UiContext): ActionBarComponent {
     };
     const formats = group(FORMATS),
         references = group(REFERENCES),
+        objects = group([{ id: 'object.float-in-text', icon: 'move', test: 'object.float' }]),
         tools = group([
             { id: 'edit.find', icon: 'search', iconOnly: true },
             {
@@ -148,7 +151,7 @@ export function createActionBar(ui: UiContext): ActionBarComponent {
             },
         ]);
     tools.g.prepend(insertMenu(ui));
-    root.append(subject, formats.g, references.g, tools.g);
+    root.append(subject, formats.g, references.g, objects.g, tools.g);
     const verbs = [...formats.buttons, ...references.buttons, ...tools.buttons];
     const unwatch = [
         ui.store.watch(
@@ -156,6 +159,15 @@ export function createActionBar(ui: UiContext): ActionBarComponent {
             () => {
                 for (const [verb, b] of verbs) showVerb(ui, verb, b);
             },
+        ),
+        // Float follows the subject and the objects read for it.
+        ui.store.watch(
+            (s) => [s.selection.subject, s.model.textObjects] as const,
+            () => {
+                for (const [verb, b] of objects.buttons) showVerb(ui, verb, b);
+                objects.g.hidden = objects.buttons.every(([, b]) => b.hidden);
+            },
+            (a, b) => a[0] === b[0] && a[1] === b[1],
         ),
         ui.store.watch(
             (s) => s.selection.subject,

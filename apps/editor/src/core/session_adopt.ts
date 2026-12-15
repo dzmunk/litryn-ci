@@ -4,12 +4,16 @@
 import { fault, say } from '../messages/say';
 import type { Snapshot } from '../protocol';
 import { type Session, disconnect } from './session_state';
+import { base64Bytes } from '../edits/base64';
+import type { SourceAtoms } from './source_atoms';
 import { carrySourceTail, nativePatch } from './source_queue';
 
 /** A different document starts with no render owed and no stage timings. */
 function forget({ state, deps }: Session) {
     state.renderSchedule.reset();
     state.wantedRender = false;
+    state.unjoined = null;
+    state.unanswered = null;
     delete deps.stageTiming.command;
     delete deps.stageTiming.render;
     delete deps.stageTiming.frame;
@@ -21,14 +25,11 @@ function carry({ state, deps }: Session, previous: Snapshot, next: Snapshot) {
     if (BigInt(next.revision) !== BigInt(previous.revision) + 1n || deps.source.composing)
         throw Error('The source shown changed while a command completed.');
     const patch = nativePatch(previous.projection, next.projection, next.patch);
-    const carried = carrySourceTail(
-        patch,
-        state.pending.map((item) => item.set),
-    );
-    const mapped = carried.mapped.map((set, i) => ({
+    const carried = carrySourceTail(patch, state.pending);
+    const mapped = carried.mapped.map((item, i) => ({
         ...state.pending[i],
-        set,
-        changes: deps.source.changes(set).items,
+        ...item,
+        changes: deps.source.changes(item.set).items,
     }));
     deps.source.applyRemote(carried.visible);
     state.pending = mapped;
@@ -65,13 +66,28 @@ function present({ state, deps }: Session, next: Snapshot) {
     } else publication.retire(deps.input.onPage && next.committed);
 }
 
-/** The selection a history step names, and the problems, once the source is settled. */
+/** A snapshot's atoms, its bytes read once a box needs them. */
+function sourceAtoms(next: Snapshot): SourceAtoms {
+    let bytes: Uint8Array | null = null;
+    return {
+        atoms: next.atoms,
+        bytes(from: number, length: number) {
+            bytes ??= base64Bytes(next.source);
+            return bytes.subarray(from, from + length);
+        },
+    };
+}
+
+/** The selection a history step names, the atoms and the problems, once the source is settled. */
 function settle({ state, deps }: Session, next: Snapshot) {
     const { source } = deps;
     const settled = source.ready && !state.pending.length && !source.composing;
     if (settled && next.postSelection && next.revision === next.ackRevision)
         source.select(next.postSelection.from, next.postSelection.to);
-    if (settled) source.showProblems(next.problems || []);
+    if (settled) {
+        source.showAtoms(sourceAtoms(next));
+        source.showProblems(next.problems || []);
+    }
 }
 
 export function adopt(s: Session, next: Snapshot, replaceSource = false, acknowledgement = false) {
@@ -94,6 +110,7 @@ export function adopt(s: Session, next: Snapshot, replaceSource = false, acknowl
         } catch (error) {
             // The source shown and the session's can no longer be joined: the text is kept.
             fault(error);
+            state.unjoined ??= previous;
             disconnect(s, say('session.lost-text-kept'));
             return;
         }

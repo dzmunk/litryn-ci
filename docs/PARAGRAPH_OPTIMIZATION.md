@@ -69,7 +69,9 @@ cannot fit may become overset rather than weakening its declared constraints.
 
 A table's rows (`litryn_paragraph_flow.cells`, LANGUAGE §8) are keep groups of their own and
 move as chains do; a row that opens its group and whose lines all went on past its region is placed
-again from a floor at the region they reached, so every row's move is a floor. With header and
+again from a floor at the region they reached, so every row's move is a floor. A table's space above
+(`table_spaces`) is spent before its first row opens, none at a region's top, and its space below
+after its last row closes, cut as paragraph spacing is. With header and
 footer rows (`row_roles`) a body row continuing the table in another region starts below the
 header rows' extent, and once the table has broken its body rows end the footer rows' extent above
 their regions' ends: that extent is learnt when the table closes, and the table's keep group is
@@ -375,6 +377,9 @@ overfull lines by spacing loose paragraphs far past the range instead of hyphena
 
 ### Justified last lines
 
+Under `align: center-justify` or `end-justify` a justified paragraph's last line and each line
+before a `\newline` are set ragged, centred or at the end.
+
 Under `align: full-justify` a paragraph's last line and each line before a `\newline` are
 justified (`justify_last` on the request, per paragraph `paragraph_justify_last`). The search
 scores such a nonempty line as a soft line: it takes word spacing, glyph scaling and letter
@@ -458,9 +463,15 @@ outgoing cursor likewise (`shifts` in `paragraph_reuse.c`). Every placement deci
 used height with its region's (spacing cut at a region's end, a full region skipped, a line
 that does not fit), so from both starts each decision is to stay, and the breaks' vertical metrics do not
 depend on the cursor. Otherwise the stored breaks become the forced path (candidate indices and
-selected lines) that the exact flow placement reproduces exactly as after the uniform search,
-which is skipped; the existing check that the placed plan equals the
-forced plan holds by construction. So a paragraph that gains a line leaves every later
+selected lines), placed without the fast index, which only the uniform search reads. Where the
+exact flow placement places each of its lines alone, one after another at the measure it was
+composed at (no wrap's band, row or footnotes, no balancing trial, a drop cap, lanes, span or
+forced first line), the kept lines are placed as that placement places each one
+(`litryn_optimizer_place_kept_line`: the same widow cut, full region skipped, first baseline and
+grid, fit), with no candidate composed, and the paragraph's demerits are its plan's
+(`reuse_restacked`); otherwise the exact flow placement reproduces the forced path as after the
+uniform search, which is skipped. Either way the check that the placed plan equals the forced
+plan holds by construction. So a paragraph that gains a line leaves every later
 paragraph's plan reusable: moved, and placed again only where a region boundary falls inside it
 (at 50 pages 37 of 218 later paragraphs, composition on such an edit 18-21 to 7-15 ms; the
 opening's final pass places 132 fewer).
@@ -517,6 +528,12 @@ requires all 86 of the 14-page report's paragraphs to hit on the opening's final
 85 after a one-letter edit, an added line or their Undo, and packet, SVG, layout facts and search
 admission equal to reuse off.
 
+`litryn compile` holds the same stores (`app/plan_stores.h`) for the passes of its one compile: sizing,
+production, and each again after a file or a wrap is found. No pass comes back to its own plans, so a
+story has one store there, and all are released before the output is written. Its PDF must equal the one
+with every pass composed cold: `litryn.pdf_writer_fuzz` requires it of the bundled examples its fonts
+and resources compose, and the fuzz target of every source it makes.
+
 A split paragraph's lines (`split`, LANGUAGE §4) have its lane's measure, which is not the
 index's: like a drop cap's or a span's, it is searched by the exact search, and the story's other
 paragraphs keep the uniform route. Its lane's measure is one wherever it stands (its identity
@@ -568,8 +585,9 @@ reuse identity's promise that the callbacks are deterministic is what makes the 
 result; composing without the store still meets every callback. Allocation failure propagates
 without partial output; no silent greedy fallback.
 
-The product's diagnostic `planReuse` tuple is additive HTML metadata, version 2:
-`[version, hits, misses, keyBytes, comparisonBytes, probes]`. It carries no source or edit authority and adds no wire, packet or ABI field. `LITRYN_NATIVE_PLAN_REUSE=off` selects the identical
+The product's diagnostic `planReuse` tuple is additive HTML metadata, version 3:
+`[version, hits, misses, keyBytes, comparisonBytes, probes, restacked]`, restacked counting the
+plans found elsewhere that were placed without their search. It carries no source or edit authority and adds no wire, packet or ABI field. `LITRYN_NATIVE_PLAN_REUSE=off` selects the identical
 uncached worker pipeline for correctness/performance controls; only `on`/`off` are
 admitted. The editor manifest names `selected-plan-v1` and diagnostics remain bound
 to the activated publication.
@@ -1487,7 +1505,15 @@ adjustment first and counts in every line's fit ("Expansion-aware fit and replay
 an explicit caller-controlled expansion demerit multiplier. NULL policy retains previous selection,
 scoring and compact-search behavior. The optional [margin-protrusion layer](TEXT_COMPOSITION.md#optical-margin-alignment) consumes tracked lines as
 physical-edge optical metadata. Protrusion preserves logical advances; paragraph scoring
-remains unchanged.
+remains unchanged. The fitting allowance a line's target gains is its edges' hangs: both on a
+justified line, otherwise those of the edge it is aligned to (`litryn_optical_fitting_edge`: its
+start, its end, or both of a centred line), the same in a line's own fitting and in the index's
+fitting certificate. An edge's amount comes from the paragraph's `protrusion-amounts` table where it
+lists the edge cluster's one scalar for that side, then from its face's own `lfbd`/`rtbd` data for
+its outermost glyph where the face lists it, read once per face before composition, otherwise from
+microtype's table; the certificate's edge clusters carry their outermost glyphs, so the index asks
+nothing more of the font. First-line words carry the table's digest and plan keys its contents, so a
+changed table never takes a stored plan.
 
 `LITRYN_BUILD_TRACKING=ON` requires FONT_EXPANSION and links only
 `litryn::font_expansion`. [Tracking](TEXT_COMPOSITION.md#letter-spacing) consumes post-expansion
@@ -1737,6 +1763,16 @@ reaches it, the retirements at it are withdrawn and their groups stay active
 
 Every pass, the last included, is bounded where width retirement applies, and by the window of
 lines where it does not (next section), so a paragraph's work grows with its length.
+
+In a flow, an overfull line retires its start's state (`flow_retirement_applies`): no path with
+no overflow goes through it, and none through a longer line from it, which is no narrower. Lines
+of one height fall where the overfull one fell, beside a wrap too, so its overflow decides. A
+paragraph whose lines have other heights (inline objects of other sizes) may set a longer line
+elsewhere, so its state retires only where the line overflows the widest measure any region gives
+it (`flow_widest`; a flow with no region gives every line the text's measure), except in a shaped
+frame, whose room follows a line's height. Without that bound every start would stay open to the
+paragraph's end and each pair of its breaks be composed; `tests/flow_capacity.mjs` holds it
+(`objects-unplaced`, `objects-unequal`), and the optimizer suite in a flow with no region.
 
 ## Window of lines
 

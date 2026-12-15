@@ -304,6 +304,7 @@ static const char *const vocabulary[] = {"a3",
                                          "em",
                                          "en",
                                          "end",
+                                         "end-justify",
                                          "exclusion",
                                          "figure",
                                          "fill",
@@ -366,7 +367,6 @@ static const char *const vocabulary[] = {"a3",
                                          "square",
                                          "stair",
                                          "start",
-                                         "start-justify",
                                          "stretch",
                                          "stroke",
                                          "symbols",
@@ -1173,7 +1173,7 @@ static void digest_wrap(litryn_vector *out, const litryn_publishing_wrap *w)
 /* Whether a paragraph's own options or its styles set `field`; where they do not, its readers
  * take their own default: one letter's drop cap, a gutter of 1em, a marker gap of 0.5em, two
  * lines of orphans and of widows and a hyphen limit of 3 (src/typesetting.c,
- * cli/native_presentation.c, src/text_layout.c). */
+ * app/native_presentation.c, src/text_layout.c). */
 #define SET(p, field) ((p)->specified & (1u << LITRYN_PUBLISHING_##field))
 
 /* A paragraph's values as its readers take them, never how they were written (`specified`). */
@@ -1287,7 +1287,7 @@ static void digest_graphic(litryn_vector *out, const litryn_publishing_view *v,
 }
 
 /* One more than a row of the frame paints, or zero for none; a row that neither fills nor strokes
- * paints nothing, as none (paint_frame_box in cli/native_scene.c). */
+ * paints nothing, as none (paint_frame_box in app/native_scene.c). */
 static void digest_paint_box(litryn_vector *out, const litryn_publishing_view *v, size_t box)
 {
     const bool paints = box && (v->frame_paints[box - 1].paints &
@@ -1736,7 +1736,7 @@ static void digest_tables(litryn_vector *out, const litryn_typography_result *t)
         }
         digest_box(out, &a->box);
         /* An alternate fill or a rule painting nothing is none, and an unwritten nudge zero
-         * (table painting in cli/native_presentation.c). */
+         * (table painting in app/native_presentation.c). */
         const bool alternating =
             a->alternating &&
             (a->alternate.paint.paints & (LITRYN_PUBLISHING_FILLED | LITRYN_PUBLISHING_STROKED));
@@ -1935,8 +1935,10 @@ static bool lower(const char *text, test_allocator_state *memory, lowered *out)
         q.document.story = 0;
         litryn_document_report r;
         CHECK(litryn_document_evaluate(allocator, &q, &r) == LITRYN_OK);
-        out->admitted =
-            r.outcome == LITRYN_DOCUMENT_EVALUATED && litryn_document_problem_count(r.result) == 0;
+        /* An option of a declaration in error is left out, listed as a problem the text has. */
+        out->admitted = r.outcome == LITRYN_DOCUMENT_EVALUATED &&
+                        litryn_document_problem_count(r.result) == 0 &&
+                        litryn_document_left_out(r.result) == 0;
         if (out->admitted)
         {
             digest_story(&out->digest, r.result);
@@ -2057,8 +2059,6 @@ static const char *default_probe(const litryn_value_row *row)
  * out, its phrase no value the row admits, and an inherited one's row inherits. */
 static bool defaults_proved(void)
 {
-    test_allocation *tracking = calloc(1u << 16, sizeof(*tracking));
-    CHECK(tracking != NULL);
     size_t proved = 0;
     bool consistent = true;
     for (size_t i = 0; i < litryn_value_matrix_count(); ++i)
@@ -2070,7 +2070,7 @@ static bool defaults_proved(void)
         CHECK(admitted(row, d->text, &admits));
         const char *probe = default_probe(row);
         char source[2048];
-        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 1u << 16};
+        test_allocator_state memory = {0};
         lowered omitted;
         CHECK(probe_source(probe, NULL, source, sizeof(source)));
         CHECK(lower(source, &memory, &omitted));
@@ -2112,7 +2112,6 @@ static bool defaults_proved(void)
             consistent = false;
         }
     }
-    free(tracking);
     CHECK(consistent);
     printf("PASS every row's default is lowering's, %zu written ones lowered alike left out\n",
            proved);

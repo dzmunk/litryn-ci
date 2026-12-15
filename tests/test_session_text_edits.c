@@ -59,42 +59,41 @@ typedef enum edit_class
     CLASS_LINE_ENDING,   /* a new separator takes the document's line ending, its first; the
                             former route took one from its caller */
     CLASS_STORY_EMPTIED, /* deleting a story's last text empties its braces (PUBLISHING
-                            "Continuation"); the former route left `\blankline{}`, as a paragraph
+                            "Continuation"); the former route left `\blankline`, as a paragraph
                             among others still does (the cases with a `Tail` paragraph) */
     CLASS_NO_VACANCY,    /* where the former route left a right vacancy or a caret in an
                             existing gap, the session, which has no vacant-gap caret
-                            (OUTPUT), writes a `\blankline{}` paragraph */
+                            (OUTPUT), writes a `\blankline` paragraph */
     CLASS_GAP_TARGET,    /* the former caret was a paragraph-start gap; the session's caret at
                             that byte is in the text beside it */
     CLASS_NO_STOP,       /* the former caret, before a space that follows a fixed-width
                             space, has no stop of its own: the session's is after that space,
                             which merges into it and stays (LANGUAGE §8) */
     CLASS_VISIBLE_NOOP,  /* typing over a selection what it already shows keeps its bytes
-                            (a space over `\space{}` or a run of spaces) */
-    CLASS_MARKER_PAIR,   /* Backspace or Delete on a marker after another removes it with the
-                            blank line after it, a last one with the separator before it: the
-                            same paragraphs in other bytes */
+                            (a space over `\space` or a run of spaces) */
     CLASS_ADMITS,        /* the session writes what the former route's narrower profiles
                             refused or left alone: an empty replacement deletes, a line break
                             in a wrapper, Strong inside a `\format`, a soft space kept as
-                            `\space{}` at a paragraph's edge, hyphens joined into `--` (prose),
+                            `\space` at a paragraph's edge, hyphens joined into `--` (prose),
                             text beside `--keep` (prose) or a comment line, an empty
                             paragraph deleted across a comment line (the comment is no
                             barrier, the maintainer's ruling of 4 Dec); a paragraph with a
                             comment line inside it, paragraphs joined across one, a
                             selection holding a comment line whole with its text, which
-                            deletes it (the brief of 5 Dec) */
+                            deletes it (the brief of 5 Dec); and what the general edit takes
+                            (EDITING "The general edit"): a range over an empty wrapper or a
+                            forced break, Enter over all of a paragraph's text, a deletion
+                            leaving a line between forced breaks, comments kept at the edge */
+    CLASS_SEAM_SPACES,   /* Enter leaves the spaces beside it where they are written, and a
+                            join keeps the spaces written at the seam, the left paragraph's
+                            when both have some (EDITING "Enter", "Joins"), so Enter and a
+                            join undo each other byte for byte; the former route dropped them */
+    CLASS_MARKER_SIDE,   /* a marker goes with the line endings of one side only, the other's
+                            staying as written (EDITING "Marker correction"); the former route
+                            rewrote the separator */
     /* The former route admitted what the contract refuses: */
-    CLASS_BLANK_ENDPOINT,  /* a range starting or ending at a `\blankline{}` marker: blank
+    CLASS_BLANK_ENDPOINT,  /* a range starting or ending at a `\blankline` marker: blank
                               cells are no cross-target range's endpoints (OUTPUT) */
-    CLASS_SEPARATORS_ONLY, /* a range holding only paragraph separators (and blank lines) has
-                              no logical extent: its ends are one logical position, no native
-                              range (EDITING "Range deletion"); Backspace or Delete joins the
-                              paragraphs */
-    CLASS_BREAK_SEAM,      /* a forced break at a wrapper's edge deleted from outside it: a
-                              cross-scope range holding a HardBreak (EDITING "Range
-                              deletion"); or a deletion leaving a retained physical line end
-                              against break whitespace (EDITING "Forced breaks") */
     CLASS_INSIDE_GRAPHEME, /* the caret stood inside a grapheme: between a space (an explicit
                               one too) and the combining mark shaped apart from it, as the
                               former route had it, or between the texts of a grapheme across
@@ -105,23 +104,16 @@ typedef enum edit_class
                               one caret unit, however it is shaped: Backspace or Delete beside it
                               takes it whole, the emptied span with it, and its end stop stands
                               in the span */
+    CLASS_JOINED,          /* the edit brings a combining mark against the text before it, which
+                              joins it, one grapheme: the caret stands after that grapheme, at the
+                              first stop past the edit's end (EDITING "Displayed seams") */
     CLASS_COUNT
 } edit_class;
 
-static const char *const class_names[CLASS_COUNT] = {"same",
-                                                     "line ending",
-                                                     "story emptied",
-                                                     "no vacancy",
-                                                     "gap target",
-                                                     "no stop",
-                                                     "visible no-op",
-                                                     "marker pair",
-                                                     "admits",
-                                                     "blank endpoint",
-                                                     "separators only",
-                                                     "break seam",
-                                                     "inside grapheme",
-                                                     "across texts"};
+static const char *const class_names[CLASS_COUNT] = {
+    "same",           "line ending",     "story emptied", "no vacancy",  "gap target",
+    "no stop",        "visible no-op",   "admits",        "seam spaces", "marker side",
+    "blank endpoint", "inside grapheme", "across texts",  "joined"};
 
 typedef struct edit_case
 {
@@ -322,10 +314,31 @@ static bool caret_settled(litryn_editor_session *s, const edit_case *c, const si
             {
                 want = want_end = extent[0] - extent[2];
             }
+            /* Backspace's caret stays before the text it stood before, past the space the join
+             * shows; Delete's stays where it was. */
+            if (c->relation == CLASS_SEAM_SPACES && c->kind == EDIT_BACKSPACE)
+            {
+                want = want_end = extent[0] + 1;
+            }
             break;
     }
     const size_t first = a.logical < b.logical ? a.logical : b.logical;
     const size_t last = a.logical < b.logical ? b.logical : a.logical;
+    if (c->relation == CLASS_JOINED && first == last && first > want)
+    {
+        /* No stop stands between the edit's end and the caret: it is the grapheme's end. */
+        for (size_t i = 0; i < geometry.count * 2; ++i)
+        {
+            litryn_native_edit_stop between;
+            if (litryn_native_edit_stop_get(snap.interaction, geometry.identity, i, &between) ==
+                    LITRYN_OK &&
+                between.logical >= want && between.logical < first)
+            {
+                return false;
+            }
+        }
+        want = want_end = first;
+    }
     if (first != want || last != want_end)
         fprintf(stderr, "  caret [%zu, %zu], want [%zu, %zu] (edit [%zu, %zu])\n", first, last,
                 want, want_end, extent[0], extent[1]);
@@ -412,20 +425,13 @@ static bool run_case(size_t index, const edit_case *c, bool corrupt)
     if (corrupt)
         expected[prefix + bom] ^= 1;
 
-    /* A source over 4 KiB holds more blocks than the counting allocator tracks at a bearable
-     * cost: its session takes the system allocator (the smaller cases and the allocation sweeps
-     * check what is freed). */
-    static test_allocation tracking[1 << 14];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking,
-                                   .tracking_capacity = sizeof(tracking) / sizeof(*tracking)};
-    const bool counted = source->length <= 4096;
+    test_allocator_state memory = {0};
     litryn_live_policy policy = session_policy();
     litryn_editor_session *s = NULL;
     litryn_live_report report;
-    CHECK(litryn_editor_session_create_with_files(
-              counted ? test_allocator_make(&memory) : litryn_allocator_system(), 1974, &policy,
-              (const char *)document, length, NULL, 0, NULL, &s) == LITRYN_OK);
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1974, &policy,
+                                                  (const char *)document, length, NULL, 0, NULL,
+                                                  &s) == LITRYN_OK);
     if (litryn_editor_session_prepare(s, &report) != LITRYN_OK ||
         report.phase != LITRYN_LIVE_READY || report.status != LITRYN_OK)
         fprintf(stderr, "case %zu: source %u does not compose (%d/%d)\n", index, c->source,
@@ -579,6 +585,12 @@ static bool run_case(size_t index, const edit_case *c, bool corrupt)
                 !c->insert_length && c->kind != EDIT_ERASE && source->bytes &&
                 source->bytes[c->start] == ' ' && source->bytes[c->start + 1] == '\\')
                 extent[2] = 1;
+            /* Backspace taking the forced break before the caret, the line's first stop: the
+             * break's one logical byte goes, the caret moving back by it. */
+            if (c->kind == EDIT_BACKSPACE && c->committed && !c->insert_length && source->bytes &&
+                c->removed == 10 && !memcmp(source->bytes + c->start, "\\newline()", 10) &&
+                a.logical == b.logical && extent[0] == b.logical && extent[0])
+                --extent[0];
             /* The unit is read within one target: from the caret's stop, or (before an object,
              * whose start stop is its own) from the other representative of its position. */
             litryn_native_edit_hit same;
@@ -886,8 +898,8 @@ static bool allocation_sweeps(int count, char **names)
 }
 
 /* The sources of 16 KiB or less whose cases the default run takes at the sanitizer size: those
- * that together reach every line and branch of src/ and cli/ all of them do, in 13% of their time,
- * and 254, whose case is the one of its relation (docs/VALIDATION.md "Sanitizer sizes"). */
+ * that together reach every line and branch of src/, app/ and cli/ all of them do, in 13% of their
+ * time, and 254, whose case is the one of its relation (docs/VALIDATION.md "Sanitizer sizes"). */
 static const unsigned sanitizer_sources[] = {
     3,    4,    5,    9,    14,   15,   19,   24,   25,   26,   27,   28,   30,   56,   62,
     68,   80,   94,   108,  109,  141,  143,  152,  155,  156,  161,  166,  186,  189,  195,
@@ -912,7 +924,7 @@ static bool sanitizer_source(unsigned source)
 }
 
 /* The cases of sources over 16 KiB that `--large` runs at the sanitizer size: those that together
- * reach every line and branch of src/ and cli/ the whole sweep does, in 45% of its time
+ * reach every line and branch of src/, app/ and cli/ the whole sweep does, in 45% of its time
  * (docs/VALIDATION.md "Sanitizer sizes"). */
 static const size_t sanitizer_large_cases[] = {1488, 1490, 1497, 1616, 1622,
                                                1623, 1624, 1667, 1680, 1689};
@@ -931,7 +943,7 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && (!strcmp(argv[1], "--stops") || !strcmp(argv[1], "--print-stops")))
     {
-        test_allocator_state fonts = {0};
+        static test_allocator_state fonts;
         CHECK(session_fonts(&fonts));
         return stops(!strcmp(argv[1], "--print-stops")) ? EXIT_SUCCESS : EXIT_FAILURE;
     }
@@ -944,14 +956,14 @@ int main(int argc, char **argv)
          * redistribute the source tree's nodes. */
         const size_t steps = argc == 3 ? strtoul(argv[2], NULL, 10) : 200;
         const size_t third = argc == 3 || !test_size_reduced() ? steps : 130;
-        test_allocator_state fonts = {0};
+        static test_allocator_state fonts;
         CHECK(session_fonts(&fonts) && steps <= 1000);
         return history(0, steps) && history(1, steps) && history(2, third) ? EXIT_SUCCESS
                                                                            : EXIT_FAILURE;
     }
     if (argc >= 2 && !strcmp(argv[1], "--allocation"))
     {
-        test_allocator_state fonts = {0};
+        static test_allocator_state fonts;
         CHECK(session_fonts(&fonts));
         return allocation_sweeps(argc - 2, argv + 2) ? EXIT_SUCCESS : EXIT_FAILURE;
     }
@@ -975,7 +987,7 @@ int main(int argc, char **argv)
     }
     size_t taken = 0;
     size_t failures = 0;
-    test_allocator_state fonts = {0};
+    static test_allocator_state fonts;
     CHECK(session_fonts(&fonts));
     size_t classes[CLASS_COUNT] = {0};
     const size_t count = sizeof(edit_cases) / sizeof(*edit_cases);

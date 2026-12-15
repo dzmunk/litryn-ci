@@ -15,4 +15,8 @@ typedef struct litryn_authored_wrapper_facts
 bool litryn_authored_wrapper_description(litryn_authored_wrapper_kind kind,
                                          litryn_authored_wrapper_facts *out_facts);
 
+/* The opening that clears the mark of `kind` over text showing it from elsewhere (EDITING
+ * "Formatting"), closed by `}`; NULL for a prose script, which is its wrapper's alone. */
+const char *litryn_authored_wrapper_cleared(litryn_authored_wrapper_kind kind);
+
 #endif

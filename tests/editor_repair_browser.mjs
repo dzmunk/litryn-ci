@@ -1,6 +1,11 @@
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { withEditorBrowser, check, openSourcePane } from './editor_browser_driver.mjs';
+import {
+    withEditorBrowser,
+    check,
+    openSourcePane,
+    awaitPublication,
+} from './editor_browser_driver.mjs';
 import { caretToStoryEnd, storySource } from './story_fixture.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 const [worker = 'build-native-edit/litryn_editor_worker', browser = 'google-chrome'] =
@@ -36,11 +41,7 @@ try {
                 app.snapshot().projection === inStory('Hello \\strong{world}.') &&
                 app.snapshot().preview === 'current',
         );
-        await b.wait(() =>
-            b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()`,
-            ),
-        );
+        await awaitPublication(b);
         await b.evaluate('void(window.__sourceDOM=document.querySelector(".cm-content"))');
         await caretToStoryEnd(b, inStory('Hello \\strong{world}.'));
         await b.key('ArrowLeft');
@@ -54,11 +55,8 @@ try {
                 app.snapshot().preview === 'current' &&
                 app.snapshot().problems.some((p) => p.code === 1),
         );
-        await b.wait(() =>
-            b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.isActive()&&document.querySelector(${jsHook('preview.stale')}).hidden`,
-            ),
-        );
+        await awaitPublication(b);
+        await b.wait(() => b.evaluate(`document.querySelector(${jsHook('preview.stale')}).hidden`));
         check(
             await b.evaluate(
                 `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll("svg.page foreignObject[data-glyphs] canvas")].some(c=>c.getContext("2d").getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3&&v>0))`,

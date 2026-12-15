@@ -878,7 +878,7 @@ static bool publication_output_checks(litryn_native_publication *publication,
     CHECK(snprintf(relocation, sizeof(relocation), "\"relocation\":[%zu,%zu]", target, selected) >
           0);
     CHECK(scene_occurrences(&copy, relocation) == 1 &&
-          scene_occurrences(&copy, "\"version\":5") == 1);
+          scene_occurrences(&copy, "\"version\":6") == 1);
     litryn_native_publication_one_buffer(publication, true);
     CHECK(litryn_native_publication_serialize(publication, false, 16000000, &post, &report, NULL) ==
           LITRYN_OK);
@@ -1148,8 +1148,7 @@ static bool publication_producer_checks(const fixture *f, const litryn_publishin
                                         litryn_font_opentype *fonts,
                                         const litryn_native_scene *independent)
 {
-    test_allocation tracking[1024] = {0};
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 1024};
+    test_allocator_state memory = {0};
     litryn_native_publication_request q = {.document = document_request(f),
                                            .syntax = f->syntax,
                                            .publication = 91,
@@ -1388,7 +1387,7 @@ static bool publication_producer_checks(const fixture *f, const litryn_publishin
 
 static bool publication_cardinality_checks(litryn_font_opentype *fonts)
 {
-    const char *bodies[] = {"A\\newline{}B\\newline{}C", "\\blankline{}", "\\gap{}", "\\newline{}"};
+    const char *bodies[] = {"A\\newline()B\\newline()C", "\\blankline()", "\\gap{}", "\\newline()"};
     for (size_t kind = 0; kind < 4; ++kind)
     {
         char source[2048];
@@ -1551,7 +1550,7 @@ static bool scene_html_checks(const fixture *f, const litryn_publishing *graph,
         }
     }
     CHECK(body.length < html.length);
-    CHECK(scene_occurrences(&html, "{\"version\":5,") == 1 &&
+    CHECK(scene_occurrences(&html, "{\"version\":6,") == 1 &&
           scene_occurrences(&html, "\"id\":\"61\"") == 1 &&
           scene_occurrences(&html, "\"id\":\"64\"") == 1 &&
           scene_occurrences(&body, "<section data-page=") == 2);

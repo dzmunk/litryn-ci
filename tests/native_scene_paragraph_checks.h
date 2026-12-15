@@ -113,8 +113,8 @@ static bool native_paragraph_styles(litryn_font_opentype *fonts)
             : variant == 2 ? "1pt"
                            : "26pt",
             variant == 1 || variant == 4 ? "child" : "base",
-            variant >= 4 ? "\\block(child){A\\newline{}B}\n\n\\block(base){C\\newline{}D}"
-                         : "A\\newline{}B\n\nC\\newline{}D");
+            variant >= 4 ? "\\block(child){A\\newline()B}\n\n\\block(base){C\\newline()D}"
+                         : "A\\newline()B\n\nC\\newline()D");
         CHECK(n > 0 && (size_t)n < sizeof(text));
         fixture f;
         CHECK(create(&f, text, 0));
@@ -210,7 +210,7 @@ static bool native_paragraph_styles(litryn_font_opentype *fonts)
  * placement check agrees. 3pt rounds to 178956971 and 6pt to 357913941. */
 static bool native_region_tops(litryn_font_opentype *fonts)
 {
-    static const char listed[] = "\\block(base){A\\newline{}B\\newline{}C\\newline{}D}"
+    static const char listed[] = "\\block(base){A\\newline()B\\newline()C\\newline()D}"
                                  "\n\n\\block(boxed){\\list{\\item{E}}}";
     static const char *const bodies[] = {"\\block(base){A}", "\\block(boxed){A}",
                                          "\\block(opener){A}", listed};
@@ -227,7 +227,7 @@ static bool native_region_tops(litryn_font_opentype *fonts)
             "\\document(style: basic)\n"
             "\\style(base,font-weight:400,leading:26pt,space-before:3pt,space-after:0pt,"
             "composer:line)\n"
-            "\\style(boxed,base:base,fill:black,inset:(top:6pt))\n"
+            "\\style(boxed,base:base,fill:black,inset:(top:6pt,right:0pt,bottom:0pt,left:0pt))\n"
             "\\style(opener,base:base,break-before:page)\n"
             "\\page(p,width:8in,height:8in,bleed:0in){\n"
             "  \\frame(f,x:1in,y:1in,width:6in,height:1.5in,inset:0in,gutter:0.5in,columns:2)\n"
@@ -303,15 +303,15 @@ static bool native_column_balance(litryn_font_opentype *fonts)
             "  \\frame(f,x:1in,y:1in,width:6in,height:2in,inset:0in,gutter:0.5in,columns:2%s)\n"
             "%s"
             "}\n"
-            "\\story(s,through:[f%s]){\\block(base){A\\newline{}B\\newline{}C\\newline{}"
-            "D\\newline{}E\\newline{}F%s}}\n"
+            "\\story(s,through:[f%s]){\\block(base){A\\newline()B\\newline()C\\newline()"
+            "D\\newline()E\\newline()F%s}}\n"
             "\n",
             variant ? ",column-balance:true" : "",
             variant == 2 ? "  \\frame(g,x:1in,y:4in,width:6in,height:2in,columns:2)\n" : "",
             variant == 2 ? ",g" : "",
-            variant == 2 ? "\\newline{}G\\newline{}H\\newline{}I\\newline{}J\\newline{}K\\newline{}"
-                           "L\\newline{}M\\newline{}N\\newline{}O\\newline{}P\\newline{}"
-                           "Q\\newline{}R\\newline{}S\\newline{}T\\newline{}U\\newline{}V"
+            variant == 2 ? "\\newline()G\\newline()H\\newline()I\\newline()J\\newline()K\\newline()"
+                           "L\\newline()M\\newline()N\\newline()O\\newline()P\\newline()"
+                           "Q\\newline()R\\newline()S\\newline()T\\newline()U\\newline()V"
                          : "");
         CHECK(n > 0 && (size_t)n < sizeof(text));
         fixture f;
@@ -398,9 +398,9 @@ static bool native_split_lanes(litryn_font_opentype *fonts)
             variant == 4 ? ",drop-cap:2" : "",
             variant == 2 ? "  \\frame(g,x:1in,y:4in,width:5in,height:2in,inset:0in)\n" : "",
             variant == 2 ? ",g" : "", variant == 5 ? "\\list{\\item{" : "",
-            rtl ? "\xd7\x90\\newline{}\xd7\x91\\newline{}\xd7\x92\\newline{}\xd7\x93\\newline{}"
-                  "\xd7\x94\\newline{}\xd7\x95"
-                : "Alpha\\newline{}B\\newline{}C\\newline{}D\\newline{}E\\newline{}F",
+            rtl ? "\xd7\x90\\newline()\xd7\x91\\newline()\xd7\x92\\newline()\xd7\x93\\newline()"
+                  "\xd7\x94\\newline()\xd7\x95"
+                : "Alpha\\newline()B\\newline()C\\newline()D\\newline()E\\newline()F",
             variant == 5 ? "}}" : "");
         CHECK(n > 0 && (size_t)n < sizeof(text));
         fixture f;
@@ -502,11 +502,11 @@ static bool native_split_lanes(litryn_font_opentype *fonts)
         "\\style(basic,font-family:\"Tinos\",font-size:12pt,align:start)\n"
         "\\document(style: basic)\n"
         "\\style(base,leading:18pt,space-before:0pt,space-after:0pt,composer:line,split:2,"
-        "split-gutter:0.5in,fill:(r:222,g:203,b:164))\n"
+        "split-gutter:0.5in,fill:(r:222,g:203,b:164),inset:0pt)\n"
         "\\page(p,width:8in,height:8in,bleed:0in){\n"
         "  \\frame(f,x:1in,y:1in,width:6in,height:2in,inset:0in)\n"
         "}\n"
-        "\\story(s,through:[f]){\\block(base){A\\newline{}B\\newline{}C\\newline{}D\\newline{}E}}"
+        "\\story(s,through:[f]){\\block(base){A\\newline()B\\newline()C\\newline()D\\newline()E}}"
         "\n";
     fixture f;
     litryn_vector svg;
@@ -547,11 +547,11 @@ static bool native_split_in_table(litryn_font_opentype *fonts)
             "\\page(p,width:8in,height:8in,bleed:0in){\n"
             "  \\frame(f,x:1in,y:1in,width:6in,height:2in,inset:0in)\n"
             "}\n"
-            "\\story(s,through:[f]){\\table(column-widths:[2in,4in],cell-inset:0.25in){"
+            "\\story(s,through:[f]){\\table(stroke:none,column-widths:[2in,4in],cell-inset:0.25in){"
             "\\row{A | \\cell(style:two%s){%s}}}"
             "\n\nAfter}\n",
             turned ? ",rotation:90deg" : "",
-            turned ? "Alpha Beta" : "Alpha\\newline{}Beta\\newline{}Gamma\\newline{}Delta");
+            turned ? "Alpha Beta" : "Alpha\\newline()Beta\\newline()Gamma\\newline()Delta");
         CHECK(n > 0 && (size_t)n < sizeof(text));
         if (turned)
         {
@@ -612,7 +612,7 @@ static bool native_split_in_table(litryn_font_opentype *fonts)
         "\\page(p,width:8in,height:8in,bleed:0in){\n"
         "  \\frame(f,x:1in,y:1in,width:6in,height:2in,inset:0in)\n"
         "}\n"
-        "\\story(s,through:[f]){\\block(two){A\\newline{}B\\newline{}C\\newline{}D}\n\n"
+        "\\story(s,through:[f]){\\block(two){A\\newline()B\\newline()C\\newline()D}\n\n"
         "After.}\n";
     CHECK(split_capture(fonts, after, &f, &graph, &document, &p, &report, &result));
     CHECK(result == LITRYN_OK && !p.layout.overset);
@@ -651,7 +651,7 @@ static bool native_split_rounding(litryn_font_opentype *fonts)
         char lines[1024] = "";
         for (size_t i = 0; i < (columns ? 24u : 6u); ++i)
         {
-            strcat(lines, i ? "\\newline{}" : "");
+            strcat(lines, i ? "\\newline()" : "");
             strcat(lines, rtl ? "\xd7\x90" : "A");
         }
         char text[2048];
@@ -766,9 +766,9 @@ static bool native_span_bands(litryn_font_opentype *fonts)
             "column-balance:true)\n"
             "%s"
             "}\n"
-            "\\story(s,through:[f%s]){%s\\block(wide){Title}\n\n\\block(base){A\\newline{}"
-            "B\\newline{}"
-            "C\\newline{}D\\newline{}E\\newline{}F}%s}\n",
+            "\\story(s,through:[f%s]){%s\\block(wide){Title}\n\n\\block(base){A\\newline()"
+            "B\\newline()"
+            "C\\newline()D\\newline()E\\newline()F}%s}\n",
             variant == 2 ? "4294967295" : "all", variant == 4 ? ",split:2" : "",
             variant == 1 ? "1" : "2",
             variant == 3   ? "  \\frame(g,x:1in,y:4in,width:6in,height:2in,inset:0in,columns:3)\n"
@@ -857,11 +857,11 @@ static bool native_span_bands(litryn_font_opentype *fonts)
         "\\style(basic,font-family:\"Tinos\",font-size:12pt,align:start)\n"
         "\\document(style: basic)\n"
         "\\style(base,leading:18pt,space-before:0pt,space-after:0pt,composer:line)\n"
-        "\\style(wide,base:base,span:all,fill:(r:222,g:203,b:164))\n"
+        "\\style(wide,base:base,span:all,fill:(r:222,g:203,b:164),inset:0pt)\n"
         "\\page(p,width:8in,height:8in,bleed:0in){\n"
         "  \\frame(f,x:1in,y:1in,width:6in,height:2in,inset:0in,gutter:0.5in,columns:2)\n"
         "}\n"
-        "\\story(s,through:[f]){\\block(wide){Title}\n\n\\block(base){A\\newline{}B}}\n";
+        "\\story(s,through:[f]){\\block(wide){Title}\n\n\\block(base){A\\newline()B}}\n";
     fixture f;
     litryn_vector svg;
     litryn_native_publication *publication = NULL;
@@ -895,7 +895,7 @@ static bool native_span_edges(litryn_font_opentype *fonts)
         char lines[1024] = "";
         for (size_t i = 0; i < 18; ++i)
         {
-            strcat(lines, i ? "\\newline{}" : "");
+            strcat(lines, i ? "\\newline()" : "");
             strcat(lines, rtl ? "\xd7\x90" : "A");
         }
         const char *title =
@@ -1000,7 +1000,7 @@ static bool native_span_tables(litryn_font_opentype *fonts)
         "\\page(p,width:8in,height:8in,bleed:0in){\n"
         "  \\frame(f,x:1in,y:1in,width:6in,height:2in,inset:0in,gutter:0.5in,columns:2)\n"
         "}\n"
-        "\\story(s,through:[f]){\\table{\\row{\\cell(style:wide){Alpha} | B}}}\n";
+        "\\story(s,through:[f]){\\table(stroke:none){\\row{\\cell(style:wide){Alpha} | B}}}\n";
     char plain[sizeof(refused)];
     const char *cut = strstr(refused, "(style:wide)");
     snprintf(plain, sizeof(plain), "%.*s%s", (int)(cut - refused), refused,
@@ -1021,8 +1021,8 @@ static bool native_span_tables(litryn_font_opentype *fonts)
         "  \\frame(f,x:1in,y:1in,width:6in,height:2in,inset:0in,gutter:0.5in,columns:2,"
         "column-balance:true)\n"
         "}\n"
-        "\\story(s,through:[f]){\\table{\\row{A | B}}\n\n\\block(wide){Title}\n\n"
-        "\\table{\\row{C | D}}}\n";
+        "\\story(s,through:[f]){\\table(stroke:none){\\row{A | B}}\n\n\\block(wide){Title}\n\n"
+        "\\table(stroke:none){\\row{C | D}}}\n";
     CHECK(split_capture(fonts, around, &f, &graph, &document, &p, &report, &result));
     CHECK(result == LITRYN_OK && !p.layout.overset);
     litryn_text_display_view d;
@@ -1082,6 +1082,7 @@ static bool native_nested_list_first(litryn_font_opentype *fonts)
         char text[1024];
         const int n = snprintf(text, sizeof(text),
                                "\\style(basic,font-family:\"Tinos\",font-size:12pt,align:start)\n"
+                               "\\style(for:\\list(kind:numbered),numbering:\"{n}.\")\n"
                                "\\style(out,space-before:30pt)\n\\style(inn,space-before:5pt)\n"
                                "\\document(style: basic)\n"
                                "\\page(p,width:6in,height:6in,bleed:0in){\n"
@@ -1167,15 +1168,15 @@ static bool native_baseline_grid(litryn_font_opentype *fonts)
     for (unsigned variant = 0; variant < 8; ++variant)
     {
         static const char *const stories[] = {
-            "\\block(base){A\\newline{}B\\newline{}C}\n\n\\block(plain){D\\newline{}E}\n\n"
-            "\\block(base){F\\newline{}G}",
-            "\\block(base){A\\newline{}B\\newline{}C}\n\n\\block(plain){D\\newline{}E}\n\n"
-            "\\block(base){F\\newline{}G}",
-            "\\block(wide){Title}\n\n\\block(base){A\\newline{}B\\newline{}C\\newline{}D}",
-            "\\block(plain){Lead}\n\n\\block(two){A\\newline{}B\\newline{}C\\newline{}D}",
-            "\\block(plain){Lead}\n\n\\block(cap){Water and wind\\newline{}and weed\\newline{}and "
-            "mud\\newline{}and more}",
-            "\\block(plain){Lead}\n\n\\table{\\row{A | B}}\n\n\\block(base){After}",
+            "\\block(base){A\\newline()B\\newline()C}\n\n\\block(plain){D\\newline()E}\n\n"
+            "\\block(base){F\\newline()G}",
+            "\\block(base){A\\newline()B\\newline()C}\n\n\\block(plain){D\\newline()E}\n\n"
+            "\\block(base){F\\newline()G}",
+            "\\block(wide){Title}\n\n\\block(base){A\\newline()B\\newline()C\\newline()D}",
+            "\\block(plain){Lead}\n\n\\block(two){A\\newline()B\\newline()C\\newline()D}",
+            "\\block(plain){Lead}\n\n\\block(cap){Water and wind\\newline()and weed\\newline()and "
+            "mud\\newline()and more}",
+            "\\block(plain){Lead}\n\n\\table(stroke:none){\\row{A | B}}\n\n\\block(base){After}",
             "\\block(base){A}",
             "\\block(base){A}"};
         char text[2048];
@@ -1409,7 +1410,7 @@ static bool native_paragraph_keeps(litryn_font_opentype *fonts)
                     "\\frame(later,x:2in,y:2in,width:4in,height:2in,inset:0in,gutter:0in,"
                     "columns:1)\n"
                     "}\n"
-                    "\\story(s,through:[early,later]){\\block(%scomposer:%s){%s%s\\newline{}"
+                    "\\story(s,through:[early,later]){\\block(%scomposer:%s){%s%s\\newline()"
                     "B%sC%s}}\n"
                     "\n"
                     "\n",
@@ -1419,7 +1420,7 @@ static bool native_paragraph_keeps(litryn_font_opentype *fonts)
                     scoped ? "" : "child,", composer ? "line" : "paragraph",
                     scoped ? "\\block(child){" : "",
                     kind == 2 ? "A" : "One two three four five six seven eight.",
-                    kind == 2 ? "\n\n" : "\\newline{}", scoped ? "}" : "");
+                    kind == 2 ? "\n\n" : "\\newline()", scoped ? "}" : "");
                 CHECK(length > 0 && (size_t)length < sizeof(source));
                 fixture f;
                 CHECK(create(&f, source, 0));
@@ -1519,7 +1520,7 @@ static bool native_decorations(litryn_font_opentype *fonts)
         "\\story(body,through:[text]){\\block(composer:line){Editable}}\n"
         "\n"
         "\\artwork(base){\\frame(head,x:1in,y:0.5in,width:3in,height:1in){Parent "
-        "\\echo{forwarded}}\\frame(blank,x:1in,y:6in,width:3in,height:1in){\\blankline{}}"
+        "\\echo{forwarded}}\\frame(blank,x:1in,y:6in,width:3in,height:1in){\\blankline()}"
         "\\frame(gap,x:1in,y:5in,width:3in,height:1in){\\echo{}}\\frame(folio,x:1in,"
         "y:7in,width:2in,height:0.5in){Page \\folio}}\n"
         "\\command(echo, takes: inline){ return doc.forward(body) }\n"
@@ -1692,12 +1693,15 @@ static bool native_box_insets(litryn_font_opentype *fonts)
     "\\document(style:basic)\n" \
     "\\page(p,width:5in,height:4in,bleed:0in){\\frame(a,x:1in,y:0.5in,width:3in,height:3in)}\n"
     static const char *const sources[] = {
-        BOX_PAGE "\\story(s,through:[a]){\\block(fill:black){Intro.\n\n\\heading{Title}\n\n"
-                 "\\list{\\item{Item.}}}}\n",
-        BOX_PAGE "\\story(s,through:[a]){\\block(fill:black,inset:(left:0.5in,right:0.25in)){"
+        BOX_PAGE
+        "\\story(s,through:[a]){\\block(fill:black,inset:0pt){Intro.\n\n\\heading{Title}\n\n"
+        "\\list{\\item{Item.}}}}\n",
+        BOX_PAGE "\\story(s,through:[a]){\\block(fill:black,inset:(top:0pt,right:0.25in,bottom:0pt,"
+                 "left:0.5in)){"
                  "Intro.\n\n\\heading{Title}\n\n\\list{\\item{Item.}}}}\n",
-        BOX_PAGE "\\story(s,through:[a]){\\block(fill:black){אבג דהו}}\n",
-        BOX_PAGE "\\story(s,through:[a]){\\block(fill:black,inset:(left:0.5in,right:0.25in)){"
+        BOX_PAGE "\\story(s,through:[a]){\\block(fill:black,inset:0pt){אבג דהו}}\n",
+        BOX_PAGE "\\story(s,through:[a]){\\block(fill:black,inset:(top:0pt,right:0.25in,bottom:0pt,"
+                 "left:0.5in)){"
                  "אבג דהו}}\n"};
 #undef BOX_PAGE
     litryn_layout_unit starts[4][8], ends[4][8];

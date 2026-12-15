@@ -21,7 +21,7 @@ export async function inspectionParity(executable, assets) {
         const create = async (...options) => readerModule(await createModule(...options));
         const engine = await create(),
             pointer = engine._malloc(bytes.length);
-        // One interface version: the reader returns cli/inspection_abi.h's, and its assets record it.
+        // One interface version: the reader returns app/inspection_abi.h's, and its assets record it.
         assert.equal(engine._litryn_inspection_abi_version(), inspectionAbi());
         const recorded = JSON.parse(
             await fs.readFile(path.resolve(assets, 'litryn_inspection.json'), 'utf8'),

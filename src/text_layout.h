@@ -102,6 +102,9 @@ typedef struct litryn_text_layout_frames
      * none. */
     const unsigned char *cells;
     const litryn_layout_unit *row_heights;
+    /* Optional with cells, two per input paragraph: the space above the table it opens and below
+     * the one it closes (litryn_paragraph_flow.table_spaces). NULL: none. */
+    const litryn_layout_unit *table_spaces;
     /* Optional with cells, one per input paragraph: its row's part of its table, header or
      * footer rows repeated after every break (litryn_paragraph_flow.row_roles). NULL: none. */
     const unsigned char *row_roles;
@@ -245,6 +248,8 @@ typedef struct litryn_text_layout_stand_in
     size_t logical_start;
 } litryn_text_layout_stand_in;
 
+struct litryn_text_layout_report;
+
 typedef struct litryn_text_layout_request
 {
     const litryn_text_itemization *items;
@@ -264,6 +269,11 @@ typedef struct litryn_text_layout_request
      * elsewhere they are refused where they stand. */
     litryn_typesetting_face_metrics_fn face_metrics;
     void *face_metrics_user;
+    /* Optional: each face's own optical margin data (OpenType `lfbd` and `rtbd`), which a
+     * protruded paragraph's edge glyphs hang by before microtype's amounts (TEXT_COMPOSITION
+     * "Optical margin alignment"); asked only where some paragraph protrudes. */
+    litryn_typesetting_face_margins_fn face_margins;
+    void *face_margins_user;
     litryn_typesetting_script_glyphs_fn script_glyphs; /* Optional: prose scripts' glyphs. */
     void *script_glyphs_user;
     /* Optional: maths' face (litryn_typesetting_request.math_face and math_family). */
@@ -280,6 +290,10 @@ typedef struct litryn_text_layout_request
     const litryn_page_box
         *page; /* Optional fixed paper/body geometry; overrides fallback capacities. */
     const litryn_composition_spec *composition; /* Borrowed for this call; NULL is legacy. */
+    /* Optional, borrowed: the `protrusion-amounts` table `composition` names by digest
+     * (litryn_document_protrusion_tables); a paragraph's own composition's table is its
+     * typography's (litryn_typography_protrusion_tables). */
+    const litryn_protrusion_tables *protrusion_tables;
     /* Optional, borrowed for the call: the document's hyphenation exceptions, canonical
      * (litryn_publishing_view.hyphenate_exceptions); empty for none. */
     const unsigned char *hyphenate_exceptions;
@@ -304,12 +318,25 @@ typedef struct litryn_text_layout_request
      * local_was there (litryn_paragraph_optimizer_request.local_edit). */
     bool local_edit;
     size_t local_paragraph, local_count, local_was;
+    /* With reuse and frames, optional: the layout goes on only while the lines of input paragraph
+     * `hold_paragraph` stand as the last ones wherever it is placed
+     * (litryn_paragraph_optimizer_request.hold); otherwise it stops once the lines are chosen,
+     * with no display (the report's placement_stopped). */
+    bool hold;
+    size_t hold_paragraph;
+    litryn_layout_unit hold_measure;
     /* Optional synchronous observational notification; cannot mutate/reenter
      * layout. No pointer retained. The core reads no clock or platform state. */
     void (*observe_phase)(void *, litryn_text_layout_phase);
     void *observe_user;
     void (*observe_optimizer)(void *, unsigned, size_t);
     void *observe_optimizer_user;
+    /* Optional, with frames: asked once the lines are placed in them (the report's overset,
+     * placed_lines, last_frame and grown set), before geometry. False stops the layout there with
+     * no display (the report's placement_stopped): a caller composing at page counts that hold
+     * only if the text takes them wants nothing more of a layout that shows they do not. */
+    bool (*placed)(void *, const struct litryn_text_layout_report *);
+    void *placed_user;
     /* Optimized policy only, no uniform page/extent or geometry-dependent
      * spacing callback. Exact plan reuse includes finite flow state and
      * resolved strut/spacing dependencies. */
@@ -330,7 +357,15 @@ typedef struct litryn_text_layout_request
     size_t exact_source_count;
     bool sources_read_later;
     size_t painted_pages;
+    /* With exact_pages and a plan store: when the display stops before the last page, the report
+     * holds the layout's continuation (litryn_text_layout_continue). */
+    bool keep_continuation;
 } litryn_text_layout_request;
+
+/* A stopped layout's composition, placement and glyph geometry, with what its display capture
+ * read: the same text captured again past the stop needs no other stage (PUBLISHING "Pending
+ * pages"). Its storage is the layout's allocator's. */
+typedef struct litryn_text_layout_continuation litryn_text_layout_continuation;
 
 typedef struct litryn_text_layout_report
 {
@@ -368,6 +403,8 @@ typedef struct litryn_text_layout_report
     size_t reuse_hits, reuse_misses, reuse_key_bytes, reuse_compare_bytes, reuse_probes;
     size_t reuse_partner_hits; /* Of reuse_hits, those found in the store's partner. */
     size_t reuse_kept; /* Of reuse_hits, taken at their places unkeyed (equal signatures). */
+    /* Of reuse_hits, plans found elsewhere placed without their search (reuse_restacked). */
+    size_t reuse_restacked;
     /* Paragraphs whose first line's break was chosen this layout (LANGUAGE §4), each shaped
      * as a probe first and then again; an unchanged one keeps its break and takes none. */
     size_t first_line_probes;
@@ -385,6 +422,12 @@ typedef struct litryn_text_layout_report
     bool optimized;
     bool line_oriented; /* Explicit authored story policy, not a typing fallback. */
     bool configured, justified, unavailable_policy;
+    /* The request's placed said stop, or the paragraph it holds changed its lines
+     * (litryn_text_layout_request). */
+    bool placement_stopped;
+    /* With frames, the one measure their text has (litryn_paragraph_optimizer_report); else zero.
+     */
+    litryn_layout_unit flow_measure;
     bool overset;
     /* With overset frames, the logical start of the paragraph holding the text's first unplaced
      * line; SIZE_MAX otherwise. */
@@ -402,6 +445,8 @@ typedef struct litryn_text_layout_report
     size_t matched_pages; /* Pages whose signature equals one of the previous display's. */
     size_t matched_lines; /* Lines elsewhere taken, translated, from the previous display. */
     litryn_text_layout_refusal refusal;
+    /* With keep_continuation, the caller's: see litryn_text_layout_continue. NULL otherwise. */
+    litryn_text_layout_continuation *continuation;
 } litryn_text_layout_report;
 
 /* The measure of `n` (2 or more) columns side by side from the first, or with `right` to the last,
@@ -415,6 +460,19 @@ litryn_result litryn_text_layout_span_measure(const litryn_publishing *, size_t 
  * All borrowed layout owners die before successful return. */
 litryn_result litryn_text_layout(litryn_allocator, const litryn_text_layout_request *,
                                  litryn_text_layout_report *);
+/* Whether request q may continue c: no layout since changed the plan store it read (its shaping
+ * and kept lines), and it states the same previous display and frames' story. The caller states
+ * the same text and inputs, its graph made from the same source as c's (whose flow then reads
+ * it). */
+bool litryn_text_layout_continuable(const litryn_text_layout_continuation *c,
+                                    const litryn_text_layout_request *q);
+/* The layout c stopped, captured again with q's stop, verification, records and the borrowed
+ * values q states (resources, page, gradients and stop lists): the report c's layout made, its
+ * display this capture and its stand-ins and placements appended to q's. c stays the caller's. */
+litryn_result litryn_text_layout_continue(litryn_allocator, litryn_text_layout_continuation *c,
+                                          const litryn_text_layout_request *q,
+                                          litryn_text_layout_report *out);
+void litryn_text_layout_continuation_destroy(litryn_text_layout_continuation *);
 /* The registry's generation (hyphenation_liang.h), 0 for none: a layout result retained across
  * calls is kept only while it is the same, since a retry may supply packs it lacked. */
 litryn_u32

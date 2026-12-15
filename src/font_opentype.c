@@ -15,9 +15,18 @@
         } \
     } while (0)
 
+/* A face's optical margin data (litryn_font_opentype_face_margins), read the first time asked. */
+typedef struct margin_table
+{
+    litryn_typesetting_margin_glyph *glyphs;
+    size_t count;
+    bool read;
+} margin_table;
+
 typedef struct provided_face
 {
     hb_font_t *font;
+    margin_table margins; /* Its regular instance's, for a variable face. */
     char *family;
     size_t family_length;
     unsigned weight, width, style; /* As declared (litryn_font_opentype_face). */
@@ -36,6 +45,7 @@ typedef struct instance_font
 {
     litryn_u64 face;
     hb_font_t *font;
+    margin_table margins;
 } instance_font;
 
 struct litryn_font_opentype
@@ -318,9 +328,19 @@ static litryn_result face_font(litryn_font_opentype *r, litryn_u64 face, hb_font
     {
         return s;
     }
-    r->instances[r->instance_count++] = (instance_font){face, font};
+    r->instances[r->instance_count++] = (instance_font){.face = face, .font = font};
     *out = font;
     return LITRYN_OK;
+}
+
+static void release_margins(litryn_allocator a, margin_table *t)
+{
+    if (t->count)
+    {
+        litryn_deallocate(a, t->glyphs, t->count * sizeof(*t->glyphs),
+                          _Alignof(litryn_typesetting_margin_glyph));
+    }
+    *t = (margin_table){0};
 }
 
 void litryn_font_opentype_destroy(litryn_font_opentype *r)
@@ -332,6 +352,7 @@ void litryn_font_opentype_destroy(litryn_font_opentype *r)
     for (size_t i = 0; i < r->instance_count; ++i)
     {
         hb_font_destroy(r->instances[i].font);
+        release_margins(r->allocator, &r->instances[i].margins);
     }
     if (r->instances)
     {
@@ -341,6 +362,7 @@ void litryn_font_opentype_destroy(litryn_font_opentype *r)
     for (size_t i = 0; r->faces && i < r->count; ++i)
     {
         hb_font_destroy(r->faces[i].font);
+        release_margins(r->allocator, &r->faces[i].margins);
         if (r->faces[i].family)
         {
             litryn_deallocate(r->allocator, r->faces[i].family, r->faces[i].family_length, 1);
@@ -905,6 +927,157 @@ litryn_result litryn_font_opentype_face_metrics(void *user, litryn_typesetting_f
                                           .descent = -(int64_t)e.descender,
                                           .space_advance = space_advance > 0 ? space_advance : 0,
                                           .x_height = x_height};
+    return LITRYN_OK;
+}
+
+/* A glyph's bound, zero where no lookup covers it. */
+static int64_t margin_bound(const hb_map_t *bounds, hb_codepoint_t glyph)
+{
+    return hb_map_has(bounds, glyph) ? (int32_t)(litryn_u32)hb_map_get(bounds, glyph) : 0;
+}
+
+/* Each glyph's sum of what the lookups of one margin feature set it by: HarfBuzz's optical bound
+ * (hb_ot_layout_lookup_get_optical_bound), negative for a glyph standing out past the margin, at
+ * the font's instance. */
+static litryn_result margin_bounds(hb_font_t *font, hb_tag_t feature, hb_direction_t direction,
+                                   hb_map_t *bounds)
+{
+    hb_face_t *face = hb_font_get_face(font);
+    const hb_tag_t features[] = {feature, HB_TAG_NONE};
+    hb_set_t *lookups = hb_set_create();
+    hb_set_t *glyphs = hb_set_create();
+    hb_ot_layout_collect_lookups(face, HB_OT_TAG_GPOS, NULL, NULL, features, lookups);
+    litryn_result s = hb_set_allocation_successful(lookups) && hb_set_allocation_successful(glyphs)
+                          ? LITRYN_OK
+                          : LITRYN_ERROR_OUT_OF_MEMORY;
+    for (hb_codepoint_t lookup = HB_SET_VALUE_INVALID;
+         s == LITRYN_OK && hb_set_next(lookups, &lookup);)
+    {
+        hb_set_clear(glyphs);
+        hb_ot_layout_lookup_collect_glyphs(face, HB_OT_TAG_GPOS, lookup, NULL, glyphs, NULL, NULL);
+        if (!hb_set_allocation_successful(glyphs))
+        {
+            s = LITRYN_ERROR_OUT_OF_MEMORY;
+        }
+        for (hb_codepoint_t glyph = HB_SET_VALUE_INVALID;
+             s == LITRYN_OK && hb_set_next(glyphs, &glyph);)
+        {
+            const int64_t sum = margin_bound(bounds, glyph) + hb_ot_layout_lookup_get_optical_bound(
+                                                                  font, lookup, direction, glyph);
+            const int32_t clamped = sum < INT32_MIN   ? INT32_MIN
+                                    : sum > INT32_MAX ? INT32_MAX
+                                                      : (int32_t)sum;
+            hb_map_set(bounds, glyph, (hb_codepoint_t)(litryn_u32)clamped);
+            if (!hb_map_allocation_successful(bounds))
+            {
+                s = LITRYN_ERROR_OUT_OF_MEMORY;
+            }
+        }
+    }
+    hb_set_destroy(glyphs);
+    hb_set_destroy(lookups);
+    return s;
+}
+
+/* The hang a bound sets: how far past the margin it stands, nothing for a glyph set inward. */
+static litryn_u32 margin_hang(const hb_map_t *bounds, hb_codepoint_t glyph)
+{
+    const int64_t bound = margin_bound(bounds, glyph);
+    return bound < 0 ? (litryn_u32)-bound : 0;
+}
+
+/* A face's `lfbd` and `rtbd` (TEXT_COMPOSITION "Optical margin alignment"), every script's and
+ * language's lookups of each applied in order to each glyph they cover, as shaping with the feature
+ * would; a face with neither feature reads nothing more. */
+static litryn_result read_margins(litryn_allocator a, hb_font_t *font, margin_table *out)
+{
+    hb_face_t *face = hb_font_get_face(font);
+    if (!hb_ot_layout_has_positioning(face))
+    {
+        out->read = true;
+        return LITRYN_OK;
+    }
+    hb_map_t *bounds[2] = {hb_map_create(), hb_map_create()};
+    hb_set_t *listed = hb_set_create();
+    litryn_result s = hb_map_allocation_successful(bounds[0]) &&
+                              hb_map_allocation_successful(bounds[1]) &&
+                              hb_set_allocation_successful(listed)
+                          ? LITRYN_OK
+                          : LITRYN_ERROR_OUT_OF_MEMORY;
+    if (s == LITRYN_OK)
+    {
+        s = margin_bounds(font, HB_TAG('l', 'f', 'b', 'd'), HB_DIRECTION_LTR, bounds[0]);
+    }
+    if (s == LITRYN_OK)
+    {
+        s = margin_bounds(font, HB_TAG('r', 't', 'b', 'd'), HB_DIRECTION_RTL, bounds[1]);
+    }
+    for (size_t k = 0; s == LITRYN_OK && k < 2; ++k)
+    {
+        hb_map_keys(bounds[k], listed);
+    }
+    const size_t count = s == LITRYN_OK ? hb_set_get_population(listed) : 0;
+    if (s == LITRYN_OK && !hb_set_allocation_successful(listed))
+    {
+        s = LITRYN_ERROR_OUT_OF_MEMORY;
+    }
+    litryn_typesetting_margin_glyph *glyphs = NULL;
+    if (s == LITRYN_OK && count)
+    {
+        s = count > SIZE_MAX / sizeof(*glyphs)
+                ? LITRYN_ERROR_LIMIT
+                : litryn_allocate(a, count * sizeof(*glyphs),
+                                  _Alignof(litryn_typesetting_margin_glyph), (void **)&glyphs);
+    }
+    size_t at = 0;
+    for (hb_codepoint_t glyph = HB_SET_VALUE_INVALID;
+         s == LITRYN_OK && at < count && hb_set_next(listed, &glyph); ++at)
+    {
+        glyphs[at] = (litryn_typesetting_margin_glyph){
+            .glyph = glyph,
+            .left = margin_hang(bounds[0], glyph),
+            .right = margin_hang(bounds[1], glyph),
+            .listed = (hb_map_has(bounds[0], glyph) ? LITRYN_TYPESETTING_MARGIN_LEFT : 0u) |
+                      (hb_map_has(bounds[1], glyph) ? LITRYN_TYPESETTING_MARGIN_RIGHT : 0u)};
+    }
+    hb_set_destroy(listed);
+    hb_map_destroy(bounds[1]);
+    hb_map_destroy(bounds[0]);
+    if (s != LITRYN_OK)
+    {
+        if (glyphs)
+        {
+            litryn_deallocate(a, glyphs, count * sizeof(*glyphs),
+                              _Alignof(litryn_typesetting_margin_glyph));
+        }
+        return s;
+    }
+    *out = (margin_table){.glyphs = glyphs, .count = count, .read = true};
+    return LITRYN_OK;
+}
+
+litryn_result litryn_font_opentype_face_margins(void *user, litryn_typesetting_face face,
+                                                const litryn_typesetting_margin_glyph **out,
+                                                size_t *count)
+{
+    litryn_font_opentype *r = user;
+    hb_font_t *font = NULL;
+    if (!r || !out || !count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    TRY_FONT(face_font(r, face.value, &font));
+    margin_table *table = &r->faces[litryn_font_face_id(face.value) - 1].margins;
+    for (size_t i = 0; litryn_font_face_instance(face.value) && i < r->instance_count; ++i)
+    {
+        table = r->instances[i].face == face.value ? &r->instances[i].margins : table;
+    }
+    if (!table->read)
+    {
+        TRY_FONT(read_margins(r->allocator, font, table));
+    }
+    *out = table->glyphs;
+    *count = table->count;
     return LITRYN_OK;
 }
 

@@ -485,10 +485,96 @@ static bool deleted_steps(void)
     return true;
 }
 
+static bool place_is(const litryn_source_history *h, bool redo, size_t start, size_t length,
+                     unsigned tag)
+{
+    litryn_source_history_place p = {SIZE_MAX, SIZE_MAX, 99};
+    return litryn_source_history_replay_place(h, redo, &p) && p.start == start &&
+           p.length == length && p.tag == tag;
+}
+
+/* The places beside a step: Undo gives the one before it and Redo the one after it. A joined run
+ * keeps where it began, one typed edit's steps meet at each one's end, and an edit that added no
+ * step, or a redo tail, changes none. */
+static bool places(void)
+{
+    static const char original[] = "one two three";
+    test_allocator_state state = {0};
+    litryn_source *s = NULL;
+    litryn_source_history *h = NULL;
+    CHECK(litryn_source_create(test_allocator_make(&state), original, sizeof(original) - 1, &s) ==
+          LITRYN_OK);
+    CHECK(litryn_source_history_create(test_allocator_make(&state), 8, 32768, &h) == LITRYN_OK);
+    litryn_source_history_place none;
+    CHECK(!litryn_source_history_replay_place(h, false, &none));
+    /* "two" selected and wrapped, its text selected inside the wrapper. */
+    litryn_u64 content = litryn_source_history_get(h).content;
+    const litryn_source_edit wrap[] = {{4, 0, "\\strong{", 8}, {7, 0, "}", 1}};
+    CHECK(apply(h, s, wrap, 2));
+    CHECK(!litryn_source_history_replay_place(h, false, &none));
+    litryn_source_history_places(h, litryn_source_history_get(h).content,
+                                 &(litryn_source_history_place){1, 1, 1}, NULL);
+    CHECK(!litryn_source_history_replay_place(h, false, &none));
+    litryn_source_history_places(h, content, &(litryn_source_history_place){4, 3, 5},
+                                 &(litryn_source_history_place){12, 3, 6});
+    CHECK(place_is(h, false, 4, 3, 5) && !litryn_source_history_replay_place(h, true, &none));
+    CHECK(replay(h, s, false) && place_is(h, true, 12, 3, 6));
+    litryn_source_history_places(h, content, NULL, NULL);
+    CHECK(place_is(h, true, 12, 3, 6));
+    CHECK(replay(h, s, true));
+    /* "ab cd " typed at the end as two steps, then "ef" joined to the second, then "g". */
+    const size_t end = litryn_source_length(s);
+    content = litryn_source_history_get(h).content;
+    const litryn_source_edit typed = {end, 0, "ab cd ", 6};
+    const size_t cut = 3;
+    litryn_source_history_entry *entry = NULL;
+    CHECK(litryn_source_history_prepare_typed(h, s, litryn_source_revision(s), &typed, 17, false,
+                                              &cut, 1, &entry) == LITRYN_OK);
+    CHECK(litryn_source_apply(s, litryn_source_revision(s), &typed, 1) == LITRYN_OK);
+    litryn_source_history_accept(h, entry);
+    litryn_source_history_places(h, content, &(litryn_source_history_place){end, 0, 7},
+                                 &(litryn_source_history_place){end + 6, 0, 8});
+    CHECK(place_is(h, false, end + 3, 0, 8));
+    static const char further[] = "ef";
+    for (size_t i = 0; i < 2; ++i)
+    {
+        content = litryn_source_history_get(h).content;
+        const litryn_source_edit more = {end + 6 + i, 0, further + i, 1};
+        CHECK(litryn_source_history_prepare_typed(h, s, litryn_source_revision(s), &more, 17, true,
+                                                  NULL, 0, &entry) == LITRYN_OK);
+        CHECK(litryn_source_apply(s, litryn_source_revision(s), &more, 1) == LITRYN_OK);
+        litryn_source_history_accept(h, entry);
+        litryn_source_history_places(h, content, &(litryn_source_history_place){end + 6 + i, 0, 9},
+                                     &(litryn_source_history_place){end + 7 + i, 0, 9});
+        CHECK(place_is(h, false, end + 3, 0, 8));
+    }
+    CHECK(replay(h, s, false) && place_is(h, true, end + 8, 0, 9) && place_is(h, false, end, 0, 7));
+    CHECK(replay(h, s, false) && place_is(h, true, end + 3, 0, 8));
+    /* Backspace held, twice: the run's place is where it began. */
+    const litryn_source_edit cuts[] = {{2, 1, NULL, 0}, {1, 1, NULL, 0}};
+    content = litryn_source_history_get(h).content;
+    CHECK(apply(h, s, cuts, 1));
+    litryn_source_history_places(h, content, &(litryn_source_history_place){3, 0, 1},
+                                 &(litryn_source_history_place){2, 0, 1});
+    content = litryn_source_history_get(h).content;
+    CHECK(litryn_source_history_prepare_deleted(h, s, litryn_source_revision(s), cuts + 1, 17,
+                                                &entry) == LITRYN_OK);
+    CHECK(litryn_source_apply(s, litryn_source_revision(s), cuts + 1, 1) == LITRYN_OK);
+    litryn_source_history_accept(h, entry);
+    litryn_source_history_places(h, content, &(litryn_source_history_place){2, 0, 1},
+                                 &(litryn_source_history_place){1, 0, 1});
+    CHECK(place_is(h, false, 3, 0, 1));
+    CHECK(replay(h, s, false) && place_is(h, true, 1, 0, 1));
+    litryn_source_history_destroy(h);
+    litryn_source_destroy(s);
+    CHECK(!state.live_count && !state.metadata_error);
+    return true;
+}
+
 int main(void)
 {
     return batches() && failure_and_pruning() && attachments() && typed_steps() &&
-                   deleted_steps() && byte_state_oracle()
+                   deleted_steps() && byte_state_oracle() && places()
                ? 0
                : 1;
 }

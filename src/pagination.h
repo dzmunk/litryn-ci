@@ -218,6 +218,9 @@ typedef struct litryn_publishing_flow_plan
      * rounded down. NULL: none. */
     const unsigned char *cells;
     const litryn_layout_unit *row_heights;
+    /* Optional with cells, two per input paragraph: the space above the table it opens and below
+     * the one it closes (litryn_paragraph_flow.table_spaces). NULL: none. */
+    const litryn_layout_unit *table_spaces;
     /* Optional with cells, one per input paragraph: its row's part of its table,
      * LITRYN_PUBLISHING_ROW_*; NULL: every row a body row. Checked apart from the optimizer: the
      * header rows' extent is measured where they stand, in one column, from the first's top to
@@ -397,6 +400,9 @@ typedef struct litryn_publishing_flow_view
 litryn_result litryn_publishing_flow_build(litryn_allocator, const litryn_publishing_flow_request *,
                                            litryn_publishing_flow_result **);
 void litryn_publishing_flow_destroy(litryn_publishing_flow_result *);
+/* The flow read from `publishing`, a graph made from the same source as the one it was built
+ * from (the same content, so the same pages, frames and columns), which it now borrows instead. */
+void litryn_publishing_flow_rebind(litryn_publishing_flow_result *, const litryn_publishing *);
 litryn_result litryn_publishing_flow_get(const litryn_publishing_flow_result *,
                                          litryn_publishing_flow_view *);
 #endif

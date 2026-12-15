@@ -178,7 +178,7 @@ static const litryn_value_row rows[] = {
      {NULL}},
     {"font",
      "sha256",
-     "a String of 64 lowercase hexadecimal digits, checked against the bytes at `path`",
+     "a String of 64 lowercase hexadecimal digits, checked against the bytes of its file",
      "no",
      DERIVED("unpinned: the bytes the file holds"),
      "",
@@ -372,7 +372,7 @@ static const litryn_value_row rows[] = {
      "color",
      "a colour: a record of `r`, `g` and `b` (each a whole number from 0 to 255), of `c`, `m`, "
      "`y` and `k` (shares), of `l`, `a` and `b` (Lab), `(gray: 40%)`, a spot ink `(spot: "
-     "\"Name\", fallback: CMYK)`, black, white, paper, registration, a `\\let` colour or "
+     "\"Name\", fallback: CMYK)`, a built-in colour's name, a `\\let` colour or "
      "`\\tint(colour, amount: 40%)`, or a gradient, named or in place, spanning the box of the "
      "frame the text stands in (its lines in its colour paint the gradient; its text-stroke "
      "needs a paint of its own); the built-in black, which overprints, when no one sets it",
@@ -383,7 +383,7 @@ static const litryn_value_row rows[] = {
      STORY("\\format(color:@){x}"),
      {S(RECORD, "(r:10,g:20,b:30)"), S(SYMBOL, "black"), S(RECORD, "(c:10%,m:20%,y:0%,k:5%)"),
       S(RECORD, "(l:60,a:30,b:-40)")},
-     {"red", "(r:300,g:0,b:0)", "(r:1,g:2)", "(c:120%,m:0%,y:0%,k:0%)", "(spot:\"Ink\")",
+     {"plum", "(r:256,g:0,b:0)", "(r:1,g:2)", "(c:120%,m:0%,y:0%,k:0%)", "(spot:\"Ink\")",
       "\\linear-gradient([(c:1%,m:0%,y:0%,k:0%),(r:1,g:2,b:3)])"},
      {"black", "white", "paper", "registration"}},
     {"text",
@@ -572,7 +572,8 @@ static const litryn_value_row rows[] = {
      "a nonnegative Length, absolute or in em of the paragraph's own font size, inherited as "
      "written (LANGUAGE §6)",
      inherit,
-     DERIVED("layout's: 0pt, a heading's 12pt"),
+     DERIVED("layout's: 0pt; a heading's 12pt, a caption's and an equation's 6pt, a contents' "
+             "entries' 0pt"),
      "em: its own font size",
      GRAPH,
      PARAGRAPH("space-before"),
@@ -584,7 +585,8 @@ static const litryn_value_row rows[] = {
      "a nonnegative Length, absolute or in em of the paragraph's own font size, inherited as "
      "written (LANGUAGE §6)",
      inherit,
-     DERIVED("layout's: 6pt"),
+     DERIVED("layout's: 6pt; a caption's 12pt (6pt above its picture or rows), an equation's "
+             "12pt, a contents' entries' 2pt"),
      "em: its own font size",
      GRAPH,
      PARAGRAPH("space-after"),
@@ -676,17 +678,18 @@ static const litryn_value_row rows[] = {
      * max (the default desired values are 100%, 100% and 0%). */
     {"composition",
      "align",
-     "the Symbol start, justify (start-justify), center, end, center-justify (a justified "
-     "paragraph's last line centred) or full-justify (every line justified, the last too)",
+     "the Symbol start, justify (a justified paragraph's last line at the start), center, end, "
+     "center-justify (its last line centred), end-justify (its last line at the end) or "
+     "full-justify (every line justified, the last too)",
      inherit,
      WRITTEN("start"),
      "",
      EVALUATION,
      "\\style(basic,align:@)\n\\document(style:basic)\n" STORY("x"),
-     {S(SYMBOL, "start"), S(SYMBOL, "center"), S(SYMBOL, "end"), S(SYMBOL, "start-justify"),
-      S(SYMBOL, "center-justify"), S(SYMBOL, "full-justify")},
+     {S(SYMBOL, "start"), S(SYMBOL, "center"), S(SYMBOL, "end"), S(SYMBOL, "justify"),
+      S(SYMBOL, "center-justify"), S(SYMBOL, "end-justify"), S(SYMBOL, "full-justify")},
      {"middle", "justify-all"},
-     {"start", "justify", "start-justify", "center", "end", "center-justify", "full-justify"}},
+     {"start", "justify", "center", "end", "center-justify", "end-justify", "full-justify"}},
     {"composition",
      "direction",
      "the Symbol ltr or rtl: the paragraph's writing direction, from its text when none is written",
@@ -859,6 +862,42 @@ static const litryn_value_row rows[] = {
      {S(BOOLEAN, "true")},
      {"latin-v1"},
      {NULL}},
+    /* A list of entries, replaced whole along the style chain; `[]` is none. Each entry's parts: */
+    {"composition",
+     "protrusion-amounts.characters",
+     "a nonempty String: each character of it takes its entry's left and right; required",
+     inherit,
+     REQUIRED("required"),
+     "",
+     EVALUATION,
+     COMPOSITION("protrusion-amounts:[(", "characters", ",right:70%)]"),
+     {S(STRING, "\".,\"")},
+     {"\"\""},
+     {NULL}},
+    {"composition",
+     "protrusion-amounts.left",
+     "a Ratio from 0% to 100% of the edge cluster's unexpanded advance, to 0.1%: what it hangs at "
+     "a line's left edge; an entry sets left, right or both",
+     inherit,
+     DERIVED("the face's own amount, else microtype's"),
+     "ratio: the edge cluster's unexpanded advance",
+     EVALUATION,
+     COMPOSITION("protrusion-amounts:[(characters:\"A\",right:0%,", "left", ")]"),
+     {S(RATIO, "50%")},
+     {"100.1%", "-1%", "50.05%"},
+     {NULL}},
+    {"composition",
+     "protrusion-amounts.right",
+     "a Ratio from 0% to 100% of the edge cluster's unexpanded advance, to 0.1%: what it hangs at "
+     "a line's right edge; an entry sets left, right or both",
+     inherit,
+     DERIVED("the face's own amount, else microtype's"),
+     "ratio: the edge cluster's unexpanded advance",
+     EVALUATION,
+     COMPOSITION("protrusion-amounts:[(characters:\".\",left:0%,", "right", ")]"),
+     {S(RATIO, "100%")},
+     {"100.1%", "-1%", "50.05%"},
+     {NULL}},
     {"composition",
      "scoring",
      "a record of whole-number coefficients",
@@ -929,7 +968,8 @@ static const litryn_value_row rows[] = {
      {NULL}},
     {"paragraph",
      "split",
-     "a whole number from 2: lanes of one width side by side in the paragraph's column, "
+     "a whole number from 2 to 4294967294: lanes of one width side by side in the paragraph's "
+     "column, "
      "filled in order to the least height (LANGUAGE §4)",
      inherit,
      DERIVED("one lane"),
@@ -956,7 +996,7 @@ static const litryn_value_row rows[] = {
      "a String of 1 to 15 bytes: a bulleted list item's marker in place of its bullet (LANGUAGE "
      "§6)",
      "local (an element's own), named style chain, for: styles; never inherited",
-     DERIVED("a bulleted item's \"•\""),
+     DERIVED("a bulleted item's: \"•\", \"–\" and \"•\" at nesting depths 1 to 3, then again"),
      "",
      GRAPH,
      PARAGRAPH("marker"),
@@ -1060,7 +1100,8 @@ static const litryn_value_row rows[] = {
      {NULL}},
     {"paragraph",
      "span",
-     "all, or a whole number from 2: the columns of its frame the paragraph spans, the band "
+     "all, or a whole number from 2 to 4294967294: the columns of its frame the paragraph spans, "
+     "the band "
      "of columns above it balanced (LANGUAGE §4)",
      inherit,
      DERIVED("its own column"),
@@ -1084,7 +1125,8 @@ static const litryn_value_row rows[] = {
     {"paragraph",
      "start-indent",
      "a nonnegative Length, absolute or in em of the paragraph's own font size; items add to the "
-     "enclosing item; a list item's or a quote's own is 0.25in unless set",
+     "enclosing item; a list item's or a quote's own is 0.25in unless set, and a contents' "
+     "entries' 0.25in for each level below the first it lists",
      inherit,
      WRITTEN("0pt"),
      "em: its own font size",
@@ -1109,7 +1151,7 @@ static const litryn_value_row rows[] = {
     {"paragraph",
      "end-indent",
      "a nonnegative Length, absolute or in em of the paragraph's own font size, narrowing every "
-     "line at the end edge (LANGUAGE §4)",
+     "line at the end edge (LANGUAGE §4); a quote's own is 0.25in unless set",
      inherit,
      WRITTEN("0pt"),
      "em: its own font size",
@@ -1170,9 +1212,10 @@ static const litryn_value_row rows[] = {
     {"paragraph box",
      "inset",
      "a nonnegative absolute Length, or a record of top, right, bottom and left merging with "
-     "zero: left and right narrow and move the lines, top and bottom add space inside the box",
+     "the default: left and right narrow and move the lines, top and bottom add space inside the "
+     "box",
      box_inherit,
-     WRITTEN("0pt"),
+     DERIVED("4pt at every edge with a fill, else at each edge the stroke draws; 0pt elsewhere"),
      "",
      GRAPH,
      PARAGRAPH("inset"),
@@ -1229,7 +1272,7 @@ static const litryn_value_row rows[] = {
      "margin",
      "a nonnegative absolute Length for every edge, or a record of edges, the flow body can hold",
      "the document",
-     WRITTEN("0.75in"),
+     DERIVED("1in, or an eighth of the page's shorter side when that is less"),
      "",
      GRAPH,
      PAGINATE("margin", ""),
@@ -1240,7 +1283,7 @@ static const litryn_value_row rows[] = {
      "margin.top",
      "a nonnegative absolute Length the flow body can hold",
      "the document",
-     WRITTEN("0.75in"),
+     DERIVED("1in, or an eighth of the page's shorter side when that is less"),
      "",
      GRAPH,
      "\\paginate(body,margin:(top:@)){x}",
@@ -1251,7 +1294,7 @@ static const litryn_value_row rows[] = {
      "margin.right",
      "a nonnegative absolute Length the flow body can hold",
      "the document",
-     WRITTEN("0.75in"),
+     DERIVED("1in, or an eighth of the page's shorter side when that is less"),
      "",
      GRAPH,
      "\\paginate(body,margin:(right:@)){x}",
@@ -1262,7 +1305,7 @@ static const litryn_value_row rows[] = {
      "margin.bottom",
      "a nonnegative absolute Length the flow body can hold",
      "the document",
-     WRITTEN("0.75in"),
+     DERIVED("1in, or an eighth of the page's shorter side when that is less"),
      "",
      GRAPH,
      "\\paginate(body,margin:(bottom:@)){x}",
@@ -1273,7 +1316,7 @@ static const litryn_value_row rows[] = {
      "margin.left",
      "a nonnegative absolute Length the flow body can hold",
      "the document",
-     WRITTEN("0.75in"),
+     DERIVED("1in, or an eighth of the page's shorter side when that is less"),
      "",
      GRAPH,
      "\\paginate(body,margin:(left:@)){x}",
@@ -1463,15 +1506,16 @@ static const litryn_value_row rows[] = {
     /* The document's hyphenation exceptions (LANGUAGE §6). */
     {"document",
      "hyphenate-exceptions",
-     "a record of languages, each a list of Strings: words with a hyphen wherever each may break "
+     "a record of languages, each a String or a list of them: words with a hyphen wherever each "
+     "may break "
      "and nowhere else, single hyphens between letters, each listed once (3260)",
      "no",
      WRITTEN("()"),
      "",
      GRAPH,
      DOCUMENT("hyphenate-exceptions"),
-     {S(RECORD, "(en-us: [\"tide-way\"])")},
-     {"[\"tide-way\"]", "(en-us: [\"-tide\"])", "(en-us: \"tide\")"},
+     {S(RECORD, "(en-us: [\"tide-way\"])"), S(RECORD, "(en-us: \"tide-way\")")},
+     {"[\"tide-way\"]", "(en-us: [\"-tide\"])", "(en-us: \"-tide\")"},
      {NULL}},
     /* The footnote area every text owner inherits (LANGUAGE "Notes"). */
     {"document",
@@ -1572,7 +1616,8 @@ static const litryn_value_row rows[] = {
      {"above"}},
     {"table",
      "cell-inset",
-     "a nonnegative absolute Length, or a record of `top`, `right`, `bottom`, `left`",
+     "a nonnegative absolute Length, or a record of `top`, `right`, `bottom`, `left` merging with "
+     "the default",
      "no",
      WRITTEN("(top: 2pt, right: 4pt, bottom: 2pt, left: 4pt)"),
      "",
@@ -1761,7 +1806,7 @@ static const litryn_value_row rows[] = {
      "a nonnegative absolute Length, or a record of top, right, bottom and left (inside and "
      "outside with a binding), each edge merged with its paginate's and the document's; none on "
      "an edge shared with another page of its spread",
-     "no",
+     "its paginate, then the document",
      WRITTEN("0in"),
      "",
      GRAPH,
@@ -1883,7 +1928,7 @@ static const litryn_value_row rows[] = {
      {"page", "margins", "bleed"}},
     {"frame",
      "x",
-     "a signed absolute Length from the page's top left, as every object's; 0in when omitted",
+     "a signed absolute Length, in the parent's coordinates, as every object's; 0in when omitted",
      "no",
      WRITTEN("0in"),
      "",
@@ -1894,7 +1939,7 @@ static const litryn_value_row rows[] = {
      {NULL}},
     {"frame",
      "y",
-     "a signed absolute Length from the page's top left, as every object's; 0in when omitted",
+     "a signed absolute Length, in the parent's coordinates, as every object's; 0in when omitted",
      "no",
      WRITTEN("0in"),
      "",
@@ -1950,7 +1995,7 @@ static const litryn_value_row rows[] = {
      {NULL}},
     {"frame",
      "columns",
-     "a whole number from 1 to 16",
+     "a whole number from 1 to 4294967294",
      "its object style: its `style:` chain, then `for:` styles",
      WRITTEN("1"),
      "",
@@ -2269,15 +2314,16 @@ static const litryn_value_row rows[] = {
      "stroke",
      "a line: a paint (a colour, a tint, a gradient spanning the box the line paints, or none), "
      "a `\\let` line's name, or a record of "
-     "`paint`, `width`, `dash` (positive lengths, any number of them, on and off; `[]` is solid), "
-     "`cap`, `join` and `position`, merging by part with the default line (1pt, solid, butt, "
-     "miter, center); none when omitted; on an ellipse and a boolean too; a path and a drawn "
-     "outline also take `start` and `end`, and a line every part but `position` (black when "
-     "omitted); on a rectangle and a frame, also a record of its edges, `top`, `right`, "
+     "`paint`, `width`, `dash` (a positive length or a list of them, on and off; `[]` is solid), "
+     "`cap`, `join` and `position`, merging by part with the default line (1pt, black, solid, "
+     "butt, miter, center); the default line when omitted, none beside a fill that paints; on "
+     "an ellipse and a boolean too; a path and a drawn outline also take `start` and `end`, and "
+     "a line every part but `position`; on a rectangle and a frame, also a record of its edges, "
+     "`top`, `right`, "
      "`bottom` and `left`, each at most once and never beside a line's part, each a line, in "
      "place or named with `\\let`, running along rounded corners' arcs",
      "its object style: its `style:` chain, then `for:` styles",
-     WRITTEN("none"),
+     DERIVED("the default line, 1pt black; none beside a fill that paints"),
      "",
      GRAPH,
      RECTANGLE("x:0in,y:0in,width:1in,height:1in,stroke:@"),
@@ -2286,7 +2332,7 @@ static const litryn_value_row rows[] = {
       S(RECORD, "(paint:black,dash:[3pt,2pt],cap:round,join:bevel,position:inside)"),
       S(RECORD, "(top:black,bottom:(paint:black,width:2pt))")},
      {"1pt", "(paint:black,end:arrow)", "(paint:black,offset:1pt)", "(paint:black,dash:[0pt])",
-      "(paint:black,dash:3pt)", "(top:black,paint:black)"},
+      "(paint:black,dash:0pt)", "(top:black,paint:black)"},
      {"black", "white", "paper", "registration"}},
     {"rectangle",
      "stroke.top",
@@ -2637,7 +2683,7 @@ static const litryn_value_row rows[] = {
      GRAPH,
      FITTED("arrange:grid,columns:@"),
      {S(INTEGER, "2")},
-     {"0", "1.5", "1in"},
+     {"0", "65536", "1.5", "1in"},
      {NULL}},
     {"group",
      "rows",
@@ -2648,7 +2694,7 @@ static const litryn_value_row rows[] = {
      GRAPH,
      FITTED("arrange:grid,rows:@"),
      {S(INTEGER, "3")},
-     {"0", "-1"},
+     {"0", "65536", "-1"},
      {NULL}},
     {"group",
      "gap",
@@ -2851,9 +2897,9 @@ static const litryn_value_row rows[] = {
      {"row", "column", "free"}},
     {"image",
      "anchor",
-     "inline, above, top, bottom, outside or inside: where an object written in text stands "
-     "(LANGUAGE \"Anchored objects\"); a group, a drawn shape and an artwork's use the same; "
-     "inline when omitted",
+     "inline, above, top, bottom, outside, inside or free: where an object written in text "
+     "stands (LANGUAGE \"Anchored objects\"); a group, a drawn shape and an artwork's use the "
+     "same; inline when omitted",
      "no",
      WRITTEN("inline"),
      "",
@@ -2861,7 +2907,7 @@ static const litryn_value_row rows[] = {
      STORY("x\n\n\\image(\"f.png\",anchor:@)\n\ny"),
      {S(SYMBOL, "outside")},
      {"left", "center"},
-     {"inline", "above", "top", "bottom", "outside", "inside"}},
+     {"inline", "above", "top", "bottom", "outside", "inside", "free"}},
     {"ref",
      "show",
      "label, number, title, label-title or page: what a reference shows of its target; label "
@@ -3113,7 +3159,7 @@ static const litryn_value_row rows[] = {
      "numbering",
      "a counter style's name, none, or a format such as \"{p}{n}.\"",
      "its style, then for: \\list(kind: numbered)",
-     WRITTEN("arabic"),
+     DERIVED("\"{n}.\", \"({n:a})\" and \"{n:i}.\" at nesting depths 1 to 3, then again"),
      "",
      EVALUATION,
      STORY("\\list(kind:numbered,numbering:@){\\item{a}}"),
@@ -3403,7 +3449,7 @@ bool litryn_value_row_reads_names(const litryn_value_row *row)
 {
     /* Each of these is decided by a closed literal schema, or names a thing and not a number;
      * \document's options are read before the shared values are declared, but for its footnote
-     * area, read once they are. */
+     * area and baseline grid, read once they are. */
     static const char *const counted[] = {"heading",  "endnote", "footnote", "figure",
                                           "equation", "table",   "list"};
     for (size_t i = 0; i < sizeof(counted) / sizeof(counted[0]); ++i)
@@ -3417,7 +3463,8 @@ bool litryn_value_row_reads_names(const litryn_value_row *row)
         }
     }
     return strcmp(row->context, "composition") != 0 && strcmp(row->context, "caption") != 0 &&
-           (strcmp(row->context, "document") != 0 || !strncmp(row->property, "footnote-", 9)) &&
+           (strcmp(row->context, "document") != 0 || !strncmp(row->property, "footnote-", 9) ||
+            !strncmp(row->property, "baseline-grid", 13)) &&
            strcmp(row->property, "color") != 0 && strcmp(row->property, "tab-stops.at") != 0;
 }
 

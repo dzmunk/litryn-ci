@@ -10,6 +10,7 @@ import {
     openComposition,
     queriesQuiet,
     withEditorBrowser,
+    awaitPublication,
 } from './editor_browser_driver.mjs';
 import { fieldControl, hook, jsHook } from './editor_hooks.mjs';
 import { installExchangeHold } from './editor_exchange_hold.mjs';
@@ -33,12 +34,7 @@ try {
         await awaitEditorLoaded(b);
         const state = () => b.evaluate("(async()=> (await fetch('state')).json())()");
         const source = async () => Buffer.from((await state()).source, 'base64').toString();
-        const ready = () =>
-            b.wait(() =>
-                b.evaluate(
-                    `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return p?.isActive()&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
-                ),
-            );
+        const ready = () => awaitPublication(b);
         const click = async (selector) => {
             if (!selector.endsWith('>summary')) await b.reveal(selector);
             await b.wait(() =>
@@ -184,7 +180,7 @@ try {
             .wait(async () => /\n\\page(?=\n|$)/.test(await source()))
             .catch(async (error) => {
                 const said = await b.evaluate(
-                    `document.getElementById('publishing-canvas-error')?.textContent`,
+                    `document.querySelector(${jsHook('canvas.error')})?.textContent`,
                 );
                 throw Error(`no page added: ${JSON.stringify(said)}`, { cause: error });
             });
@@ -312,7 +308,7 @@ try {
             .wait(async () => /\\rectangle\(\n    x: /.test(await source()))
             .catch(async (error) => {
                 const said = await b.evaluate(
-                    `JSON.stringify({notice:document.querySelector(${jsHook('status.notice')})?.textContent,canvas:document.getElementById('publishing-canvas-error')?.textContent,queue:JSON.parse(document.querySelector(${jsHook('problems.diagnostics')})?.textContent||'{}').queue??null})`,
+                    `JSON.stringify({notice:document.querySelector(${jsHook('status.notice')})?.textContent,canvas:document.querySelector(${jsHook('canvas.error')})?.textContent,queue:JSON.parse(document.querySelector(${jsHook('problems.diagnostics')})?.textContent||'{}').queue??null})`,
                 );
                 throw Error(
                     `no rectangle drawn: ${said} source ${JSON.stringify(await source())}`,
@@ -378,7 +374,7 @@ try {
         assert.match(beforePreference, /\n\\page\{\n  \\frame\(\n    frame1,\n/);
         assert.match(
             beforePreference,
-            /\\rectangle\(\n    x: [^,]+, y: [^,]+, width: [^,]+, height: [^,]+,\n    fill: \(/,
+            /\\rectangle\(\n    x: [^,]+, y: [^,]+, width: [^,]+, height: \S+\n  \)/,
         );
         await click(hook('view.declarations-compact'));
         await click(hook('file.name'));
@@ -394,11 +390,7 @@ try {
         await b.wait(async () => /\\rectangle\(x:252pt,/.test(await source()));
         await ready();
         const compactSource = await source();
-        assert(
-            compactSource.includes(
-                '  \\rectangle(x:252pt,y:432pt,width:108pt,height:72pt,fill:(r:49,g:92,b:199))\n}',
-            ),
-        );
+        assert(compactSource.includes('  \\rectangle(x:252pt,y:432pt,width:108pt,height:72pt)\n}'));
         await click(hook('edit.undo'));
         await b.wait(async () => (await source()) === beforePreference);
         await ready();

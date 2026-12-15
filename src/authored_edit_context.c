@@ -902,14 +902,7 @@ litryn_result litryn_edit_paragraph_children(
                 return status;
             }
             const litryn_authored_core_form core = construct.core_form;
-            style =
-                litryn_authored_core_scope(core) || (paragraph->atoms && construct.complete) ||
-                (paragraph->objects && construct.complete &&
-                 (core == LITRYN_AUTHORED_CORE_ANCHORED || core == LITRYN_AUTHORED_CORE_NOTE ||
-                  core == LITRYN_AUTHORED_CORE_REF || core == LITRYN_AUTHORED_CORE_PAGE_NUMBER ||
-                  core == LITRYN_AUTHORED_CORE_PAGE_COUNT ||
-                  (core == LITRYN_AUTHORED_CORE_NONE &&
-                   litryn_authored_realized_object(paragraph->realized, child))));
+            style = litryn_authored_core_scope(core) || (paragraph->atoms && construct.complete);
         }
         if ((info.kind != LITRYN_AUTHORED_TEXT && info.kind != LITRYN_AUTHORED_EMPHASIS &&
              info.kind != LITRYN_AUTHORED_STRONG && info.kind != LITRYN_AUTHORED_STRIKE &&
@@ -2346,6 +2339,7 @@ litryn_result litryn_edit_position_child(const litryn_authored_text_edit_request
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    bool block = false;
     if (info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
     {
         litryn_authored_construct_info construct;
@@ -2359,18 +2353,46 @@ litryn_result litryn_edit_position_child(const litryn_authored_text_edit_request
         *marker = (construct.core_form == LITRYN_AUTHORED_CORE_BLANKLINE && info.child_count == 0 &&
                    info.entry_count == 0) ||
                   (construct.core_form == LITRYN_AUTHORED_CORE_BREAK && info.child_count == 0);
+        /* A block, and in a body any other complete construct (an object on its own, a
+         * document's own command) but a marker's, stands as a paragraph does: new text beside it is
+         * set apart by a blank line, and its own text keeps its own rules. The file's root holds
+         * declarations, which only the gap's own reading admits (position_gap_child). */
+        const litryn_authored_core_form core = construct.core_form;
+        litryn_authored_handle root;
+        status = litryn_authored_result_root_content(request->result, &root);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        block = core == LITRYN_AUTHORED_CORE_LIST || core == LITRYN_AUTHORED_CORE_TABLE ||
+                core == LITRYN_AUTHORED_CORE_FIGURE || core == LITRYN_AUTHORED_CORE_HEADING ||
+                core == LITRYN_AUTHORED_CORE_BLOCK || core == LITRYN_AUTHORED_CORE_CONTENTS ||
+                core == LITRYN_AUTHORED_CORE_ENDNOTES ||
+                (construct.complete && core != LITRYN_AUTHORED_CORE_DOCUMENT &&
+                 core != LITRYN_AUTHORED_CORE_BLANKLINE && core != LITRYN_AUTHORED_CORE_BREAK &&
+                 !litryn_authored_handle_equal(root, body));
     }
-    if ((info.kind != LITRYN_AUTHORED_PARAGRAPH && !*marker) || info.issue_count != 0 ||
+    if (block && info.issue_count == 0 &&
+        (info.flags & (LITRYN_AUTHORED_NODE_ERROR | LITRYN_AUTHORED_NODE_INCOMPLETE)) == 0)
+    {
+        return LITRYN_OK;
+    }
+    if (info.issue_count != 0 ||
         (info.flags & (LITRYN_AUTHORED_NODE_ERROR | LITRYN_AUTHORED_NODE_INCOMPLETE)) != 0)
+    {
+        *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROBLEM;
+    }
+    else if (info.kind != LITRYN_AUTHORED_PARAGRAPH && !*marker)
     {
         *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
     }
     if (*capability == LITRYN_AUTHORED_EDIT_CAPABLE && info.kind == LITRYN_AUTHORED_PARAGRAPH)
     {
-        /* A neighbour's inline objects (an anchored object, a field, a realized one) stay
-         * whole beside the position. */
+        /* A neighbouring paragraph stays whole beside the position, its complete calls (a field,
+         * an object, a `\\verb`, a declared command's call) with it; one holding a form not read
+         * whole (an unfinished call, a stray group) refuses. */
         const litryn_edit_paragraph_context paragraph = {
-            .handle = *child, .info = info, .objects = true, .realized = request->realized};
+            .handle = *child, .info = info, .atoms = true};
         litryn_authored_handle first = {0};
         litryn_authored_handle last = {0};
         litryn_authored_kind first_kind;
@@ -2385,7 +2407,9 @@ litryn_result litryn_edit_position_child(const litryn_authored_text_edit_request
         }
         if (*capability != LITRYN_AUTHORED_EDIT_CAPABLE)
         {
-            *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
+            *capability = (info.flags & LITRYN_AUTHORED_NODE_DESCENDANT_ISSUES) != 0
+                              ? LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROBLEM
+                              : LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
         }
     }
     return LITRYN_OK;
@@ -2518,7 +2542,13 @@ litryn_result litryn_edit_content_interior(const litryn_authored_text_edit_reque
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if (info.flags || info.issue_count)
+    /* A problem in another paragraph of the body (a brace missing there) leaves an empty line its
+     * own: the body stands where both its delimiters do, proved below. Any other edit may reach the
+     * problem. */
+    const litryn_u32 problems = r->target_kind == LITRYN_AUTHORED_EDIT_BLANKLINE
+                                    ? LITRYN_AUTHORED_NODE_ERROR | LITRYN_AUTHORED_NODE_HAS_ISSUES
+                                    : ~UINT32_C(0);
+    if ((info.flags & problems) || info.issue_count)
     {
         *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
         return LITRYN_OK;
@@ -2623,4 +2653,65 @@ litryn_result litryn_edit_request_body(const litryn_authored_text_edit_request *
                                                           request->expected_revision,
                                                       .expected_length = request->expected_length};
     return litryn_edit_deletion_body(&q, body, origin, start, end, capability, work);
+}
+
+/* The Text of `paragraph` at its end (`last`) or start: down its first or last children, through
+ * scopes, spans and a \\block's or \\quote's body; null when a call holding no text stands
+ * there. */
+litryn_result litryn_edit_seam_text(const litryn_authored_result *result,
+                                    litryn_authored_handle paragraph, bool last,
+                                    litryn_authored_handle *out,
+                                    litryn_authored_edit_measurement *work)
+{
+    *out = litryn_authored_handle_null();
+    litryn_authored_handle node = paragraph;
+    for (unsigned depth = 0; depth < 32; ++depth)
+    {
+        litryn_authored_node_info info;
+        litryn_result status = litryn_authored_result_node(result, node, &info);
+        ++work->authored_records_inspected;
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (info.kind == LITRYN_AUTHORED_TEXT)
+        {
+            *out = node;
+            return LITRYN_OK;
+        }
+        if (info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+        {
+            litryn_authored_handle body = litryn_authored_handle_null();
+            for (size_t e = 0; e < info.entry_count; ++e)
+            {
+                litryn_authored_entry entry;
+                status = litryn_authored_result_entry(result, node, e, &entry);
+                ++work->authored_records_inspected;
+                if (status != LITRYN_OK)
+                {
+                    return status;
+                }
+                if (entry.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT)
+                {
+                    body = entry.target;
+                }
+            }
+            if (!litryn_authored_handle_is_valid(body))
+            {
+                return LITRYN_OK;
+            }
+            node = body;
+            continue;
+        }
+        if (!info.child_count)
+        {
+            return LITRYN_OK;
+        }
+        status = litryn_authored_result_child(result, node, last ? info.child_count - 1 : 0, &node);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+    }
+    return LITRYN_OK;
 }

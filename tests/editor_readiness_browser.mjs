@@ -33,7 +33,7 @@ try {
             b
                 .wait(() =>
                     b.evaluate(
-                        `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
+                        `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)}&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
                     ),
                 )
                 .catch(async (error) => {
@@ -42,6 +42,7 @@ try {
                             stage: 'current-frame',
                             revision: app.snapshot().revision,
                             artifact: app.snapshot().artifact,
+                            // Not a wait for the current page: what the page showed, reported.
                             view: await b.evaluate(
                                 `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return {active:p?.isActive(),identity:p?.identity,notice:document.querySelector(${jsHook('status.notice')}).textContent,diagnostics:document.querySelector(${jsHook('problems.diagnostics')}).textContent.slice(0,12000)};})()`,
                             ),
@@ -108,6 +109,7 @@ try {
             steps: app.snapshot().steps,
             highWater: app.snapshot().highWater,
         };
+        // Not a wait for the current page: what the page showed, reported.
         const failure = await b.evaluate(
             `(()=>{const p=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview,d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent);return {active:p.isActive(),publication:d.timing.publication,queue:d.queue};})()`,
         );

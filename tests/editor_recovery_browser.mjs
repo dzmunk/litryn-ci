@@ -1,7 +1,12 @@
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { withEditorBrowser, check, openSourcePane } from './editor_browser_driver.mjs';
+import {
+    withEditorBrowser,
+    check,
+    openSourcePane,
+    awaitPublication,
+} from './editor_browser_driver.mjs';
 import { storySource } from './story_fixture.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 
@@ -37,11 +42,7 @@ try {
                 app.snapshot().projection === inStory('Hello world.') &&
                 app.snapshot().preview === 'current',
         );
-        await b.wait(() =>
-            b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()`,
-            ),
-        );
+        await awaitPublication(b);
         check(
             await b.evaluate(
                 `(()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,p=w.litrynPreview,layers=w.document.querySelectorAll("#document svg.page foreignObject[data-glyphs] canvas"),first=p&&w.litrynPreviewInstallation.diagnostic(p.publication,0,0);return layers.length>0&&!!first&&/^g[0-9]+$/.test(first.outline)&&first.fields.length===15;})()`,
@@ -71,6 +72,7 @@ try {
                 app.snapshot().projection === inStory(missing + 'Hello world.') &&
                 app.snapshot().preview === 'outdated',
         );
+        // Not a wait for the current page: the outdated page retires.
         await b.wait(() =>
             b.evaluate(
                 `!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.isActive()`,
@@ -152,6 +154,7 @@ try {
                 app.snapshot().projection === inStory('日Hello world.') &&
                 app.snapshot().preview === 'current',
         );
+        // Not a wait for the current page: the earlier publication, still shown.
         // Until the new publication installs, the page shows the earlier one, without the face.
         await b.wait(() =>
             b.evaluate(

@@ -345,12 +345,15 @@ static litryn_result build(builder *b)
             {
                 TRY(copy_paragraph(b, old, m, pi));
                 ++b->report.work.paragraphs;
+                b->report.work.front += pi < shaped->front && pi == b->report.work.front;
+                ++b->report.work.back;
                 mark.span_count = b->result->spans.length - mark.first_span;
                 mark.candidate_count = b->result->candidates.length - mark.first_candidate;
                 TRY(litryn_vector_append(&b->result->marks, &mark, 1));
                 continue;
             }
         }
+        b->report.work.back = 0;
         b->base = bp->first_opportunity;
         b->base_end = b->base + bp->opportunity_count;
         ++b->report.work.paragraphs;
@@ -420,6 +423,10 @@ static litryn_result build(builder *b)
         mark.span_count = b->result->spans.length - mark.first_span;
         mark.candidate_count = b->result->candidates.length - mark.first_candidate;
         TRY(litryn_vector_append(&b->result->marks, &mark, 1));
+    }
+    if (keep && b->report.work.back > shaped->back)
+    {
+        b->report.work.back = shaped->back;
     }
     return LITRYN_OK;
 }

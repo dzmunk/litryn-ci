@@ -1,5 +1,5 @@
 {
-  "version": 180,
+  "payloadLayouts": "9156994d97d20d18",
   "identities": {
     "languageVersion": 1,
     "languageMinimum": 1,
@@ -220,8 +220,8 @@
     "composition_origin_19_from",
     "composition_origin_19_to",
     "composition_composer",
-    "composition_reserved_6",
-    "composition_reserved_7",
+    "composition_origin_20_from",
+    "composition_origin_20_to",
     "composition_reserved_8",
     "tree_refusal",
     "refused_file",
@@ -260,7 +260,7 @@
     "scope_field_17",
     "scope_field_18",
     "scope_field_19",
-    "scope_reserved_2",
+    "scope_field_20",
     "scope_reserved_3",
     "scope_reserved_4",
     "schema_length",
@@ -270,7 +270,11 @@
     "projection_kept_start",
     "projection_kept_end",
     "projection_units_start",
-    "projection_units_end"
+    "projection_units_end",
+    "history_object",
+    "atoms_kept_start",
+    "atoms_kept_end",
+    "atom_count"
   ],
   "operations": {
     "open": 1,
@@ -353,7 +357,12 @@
     "embedding_licensed": 108,
     "value_given": 112,
     "table_join": 113,
-    "use_place": 114
+    "use_place": 114,
+    "free_move": 115,
+    "text_object_set": 116,
+    "text_objects": 117,
+    "text_object_move": 118,
+    "paragraph_kind": 119
   },
   "limits": {
     "problems": 4294967295,
@@ -361,6 +370,7 @@
   },
   "records": {
     "problem": 80,
+    "atom": 24,
     "line": 88,
     "publishing_header": 168,
     "publishing_page": 296,
@@ -376,7 +386,7 @@
     "publishing_owner": 56,
     "publishing_node": 912,
     "publishing_layer": 64,
-    "publishing_value": 216,
+    "publishing_value": 152,
     "publishing_binding": 120,
     "publishing_font": 8,
     "publishing_input": 144,
@@ -402,7 +412,8 @@
     "scoring.line-penalty",
     "scoring.auto-hyphen-penalty",
     "direction",
-    "composer"
+    "composer",
+    "protrusion-amounts"
   ],
   "formatFlags": {
     "on": 1,

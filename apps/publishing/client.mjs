@@ -207,12 +207,28 @@ function command(value) {
             !['word-spacing', 'glyph-scaling', 'letter-spacing', 'scoring'].includes(value.field)
                 ? COMPOSITION_FIELD[value.field]
                 : -1;
+        // A style's `protrusion-amounts` list is its entries, each its characters and a left
+        // and a right Ratio ('70%', '50.5%'), one or both; the native host spells it.
+        const entry = (e) =>
+            e &&
+            typeof e === 'object' &&
+            Object.keys(e).every((key) => ['characters', 'left', 'right'].includes(key)) &&
+            typeof e.characters === 'string' &&
+            e.characters !== '' &&
+            (e.left !== undefined || e.right !== undefined) &&
+            [e.left, e.right].every((r) => r === undefined || /^\d{1,3}(?:\.\d)?%$/.test(r));
+        const listed =
+            value.kind === 'style-composition' &&
+            value.field === 'protrusion-amounts' &&
+            Array.isArray(value.value);
         if (
             field < 0 ||
             typeof value.inherit !== 'boolean' ||
             (value.inherit
                 ? value.value !== null
-                : compositionWireValue(value.field, value.value) === null)
+                : listed
+                  ? !value.value.length || !value.value.every(entry)
+                  : compositionWireValue(value.field, value.value) === null)
         )
             fail();
     }

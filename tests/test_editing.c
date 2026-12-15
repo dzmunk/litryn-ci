@@ -17,93 +17,6 @@
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #define SOURCE_ID UINT64_C(1010)
 #define CAPACITY 2048u
-#define TRACKED_ALLOCATION_CAPACITY 4096u
-
-typedef struct tracked_allocation
-{
-    void *memory;
-    size_t size;
-    size_t alignment;
-} tracked_allocation;
-
-typedef struct failing_allocator
-{
-    tracked_allocation live[TRACKED_ALLOCATION_CAPACITY];
-    size_t attempts;
-    size_t allocations;
-    size_t deallocations;
-    size_t live_count;
-    size_t live_bytes;
-    size_t peak_bytes;
-    size_t fail_on_attempt;
-    bool metadata_error;
-} failing_allocator;
-
-static void *fail_allocate(void *user, size_t size, size_t alignment)
-{
-    failing_allocator *state = user;
-    void *memory = NULL;
-    ++state->attempts;
-    if (state->attempts == state->fail_on_attempt)
-    {
-        return NULL;
-    }
-    for (size_t i = 0; i < TRACKED_ALLOCATION_CAPACITY; ++i)
-    {
-        if (state->live[i].memory == NULL)
-        {
-            if (litryn_allocate(litryn_allocator_system(), size, alignment, &memory) != LITRYN_OK)
-            {
-                return NULL;
-            }
-            state->live[i] = (tracked_allocation){memory, size, alignment};
-            ++state->allocations;
-            ++state->live_count;
-            state->live_bytes += size;
-            if (state->live_bytes > state->peak_bytes)
-            {
-                state->peak_bytes = state->live_bytes;
-            }
-            return memory;
-        }
-    }
-    state->metadata_error = true;
-    return NULL;
-}
-
-static void fail_deallocate(void *user, void *memory, size_t size, size_t alignment)
-{
-    failing_allocator *state = user;
-    if (memory == NULL)
-    {
-        return;
-    }
-    for (size_t i = 0; i < TRACKED_ALLOCATION_CAPACITY; ++i)
-    {
-        if (state->live[i].memory == memory)
-        {
-            if (state->live[i].size != size || state->live[i].alignment != alignment ||
-                state->live_bytes < state->live[i].size)
-            {
-                state->metadata_error = true;
-            }
-            state->live_bytes -= state->live[i].size;
-            litryn_deallocate(litryn_allocator_system(), memory, state->live[i].size,
-                              state->live[i].alignment);
-            state->live[i] = (tracked_allocation){0};
-            ++state->deallocations;
-            --state->live_count;
-            return;
-        }
-    }
-    state->metadata_error = true;
-}
-
-static litryn_allocator failing_allocator_make(failing_allocator *state)
-{
-    const litryn_allocator allocator = {state, fail_allocate, fail_deallocate};
-    return allocator;
-}
 
 typedef struct bytes
 {
@@ -2232,7 +2145,7 @@ static bool generated_empty_body(void)
 {
     /* Typing into an empty Content is the session's typing into an empty story (the session
      * corpus's source 1060: `{` spelled `\\{`, a run of hyphens spelled so that none opens a
-     * comment, a lone space kept as `\\space{}`). At the root, where the former root planner
+     * comment, a lone space kept as `\\space`). At the root, where the former root planner
      * wrote these, the scoped structure planner refuses a paragraph start in an empty file
      * and after a paragraph at the Content's end (BODY); the session has no caret
      * at either. */
@@ -2608,7 +2521,7 @@ static bool generated_fixed_seed_literals(void)
     return true;
 }
 
-static bool allocator_balanced(const failing_allocator *state)
+static bool allocator_balanced(const test_allocator_state *state)
 {
     return !state->metadata_error && state->live_count == 0 && state->live_bytes == 0 &&
            state->allocations == state->deallocations;
@@ -2662,7 +2575,9 @@ static bool horizontal_space_plans(void)
             &f, LITRYN_AUTHORED_EDIT_TEXT, text, at, 0,
             side ? LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS : LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
             side ? LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS : LITRYN_AUTHORED_EDIT_BEFORE_NEXT, " ", 1);
-        CHECK(expect_plan(&request, at, 0, (bytes)B("\\space{}"), side ? 19 : 13,
+        /* Before the spaces the atom ends at one; before `test2` it needs `()`. */
+        const bytes written = side ? (bytes)B("\\space()") : (bytes)B("\\space");
+        CHECK(expect_plan(&request, at, 0, written, at + written.length,
                           LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, &plan));
         litryn_authored_text_edit_plan_destroy(plan);
         destroy_fixture(&f);
@@ -2675,7 +2590,7 @@ static bool explicit_space_detached_plan(void)
     fixture f;
     litryn_authored_handle text;
     litryn_authored_text_edit_plan *plan = NULL;
-    CHECK(build_fixture(&f, "a\\space{}\\space{}b", 18));
+    CHECK(build_fixture(&f, "a\\space()\\space()b", 18));
     CHECK(find_text_at(&f, 9, &text));
     char payload[] = "X";
     const litryn_authored_text_edit_request request = planner_request(
@@ -2691,7 +2606,7 @@ static bool explicit_space_detached_plan(void)
     CHECK(litryn_source_compact(f.source, 1) == LITRYN_OK);
     bool changed = false;
     CHECK(litryn_authored_text_edit_plan_apply(plan, f.source, &changed) == LITRYN_OK && changed &&
-          source_is(f.source, "a\\space{}X\\space{}b", 19));
+          source_is(f.source, "a\\space()X\\space()b", 19));
     CHECK(litryn_authored_text_edit_plan_apply(plan, f.source, &changed) ==
           LITRYN_ERROR_REVISION_MISMATCH);
     litryn_authored_text_edit_plan_destroy(plan);
@@ -2708,11 +2623,11 @@ static bool generated_failure_atomicity(void)
     const litryn_authored_text_edit_request request =
         planner_request(&f, LITRYN_AUTHORED_EDIT_TEXT, text, 6, 5, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
                         LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, "Litryn", 6);
-    failing_allocator successful = {0};
+    test_allocator_state successful = {0};
     litryn_authored_text_edit_plan *plan = NULL;
     litryn_authored_edit_disposition disposition = LITRYN_AUTHORED_EDIT_UNSUPPORTED;
     litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_TARGET;
-    CHECK(test_text_plan_create(failing_allocator_make(&successful), &request, &plan, &disposition,
+    CHECK(test_text_plan_create(test_allocator_make(&successful), &request, &plan, &disposition,
                                 &capability, NULL) == LITRYN_OK);
     CHECK(plan != NULL && disposition == LITRYN_AUTHORED_EDIT_PREPARED &&
           capability == LITRYN_AUTHORED_EDIT_CAPABLE);
@@ -2721,12 +2636,12 @@ static bool generated_failure_atomicity(void)
     CHECK(planning_attempts >= 4 && allocator_balanced(&successful));
     for (size_t ordinal = 1; ordinal <= planning_attempts; ++ordinal)
     {
-        failing_allocator state = {.fail_on_attempt = ordinal};
+        test_allocator_state state = {.fail_on_attempt = ordinal};
         plan = (litryn_authored_text_edit_plan *)(uintptr_t)1;
         disposition = LITRYN_AUTHORED_EDIT_NOOP;
         capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
         litryn_authored_edit_measurement measurement = {.text_fragments_inspected = SIZE_MAX};
-        CHECK(test_text_plan_create(failing_allocator_make(&state), &request, &plan, &disposition,
+        CHECK(test_text_plan_create(test_allocator_make(&state), &request, &plan, &disposition,
                                     &capability, &measurement) == LITRYN_ERROR_OUT_OF_MEMORY);
         CHECK(plan == (litryn_authored_text_edit_plan *)(uintptr_t)1 &&
               disposition == LITRYN_AUTHORED_EDIT_NOOP &&
@@ -2735,9 +2650,8 @@ static bool generated_failure_atomicity(void)
     }
     destroy_fixture(&f);
 
-    failing_allocator baseline = {0};
-    CHECK(
-        build_fixture_with_allocator(&f, "Hello world.\n", 13, failing_allocator_make(&baseline)));
+    test_allocator_state baseline = {0};
+    CHECK(build_fixture_with_allocator(&f, "Hello world.\n", 13, test_allocator_make(&baseline)));
     CHECK(find_text_at(&f, 6, &text));
     const litryn_authored_text_edit_request baseline_request =
         planner_request(&f, LITRYN_AUTHORED_EDIT_TEXT, text, 6, 5, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
@@ -2754,9 +2668,8 @@ static bool generated_failure_atomicity(void)
 
     for (size_t ordinal = 1; ordinal <= application_attempts; ++ordinal)
     {
-        failing_allocator state = {0};
-        CHECK(
-            build_fixture_with_allocator(&f, "Hello world.\n", 13, failing_allocator_make(&state)));
+        test_allocator_state state = {0};
+        CHECK(build_fixture_with_allocator(&f, "Hello world.\n", 13, test_allocator_make(&state)));
         CHECK(find_text_at(&f, 6, &text));
         const litryn_authored_text_edit_request retry_request = planner_request(
             &f, LITRYN_AUTHORED_EDIT_TEXT, text, 6, 5, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
@@ -2950,11 +2863,12 @@ typedef struct join_plan_case
     bytes before, after, inserted;
     size_t left_index, right_index;
     size_t edit_start, edit_length, caret;
+    size_t kept; /* The spaces the join keeps, after Delete's caret and before Backspace's. */
     tree_expect after_tree;
 } join_plan_case;
 
 /* Backspace at the right paragraph's start and Delete at the left's end: the same edit, the
- * caret after the left text. */
+ * caret at the text it stood beside (`caret` Backspace's). */
 static bool run_join_plan_case(const join_plan_case *test)
 {
     for (size_t variant = 0; variant < 4; ++variant)
@@ -2979,10 +2893,10 @@ static bool run_join_plan_case(const join_plan_case *test)
         CHECK(join_request(&f, left, right, forward, &request));
         CHECK(join_plan_create(litryn_allocator_system(), &request, forward, &plan, &disposition,
                                &capability, &measurement) == LITRYN_OK);
-        CHECK(expect_structural_plan(plan, disposition, capability, measurement,
-                                     request.expected_revision, base + test->edit_start,
-                                     test->edit_length, test->inserted, base + test->caret,
-                                     LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS));
+        CHECK(expect_structural_plan(
+            plan, disposition, capability, measurement, request.expected_revision,
+            base + test->edit_start, test->edit_length, test->inserted,
+            base + test->caret - (forward ? test->kept : 0), LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS));
         litryn_authored_update_reason reason = LITRYN_AUTHORED_UPDATE_INITIAL;
         CHECK(apply_owned_plan(&f, plan, after, after_length, &reason));
         CHECK(reason == LITRYN_AUTHORED_UPDATE_LOCAL);
@@ -3156,28 +3070,68 @@ static bool enter_inside_paragraph_plans(void)
     return true;
 }
 
-/* The space hidden at either paragraph's edge goes with the separator, and two halves of one
- * wrapper become one (EDITING "Joins"). */
+/* The spaces written at the left paragraph's end stay, else those at the right one's start, and
+ * two halves of one wrapper become one (EDITING "Joins"). */
 static bool paragraph_join_plans(void)
 {
     printf("Backspace and Delete joining two paragraphs\n");
     const join_plan_case cases[] = {
         {.before = B("a \n\n b\n"),
-         .after = B("ab\n"),
+         .after = B("a b\n"),
+         .inserted = B(""),
+         .right_index = 1,
+         .edit_start = 2,
+         .edit_length = 3,
+         .caret = 2,
+         .kept = 1,
+         .after_tree = TREE(1, P(1), T(0, 3))},
+        {.before = B("a  \n\n  b\n"),
+         .after = B("a  b\n"),
+         .inserted = B(""),
+         .right_index = 1,
+         .edit_start = 3,
+         .edit_length = 4,
+         .caret = 3,
+         .kept = 2,
+         .after_tree = TREE(1, P(1), TF(3, L(0, 1), HW(1, 2), L(3, 1)))},
+        {.before = B("a\n\n b\n"),
+         .after = B("a b\n"),
+         .inserted = B(""),
+         .right_index = 1,
+         .edit_start = 1,
+         .edit_length = 2,
+         .caret = 2,
+         .kept = 1,
+         .after_tree = TREE(1, P(1), T(0, 3))},
+        /* A line ending past the blank line is a space written as one, as Enter beside it
+         * leaves it: the last stays. */
+        {.before = B("a\n\n\nb\n"),
+         .after = B("a\nb\n"),
+         .inserted = B(""),
+         .right_index = 1,
+         .edit_start = 1,
+         .edit_length = 2,
+         .caret = 2,
+         .kept = 1,
+         .after_tree = TREE(1, P(1), TF(3, L(0, 1), W(1, 1), L(2, 1)))},
+        {.before = B("a\r\n\r\n\r\nb\n"),
+         .after = B("a\r\nb\n"),
          .inserted = B(""),
          .right_index = 1,
          .edit_start = 1,
          .edit_length = 4,
-         .caret = 1,
-         .after_tree = TREE(1, P(1), T(0, 2))},
-        {.before = B("a  \n\n  b\n"),
-         .after = B("ab\n"),
+         .caret = 3,
+         .kept = 2,
+         .after_tree = TREE(1, P(1), TF(3, L(0, 1), W(1, 2), L(3, 1)))},
+        {.before = B("\\strong{a }\n\n\\strong{b}\n"),
+         .after = B("\\strong{a b}\n"),
          .inserted = B(""),
          .right_index = 1,
-         .edit_start = 1,
-         .edit_length = 6,
-         .caret = 1,
-         .after_tree = TREE(1, P(1), T(0, 2))},
+         .edit_start = 10,
+         .edit_length = 11,
+         .caret = 10,
+         .kept = 1,
+         .after_tree = TREE(1, P(1), S(0, 12, 1), T(8, 3))},
         {.before = B("One\n\ntwo\n"),
          .after = B("Onetwo\n"),
          .inserted = B(""),
@@ -3496,15 +3450,15 @@ static bool generated_structural_failure_atomicity(void)
 {
     fixture f;
     CHECK(build_fixture(&f, "One two\n", 8));
-    failing_allocator successful = {0};
+    test_allocator_state successful = {0};
     litryn_authored_text_edit_plan *plan = NULL;
-    CHECK(create_split(&f, failing_allocator_make(&successful), &plan, NULL));
+    CHECK(create_split(&f, test_allocator_make(&successful), &plan, NULL));
     const size_t split_attempts = successful.attempts;
     litryn_authored_text_edit_plan_destroy(plan);
     CHECK(split_attempts >= 4 && allocator_balanced(&successful));
     for (size_t ordinal = 1; ordinal <= split_attempts; ++ordinal)
     {
-        failing_allocator state = {.fail_on_attempt = ordinal};
+        test_allocator_state state = {.fail_on_attempt = ordinal};
         plan = (litryn_authored_text_edit_plan *)(uintptr_t)1;
         litryn_authored_handle text;
         CHECK(find_text_at(&f, 0, &text));
@@ -3515,7 +3469,7 @@ static bool generated_structural_failure_atomicity(void)
                           LITRYN_AUTHORED_EDIT_LINE_LF);
         litryn_authored_edit_disposition disposition = LITRYN_AUTHORED_EDIT_NOOP;
         litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
-        CHECK(enter_plan_create(failing_allocator_make(&state), &request, &plan, &disposition,
+        CHECK(enter_plan_create(test_allocator_make(&state), &request, &plan, &disposition,
                                 &capability, NULL) == LITRYN_ERROR_OUT_OF_MEMORY);
         CHECK(plan == (litryn_authored_text_edit_plan *)(uintptr_t)1 &&
               disposition == LITRYN_AUTHORED_EDIT_NOOP &&
@@ -3532,21 +3486,21 @@ static bool generated_structural_failure_atomicity(void)
         CHECK(body_paragraph(&f, 1, &right));
         litryn_authored_text_edit_request request;
         CHECK(join_request(&f, left, right, forward, &request));
-        successful = (failing_allocator){0};
+        successful = (test_allocator_state){0};
         litryn_authored_edit_disposition disposition;
         litryn_authored_edit_capability capability;
-        CHECK(join_plan_create(failing_allocator_make(&successful), &request, forward, &plan,
+        CHECK(join_plan_create(test_allocator_make(&successful), &request, forward, &plan,
                                &disposition, &capability, NULL) == LITRYN_OK);
         const size_t join_attempts = successful.attempts;
         litryn_authored_text_edit_plan_destroy(plan);
         CHECK(join_attempts >= 4 && allocator_balanced(&successful));
         for (size_t ordinal = 1; ordinal <= join_attempts; ++ordinal)
         {
-            failing_allocator state = {.fail_on_attempt = ordinal};
+            test_allocator_state state = {.fail_on_attempt = ordinal};
             plan = (litryn_authored_text_edit_plan *)(uintptr_t)1;
             disposition = LITRYN_AUTHORED_EDIT_NOOP;
             capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
-            CHECK(join_plan_create(failing_allocator_make(&state), &request, forward, &plan,
+            CHECK(join_plan_create(test_allocator_make(&state), &request, forward, &plan,
                                    &disposition, &capability, NULL) == LITRYN_ERROR_OUT_OF_MEMORY);
             CHECK(plan == (litryn_authored_text_edit_plan *)(uintptr_t)1 &&
                   disposition == LITRYN_AUTHORED_EDIT_NOOP &&
@@ -3556,8 +3510,8 @@ static bool generated_structural_failure_atomicity(void)
         destroy_fixture(&f);
     }
 
-    failing_allocator baseline = {0};
-    CHECK(build_fixture_with_allocator(&f, "One two\n", 8, failing_allocator_make(&baseline)));
+    test_allocator_state baseline = {0};
+    CHECK(build_fixture_with_allocator(&f, "One two\n", 8, test_allocator_make(&baseline)));
     CHECK(create_split(&f, litryn_allocator_system(), &plan, NULL));
     const size_t before_apply = baseline.attempts;
     bool changed = false;
@@ -3568,8 +3522,8 @@ static bool generated_structural_failure_atomicity(void)
     CHECK(application_attempts != 0 && allocator_balanced(&baseline));
     for (size_t ordinal = 1; ordinal <= application_attempts; ++ordinal)
     {
-        failing_allocator state = {0};
-        CHECK(build_fixture_with_allocator(&f, "One two\n", 8, failing_allocator_make(&state)));
+        test_allocator_state state = {0};
+        CHECK(build_fixture_with_allocator(&f, "One two\n", 8, test_allocator_make(&state)));
         CHECK(create_split(&f, litryn_allocator_system(), &plan, NULL));
         state.fail_on_attempt = state.attempts + ordinal;
         changed = true;
@@ -3957,13 +3911,12 @@ static bool generated_strong_failure_atomicity(void)
     CHECK(find_text_at(&f, 0, &text));
     const test_format_request request =
         inline_format_request(&f, text, 0, 4, LITRYN_AUTHORED_EDIT_WRAPPER_ON);
-    failing_allocator successful = {0};
+    test_allocator_state successful = {0};
     litryn_authored_text_edit_plan *plan = NULL;
     litryn_authored_edit_disposition disposition;
     litryn_authored_edit_capability capability;
-    CHECK(test_inline_format_plan_create_strong(failing_allocator_make(&successful), &request,
-                                                &plan, &disposition, &capability,
-                                                NULL) == LITRYN_OK);
+    CHECK(test_inline_format_plan_create_strong(test_allocator_make(&successful), &request, &plan,
+                                                &disposition, &capability, NULL) == LITRYN_OK);
     /* The paragraph's projection, the selected text's context and the owned plan: as many as
      * for any unwrapped word (inline_format_payload_ownership); each fails in turn below. */
     CHECK(plan != NULL && successful.attempts == 17);
@@ -3972,11 +3925,11 @@ static bool generated_strong_failure_atomicity(void)
     CHECK(allocator_balanced(&successful));
     for (size_t ordinal = 1; ordinal <= attempts; ++ordinal)
     {
-        failing_allocator state = {.fail_on_attempt = ordinal};
+        test_allocator_state state = {.fail_on_attempt = ordinal};
         plan = (litryn_authored_text_edit_plan *)(uintptr_t)1;
         disposition = LITRYN_AUTHORED_EDIT_NOOP;
         capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
-        CHECK(test_inline_format_plan_create_strong(failing_allocator_make(&state), &request, &plan,
+        CHECK(test_inline_format_plan_create_strong(test_allocator_make(&state), &request, &plan,
                                                     &disposition, &capability,
                                                     NULL) == LITRYN_ERROR_OUT_OF_MEMORY);
         CHECK(plan == (litryn_authored_text_edit_plan *)(uintptr_t)1 &&
@@ -3986,8 +3939,8 @@ static bool generated_strong_failure_atomicity(void)
     }
     destroy_fixture(&f);
 
-    failing_allocator baseline = {0};
-    CHECK(build_fixture_with_allocator(&f, "a word b\n", 9, failing_allocator_make(&baseline)));
+    test_allocator_state baseline = {0};
+    CHECK(build_fixture_with_allocator(&f, "a word b\n", 9, test_allocator_make(&baseline)));
     CHECK(find_text_at(&f, 2, &text));
     const test_format_request apply_request =
         inline_format_request(&f, text, 2, 4, LITRYN_AUTHORED_EDIT_WRAPPER_ON);
@@ -4002,8 +3955,8 @@ static bool generated_strong_failure_atomicity(void)
     CHECK(application_attempts != 0 && allocator_balanced(&baseline));
     for (size_t ordinal = 1; ordinal <= application_attempts; ++ordinal)
     {
-        failing_allocator state = {0};
-        CHECK(build_fixture_with_allocator(&f, "a word b\n", 9, failing_allocator_make(&state)));
+        test_allocator_state state = {0};
+        CHECK(build_fixture_with_allocator(&f, "a word b\n", 9, test_allocator_make(&state)));
         CHECK(find_text_at(&f, 2, &text));
         const test_format_request retry_request =
             inline_format_request(&f, text, 2, 4, LITRYN_AUTHORED_EDIT_WRAPPER_ON);
@@ -4335,12 +4288,12 @@ static bool inline_format_payload_ownership(void)
                     &f, text, start, word_length,
                     operation == 0 || operation == 2 ? LITRYN_AUTHORED_EDIT_WRAPPER_ON
                                                      : LITRYN_AUTHORED_EDIT_WRAPPER_OFF);
-                failing_allocator counter = {0};
+                test_allocator_state counter = {0};
                 litryn_authored_text_edit_plan *plan = NULL;
                 litryn_authored_edit_disposition disposition;
                 litryn_authored_edit_capability capability;
                 litryn_authored_edit_measurement measurement;
-                CHECK(test_inline_format_plan_create(failing_allocator_make(&counter), kinds[kind],
+                CHECK(test_inline_format_plan_create(test_allocator_make(&counter), kinds[kind],
                                                      &request, &plan, &disposition, &capability,
                                                      &measurement) == LITRYN_OK);
                 /* The format range acquires the paragraph's projection and each scope's
@@ -4387,17 +4340,11 @@ static bool inline_format_payload_ownership(void)
                             continue;
                         /* The sole surviving allocation is the plan, and each
                          * payload is inside it, not a borrowed literal/stack pointer. */
-                        bool owned = false;
-                        for (size_t j = 0; j < COUNT(counter.live); ++j)
-                            if (counter.live[j].memory == plan)
-                            {
-                                const uintptr_t base = (uintptr_t)plan;
-                                const uintptr_t at = (uintptr_t)edits[i].insert;
-                                owned =
-                                    at >= base && at - base <= counter.live[j].size &&
-                                    edits[i].insert_length <= counter.live[j].size - (at - base);
-                            }
-                        CHECK(owned);
+                        const size_t size = test_allocator_size(&counter, plan);
+                        const uintptr_t base = (uintptr_t)plan;
+                        const uintptr_t at = (uintptr_t)edits[i].insert;
+                        CHECK(size != 0 && at >= base && at - base <= size &&
+                              edits[i].insert_length <= size - (at - base));
                     }
                 }
                 litryn_authored_edit_post_selection post;
@@ -4410,7 +4357,7 @@ static bool inline_format_payload_ownership(void)
                     post.end_affinity == LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS);
                 for (size_t ordinal = 1; ordinal <= attempts; ++ordinal)
                 {
-                    failing_allocator failure = {.fail_on_attempt = ordinal};
+                    test_allocator_state failure = {.fail_on_attempt = ordinal};
                     litryn_authored_text_edit_plan *failed = (void *)(uintptr_t)1;
                     litryn_authored_edit_disposition d = LITRYN_AUTHORED_EDIT_UNSUPPORTED;
                     litryn_authored_edit_capability cap = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
@@ -4418,8 +4365,8 @@ static bool inline_format_payload_ownership(void)
                     litryn_authored_edit_measurement work = sentinel;
                     unsigned char saved_work[sizeof(work)];
                     memcpy(saved_work, &work, sizeof(work));
-                    CHECK(test_inline_format_plan_create(failing_allocator_make(&failure),
-                                                         kinds[kind], &request, &failed, &d, &cap,
+                    CHECK(test_inline_format_plan_create(test_allocator_make(&failure), kinds[kind],
+                                                         &request, &failed, &d, &cap,
                                                          &work) == LITRYN_ERROR_OUT_OF_MEMORY);
                     CHECK(failed == (void *)(uintptr_t)1 && d == LITRYN_AUTHORED_EDIT_UNSUPPORTED &&
                           cap == LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY &&
@@ -4428,8 +4375,8 @@ static bool inline_format_payload_ownership(void)
                           source_is(f.source, source, strlen(source)) &&
                           litryn_source_revision(f.source) == 1);
                     failure.fail_on_attempt = 0;
-                    CHECK(test_inline_format_plan_create(failing_allocator_make(&failure),
-                                                         kinds[kind], &request, &failed, &d, &cap,
+                    CHECK(test_inline_format_plan_create(test_allocator_make(&failure), kinds[kind],
+                                                         &request, &failed, &d, &cap,
                                                          &work) == LITRYN_OK);
                     litryn_authored_text_edit_plan_destroy(failed);
                     CHECK(allocator_balanced(&failure));
@@ -4713,92 +4660,85 @@ static bool run_paragraph_break_case(const paragraph_break_case *test)
     return true;
 }
 
-/* Enter beside ordinary spaces/tabs: the paragraph separator replaces the
- * whole adjacent run, which would otherwise be invisible paragraph-edge
- * whitespace, from either side of the run and in formatted scopes. */
+/* Enter beside ordinary spaces/tabs leaves the run where it is written, ending the paragraph
+ * before or starting the one after (EDITING "Enter"), the caret at the next text, from either
+ * side of the run and in formatted scopes. */
 static bool whitespace_paragraph_breaks(void)
 {
     printf("Whitespace ParagraphBreak\n");
     const paragraph_break_case cases[] = {
         {.before = B("Hello world"),
-         .after = B("Hello\n\nworld"),
+         .after = B("Hello\n\n world"),
          .inserted = B("\n\n"),
          .caret = 5,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
          .edit_start = 5,
-         .edit_removed = 1,
-         .result_caret = 7,
+         .result_caret = 8,
          .block_count = 2,
          .route = BREAK_MIDDLE},
         {.before = B("Hello world"),
-         .after = B("Hello\n\nworld"),
+         .after = B("Hello \n\nworld"),
          .inserted = B("\n\n"),
          .caret = 6,
          .affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
          .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
-         .edit_start = 5,
-         .edit_removed = 1,
-         .result_caret = 7,
+         .edit_start = 6,
+         .result_caret = 8,
          .block_count = 2,
          .route = BREAK_MIDDLE},
         {.before = B("Hello  world"),
-         .after = B("Hello\n\nworld"),
+         .after = B("Hello  \n\nworld"),
          .inserted = B("\n\n"),
          .caret = 7,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
-         .edit_start = 5,
-         .edit_removed = 2,
-         .result_caret = 7,
+         .edit_start = 7,
+         .result_caret = 9,
          .block_count = 2,
          .route = BREAK_MIDDLE},
         {.before = B("Hello \t world"),
-         .after = B("Hello\r\n\r\nworld"),
+         .after = B("Hello\r\n\r\n \t world"),
          .inserted = B("\r\n\r\n"),
          .caret = 5,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_CRLF,
          .edit_start = 5,
-         .edit_removed = 3,
-         .result_caret = 9,
+         .result_caret = 12,
          .block_count = 2,
          .route = BREAK_MIDDLE},
         {.before = B("a $b"),
-         .after = B("a\n\n$b"),
+         .after = B("a \n\n$b"),
          .inserted = B("\n\n"),
          .caret = 2,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
-         .edit_start = 1,
-         .edit_removed = 1,
-         .result_caret = 3,
+         .edit_start = 2,
+         .result_caret = 4,
          .block_count = 2,
          .route = BREAK_MIDDLE},
         /* A wrapper's body is inline text (LANGUAGE §12): it closes before the blank line
          * and opens again after it. */
         {.before = B("\\strong{a b}"),
-         .after = B("\\strong{a}\n\n\\strong{b}"),
+         .after = B("\\strong{a}\n\n\\strong{ b}"),
          .inserted = B("}\n\n\\strong{"),
          .text_position = 8,
          .caret = 9,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
          .edit_start = 9,
-         .edit_removed = 1,
-         .result_caret = 20,
+         .result_caret = 21,
          .block_count = 2,
          .route = BREAK_MIDDLE,
          .formatted = true},
         {.before = B("a \\strong{b} c"),
-         .after = B("a\n\n\\strong{b} c"),
+         .after = B("a\n\n \\strong{b} c"),
          .inserted = B("\n\n"),
          .caret = 1,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
          .edit_start = 1,
-         .edit_removed = 1,
-         .result_caret = 3,
+         .result_caret = 4,
          .block_count = 2,
          .route = BREAK_MIDDLE,
          .formatted = true},
@@ -4812,16 +4752,15 @@ static bool whitespace_paragraph_breaks(void)
     for (size_t i = 0; i < COUNT(exposed); ++i)
     {
         char after[32];
-        CHECK(snprintf(after, sizeof(after), "One\n\n%s", exposed[i] + 4) > 0);
+        CHECK(snprintf(after, sizeof(after), "One \n\n%s", exposed[i] + 4) > 0);
         const paragraph_break_case exposure = {.before = {exposed[i], strlen(exposed[i])},
                                                .after = {after, strlen(after)},
                                                .inserted = B("\n\n"),
                                                .caret = 4,
                                                .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
                                                .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
-                                               .edit_start = 3,
-                                               .edit_removed = 1,
-                                               .result_caret = 5,
+                                               .edit_start = 4,
+                                               .result_caret = 6,
                                                .block_count = 2,
                                                .route = BREAK_MIDDLE};
         CHECK(run_paragraph_break_case(&exposure));
@@ -4833,21 +4772,21 @@ static bool paragraph_break_edges_and_middle(void)
 {
     printf("Generated ParagraphBreak routes\n");
     static const unsigned char bom_before[] = {0xefu, 0xbbu, 0xbfu, 'H', 'e', 'l', 'l', 'o'};
-    static const unsigned char bom_after[] = "\xef\xbb\xbf\\blankline{}\n\nHello";
+    static const unsigned char bom_after[] = "\xef\xbb\xbf\\blankline\n\nHello";
     const paragraph_break_case cases[] = {
         {.before = B("Hello"),
-         .after = B("\\blankline{}\n\nHello"),
-         .inserted = B("\\blankline{}\n\n"),
+         .after = B("\\blankline\n\nHello"),
+         .inserted = B("\\blankline\n\n"),
          .text_position = 0,
          .caret = 0,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
-         .result_caret = 14,
+         .result_caret = 12,
          .block_count = 2,
          .route = BREAK_START,
          .check_origins = true,
-         .first_origin_length = 12,
-         .second_origin_start = 14,
+         .first_origin_length = 10,
+         .second_origin_start = 12,
          .second_origin_length = 5},
         {.before = B("Hello"),
          .after = B("He\n\nllo"),
@@ -4865,8 +4804,8 @@ static bool paragraph_break_edges_and_middle(void)
          .second_origin_start = 4,
          .second_origin_length = 3},
         {.before = B("Hello"),
-         .after = B("Hello\n\n\\blankline{}"),
-         .inserted = B("\n\n\\blankline{}"),
+         .after = B("Hello\n\n\\blankline"),
+         .inserted = B("\n\n\\blankline"),
          .text_position = 0,
          .caret = 5,
          .affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
@@ -4878,15 +4817,15 @@ static bool paragraph_break_edges_and_middle(void)
          .check_origins = false,
          .first_origin_length = 6,
          .second_origin_start = 6,
-         .second_origin_length = 12},
+         .second_origin_length = 10},
         {.before = B("Hello"),
-         .after = B("\\blankline{}\r\n\r\nHello"),
-         .inserted = B("\\blankline{}\r\n\r\n"),
+         .after = B("\\blankline\r\n\r\nHello"),
+         .inserted = B("\\blankline\r\n\r\n"),
          .text_position = 0,
          .caret = 0,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_CRLF,
-         .result_caret = 16,
+         .result_caret = 14,
          .block_count = 2,
          .route = BREAK_START},
         {.before = B("Hello"),
@@ -4901,8 +4840,8 @@ static bool paragraph_break_edges_and_middle(void)
          .block_count = 2,
          .route = BREAK_MIDDLE},
         {.before = B("Hello"),
-         .after = B("Hello\r\n\r\n\\blankline{}"),
-         .inserted = B("\r\n\r\n\\blankline{}"),
+         .after = B("Hello\r\n\r\n\\blankline"),
+         .inserted = B("\r\n\r\n\\blankline"),
          .text_position = 0,
          .caret = 5,
          .affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
@@ -4912,8 +4851,8 @@ static bool paragraph_break_edges_and_middle(void)
          .block_count = 2,
          .route = BREAK_END},
         {.before = B("Hello\n"),
-         .after = B("Hello\n\n\\blankline{}"),
-         .inserted = B("\n\\blankline{}"),
+         .after = B("Hello\n\n\\blankline"),
+         .inserted = B("\n\\blankline"),
          .text_position = 0,
          .caret = 5,
          .affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
@@ -4923,14 +4862,14 @@ static bool paragraph_break_edges_and_middle(void)
          .block_count = 2,
          .route = BREAK_END},
         {.before = B("\\document\n\nHello\n "),
-         .after = B("\\document\n\n\\blankline{}\n\nHello\n "),
-         .inserted = B("\\blankline{}\n\n"),
+         .after = B("\\document\n\n\\blankline\n\nHello\n "),
+         .inserted = B("\\blankline\n\n"),
          .text_position = 11,
          .caret = 11,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
          .edit_start = 11,
-         .result_caret = 25,
+         .result_caret = 23,
          .block_count = 2,
          .route = BREAK_START},
         {.before = B("\\document\n\nHello\n "),
@@ -4945,8 +4884,8 @@ static bool paragraph_break_edges_and_middle(void)
          .block_count = 2,
          .route = BREAK_MIDDLE},
         {.before = B("\\document\n\nHello\n "),
-         .after = B("\\document\n\nHello\n\n\\blankline{} "),
-         .inserted = B("\n\\blankline{}"),
+         .after = B("\\document\n\nHello\n\n\\blankline "),
+         .inserted = B("\n\\blankline"),
          .text_position = 11,
          .caret = 16,
          .affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
@@ -4956,36 +4895,36 @@ static bool paragraph_break_edges_and_middle(void)
          .block_count = 2,
          .route = BREAK_END},
         {.before = B("A\n\nHello\n\nZ"),
-         .after = B("A\n\n\\blankline{}\n\nHello\n\nZ"),
-         .inserted = B("\\blankline{}\n\n"),
+         .after = B("A\n\n\\blankline\n\nHello\n\nZ"),
+         .inserted = B("\\blankline\n\n"),
          .text_position = 3,
          .caret = 3,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
          .edit_start = 3,
-         .result_caret = 17,
+         .result_caret = 15,
          .block_count = 4,
          .route = BREAK_START},
         {.before = {(const char *)bom_before, sizeof(bom_before)},
          .after = {(const char *)bom_after, sizeof(bom_after) - 1},
-         .inserted = B("\\blankline{}\n\n"),
+         .inserted = B("\\blankline\n\n"),
          .text_position = 3,
          .caret = 3,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
          .edit_start = 3,
-         .result_caret = 17,
+         .result_caret = 15,
          .block_count = 2,
          .route = BREAK_START},
         /* A paragraph wholly a \\format: the new empty paragraph goes before it. */
         {.before = B("\\format{text}"),
-         .after = B("\\blankline{}\n\n\\format{text}"),
-         .inserted = B("\\blankline{}\n\n"),
+         .after = B("\\blankline\n\n\\format{text}"),
+         .inserted = B("\\blankline\n\n"),
          .text_position = 8,
          .caret = 8,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
-         .result_caret = 22,
+         .result_caret = 20,
          .block_count = 2,
          .route = BREAK_START,
          .formatted = true},
@@ -5088,23 +5027,23 @@ static bool generated_paragraph_break_failure_and_lifetime(void)
         CHECK(find_text_at(&f, 0, &text));
         const litryn_authored_text_edit_request request = paragraph_break_request(
             &f, text, positions[route], affinities[route], LITRYN_AUTHORED_EDIT_LINE_LF);
-        failing_allocator successful = {0};
+        test_allocator_state successful = {0};
         litryn_authored_text_edit_plan *plan = NULL;
         litryn_authored_edit_disposition disposition;
         litryn_authored_edit_capability capability;
-        CHECK(enter_plan_create(failing_allocator_make(&successful), &request, &plan, &disposition,
+        CHECK(enter_plan_create(test_allocator_make(&successful), &request, &plan, &disposition,
                                 &capability, NULL) == LITRYN_OK);
         const size_t attempts = successful.attempts;
         litryn_authored_text_edit_plan_destroy(plan);
         CHECK(attempts >= 3 && allocator_balanced(&successful));
         for (size_t ordinal = 1; ordinal <= attempts; ++ordinal)
         {
-            failing_allocator state = {.fail_on_attempt = ordinal};
+            test_allocator_state state = {.fail_on_attempt = ordinal};
             plan = (litryn_authored_text_edit_plan *)(uintptr_t)1;
             disposition = LITRYN_AUTHORED_EDIT_NOOP;
             capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
             litryn_authored_edit_measurement measurement = {.text_fragments_inspected = SIZE_MAX};
-            CHECK(enter_plan_create(failing_allocator_make(&state), &request, &plan, &disposition,
+            CHECK(enter_plan_create(test_allocator_make(&state), &request, &plan, &disposition,
                                     &capability, &measurement) == LITRYN_ERROR_OUT_OF_MEMORY);
             CHECK(plan == (litryn_authored_text_edit_plan *)(uintptr_t)1 &&
                   disposition == LITRYN_AUTHORED_EDIT_NOOP &&
@@ -5158,15 +5097,15 @@ static bool generated_paragraph_break_histories(void)
         litryn_authored_text_edit_plan *plan = NULL;
         litryn_authored_edit_disposition disposition;
         litryn_authored_edit_capability capability;
-        CHECK(find_text_at(&f, iteration * 14, &text));
+        CHECK(find_text_at(&f, iteration * 12, &text));
         const litryn_authored_text_edit_request request =
-            paragraph_break_request(&f, text, iteration * 14, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
+            paragraph_break_request(&f, text, iteration * 12, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
                                     LITRYN_AUTHORED_EDIT_LINE_LF);
         CHECK(enter_plan_create(litryn_allocator_system(), &request, &plan, &disposition,
                                 &capability, NULL) == LITRYN_OK);
-        memmove(start_source + 14, start_source, start_length);
-        memcpy(start_source, "\\blankline{}\n\n", 14);
-        start_length += 14;
+        memmove(start_source + 12, start_source, start_length);
+        memcpy(start_source, "\\blankline\n\n", 12);
+        start_length += 12;
         CHECK(apply_owned_plan(&f, plan, start_source, start_length, NULL));
         CHECK(expect_supported_body_blocks(&f, iteration + 2));
         litryn_authored_text_edit_plan_destroy(plan);
@@ -5189,9 +5128,9 @@ static bool generated_paragraph_break_histories(void)
                                 &capability, NULL) == LITRYN_OK);
         /* Each Enter at the end of "Hello" writes one more empty paragraph straight after it, the
          * caret on the new one. */
-        memmove(end_source + 19, end_source + 5, end_length - 5);
-        memcpy(end_source + 5, "\n\n\\blankline{}", 14);
-        end_length += 14;
+        memmove(end_source + 17, end_source + 5, end_length - 5);
+        memcpy(end_source + 5, "\n\n\\blankline", 12);
+        end_length += 12;
         CHECK(apply_owned_plan(&f, plan, end_source, end_length, NULL));
         litryn_authored_edit_post_selection post;
         CHECK(litryn_authored_text_edit_plan_post_selection(plan, &post) == LITRYN_OK &&
@@ -5338,7 +5277,7 @@ static bool generated_paragraph_break_storage_variants(void)
         &f, text, 0, LITRYN_AUTHORED_EDIT_BEFORE_NEXT, LITRYN_AUTHORED_EDIT_LINE_LF);
     CHECK(enter_plan_create(litryn_allocator_system(), &fragmented, &plan, &disposition,
                             &capability, NULL) == LITRYN_OK);
-    CHECK(apply_owned_plan(&f, plan, "\\blankline{}\n\nHello", 19, NULL));
+    CHECK(apply_owned_plan(&f, plan, "\\blankline\n\nHello", 17, NULL));
     CHECK(expect_supported_body_blocks(&f, 2));
     litryn_authored_text_edit_plan_destroy(plan);
     destroy_fixture(&f);
@@ -5524,33 +5463,33 @@ static bool formatting_command_boundaries(void)
         const char *before, *selected, *after, *post, *display;
         litryn_authored_wrapper_kind kind;
     } cases[] = {
-        {"a\\space\\strong{word}", "word", "a\\space{}word", "word", "a word",
+        {"a\\space\\strong{word}", "word", "a\\space()word", "word", "a word",
          LITRYN_AUTHORED_WRAPPER_STRONG},
-        {"a\\newline\\strong{word}", "word", "a\\newline{}word", "word", "a\nword",
+        {"a\\newline\\strong{word}", "word", "a\\newline()word", "word", "a\nword",
          LITRYN_AUTHORED_WRAPPER_STRONG},
-        {"a\\space\\emph{word}", "word", "a\\space{}word", "word", "a word",
+        {"a\\space\\emph{word}", "word", "a\\space()word", "word", "a word",
          LITRYN_AUTHORED_WRAPPER_EMPHASIS},
-        {"a\\newline\\strong{word}", "word", "a\\newline{}word", "word", "a\nword",
+        {"a\\newline\\strong{word}", "word", "a\\newline()word", "word", "a\nword",
          LITRYN_AUTHORED_WRAPPER_STRONG},
-        {"a\\space\\strong{word}", "word", "a\\space{}word", "word", "a word",
+        {"a\\space\\strong{word}", "word", "a\\space()word", "word", "a word",
          LITRYN_AUTHORED_WRAPPER_STRONG},
-        {"a\\space\\strong{\\strong{word}}", "word", "a\\space{}word", "word", "a word",
+        {"a\\space\\strong{\\strong{word}}", "word", "a\\space()word", "word", "a word",
          LITRYN_AUTHORED_WRAPPER_STRONG},
-        {"a\\strong{\\space}word", "\\space", "a\\space{}word", "\\space{}", "a word",
+        {"a\\strong{\\space}word", "\\space", "a\\space()word", "\\space()", "a word",
          LITRYN_AUTHORED_WRAPPER_STRONG},
-        {"a\\space\\strong{(word)}", "(word)", "a\\space{}(word)", "(word)", "a (word)",
+        {"a\\space\\strong{(word)}", "(word)", "a\\space()(word)", "(word)", "a (word)",
          LITRYN_AUTHORED_WRAPPER_STRONG},
         {"a\\space\\strong{\n(word)}", "\n(word)", "a\\space\n(word)", "\n(word)", "a  (word)",
          LITRYN_AUTHORED_WRAPPER_STRONG},
         {"a\\space \\strong{(word)}", "(word)", "a\\space (word)", "(word)", "a  (word)",
          LITRYN_AUTHORED_WRAPPER_STRONG},
-        {"a\\space{}\\strong{word}", "word", "a\\space{}word", "word", "a word",
+        {"a\\space()\\strong{word}", "word", "a\\space()word", "word", "a word",
          LITRYN_AUTHORED_WRAPPER_STRONG},
         /* A comment in a space's header survives removing the wrapper after it. */
         {"a\\space(\n-- [keep]\n thin)\\strong{word}", "word", "a\\space(\n-- [keep]\n thin)word",
          "word", "a\xe2\x80\x89word", LITRYN_AUTHORED_WRAPPER_STRONG},
         {"a\\strong{word}b", "word", "awordb", "word", "awordb", LITRYN_AUTHORED_WRAPPER_STRONG},
-        {"a\\strong{word\\space}b", "word\\space", "aword\\space{}b", "word\\space{}", "aword b",
+        {"a\\strong{word\\space}b", "word\\space", "aword\\space()b", "word\\space()", "aword b",
          LITRYN_AUTHORED_WRAPPER_STRONG},
     };
 
@@ -5570,8 +5509,8 @@ static bool formatting_command_boundaries(void)
             litryn_authored_text_edit_plan *plan = NULL;
             litryn_authored_edit_disposition disposition;
             litryn_authored_edit_capability capability;
-            failing_allocator counter = {0};
-            CHECK(test_inline_format_plan_create(failing_allocator_make(&counter), cases[row].kind,
+            test_allocator_state counter = {0};
+            CHECK(test_inline_format_plan_create(test_allocator_make(&counter), cases[row].kind,
                                                  &request, &plan, &disposition, &capability,
                                                  NULL) == LITRYN_OK);
             if (disposition != LITRYN_AUTHORED_EDIT_PREPARED)
@@ -5586,22 +5525,22 @@ static bool formatting_command_boundaries(void)
             const size_t attempts = counter.attempts;
             for (size_t fail = 1; fail <= attempts; ++fail)
             {
-                failing_allocator failure = {.fail_on_attempt = fail};
+                test_allocator_state failure = {.fail_on_attempt = fail};
                 litryn_authored_text_edit_plan *failed = (void *)(uintptr_t)1;
                 litryn_authored_edit_disposition d = LITRYN_AUTHORED_EDIT_NOOP;
                 litryn_authored_edit_capability cap = LITRYN_AUTHORED_EDIT_UNSUPPORTED_TARGET;
                 litryn_authored_edit_measurement work = {.allocation_calls = 123};
                 unsigned char saved[sizeof(work)];
                 memcpy(saved, &work, sizeof(work));
-                CHECK(test_inline_format_plan_create(failing_allocator_make(&failure),
-                                                     cases[row].kind, &request, &failed, &d, &cap,
+                CHECK(test_inline_format_plan_create(test_allocator_make(&failure), cases[row].kind,
+                                                     &request, &failed, &d, &cap,
                                                      &work) == LITRYN_ERROR_OUT_OF_MEMORY);
                 CHECK(failed == (void *)(uintptr_t)1 && d == LITRYN_AUTHORED_EDIT_NOOP &&
                       cap == LITRYN_AUTHORED_EDIT_UNSUPPORTED_TARGET &&
                       memcmp(saved, &work, sizeof(work)) == 0 && allocator_balanced(&failure));
                 failure.fail_on_attempt = 0;
-                CHECK(test_inline_format_plan_create(failing_allocator_make(&failure),
-                                                     cases[row].kind, &request, &failed, &d, &cap,
+                CHECK(test_inline_format_plan_create(test_allocator_make(&failure), cases[row].kind,
+                                                     &request, &failed, &d, &cap,
                                                      &work) == LITRYN_OK);
                 litryn_authored_text_edit_plan_destroy(failed);
                 CHECK(allocator_balanced(&failure));
@@ -5625,9 +5564,10 @@ static bool formatting_command_boundaries(void)
         const char *source;
         litryn_authored_edit_capability capability;
     } refused[] = {
-        /* A header holding only a comment is empty parentheses, a syntax problem: the Content
-         * holding it is recovery content, refused before any wrapper is read. */
-        {"a\\space\\strong(\n-- [keep]\n ){word}", LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY},
+        /* A header holding only a comment is empty options: removing the Strong would lose the
+         * comment. */
+        {"a\\space\\strong(\n-- [keep]\n ){word}",
+         LITRYN_AUTHORED_EDIT_UNSUPPORTED_BOUNDARY_TRIVIA},
         /* The group after the Strong is no input of it but a bare group (BARE_GROUP), whose
          * paragraph the profile refuses; removing the Strong would give it to `\\space`. */
         {"a\\strong{\\space}{tail}", LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE},
@@ -5770,22 +5710,21 @@ static bool retained_comment_command_edit(void)
                     }
                     if (atom == 0 && comment == 0 && storage == 1 && replace == 0)
                     {
-                        failing_allocator counter = {0};
+                        test_allocator_state counter = {0};
                         litryn_authored_text_edit_plan *probe = NULL;
                         litryn_authored_edit_disposition disposition;
                         litryn_authored_edit_capability capability;
-                        CHECK(test_text_plan_create(failing_allocator_make(&counter), &request,
-                                                    &probe, &disposition, &capability,
-                                                    NULL) == LITRYN_OK);
+                        CHECK(test_text_plan_create(test_allocator_make(&counter), &request, &probe,
+                                                    &disposition, &capability, NULL) == LITRYN_OK);
                         litryn_authored_text_edit_plan_destroy(probe);
                         CHECK(allocator_balanced(&counter));
                         for (size_t fail = 1; fail <= counter.attempts; ++fail)
                         {
-                            failing_allocator failure = {.fail_on_attempt = fail};
+                            test_allocator_state failure = {.fail_on_attempt = fail};
                             probe = (void *)(uintptr_t)1;
                             disposition = LITRYN_AUTHORED_EDIT_NOOP;
                             capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_TARGET;
-                            CHECK(test_text_plan_create(failing_allocator_make(&failure), &request,
+                            CHECK(test_text_plan_create(test_allocator_make(&failure), &request,
                                                         &probe, &disposition, &capability,
                                                         NULL) == LITRYN_ERROR_OUT_OF_MEMORY);
                             CHECK(probe == (void *)(uintptr_t)1 &&
@@ -5793,7 +5732,7 @@ static bool retained_comment_command_edit(void)
                                   capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_TARGET &&
                                   allocator_balanced(&failure));
                             failure.fail_on_attempt = 0;
-                            CHECK(test_text_plan_create(failing_allocator_make(&failure), &request,
+                            CHECK(test_text_plan_create(test_allocator_make(&failure), &request,
                                                         &probe, &disposition, &capability,
                                                         NULL) == LITRYN_OK);
                             litryn_authored_text_edit_plan_destroy(probe);
@@ -5922,8 +5861,8 @@ static bool content_attachment_edit_boundaries(void)
     CHECK(strong_unsupported("A[[B]]", 0, 0, 1, LITRYN_AUTHORED_EDIT_WRAPPER_ON,
                              LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY));
     /* Deleting the only separator would attach the following group to the retained atom. */
-    const char *const separated_groups[] = {"a\\space {b}", "a\\space [[b]]", "a\\space{} {b}",
-                                            "a\\space{} [[b]]"};
+    const char *const separated_groups[] = {"a\\space {b}", "a\\space [[b]]", "a\\space() {b}",
+                                            "a\\space() [[b]]"};
     for (size_t i = 0; i < COUNT(separated_groups); ++i)
     {
         fixture f;
@@ -6076,10 +6015,10 @@ static bool attached_header_edits(void)
         CHECK(find_text_at(&f, 15, &text));
         const test_format_request request =
             inline_format_request(&f, text, 15, 4, LITRYN_AUTHORED_EDIT_WRAPPER_OFF);
-        const strong_expected_edit edits[] = {{7, 8, B("{}")}, {19, 1, B("")}};
+        const strong_expected_edit edits[] = {{7, 8, B("()")}, {19, 1, B("")}};
         litryn_authored_text_edit_plan *plan = NULL;
         CHECK(expect_strong_plan(&request, edits, 2, 7, 13, 9, 4, &plan));
-        CHECK(apply_owned_plan(&f, plan, "a\\space{}word", 13, NULL));
+        CHECK(apply_owned_plan(&f, plan, "a\\space()word", 13, NULL));
         CHECK(boundary_supported_view(&f, "a word", 0));
         litryn_authored_text_edit_plan_destroy(plan);
         destroy_fixture(&f);
@@ -6142,14 +6081,14 @@ static bool attached_header_edits(void)
         litryn_authored_text_edit_plan_destroy(plan);
         destroy_fixture(&f);
     }
-    const char *const atoms[] = {"\\space", "\\space{}", "\\newline", "\\newline{}"};
+    const char *const atoms[] = {"\\space", "\\space()", "\\newline", "\\newline()"};
     for (size_t i = 0; i < COUNT(atoms); ++i)
     {
         char before[128];
         const size_t atom_length = strlen(atoms[i]);
         const int written = snprintf(before, sizeof(before), "a%sb", atoms[i]);
         /* A bare name needs its existing source separator before the following word. */
-        const bool bare = atoms[i][atom_length - 1] != '}';
+        const bool bare = atoms[i][atom_length - 1] != ')';
         const int length = bare ? snprintf(before, sizeof(before), "a%s b", atoms[i]) : written;
         fixture f;
         CHECK(length > 0 && boundary_fixture(&f, before, (size_t)length, 1));
@@ -6166,7 +6105,8 @@ static bool attached_header_edits(void)
         destroy_fixture(&f);
     }
     const char *const payloads[] = {"x", "(", "{", "_", "-", "."};
-    const char *const inserted[] = {"{}x", "{}(", "\\{", "_", "{}-", "{}."};
+    /* A sentence's dot leaves the name bare (`a\\newline.`). */
+    const char *const inserted[] = {"()x", "()(", "\\{", "_", "()-", "."};
     const char *const bare_atoms[] = {"a\\space", "a\\newline"};
     for (size_t a = 0; a < COUNT(bare_atoms); ++a)
     {
@@ -6181,11 +6121,19 @@ static bool attached_header_edits(void)
                 &f, LITRYN_AUTHORED_EDIT_TEXT, text, start, 0, LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
                 LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, payloads[i], 1);
             litryn_authored_text_edit_plan *plan = NULL;
-            const size_t count = strlen(inserted[i]);
-            CHECK(expect_plan(&request, start, 0, (bytes){inserted[i], count}, start + count,
+            /* Text typed after a trailing `\\space` continues it: the space becomes a raw one
+             * (EDITING "Literal spaces"). */
+            char typed[8];
+            CHECK(snprintf(typed, sizeof(typed), a == 0 ? " %s" : "%s",
+                           a == 0 && i == 2 ? "\\{"
+                           : a == 0         ? payloads[i]
+                                            : inserted[i]) > 0);
+            const size_t at = a == 0 ? 1 : start, count = strlen(typed);
+            CHECK(expect_plan(&request, at, start - at, (bytes){typed, count}, at + count,
                               LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, &plan));
             char after[32];
-            const int length = snprintf(after, sizeof(after), "%s%s", bare_atoms[a], inserted[i]);
+            const int length =
+                snprintf(after, sizeof(after), "%.*s%s", (int)at, bare_atoms[a], typed);
             CHECK(length > 0 && apply_owned_plan(&f, plan, after, (size_t)length, NULL));
             char display[] = {'a', a == 0 ? ' ' : '\n', payloads[i][0], 0};
             CHECK(boundary_supported_view(&f, display, 0));
@@ -6193,10 +6141,61 @@ static bool attached_header_edits(void)
             destroy_fixture(&f);
         }
     }
+
+    /* A letter typed or pasted after a sentence's dot would qualify the name with it
+     * (`a\\newline.x`, test_parser's negative control): the name ends before the dot in the same
+     * edit, which takes the dot in. A digit, or a space, after the dot leaves the name bare. */
+    static const struct
+    {
+        const char *typed, *insert, *after, *display;
+        size_t start, removed;
+    } dotted[] = {
+        {"x", "().x", "a\\newline().x", "a\n.x", 9, 1},
+        {"xy", "().xy", "a\\newline().xy", "a\n.xy", 9, 1},
+        {"5", "5", "a\\newline.5", "a\n.5", 10, 0},
+        {" x", " x", "a\\newline. x", "a\n. x", 10, 0},
+    };
+
+    for (size_t i = 0; i < COUNT(dotted); ++i)
+    {
+        fixture f;
+        CHECK(boundary_fixture(&f, "a\\newline.", 10, 1));
+        litryn_authored_handle text;
+        CHECK(find_text_at(&f, 0, &text));
+        const size_t typed = strlen(dotted[i].typed), insert = strlen(dotted[i].insert);
+        const litryn_authored_text_edit_request request = planner_request(
+            &f, LITRYN_AUTHORED_EDIT_TEXT, text, 10, 0, LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
+            LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, dotted[i].typed, typed);
+        litryn_authored_text_edit_plan *plan = NULL;
+        CHECK(expect_plan(&request, dotted[i].start, dotted[i].removed,
+                          (bytes){dotted[i].insert, insert}, dotted[i].start + insert,
+                          LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, &plan));
+        CHECK(apply_owned_plan(&f, plan, dotted[i].after, strlen(dotted[i].after), NULL));
+        CHECK(boundary_supported_view(&f, dotted[i].display, 0));
+        litryn_authored_text_edit_plan_destroy(plan);
+        destroy_fixture(&f);
+    }
+    /* A deletion that brings a letter next to the dot ends the name the same way. */
+    {
+        fixture f;
+        CHECK(boundary_fixture(&f, "a\\newline. x", 12, 1));
+        litryn_authored_handle text;
+        CHECK(find_text_at(&f, 0, &text));
+        const litryn_authored_text_edit_request request = planner_request(
+            &f, LITRYN_AUTHORED_EDIT_TEXT, text, 10, 1, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
+            LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, "", 0);
+        litryn_authored_text_edit_plan *plan = NULL;
+        CHECK(expect_plan(&request, 9, 2, (bytes)B("()."), 12, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
+                          &plan));
+        CHECK(apply_owned_plan(&f, plan, "a\\newline().x", 13, NULL));
+        CHECK(boundary_supported_view(&f, "a\n.x", 0));
+        litryn_authored_text_edit_plan_destroy(plan);
+        destroy_fixture(&f);
+    }
     /* Removing the separator must not extend a retained atom's maximal name (an underscore never
      * continues one). */
     const char *const separated[] = {"a\\space -b", "a\\space .b"};
-    const char *const delimited[] = {"a\\space{}-b", "a\\space{}.b"};
+    const char *const delimited[] = {"a\\space()-b", "a\\space().b"};
     const char *const displays[] = {"a -b", "a .b"};
     for (size_t i = 0; i < COUNT(separated); ++i)
     {
@@ -6208,7 +6207,7 @@ static bool attached_header_edits(void)
             &f, LITRYN_AUTHORED_EDIT_TEXT, text, 7, 1, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
             LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, "", 0);
         litryn_authored_text_edit_plan *plan = NULL;
-        CHECK(expect_plan(&request, 7, 1, (bytes)B("{}"), 9, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
+        CHECK(expect_plan(&request, 7, 1, (bytes)B("()"), 9, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
                           &plan));
         CHECK(apply_owned_plan(&f, plan, delimited[i], 11, NULL));
         CHECK(boundary_supported_view(&f, displays[i], 0));
@@ -6456,8 +6455,84 @@ static bool wrapped_flow_deletions(void)
     return true;
 }
 
+/* An atom the planners write ends its name with LITRYN_EDIT_NAME_END only where what follows
+ * would continue the name, make it qualified or attach to it, a hyphen always and a dot before a
+ * letter (LANGUAGE "Tokens"); before anything else, a sentence's dot included, it is bare. */
+static bool written_atom_name_ends(void)
+{
+    static const struct
+    {
+        int next, after;
+        bool needed;
+    } ends[] = {
+        {'a', -1, true},   {'Z', -1, true},   {'7', -1, true},    {'(', -1, true},
+        {'{', -1, true},   {'[', -1, true},   {'-', -1, true},    {'-', ' ', true},
+        {'.', 'x', true},  {'.', 'X', true},  {'.', -1, false},   {'.', ' ', false},
+        {'.', '5', false}, {'.', '.', false}, {'.', '\n', false}, {' ', 'a', false},
+        {'\n', -1, false}, {'\r', -1, false}, {'}', -1, false},   {'\\', -1, false},
+        {',', -1, false},  {')', -1, false},  {-1, -1, false},    {0xc3, -1, false},
+    };
+
+    for (size_t i = 0; i < COUNT(ends); ++i)
+    {
+        CHECK(litryn_edit_name_needs_end(ends[i].next, ends[i].after) == ends[i].needed);
+    }
+
+    static const struct
+    {
+        const char *written;
+        int next, after;
+        const char *kept;
+        size_t mark, moved;
+    } rows[] = {
+        /* Before the source: a letter, a hyphen or a dot before a letter keeps the end, a space,
+         * a line end, a sentence's dot, a brace or the end drop it. */
+        {"a\\newline()", 'b', -1, "a\\newline()", 11, 11},
+        {"a\\newline()", ' ', -1, "a\\newline", 11, 9},
+        {"a\\newline()", '}', -1, "a\\newline", 11, 9},
+        {"a\\newline()", -1, -1, "a\\newline", 11, 9},
+        {"a\\newline()", '-', -1, "a\\newline()", 11, 11},
+        {"a\\newline()", '.', 'x', "a\\newline()", 11, 11},
+        {"a\\newline()", '.', ' ', "a\\newline", 11, 9},
+        {"a\\newline()", '.', -1, "a\\newline", 11, 9},
+        {"a\\newline()", ',', -1, "a\\newline", 11, 9},
+        /* Within the bytes: the written text decides. */
+        {"a\\newline()b", -1, -1, "a\\newline()b", 11, 11},
+        {"a\\newline()\\newline()\\space()b", -1, -1, "a\\newline\\newline\\space()b", 21, 17},
+        {"\\blankline()\n\n", 'x', -1, "\\blankline\n\n", 0, 0},
+        {"\n\n\\blankline()", '}', -1, "\n\n\\blankline", 2, 2},
+        {"a\\newline()-", ' ', -1, "a\\newline()-", 13, 13},
+        {"a\\newline().", ' ', -1, "a\\newline.", 13, 11},
+        {"a\\newline().x", -1, -1, "a\\newline().x", 13, 13},
+        {"a\\newline().", 'x', -1, "a\\newline().", 13, 13},
+        {"a\\newline()!", ' ', -1, "a\\newline!", 13, 11},
+        {"\\space()", -1, -1, "\\space", 8, 6},
+        {"\\tab() ", -1, -1, "\\tab ", 7, 5},
+        /* Escaped text is never an atom, nor another command. */
+        {"\\\\newline()", -1, -1, "\\\\newline()", 0, 0},
+        {"\\\\\\newline()", -1, -1, "\\\\\\newline", 0, 0},
+        {"\\strong()", -1, -1, "\\strong()", 9, 9},
+        /* A mark inside a dropped end moves to where it was. */
+        {"\\newline()", -1, -1, "\\newline", 9, 8},
+    };
+
+    for (size_t i = 0; i < COUNT(rows); ++i)
+    {
+        unsigned char written[64];
+        size_t length = strlen(rows[i].written);
+        memcpy(written, rows[i].written, length);
+        size_t mark = rows[i].mark;
+        litryn_edit_end_atoms(written, &length, rows[i].next, rows[i].after, &mark);
+        CHECK(length == strlen(rows[i].kept) && memcmp(written, rows[i].kept, length) == 0 &&
+              mark == rows[i].moved);
+    }
+    puts("PASS a written atom ends its name only where text would continue or attach to it");
+    return true;
+}
+
 static bool all_tests(void)
 {
+    CHECK(written_atom_name_ends());
     CHECK(attached_header_edits());
     CHECK(paragraph_position_validation() && paragraph_start_plans() &&
           paragraph_start_lifetime() && paragraph_start_work());

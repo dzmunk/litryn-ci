@@ -4,7 +4,7 @@ import vm from 'node:vm';
 // Synthetic state/negative controls. Real OS traces and native source histories
 // are separate acceptance requirements; these objects cannot prove browser trust.
 const sandbox = { window: {}, TextEncoder, Intl };
-vm.runInNewContext(fs.readFileSync('cli/native_input.js', 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync('app/native_input.js', 'utf8'), sandbox);
 let sequences = 0;
 const fixture = (editContext = false, signal) => {
     const handlers = new Map(),
@@ -364,18 +364,17 @@ for (const data of ['日本', 'é', '👩‍👩‍👧‍👦'])
         assert.deepEqual(f.reports, []);
         sequences++;
     }
-// A composition the page gives up is not written, and the field is emptied at its end; one the
-// page loses its caret or focus under is refused visibly at its end. Text typed after either is
-// new input.
-for (const [disturb, refusedAtEnd] of [
-    [(f) => f.event('blur'), false],
-    [(f) => f.event('document-pointerdown'), false],
-    [(f) => f.event('document-pointermove'), false],
-    [(f) => f.event('window-blur'), false],
+// A composition the page gives up is not written, which is said once unless the person's Escape
+// ended it, and the field is emptied at its end. Text typed after it is new input.
+for (const [disturb, said] of [
+    [(f) => f.event('blur'), true],
+    [(f) => f.event('document-pointerdown'), true],
+    [(f) => f.event('document-pointermove'), true],
+    [(f) => f.event('window-blur'), true],
     [(f) => (f.sink.ownerDocument.hasFocus = () => false), true],
-    [(f) => f.adapter.keydown({ isTrusted: true, key: 'Tab' }), false],
-    [(f) => f.adapter.selectionChanged(), false],
-    [(f) => f.adapter.moved(), false],
+    [(f) => f.adapter.keydown({ isTrusted: true, key: 'Tab' }), true],
+    [(f) => f.adapter.selectionChanged(), true],
+    [(f) => f.adapter.moved(), true],
     [(f) => f.replace(), true],
     [(f) => f.retire(), true],
     [(f) => (f.sink.ownerDocument.activeElement = null), true],
@@ -390,7 +389,7 @@ for (const [disturb, refusedAtEnd] of [
     ecFinish(f);
     assert.deepEqual(texts(f), ['ab']);
     assert.equal(f.sink.editContext.text, '', `the field emptied at its end: ${disturb}`);
-    assert.deepEqual(f.reports, refusedAtEnd ? ['Input refused'] : [], `${disturb}`);
+    assert.deepEqual(f.reports, said ? ['Input refused'] : [], `${disturb}`);
     sequences++;
 }
 {
@@ -594,6 +593,37 @@ for (const editContext of [false, true]) {
     else f.event('beforeinput', { inputType: 'insertText', data: 'a' });
     assert.equal(f.requests.length, 0);
     assert.deepEqual(f.reports, ['Input refused'], `refused visibly (EditContext ${editContext})`);
+}
+// So is a word composed in the textarea whose caret goes before its final text comes, and a paste
+// with no caret or amid a composition; one after a finished word, with no key between, is written.
+const pasted = (f) => f.event('paste', { clipboardData: { getData: () => 'X' } });
+{
+    const f = fixture();
+    f.event('compositionstart');
+    f.event('compositionend', { data: '日本' });
+    f.retire();
+    finalInput(f);
+    assert.deepEqual([f.requests, f.reports], [[], ['Input refused']]);
+}
+for (const editContext of [false, true]) {
+    const f = fixture(editContext);
+    f.unbind();
+    pasted(f);
+    assert.deepEqual([f.requests, f.reports], [[], ['Paste refused']]);
+}
+{
+    const f = fixture(true);
+    ecCompose(f, '日本');
+    pasted(f);
+    ecFinish(f);
+    assert.deepEqual([f.requests, f.reports], [[], ['Paste refused']]);
+}
+{
+    const f = fixture(true);
+    ecCompose(f, '日本');
+    ecCommit(f, '日本');
+    pasted(f);
+    assert.deepEqual([texts(f), f.reports], [['日本', 'X'], []]);
 }
 console.log('native input refusal: typed text no current caret takes is reported, not dropped');
 
