@@ -57,6 +57,7 @@ try {
             try {
                 await b.wait(async () => (await bytes()) === expected);
             } catch (error) {
+                console.error('TRAIL', JSON.stringify(await b.evaluate('globalThis.__trail ?? null'), null, 0));
                 throw Error(
                     `${stage}: ${error.message}: expected ${JSON.stringify(expected)}, have ${JSON.stringify(await bytes())}, notice ${JSON.stringify(await notice())}`,
                 );
@@ -186,6 +187,7 @@ try {
         await undo();
 
         stage = 'a format turned between two letters typed at once';
+        await b.evaluate('globalThis.__trail = []');
         await caret(text.length - 1, 'after');
         await b.key('End');
         await b.type('a');
