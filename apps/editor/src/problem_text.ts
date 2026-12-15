@@ -251,7 +251,7 @@ export const problemTexts: Readonly<Record<number, string>> = Object.freeze({
     3321: "An \\item stands in a \\list, a \\caption in a \\figure or \\table, a \\row in a \\table and a \\cell in a \\row: move it into one",
     3322: "Only `|` separates a row's cells: a cell of paragraphs is written \\cell{...}",
     3324: "This command is not written in this form: give it the options and body its form takes",
-    3325: "This names no colour: a paint by name is none, a built-in colour (black, white, paper or registration), or a colour or gradient declared with \\let; declare it, or choose one of these",
+    3325: "This names no colour: a paint by name is none, a built-in colour (black, white, paper, registration, red, green, blue, cyan, magenta, yellow or gray), or a colour or gradient declared with \\let; declare it, or choose one of these",
     3326: "A comment stands in this paginate's width: or height:, which the named paper replaces: move the comment out of the option, or write size: in Source",
     3330: "The subject is written once, first without its name or anywhere by its name: remove this one",
     3331: "A length is a number and its unit: write 2in, 5mm, 0.5cm, 12pt or 1pc",

@@ -2,14 +2,12 @@
 -- number is part of the text, so it can move what it points at: layout repeats until every page
 -- reference reads where its target landed, at most four times, and the same source always gives
 -- the same pages, however it was edited. \page-number and \page-count in the text, and the
--- contents' page numbers, settle the same way; the contents' style puts a dotted leader before
--- them. A page, a frame, a story or a paginate is a target too, and \ref to one shows its page:
--- the map's page, the key's frame and the guide's own first page. A \link to one leads there in
--- the PDF: "the map" below goes to the map's page.
+-- contents' page numbers, settle the same way. A page, a frame, a story or a paginate is a target
+-- too, and \ref to one shows its page: the map's page, the key's frame and the guide's own first
+-- page. A \link to one leads there in the PDF: "the map" below goes to the map's page.
 \document(size: a6, margin: (top: 14mm, bottom: 16mm, left: 12mm, right: 12mm))
 \style(for: \heading(level: 1), numbering: "{n}", break-before: page)
 \style(for: \figure, numbering: "Figure {n}")
-\style(for: \contents, tab-stops: (at: end, align: end, leader: ". "))
 \artwork(mark){\rectangle(width: 1in, height: 0.5in, fill: (r: 120, g: 150, b: 170))}
 
 \paginate(guide){

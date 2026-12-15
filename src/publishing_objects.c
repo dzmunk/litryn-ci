@@ -1488,7 +1488,6 @@ static litryn_result stroke_ends(collector *c, const litryn_publishing_graphic *
 /* A paint written as a bare name, for the editor's choices (litryn_publishing_graphic). */
 static litryn_result paint_name(collector *c, litryn_authored_handle h, size_t *out)
 {
-    static const char *const builtin[] = {"black", "white", "paper", "registration"};
     *out = 0;
     litryn_authored_node_info n;
     TRY(node(c, h, &n));
@@ -1511,16 +1510,8 @@ static litryn_result paint_name(collector *c, litryn_authored_handle h, size_t *
     const litryn_result read = litryn_publish_name(c, h, &spelled);
     c->own_ids = own;
     TRY(read);
-    for (size_t k = 0; k < 4; ++k)
-    {
-        if (!strcmp(spelled, builtin[k]))
-        {
-            *out = k + 1;
-            return LITRYN_OK;
-        }
-    }
-    const size_t at = find(&c->model->values, spelled);
-    *out = at == SIZE_MAX ? 0 : at + 5;
+    const size_t at = find(&c->model->values, spelled), built_in = litryn_color_release_at(spelled);
+    *out = at != SIZE_MAX ? at + LITRYN_COLOR_NAMES + 1 : built_in != SIZE_MAX ? built_in + 1 : 0;
     return LITRYN_OK;
 }
 

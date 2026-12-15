@@ -72,11 +72,18 @@ function setNumbering(context: CommandContext, arg: unknown) {
 }
 
 export const pagePropertySpecs: readonly CommandSpec[] = [
-    { id: 'paginate.set', label: 'Set Paginate Property', scope: 'application', run: setPaginate },
+    {
+        id: 'paginate.set',
+        label: 'Set Paginate Property',
+        scope: 'application',
+        shows: false,
+        run: setPaginate,
+    },
     {
         id: 'page.set-numbering',
         label: 'Set Page Numbering',
         scope: 'application',
+        shows: false,
         run: setNumbering,
     },
 ];

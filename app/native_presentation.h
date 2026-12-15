@@ -106,6 +106,13 @@ typedef struct litryn_live_native_policy
      * When it stops the layout the capture fails, its report's layout.placement_stopped set. */
     bool (*placed)(void *user, const litryn_text_layout_report *);
     void *placed_user;
+    /* With publishing, optional: the capture is of use only where it changes no line's place in
+     * any composition of the story that reads other page values (PUBLISHING "The first pass's
+     * pages"): one plain paragraph's records changed since `previous`, no target in it, and its
+     * lines stand as they did at `hold_measure` (litryn_text_layout_request.hold). Otherwise it
+     * fails as a stopped one does, before layout or once its lines are chosen. */
+    bool hold_lines;
+    litryn_layout_unit hold_measure;
     /* The host moves no caret and hit-tests nothing on this presentation's indexes (the editor
      * worker: the inspection module does both from the packet), so the arrow and word indexes
      * and the inspection bounding tree are not built. */

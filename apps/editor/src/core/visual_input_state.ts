@@ -5,6 +5,7 @@ import type { FormatInfo } from '../protocol';
 import type { Formats } from '../state/slices';
 import type { PublicationService } from './publication';
 import type { TypingRest } from './typing_rest';
+import type { CaretFormats } from './caret_formats';
 import type { SessionDeps, SessionService, SessionSource } from './session';
 import { VisualContinuation } from './visual_continuation';
 import { type MessageKind, say } from '../messages/say';
@@ -14,6 +15,7 @@ export interface VisualInputDeps {
         SessionService,
         | 'current'
         | 'busy'
+        | 'disconnected'
         | 'pending'
         | 'querying'
         | 'sourceBoundary'
@@ -26,9 +28,11 @@ export interface VisualInputDeps {
     publication: Pick<PublicationService, 'frame' | 'adoptingFrame' | 'upToDate'>;
     source: Pick<SessionSource, 'ready' | 'composing' | 'selection'>;
     /** The editor's typing rest, told of each key typed on the page. */
-    rest: Pick<TypingRest, 'typed'>;
+    rest: Pick<TypingRest, 'typed' | 'typing' | 'onRest'>;
     /** Whether the page, not the source pane, takes the keyboard. */
     onPage(): boolean;
+    /** Whether an object, not text, is what the person works on. */
+    objectChosen(): boolean;
     /** The page takes the keyboard: the person acted there. */
     takePage(): void;
     /** The person placed the page's caret or selection (an adoption's relocation is not). */
@@ -62,6 +66,10 @@ interface VisualInputState {
     /** The selection the format states were read for. */
     formatKey: string;
     formats: FormatInfo[];
+    /** The formats turned on or off at the page's caret, for the next text typed there. */
+    caretFormats: CaretFormats | null;
+    /** The wait before a caret's format states are read. */
+    caretRead: ReturnType<typeof setTimeout> | null;
     /** The document a copy or cut is extracting from. */
     clipboard: { document: string | undefined } | null;
     dispatching: boolean;
@@ -73,6 +81,8 @@ interface VisualInputState {
     completing: boolean;
     /** The command having its turn, with those that joined it. */
     running: Running | null;
+    /** A key pressed on the page is being taken: the command it runs was given there. */
+    key: boolean;
 }
 
 export interface VisualInput {
@@ -88,12 +98,15 @@ export function createVisualInputState(deps: VisualInputDeps): VisualInput {
             reason: '',
             formatKey: '',
             formats: [],
+            caretFormats: null,
+            caretRead: null,
             clipboard: null,
             dispatching: false,
             again: false,
             moving: false,
             completing: false,
             running: null,
+            key: false,
         },
     };
 }
@@ -124,6 +137,18 @@ export function settling(v: VisualInput) {
     );
 }
 
+/** A command that carried `text` in `document` was not taken: the text is kept, ahead of what was
+ * typed after it, also when the continuation that sent it has ended meanwhile, as when the person
+ * went on in Source while it was in flight. */
+export function notTaken(v: VisualInput, reason: string, text: string, document: string) {
+    const { continuation } = v.state;
+    if (continuation.open) return interrupt(v, reason, text);
+    if (!text || v.deps.session.current?.document !== document) return;
+    continuation.recovery = text + continuation.recovery;
+    // Problems shows it as the shell is drawn again.
+    v.deps.status();
+}
+
 /** What ends a continuation when the person does it, not when a command in its turn does. */
 const OWN = ['source-input', 'selection-changed'];
 
@@ -139,7 +164,6 @@ export function interrupt(v: VisualInput, reason: string, uncertain = '') {
     // Once that ownership ends, remove it without cancelling the replacement.
     const p = preview(v);
     if (p && !p.isActive()) p.retire(p.publication);
-    if (continuation.recovery || continuation.recoveryActions.length)
-        v.deps.message(say('input.text-kept'));
+    if (continuation.kept) v.deps.message(say('input.text-kept'));
     else if (dropped) v.deps.message(say('input.command-again'));
 }

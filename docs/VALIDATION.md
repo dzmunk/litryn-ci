@@ -549,7 +549,10 @@ A test makes its scratch directories with `temporaryDirectory(prefix)`
 (`tests/temporary_directory.mjs`), named `litryn-…` under `os.tmpdir()` and removed when the
 process exits however it ends: success, a thrown error, `process.exit`, or SIGINT, SIGTERM or
 SIGHUP (what `timeout` sends). A browser a test launches gets one of these as its TMPDIR
-(`browserEnvironment()`), so Chrome's `com.google.Chrome.*` and Firefox's `tmp-*.xpi` go with it.
+(`browserEnvironment()`), so Chrome's `com.google.Chrome.*` and Firefox's `tmp-*.xpi` go with it,
+and as its HOME and XDG config, cache and data folders, with Firefox's crash reporter off: a test's
+browser touches nothing of the user's (no `~/.config/mozilla` crash reports or pings, no user
+fonts), on a developer's machine as in CI.
 `validate.py` runs every CTest selection and every Node test with a TMPDIR of the lane's own; a
 `litryn-*` directory, `com.google.Chrome.*` or `tmp-*.xpi` left in it fails the lane and is named. Only a
 test killed outright (SIGKILL, as a CTest timeout) can leave one, and that test has failed anyway.
@@ -685,7 +688,8 @@ zone (the cases it lists), `incremental` (the randomized trials it lists; block 
 in place of 2 MiB), `syntax_revision` (patterns of 256 groups grow to 101 copies in place of
 1001) and `publication_burst_capacity` (100 pages in place of 400, as `publication_locality` has).
 SHA-256 (`src/resource_digest.c`), which digests every font, image and pack a compile loads, is
-compiled optimized in a sanitizer tree and stays instrumented.
+compiled optimized in a sanitizer tree and stays instrumented. At these sizes the lane takes 36 minutes at `-j5`, its
+longest test 5.
 
 ### Stack
 
