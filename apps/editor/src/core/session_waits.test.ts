@@ -17,6 +17,7 @@ function session(): Session {
         busy: false,
         disconnected: false,
         pending: [],
+        following: [],
         pendingBytes: 0,
         wantedRender: false,
         queryWaiters: [],
@@ -114,10 +115,8 @@ test('a wait for the session stays while work still holds it', async () => {
 
 test('edits past the limit of those waiting are all still kept, once, though none is sent', () => {
     const s = session();
-    let interrupted = 0,
-        said = 0;
+    let said = 0;
     Object.assign(s.deps.source, { changes: (set: ChangeSet) => ({ items: [set], bytes: 1 }) });
-    Object.assign(s.deps.input, { interrupt: () => interrupted++ });
     Object.assign(s.deps, { message: () => said++ });
     s.state.busy = true;
     for (let i = 0; i < 300; i++)
@@ -125,7 +124,7 @@ test('edits past the limit of those waiting are all still kept, once, though non
     assert.equal(s.state.pending.length, 256);
     assert.equal(s.state.pendingBytes, 256);
     assert(s.state.disconnected);
-    assert.deepEqual([interrupted, said], [300, 1]);
+    assert.equal(said, 1);
     const text = s.state.pending.reduce((doc, { set }) => set.apply(doc), Text.of(['']));
     assert.equal(text.toString(), Array.from({ length: 300 }, (_, i) => i % 10).join(''));
 });

@@ -15,9 +15,13 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  * (`whole`), for what reads or goes to any page (PUBLISHING "Pending pages"). */
 type Wait = 'input' | 'queue' | 'page' | 'whole';
 
-/** Whether what `wait` names has landed. */
+/** Whether what `wait` names has landed. What was typed on the page has once it is all sent, and
+ * source typed behind it with it: the pages it brings are not waited for. */
 function landed({ session, input, source }: CommandServices, wait: Wait) {
-    if (input.continuation.active || source.composing) return false;
+    const { continuation } = input;
+    const typing =
+        continuation.active && (continuation.pending > 0 || session.following.length > 0);
+    if (typing || source.composing) return false;
     if (wait === 'input') return true;
     if (session.busy || session.pending.length) return false;
     return wait === 'queue' || !session.wantedRender;

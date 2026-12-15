@@ -27,24 +27,27 @@ export function queueSource(
     places?: Places,
 ) {
     const { state, deps } = s;
-    deps.input.interrupt('source-input');
+    // What was typed on the page before it lands first (core/source_following.ts).
+    const follows = deps.input.active,
+        queue = follows ? state.following : state.pending;
     let { items, bytes } = deps.source.changes(changes);
     if (!items.length) return;
     // Past the limit nothing more is sent, but every edit is still kept, for Save.
-    const full = state.pending.length >= PENDING_LIMIT;
+    const full = state.pending.length + state.following.length >= PENDING_LIMIT;
     if (full && !state.disconnected) disconnect(s, say('session.lost-text-kept'));
     let queuedAt = performance.now();
-    const last = state.pending.at(-1);
+    const last = queue.at(-1);
     if (last && last !== state.inFlightSource && (full || (group && last.group === group))) {
         queuedAt = last.queuedAt;
         changes = last.set.compose(changes);
         places = last.places && places && { before: last.places.before, after: places.after };
-        state.pending.pop();
+        queue.pop();
         state.pendingBytes -= last.bytes;
         ({ items, bytes } = deps.source.changes(changes));
     }
-    state.pending.push({ queuedAt, changes: items, set: changes, bytes, group, typing, places });
+    queue.push({ queuedAt, changes: items, set: changes, bytes, group, typing, places });
     state.pendingBytes += bytes;
+    if (follows) return deps.status();
     deps.publication.retire();
     deps.status();
     void pump(s);
@@ -96,6 +99,7 @@ async function sendSource(s: Session) {
     } catch (error) {
         // Whether the edit was taken is unknown: nothing more is sent, the text is kept.
         fault(error);
+        ((globalThis as any).__trail ??= []).push(['source-lost', performance.now() | 0, String(error)]);
         state.disconnected = true;
         deps.message(say('session.lost-text-kept'));
     } finally {
