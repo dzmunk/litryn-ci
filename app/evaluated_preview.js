@@ -119,13 +119,6 @@ const litrynKeyboard = (() => {
             'position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none';
         // Outside the body, which an install replaces.
         document.documentElement.append(sink);
-        // The keyboard gone from the page hides its caret, a retired page's too, whose own
-        // listeners have ended while what was typed on it still lands; the active page shows it
-        // again as the keyboard comes back.
-        window.addEventListener('blur', () => {
-            for (const pane of document.querySelectorAll('#document'))
-                pane.dataset.inputFocused = 'false';
-        });
         transport = window.litrynNativeInput({
             sink,
             eligible: () => !!bound()?.eligible(),
@@ -204,10 +197,18 @@ window.litrynView = (() => {
         left = 0,
         wheel = 0, // the wheel whose scrolling goes on, which an act may follow
         turned = 0, // when it last turned or scrolled, in milliseconds
-        own = null; // where the editor itself last put the view
+        own = null, // where the editor itself last put the view
+        // A scroll is heard at the next frame, after a key pressed meanwhile: one heard then was
+        // made before the act, or by it, never a step away from what it asked.
+        asking = false;
     const passive = { capture: true, passive: true };
     const act = () => {
         acted = ++order;
+        if (asking) return;
+        asking = true;
+        requestAnimationFrame(() => {
+            asking = false;
+        });
     };
     addEventListener('keydown', (event) => litrynCaretKey(event) && act(), passive);
     for (const type of ['beforeinput', 'paste', 'drop']) addEventListener(type, act, passive);
@@ -227,7 +228,7 @@ window.litrynView = (() => {
             // A wheel's scrolling runs on after it, past a key pressed meanwhile.
             const now = performance.now();
             if (wheel && now - turned < 500) turned = now;
-            else {
+            else if (!asking) {
                 wheel = 0;
                 left = ++order;
             }
@@ -244,10 +245,12 @@ window.litrynView = (() => {
         placed: () => {
             own = [window.scrollX, window.scrollY];
         },
-        // The window that takes another's place takes its order.
+        // The window that takes another's place takes its order, and stands where the editor put
+        // it: where the other stood.
         state: () => [order, acted, left],
         follow: (state) => {
             [order, acted, left] = state;
+            own = [window.scrollX, window.scrollY];
         },
     });
 })();
@@ -312,6 +315,9 @@ const litrynBuildPreview = async (
               // action (Enter 1, Backspace 2, Delete 3) or a cancel.
               pending: (win, kind, value) => {
                   if (associated()) rawEditorHost.pending?.(win, kind, value);
+              },
+              blurred: (win) => {
+                  if (associated()) rawEditorHost.blurred?.(win);
               },
               // A caret key whose move reaches a page still pending, made once every page is.
               complete: (win, move) => {
@@ -979,9 +985,7 @@ const litrynBuildPreview = async (
             if (active) line('Edit refused', error.message);
         } finally {
             editController = null;
-            // Unless the person has gone elsewhere since.
-            if (active && !continuing && associated() && document.hasFocus())
-                inputSink.focus({ preventScroll: true });
+            if (active && !continuing && associated()) inputSink.focus({ preventScroll: true });
         }
     };
     // The stop a deletion from `focus` reaches, or null at a text's edge. By word it takes the
@@ -1083,6 +1087,14 @@ const litrynBuildPreview = async (
             keydown: (event) => shared.keydown(event),
             observe: () => shared.observe(),
         });
+        // Leaving the field while the continuation holds input ends it.
+        inputSink.addEventListener(
+            'blur',
+            () => {
+                if (associated() && pendingInput()) editorHost.blurred(window);
+            },
+            listening,
+        );
         const clipboard = (event) => {
             if (!associated()) return;
             event.preventDefault();

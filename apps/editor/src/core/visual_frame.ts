@@ -6,12 +6,12 @@ import { createInspectionEngine, discardInspectionEngine } from '../inspection_r
 import { fault, refusal, say, shown as shownText } from '../messages/say';
 import { carried, continueVisual, continueWhenSettled, visualCommand } from './visual_continue';
 import { refreshFormats } from './visual_formats';
+import { caretAt } from './caret_formats';
 import { type PendingKind, awaitPages, pendingInput } from './visual_pending';
 import { inTurn } from './visual_turns';
 import {
     type VisualInput,
     interrupt,
-    keyboardOnPage,
     notTaken,
     preview,
     settling,
@@ -45,8 +45,7 @@ async function submit(
         if (shown(v, win)) deps.message(say('input.retype'));
         return { committed: false };
     }
-    // A word being composed is written as the person leaves the page for a field of the shell.
-    if (keyboardOnPage(v)) deps.takePage();
+    deps.takePage();
     const current = deps.session.current!;
     const started = state.continuation.begin(current.document, current.revision);
     // Keys pressed while the edit lands reach the continuation through the bridge (`pending`)
@@ -203,6 +202,8 @@ function selection(v: VisualInput, win: Window) {
     }
     if (!deps.publication.adoptingFrame && !v.state.moving) interrupt(v, 'selection-changed');
     deps.takePage();
+    const p = preview(v);
+    if (!deps.publication.adoptingFrame) caretAt(v, p?.commandSelection(p.publication) ?? null);
     // A selection the page moves by itself (its caret settling after a click, a publication
     // restoring it) never takes the keyboard from a field or list of the shell the person has
     // gone to since: their keys go where they put them.
@@ -270,6 +271,10 @@ export function installFrameBridge(v: VisualInput) {
         },
         complete: (win, move) => {
             if (shown(v, win)) awaitPages(v, move);
+        },
+        // The page's field left focus: input it held for the continuation ends there.
+        blurred: (win) => {
+            if (shown(v, win) && !deps.publication.adoptingFrame) interrupt(v, 'focus');
         },
         // The current page can take keys needing its stops now: pending input that waited for it
         // goes on. While a command or render is in flight, the publication it brings resumes it.

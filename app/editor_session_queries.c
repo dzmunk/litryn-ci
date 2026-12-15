@@ -261,9 +261,6 @@ static bool paragraph_field(const char *name, bool cell)
     return litryn_live_paragraph_field(name, cell);
 }
 
-static const char *const counted_commands[] = {"",         "heading", "figure",   "list",   "table",
-                                               "footnote", "endnote", "equation", "caption"};
-
 /* The numbered element round the paragraph at `target` (a heading, a caption's figure, a cell's
  * table, a note, an equation) in the publishing graph built for its revision: `entry` null when
  * it stands in none. The caller destroys `graph->result`. Building the graph may compose afresh,
@@ -302,8 +299,8 @@ litryn_editor_session_counted_entry(litryn_editor_session *s, litryn_live_edit_t
 }
 
 /* A numbered element's kind as the counter style planner selects it: the command (an index of
- * `counted_commands`), the level (headings) and the figure kind, "" for the default `figure`,
- * selected as `for: \figure` alone. */
+ * litryn_publishing_counted_command), the level (headings) and the figure kind, "" for the default
+ * `figure`, selected as `for: \figure` alone. */
 const char *litryn_editor_session_counted_kind(const litryn_semantic_entry *entry,
                                                unsigned *command, unsigned *level)
 {
@@ -345,7 +342,7 @@ static litryn_result counted_json(litryn_editor_session *s, litryn_live_edit_tar
     unsigned command = 0, level = 0;
     const char *selected = litryn_editor_session_counted_kind(entry, &command, &level);
     r = json_put(out, cap, ",\"counted\":{\"element\":\"%s\",\"level\":%u,\"kind\":",
-                 counted_commands[command], level);
+                 litryn_publishing_counted_command(command), level);
     if (r == LITRYN_OK)
     {
         r = json_text(out, cap, entry->figure_kind, strlen(entry->figure_kind));
@@ -368,15 +365,10 @@ static litryn_result counted_json(litryn_editor_session *s, litryn_live_edit_tar
                                  cap);
     }
     /* The style the planner writes: the first `for:` style of this kind (and level or kind). */
-    const litryn_publishing_style *style = NULL;
-    for (size_t i = 0; r == LITRYN_OK && i < view.style_count && !style; ++i)
-    {
-        const litryn_publishing_style *t = view.styles + i;
-        style = !strcmp(t->for_command, counted_commands[command]) && t->for_level == level &&
-                        !strcmp(t->for_kind, selected)
-                    ? t
-                    : NULL;
-    }
+    const litryn_publishing_style *style =
+        r == LITRYN_OK
+            ? litryn_publishing_counter_style_chosen(graph.result, command, level, selected)
+            : NULL;
     if (r == LITRYN_OK)
     {
         r = json_put(out, cap,

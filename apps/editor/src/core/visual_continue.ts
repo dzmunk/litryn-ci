@@ -3,28 +3,26 @@
 import type { Snapshot } from '../protocol';
 import { shown } from '../messages/say';
 import type { CaretMove, Intention, Turn } from './visual_continuation';
-import {
-    type VisualInput,
-    interrupt,
-    keyboardOnPage,
-    notTaken,
-    preview,
-    settling,
-} from './visual_input_state';
+import { formatsAt } from './caret_formats';
+import { type VisualInput, interrupt, notTaken, preview, settling } from './visual_input_state';
 
 /** A visual command at `target`; typed text or a typed deletion names the typing run it extends
- * (Enter, action 1, is never typed). */
+ * (Enter, action 1, is never typed). Text of one line, typed, composed or pasted, takes the formats
+ * turned at its caret. */
 export function visualCommand(
-    { deps, state }: VisualInput,
+    v: VisualInput,
     target: string[],
     action: number,
     text: string,
     typed: boolean,
 ) {
+    const { deps } = v;
+    const formats = !action && text && !/[\r\n]/.test(text) ? formatsAt(v, target) : 0;
     return deps.session.command('visual', {
         target,
         action,
         text,
+        ...(formats ? { formats } : {}),
         ...(typed && action !== 1 ? { typing: deps.session.sourceBoundary + 1 } : {}),
     });
 }
@@ -177,27 +175,6 @@ export async function takeTurn(v: VisualInput, turn: Turn) {
     await continueVisual(v);
 }
 
-/** Whether the source the person typed since leaves the text at `target` alone, and nothing
- * changed while that was asked; what is typed on the page is never written over their source: it
- * ends there, kept for recovery. */
-async function apart(v: VisualInput, target: string[]) {
-    const { session } = v.deps,
-        { continuation } = v.state,
-        { length } = session.following;
-    const over = await session.typedOver(target).catch(() => true);
-    if (!continuation.open || continuation.commanding) return false;
-    if (over) return (interrupt(v, 'source-changed'), false);
-    const now = freshTarget(v);
-    if (
-        session.querying ||
-        session.following.length !== length ||
-        !now ||
-        now.some((field, i) => field !== target[i])
-    )
-        return !(v.state.again = true);
-    return true;
-}
-
 async function continueOnce(v: VisualInput) {
     const { continuation } = v.state;
     // A command having its turn goes on with what follows when it ends.
@@ -221,12 +198,10 @@ async function continueOnce(v: VisualInput) {
     if (p?.inputReady?.(p.publication) === false) return;
     let target = freshTarget(v);
     if (!target) return interrupt(v, 'no-caret');
-    const { following } = v.deps.session;
-    if (following.length && continuation.pending && !(await apart(v, target))) return;
     const intention = continuation.takeCommand();
     if (!intention) {
         continuation.finish();
-        if (keyboardOnPage(v)) p?.focusInput(p.publication);
+        p?.focusInput(p.publication);
         return;
     }
     if (intention.move) return carryMove(v, intention.move);
@@ -253,6 +228,6 @@ async function continueOnce(v: VisualInput) {
     const { document } = continuation;
     if (!carried(v, await visualCommand(v, target, action, text, !paste))) {
         notTaken(v, 'edit-refused', text, document);
-        if (keyboardOnPage(v)) p?.focusInput(p.publication);
+        p?.focusInput(p.publication);
     }
 }

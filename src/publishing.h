@@ -3736,6 +3736,17 @@ litryn_result litryn_publishing_page_numbering(const litryn_publishing *, const 
  * elements take without the option (from another `for:` style, else the kind's own: none for
  * headings and equations, ". " for a caption's separator, arabic for the rest) writes nothing and
  * removes the style's own. */
+/* The command litryn_publishing_counter_style numbers `command` ("heading" for 1 to "caption" for
+ * 8), NULL for any other. */
+const char *litryn_publishing_counted_command(unsigned command);
+
+/* The style litryn_publishing_counter_style writes a counter option of `command`, `level` and
+ * `kind` into: the first `for:` style selecting them, NULL when none does (it declares one). */
+const litryn_publishing_style *litryn_publishing_counter_style_chosen(const litryn_publishing *,
+                                                                      unsigned command,
+                                                                      unsigned level,
+                                                                      const char *kind);
+
 litryn_result litryn_publishing_counter_style(const litryn_publishing *, const litryn_source *,
                                               litryn_source_id, litryn_u64 revision,
                                               unsigned command, unsigned level, const char *kind,

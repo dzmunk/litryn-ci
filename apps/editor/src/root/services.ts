@@ -60,6 +60,8 @@ interface ServiceRoot {
     showSourceCaret(): void;
     /** Whether Source's text is the subject: the person's caret or range there. */
     sourceSubject(): boolean;
+    /** Whether an object, on the canvas or in text, is the subject. */
+    objectChosen(): boolean;
     /** The object in text chosen, kept that of each reading of the objects. */
     readonly inText: ChosenInText;
 }
@@ -74,9 +76,7 @@ function createSource(root: ServiceRoot, parts: Parts) {
         },
         publication: { retire: () => parts.publication.retire() },
         input: {
-            get active() {
-                return parts.input.continuation.active;
-            },
+            interrupt: (reason) => parts.input.interrupt(reason),
             refreshFormats: () => parts.input.refreshFormats(),
         },
         views: root.sourceViews,
@@ -140,6 +140,7 @@ function createInput(root: ServiceRoot, parts: Parts) {
         },
         rest: parts.rest,
         onPage: () => root.ui().activePane === 'document',
+        objectChosen: () => root.objectChosen(),
         takePage: () => (root.ui().activePane = 'document'),
         moved: () => parts.caret.moved(),
         shortcut: (event) => root.ui().shortcut(event),
@@ -162,15 +163,13 @@ function createFiles(root: ServiceRoot, parts: Parts) {
             querying: () => session().querying,
             setBusy: (busy) => (session().busy = busy),
             turn: () => session().turn(),
-            pending: () => [...session().pending, ...session().following],
-            following: () => session().following.length,
+            pending: () => session().pending,
             lost: () => session().disconnected,
             unjoined: () => session().unjoined,
             unanswered: () => session().unanswered,
             composing: () => parts.source.composing,
             discardPending() {
                 session().pending = [];
-                session().following = [];
                 session().pendingBytes = 0;
             },
             post: (route, body) => parts.transport.post(route, body),

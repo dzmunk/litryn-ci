@@ -29,7 +29,10 @@ typedef enum litryn_authored_edit_capability
     LITRYN_AUTHORED_EDIT_UNSUPPORTED_BOUNDARY_TRIVIA,
     LITRYN_AUTHORED_EDIT_UNSUPPORTED_WORD_SELECTION,
     LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE,
-    LITRYN_AUTHORED_EDIT_UNSUPPORTED_CREATION_BOUNDARY
+    LITRYN_AUTHORED_EDIT_UNSUPPORTED_CREATION_BOUNDARY,
+    /* A neighbour the edit would stand beside holds a problem: an unfinished form or an error
+     * (LANGUAGE "Problems and their stand-ins"), which only Source can mend. */
+    LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROBLEM
 } litryn_authored_edit_capability;
 
 /* Closed set of authored inline wrappers; no property/style resolution. */

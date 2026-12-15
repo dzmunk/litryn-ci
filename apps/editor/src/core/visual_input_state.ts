@@ -5,6 +5,7 @@ import type { FormatInfo } from '../protocol';
 import type { Formats } from '../state/slices';
 import type { PublicationService } from './publication';
 import type { TypingRest } from './typing_rest';
+import type { CaretFormats } from './caret_formats';
 import type { SessionDeps, SessionService, SessionSource } from './session';
 import { VisualContinuation } from './visual_continuation';
 import { type MessageKind, say } from '../messages/say';
@@ -23,16 +24,15 @@ export interface VisualInputDeps {
         | 'ask'
         | 'settled'
         | 'completePages'
-        | 'following'
-        | 'follow'
-        | 'typedOver'
     >;
     publication: Pick<PublicationService, 'frame' | 'adoptingFrame' | 'upToDate'>;
     source: Pick<SessionSource, 'ready' | 'composing' | 'selection'>;
     /** The editor's typing rest, told of each key typed on the page. */
-    rest: Pick<TypingRest, 'typed'>;
+    rest: Pick<TypingRest, 'typed' | 'typing' | 'onRest'>;
     /** Whether the page, not the source pane, takes the keyboard. */
     onPage(): boolean;
+    /** Whether an object, not text, is what the person works on. */
+    objectChosen(): boolean;
     /** The page takes the keyboard: the person acted there. */
     takePage(): void;
     /** The person placed the page's caret or selection (an adoption's relocation is not). */
@@ -60,15 +60,16 @@ interface Running {
 
 interface VisualInputState {
     readonly continuation: VisualContinuation;
-    /** Commands pressed in Source behind source that waits for the continuation: run once it has
-     * ended and that source is queued. */
-    readonly after: (() => void)[];
     /** Why the last continuation ended, a short tag for diagnostics: what the person reads
      * is the one message that typing was kept (`interrupt`). */
     reason: string;
     /** The selection the format states were read for. */
     formatKey: string;
     formats: FormatInfo[];
+    /** The formats turned on or off at the page's caret, for the next text typed there. */
+    caretFormats: CaretFormats | null;
+    /** The wait before a caret's format states are read. */
+    caretRead: ReturnType<typeof setTimeout> | null;
     /** The document a copy or cut is extracting from. */
     clipboard: { document: string | undefined } | null;
     dispatching: boolean;
@@ -90,19 +91,15 @@ export interface VisualInput {
 }
 
 export function createVisualInputState(deps: VisualInputDeps): VisualInput {
-    const after: (() => void)[] = [];
-    const ended = () => {
-        deps.session.follow();
-        for (const run of after.splice(0)) run();
-    };
     return {
         deps,
         state: {
-            continuation: new VisualContinuation(ended),
-            after,
+            continuation: new VisualContinuation(),
             reason: '',
             formatKey: '',
             formats: [],
+            caretFormats: null,
+            caretRead: null,
             clipboard: null,
             dispatching: false,
             again: false,
@@ -121,10 +118,6 @@ export const preview = ({ deps }: VisualInput) =>
 /** Whether `win` is the shown preview's window. */
 export const shown = ({ deps }: VisualInput, win: Window) =>
     win === deps.publication.frame.contentWindow;
-
-/** Whether the keyboard is on the page: the person has gone to no field of the shell. */
-export const keyboardOnPage = ({ deps }: VisualInput) =>
-    document.activeElement === deps.publication.frame;
 
 /** Whether the session answers work that leaves the text the page shows as it is (a render of the
  * same revision, pages left pending being completed): an edit made now would name a page about to
@@ -157,10 +150,10 @@ export function notTaken(v: VisualInput, reason: string, text: string, document:
 }
 
 /** What ends a continuation when the person does it, not when a command in its turn does. */
-const OWN = ['selection-changed'];
+const OWN = ['source-input', 'selection-changed'];
 
 /** Ends the continuation, keeping what it had not sent for recovery; `reason` is a tag
- * ('cancelled', 'no-caret'…) kept for diagnostics. */
+ * ('pointer', 'focus'…) kept for diagnostics. */
 export function interrupt(v: VisualInput, reason: string, uncertain = '') {
     const { continuation } = v.state;
     // A command having its turn moves the selection and edits the source itself.

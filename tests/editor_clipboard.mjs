@@ -82,8 +82,6 @@ const owner = createVisualInputService({
         sourceBoundary: 0,
         command: (kind, body) => ports.command(kind, body),
         waitSlot: async () => {},
-        following: [],
-        follow() {},
         ask: async (run) => {
             ports.querying = true;
             try {
@@ -102,6 +100,7 @@ const owner = createVisualInputService({
         selection: () => ({ from: 0, to: 0 }),
     },
     onPage: () => true,
+    rest: { typed() {}, typing: false, onRest: () => () => {} },
     takePage() {},
     moved() {},
     shortcut: () => false,
@@ -164,16 +163,13 @@ for (const kind of ['source', 'native']) {
 }
 ports.sourceComposition = false;
 input = false;
-// Pressed on the page behind typed input, it waits its turn; that input not landing, it is not
-// made, and that is said.
+// Behind typed input it waits its turn; that input not landing, it is not made, and that is said.
 {
     const count = queries.length;
-    document.activeElement = ports.frame;
     owner.continuation.begin('1', '1');
     operation = copy();
     owner.interrupt('pointer');
     await operation;
-    document.activeElement = null;
     assert.equal(queries.length, count);
     assert.match(messages.at(-1), /was not done/);
 }
@@ -237,13 +233,16 @@ for (const variant of ['document', 'composition', 'invalid']) {
     ports.current = { ...ports.current, document: '2' };
     ports.sourceComposition = false;
 }
-// Escape ends the continuation, its input kept.
-assert(q.begin('2', '1'));
-assert(q.append('safe'));
-bridge.pending(win, 'cancel');
-assert(!q.active);
-assert.equal(q.recovery, 'safe');
-q.recovery = '';
+// Escape, and the page's field leaving focus, end the continuation, its input kept.
+for (const end of ['cancel', 'blurred']) {
+    assert(q.begin('2', '1'));
+    assert(q.append('safe'));
+    if (end === 'cancel') bridge.pending(win, 'cancel');
+    else bridge.blurred(win);
+    assert(!q.active);
+    assert.equal(q.recovery, 'safe');
+    q.recovery = '';
+}
 console.log(
-    'PASS real continuation input owner: the page hands typed text and a bounded, normalized paste over the bridge; no stale dispatch, another window, document or source composition refuses with earlier input retained; Escape ends it',
+    'PASS real continuation input owner: the page hands typed text and a bounded, normalized paste over the bridge; no stale dispatch, another window, document or source composition refuses with earlier input retained; Escape and leaving the field end it',
 );
