@@ -304,16 +304,120 @@ pages install lazily, only under a separately designed authority rule. What
   for input rather than finished before it.
 - *Mark units.* Kind 5, one per page with marks: each problem's code, severity, page-relative box
   and source range relative to the page. Marks grant no authority.
-- *Remaining whole-story stages.* Shared text and per-paragraph lists in place of story-wide arrays;
-  prefix sums in the line-flow engine; the graph kept across prepares; per-page scene and
-  serialization comparison across several stories; the SVG writer and packet units made per page
-  without a growing buffer; the worker's queried indexes built per page; change-only installation.
+- *Whole-story stages:* [a letter's cost free of the document's length](#a-letters-cost-free-of-the-documents-length).
 
 **Owner:**
 `app/publication_compile.c`, `app/native_publication.c`, `app/native_publication_output.c`,
 `app/native_snapshot.js`. **Acceptance:**
 the [visual-first targets](EDITOR_PERFORMANCE.md#visual-first-endpoint-definitions) on the frozen
 fixtures, with cold equality kept.
+
+### A letter's cost free of the document's length
+
+A letter that keeps its lines is proved to change one paragraph and one page
+([PUBLISHING](PUBLISHING.md#the-paragraph-local-edit)), but each stage then makes its tables for the
+whole story again. At 256 pages with two in view, one letter takes the native worker 366 M
+instructions and about 180 ms, and allocates 223 MB; at 16 pages 31 M, 9 ms and 19 MB. The growth is
+about a hundred loops, the largest a twentieth of it, so it is the tables that must go. The
+[targets](EDITOR_PERFORMANCE.md#responsiveness) are in time on the screen; these figures are the
+worker's processor time alone.
+
+**Design:** two persistent sequences replace the story-wide arrays. An edit makes new leaves for what
+it changed and the path above them; the rest is the last publication's, shared. A node is never
+written once published and points to no request, graph or realization: readers are given those.
+
+- *Paragraphs.* An entry per paragraph refers to its records of each stage, numbered from the
+  paragraph's own start, as most stages keep them already. A node sums its entries' bytes, items,
+  glyphs, clusters and lines, so a record's number in the story is the sums before it plus its own.
+  It also sums what is asked of the whole story: whether it holds maths, a decoration, a soft hyphen,
+  a reference, or text needing a release family.
+- *Pages.* An entry per page has its state (exact, pending with paint, or blank); its *placement*,
+  always this revision's: lines, frames and boxes; its *records*, absent while pending: display,
+  regions, cells and signatures; and its *shown units*, which a pending page has from an earlier
+  publication. Nodes sum placed lines and held records apart.
+- `src/blocks.h` is such a sequence, used by the syntax tree. It sums three numbers and needs more.
+
+**Steps.** Each lands alone, equal to the full recomputation, and makes a letter cheaper by itself.
+The share is of the growth in processor time; the expected time is a letter's at 256 pages once the
+step has landed, on the machine that takes 180 ms now. A step that has landed shows instead what a
+letter at the end of numbered prose measured, in the worker's instructions at 16, 100 and 256 pages,
+before and after it.
+
+| Step | Share | Expected | Main risk |
+| --- | --- | --- | --- |
+| 1. The place a source position has in the text is read from the end, past every paragraph whose reach rules it out, not from every mapping (`litryn_text_source_position`) | 3 % | Landed: 31.0, 182.9 and 366.4 to 29.1, 170.8 and 335.7 M (−6, −7 and −8 %) | mappings out of source order: held to the reading of every mapping in `test_text_itemize.c` |
+| 2. The paragraph sequence, under the line composer's results: composition, justification, scaling, tracking, protrusion | 13 % | 152 ms | readers that index lines directly |
+| 3. Itemization, breaks, shaping, hyphenation, realized text, faces, and the questions asked of the whole story | 22 % | 113 ms | a sum missing one kind of text |
+| 4. After exact pages land: the page sequence, under the reply's directory and the units kept between replies | 18 % | 82 ms | a page's state changes while its records do not |
+| 5. Line and glyph geometry, flow and display | 14 % | 57 ms | a number left absolute is wrong only after an edit before it |
+| 6. The scene, and the capture's own tables | 8 % | 43 ms | paint order |
+| 7. Regions, cells, targets and semantic lists | 9 % | 27 ms | records that name each other across paragraphs: a note and its mark, a link over two |
+
+The rest, an eighth, is the graph and loops too small to list. At 100 pages the last line is about
+12 ms, against about 60 now. The sequence of step 2 is first compared with arrays copied with their
+tail moved, which change fewer readers but stay proportional to length; the comparison decides.
+
+**Memory at 256 pages:** the session holds 678 MB idle, and a letter's peak is 85 MB above that. The
+records are most of it and stay as they are. The nodes add about 2 MB. A letter's allocation and peak
+should fall to a few megabytes, which the [capacity requirement](EDITOR_PERFORMANCE.md#capacity) asks
+of every edit; the last whole publication, kept beside a stopped one, goes with step 4.
+
+**A step is stopped, and the plan reconsidered before the next,** when it gives less than half its
+share; when idle memory at 256 pages rises by more than 2 %, or compiling takes more than 1 % longer;
+when a key at 16 pages is dearer; or when an oracle would have to be weakened.
+
+**Objections, and what they changed:**
+
+- *A pending page is placed but shows another publication's paint.* The entry has the parts and the
+  state above, and two entries are compared by the state too.
+- *The number of a region or cell depends on which pages are exact.* Placed and held sums are apart,
+  and a held number never passes between publications without its page.
+- *A page's lines are not one range: columns, notes, repeated rows.* The entry lists its line ranges,
+  each from the page's first line, with notes counted by a sum of their own. A letter changes none. A
+  line added moves later pages in any case; in a table it also changes the pages repeating its rows.
+- *Reading order is a rank over the whole story.* It becomes a rank in the page plus a sum.
+- *A page reads past its own lines: its first line's signature takes the end of the paragraph before.*
+  The proof names the page after a changed paragraph's last one too, and its lines are proved against
+  their old places.
+- *A shared node proves equality, an unshared one nothing.* The reply compares the contents of every
+  entry that differs.
+- *A completion writes in place today.* It makes new entries and a new root; the old root stays until
+  the page has installed the new one, and a cancelled completion drops its own. A pending entry refers
+  to the last records its page had, which only matching may read.
+- *Exact pages stop records, not composition.* Accepted: a key that adds a page still places every
+  later one, about 3 M instructions a page, and no step here shortens that: that is
+  [its own design](#the-page-in-view-before-the-rest-is-placed). Nor does any shorten a key in one very
+  long paragraph, which is the line composer's.
+- *The costliest readers should come last, and PDF and facts need no sequence.* The order above; those
+  two read every page and get an iterator.
+
+**Acceptance:** per step, records visited for a letter equal at two document lengths in a permanent
+test; every sequence equal to the cold build's, record by record, under verify and over the edit
+sweep, with pending pages before, between and after exact ones, through a completion and a cancelled
+one; each allocation failing in turn while nodes are shared with the publication on screen.
+
+### The page in view before the rest is placed
+
+A key that adds a line or a page moves every later page. With exact pages the later ones' records are
+left out, but the whole text is still composed and placed before the answer: about 3 M instructions a
+page, so some 0.7 G at 256 pages, felt as a stop each time a page fills.
+
+**Design:** place up to the page in view, answer, then place the rest. A page not yet reached has a
+state of its own, *not placed*: pending promises a page's exact number and lines, which this cannot.
+Until the rest is placed, the last publication's page count and later pages stay, marked so, and the
+scroll height does not jump. Such a page grants no edit; Show on Page and page numbers wait for it. A
+completion continues the placement before the records, and output and Find wait for both.
+
+**Where the page in view reads later ones, everything is placed first,** decided from the document and
+counted: `\page-count`; a reference to a later page, with `\contents` before the text; endnotes; a
+balanced last frame; a note's mark that moved; a story placed by the page count; sides under a
+binding; a later story that raises an earlier one's stop; a page ending inside a chain of
+`keep-with-next` or a table. Text that moves under the caret afterwards is worse than a later answer.
+
+**Owner:** `src/text_layout.c`, `app/native_publication_flow.c`, with the page table and sections.
+**Acceptance:** every page shown early equals the whole placement's page or was marked as not final,
+over every example and the edit sweep; the key's work for a page in view equal at two document
+lengths.
 
 ### Further compositing
 

@@ -127,6 +127,8 @@ const facade = (s: ReturnType<typeof createSessionState>, command: unknown) => (
     disconnected: false,
     wantedRender: false,
     pending: s.state.pending,
+    following: s.state.following,
+    follow() {},
     sourceBoundary: 0,
     settled: () => settled(s),
     waitSlot: () => untilSlot(s),
@@ -174,6 +176,21 @@ async function reading(s: Session, revision: number) {
     await pause(60);
 }
 
+/** Edits as the page sends them. */
+const sending = ({ win, target }: Page) => ({
+    /** A key: handed over while the editor says so, else submitted. */
+    type(text: string, action = 0) {
+        const bridge = window.litrynEditorFrame!;
+        if (bridge.continuing(win) || bridge.settling(win))
+            bridge.pending(win, action ? 'action' : 'text', action || text);
+        else void bridge.submit(win, target(), action, text, true);
+    },
+    /** A paste, a line break or a deletion by word, submitted. */
+    submit(text: string, action = 0, word = false) {
+        void window.litrynEditorFrame!.submit(win, target(), action, text, !!action, word);
+    },
+});
+
 /** The page with its completion in flight, or with `quiet` nothing in flight. */
 export async function completing(commandsOver = noCommands, quiet = false) {
     const landed: string[] = [],
@@ -217,20 +234,19 @@ export async function completing(commandsOver = noCommands, quiet = false) {
         commands,
         input,
         win,
+        target,
         bridge: window.litrynEditorFrame!,
-        // An edit as the page sends it: handed over while the editor says so, else submitted.
-        type(text: string, action = 0) {
-            const bridge = window.litrynEditorFrame!;
-            if (bridge.continuing(win) || bridge.settling(win))
-                bridge.pending(win, action ? 'action' : 'text', action || text);
-            else void bridge.submit(win, target(), action, text, true);
-        },
+        ...sending(page),
         read: () => reading(s, shown.revision),
+        // Nothing typed waits any longer.
+        async rest() {
+            for (let i = 0; i < 40 && (i < 4 || input.continuation.open); ++i) await pause(20);
+        },
         // The completion answered, then every page that brings.
         async end() {
             held.reply();
             s.state.busy = false;
-            for (let i = 0; i < 40 && (i < 4 || input.continuation.open); ++i) await pause(20);
+            await this.rest();
         },
     };
 }

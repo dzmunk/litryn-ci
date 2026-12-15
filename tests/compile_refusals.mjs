@@ -619,6 +619,32 @@ try {
         located(2, 1, 'Lua setup refused'),
         '--evaluate',
     );
+    // What text cannot hold where it is written, at its bytes.
+    await refuses(
+        'empty-paragraph-in-heading',
+        '\\paginate(s){\n\\heading{One\\blankline}\n}\n',
+        3,
+        located(2, 13, 'this does not belong here'),
+    );
+    // A heading with no text keeps its number and has no contents entry or bookmark.
+    {
+        const input = await file(
+            'empty-heading.litryn',
+            '\\style(for: \\heading(level: 1), numbering: "{n}")\n\\paginate(s){\\contents\n\n' +
+                '\\heading{One}\n\n\\heading{}\n\n\\heading{Three}\n}\n',
+        );
+        const output = path.join(directory, 'empty-heading.pdf');
+        const made = compile(input, '-o', output, '--pdf-uncompressed');
+        assert.equal(made.status, 0, made.stderr);
+        const pdf = await fs.readFile(output, 'latin1');
+        const titles = [...pdf.matchAll(/\/Title <FEFF([0-9A-F]+)>/g)].map(([, hex]) =>
+            hex.replace(/.{4}/g, (unit) => String.fromCharCode(parseInt(unit, 16))),
+        );
+        assert.deepEqual(titles, ['1 One', '3 Three']);
+        // Lines of text: the contents' two and the three headings', the empty one its number.
+        const lines = new Set(pdfGlyphs(await fs.readFile(output)).map((glyph) => glyph.y));
+        assert.equal(lines.size, 5);
+    }
 
     // A negative page width is a value its option does not take, at the value: the page stands
     // in left out with it, one problem.

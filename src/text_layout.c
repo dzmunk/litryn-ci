@@ -1371,9 +1371,10 @@ static litryn_result frame_vertical_intrinsic(void *user,
     }
     if (!q->fragment)
     {
-        *out = (litryn_paragraph_vertical_certificate){
-            .certified = true,
-            .vertical = {.above = strut.above_baseline, .below = strut.below_baseline}};
+        *out = (litryn_paragraph_vertical_certificate){.certified = true,
+                                                       .vertical = {.above = strut.above_baseline,
+                                                                    .below = strut.below_baseline,
+                                                                    .ascent = strut.ascent}};
         return LITRYN_OK;
     }
     const litryn_shaped_fragment *fragment = q->fragment;
@@ -1812,6 +1813,65 @@ static litryn_result marker_floor(frame_composition *f, const litryn_text_layout
         floor.above_baseline > strut->above_baseline ? floor.above_baseline : strut->above_baseline;
     strut->below_baseline =
         floor.below_baseline > strut->below_baseline ? floor.below_baseline : strut->below_baseline;
+    return LITRYN_OK;
+}
+
+/* An empty paragraph's line, and an empty body's number's or label's, is as deep as one line of
+ * the text typed there: its strut takes the extents of its font's face, which a leading less than
+ * them leaves to the glyphs of a line with text. */
+static litryn_result empty_floor(frame_composition *f, const litryn_text_layout_request *q,
+                                 const litryn_text_itemization_view *iv, size_t paragraph)
+{
+    const litryn_text_paragraph *p = &iv->paragraphs[paragraph];
+    if ((p->kind != LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY && !p->transient) || p->object ||
+        !q->face_metrics)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_typography_context *context =
+        litryn_typography_context_at(iv->typography, p->context);
+    if (!context)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_typography_values *v = context->values;
+    const litryn_typesetting_scalar space = {
+        .value = ' ', .kind = LITRYN_TEXT_ITEM_TEXT, .logical_length = 1};
+    litryn_typesetting_font_request request = {.key = {.family = v->font_family,
+                                                       .language = v->language,
+                                                       .size = v->font_size,
+                                                       .weight = v->weight,
+                                                       .width = v->width,
+                                                       .style = v->style},
+                                               .utf8 = (const unsigned char *)" ",
+                                               .logical_start = p->logical_start,
+                                               .logical_length = 1,
+                                               .scalars = &space,
+                                               .scalar_count = 1};
+    FRAME_TRY(litryn_typography_get_text(iv->typography, v->font_family, &request.family));
+    FRAME_TRY(litryn_typography_get_text(iv->typography, v->language, &request.language));
+    litryn_typesetting_font font = {0};
+    FRAME_TRY(q->resolve_font(q->font_user, &request, &font));
+    /* A face standing in sets no line's height (line geometry). */
+    if (!font.found || (font.face.value & LITRYN_TYPESETTING_FACE_STANDS_IN))
+    {
+        return LITRYN_OK;
+    }
+    litryn_typesetting_face_metrics m = {0};
+    FRAME_TRY(q->face_metrics(q->face_metrics_user, font.face, &m));
+    if (!m.units_per_em || m.ascent < 0 || m.descent < 0)
+    {
+        return LITRYN_OK;
+    }
+    litryn_layout_unit size, ascent, descent;
+    FRAME_TRY(litryn_layout_from_length(v->font_size, &size));
+    FRAME_TRY(litryn_layout_scale_design(m.ascent, size, m.units_per_em, &ascent));
+    FRAME_TRY(litryn_layout_scale_design(m.descent, size, m.units_per_em, &descent));
+    litryn_line_geometry_strut *strut = &f->struts[paragraph];
+    strut->above_baseline = ascent > strut->above_baseline ? ascent : strut->above_baseline;
+    strut->below_baseline = descent > strut->below_baseline ? descent : strut->below_baseline;
+    strut->ascent = ascent;
+    strut->descent = descent;
     return LITRYN_OK;
 }
 
@@ -2469,6 +2529,7 @@ static litryn_result frame_setup(frame_composition *f, const litryn_linebreak_re
                                                             .logical_length = p->logical_length,
                                                             .base_level = p->base_level};
         FRAME_TRY(q->strut(q->strut_user, &request, &f->struts[i]));
+        FRAME_TRY(empty_floor(f, q, &items, i));
         FRAME_TRY(marker_floor(f, q, &shaped, breaks, i));
         if (f->first_metrics)
         {
@@ -5366,6 +5427,11 @@ shaping:
         phase(q, &r, LITRYN_TEXT_LAYOUT_COMPOSE);
         context.cap_lines = q->frames ? frames.flow.cap_lines : NULL;
         context.cap_count = q->frames ? frames.flow.cap_count : 0;
+        /* Shaping signs what it reads of a paragraph; hyphenation's word rules and the packs at
+         * hand it does not, and the plans read the candidates they give. */
+        litryn_typesetting_report planned = shape;
+        planned.front = hyphens.work.front;
+        planned.back = hyphens.work.back;
         /* Value identity of the immutable product environment. Shape/run keys,
          * candidates and paragraph inputs are compared independently by the store. */
         litryn_paragraph_optimizer_request oq = {
@@ -5383,7 +5449,7 @@ shaping:
             .reuse_verify = q->verify_reuse,
             /* The composition keeps a patch from the one the display it reads was made from. */
             .reuse_reach = litryn_text_display_composition(q->previous),
-            .shaped = &shape,
+            .shaped = &planned,
             .reuse_identity = (const unsigned char *)reuse_identity,
             .reuse_identity_length = sizeof(reuse_identity),
             .hyphenation = hyphens.result,

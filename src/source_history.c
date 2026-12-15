@@ -22,6 +22,9 @@ struct litryn_source_history_entry
      * newest one, whose text it continues. */
     litryn_source_history_entry *next;
     bool join;
+    /* The places just before and just after the step (litryn_source_history_places). */
+    bool held[2];
+    litryn_source_history_place places[2];
 };
 
 struct litryn_source_history
@@ -532,6 +535,11 @@ litryn_result litryn_source_history_prepare_typed(litryn_source_history *h,
             step->before =
                 i == 0 ? (join ? top->before : h->info.content) : h->next_content + i - 1;
             step->after = h->next_content + i;
+            if (i == 0 && join)
+            {
+                step->held[0] = top->held[0];
+                step->places[0] = top->places[0];
+            }
             *link = step;
             link = &step->next;
         }
@@ -644,6 +652,8 @@ litryn_source_history_prepare_deleted(litryn_source_history *h, const litryn_sou
     e->command = command;
     e->before = top->before;
     e->after = h->next_content;
+    e->held[0] = top->held[0];
+    e->places[0] = top->places[0];
     e->evict = evict;
     e->join = true;
     *out = e;
@@ -777,4 +787,48 @@ void litryn_source_history_replay_accept(litryn_source_history *h, bool redo)
     {
         h->info.content = h->entries[--h->info.cursor]->before;
     }
+}
+
+void litryn_source_history_places(litryn_source_history *h, litryn_u64 content,
+                                  const litryn_source_history_place *before,
+                                  const litryn_source_history_place *after)
+{
+    if (!h || !h->info.cursor || h->info.cursor != h->info.steps || h->info.content == content)
+    {
+        return;
+    }
+    size_t at = h->info.cursor - 1;
+    litryn_source_history_entry *e = h->entries[at];
+    e->held[1] = after != NULL;
+    e->places[1] = after ? *after : (litryn_source_history_place){0};
+    /* Back over the steps of one typed edit to its first. */
+    while (at && !e->join && e->before != content)
+    {
+        litryn_source_history_entry *prior = h->entries[--at];
+        const litryn_source_edit *last = &prior->forward[prior->count - 1];
+        prior->held[1] = e->held[0] = true;
+        prior->places[1] = e->places[0] = (litryn_source_history_place){
+            last->start + last->insert_length, 0, after ? after->tag : 0};
+        e = prior;
+    }
+    if (!e->join)
+    {
+        e->held[0] = before != NULL;
+        e->places[0] = before ? *before : (litryn_source_history_place){0};
+    }
+}
+
+bool litryn_source_history_replay_place(const litryn_source_history *h, bool redo,
+                                        litryn_source_history_place *out)
+{
+    if (!h || !out || (redo ? h->info.cursor == h->info.steps : !h->info.cursor))
+    {
+        return false;
+    }
+    const litryn_source_history_entry *e = h->entries[redo ? h->info.cursor : h->info.cursor - 1];
+    if (e->held[redo])
+    {
+        *out = e->places[redo];
+    }
+    return e->held[redo];
 }

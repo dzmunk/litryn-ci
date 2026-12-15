@@ -457,13 +457,21 @@ litryn_result litryn_native_scene_child(const litryn_native_scene *s, size_t sto
     return LITRYN_OK;
 }
 
+/* The cells the scene's stops are of. */
+static size_t cell_count(const litryn_native_scene *s)
+{
+    return s->borrowed ? ((const child *)s->children.data)->edit.count : s->cells.length;
+}
+
 litryn_result litryn_native_scene_stop(const litryn_native_scene *s, litryn_inspection_identity id,
                                        size_t global, litryn_native_scene_ref *out)
 {
-    REQUIRE(s && out && identity(id, s->identity) && global / 2 < s->cells.length);
+    REQUIRE(s && out && identity(id, s->identity) && global / 2 < cell_count(s));
     litryn_native_edit_stop checked;
     TRY(litryn_native_edit_stop_get(s->interaction, id, global, &checked));
-    litryn_native_scene_ref ref = ((const litryn_native_scene_ref *)s->cells.data)[global / 2];
+    litryn_native_scene_ref ref =
+        s->borrowed ? (litryn_native_scene_ref){0, global / 2}
+                    : ((const litryn_native_scene_ref *)s->cells.data)[global / 2];
     const child *c = &((const child *)s->children.data)[ref.story];
     ref.local = 2 * ref.local + global % 2;
     TRY(litryn_native_edit_stop_get(c->owner->interaction.geometry, c->edit.identity, ref.local,
@@ -482,17 +490,21 @@ litryn_result litryn_native_scene_locate_stop(const litryn_native_scene *s,
     TRY(litryn_native_edit_stop_get(c->owner->interaction.geometry, c->edit.identity, ref.local,
                                     &checked));
     const litryn_native_scene_ref *cells = s->cells.data;
-    for (size_t i = 0; i < s->cells.length; ++i)
+    const size_t count = cell_count(s);
+    size_t i = s->borrowed ? ref.local / 2 : 0;
+    while (!s->borrowed && i < count &&
+           (cells[i].story != ref.story || cells[i].local != ref.local / 2))
     {
-        if (cells[i].story == ref.story && cells[i].local == ref.local / 2)
-        {
-            const size_t global = i * 2 + ref.local % 2;
-            TRY(litryn_native_edit_stop_get(s->interaction, id, global, &checked));
-            *out = global;
-            return LITRYN_OK;
-        }
+        ++i;
     }
-    return LITRYN_ERROR_INVALID_ARGUMENT;
+    if (i >= count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const size_t global = i * 2 + ref.local % 2;
+    TRY(litryn_native_edit_stop_get(s->interaction, id, global, &checked));
+    *out = global;
+    return LITRYN_OK;
 }
 
 static litryn_result lookup(const litryn_native_scene *s, litryn_inspection_identity id,

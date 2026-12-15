@@ -345,11 +345,20 @@ static int cross_range_oracle(const char *filename, const char *answers)
                 CHECK(got == 999 && visits == 999 && actual[0] == 777);
             if (rows)
             {
-                fprintf(rows, "%zu %zu %u %zu %zu", a, b, (unsigned)status, valid ? n : 0,
-                        valid ? visits : 0);
-                if (valid)
-                    for (size_t i = 0; i < n; ++i)
-                        fprintf(rows, " %zu", expected[i]);
+                /* What a page's reader answers: the range to where the focus clamps. */
+                litryn_native_edit_hit end;
+                const litryn_result clamped = litryn_native_edit_clamp(owner, id, a, b, &end);
+                CHECK(!valid || (clamped == LITRYN_OK && end.stop.id == b));
+                status = clamped == LITRYN_OK
+                             ? litryn_native_edit_range(owner, id, a, end.stop.id,
+                                                        (litryn_inspection_scratch){scratch, 32},
+                                                        actual, 32, &got, &visits)
+                             : clamped;
+                const size_t answered = status == LITRYN_OK ? got : 0;
+                fprintf(rows, "%zu %zu %u %zu %zu", a, b, (unsigned)status, answered,
+                        status == LITRYN_OK ? visits + end.visits : 0);
+                for (size_t i = 0; i < answered; ++i)
+                    fprintf(rows, " %zu", actual[i]);
                 fputc('\n', rows);
             }
             ++cases;
