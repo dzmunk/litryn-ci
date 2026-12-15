@@ -17,7 +17,6 @@ import {
     installationEnded,
     frameTiming,
     markEditable,
-    openingScroll,
     type Publication,
 } from './publication_state';
 import { revealShell } from './shell_reveal';
@@ -170,7 +169,7 @@ function stillCurrent(p: Publication, { controller, association, url }: Attempt)
     );
 }
 
-/** Commits the staged publication in the shown frame (`openingScroll`). */
+/** Commits the staged publication in the shown frame at its scroll position. */
 function commit(
     p: Publication,
     { url, association, observation }: Attempt,
@@ -179,7 +178,8 @@ function commit(
     win: Window,
 ) {
     const { state, deps } = p;
-    const [x, y] = openingScroll(p, url),
+    const x = win.scrollX,
+        y = win.scrollY,
         focused = documentFocused(p);
     state.adoptingFrame = true;
     try {

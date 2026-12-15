@@ -436,12 +436,7 @@ static void packet_text(writer *w, const litryn_native_html_parts *native, bool 
         }
         else if (kept && w->pieces && kept->external && !w->skip)
         {
-            /* An empty unit, a pending page's packet head, is no piece: one would stand where the
-             * next unit starts. */
-            if (!count)
-            {
-            }
-            else if (count > w->cap - at(w) - w->skipped)
+            if (count > w->cap - at(w) - w->skipped)
             {
                 w->status = LITRYN_ERROR_LIMIT;
             }
@@ -1203,6 +1198,14 @@ static void unit_end(writer *w)
     unit_begin(w);
 }
 
+/* Whether an owner's origins are source positions: authored text's and source trivia's. A
+ * generated origin is none (semantic_flow.h): a unit writes it as it is, never relative to its
+ * chunk's source base, which it takes no part in. */
+static bool positioned(litryn_flow_domain domain)
+{
+    return domain == LITRYN_FLOW_AUTHORED || domain == LITRYN_FLOW_SOURCE_TRIVIA;
+}
+
 typedef struct chunk_bases
 {
     litryn_u64 source;
@@ -1243,7 +1246,9 @@ static chunk_bases chunk_bases_of(const litryn_evaluated_snapshot *v, size_t c, 
             const litryn_text_mapping m = litryn_text_mapping_at(&v->records, &at, i);
             const litryn_u64 start =
                 (litryn_u64)m.origin.start + (litryn_u64)(m.origin.length ? shift : 0);
-            b.source = start < b.source && !m.origin.source_entry ? start : b.source;
+            b.source = start < b.source && !m.origin.source_entry && positioned(m.owner.domain)
+                           ? start
+                           : b.source;
             b.occurrence = m.owner.occurrence < b.occurrence ? m.owner.occurrence : b.occurrence;
             b.construction =
                 m.owner.construction < b.construction ? m.owner.construction : b.construction;
@@ -1336,9 +1341,9 @@ static void chunk_data(writer *w, const litryn_evaluated_snapshot *v,
         raw(w, ",");
         /* An included file's text has no range of this document's bytes (LANGUAGE §7). */
         const bool foreign = m.source.origin.source_entry != 0;
-        integer(w, foreign ? 0
-                           : (litryn_u64)m.source.origin.start +
-                                 (litryn_u64)(m.source.origin.length ? w->shift : 0) - b->source);
+        const litryn_u64 start =
+            (litryn_u64)m.source.origin.start + (litryn_u64)(m.source.origin.length ? w->shift : 0);
+        integer(w, foreign ? 0 : positioned(m.source.owner.domain) ? start - b->source : start);
         raw(w, ",");
         integer(w, foreign ? 0 : (litryn_u64)m.source.origin.length);
         raw(w, ",");
@@ -1453,7 +1458,9 @@ static bool chunk_equal(const litryn_evaluated_snapshot *x, const chunk_range *x
                 s->owner.construction - xb.construction !=
                     t->owner.construction - yb.construction ||
                 s->context - xb.context != t->context - yb.context ||
-                (litryn_u64)s->origin_base - xb.source != (litryn_u64)t->origin_base - yb.source)
+                (positioned(s->owner.domain) ? (litryn_u64)s->origin_base - xb.source !=
+                                                   (litryn_u64)t->origin_base - yb.source
+                                             : s->origin_base != t->origin_base))
             {
                 return false;
             }
@@ -1489,8 +1496,10 @@ static bool chunk_equal(const litryn_evaluated_snapshot *x, const chunk_range *x
             m->source.owner.construction - xb.construction !=
                 n->source.owner.construction - yb.construction ||
             m->source.context - xb.context != n->source.context - yb.context ||
-            (litryn_u64)m->source.origin.start - xb.source !=
-                (litryn_u64)n->source.origin.start - yb.source ||
+            (positioned(m->source.owner.domain)
+                 ? (litryn_u64)m->source.origin.start - xb.source !=
+                       (litryn_u64)n->source.origin.start - yb.source
+                 : m->source.origin.start != n->source.origin.start) ||
             m->source.origin.length != n->source.origin.length ||
             m->source.generated_start != n->source.generated_start ||
             m->source.generated_length != n->source.generated_length)
@@ -2401,8 +2410,7 @@ static void svg_write(writer *w, const litryn_native_html_parts *native)
     {
         const size_t page = i / 2;
         const unsigned char *paint = native->external_paint[page];
-        /* An empty paint, a blank page's, is no piece: one would stand where a unit starts. */
-        if (!paint || !native->external_paint_lengths[page])
+        if (!paint)
         {
             continue;
         }
@@ -2530,8 +2538,7 @@ static void directory_write(writer *w, const litryn_native_html_parts *native, s
 /* The page table (PUBLISHING "Update transport"): big-endian u64 page count and
  * base generation (0: the publication completes no partial one), then per page a u64 state word
  * and the 32-byte digest of its mark unit (zero: no marks). A page is exact (bit 0) unless it is
- * pending, and blank (bit 2: pending with no paint, an empty page of its size)
- * (litryn_native_html_parts.page_states). */
+ * one of the last pending_pages. */
 static size_t page_table_write(writer *w, const litryn_native_html_parts *native)
 {
     const size_t pages = native->page_spans ? native->page_span_count / 2 : native->pages;
@@ -2546,9 +2553,7 @@ static size_t page_table_write(writer *w, const litryn_native_html_parts *native
     unsigned char page[40] = {0};
     for (size_t i = 0; i < pages; ++i)
     {
-        const unsigned state =
-            native->pending_pages && native->page_states ? native->page_states[i] : 0u;
-        page[7] = (unsigned char)((state & 1u ? 0u : 1u) | (state & 2u ? 4u : 0u));
+        page[7] = pages - i > native->pending_pages;
         append(w, page, sizeof(page));
     }
     return sizeof(head) + pages * sizeof(page);

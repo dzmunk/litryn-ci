@@ -121,4 +121,4 @@ export const commandOptions: Readonly<Record<string, readonly string[]>> = Objec
     "verbatim": ["baseline-shift", "caps", "color", "discretionary-ligatures", "figure-spacing", "figures", "font-family", "font-size", "font-weight", "font-width", "fractions", "horizontal-scale", "indent-after", "italic", "kerning", "language", "ligatures", "math-font", "ordinals", "overline", "overprint", "slant", "strike", "swash", "text-stroke", "tracking", "underline", "vertical-scale"],
 });
 
-export const builtInColours: readonly string[] = Object.freeze(["black", "white", "paper", "registration"]);
+export const builtInColours: readonly string[] = Object.freeze(["black", "white", "paper", "registration", "red", "green", "blue", "cyan", "magenta", "yellow", "gray"]);

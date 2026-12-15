@@ -439,6 +439,29 @@ void litryn_native_edit_capture_destroy(litryn_native_edit_capture *v)
     }
 }
 
+bool litryn_native_edit_sources_equal(const litryn_native_edit_capture *a,
+                                      const litryn_native_edit_capture *b, size_t count)
+{
+    if (a->stop_count < count || b->stop_count < count)
+    {
+        return false;
+    }
+    litryn_native_edit_source_reader x = {.capture = a};
+    litryn_native_edit_source_reader y = {.capture = b};
+    for (size_t i = 0; i < count; ++i)
+    {
+        litryn_native_edit_source p;
+        litryn_native_edit_source q;
+        if (litryn_native_edit_source_read(&x, i, &p) != LITRYN_OK ||
+            litryn_native_edit_source_read(&y, i, &q) != LITRYN_OK || p.position != q.position ||
+            p.affinity != q.affinity)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* The capture's stop sources as it makes them: the stops of a line it builds are staged, then
  * kept as that line's chunk when the line ends; a passed page's are its last capture's segments,
  * placed. Segments are cut at every line, so a page's stops are whole segments. */
@@ -1804,10 +1827,6 @@ litryn_result litryn_native_edit_capture_create(
     for (size_t page = 0; page < d.exact_pages; ++page)
     {
         const litryn_glyph_geometry_page *g = &d.pages[page];
-        if (!litryn_text_display_page_exact(&d, page))
-        {
-            continue;
-        }
         if (fast && reuse->pages[page] != SIZE_MAX)
         {
             size_t count = 0;
@@ -2031,21 +2050,6 @@ litryn_result litryn_native_edit_capture_create(
         }
         const size_t line_cells = cells.length;
         const litryn_glyph_geometry_line *physical = &d.lines[line_id];
-        if (!litryn_text_display_page_exact(&d, physical->page))
-        {
-            /* A pending page between exact ones: no cells, regions or gaps. */
-            r = regions_after(&reader, in.region_count, physical->page, &region);
-            const size_t end =
-                d.pages[physical->page].first_line + d.pages[physical->page].line_count;
-            while (gaps && gap_cursor < gaps->placements.length &&
-                   ((const litryn_native_gap_placement *)gaps->placements.data)[gap_cursor].line <
-                       end)
-            {
-                ++gap_cursor;
-            }
-            line_id = end - 1;
-            continue;
-        }
         if (reuse && reuse->pages[physical->page] != SIZE_MAX &&
             line_id == d.pages[physical->page].first_line)
         {
@@ -3192,6 +3196,16 @@ static bool moved(size_t now, size_t was, deltas *d, size_t kind)
     return now - was == d->by[kind];
 }
 
+/* Whether a supplier's origin and the previous one's are alike: a source position (authored, or
+ * source trivia) moved by the line's one source delta; a generated one, which is no source
+ * position and stays 0 wherever the text moves (semantic_flow.h), the same. */
+static bool origin_moved(const litryn_text_supplier *u, size_t now, size_t was, deltas *d)
+{
+    return u->owner.domain == LITRYN_FLOW_AUTHORED || u->owner.domain == LITRYN_FLOW_SOURCE_TRIVIA
+               ? moved(now, was, d, 3)
+               : now == was;
+}
+
 /* Whether mapping target g and the previous one, h, are alike: moved by one delta (edit target),
  * of one kind, their authorities moved by one delta (authority) and of one kind. An inline
  * object's stops are its construct's two ends, so its whole origin moves by the line's source
@@ -3302,7 +3316,8 @@ static bool same_item_records(const litryn_evaluated_snapshot *s, const litryn_f
         const litryn_text_supplier *us = &s->records.suppliers[a->supplier + x->supplier];
         const litryn_text_supplier *vs = &ps->records.suppliers[b->supplier + y->supplier];
         if (!same_supplier(s, us, ps, vs, d) ||
-            !moved(us->origin_base + x->origin_start, vs->origin_base + y->origin_start, d, 3) ||
+            !origin_moved(us, us->origin_base + x->origin_start, vs->origin_base + y->origin_start,
+                          d) ||
             !same_target(t, pt, mx[a->mapping + u->first_mapping + m],
                          my[b->mapping + v->first_mapping + m], d))
         {
@@ -3357,7 +3372,8 @@ static bool same_items(const litryn_evaluated_snapshot *s, const litryn_forward_
         {
             const litryn_text_supplier *u = &x->suppliers[a->supplier + q];
             const litryn_text_supplier *v = &y->suppliers[b->supplier + q];
-            if (!same_supplier(s, u, ps, v, d) || !moved(u->origin_base, v->origin_base, d, 3))
+            if (!same_supplier(s, u, ps, v, d) ||
+                !origin_moved(u, u->origin_base, v->origin_base, d))
             {
                 return false;
             }
@@ -3527,8 +3543,7 @@ litryn_result litryn_line_moves_create(litryn_allocator a, const litryn_render_f
              ++k)
         {
             const size_t ml = candidates[k];
-            /* A pending line holds no records to prove. */
-            if (ml >= o.exact_lines || !litryn_text_display_line_exact(&o, ml) ||
+            if (ml >= o.line_count ||
                 (k && (ml == candidates[0] || (k == 2 && ml == candidates[1]))))
             {
                 continue;
@@ -3622,7 +3637,8 @@ litryn_result litryn_line_moves_add_pages(const litryn_render_frame *frame,
  * positions) and the proof's (target, authority). With ranges (an index assembled from chunks),
  * they stand as the range of the last index's segment holding them, joined to the range before
  * when it continues it, unread but for their kinds; else they are copied into cells. Its stops'
- * sources move with it. *passed false: nothing added, the line is built. */
+ * sources move with it; a line it gave no cells passes with none. *passed false: nothing added,
+ * the line is built. */
 static litryn_result pass_line(const litryn_text_display_view *d, const litryn_inspection_reuse *u,
                                size_t li, size_t *visits, size_t limit, litryn_vector *cells,
                                litryn_vector *ranges, source_builder *src, litryn_allocator share,
@@ -3678,7 +3694,18 @@ static litryn_result pass_line(const litryn_text_display_view *d, const litryn_i
             ++count;
         }
     }
-    if (!count || !(m->have & 2u))
+    if (!count)
+    {
+        /* Line ml had no cells in the last index, which built every cell of each exact page's
+         * lines in line order (so the search above finds any): no cluster of it had a stop (its
+         * regions read-only, as a note's number where its body is collected). Its regions are
+         * that line's moved (bit 1) and its clusters, items and targets proved alike, so it has
+         * none now either: passed with nothing to add. A line of a page the last index did not
+         * build (pending there) is built: it has no regions to move, nor is it matched. */
+        *passed = u->passed && (u->passed[li] & 1u) && ml < o.exact_lines;
+        return LITRYN_OK;
+    }
+    if (!(m->have & 2u))
     {
         return LITRYN_OK; /* A line with clusters and no cells is built: nothing to pass. */
     }
@@ -4406,7 +4433,7 @@ litryn_result litryn_page_semantics_create(litryn_allocator a, const litryn_rend
         semantic_writer w = {.bytes = &v.bytes};
         page_items mark = {0};
         /* A pending page holds no items (PUBLISHING "Pending pages"). */
-        r = !litryn_text_display_page_exact(&d, p)
+        r = p >= d.exact_pages
                 ? LITRYN_OK
                 : sign_semantics(&w, &d, &s, targets, gaps, &gap_cursor, authored, p,
                                  previous && previous->semantics && previous->view &&

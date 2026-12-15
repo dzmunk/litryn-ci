@@ -328,6 +328,7 @@ export async function launchEditor(options) {
         },
         url: `http://127.0.0.1:${address.port}/${token}/`,
         snapshot,
+        worker,
         close: async () => {
             worker.close();
             for (const socket of sockets) socket.destroy();

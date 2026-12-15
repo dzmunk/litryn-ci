@@ -155,9 +155,11 @@ if(EMSCRIPTEN AND LITRYN_BUILD_LUAJIT AND LITRYN_BUILD_TESTS)
         endforeach()
     endif()
     if(TARGET litryn_editor_session_typography_tests)
-        # A catalogue family on first use reads EB Garamond's faces.
-        foreach(face EBGaramond-Variable.ttf EBGaramond-Italic-Variable.ttf)
-            set(fixture "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/eb-garamond/${face}")
+        # A catalogue family on first use reads EB Garamond's faces, and code the code family's.
+        foreach(face eb-garamond/EBGaramond-Variable.ttf eb-garamond/EBGaramond-Italic-Variable.ttf
+                     jetbrains-mono/JetBrainsMono-Variable.ttf
+                     jetbrains-mono/JetBrainsMono-Italic-Variable.ttf)
+            set(fixture "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/${face}")
             target_link_options(litryn_editor_session_typography_tests PRIVATE "--embed-file=${fixture}@${fixture}")
         endforeach()
         # Tracking between character units reads a Devanagari and an Arabic face.

@@ -335,65 +335,48 @@ async function showValueSource(context: CommandContext, arg: unknown): Promise<O
     return { kind: 'ok' };
 }
 
+/** A setting of the paragraph or its text: the view stays where the person looks. */
+const setting = (id: string, label: string, run: CommandSpec['run']): CommandSpec => ({
+    id,
+    label,
+    scope: 'application',
+    shows: false,
+    run,
+});
+
 export const paragraphSpecs: readonly CommandSpec[] = [
-    {
-        id: 'paragraph.set',
-        label: 'Set Paragraph Setting',
-        scope: 'application',
-        run: setParagraph,
-    },
-    {
-        id: 'paragraph.reset',
-        label: 'Reset to Style Value',
-        scope: 'application',
-        run: resetParagraph,
-    },
-    {
-        id: 'paragraph.set-style',
-        label: 'Set Paragraph Style',
-        scope: 'application',
-        run: styleParagraph,
-    },
+    setting('paragraph.set', 'Set Paragraph Setting', setParagraph),
+    setting('paragraph.reset', 'Reset to Style Value', resetParagraph),
+    setting('paragraph.set-style', 'Set Paragraph Style', styleParagraph),
     {
         id: 'paragraph.update-style',
         label: 'Update Style from Selection',
         scope: 'application',
+        shows: false,
         run: ownFields('update-style'),
     },
     {
         id: 'paragraph.clear-overrides',
         label: 'Clear Overrides',
         scope: 'application',
+        shows: false,
         run: ownFields('clear'),
     },
     {
         id: 'paragraph.new-style',
         label: 'New Style from Selection',
         scope: 'application',
+        shows: false,
         run: ownFields('new-style'),
     },
-    {
-        id: 'value.set',
-        label: 'Change Shared Value for All Readers',
-        scope: 'application',
-        run: setValue,
-    },
-    {
-        id: 'value.fix',
-        label: 'Replace with Fixed Value',
-        scope: 'application',
-        run: fixValue,
-    },
-    {
-        id: 'value.show-source',
-        label: 'Show Expression in Source',
-        scope: 'application',
-        run: showValueSource,
-    },
+    setting('value.set', 'Change Shared Value for All Readers', setValue),
+    setting('value.fix', 'Replace with Fixed Value', fixValue),
+    setting('value.show-source', 'Show Expression in Source', showValueSource),
     {
         id: 'paragraph.new-style-dialog',
         label: 'New Style from Selection…',
         scope: 'application',
+        shows: false,
         run: ({ events }) => void events.emit('open-dialog', 'new-style-from-selection'),
     },
 ];

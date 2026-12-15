@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import vm from 'node:vm';
 import { loadPublication, publicationLimit } from '../apps/editor/src/publication.ts';
 const url = 'http://127.0.0.1:1/token/artifact/2/3/index.html',
     identity = { document: '2', revision: '7', publication: '3' };
@@ -140,4 +141,55 @@ console.log(
     }
     assert(wrapped.submit && wrapped.defer);
     console.log(`PASS the page passes every argument of ${Object.keys(wrapped).length} calls on`);
+}
+
+// The page view's asking (app/evaluated_preview.js `litrynView`): what the person does asks for the
+// caret, and only a scroll of theirs after it ends that. A browser reports a scroll at its next
+// frame, so one heard in the frame the asking began was made before it, or by it; and a frame that
+// takes another's place, restored where the other stood, is the editor's move.
+{
+    const page = fs.readFileSync('app/evaluated_preview.js', 'utf8');
+    const begin = page.indexOf('window.litrynView = (() => {');
+    const end = page.indexOf('\n})();\n', begin);
+    assert(begin >= 0 && end > begin, 'the page view');
+    const view = (scrollY = 0) => {
+        const listeners = new Map(),
+            frames = [];
+        const window = {
+            scrollX: 0,
+            scrollY,
+            performance: { now: () => 0 },
+            requestAnimationFrame: (callback) => frames.push(callback),
+            addEventListener: (type, listener) =>
+                listeners.set(type, [...(listeners.get(type) ?? []), listener]),
+            litrynCaretKey: () => true,
+        };
+        window.window = window;
+        vm.runInNewContext(page.slice(begin, end + 6), window);
+        return {
+            window,
+            view: window.litrynView,
+            scroll(y) {
+                window.scrollY = y;
+                for (const listener of listeners.get('scroll') ?? []) listener({});
+            },
+            frame: () => frames.splice(0).forEach((callback) => callback()),
+        };
+    };
+    const shown = view();
+    shown.view.act();
+    shown.scroll(0);
+    assert.equal(shown.view.left(), false, 'a scroll heard in the frame of the asking');
+    shown.frame();
+    shown.scroll(400);
+    assert.equal(shown.view.left(), true, 'a scroll in a later frame ends the asking');
+    shown.view.act();
+    shown.frame();
+    const next = view(400);
+    next.view.follow(shown.view.state());
+    next.scroll(400);
+    assert.equal(next.view.left(), false, 'the frame that takes the place is where it was put');
+    next.scroll(800);
+    assert.equal(next.view.left(), true, 'and the person scrolling it ends the asking');
+    console.log('PASS the page view asks once; only a scroll the person made after that ends it');
 }

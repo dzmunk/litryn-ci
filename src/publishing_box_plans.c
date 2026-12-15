@@ -298,7 +298,7 @@ bool litryn_publishing_paint_named(const litryn_publishing *p, const char *value
     return !strcmp(value, "none") ||
            (named != SIZE_MAX ? values[named].kind == LITRYN_PUBLISHING_VALUE_COLOR ||
                                     values[named].kind == LITRYN_PUBLISHING_VALUE_GRADIENT
-                              : litryn_color_builtin(value, NULL, NULL));
+                              : litryn_color_release(value, NULL, NULL));
 }
 
 /* `text` with `length` bytes at `at` replaced by `insert`, in place, within `capacity`. */
@@ -834,7 +834,7 @@ static litryn_result box_field_edit(const litryn_publishing *p, const litryn_sou
         const bool known =
             none || (named != SIZE_MAX ? values[named].kind == LITRYN_PUBLISHING_VALUE_COLOR ||
                                              (gradient && field <= 1)
-                                       : litryn_color_builtin(value, NULL, NULL));
+                                       : litryn_color_release(value, NULL, NULL));
         if (!known)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1041,8 +1041,7 @@ litryn_result litryn_publishing_box_edit(const litryn_publishing *p, const litry
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         const bool remove = !strcmp(value, "none");
-        litryn_u32 rgb = 0;
-        bool named = remove || litryn_color_builtin(value, &rgb, NULL);
+        bool named = remove || litryn_color_release(value, NULL, NULL);
         const litryn_publishing_value *values = p->values.data;
         for (size_t k = 0; !named && k < p->values.length; ++k)
         {
@@ -1247,8 +1246,7 @@ litryn_result litryn_publishing_box_spelling(const litryn_publishing *p, unsigne
         {
             return LITRYN_OK;
         }
-        litryn_u32 rgb = 0;
-        bool named = litryn_color_builtin(value, &rgb, NULL);
+        bool named = litryn_color_release(value, NULL, NULL);
         const litryn_publishing_value *values = p->values.data;
         for (size_t k = 0; !named && k < p->values.length; ++k)
         {
@@ -1473,7 +1471,7 @@ static litryn_result paper_box_edit(const litryn_publishing *p, const litryn_sou
                                      LITRYN_PUBLISHING_VALUE_COLOR;
         if (!declared &&
             (strlen(spelling.bytes) != length ||
-             !litryn_color_builtin(spelling.bytes, NULL, NULL) || !strcmp(spelling.bytes, "paper")))
+             !litryn_color_release(spelling.bytes, NULL, NULL) || !strcmp(spelling.bytes, "paper")))
         {
             r = LITRYN_ERROR_INVALID_ARGUMENT;
         }

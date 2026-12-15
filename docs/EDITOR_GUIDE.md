@@ -39,7 +39,11 @@ back nor overwrites the file you opened.
    cancels): it is the name a save suggests, and no file is renamed.
 3. **File → Save** (Ctrl+S) asks where to save, then saves there, where the browser can (Chrome);
    elsewhere it is **Download Source**. **File → Download Project** keeps the document with its
-   images, fonts and libraries.
+   images, fonts and libraries. Save works even when the editor's engine has stopped (end the
+   `litryn_editor_worker` process to see it): the message says the file was written from this page
+   and quotes anything typed on the page that did not reach the text. **Problems** keeps that text,
+   with **Copy Text**, until you press **Dismiss** or open another document. If the engine was only
+   slow, the text is marked not yet in the document and goes from Problems once it lands.
 4. Source shows the file's bytes, and every byte you did not edit is saved as it was: comments,
    a BOM and line endings included. **File → Document Info…** names the encoding and line endings.
 5. **Help → About Litryn** names the build the editor runs.
@@ -154,13 +158,8 @@ Open: **File → New…**, **Create document**.
 6. Choose **View → Compact Declarations** and draw another frame: Source writes it on one line,
    where **Readable Declarations** (the default) indents its options. Source you did not change is
    never reformatted.
-7. Open `examples/editor-prose-100.litryn`: the pages in view show at once and the later ones
-   blank until the session has been quiet a moment, when they fill in. Reopen it and at once type
-   in Source near the file's end: the page holding the edit shows at once, and the blank pages
-   between it and those in view fill in only when the session is quiet.
 
 Rules: [Input](EDITOR_APP.md#input), [Typing and Undo](EDITOR_APP.md#typing-and-undo),
-[Pending pages](PUBLISHING.md#pending-pages),
 [Undo and Redo](EDITING.md#undo-and-redo), [literal spaces](EDITING.md#literal-spaces).
 
 ### Empty, unplaced and unowned sources
@@ -188,6 +187,8 @@ A first document:
    and press Ctrl+B: it is strong. Open Source (Ctrl+`) to see `\heading{…}` and
    `\strong{…}`. Drag from `notes` into the sentence and press Ctrl+I: the selected words of both
    take `\emph{…}`, the heading's inside its braces; press Ctrl+I again to take it away.
+   Click at the sentence's end, press Ctrl+B and type: the words are strong. Press Ctrl+B again and
+   type on: they are plain.
 3. Choose **Type → Edit Style…**: its first style is **Document**. Type `12pt` in **Character ›
    Size** and press Enter: Source gains `\document(font-size: 12pt)`, and all the text grows.
 4. Press Ctrl+Z: each press takes back one change, in turn, the source byte for byte.
@@ -296,7 +297,8 @@ Open **Balanced columns**.
    text goes into the first cell.
 4. Open **Counters**, click in the caption `Depths at the weir.` after `Depths ` and press Enter:
    the figure ends there and `at the weir.` follows it as a paragraph. Undo and press Shift+Enter
-   instead: the caption keeps one paragraph, `\newline` breaking its line.
+   instead: the caption keeps one paragraph, `\newline` breaking its line. Undo, select all of the
+   caption and press Enter: its text goes and an empty paragraph after the figure takes the caret.
 5. Open **Text in a frame**, click in the headline and Shift+click in the article: the selection
    stays in the headline, reaching its end toward the article, as a selection never spans two
    stories, and nothing is refused.
@@ -471,6 +473,10 @@ Open **Tables**. A `\table` holds `\row`s, a row's cells separated by `|`.
    the text.
 7. Click in “High water at the outer wall” and choose **Center** for **Properties › Paragraph ›
    Alignment**: Source writes `\cell(align:center){…}`, the cell's own option.
+8. Click after `outer wall.` in Table 1's caption, below its rows, and press Enter: an empty
+   paragraph follows the table, as after a figure. Undo. In Table 2's caption, `Boats at the
+   quay.`, above its rows, press Enter: nothing changes, and the status bar says why: no paragraph
+   can stand between a caption and its table. Shift+Enter breaks the caption's line.
 
 Rules: [\table, \row, \cell](LANGUAGE.md#tables), [cells](EDITING.md#containers-and-cells).
 
@@ -2306,16 +2312,18 @@ stand in where they are, their own bytes boxed in red, and the rest of the page 
 2. Choose **File → Export…**, **Download PDF proof**: it says "This document has 2 problems.",
    each with **Show in Source**. **Show problems** opens the list; **Export anyway** writes the
    PDF as the page composes, with no mark.
-3. In Source delete `\hilight{` and its `}`, and type `}` after "inland markets": the problems
+3. Triple-click "The harbour opens at six", press Delete, then Enter on the empty line: the status
+   bar says the text next to it has a problem, the `\emph` left open, and nothing changes. Undo.
+4. In Source delete `\hilight{` and its `}`, and type `}` after "inland markets": the problems
    go, and Export no longer asks.
-4. Change `size: a6` in the paginate to `size: a9`: Problems locates the name, and the pages take
+5. Change `size: a6` in the paginate to `size: a9`: Problems locates the name, and the pages take
    the default size. Undo.
-5. After the paginate write `\page(width: 4in, height: 3in){\ellipse(x: 1in, y: 1in, width: 2in,
+6. After the paginate write `\page(width: 4in, height: 3in){\ellipse(x: 1in, y: 1in, width: 2in,
    fill: black)}`: the ellipse has no height, so a small red square stands in at its place. Add
    `height: 1in` and the ellipse is drawn. Write `\image("images/gull.png", x: 1in, y: 1in,
    width: 1in)` in that page instead: no such file is in the project, so it stands in the same
    way, and **File → Dependencies…** lists it as missing with **Supply file…**.
-6. Give the heading an id, `\heading(log-title)`, and type `See \ref(log-title).` at a
+7. Give the heading an id, `\heading(log-title)`, and type `See \ref(log-title).` at a
    paragraph's end: the heading has no number, so the reference reads `?`, and its mark offers
    **Number this one**, **Number all level 1 headings** and **Show its title instead**.
 

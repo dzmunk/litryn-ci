@@ -42,6 +42,7 @@ const format = (
     label,
     scope: text,
     turn: 'waits',
+    shows: false,
     keys,
     available: formatAvailable(name),
     checked: (state) => fact(state, name)?.pressed ?? undefined,
@@ -98,65 +99,72 @@ const caretIn =
         return say('text.insert-needs-caret', { made });
     };
 const article = (noun: string) => (/^[aeiou]/.test(noun) ? 'an ' : 'a ') + noun;
-// An insert waits for typed input to land and acts at the revision it lands on.
-const insert = (
-    id: string,
-    name: string,
-    label: string,
-    options: Pick<CommandSpec, 'menuTest' | 'keys'> = {},
-): CommandSpec => ({
-    id,
-    label,
-    scope: text,
-    turn: 'waits',
-    run: guarded(insertion(name)),
-    available: caretIn(name),
-    ...options,
-});
+// A command at the caret waits for typed input to land and acts at the revision it lands on.
+const atCaret =
+    (shows: boolean) =>
+    (
+        id: string,
+        name: string,
+        label: string,
+        options: Pick<CommandSpec, 'menuTest' | 'keys'> = {},
+    ): CommandSpec => ({
+        id,
+        label,
+        scope: text,
+        turn: 'waits',
+        shows,
+        run: guarded(insertion(name)),
+        available: caretIn(name),
+        ...options,
+    });
+/** Puts something in, or joins cells and what they hold. */
+const insert = atCaret(true);
+/** Makes the paragraph, text or cell already there into something else. */
+const turnInto = atCaret(false);
 
 export const textSpecs: readonly CommandSpec[] = [
     format('format.strong', 0, 'Strong', ['Ctrl+B'], 'strong'),
     format('format.emphasis', 1, 'Emphasis', ['Ctrl+I'], 'emphasis'),
     format('format.underline', 5, 'Underline', ['Ctrl+U'], 'underline'),
     format('format.strike', 2, 'Strike', ['Alt+Shift+5', 'Ctrl+Shift+X'], 'strike'),
-    insert('format.superscript', 'superscript', 'Superscript', {
+    turnInto('format.superscript', 'superscript', 'Superscript', {
         menuTest: 'menu.superscript',
         keys: ['Ctrl+.'],
     }),
-    insert('format.subscript', 'subscript', 'Subscript', {
+    turnInto('format.subscript', 'subscript', 'Subscript', {
         menuTest: 'menu.subscript',
         keys: ['Ctrl+,'],
     }),
-    insert('table.cell-rotation', 'cell-rotation', 'Turn Table Cell…', {
+    turnInto('table.cell-rotation', 'cell-rotation', 'Turn Table Cell…', {
         menuTest: 'menu.cell-rotation',
     }),
     insert('table.merge-cells', 'merge-cells', 'Merge Table Cells', {
         menuTest: 'menu.merge-cells',
     }),
-    insert('insert.heading-1', 'heading-1', 'Heading 1', {
+    turnInto('insert.heading-1', 'heading-1', 'Heading 1', {
         menuTest: 'insert.heading-1',
         keys: ['Ctrl+Alt+1'],
     }),
-    insert('insert.heading-2', 'heading-2', 'Heading 2', {
+    turnInto('insert.heading-2', 'heading-2', 'Heading 2', {
         menuTest: 'insert.heading-2',
         keys: ['Ctrl+Alt+2'],
     }),
-    insert('insert.heading-3', 'heading-3', 'Heading 3', {
+    turnInto('insert.heading-3', 'heading-3', 'Heading 3', {
         menuTest: 'insert.heading-3',
         keys: ['Ctrl+Alt+3'],
     }),
-    insert('heading.promote', 'heading-promote', 'Promote Heading', {
+    turnInto('heading.promote', 'heading-promote', 'Promote Heading', {
         menuTest: 'menu.heading-promote',
     }),
-    insert('heading.demote', 'heading-demote', 'Demote Heading', {
+    turnInto('heading.demote', 'heading-demote', 'Demote Heading', {
         menuTest: 'menu.heading-demote',
     }),
-    insert('insert.list', 'list', 'List', { menuTest: 'insert.list' }),
-    insert('insert.numbered-list', 'numbered-list', 'Numbered List', {
+    turnInto('insert.list', 'list', 'List', { menuTest: 'insert.list' }),
+    turnInto('insert.numbered-list', 'numbered-list', 'Numbered List', {
         menuTest: 'insert.numbered-list',
     }),
-    insert('insert.quote', 'quote', 'Quote', { menuTest: 'insert.quote' }),
-    insert('insert.code', 'code', 'Code', { menuTest: 'insert.code' }),
+    turnInto('insert.quote', 'quote', 'Quote', { menuTest: 'insert.quote' }),
+    turnInto('insert.code', 'code', 'Code', { menuTest: 'insert.code' }),
     insert('insert.link', 'link', 'Link…', { keys: ['Ctrl+K'] }),
     insert('insert.reference', 'reference', 'Reference…', { menuTest: 'menu.reference' }),
     insert('insert.page-reference', 'page-reference', 'Page Reference…', {

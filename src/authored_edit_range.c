@@ -1734,15 +1734,6 @@ static bool format_shown(const litryn_authored_format_shown *shown, size_t a, si
     return low < shown->count && shown->ranges[2 * low] < b;
 }
 
-/* The spelling writing a mark's property cleared over text that shows it (EDITING
- * "Formatting"): the opening; `}` closes it. */
-static const char *const cleared_spelling[] = {
-    [LITRYN_AUTHORED_WRAPPER_STRONG] = "\\format(font-weight: 400){",
-    [LITRYN_AUTHORED_WRAPPER_EMPHASIS] = "\\format(italic: false){",
-    [LITRYN_AUTHORED_WRAPPER_STRIKE] = "\\format(strike: false){",
-    [LITRYN_AUTHORED_WRAPPER_UNDERLINE] = "\\format(underline: false){",
-};
-
 /* The outermost \link around `context` that a scope marking `kind` holds, SIZE_MAX with none:
  * one the wrapper taken away would split. */
 static litryn_result held_link(const litryn_authored_paragraph_text_request *r,
@@ -1800,8 +1791,9 @@ static litryn_result cleared_part(const litryn_authored_profile_projection *proj
                                   litryn_authored_plan_edit *edits, size_t *count,
                                   litryn_authored_edit_measurement *work)
 {
-    const unsigned char *opening = (const unsigned char *)cleared_spelling[kind];
-    const size_t opening_length = strlen(cleared_spelling[kind]);
+    const char *const cleared = litryn_authored_wrapper_cleared(kind);
+    const unsigned char *opening = (const unsigned char *)cleared;
+    const size_t opening_length = cleared ? strlen(cleared) : 0;
     size_t previous_context = SIZE_MAX;
     const size_t before = *count;
     for (size_t i = 0; i < litryn_authored_profile_projection_event_count(projection); ++i)
@@ -2619,9 +2611,9 @@ litryn_result litryn_authored_format_override_range_plan(
     }
     if (!shown->on)
     {
-        spelling = (litryn_authored_wrapper_facts){
-            .opening = (const unsigned char *)cleared_spelling[kind],
-            .opening_length = strlen(cleared_spelling[kind])};
+        const char *const cleared = litryn_authored_wrapper_cleared(kind);
+        spelling = (litryn_authored_wrapper_facts){.opening = (const unsigned char *)cleared,
+                                                   .opening_length = strlen(cleared)};
     }
     return format_range_plan(allocator, range, kind, LITRYN_AUTHORED_EDIT_WRAPPER_ON, &spelling,
                              shown, out_plan, out_disposition, out_capability, out_measurement);

@@ -143,9 +143,9 @@ try {
         }
     }
     // Pages left pending, then completed: their units are the last whole publication's.
-    for (const w of workers) w.viewport = [0, 1];
+    for (const w of workers) w.viewport = 1;
     await edit('pending pages', { from: middle, to: middle, text: 'w' });
-    for (const w of workers) w.viewport = [0, 0];
+    for (const w of workers) w.viewport = 0;
     await rendered('completed', (w) => w.request(OP.complete, 1, 0, revision, Buffer.alloc(8)));
     // A selected story's sections are its own publication's, whole; the stream goes on after it.
     await rendered('selected story', (w) => w.request(OP.prepare_story, 1, 0, revision, select));

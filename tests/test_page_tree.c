@@ -668,7 +668,7 @@ static bool document_defaults(void)
     CHECK(t[LITRYN_PUBLISHING_SEQUENCE_WIDTH].absolute.numerator == 740 &&
           t[LITRYN_PUBLISHING_MARGIN_TOP].absolute.numerator == 1 &&
           t[LITRYN_PUBLISHING_MARGIN_LEFT].absolute.numerator == 2 &&
-          t[LITRYN_PUBLISHING_MARGIN_RIGHT].absolute.numerator == 3 &&
+          t[LITRYN_PUBLISHING_MARGIN_RIGHT].absolute.numerator == 185 &&
           d.view.sequences[0].columns == 2);
     CHECK(drawn(&d, 0, "[a] @t/1"));
     CHECK(drawn(&d, 1, "[a] @u/1"));

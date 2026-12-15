@@ -103,6 +103,11 @@ static inline litryn_result litryn_native_edit_source_read(litryn_native_edit_so
     return LITRYN_OK;
 }
 
+/* Whether two captures' first `count` stop sources are equal, stop by stop, each holding at least
+ * that many. */
+bool litryn_native_edit_sources_equal(const litryn_native_edit_capture *,
+                                      const litryn_native_edit_capture *, size_t count);
+
 /* What a page's inspection regions and editing cells read beyond its display records: the items
  * and mappings over its bytes (with their components, forwards, targets, authorities and source
  * origins), its persistent empty paragraphs and its gaps. Each page's signature holds them with

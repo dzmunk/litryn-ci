@@ -1265,7 +1265,8 @@ static litryn_result expand(collector *c)
             const litryn_publishing_edges *levels[] = {
                 &m->document_margin, flow != SIZE_MAX ? &flows[flow].margin_edges : NULL,
                 all[k].sequence == SIZE_MAX ? &all[k].margin_edges : NULL};
-            litryn_publish_margins_for(levels, 3, all[k].side, all[k].margins);
+            litryn_publish_margins_for(levels, 3, all[k].side, all[k].width, all[k].height,
+                                       all[k].margins);
             /* Its bleed and slug by edge too: inside and outside follow the side. */
             const litryn_publishing_edges *bleeds[] = {
                 &m->document_bleed, flow != SIZE_MAX ? &flows[flow].bleed_edges : NULL,

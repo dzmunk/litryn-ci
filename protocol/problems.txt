@@ -275,7 +275,7 @@ colour #D11A2A
 3321 [text] an \item stands in a \list, a \caption in a \figure or \table, a \row in a \table and a \cell in a \row: move it into one
 3322 [text] only `|` separates a row's cells: a cell of paragraphs is written \cell{...}
 3324 [object] this command is not written in this form: give it the options and body its form takes
-3325 [option] this names no colour: a paint by name is none, a built-in colour (black, white, paper or registration), or a colour or gradient declared with \let; declare it, or choose one of these
+3325 [option] this names no colour: a paint by name is none, a built-in colour (black, white, paper, registration, red, green, blue, cyan, magenta, yellow or gray), or a colour or gradient declared with \let; declare it, or choose one of these
 3326 [option] a comment stands in this paginate's width: or height:, which the named paper replaces: move the comment out of the option, or write size: in Source
 3330 [option] the subject is written once, first without its name or anywhere by its name: remove this one
 3331 [option] a length is a number and its unit: write 2in, 5mm, 0.5cm, 12pt or 1pc
