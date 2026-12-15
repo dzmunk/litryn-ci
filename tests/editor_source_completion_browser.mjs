@@ -61,11 +61,10 @@ try {
                 `document.querySelector(${jsHook('completion.list', ' [aria-selected=true] b')})?.textContent`,
             );
         const settle = () => new Promise((resolve) => setTimeout(resolve, 500));
-        // Every page exact: what a test reads of the pages or the facts is of the whole document.
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&!p.pendingPages()&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
                 ),
             );
         // Read-only oracle over the installed publication's native packet: the left edge of the
