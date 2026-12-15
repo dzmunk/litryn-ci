@@ -4,9 +4,11 @@
  * edit either commits or is refused for a reason that is not a missing edit; a committed edit's
  * bytes hold no more problems than the bytes before it (an independent full lex, parse and
  * lowering) and evaluate as they did, and Undo gives the bytes back exactly, laid out again as
- * they were when opened; a document not laid out when opened fails. A paragraph's
- * whole text is deleted too, and Backspace pressed where it stood. A long document is sampled, and
- * the line it prints says so; --edges 0 and --firsts 0 try every boundary and every paragraph.
+ * they were when opened; a document not laid out when opened fails. A paragraph's whole text is
+ * deleted too, and Backspace pressed where it stood. Every key at a paragraph's start, middle and
+ * end, and Enter and typing over its text, commits, does nothing or is refused by name; so is Enter
+ * on the line an emptied paragraph leaves. A long document is sampled, and the line it prints says
+ * so; --edges 0, --firsts 0 and --keys 0 try every boundary and every paragraph.
  * --table prints every refusal by its reason and the structure its selection crosses, the worklist
  * of the general edit; --verbose each refusal with the source around it. */
 #include "test_editor_session.h"
@@ -21,20 +23,23 @@ enum
     SWEEP_EDGES = 48, /* Boundaries tried in one document, spread evenly through it. */
     SWEEP_ROWS = 256,
     SWEEP_FIRSTS = 48, /* Paragraphs emptied, their first stop taking Backspace, likewise. */
-    SWEEP_ACTIONS = 4,
+    SWEEP_KEYS = 12,   /* Paragraphs whose keys are all tried, likewise. */
+    SWEEP_ACTIONS = 5,
+    SWEEP_BOUNDARY_ACTIONS = 4, /* Those tried at a boundary between two texts. */
 };
 
-static const char *const action_names[SWEEP_ACTIONS] = {"Delete", "type", "Enter", "Backspace"};
+static const char *const action_names[SWEEP_ACTIONS] = {"Delete", "type", "Enter", "Backspace",
+                                                        "Delete key"};
 
 /* litryn_live_edit_refusal's names, in value order, then an unnamed refusal: the general
  * edit's check failing or a form it does not rewrite, which is a missing edit. */
 enum
 {
-    SWEEP_INTERNAL = 4
+    SWEEP_INTERNAL = 5
 };
 
-static const char *const refusal_names[SWEEP_INTERNAL + 1] = {"none", "cell-boundary", "profile",
-                                                              "source", "internal"};
+static const char *const refusal_names[SWEEP_INTERNAL + 1] = {
+    "none", "cell-boundary", "profile", "source", "caption", "internal"};
 
 typedef struct sweep_row
 {
@@ -49,6 +54,7 @@ static size_t row_count;
 static size_t tried, committed, refused_count, failures, first_tried, emptied;
 /* Whether the document being swept was laid out when it was opened. */
 static bool opened_laid_out;
+static size_t keys_tried, keys_refused, keys_idle, keys_unnamed;
 static bool verbose; /* --verbose: each refusal with the source around its selection. */
 
 /* The problems of `bytes` lexed, parsed and lowered on their own: syntax diagnostics and lowering
@@ -242,10 +248,33 @@ typedef struct sweep_stop
     size_t id, target;
 } sweep_stop;
 
-typedef struct sweep_first
+/* The id now of the stop `was` of an earlier publication of the same text, by where it stands: an
+ * id is one publication's own. False when no stop stands there. */
+static bool stop_now(litryn_editor_session *session, const litryn_native_edit_stop *was, size_t *id)
 {
-    size_t id, logical;
-} sweep_first;
+    litryn_live_report report;
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    litryn_native_edit_stop stop;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY &&
+          litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
+          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+    /* Most often the same one. */
+    for (size_t i = 0; i <= geometry.count * 2; ++i)
+    {
+        const size_t at = i ? i - 1 : was->id;
+        if (litryn_native_edit_stop_get(snap.interaction, geometry.identity, at, &stop) ==
+                LITRYN_OK &&
+            stop.logical == was->logical && stop.after == was->after && stop.page == was->page &&
+            stop.x == was->x && stop.top == was->top && stop.bottom == was->bottom)
+        {
+            *id = at;
+            return true;
+        }
+    }
+    return false;
+}
 
 static bool snapshot_target(litryn_editor_session *session, size_t anchor, size_t focus,
                             litryn_live_edit_target *out)
@@ -364,7 +393,7 @@ static bool sweep_edit(litryn_editor_session *session, const char *example, unsi
     memcpy(before, bytes, length);
     size_t problems_before = 0;
     CHECK(problems_of(before, length, &problems_before));
-    static const litryn_live_edit_action actions[SWEEP_ACTIONS] = {
+    static const litryn_live_edit_action actions[SWEEP_BOUNDARY_ACTIONS] = {
         LITRYN_LIVE_EDIT_REPLACE_RANGE, LITRYN_LIVE_EDIT_REPLACE_RANGE,
         LITRYN_LIVE_EDIT_PARAGRAPH_BREAK, LITRYN_LIVE_EDIT_DELETE_BACKWARD};
     litryn_editor_command c = {.sequence = (*sequence)++,
@@ -730,6 +759,86 @@ static bool sweep_first_stop(litryn_editor_session *session, const char *example
     return true;
 }
 
+/* One key at the caret `anchor`, or over the selection from it to `focus`, as the host sends it,
+ * and Undo if it changed the text: refused, it names its reason and where. */
+static bool sweep_key(litryn_editor_session *session, const char *example, unsigned action,
+                      const litryn_native_edit_stop *from, const litryn_native_edit_stop *to,
+                      litryn_u64 *sequence)
+{
+    size_t anchor = 0, focus = 0;
+    CHECK(stop_now(session, from, &anchor) && stop_now(session, to, &focus));
+    static const litryn_live_edit_action actions[SWEEP_ACTIONS] = {
+        LITRYN_LIVE_EDIT_REPLACE_RANGE, LITRYN_LIVE_EDIT_REPLACE_RANGE,
+        LITRYN_LIVE_EDIT_PARAGRAPH_BREAK, LITRYN_LIVE_EDIT_DELETE_BACKWARD,
+        LITRYN_LIVE_EDIT_DELETE_FORWARD};
+    litryn_live_report report;
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    litryn_native_edit_hit hit;
+    litryn_live_edit_target target;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY &&
+          litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+    if (action >= 3 && anchor == focus &&
+        litryn_native_edit_adjacent(snap.interaction, geometry.identity, anchor, action == 4,
+                                    &hit) == LITRYN_OK &&
+        hit.outcome == LITRYN_NATIVE_EDIT_CARET)
+    {
+        focus = hit.stop.id;
+    }
+    if (!snapshot_target(session, anchor, focus, &target))
+    {
+        return true;
+    }
+    const litryn_editor_command c = {.sequence = (*sequence)++,
+                                     .revision = litryn_editor_session_state(session).revision,
+                                     .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                     .typing = action == 1 ? *sequence : 0,
+                                     .target = target,
+                                     .action = actions[action],
+                                     .text = action == 1 ? "x" : NULL,
+                                     .length = action == 1 ? 1 : 0};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
+    ++keys_tried;
+    if (receipt.status == LITRYN_OK)
+    {
+        bool undone = true;
+        keys_idle += !receipt.update.committed;
+        CHECK(!receipt.update.committed ||
+              (sweep_command(session, (litryn_editor_command){.kind = LITRYN_EDITOR_UNDO}, sequence,
+                             &undone) &&
+               undone));
+        return true;
+    }
+    ++keys_refused;
+    if (!receipt.edit_refusal || !receipt.has_selection)
+    {
+        /* The paragraph it stands in. */
+        char text[400];
+        size_t shown = 0;
+        litryn_native_edit_hit first, last;
+        litryn_live_edit_target whole = target;
+        if (litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
+            litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK &&
+            litryn_native_edit_unit_range(snap.interaction, geometry.identity, anchor,
+                                          LITRYN_NATIVE_EDIT_UNIT_PARAGRAPH, &first,
+                                          &last) == LITRYN_OK &&
+            first.outcome == LITRYN_NATIVE_EDIT_CARET && last.outcome == LITRYN_NATIVE_EDIT_CARET)
+        {
+            (void)snapshot_target(session, first.stop.id, last.stop.id, &whole);
+        }
+        (void)litryn_editor_session_extract(session, whole, text, sizeof(text), &shown);
+        fprintf(stderr, "UNNAMED %s: %s at stops %zu..%zu [%.*s]: %s\n", example,
+                action_names[action], anchor, focus,
+                (int)(shown < sizeof(text) ? shown : sizeof(text)), text,
+                litryn_result_string(receipt.status));
+        ++keys_unnamed;
+    }
+    return true;
+}
+
 /* All the text of the paragraph starting at stop `id` deleted, as its selection by triple click
  * is, then Backspace where it stood: each leaves what evaluates, the first a caret, and Undo
  * gives the bytes back. */
@@ -795,6 +904,18 @@ static bool sweep_emptied(litryn_editor_session *session, const char *example, s
             ++failures;
             break;
         }
+        if (!step)
+        {
+            /* Enter on the empty line left. */
+            litryn_native_edit_stop line;
+            size_t now = 0;
+            CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+                  litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK &&
+                  litryn_native_edit_stop_get(snap.interaction, geometry.identity, target.anchor,
+                                              &line) == LITRYN_OK &&
+                  sweep_key(session, example, 2, &line, &line, sequence) &&
+                  stop_now(session, &line, &now) && snapshot_target(session, now, now, &target));
+        }
     }
     for (bool applied; undos; --undos)
     {
@@ -826,7 +947,53 @@ static bool unloaded(const char *example)
     return false;
 }
 
-static bool sweep_document(const char *path, size_t edges_wanted, size_t firsts_wanted)
+/* Every key in the paragraph starting at the stop `at`: at its start, middle and end, and Enter
+ * and a letter over its first half and its whole text. */
+static bool sweep_keys(litryn_editor_session *session, const char *example,
+                       const litryn_native_edit_stop *at, litryn_u64 *sequence)
+{
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    litryn_native_edit_hit first, last;
+    size_t id = 0;
+    CHECK(stop_now(session, at, &id) &&
+          litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+    if (litryn_native_edit_unit_range(snap.interaction, geometry.identity, id,
+                                      LITRYN_NATIVE_EDIT_UNIT_PARAGRAPH, &first,
+                                      &last) != LITRYN_OK ||
+        first.outcome != LITRYN_NATIVE_EDIT_CARET || last.outcome != LITRYN_NATIVE_EDIT_CARET)
+    {
+        return true;
+    }
+    /* Its start, middle and end, the last two where they are others. */
+    litryn_native_edit_stop carets[3] = {first.stop};
+    size_t count = 1;
+    const size_t start = first.stop.id, end = last.stop.id;
+    const size_t middle = start < end ? start + (end - start) / 4 * 2 : start;
+    if (middle != start && litryn_native_edit_stop_get(snap.interaction, geometry.identity, middle,
+                                                       &carets[count]) == LITRYN_OK)
+    {
+        ++count;
+    }
+    if (end != start)
+    {
+        carets[count++] = last.stop;
+    }
+    for (size_t k = 0; k < count; ++k)
+    {
+        for (unsigned action = 1; action < SWEEP_ACTIONS; ++action)
+        {
+            CHECK(sweep_key(session, example, action, &carets[k], &carets[k], sequence) &&
+                  (!k || action > 2 ||
+                   sweep_key(session, example, action, &carets[0], &carets[k], sequence)));
+        }
+    }
+    return true;
+}
+
+static bool sweep_document(const char *path, size_t edges_wanted, size_t firsts_wanted,
+                           size_t keys_wanted)
 {
     FILE *file = fopen(path, "rb");
     CHECK(file);
@@ -896,15 +1063,16 @@ static bool sweep_document(const char *path, size_t edges_wanted, size_t firsts_
         }
         const size_t from = stops[i >= 3 ? i - 3 : 0].id;
         const size_t to = stops[i + 2 < n ? i + 2 : n - 1].id;
-        for (unsigned action = 0; action < SWEEP_ACTIONS; ++action)
+        for (unsigned action = 0; action < SWEEP_BOUNDARY_ACTIONS; ++action)
         {
             CHECK(action == 3
                       ? sweep_edit(session, example, action, stops[i].id, stops[i].id, &sequence)
                       : sweep_edit(session, example, action, from, to, &sequence));
         }
     }
-    /* The paragraphs' first stops, gathered first: Undo gives the same geometry. */
-    sweep_first *firsts = malloc(sizeof(*firsts) * (n ? n : 1));
+    /* The paragraphs' first stops, gathered first, in the text as it was given. */
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK);
+    litryn_native_edit_stop *firsts = malloc(sizeof(*firsts) * (n ? n : 1));
     CHECK(firsts);
     size_t paragraphs = 0, swept = 0;
     for (size_t i = 0; i < n; ++i)
@@ -914,19 +1082,32 @@ static bool sweep_document(const char *path, size_t edges_wanted, size_t firsts_
         if ((!i || stops[i].target != stops[i - 1].target) &&
             paragraph_start(session, stops[i].id, &starts, &logical) && starts)
         {
-            firsts[paragraphs++] = (sweep_first){stops[i].id, logical};
+            CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+                  litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK &&
+                  litryn_native_edit_stop_get(snap.interaction, geometry.identity, stops[i].id,
+                                              &firsts[paragraphs]) == LITRYN_OK);
+            ++paragraphs;
         }
     }
     const size_t stride =
         paragraphs > firsts_wanted ? (paragraphs + firsts_wanted - 1) / firsts_wanted : 1;
     for (size_t i = 0; i < paragraphs; i += stride, ++swept)
     {
-        CHECK(sweep_first_stop(session, example, firsts[i].id, firsts[i].logical, &sequence) &&
-              sweep_emptied(session, example, firsts[i].id, &sequence));
+        size_t id = 0;
+        CHECK(stop_now(session, &firsts[i], &id) &&
+              sweep_first_stop(session, example, id, firsts[i].logical, &sequence) &&
+              stop_now(session, &firsts[i], &id) && sweep_emptied(session, example, id, &sequence));
+    }
+    const size_t keyed =
+        paragraphs > keys_wanted ? (paragraphs + keys_wanted - 1) / keys_wanted : 1;
+    for (size_t i = 0; i < paragraphs; i += keyed)
+    {
+        CHECK(sweep_keys(session, example, &firsts[i], &sequence));
     }
     free(firsts);
-    printf("%s: %zu stops, %zu of %zu boundaries, %zu of %zu paragraphs\n", example, n,
-           (edges + step - 1) / step, edges, swept, paragraphs);
+    printf("%s: %zu stops, %zu of %zu boundaries, %zu of %zu paragraphs, %zu with every key\n",
+           example, n, (edges + step - 1) / step, edges, swept, paragraphs,
+           (paragraphs + keyed - 1) / keyed);
     free(stops);
     litryn_editor_session_destroy(session);
     return true;
@@ -938,7 +1119,7 @@ int main(int argc, char **argv)
     static test_allocator_state fonts;
     CHECK(session_fonts(&fonts) && evaluates_control());
     bool table = false;
-    size_t edges = SWEEP_EDGES, firsts = SWEEP_FIRSTS;
+    size_t edges = SWEEP_EDGES, firsts = SWEEP_FIRSTS, keys = SWEEP_KEYS;
     int first = 1;
     for (; first < argc && !strncmp(argv[first], "--", 2); ++first)
     {
@@ -958,10 +1139,15 @@ int main(int argc, char **argv)
         {
             firsts = strtoul(argv[++first], NULL, 10);
         }
+        else if (!strcmp(argv[first], "--keys") && first + 1 < argc)
+        {
+            keys = strtoul(argv[++first], NULL, 10);
+        }
     }
     for (int i = first; i < argc; ++i)
     {
-        CHECK(sweep_document(argv[i], edges ? edges : SIZE_MAX, firsts ? firsts : SIZE_MAX));
+        CHECK(sweep_document(argv[i], edges ? edges : SIZE_MAX, firsts ? firsts : SIZE_MAX,
+                             keys ? keys : SIZE_MAX));
     }
     size_t missing = 0;
     for (size_t i = 0; i < row_count; ++i)
@@ -983,6 +1169,8 @@ int main(int argc, char **argv)
            "stops, %zu paragraphs emptied, %zu failures\n",
            failures || (!table && missing) ? "FAIL" : "PASS", tried, committed, refused_count,
            missing, first_tried, emptied, failures);
+    printf("%s keys: %zu tried, %zu did nothing, %zu refused, %zu of them with no reason\n",
+           keys_unnamed ? "FAIL" : "PASS", keys_tried, keys_idle, keys_refused, keys_unnamed);
     litryn_font_opentype_destroy(session_native.fonts);
-    return failures || (!table && missing) ? 1 : 0;
+    return failures || (!table && (missing || keys_unnamed)) ? 1 : 0;
 }
