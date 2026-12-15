@@ -158,6 +158,7 @@ export const MESSAGES = Object.freeze({
     "edits.style-name": "A mark style is a declared style's name: a letter, then letters, digits and hyphens.",
     "edits.table-size": "Give the size as columns x rows, such as 3 x 4 (up to 20 x 50).",
     "edits.target-no-id": "This entry has no id, and its id is written in Source.",
+    "edits.title-outside": "Put the caret in the text of a paginate, a story or a frame to give it a title.",
     "edits.too-large": "That value is too large.",
     "edits.value-or-reset": "Enter a value, or Reset to remove it.",
     "edits.weight": "Enter true, false or a weight from 1 to 1000.",
@@ -274,6 +275,8 @@ export const MESSAGES = Object.freeze({
     "outline.why-refused": "Put the caret in a paragraph on the page to see why it stands there.",
     "pages.choose-paper": "Choose a named paper.",
     "pages.columns": "Use a whole number of columns, 1 or more.",
+    "pages.margin-text": "A header or footer is one line of text whose braces pair, written in this file: another file of the book writes its own.",
+    "pages.margin-text-none": "Open a document whose pages compose to give it a header or footer.",
     "pages.numbering-format": "A page's numbering format is its text and then {n} (or {n:i}, {n:I}, {n:a}, {n:A}, {n:*}), with {{ or }} for a brace, and Start at is a whole number from 1.",
     "pages.paginate-refused": "This paginate cannot take that value here.",
     "paragraph.no-own-style": "The paragraph has no style of its own to update.",
@@ -346,6 +349,7 @@ export const MESSAGES = Object.freeze({
     "publishing.height-grows": "Fits its text, growing {direction} from Y: set each time it composes.",
     "publishing.image-one-size": "An image takes width or height, not both: the other follows its proportions. To fill a box, set Fit.",
     "publishing.licence-assertion": "You are saying that you hold a licence that allows {path} to be embedded in PDF and SVG output, although the font says its licence does not. Litryn remembers this on this computer for this exact file (SHA-256 {sha256}…), never in the document or a project; File › Dependencies can withdraw it.",
+    "publishing.margin-overset": "{story} is taller than its page's margin and blocks output; shorten it, or enlarge the margin.",
     "publishing.negative-line": "Only a line's width and height may be negative.",
     "publishing.new-frame": "Give the new frame an id that starts with a letter, a page, and 1 or more columns.",
     "publishing.number": "Write a number zero or more, such as 1.5 or 3/2.",
@@ -391,7 +395,7 @@ export const MESSAGES = Object.freeze({
     "publishing.wrap-gap-refused": "Set a wrap first, then its gap in points.",
     "publishing.wrap-gap-value": "Enter the wrap gap in points, such as 6 or 4.5.",
     "publishing.wrap-refused": "A shape drawn from an artwork cannot wrap text.",
-    "publishing.wrap-side-refused": "Set a wrap around its box first; towards and away from the spine need a binding.",
+    "publishing.wrap-side-refused": "Set a wrap around its box first.",
     "recovery.copy-changed": "The recovery copy changed meanwhile: refresh the list, then try again.",
     "recovery.copy-complete": "{name} — checkpoint with files and matching profile",
     "recovery.copy-damaged": "{name} — damaged; kept for download or Discard",
@@ -668,6 +672,7 @@ export interface MessageValues {
     "edits.style-name": {};
     "edits.table-size": {};
     "edits.target-no-id": {};
+    "edits.title-outside": {};
     "edits.too-large": {};
     "edits.value-or-reset": {};
     "edits.weight": {};
@@ -784,6 +789,8 @@ export interface MessageValues {
     "outline.why-refused": {};
     "pages.choose-paper": {};
     "pages.columns": {};
+    "pages.margin-text": {};
+    "pages.margin-text-none": {};
     "pages.numbering-format": { "n": string | number };
     "pages.paginate-refused": {};
     "paragraph.no-own-style": {};
@@ -856,6 +863,7 @@ export interface MessageValues {
     "publishing.height-grows": { "direction": string | number };
     "publishing.image-one-size": {};
     "publishing.licence-assertion": { "path": string | number; "sha256": string | number };
+    "publishing.margin-overset": { "story": string | number };
     "publishing.negative-line": {};
     "publishing.new-frame": {};
     "publishing.number": {};

@@ -42,9 +42,9 @@ bool litryn_edit_presentation_content(const litryn_authored_text_edit_request *r
         if (child->as.node.kind == LITRYN_SYNTAX_QUALIFIED_NAME)
         {
             /* Native scopes with one Content body whose text is authored directly. */
-            static const char *const scopes[] = {"format", "color", "block",  "heading", "link",
-                                                 "list",   "item",  "figure", "caption", "nobreak",
-                                                 "quote",  "table", "row",    "cell"};
+            static const char *const scopes[] = {
+                "format",  "color",   "block", "heading", "link",   "list",  "item", "figure",
+                "caption", "nobreak", "quote", "title",   "author", "table", "row",  "cell"};
             unsigned char name[sizeof("caption") - 1];
             const size_t length = child->as.node.length;
             if (length > sizeof(name))
@@ -907,7 +907,7 @@ litryn_result litryn_edit_paragraph_children(
                 (paragraph->objects && construct.complete &&
                  (core == LITRYN_AUTHORED_CORE_ANCHORED || core == LITRYN_AUTHORED_CORE_NOTE ||
                   core == LITRYN_AUTHORED_CORE_REF || core == LITRYN_AUTHORED_CORE_PAGE_NUMBER ||
-                  core == LITRYN_AUTHORED_CORE_PAGE_COUNT ||
+                  core == LITRYN_AUTHORED_CORE_PAGE_COUNT || core == LITRYN_AUTHORED_CORE_TODAY ||
                   (core == LITRYN_AUTHORED_CORE_NONE &&
                    litryn_authored_realized_object(paragraph->realized, child))));
         }

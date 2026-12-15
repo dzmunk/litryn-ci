@@ -840,6 +840,8 @@ litryn_result litryn_native_publication_story_key(const litryn_native_publicatio
     {
         const size_t page = graph->instances[s->instance - 1].page;
         TRY(key_text(key, page < graph->page_count ? graph->pages[page].label : ""));
+        /* `align: outside` and `inside` read its side. */
+        TRY(key_word(key, page < graph->page_count ? graph->pages[page].side : 0));
         TRY(key_text(key, graph->pages[graph->page_count - 1].label));
         const litryn_semantic_placement *at = placed ? placed->items : NULL;
         for (size_t k = 0; reads_index && placed && k < placed->count; ++k)

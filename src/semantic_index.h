@@ -178,6 +178,9 @@ typedef struct litryn_semantic_index
     litryn_vector empty_bodies;
     /* Its records' titles, labels and names, held whole where they never move. */
     litryn_held_text text;
+    /* The plain text of the first \\title read, and of every \\author read joined with ", ",
+     * held in its text; "" for none (LANGUAGE "\\title, \\author"). */
+    const char *title, *authors;
     bool calls; /* Some story may generate entries or targets. */
 } litryn_semantic_index;
 

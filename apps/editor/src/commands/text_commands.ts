@@ -6,6 +6,7 @@ import { codeChanges } from '../edits/code_source';
 import { headingStepChanges } from '../edits/heading_source';
 import * as p from '../edits/picture_source';
 import * as v from '../edits/vocabulary_source';
+import { titleChanges } from '../edits/title_source';
 import { breakChanges } from '../edits/break_source';
 import type { CommandContext } from './registry';
 import { formatRefusal } from '../core/visual_formats';
@@ -69,6 +70,7 @@ const STRUCTURES: Record<string, Maker> = {
     math: v.mathChanges,
     equation: v.equationChanges,
     endnotes: plain(v.endnotesChanges),
+    title: titleChanges,
     contents: contents('headings'),
     'table-contents': contents('tables'),
     'figure-contents': contents('figures'),

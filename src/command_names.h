@@ -16,6 +16,8 @@
     X("format", PRESENTATION, SOURCE, STYLE) \
     X("block", PRESENTATION, SOURCE, BLOCK) \
     X("quote", PRESENTATION, SOURCE, BLOCK) \
+    X("title", PRESENTATION, SOURCE, BLOCK) \
+    X("author", PRESENTATION, SOURCE, BLOCK) \
     X("heading", PRESENTATION, SOURCE, HEADING) \
     X("verb", PRESENTATION, SOURCE, CODE) \
     X("verbatim", PRESENTATION, SOURCE, LISTING) \
@@ -24,6 +26,7 @@
     X("ref", INLINE, SOURCE, REF) \
     X("page-number", INLINE, SOURCE, PAGE_NUMBER) \
     X("page-count", INLINE, SOURCE, PAGE_COUNT) \
+    X("today", INLINE, SOURCE, TODAY) \
     X("list", CONTEXTUAL, SOURCE, LIST) \
     X("item", CONTEXTUAL, SOURCE, ITEM) \
     X("figure", CONTEXTUAL, SOURCE, FIGURE) \
@@ -88,6 +91,8 @@
     X("format", "style") \
     X("block", "style") \
     X("quote", "") \
+    X("title", "") \
+    X("author", "") \
     X("list", "") \
     X("item", "id") \
     X("link", "target") \
@@ -111,7 +116,8 @@
     X("endnote", "id") \
     X("endnotes", "") \
     X("page-number", "") \
-    X("page-count", "")
+    X("page-count", "") \
+    X("today", "")
 
 /* The subject's name of the built-in command spelled `bytes` ("" when it has none), or NULL when
  * no built-in command is spelled so. */

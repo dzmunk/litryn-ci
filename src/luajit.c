@@ -2788,12 +2788,18 @@ static int space_call(lua_State *state)
     begin_native(state, LITRYN_LUAJIT_OP_CONTENT);
     const litryn_content_kind kind = (litryn_content_kind)lua_tointeger(state, lua_upvalueindex(1));
     const int given = lua_gettop(state);
-    if (given > (kind == LITRYN_CONTENT_SPACE) || (given == 1 && lua_type(state, 1) != LUA_TSTRING))
+    if (given > (kind == LITRYN_CONTENT_SPACE || kind == LITRYN_CONTENT_TODAY) ||
+        (given == 1 && lua_type(state, 1) != LUA_TSTRING))
     {
         return content_error(state, LITRYN_CONTENT_INVALID_INPUT);
     }
     ensure_builder(state);
+    /* A space's kind, or a date's format (doc.today, LANGUAGE "\\today"). */
     litryn_content_setting setting = {.kind = LITRYN_CONTENT_SETTING_SYMBOL, .key = "kind"};
+    if (kind == LITRYN_CONTENT_TODAY)
+    {
+        setting = (litryn_content_setting){.kind = LITRYN_CONTENT_SETTING_STRING, .key = "format"};
+    }
     if (given == 1)
     {
         setting.text = (const unsigned char *)lua_tolstring(state, 1, &setting.text_length);
@@ -4564,6 +4570,10 @@ static void install_quantities(lua_State *state)
     lua_pushinteger(state, LITRYN_CONTENT_PAGE_COUNT);
     lua_pushcclosure(state, space_call, 1);
     lua_setfield(state, -2, "page_count");
+    lua_pushinteger(state, LITRYN_CONTENT_TODAY);
+    lua_pushcclosure(state, space_call, 1);
+    lua_setfield(state, -2, "today");
+    ++environment(state)->result->view.work.native_bindings;
     lua_pushinteger(state, LITRYN_CONTENT_QUOTE);
     lua_pushcclosure(state, scope_call, 1);
     lua_setfield(state, -2, "quote");

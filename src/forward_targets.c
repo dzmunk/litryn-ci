@@ -449,12 +449,13 @@ static bool holds(litryn_authored_origin outer, litryn_authored_origin inner)
            inner.start - outer.start + inner.length <= outer.length;
 }
 
-/* A scope whose body holds paragraphs of its text owner's flow: a \block, a \quote, an \item, a
- * \cell or a \row of bare cells; and a \list or a \table, whose body holds those alone (*holder
- * false). An inline body holds no blank line (LANGUAGE §12). */
+/* A scope whose body holds paragraphs of its text owner's flow: a \block, a \quote, a \title, an
+ * \author, an \item, a \cell or a \row of bare cells; and a \list or a \table, whose body holds
+ * those alone (*holder false). An inline body holds no blank line (LANGUAGE §12). */
 static bool flow_scope_name(const char *name, size_t length, bool *holder)
 {
-    static const char *const names[] = {"list", "table", "row", "block", "quote", "item", "cell"};
+    static const char *const names[] = {"list",  "table",  "row",  "block", "quote",
+                                        "title", "author", "item", "cell"};
     for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
     {
         if (strlen(names[i]) == length && !memcmp(name, names[i], length))
@@ -645,7 +646,8 @@ static litryn_result field_object(const litryn_evaluated_snapshot *v,
     const litryn_authored_core_form core = call.core_form;
     if (!call.complete ||
         (core != LITRYN_AUTHORED_CORE_NOTE && core != LITRYN_AUTHORED_CORE_REF &&
-         core != LITRYN_AUTHORED_CORE_PAGE_NUMBER && core != LITRYN_AUTHORED_CORE_PAGE_COUNT) ||
+         core != LITRYN_AUTHORED_CORE_PAGE_NUMBER && core != LITRYN_AUTHORED_CORE_PAGE_COUNT &&
+         core != LITRYN_AUTHORED_CORE_TODAY) ||
         (core == LITRYN_AUTHORED_CORE_NOTE && marker))
     {
         return LITRYN_OK;
