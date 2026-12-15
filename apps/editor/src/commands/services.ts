@@ -31,6 +31,7 @@ export interface CommandServices {
         | 'disconnected'
         | 'busy'
         | 'pending'
+        | 'following'
         | 'wantedRender'
         | 'command'
         | 'waitSlot'

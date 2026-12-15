@@ -218,6 +218,7 @@ export const MESSAGES = Object.freeze({
     "input.atom-kept": "These bytes are not UTF-8, so no character shows them: the file keeps them exactly as they are. Delete them, or type the character they stand for.",
     "input.clipboard-denied": "The browser did not let the editor use the clipboard.",
     "input.command-again": "What was typed before that could not be placed, so it was not done: do it again.",
+    "input.command-waits": "What was typed before that is still being placed: it is done once that lands.",
     "input.compose-again": "This character was not taken: compose it again in the text.",
     "input.copied": "Copied to the clipboard.",
     "input.copied-not-cut": "The text was copied but not cut: cut it again.",
@@ -728,6 +729,7 @@ export interface MessageValues {
     "input.atom-kept": {};
     "input.clipboard-denied": {};
     "input.command-again": {};
+    "input.command-waits": {};
     "input.compose-again": {};
     "input.copied": {};
     "input.copied-not-cut": {};

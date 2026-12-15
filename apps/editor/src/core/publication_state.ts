@@ -107,9 +107,15 @@ export function installationEnded(p: Publication) {
 }
 
 /** Gives a document New made its caret, once its first publication is shown. */
-/** Whether the keyboard is on the page, where an adopted publication keeps it. */
+/** Whether the keyboard is on the page, where an adopted publication keeps it: in its frame, or
+ * nowhere while typing on the page goes on (a frame being replaced). Letters still landing after
+ * the person went elsewhere (Source, a field) leave the keyboard there. */
 export function documentFocused({ state, deps }: Publication) {
-    return document.activeElement === state.frame || deps.continuation.active;
+    const active = document.activeElement;
+    return (
+        active === state.frame ||
+        (deps.continuation.active && (!active || active === document.body))
+    );
 }
 
 /** The timing of a publication just shown, from its reader's own marks. */

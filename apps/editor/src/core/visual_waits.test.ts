@@ -8,7 +8,7 @@ import { inTurn } from './visual_turns';
 
 // Caret keys that reach a page still pending (PUBLISHING "Pending pages"), with what
 // is typed after them, over a page that answers whether any is.
-Object.assign(globalThis, { window: globalThis });
+Object.assign(globalThis, { window: globalThis, document: {} });
 
 /** Work the session answers: `end` ends it, letting every wait for it go on. */
 function work() {
@@ -25,13 +25,13 @@ function work() {
     return w;
 }
 
-function setup(answer?: () => Promise<unknown>) {
-    const log: string[] = [],
-        messages: string[] = [];
-    const w = work();
-    let draws = 0;
-    const page = { pending: true, revision: 1 };
-    const preview = {
+/** The page shown: a caret move waits for pending pages, else is logged. */
+function pagePreview(
+    page: { pending: boolean; revision: number },
+    log: string[],
+    input: () => ReturnType<typeof createVisualInputState>,
+) {
+    return {
         publication: 'p',
         isActive: () => true,
         get identity() {
@@ -41,13 +41,22 @@ function setup(answer?: () => Promise<unknown>) {
         commandSelection: () => ['target'],
         pendingPages: () => (page.pending ? { exact: 1, pages: 2 } : null),
         moveCaret: (_: string, move: CaretMove) => {
-            if (page.pending) awaitPages(v, move);
+            if (page.pending) awaitPages(input(), move);
             else log.push(move.key);
             return true;
         },
         deletionSelection: () => ({ target: ['deleted'], action: 2, consumed: 1 }),
         focusInput: () => true,
     };
+}
+
+function setup(answer?: () => Promise<unknown>) {
+    const log: string[] = [],
+        messages: string[] = [];
+    const w = work();
+    let draws = 0;
+    const page = { pending: true, revision: 1 };
+    const preview = pagePreview(page, log, () => v);
     const v = createVisualInputState({
         session: {
             get current() {
@@ -58,6 +67,8 @@ function setup(answer?: () => Promise<unknown>) {
             },
             querying: false,
             pending: [],
+            following: [],
+            follow() {},
             sourceBoundary: 0,
             settled: w.ended,
             waitSlot: async () => {},

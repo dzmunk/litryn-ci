@@ -2,6 +2,14 @@
 // has no Node types (no @types/node), and tests/editor_units.mjs runs these files in Node.
 declare module 'node:test' {
     export function test(name: string, run: () => void | Promise<void>): Promise<void>;
+    /** A clock of the test's own: timers set while it is enabled run as it is ticked. */
+    export const mock: {
+        timers: {
+            enable(options?: { apis?: string[] }): void;
+            tick(milliseconds: number): void;
+            reset(): void;
+        };
+    };
 }
 declare module 'node:assert/strict' {
     interface Assert {
