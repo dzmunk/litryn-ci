@@ -196,8 +196,8 @@ test('Save and Download write at once while what was typed still waits, never qu
         const { store, writers } = createStore(initialState());
         const saved: string[] = [];
         const services = {
-            // Typing on the page waits to be sent: an engine that does not answer would hold it
-            // for ever.
+            // Typing on the page waits to be sent, and source typed behind it: an engine that does
+            // not answer would hold them for ever.
             session: { current: { document: '1', revision: '1' }, busy: true, pending: [1] },
             input: { continuation: { active: true, pending: 1 }, asksCaret() {} },
             source: { composing: false },
