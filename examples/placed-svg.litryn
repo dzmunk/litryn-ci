@@ -22,7 +22,7 @@
    sha256: "57c9d545b0ad5f70d7608b8619baf2ccd5b3dd539d37bd3a2864794da5179837")
  \image("resources/harbour-arch.svg", x: 3.5in, y: 0.25in,
    sha256: "6597ecac0ba1efed004f0ea96caa557af27efbdd1f0e92ee771b8d0f7ba14546")
- \frame(text, x: 0.75in, y: 3.25in, width: 4.5in, height: 2.5in, text-style: note){
+ \frame(text, x: 0.75in, y: 3.25in, width: 4.5in, height: 2.6in, text-style: note){
 The compass rose above is an SVG file placed at its natural size, 2 by 2 inches; beside it the same
 file placed 1in wide. Its circles, needles, radial and linear gradients, the clipped sea and its
 transparency are read into the editor's own paint, so the page shows exactly what the PDF prints.

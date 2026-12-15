@@ -2708,7 +2708,10 @@ done:
         return litryn_edit_unsupported(capability, work, out_plan, out_disposition, out_capability,
                                        out_measurement);
     }
-    litryn_authored_plan_draft_get(plan)->measurement = work;
+    if (plan)
+    {
+        litryn_authored_plan_draft_get(plan)->measurement = work;
+    }
     *out_plan = plan;
     *out_disposition = disposition;
     *out_capability = capability;
@@ -2841,14 +2844,7 @@ static litryn_result structure_plan(
     }
     if (r->target_kind == LITRYN_AUTHORED_EDIT_PARAGRAPH_START)
     {
-        litryn_authored_node_info info;
-        status = litryn_authored_result_node(r->result, scope.content, &info);
-        ++work.authored_records_inspected;
-        if (status != LITRYN_OK)
-        {
-            goto done;
-        }
-        if (info.child_count || !litryn_authored_handle_equal(r->target, scope.content))
+        if (!litryn_authored_handle_equal(r->target, scope.content))
         {
             capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
             goto done;

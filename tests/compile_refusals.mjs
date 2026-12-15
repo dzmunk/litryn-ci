@@ -619,6 +619,32 @@ try {
         located(2, 1, 'Lua setup refused'),
         '--evaluate',
     );
+    // What text cannot hold where it is written, at its bytes.
+    await refuses(
+        'empty-paragraph-in-heading',
+        '\\paginate(s){\n\\heading{One\\blankline}\n}\n',
+        3,
+        located(2, 13, 'this does not belong here'),
+    );
+    // A heading with no text keeps its number and has no contents entry or bookmark.
+    {
+        const input = await file(
+            'empty-heading.litryn',
+            '\\style(for: \\heading(level: 1), numbering: "{n}")\n\\paginate(s){\\contents\n\n' +
+                '\\heading{One}\n\n\\heading{}\n\n\\heading{Three}\n}\n',
+        );
+        const output = path.join(directory, 'empty-heading.pdf');
+        const made = compile(input, '-o', output, '--pdf-uncompressed');
+        assert.equal(made.status, 0, made.stderr);
+        const pdf = await fs.readFile(output, 'latin1');
+        const titles = [...pdf.matchAll(/\/Title <FEFF([0-9A-F]+)>/g)].map(([, hex]) =>
+            hex.replace(/.{4}/g, (unit) => String.fromCharCode(parseInt(unit, 16))),
+        );
+        assert.deepEqual(titles, ['1 One', '3 Three']);
+        // Lines of text: the contents' two and the three headings', the empty one its number.
+        const lines = new Set(pdfGlyphs(await fs.readFile(output)).map((glyph) => glyph.y));
+        assert.equal(lines.size, 5);
+    }
 
     // A negative page width is a value its option does not take, at the value: the page stands
     // in left out with it, one problem.
@@ -718,7 +744,7 @@ try {
                 '\\page(p, width: 4in, height: 4in, bleed: 0.125in){',
                 '  \\frame(a, x: 0.5in, y: 0.5in, width: 3in, height: 1in)',
                 '  \\frame(b, x: 3in, y: 2in, width: 1.5in, height: 1in)',
-                '  \\rectangle(x: 1in, y: 3in, width: 1in, height: 0.5in)',
+                '  \\rectangle(x: 1in, y: 3in, width: 1in, height: 0.5in, fill: none, stroke: none)',
                 '  \\rectangle(x: 2in, y: 3in, width: 1in, height: 0.5in, fill: black)',
                 '}',
                 '',
@@ -1647,6 +1673,28 @@ try {
             ...digests('Latin Modern Math'),
             stix.sha256[release.math.file],
         ]);
+        // Code is set in the release's code face, its faces read only for a document with code,
+        // written or from Lua, which may write maths too: a style for code none uses reads
+        // nothing.
+        for (const [k, [setup, body, coded]] of [
+            ['', 'Run \\verb{tool --help}.', true],
+            ['', '\\verbatim{let x}', true],
+            ['\\command(code, takes: inline){return doc.verb("x")}\n', 'A \\code{b}.', true],
+            ['\\style(for: \\verb, font-size: 12pt)\n', 'Plain.', false],
+            ['\\style(for: \\verb, font-family: "Tinos")\n', 'Plain.', false],
+        ].entries()) {
+            const coding = await file(`code-${k}.litryn`, storySource(setup, body));
+            answer = compile(coding, '--check', '--json', '--evaluate');
+            assert.equal(answer.status, 0, answer.stderr);
+            assert.deepEqual(
+                JSON.parse(answer.stdout).identities.resources.fonts.slice(4),
+                [
+                    ...(coded ? digests('JetBrains Mono') : []),
+                    ...(setup.includes('doc.') ? [stix.sha256[release.math.file]] : []),
+                ],
+                body,
+            );
+        }
         // A family the document declares is its declaration's faces, the catalogue's name or not.
         const shadowed = await file(
             'catalogue-declared.litryn',

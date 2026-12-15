@@ -12,7 +12,9 @@ typedef struct litryn_source_cursor
 {
     const litryn_source *source;
     litryn_source_node_id path[LITRYN_SOURCE_MAX_HEIGHT];
-    size_t child[LITRYN_SOURCE_MAX_HEIGHT];
+    /* Each level's child index: below LITRYN_SOURCE_INTERNAL_CAPACITY, so a byte holds it and a
+     * cursor copy stays small (the parser copies one at each lookahead). */
+    unsigned char child[LITRYN_SOURCE_MAX_HEIGHT];
     size_t depth;
     litryn_source_node_id leaf;
     size_t piece;

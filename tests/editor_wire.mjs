@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { decodeResponse } from '../apps/editor/host/protocol.mjs';
 import { Pieces } from '../apps/editor/host/source_pieces.mjs';
 import { decodePublishing } from '../apps/editor/host/publishing.mjs';
@@ -635,6 +636,8 @@ assert.equal(graph.pages[0].inherits, false);
     };
     const page = graphDecode(blank('@blank1')).publishing.pages[0];
     assert.deepEqual([page.id, page.opening, page.side], ['@blank1', 'blank', 'right']);
+    // Its number has no ceiling (DEVELOPMENT "No artificial limits").
+    assert.equal(graphDecode(blank('@blank1234567')).publishing.pages[0].id, '@blank1234567');
     for (const name of ['@blank0', '@blank', 'blank1'])
         assert.throws(() => graphDecode(blank(name)), /Invalid native publishing graph/);
 }
@@ -793,7 +796,7 @@ for (const [at, value] of [
     [448, 0],
     [456, 0],
     [456, 2 ** 32 - 1],
-    [464, 65536],
+    [464, 2 ** 32],
     [480, 0],
     [488, 2],
     [176, 2],
@@ -968,6 +971,14 @@ const decorationFixture = () => {
     return b;
 };
 const decorated = graphDecode(graphResponse(decorationFixture())).publishing;
+{
+    // A paint position has no ceiling but its 32 bits (an unsigned position in its page's tree).
+    const b = decorationFixture();
+    b.writeBigUInt64BE(65536n, 984);
+    assert.equal(graphDecode(graphResponse(b)).publishing.instances[0].paint, 65536);
+    b.writeBigUInt64BE(2n ** 32n - 1n, 984);
+    assert.equal(graphDecode(graphResponse(b)).publishing.instances[0].paint, 2 ** 32 - 1);
+}
 assert.deepEqual(decorated.furniture, [{ id: 'header' }]);
 assert.deepEqual(decorated.instances, [
     {
@@ -992,7 +1003,7 @@ for (const [at, n] of [
     [920, 0],
     [944, 0],
     [968, 0],
-    [984, 65536],
+    [984, 2 ** 32],
 ]) {
     const b = decorationFixture();
     b.writeBigUInt64BE(BigInt(n), at);
@@ -1166,7 +1177,7 @@ for (const [offset, n] of [
     [184, 0],
     [192, 1],
     [200, 256],
-    [224, 65536],
+    [224, 2 ** 32],
     [232, 1],
     [240, 2],
     [248, 1],
@@ -1358,7 +1369,7 @@ for (const [offset, n] of [
     [208, 3], // At most one of width and height.
     [216, 0], // Node 0 is the image itself, not a group above it.
     [216, 1],
-    [224, 65536],
+    [224, 2 ** 32],
     [232, 1],
     [248, 0],
     [256, 2],
@@ -1826,8 +1837,8 @@ for (const [at, n] of [
     else assert.equal(graphDecode(groupResponse(bytes)).publishing.nodes[0].values.rotation, null);
 }
 // A frame node's own paint and corner (LANGUAGE §5), literal offsets 808 fill and 816 stroke
-// paint (0 none, 1 written but not as a name, 2-5 black, white, paper, registration, 6 + k shared
-// value k), 824 the stroke's form, 832 its width, 856 the corner's form, 864 its top-left radius
+// paint (0 none, 1 written but not as a name, 2 to 12 the built-in colours, 13 + k shared value k),
+// 824 the stroke's form, 832 its width, 856 the corner's form, 864 its top-left radius
 // and, from 1088, the other three, 1160 what it takes from its object style (bit 0
 // fill, 1 stroke, 2 corner). A group carries none of it.
 {
@@ -1888,7 +1899,7 @@ for (const [at, n] of [
     });
     // No shared value 0 here, no fifth stroke form or third corner form, and a stroke has a width;
     // no radius past the first without a corner, no fourth style bit.
-    for (const words of [[[808, 6]], [[824, 5]], [[856, 3]], [[816, 2]], [[1096, 1]], [[1160, 8]]])
+    for (const words of [[[808, 13]], [[824, 5]], [[856, 3]], [[816, 2]], [[1096, 1]], [[1160, 8]]])
         assert.throws(() => graphDecode(framed(words)), /publishing graph/);
     // A stroke by edge (LANGUAGE §12): form 4 at 824, then each edge, top, right, bottom and
     // left, 40 bytes from 888: its form (0 not written, 1 a paint, 2 a record, 3 a line's name),
@@ -1969,6 +1980,19 @@ const imageBytes = imagePayload({
     lengths: [inch('1', '4', true), inch('2'), inch('3'), null],
 });
 assert.equal(imageBytes.length, 16 + 16 + 256);
+// A generated page's occurrence and a node's number have no ceiling (DEVELOPMENT "No artificial
+// limits"): the ten-thousandth page and the millionth node are named as the first are.
+{
+    const far = imagePayload({
+        operation: 'update',
+        imageId: '#1234567',
+        pageId: '@body/10000',
+        digest: hash,
+        lengths: [inch('1'), inch('2'), inch('3'), null],
+    });
+    assert.equal(nameAt(far, 0), '#1234567');
+    assert.equal(nameAt(far, 16), '@body/10000');
+}
 assert.equal(nameAt(imageBytes, 0), '#3');
 assert.equal(nameAt(imageBytes, 16), '@body/2');
 assert.equal(wordsAt(imageBytes), 32);
@@ -2549,11 +2573,16 @@ assert.equal(scopeResult.composition.scopes[3], 4);
     const wide = Buffer.from(scoped);
     wide.writeBigUInt64BE(65537n, 215 * 8);
     assert.equal(decodeResponse(wide, { protocol: 35, op: 57 }).composition.paragraphs, 65537);
+    // A style's index has no ceiling: the 129th and the 100,000th are named as the first is.
+    for (const style of [129, 100000]) {
+        wide.writeBigUInt64BE(BigInt(style), 218 * 8);
+        assert.equal(decodeResponse(wide, { protocol: 35, op: 57 }).composition.style, style);
+    }
 }
 for (const [at, v] of [
     [216, 8388608],
     [217, 8388608],
-    [218, 129],
+    [218, 2 ** 53],
     [219, 2],
     // Scopes run 0-5 (5 an enclosing paragraph scope).
     [223, 6],
@@ -2566,7 +2595,7 @@ for (const [at, v] of [
     [202, 1],
     [203, 99],
     [204, 1],
-    // Field 206 is a refused change's problem: a code outside 3000-3999 is
+    // Field 206 is a refused change's problem: a code outside 3001-3999 is
     // refused.
     [206, 1],
     // Words 121-125 are reserved zero.
@@ -2579,6 +2608,27 @@ for (const [at, v] of [
         () => decodeResponse(bad, { protocol: 35, op: 57 }),
         /scope|origin|composer|tree refusal|refused file|refusal problem|optimizer usage/,
     );
+}
+{
+    // Every operation's refusal may name its problem, a code of the document's (3001 to 3999); any
+    // other code, or one beside a success, is malformed. The operations are the protocol's own.
+    const { operations } = JSON.parse(fs.readFileSync('protocol/editor_app.json', 'utf8'));
+    for (const [name, op] of Object.entries(operations)) {
+        const answered = (status, problem) => {
+            const b = fixture();
+            b.writeBigUInt64BE(BigInt(op), 8);
+            b.writeBigUInt64BE(BigInt(status), 5 * 8);
+            b.writeBigUInt64BE(BigInt(problem), 206 * 8);
+            return decodeResponse(b, { protocol: 35, op });
+        };
+        for (const problem of [3001, 3021, 3999])
+            assert.equal(answered(1, problem).refusalProblem, problem, name);
+        assert.equal(answered(1, 0).refusalProblem, null, name);
+        for (const problem of [1, 3000, 4000, 2n ** 64n - 1n])
+            assert.throws(() => answered(1, problem), /refusal problem/, `${name} ${problem}`);
+        // (A proof or a graph answered 0 without its bytes is refused for that first.)
+        assert.throws(() => answered(0, 3021), /refusal problem|Contradictory/, name);
+    }
 }
 {
     // Only a refused operation 86 names a file: one more than its index in the request.

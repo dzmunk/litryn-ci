@@ -159,7 +159,9 @@ if(LITRYN_BUILD_EDITOR AND LITRYN_BUILD_TESTS)
     endif()
     # Every boundary between two texts of every bundled example, deleted, typed over, replaced by
     # Enter and joined by Backspace (EDITING "The general edit"): no missing edit, no internal
-    # error, no new problem, Undo exact.
+    # error, no new problem, what evaluated still evaluating, Undo exact; every paragraph's whole
+    # text deleted, with a caret left where it stood; and Backspace at every paragraph's first
+    # stop: nothing at a text's start, else a join that keeps every character and picture.
     add_executable(litryn_edit_sweep_tests tests/test_edit_sweep.c tests/test_allocator.c)
     litryn_test_hyphenation_packs(litryn_edit_sweep_tests)
     target_include_directories(litryn_edit_sweep_tests PRIVATE src app)
@@ -168,8 +170,35 @@ if(LITRYN_BUILD_EDITOR AND LITRYN_BUILD_TESTS)
     litryn_configure_target(litryn_edit_sweep_tests)
     file(GLOB litryn_sweep_examples "${CMAKE_CURRENT_SOURCE_DIR}/examples/*.litryn")
     list(SORT litryn_sweep_examples)
-    add_test(NAME litryn.edit_sweep COMMAND litryn_edit_sweep_tests ${litryn_sweep_examples})
-    set_tests_properties(litryn.edit_sweep PROPERTIES LABELS "editor;runtime;integration" TIMEOUT 1500)
+    # Four tests, which run in parallel, each with a like share: the examples dealt to them from
+    # the largest file down, back and forth, so that every example is swept once.
+    set(litryn_sweep_sized)
+    foreach(example IN LISTS litryn_sweep_examples)
+        file(SIZE "${example}" litryn_sweep_size)
+        string(LENGTH "${litryn_sweep_size}" litryn_sweep_digits)
+        math(EXPR litryn_sweep_pad "12 - ${litryn_sweep_digits}")
+        string(REPEAT "0" ${litryn_sweep_pad} litryn_sweep_zeros)
+        list(APPEND litryn_sweep_sized "${litryn_sweep_zeros}${litryn_sweep_size}|${example}")
+    endforeach()
+    list(SORT litryn_sweep_sized ORDER DESCENDING)
+    set(litryn_sweep_index 0)
+    foreach(entry IN LISTS litryn_sweep_sized)
+        string(REGEX REPLACE "^[0-9]+[|]" "" example "${entry}")
+        math(EXPR litryn_sweep_place "${litryn_sweep_index} % 4")
+        math(EXPR litryn_sweep_back "${litryn_sweep_index} / 4 % 2")
+        if(litryn_sweep_back)
+            math(EXPR litryn_sweep_place "3 - ${litryn_sweep_place}")
+        endif()
+        math(EXPR litryn_sweep_part "${litryn_sweep_place} + 1")
+        list(APPEND litryn_sweep_${litryn_sweep_part} "${example}")
+        math(EXPR litryn_sweep_index "${litryn_sweep_index} + 1")
+    endforeach()
+    foreach(part 1 2 3 4)
+        add_test(NAME litryn.edit_sweep.${part}
+            COMMAND litryn_edit_sweep_tests ${litryn_sweep_${part}})
+        set_tests_properties(litryn.edit_sweep.${part} PROPERTIES
+            LABELS "editor;runtime;integration" TIMEOUT 1500)
+    endforeach()
     add_test(NAME litryn.session_stops COMMAND litryn_session_text_edits_tests --stops)
     set_tests_properties(litryn.session_stops PROPERTIES LABELS "editor;runtime;integration")
     add_test(NAME litryn.session_text_edit_histories

@@ -10,8 +10,10 @@ import { licenseEmbedding, loadLicences } from '../state/embedding_licences';
 import { adopt } from './session_adopt';
 import { command } from './session_command';
 import { changePublishing, queryProof, selectStory } from './session_publishing';
+import type { Places } from './source_queue';
 import * as queries from './session_queries';
 import {
+    type ReadAt,
     completePages,
     inSlot,
     pump,
@@ -38,6 +40,8 @@ type Fields = Pick<
     | 'current'
     | 'busy'
     | 'disconnected'
+    | 'unjoined'
+    | 'unanswered'
     | 'pending'
     | 'pendingBytes'
     | 'wantedRender'
@@ -54,7 +58,7 @@ export interface SessionService extends Fields {
     readonly historyWaiting: number;
     readonly trustWaiting: number;
     adopt(next: Snapshot, replaceSource?: boolean, acknowledgement?: boolean): void;
-    queueSource(changes: ChangeSet, group?: string, typing?: number): void;
+    queueSource(changes: ChangeSet, group?: string, typing?: number, places?: Places): void;
     scheduleRender(immediate?: boolean): void;
     pump(): Promise<void>;
     command(kind: string, extra?: Record<string, unknown>): Promise<Snapshot | null>;
@@ -72,8 +76,9 @@ export interface SessionService extends Fields {
     waitSlot(): Promise<void>;
     /** Resolves once no request is in flight: a query, a render or completion, a command. */
     turn(): Promise<void>;
-    /** Holds the host slot for `run`, a read another owner makes at the acknowledged revision. */
-    ask<T>(run: () => Promise<T>): Promise<T>;
+    /** Holds the host slot for `run`, a read another owner makes at the acknowledged revision:
+     * a read of the revision `at` refuses, unsent, once an edit it waited behind replaced it. */
+    ask<T>(run: () => Promise<T>, at?: ReadAt): Promise<T>;
     /** Takes the writer lease (from another tab with `takeover`) and shows its document. */
     connect(takeover?: boolean): Promise<void>;
     queryPublishing(): Promise<Snapshot>;
@@ -135,6 +140,8 @@ async function connect(s: Session, takeover: boolean) {
         state.current = await deps.post('lease', { takeover });
         await licenseEmbedding(s, loadLicences(browserStorage()));
         state.disconnected = false;
+        state.unjoined = null;
+        state.unanswered = null;
         deps.source.create(state.current.projection);
         deps.input.watchInput();
         // Every document opens on its canvas; a reconnection never replaces the person's view.
@@ -205,6 +212,8 @@ function fields(state: SessionState): Fields {
         'current',
         'busy',
         'disconnected',
+        'unjoined',
+        'unanswered',
         'pending',
         'pendingBytes',
         'wantedRender',
@@ -252,8 +261,8 @@ function methods(s: Session): PropertyDescriptorMap {
         adopt: value((next: Snapshot, replace?: boolean, ack?: boolean) =>
             adopt(s, next, replace, ack),
         ),
-        queueSource: value((changes: ChangeSet, group?: string, typing?: number) =>
-            queueSource(s, changes, group, typing),
+        queueSource: value((changes: ChangeSet, group?: string, typing?: number, places?: Places) =>
+            queueSource(s, changes, group, typing, places),
         ),
         scheduleRender: value((immediate?: boolean) => scheduleRender(s, immediate)),
         pump: value(() => pump(s)),
@@ -263,7 +272,7 @@ function methods(s: Session): PropertyDescriptorMap {
         settled: value(() => settled(s)),
         waitSlot: value(() => untilSlot(s)),
         turn: value(() => untilFree(s)),
-        ask: value(<T>(run: () => Promise<T>) => inSlot(s, run)),
+        ask: value(<T>(run: () => Promise<T>, at?: ReadAt) => inSlot(s, run, at)),
         connect: value((takeover = false) => connect(s, takeover)),
         queryPublishing: value(() => queries.queryPublishing(s)),
         queryCommandSchema: value(() => queries.queryCommandSchema(s)),

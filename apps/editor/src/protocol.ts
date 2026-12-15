@@ -30,7 +30,7 @@ export function declaredArtwork(id: string) {
 
 /** A story for people: an id-less paginate's text `@@paginateN` is "Paginate N text". */
 export function storyName(id: string) {
-    const text = /^@@paginate([1-9][0-9]{0,5})$/.exec(id);
+    const text = /^@@paginate([1-9][0-9]*)$/.exec(id);
     return text ? `Paginate ${text[1]} text` : id;
 }
 /**
@@ -1320,10 +1320,10 @@ export function parseSnapshot(value: unknown): Snapshot {
         item.refusalProblem !== undefined &&
         item.refusalProblem !== null &&
         (!Number.isSafeInteger(item.refusalProblem) ||
-            Number(item.refusalProblem) < 3000 ||
+            Number(item.refusalProblem) <= 3000 ||
             Number(item.refusalProblem) >= 4000)
     )
-        throw Error('Invalid image refusal');
+        throw Error('Invalid refusal problem');
     if (
         item.refusedFile !== undefined &&
         item.refusedFile !== null &&

@@ -112,10 +112,8 @@ typedef struct litryn_line_compose_run
     litryn_layout_unit object_advance, object_ascent;
     /* Maths' depth below the baseline (LANGUAGE §12), zero for any other object. */
     litryn_layout_unit object_descent;
-    /* A piece of inline maths (litryn_typesetting_run.math_start): where its start stands from its
-     * whole formula's origin, layout units, which its glyphs' places are measured from; and
-     * whether it is the space between two pieces, discarded at a soft line end. */
-    litryn_layout_unit math_origin;
+    /* Whether it is the space between two pieces of inline maths
+     * (litryn_typesetting_run.math_gap), discarded at a soft line end. */
     bool math_gap;
     /* A drop cap's letters (LANGUAGE §4): the lines it drops, zero otherwise. Its fonts never
      * set its line's extent; geometry sets it on the baseline that many lines down. */

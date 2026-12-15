@@ -11,6 +11,7 @@
 #include "typesetting_harfbuzz.h"
 #ifdef LITRYN_TEXT_OPTIMIZER
 #include "library.h"
+#include "plan_stores.h"
 #include "publication_compile.h"
 #endif
 
@@ -46,11 +47,29 @@ typedef struct faces_held
     bool any;
 } faces_held;
 
+/* What the questions asked of the whole document's fonts read (LANGUAGE "Font catalogue",
+ * "Maths"): its `font-family` and `math-font` literals (litryn_font_catalogue_literals),
+ * whether its own text sets maths or holds Lua, and whether it or a library has code
+ * (litryn_font_catalogue_code); of `revision` and the library bank's generation `bank`. */
+typedef struct questions_held
+{
+    bool held;
+    litryn_u64 revision, bank;
+    bool maths, code;
+    litryn_vector literals;
+} questions_held;
+
 struct litryn_live_session
 {
     litryn_allocator caller, allocator;
     litryn_held_text report_names;   /* Its last report's issues' labels. */
     litryn_vector report_diagnostic; /* Its last report's diagnostic, whole. */
+    /* The compile report of the preparation or measurement running now, released before it
+     * returns: here rather than in its frame, whose budget it would fill (docs/VALIDATION.md
+     * "Stack"). */
+    litryn_publication_compile_report compile_report;
+    snapshot preparing; /* The publication being prepared, held here for the same reason; empty
+                         * between preparations. */
     litryn_live_policy policy;
     /* The caller trusts the document's Lua: its graph runs the Lua-valued calls in options
      * (LANGUAGE §9); otherwise such a call is refused as needing trust. The grant is bound to
@@ -150,17 +169,15 @@ struct litryn_live_session
     litryn_paragraph_reuse *reuse;
     const litryn_font_opentype *reuse_fonts;
 
-    /* Selected plans per story and pass. Continuing-flow sizing composes against
-     * the capacity graph and the final pass against the resolved graph; their
-     * exact keys differ, so each keeps its own previous generation. */
-    litryn_vector story_reuse; /* reuse_slot, one per story seen (DEVELOPMENT "No artificial
-                                  limits": no table). */
+    litryn_plan_stores plans; /* Every story's, and the numbers of `reuse`'s paragraphs. */
 
     litryn_publication_retention *retention;
-    litryn_story_store *stories;  /* Retained story results; created with plan reuse. */
+    litryn_story_store *stories; /* Retained story results; created with plan reuse. */
+    /* The pages the first pass of a compile set at that revision; zero when none are known
+     * (litryn_publication_compile_request.first_pages). */
+    litryn_publication_first_pages first_pages;
+    litryn_u64 first_pages_revision;
     litryn_effect_cache *effects; /* Kept shadows and glows; created with plan reuse. */
-
-    const litryn_font_opentype *story_fonts;
 #endif
 #if LITRYN_NATIVE_RASTER
     /* The exact image inventory, grown as resources are staged (DEVELOPMENT "No artificial limits":
@@ -173,6 +190,8 @@ struct litryn_live_session
     bool growing;
 #endif
     litryn_authored_edit_post_selection post;
+    /* The running command's (litryn_live_before). */
+    litryn_authored_edit_post_selection before;
     litryn_library_bank *libraries; /* Project library files, each with its own source. */
     litryn_font_opentype *fonts;    /* The document's faces: its declared ones, else the host's. */
 
@@ -184,11 +203,11 @@ struct litryn_live_session
      * release fallback families the text needs. */
     const litryn_font_opentype *release_base;
     faces_held faces;
+    questions_held questions;
     bool faces_kept; /* The last selection took the fallback's marks without the scan. */
     /* Each font set created in this session takes the next identity; 1 is the base fonts'. An
      * identity names one set's exact bytes, so layout reuse may key on it. */
     litryn_u64 font_identities;
-    litryn_u64 stores_made; /* Plan stores made, for their identity ranges. */
     /* Resolved flow occurrences of the last sized revision. Every graph query
      * of that revision uses them, so generated rows match the publication. */
     litryn_u64 flow_revision;

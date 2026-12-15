@@ -249,6 +249,37 @@ await compare(
         'targets,pages,display,realization,view,semantics,graph',
     ],
 );
+// Paragraphs added whole replace none, and paragraphs taken away whole leave none: before another,
+// after the last and before the first, then each taken away again, the one beside them standing on
+// both sides of the range. Every later line moves, and the records alone prove the rest of the
+// story's editing targets and semantic lists. The first paragraph's range begins with the story's
+// own contexts, which no range replaces: the full build takes it.
+const whole = 'A paragraph of its own.';
+const last = prose.indexOf(paragraph(39)) + paragraph(39).length;
+const first = prose.indexOf(paragraph(0));
+const before = prose.indexOf(paragraph(20));
+await compare(
+    'added and taken away whole',
+    prose,
+    [
+        { from: last, to: last, text: `\n\n${whole}` },
+        { from: before, to: before, text: `${whole}\n\n${whole}\n\n` },
+        { from: first, to: first, text: `${whole}\n\n` },
+        { from: first, to: first + whole.length + 2, text: '' },
+        { from: before, to: before + 2 * (whole.length + 2), text: '' },
+        { from: last, to: last + whole.length + 2, text: '' },
+    ],
+    ['lines', 'lines', 'contexts', 'contexts', 'lines', 'lines'],
+    ['placement', 'placement', 'none', 'none', 'placement', 'placement'],
+    [
+        'targets,semantics,faces,graph',
+        'targets,semantics,faces,graph',
+        'faces,graph',
+        'faces,graph',
+        'targets,semantics,faces,graph',
+        'targets,semantics,faces,graph',
+    ],
+);
 // The compile builds the minimum graph when the graph at the last counts cannot stand for it: a
 // paste of large type that adds pages, which neither those counts nor the estimate from them (at
 // the rate of the pages before) place, sizes the flow on it; and a call in text reads document
@@ -320,6 +351,26 @@ for (const [k, r] of replaced.entries()) {
         `many paragraphs: edit ${k} takes the realization`,
     );
 }
+// A paragraph parted by a note, typed into after the note, the letter deleted, then typed into a
+// line later: the lines before pass on with their cells, and the paragraph still starts at its
+// first letter only. Verify compares every cell's sentence and paragraph edges with a full
+// capture's.
+const noted = await fs.readFile('examples/footnotes.litryn');
+const [power, twice] = ['with no other power', 'Twice a day'].map((text) => {
+    const at = noted.indexOf(text);
+    assert(at > 0, text);
+    return at + 3;
+});
+await typed(
+    noted,
+    [
+        { from: power, to: power, text: 'x' },
+        { from: power, to: power + 1, text: '' },
+        { from: twice, to: twice, text: ' zz' },
+        { from: twice, to: twice + 3, text: '' },
+    ],
+    { LITRYN_PUBLICATION_REUSE: 'verify' },
+);
 console.log(
     'PASS a paragraph-local edit renders as the full build, verified, and refusals name why',
 );

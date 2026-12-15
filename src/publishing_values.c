@@ -1202,8 +1202,8 @@ litryn_result litryn_publish_collector_color(void *user, litryn_authored_handle 
     {
         TRY(litryn_publish_paper_paint(c->model->paper_set, c->model->paper_rgb, spelled, rgb, ink,
                                        found));
-        /* An input given a built-in colour reads as that colour's name. */
-        *found = *found || litryn_color_builtin(spelled, rgb, ink);
+        /* The release's, below every declaration; an input given one reads as its name. */
+        *found = *found || litryn_color_release(spelled, rgb, ink);
         return LITRYN_OK;
     }
     TRY(litryn_publish_value_resolve(c, at));
@@ -2893,6 +2893,11 @@ litryn_result litryn_publish_bound_kind(collector *c, const char *as, litryn_aut
     }
     size_t named;
     TRY(litryn_publish_value_named(c, as, &named));
+    if (named == SIZE_MAX && litryn_color_release(as, NULL, NULL))
+    {
+        *kind = LITRYN_PUBLISHING_INPUT_COLOR;
+        return LITRYN_OK;
+    }
     if (named == SIZE_MAX && (words || !strcmp(as, "none")) && as[0] != '#' && !strchr(as, '.'))
     {
         *kind = LITRYN_PUBLISHING_INPUT_CHOICE;
@@ -3672,7 +3677,7 @@ litryn_result litryn_publish_page_record(collector *c, litryn_authored_handle h,
                                                flow ? &flow->margin_edges : NULL, &p.margin_edges};
     litryn_publish_margins_for(
         levels, 3, c->model->binding ? LITRYN_PUBLISHING_SIDE_RIGHT : LITRYN_PUBLISHING_SIDE_NONE,
-        p.margins);
+        p.width, p.height, p.margins);
     if (litryn_authored_handle_is_valid(v[5]))
     {
         litryn_authored_origin edges[4] = {{0}};
@@ -3966,19 +3971,46 @@ litryn_result litryn_publish_insets(collector *c, litryn_authored_handle h,
     return LITRYN_OK;
 }
 
-/* The margins (top, right, bottom, left) of a page on `side`: the language defaults, then each
- * record as written, nearest last, an edge it names replacing the one it maps to there
- * (LANGUAGE §7). */
-void litryn_publish_margins_for(const litryn_publishing_edges *const *levels, size_t count,
-                                unsigned side, litryn_quantity_length out[4])
+/* A page's margin where none is written (LANGUAGE §7): 1in, or an eighth of its shorter side when
+ * that is less. */
+static litryn_quantity_length default_margin(litryn_quantity_length width,
+                                             litryn_quantity_length height)
 {
-    litryn_publish_edges_for(
-        levels, count, side,
-        (litryn_quantity_length){.absolute = {3, 4, false}, .em = {0, 1, false}}, out);
+    const litryn_quantity_length inch = {.absolute = {1, 1, false}, .em = {0, 1, false}};
+    int64_t w, h;
+    if (litryn_publish_signed_units(width, &w) != LITRYN_OK ||
+        litryn_publish_signed_units(height, &h) != LITRYN_OK)
+    {
+        return inch;
+    }
+    const litryn_quantity shorter = {.kind = LITRYN_QUANTITY_LENGTH,
+                                     .as.length = w < h ? width : height};
+    const litryn_quantity_rational side = shorter.as.length.absolute;
+    litryn_quantity eight, eighth;
+    litryn_quantity_outcome outcome;
+    if (side.negative || side.numerator / 8 >= side.denominator ||
+        litryn_quantity_scalar(8, 1, false, &outcome, &eight) != LITRYN_OK ||
+        litryn_quantity_binary(shorter, eight, LITRYN_AUTHORED_OPERATOR_DIVIDE, &outcome,
+                               &eighth) != LITRYN_OK ||
+        outcome != LITRYN_QUANTITY_EVALUATED)
+    {
+        return inch;
+    }
+    return eighth.as.length;
+}
+
+/* The margins (top, right, bottom, left) of a page of `width` by `height` on `side`: the language
+ * default, then each record as written, nearest last, an edge it names replacing the one it maps to
+ * there (LANGUAGE §7). */
+void litryn_publish_margins_for(const litryn_publishing_edges *const *levels, size_t count,
+                                unsigned side, litryn_quantity_length width,
+                                litryn_quantity_length height, litryn_quantity_length out[4])
+{
+    litryn_publish_edges_for(levels, count, side, default_margin(width, height), out);
 }
 
 /* Any Insets option's edges on a page of `side`, `fallback` where no record names one: a margin's
- * 0.75in, a bleed's or slug's zero. */
+ * default, a bleed's or slug's zero. */
 void litryn_publish_edges_for(const litryn_publishing_edges *const *levels, size_t count,
                               unsigned side, litryn_quantity_length fallback,
                               litryn_quantity_length out[4])
@@ -4110,11 +4142,14 @@ static litryn_result sequence_fields(collector *c, litryn_authored_handle h,
     }
     {
         const litryn_publishing_edges *levels[] = {&c->model->document_margin, &t->margin_edges};
+        const litryn_quantity_length width = t->lengths[LITRYN_PUBLISHING_SEQUENCE_WIDTH];
+        const litryn_quantity_length height = t->lengths[LITRYN_PUBLISHING_SEQUENCE_HEIGHT];
         litryn_publish_margins_for(levels, 2,
                                    c->model->binding ? LITRYN_PUBLISHING_SIDE_RIGHT
                                                      : LITRYN_PUBLISHING_SIDE_NONE,
-                                   t->lengths + LITRYN_PUBLISHING_MARGIN_TOP);
-        litryn_publish_margins_for(levels, 2, LITRYN_PUBLISHING_SIDE_LEFT, t->margins_left);
+                                   width, height, t->lengths + LITRYN_PUBLISHING_MARGIN_TOP);
+        litryn_publish_margins_for(levels, 2, LITRYN_PUBLISHING_SIDE_LEFT, width, height,
+                                   t->margins_left);
     }
     if (litryn_authored_handle_is_valid(v[5]))
     {
@@ -4162,7 +4197,7 @@ bool litryn_publish_sequence_body(const litryn_publishing_sequence *t,
            litryn_publish_fits(*height, zero, zero, 1);
 }
 
-/* The language defaults: A4 (210mm x 297mm, in inches 1050/127 x 1485/127) with 0.75in margins,
+/* The language defaults: A4 (210mm x 297mm, in inches 1050/127 x 1485/127) with 1in margins,
  * one column, a 4mm (20/127in) gutter. */
 litryn_publishing_sequence litryn_publish_sequence_defaults(void)
 {
@@ -4184,8 +4219,7 @@ litryn_publishing_sequence litryn_publish_sequence_defaults(void)
         (litryn_quantity_rational){20, 127, false};
     for (size_t i = LITRYN_PUBLISHING_MARGIN_TOP; i <= LITRYN_PUBLISHING_MARGIN_LEFT; ++i)
     {
-        t.lengths[i].absolute.numerator = 3;
-        t.lengths[i].absolute.denominator = 4;
+        t.lengths[i].absolute.numerator = 1;
     }
     for (size_t k = 0; k < 4; ++k)
     {

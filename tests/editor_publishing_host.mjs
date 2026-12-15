@@ -496,6 +496,26 @@ try {
     await command('undo');
     await command('undo');
     assert.equal(current.projection, headings);
+    {
+        // Document layers have no ceiling: an artwork drawing on the first and the twentieth
+        // reads back as two parts, the second on that layer.
+        const names = Array.from({ length: 20 }, (_, k) => `l${k + 1}`);
+        const layered =
+            `\\document(layers: [${names.join(', ')}], default-layer: l1)\n` +
+            '\\artwork(stamp){\\group(layer: l1){\\rectangle(x: 1in, y: 1in, width: 1in, ' +
+            'height: 1in)}\n\\group(layer: l20){\\rectangle(x: 2in, y: 1in, width: 1in, ' +
+            'height: 1in)}}\n' +
+            '\\paginate(t, width: 4in, height: 4in, decorations: [stamp]){Text.}\n';
+        current = await post('open', {
+            sequence: String(BigInt(current.highWater) + 1n),
+            bytes: Buffer.from(layered).toString('base64'),
+            name: 'Layers.litryn',
+        });
+        const state = await post('publishing-state');
+        assert.equal(state.status, 0);
+        assert.equal(state.publishing.documentLayers.length, 20);
+        assert(state.publishing.layers.some((layer) => layer.part === 19));
+    }
     current = await post('open', {
         sequence: String(BigInt(current.highWater) + 1n),
         bytes: Buffer.from(named).toString('base64'),
@@ -1389,7 +1409,7 @@ try {
             denominator: '1',
             negative: false,
         })),
-        rgb: [10, 20, 30],
+        rgb: [0, 0, 0],
     };
     await command('graphic-edit', graphic);
     assert.equal(current.status, 0);
@@ -1397,7 +1417,7 @@ try {
     assert(!current.trusted);
     const graphicCreated = current.source;
     const createdText = Buffer.from(graphicCreated, 'base64').toString('utf8');
-    assert(createdText.includes('\\rectangle(') && createdText.includes('fill: (r: 10'));
+    assert(createdText.includes('\\rectangle(') && !createdText.includes('fill'), createdText);
     assert(!createdText.includes('id:'), createdText);
     const unnamed = (await post('publishing-state')).publishing.graphics[0];
     assert.equal(unnamed.id, '');
@@ -1420,6 +1440,10 @@ try {
         assert.equal(host.snapshot().source, before.source);
         assert.equal(host.snapshot().highWater, before.highWater);
     }
+    // A new shape is drawn unpainted: one asked for with a colour is refused.
+    await command('graphic-edit', { ...graphic, rgb: [10, 20, 30] });
+    assert.notEqual(current.status, 0);
+    assert.equal(current.source, graphicCreated);
     await command('graphic-edit', { ...graphic, operation: 'update', graphicId: key });
     assert.equal(current.status, 0);
     assert(!current.committed);
@@ -1461,7 +1485,11 @@ try {
     });
     assert.equal(current.status, 0);
     assert(current.committed);
-    assert(Buffer.from(current.source, 'base64').toString('utf8').includes('r: 40'));
+    assert(
+        Buffer.from(current.source, 'base64')
+            .toString('utf8')
+            .includes('fill: (r: 40, g: 50, b: 60)'),
+    );
     await command('graphic-paint', { graphic: oval, color: 'black' });
     assert.equal(current.status, 0);
     assert(current.committed);
@@ -1472,6 +1500,39 @@ try {
     assert.equal(current.source, Buffer.from(source).toString('base64'));
     for (let i = 0; i < 4; ++i) await command('undo');
     assert.equal(current.source, Buffer.from(source).toString('base64'));
+    // A line drawn at its default 1pt writes no stroke; its colour and width, set together, are
+    // one `stroke:` record, and its colour alone joins a record holding only its width.
+    const lineOf = (points) => ({
+        ...graphic,
+        shape: 'line',
+        lengths: [
+            ...graphic.lengths.slice(0, 4),
+            { numerator: '1', denominator: String(72 / points), negative: false },
+        ],
+    });
+    for (const [drawn, width, written] of [
+        [1, 2, 'stroke: (paint: (r: 40, g: 50, b: 60), width: 2pt)'],
+        [1, 1, 'stroke: (r: 40, g: 50, b: 60)'],
+        [3, 3, 'stroke: (paint: (r: 40, g: 50, b: 60), width: 3pt)'],
+    ]) {
+        await command('graphic-edit', lineOf(drawn));
+        assert.equal(current.status, 0);
+        const text = () => Buffer.from(current.source, 'base64').toString('utf8');
+        assert.equal(text().includes('stroke: (width: 3pt)'), drawn === 3, text());
+        const line = (await post('publishing-state')).publishing.graphics[0];
+        assert.deepEqual(line.rgb, [0, 0, 0]);
+        await command('graphic-edit', {
+            ...lineOf(width),
+            operation: 'update',
+            graphicId: `#${line.node}`,
+            rgb: [40, 50, 60],
+        });
+        assert.equal(current.status, 0);
+        assert(text().includes(written), text());
+        await command('undo');
+        await command('undo');
+        assert.equal(current.source, Buffer.from(source).toString('base64'));
+    }
     // A path (LANGUAGE §3): written in Source, listed as a path with its extent derived; the
     // swatch writes its fill, a list of its own where it has none, and Move its x and y, each one
     // Undo step, its segments unchanged. It is neither created nor updated by a graphic edit.
@@ -2315,6 +2376,168 @@ try {
         const styles = (await post('publishing-state')).publishing.styles;
         assert.equal(styles.find((s) => s.id === '#document').paragraph.lengths[0].relative, true);
         assert.equal(styles.find((s) => s.id === 'notice').paragraph.keepWithNext, 0);
+    }
+    {
+        // A rectangle newly drawn in the Blank starter writes no stroke, so a change to its outline
+        // has no text of its own to replace. The rest of the source stays byte for byte.
+        const blank = await fs.readFile('examples/starters/blank.litryn');
+        const text = () => Buffer.from(current.source, 'base64').toString('utf8');
+        current = await post('open', {
+            sequence: String(BigInt(current.highWater) + 1n),
+            bytes: blank.toString('base64'),
+            name: 'Blank.litryn',
+        });
+        // Blank designs no page, and only a designed page's shapes are edited here: one is typed.
+        await command('source', {
+            changes: [
+                {
+                    from: blank.length,
+                    to: blank.length,
+                    text: '\\page(sheet, width: 8in, height: 10in){\n}\n',
+                },
+            ],
+        });
+        const quantity = (numerator) => ({ numerator, denominator: '1', negative: false });
+        await command('graphic-edit', {
+            operation: 'create',
+            graphicId: '',
+            pageId: 'sheet',
+            shape: 'rectangle',
+            lengths: ['1', '1', '3', '2', '0'].map(quantity),
+            rgb: [0, 0, 0],
+        });
+        assert.equal(current.status, 0);
+        const drawn = text();
+        const [head, tail, ...more] = drawn.split('\\rectangle(');
+        assert(head.startsWith(blank.toString('utf8')) && !more.length);
+        const changed = async (change, stroke) => {
+            const state = (await post('publishing-state')).publishing;
+            const told = JSON.stringify(change);
+            const reply = await command('box-edit', {
+                box: `#${state.graphics[0].node}`,
+                ...change,
+            });
+            assert.equal(reply.status, 0, told);
+            assert.equal(text(), `${head}\\rectangle(stroke: ${stroke}, ${tail}`, told);
+            await command('undo');
+            assert.equal(text(), drawn, told);
+        };
+        const edges = ['top', 'right', 'bottom', 'left'];
+        const record = (edge, line) =>
+            `(${edges
+                .filter((e) => e !== edge || line)
+                .map((e) => `${e}: ${e === edge ? line : 'black'}`)
+                .join(', ')})`;
+        for (const edge of edges) {
+            await changed({ field: 'edge-paint', edge, value: 'white' }, record(edge, 'white'));
+            await changed(
+                { field: 'edge-width', edge, value: '2' },
+                record(edge, '(paint: black, width: 2pt)'),
+            );
+            await changed({ field: 'edge-paint', edge, value: 'none' }, record(edge, ''));
+        }
+        await changed({ field: 'stroke', value: 'none' }, 'none');
+    }
+    {
+        // Each field of Stroke on a shape written with no option list: the option goes in a list of
+        // its own after the shape's name, before its body, and Undo gives back every byte.
+        const text = () => Buffer.from(current.source, 'base64').toString('utf8');
+        const fields = [
+            ['width', '2', 'width: 2pt'],
+            ['dash', 'dashed', 'dash: [3pt, 2pt]'],
+            ['cap', 'round', 'cap: round'],
+            ['join', 'round', 'join: round'],
+            ['position', 'inside', 'position: inside'],
+            ['start', 'arrow', 'start: arrow'],
+            ['end', 'arrow', 'end: arrow'],
+        ];
+        // An open path has no inside, and a closed outline no ends.
+        for (const [name, body, refused] of [
+            ['\\dot', '', ['start', 'end']],
+            ['\\path', '{\\to(x: 1in, y: 1in)}', ['position']],
+            ['\\union', '{\\dot \\dot(x: 1in)}', ['start', 'end']],
+        ]) {
+            const head =
+                    '\n\\paginate(text){}\n\\let(dot: \\ellipse(width: 1in, height: 1in))\n' +
+                    `\\page(sheet, width: 8in, height: 10in){\n${name}`,
+                tail = `${body}\n}\n`;
+            current = await post('open', {
+                sequence: String(BigInt(current.highWater) + 1n),
+                bytes: Buffer.from(head + tail).toString('base64'),
+                name: 'Bare.litryn',
+            });
+            for (const [part, value, written] of fields) {
+                const state = (await post('publishing-state')).publishing;
+                const graphic = `#${state.graphics[0].node}`;
+                await command('graphic-line', { graphic, part, value });
+                if (refused.includes(part)) {
+                    assert.notEqual(current.status, 0, `${name} ${part}`);
+                    assert.equal(text(), head + tail, `${name} ${part}`);
+                    continue;
+                }
+                assert.equal(current.status, 0, `${name} ${part}`);
+                assert.equal(text(), `${head}(stroke: (${written}))${tail}`);
+                await command('undo');
+                assert.equal(text(), head + tail, `${name} ${part}`);
+            }
+        }
+    }
+    {
+        // Emptying the width a rectangle in text must have is refused for its reason, and the
+        // session goes on: a reason the host could not read would end it, with its document.
+        const text = () => Buffer.from(current.source, 'base64').toString('utf8');
+        current = await post('open', {
+            sequence: String(BigInt(current.highWater) + 1n),
+            bytes: Buffer.from(
+                '\\paginate(text){\\rectangle(anchor: free, x: 9pt, y: 0pt, width: 1in, height: 1in)Unsaved words}\n',
+            ).toString('base64'),
+            name: 'Blank.litryn',
+        });
+        await command('source', { changes: [{ from: 0, to: 0, text: '\n' }] });
+        current = await post('render', { sections: true });
+        const unsaved = text();
+        const set = (value) =>
+            command('text-object-set', { story: 'text', figure: 0, options: [['width', value]] });
+        await set('');
+        assert.notEqual(current.status, 0);
+        assert.equal(current.refusalProblem, 3014);
+        assert.equal(text(), unsaved);
+        await set('2in');
+        assert.equal(current.status, 0);
+        assert.equal(text(), unsaved.replace('width: 1in', 'width: 2in'));
+        await command('undo');
+        assert.equal(text(), unsaved);
+        // An artwork's use and an image have a size of their own: emptied, the option goes.
+        for (const [call, only] of [
+            ['\\mark(anchor: above, width: 2in)', '\\mark(anchor: above)'],
+            ['\\image("FILE", anchor: above, width: 2in)', '\\image("FILE", anchor: above)'],
+        ]) {
+            current = await post('open', {
+                sequence: String(BigInt(current.highWater) + 1n),
+                bytes: Buffer.from(
+                    '\n\\paginate(text){Words}\n\\artwork(mark){\\rectangle(width: 1in, height: 1in)}\n' +
+                        '\\page(sheet, width: 8in, height: 10in){\n}\n',
+                ).toString('base64'),
+                name: 'Blank.litryn',
+            });
+            await command('image-edit', { ...image, pageId: 'sheet' });
+            assert.equal(current.status, 0);
+            const file = text().match(/images\/[0-9a-f]+\.png/)[0];
+            const at = text().indexOf('Words');
+            await command('source', {
+                changes: [{ from: at, to: at, text: call.replace('FILE', file) + '\n\n' }],
+            });
+            current = await post('render', { sections: true });
+            const sized = text();
+            await set('');
+            assert.equal(current.status, 0, call);
+            assert.equal(
+                text(),
+                sized.replace(call.replace('FILE', file), only.replace('FILE', file)),
+            );
+            await command('undo');
+            assert.equal(text(), sized, call);
+        }
     }
     console.log(
         'PASS portable project capture/Open: matching source/files/profile, explicit trust, no imported history, stale checkpoint refusal and invalid-render source saving',

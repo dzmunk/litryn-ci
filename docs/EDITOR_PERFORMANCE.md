@@ -706,6 +706,28 @@ those, the page semantics size their signature bytes and runs from the last capt
 rather than growing to them by doubling, which saved 0.7 % (−1.4 to +0.9) of 200 keys' typing,
 faster in 11 of 12 alternated rounds (GCC 15, the VM).
 
+**Plans between a compile's passes.** `litryn compile` sizes a text, then sets it on the pages it needs;
+the second pass takes the first one's line plans. Numbered prose on the laptop, GCC release build,
+against every pass searching for itself, the PDFs equal:
+
+| Pages | Instructions | Peak resident | Peak allocated |
+| ---: | ---: | ---: | ---: |
+| 5 | 1.30 to 1.01 G | 32 to 32 MiB | 20.5 to 21.0 MiB |
+| 64 | 20.5 to 12.1 G | 221 to 245 MiB | 211 to 216 MiB |
+| 256 | 80.5 to 47.0 G | 839 to 862 MiB | 831 to 854 MiB |
+
+At 64 pages most of the rise in resident memory is freed blocks the C library keeps (measured with
+glibc). `examples/tables.litryn` takes 22 % fewer instructions, `examples/editor-prose-100.litryn` 16 %
+fewer.
+
+A search with a store holding plans measures a paragraph's clusters only when it comes to the
+paragraph, and finds a byte's cluster by its paragraph, since most paragraphs take their plans and
+are never read; it builds the byte directory an eager search starts with once it has come to half
+its paragraphs. An empty store (a compile's first pass, a session's opening) gives no plan, and its
+search is eager from the start. So a text whose lines depend on their place on the page, which finds
+few plans again, costs what it costs without plans (`examples/text-wrap.litryn`, 0.4 % fewer
+instructions); opening numbered prose costs 3 to 4 % less at 16 to 256 pages, and a key the same.
+
 ## Artwork instances
 
 Each use of an artwork whose inputs differ from its defaults draws a hidden instance, one per

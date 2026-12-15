@@ -2619,6 +2619,9 @@ console.log(
     await drain();
     panelPorts.querying = true;
     selectGate = deferred();
+    const [last] = panelPorts.frame.contentDocument.querySelectorAll('svg.page');
+    const shown = [];
+    last.scrollIntoView = ({ block }) => shown.push(block);
     element('pages-add').dispatchEvent(new Event('click'));
     await drain();
     assert.equal(composers.length, asked, 'nothing is asked before the graph of its source');
@@ -2627,9 +2630,11 @@ console.log(
     panelPorts.querying = false;
     await drain();
     assert.deepEqual(composers.at(-1), [{ kind: 'page-create', pageId: 'p' }, '1', '2']);
+    assert.deepEqual(shown, [], 'nothing is shown before the page is there');
     selectGate.resolve();
     await drain();
     assert.equal(element('publishing-canvas-error').textContent, '');
+    assert.deepEqual(shown, ['start'], 'the page added is shown');
     // A read of the current source (the selection's typography once typing rests) leaves the
     // controls and tools offered: a click then is not lost.
     await refresh();
@@ -2746,6 +2751,51 @@ console.log(
 console.log(
     'PASS direct draw owner: one atomic intention, exact grid, Escape, duplicate release, tool/source retirement',
 );
+
+// A picture drawn while a background read holds the host is placed: the read changes nothing the
+// drag was made on. Another document meanwhile still refuses it.
+{
+    const page = new SvgElement('svg');
+    panelPorts.upToDate = () => true;
+    panelPorts.frame.contentDocument = {
+        addEventListener() {},
+        querySelectorAll: () => [page],
+        createElementNS: (_, name) => new SvgElement(name),
+    };
+    const picture = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'a.png', {
+        type: 'image/png',
+    });
+    const turns = () => new Promise((next) => setTimeout(next, 20));
+    const draw = async (meanwhile) => {
+        element('place-image-file').files = [picture];
+        element('place-image-file').dispatchEvent(new Event('change'));
+        await turns();
+        // The file's bytes arrive only once `meanwhile` has happened.
+        const bytes = deferred();
+        picture.arrayBuffer = () => bytes.promise;
+        const surface = page.children[0].children[0];
+        surface.event('pointerdown');
+        surface.event('pointermove', { clientX: 4, clientY: 3 });
+        surface.event('pointerup', { clientX: 4, clientY: 3 });
+        meanwhile();
+        bytes.resolve(new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer);
+        await turns();
+        delete picture.arrayBuffer;
+    };
+    selectGate = deferred();
+    const before = composers.length;
+    await draw(() => (panelPorts.querying = true));
+    assert.equal(element('publishing-canvas-error').textContent, '', 'a read refuses no picture');
+    assert.equal(composers.length, before + 1, 'the picture is placed');
+    assert.equal(composers.at(-1)[0].kind, 'image-edit');
+    assert.equal(composers.at(-1)[0].operation, 'create');
+    panelPorts.querying = false;
+    selectGate.reject(new Refusal('not placed in this check'));
+    await turns();
+    await draw(() => (panelPorts.current = state('4')));
+    assert.equal(composers.length, before + 1, 'another document takes no picture drawn before it');
+}
+console.log('PASS a picture drawn while a background read is under way is placed');
 
 // Every document is a publication: its tools open once per document and query the
 // graph; any nonzero graph outcome is a source-located refusal of the whole graph.

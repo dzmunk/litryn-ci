@@ -2951,7 +2951,7 @@ static litryn_result decorated_box(collector *c, size_t on, unsigned char kind,
         height = t->lengths[LITRYN_PUBLISHING_SEQUENCE_HEIGHT];
         const litryn_publishing_edges *margin[] = {&m->document_margin, &t->margin_edges};
         const litryn_publishing_edges *bleeds[] = {&m->document_bleed, &t->bleed_edges};
-        litryn_publish_margins_for(margin, 2, side, margins);
+        litryn_publish_margins_for(margin, 2, side, width, height, margins);
         litryn_publish_edges_for(bleeds, 2, side, zero, bleed);
     }
     else
@@ -2974,7 +2974,7 @@ static litryn_result decorated_box(collector *c, size_t on, unsigned char kind,
             &m->document_margin, flow ? &flow->margin_edges : NULL, &row->margin_edges};
         const litryn_publishing_edges *bleeds[] = {
             &m->document_bleed, flow ? &flow->bleed_edges : NULL, &row->bleed_edges};
-        litryn_publish_margins_for(margin, 3, side, margins);
+        litryn_publish_margins_for(margin, 3, side, width, height, margins);
         litryn_publish_edges_for(bleeds, 3, side, zero, bleed);
         litryn_publish_spine_bleed(row->spine, bleed);
     }

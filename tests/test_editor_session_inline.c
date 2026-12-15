@@ -2472,33 +2472,9 @@ static bool history_caret(litryn_editor_session *session, size_t sequence, bool 
     return caret_left(session, caret);
 }
 
-/* How many `\space` the bytes hold. */
-/* The word spaces written `\\space`, bare or ended by `()`, not a `\\space(kind)`. */
-static size_t spaces_written_in(const char *bytes)
-{
-    size_t count = 0;
-    for (const char *at = strstr(bytes, "\\space"); at; at = strstr(at + 1, "\\space"))
-    {
-        const char next = at[6];
-        count += next == '(' ? at[7] == ')' : !isalnum((unsigned char)next) && next != '-';
-    }
-    return count;
-}
-
-static size_t spaces_written(litryn_editor_session *session)
-{
-    size_t length = 0;
-    const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
-    char copy[1024];
-    CHECK(length < sizeof(copy));
-    memcpy(copy, bytes, length);
-    copy[length] = 0;
-    return spaces_written_in(copy);
-}
-
-/* Undo and Redo leave the page's caret at the restored text's end (EDITING "Undo and Redo"):
- * Undo of a deletion after the text it restores, Undo of typing where the typing began, Redo at
- * the end of the edit it makes again. At every stop of text beside the text atoms (`\space(em)`,
+/* Undo returns the page's caret to where the deletion or the letter undone was made, and Redo to
+ * where that edit left it (EDITING "Undo and Redo"). At every stop of text beside the text atoms
+ * (`\space(em)`,
  * `\tab`, `\nobreak{…}`, `\newline`), in a `\block` of a named style, and of a justified paragraph
  * with protrusion, glyph scaling, word spacing, a non-breaking space, a footnote and a quote: as
  * the session's default and as the worker runs it, equal to cold. Undo and Redo of a setting
@@ -2565,22 +2541,18 @@ static bool history_leaves_the_caret(void)
                     CHECK(committed);
                     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
                           report.phase == LITRYN_LIVE_READY);
-                    /* A deletion that keeps the space beside it as `\space` (EDITING "Literal
-                     * spaces") restores and makes again that space too: the caret stands after
-                     * it. */
-                    const size_t kept = spaces_written(session) > spaces_written_in(documents[d]);
                     size_t edited = 0, undone = 0, redone = 0;
                     CHECK(caret_left(session, &edited));
                     const bool placed = history_caret(session, sequence++, false, &undone) &&
                                         history_caret(session, sequence++, true, &redone);
-                    if (!placed || undone != at + kept || redone != edited + kept)
+                    if (!placed || undone != at || redone != edited)
                         fprintf(stderr,
                                 "history caret: document %zu mode %d %s at %zu: edit %zu, undo "
                                 "%zu, redo %zu\n",
                                 d, mode, typing ? "typed" : "deleted", at, edited, undone, redone);
-                    CHECK(placed && undone == at + kept && redone == edited + kept);
+                    CHECK(placed && undone == at && redone == edited);
                     size_t back = 0;
-                    CHECK(history_caret(session, sequence++, false, &back) && back == at + kept);
+                    CHECK(history_caret(session, sequence++, false, &back) && back == at);
                     ++checked;
                 }
             }
@@ -2615,11 +2587,13 @@ static bool history_leaves_the_caret(void)
             CHECK(!memory.live_count);
         }
     }
-    printf("PASS Undo and Redo leave the page's caret at the restored text's end at %zu edits "
-           "beside text atoms, in a named \\block and in a justified paragraph with protrusion and "
-           "glyph scaling, and move none for a setting, as the session's default and as the worker "
-           "runs it\n",
-           checked);
+    printf(
+        "PASS Undo returns the page's caret to where the edit was made and Redo to where it left "
+        "it at %zu edits beside text atoms, in a named \\block and in a justified paragraph with "
+        "protrusion and "
+        "glyph scaling, and move none for a setting, as the session's default and as the worker "
+        "runs it\n",
+        checked);
     return true;
 }
 
@@ -3209,6 +3183,236 @@ static bool properties_over_selection(void)
     return true;
 }
 
+/* The interaction index the browser reads: the publication's units decoded whole. */
+static bool published_edit(litryn_editor_session *session, litryn_native_inspection **inspection,
+                           litryn_native_edit **edit)
+{
+    litryn_live_snapshot snap;
+    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK);
+    const litryn_allocator a = litryn_allocator_system();
+    const litryn_inspection_limits limits = {200000, 32000000, 1000,  1000000, 1000,
+                                             10000,  false,    false, 0};
+    litryn_vector units = {0}, ends = {0};
+    litryn_native_inspection_pages *pages = NULL;
+    CHECK(litryn_vector_init(&units, a, 1, 1) == LITRYN_OK &&
+          litryn_vector_init(&ends, a, sizeof(size_t), _Alignof(size_t)) == LITRYN_OK);
+    CHECK(litryn_native_inspection_segments(a, snap.inspection, snap.interaction, NULL, NULL,
+                                            16000000, &units, &ends) == LITRYN_OK);
+    CHECK(litryn_native_inspection_decode_publication(a, units.data, units.length, 16000000, limits,
+                                                      inspection, edit, &pages) == LITRYN_OK);
+    litryn_native_inspection_pages_destroy(pages);
+    litryn_vector_destroy(&ends);
+    litryn_vector_destroy(&units);
+    return true;
+}
+
+/* What a person reaches at note mark k (the kth target holding a single cell: a note's mark is
+ * one object cell of its own target) in the index the browser reads: its target and extent; a click
+ * on its right half, its regions' outcome, edit target and contributing components, and the caret
+ * it places; Right from before it and Left from there. */
+typedef struct mark_answer
+{
+    size_t target, start, end, page, outcome, edit_target, count, components[8];
+    size_t click_target, click_logical, click_after, right, left;
+} mark_answer;
+
+static bool mark_answers(litryn_editor_session *session, size_t k, mark_answer *out)
+{
+    *out = (mark_answer){0};
+    litryn_native_inspection *inspection = NULL;
+    litryn_native_edit *shown = NULL;
+    CHECK(published_edit(session, &inspection, &shown));
+    litryn_native_edit_view geometry;
+    CHECK(litryn_native_edit_get(shown, &geometry) == LITRYN_OK);
+    litryn_native_edit_cell cell = {0};
+    bool found = false;
+    for (size_t i = 0, nth = k; i < geometry.count && !found; ++i)
+    {
+        litryn_native_edit_cell before = {.target = SIZE_MAX}, after = {.target = SIZE_MAX};
+        CHECK(litryn_native_edit_read_cell(shown, i, &cell) == LITRYN_OK);
+        CHECK(!i || litryn_native_edit_read_cell(shown, i - 1, &before) == LITRYN_OK);
+        CHECK(i + 1 == geometry.count ||
+              litryn_native_edit_read_cell(shown, i + 1, &after) == LITRYN_OK);
+        found = cell.target != before.target && cell.target != after.target && !nth--;
+    }
+    CHECK(found);
+    out->target = cell.target;
+    out->start = cell.start;
+    out->end = cell.start + cell.length;
+    out->page = cell.page;
+    const litryn_i64 x = cell.left + (cell.right - cell.left) * 3 / 4;
+    const litryn_i64 y = cell.top + (cell.bottom - cell.top) / 2;
+    size_t scratch[256];
+    litryn_inspection_hit hit;
+    CHECK(litryn_native_inspection_hit(inspection, geometry.identity, cell.page, x, y,
+                                       (litryn_inspection_scratch){scratch, 256}, out->components,
+                                       8, &hit) == LITRYN_OK &&
+          hit.count <= 8);
+    out->outcome = hit.outcome;
+    out->edit_target = hit.edit_target;
+    out->count = hit.count;
+    litryn_native_edit_hit at;
+    CHECK(litryn_native_edit_frame_point(shown, geometry.identity, hit.edit_target, SIZE_MAX,
+                                         cell.page, x, y, &at) == LITRYN_OK &&
+          at.outcome == LITRYN_NATIVE_EDIT_CARET);
+    out->click_target = at.stop.target;
+    out->click_logical = at.stop.logical;
+    out->click_after = at.stop.after;
+    litryn_live_edit_target from;
+    CHECK(stop_target(session, out->start, false, &from));
+    CHECK(litryn_native_edit_move(shown, geometry.identity, from.anchor, LITRYN_NATIVE_EDIT_RIGHT,
+                                  0, &at) == LITRYN_OK &&
+          at.outcome == LITRYN_NATIVE_EDIT_CARET);
+    out->right = at.stop.logical;
+    CHECK(litryn_native_edit_move(shown, geometry.identity, at.stop.id, LITRYN_NATIVE_EDIT_LEFT, 0,
+                                  &at) == LITRYN_OK &&
+          at.outcome == LITRYN_NATIVE_EDIT_CARET);
+    out->left = at.stop.logical;
+    litryn_native_edit_destroy(shown);
+    litryn_native_inspection_destroy(inspection);
+    return true;
+}
+
+/* Lines a letter moves keep their notes' marks (generated text at no source position, taken from
+ * the last capture when their lines moved): after a letter before every mark, a letter in a note
+ * and a note added and removed, a click on each mark answers as in a cold session of the same
+ * bytes and places the caret after it; Right and Left step over it. At every fourth and the last,
+ * Backspace at that caret deletes that very note whole, and a letter typed at the text's stop
+ * after it lands after the note's call. Without the worker's policy, then reusing, then verifying
+ * every page and line it takes. */
+static bool notes_after_an_edit(void)
+{
+    char source[8192];
+    size_t n = (size_t)snprintf(source, sizeof(source), "\\paginate(s){");
+    for (int p = 0; p < 24; ++p)
+    {
+        n += (size_t)snprintf(source + n, sizeof(source) - n,
+                              "Para %d has enough words to wrap across several lines of the page, "
+                              "and then some more.\\footnote{Note %d.} So that it wraps again.\n\n",
+                              p, p);
+    }
+    n += (size_t)snprintf(source + n, sizeof(source) - n, "End.}\n");
+    CHECK(n < sizeof(source));
+
+    static const struct
+    {
+        const char *from, *to;
+    } edits[] = {
+        {"Para 0 has", "Para 0 hasz"},
+        {"{Note 3.}", "{Note 3z.}"},
+        {"Para 1 has", "Para 1\\footnote{Added.} has"},
+        {"\\footnote{Added.}", ""},
+    };
+
+    for (int mode = 0; mode < 3; ++mode)
+    {
+        litryn_live_native_policy worker = worker_policy(mode == 2);
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        policy.editable = true;
+        if (mode)
+        {
+            policy.native = &worker;
+        }
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2041, &policy,
+                                                      source, n, NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        size_t sequence = 1;
+        for (size_t e = 0; e < sizeof(edits) / sizeof(*edits); ++e)
+        {
+            CHECK(replace_in(session, edits[e].from, edits[e].to, sequence++, &report));
+            CHECK(equals_cold(session, &report));
+            size_t length = 0;
+            const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
+            litryn_editor_session *cold;
+            CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2042,
+                                                          &policy, bytes, length, NULL, 0, NULL,
+                                                          &cold) == LITRYN_OK);
+            litryn_live_report cold_report;
+            CHECK(litryn_editor_session_prepare(cold, &cold_report) == LITRYN_OK &&
+                  cold_report.phase == LITRYN_LIVE_READY);
+            const size_t marks = 24 + (e == 2);
+            for (size_t k = 0; k < marks; ++k)
+            {
+                mark_answer warm, fresh;
+                CHECK(mark_answers(session, k, &warm) && mark_answers(cold, k, &fresh));
+                if (memcmp(&warm, &fresh, sizeof(warm)))
+                    fprintf(stderr, "mode %d edit %zu mark %zu: target %zu/%zu caret %zu/%zu\n",
+                            mode, e, k, warm.edit_target, fresh.edit_target, warm.click_logical,
+                            fresh.click_logical);
+                CHECK(!memcmp(&warm, &fresh, sizeof(warm)));
+                CHECK(warm.outcome == LITRYN_INSPECTION_ORDINARY &&
+                      warm.edit_target == warm.target && warm.click_target == warm.target &&
+                      warm.click_logical == warm.end && warm.right == warm.end &&
+                      warm.left == warm.start);
+                CHECK(k + 1 < marks || warm.page); /* The last on a later page. */
+                if (k % 4 != 1 && k + 1 < marks)
+                {
+                    continue;
+                }
+                /* Backspace at the caret the click placed deletes the kth note whole. */
+                char before[8192], expected[8192];
+                CHECK(length < sizeof(before));
+                memcpy(before, bytes, length);
+                before[length] = 0;
+                const char *note = before;
+                for (size_t m = 0; m <= k; ++m)
+                {
+                    note = strstr(note + (m != 0), "\\footnote{");
+                    CHECK(note);
+                }
+                const char *close = strchr(note, '}');
+                CHECK(close);
+                (void)snprintf(expected, sizeof(expected), "%.*s%s", (int)(note - before), before,
+                               close + 1);
+                litryn_live_edit_target caret;
+                CHECK(stop_target(session, warm.click_logical, warm.click_after, &caret));
+                const litryn_editor_command backspace = {
+                    .sequence = sequence++,
+                    .revision = litryn_editor_session_state(session).revision,
+                    .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                    .target = caret,
+                    .action = LITRYN_LIVE_EDIT_DELETE_BACKWARD};
+                litryn_editor_receipt receipt;
+                CHECK(litryn_editor_session_execute(session, &backspace, &receipt) == LITRYN_OK &&
+                      receipt.status == LITRYN_OK && receipt.update.committed);
+                CHECK(bytes_are(session, expected));
+                CHECK(undo_step(session, sequence++, false, &report));
+                CHECK(bytes_are(session, before));
+                /* A letter typed at the text's own stop after it lands after the note's call. */
+                (void)snprintf(expected, sizeof(expected), "%.*sy%s", (int)(close + 1 - before),
+                               before, close + 1);
+                CHECK(stop_target(session, warm.end, false, &caret));
+                const litryn_editor_command letter = {
+                    .sequence = sequence++,
+                    .revision = litryn_editor_session_state(session).revision,
+                    .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                    .target = caret,
+                    .action = LITRYN_LIVE_EDIT_REPLACE_RANGE,
+                    .text = "y",
+                    .length = 1};
+                CHECK(litryn_editor_session_execute(session, &letter, &receipt) == LITRYN_OK &&
+                      receipt.status == LITRYN_OK && receipt.update.committed);
+                CHECK(bytes_are(session, expected));
+                CHECK(undo_step(session, sequence++, false, &report));
+                CHECK(bytes_are(session, before));
+                bytes = (const char *)litryn_editor_session_bytes(session, &length);
+            }
+            litryn_editor_session_destroy(cold);
+        }
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    printf("PASS notes after an edit: a click on each mark answers as cold and Backspace there "
+           "deletes its note, arrows step over it, after a letter, in a note, and a note added "
+           "and removed\n");
+    return true;
+}
+
 static bool session_cases(case_selection *selection)
 {
     bool passed = true;
@@ -3228,6 +3432,7 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(format_across_paragraphs());
     SESSION_CASE(paragraph_kinds());
     SESSION_CASE(properties_over_selection());
+    SESSION_CASE(notes_after_an_edit());
     return passed;
 }
 

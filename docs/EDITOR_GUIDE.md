@@ -39,7 +39,11 @@ back nor overwrites the file you opened.
    cancels): it is the name a save suggests, and no file is renamed.
 3. **File → Save** (Ctrl+S) asks where to save, then saves there, where the browser can (Chrome);
    elsewhere it is **Download Source**. **File → Download Project** keeps the document with its
-   images, fonts and libraries.
+   images, fonts and libraries. Save works even when the editor's engine has stopped (end the
+   `litryn_editor_worker` process to see it): the message says the file was written from this page
+   and quotes anything typed on the page that did not reach the text. **Problems** keeps that text,
+   with **Copy Text**, until you press **Dismiss** or open another document. If the engine was only
+   slow, the text is marked not yet in the document and goes from Problems once it lands.
 4. Source shows the file's bytes, and every byte you did not edit is saved as it was: comments,
    a BOM and line endings included. **File → Document Info…** names the encoding and line endings.
 5. **Help → About Litryn** names the build the editor runs.
@@ -232,7 +236,7 @@ Open **Headings**.
    another level changes it. Undo, then drag from `A native heading` into `Source editing` and
    press Ctrl+Alt+3: all three paragraphs are level-3 headings, the heading among them changing
    only its level, one Undo step. In Source the same works from a caret, a selection or a
-   heading's header line, and on an empty line it writes a heading to type over.
+   heading's header line, and on an empty line it writes an empty heading, the caret in it.
 2. Choose **Type → Edit Style…** and pick **for \heading(level: 2)**. Type `20pt` in
    **Character › Size** and press Enter: every level-2 heading grows, and the others do not.
 3. Click in **Recoverable writing**, right-click **aside** in the Styles dock and choose **Apply to
@@ -264,8 +268,15 @@ Open **Bell Street**.
    paragraph before, whose style it takes, as Word does. Press Ctrl+Z, then press Enter at the
    quote's end: an empty paragraph follows inside the quote, in its style. Where an edit cannot be
    made, the status bar says why and nothing changes.
+5. Select all of the heading's text and press Delete: the caret stays on the heading's empty line,
+   as tall as it was, and Source shows `\heading{}`. Type a letter: nothing around it moves.
+   Delete it and press Enter: an empty paragraph follows the empty heading. Press Ctrl+Z, then
+   Delete: the heading goes, and the caret stands at the start of the text after it.
+6. Press Ctrl+Z until the heading's text is back, select all of it and press Enter: the text goes,
+   the heading stays, empty, with its level and style, and a plain empty paragraph after it takes
+   the caret, as Enter at the heading's end gives. One Ctrl+Z brings the text back.
 
-Rules: [Enter](EDITING.md#enter), [joins](EDITING.md#joins),
+Rules: [Enter](EDITING.md#enter), [empty blocks](EDITING.md#empty-blocks), [joins](EDITING.md#joins),
 [refusals](EDITING.md#planners-and-admission).
 
 #### Selections across headings, blocks and cells
@@ -447,6 +458,8 @@ Open **Tables**. A `\table` holds `\row`s, a row's cells separated by `|`.
    break in the cell.
 3. Click in “06:12”, press Shift+Right into “2.4 m” and choose **Type → Merge Table Cells**:
    Source writes one `\cell(span: 2){…}` across both columns. Undo.
+   Ctrl+Right goes on by words from cell to cell, standing at each cell's end and the next one's
+   start; Ctrl+Left goes back the same way.
 4. Put the Source caret on an empty line and choose **Insert → Table…**, `2 x 3`: a header row
    and two rows with words to type over.
 5. Table 7, the day's log, breaks between rows into the next column and page, its header row
@@ -541,6 +554,9 @@ Open **Counters**.
    caption reads "Figure 1.1 — …", while the lists at the top keep "Figure 1.1" alone. Undo. In
    Source write `label-separator: 3` on one `\caption`: Problems locates the `3` (3603) and that
    caption reads "Figure 1.1. …", the default. Undo.
+9. Each caption is one line, so it sits centred under its figure. Write `align: start` on a
+   `\figure` in Source and its picture and caption move to the column's start together. Type on
+   in the caption until it needs a second line: it turns into a paragraph from the start. Undo.
 
 Rules: [numbering](LANGUAGE.md#numbering-logical-order-and-the-outline). Not implemented:
 restarting a count at each page (`reset-at: page`).
@@ -984,6 +1000,9 @@ Open **Balanced columns**: `column-balance: true` ends a page's columns level, a
    last page**: page 2 fills its left column first. Undo.
 3. With **Select objects**, click the summary frame and choose `black` for **Column rule**: both
    gutters hold solid black rules. Undo.
+4. A paragraph's lines are broken together, so an edit may also move the lines before the caret:
+   choose **Edit text**, click in the text and choose **Line-oriented** for **Properties › Story
+   composer**, which breaks line by line and keeps the lines above still. Undo.
 
 Rules: [Balanced columns](LANGUAGE.md#balanced-columns), [column rules](LANGUAGE.md#column-rules).
 
@@ -1468,10 +1487,11 @@ Open **Shapes**: a sky that is a page-sized rectangle filled with a gradient, a 
 outlined ellipse, a line, a star and a wave drawn with `\path`, two leaves drawn from one outline
 named with `\let`, a ring cut from a disc, and two rectangles seen through a porthole.
 
-1. Choose **Draw ellipse** and drag on the page: Source writes a filled `\ellipse(…)`, one Undo
-   step. **Draw rectangle** and **Draw line** work the same way.
+1. Choose **Draw ellipse** and drag on the page: Source writes `\ellipse(…)` with its place and
+   size and no paint, one Undo step, and it draws its default 1pt black outline. **Draw
+   rectangle** and **Draw line** work the same way.
 2. With the new ellipse selected, press the **rust** swatch under its colour in Properties:
-   Source writes `fill: rust`.
+   Source writes `fill: rust`, and the ellipse is plain rust, its outline gone.
 3. Click the star: Layers lists it as **Path**, and its row's **Show in Source** shows its `\path(…){…}` in Source.
    Drag it: only its `x:` and `y:` change, its segments staying as written. Undo.
 4. In Source add `\close` after the wave's last `\to`: the wave closes back to its start. Undo.

@@ -10,7 +10,9 @@
  * tree out (math_layout.h). */
 
 #define LITRYN_MATH_NONE SIZE_MAX
-/* Groups, scripts and arguments nest at most this deep; deeper is refused where it opens. */
+/* Groups, scripts and arguments nest at most this deep; deeper is refused where it opens. A formula
+ * this deep compiles whole in under 256 KiB of stack (test litryn.stack_math-48; docs/VALIDATION.md
+ * "Stack"). */
 #define LITRYN_MATH_DEPTH 48u
 
 /* TeX's atom classes (The TeXbook, chapter 17), which choose the space between atoms. */
@@ -81,11 +83,13 @@ typedef enum litryn_math_problem
     LITRYN_MATH_PARSED = 0,
     /* A name maths does not have, or an environment other than pmatrix or bmatrix (3150). */
     LITRYN_MATH_UNKNOWN_NAME,
-    /* A missing or unbalanced argument or brace, a lone `\left`, `\right` or `\end`, a second
-     * superscript or subscript, or nesting past LITRYN_MATH_DEPTH (3151). */
+    /* A missing or unbalanced argument or brace, a lone `\left`, `\right` or `\end`, or a second
+     * superscript or subscript (3151). */
     LITRYN_MATH_MALFORMED,
     /* `&` or `\\` outside an `\equation` and a matrix (3152). */
-    LITRYN_MATH_ALIGNMENT
+    LITRYN_MATH_ALIGNMENT,
+    /* A group, script or argument nested past LITRYN_MATH_DEPTH, where it opens (3202). */
+    LITRYN_MATH_NESTED
 } litryn_math_problem;
 
 typedef struct litryn_math_tree
