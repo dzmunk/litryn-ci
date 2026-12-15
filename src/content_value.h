@@ -63,7 +63,9 @@ typedef enum litryn_content_kind
     LITRYN_CONTENT_VISUAL,
     /* \\page-number in a text owner's own text (doc.page_number): no children, no settings; the
      * page of the line it is set on, settled as a page reference is. */
-    LITRYN_CONTENT_PAGE_NUMBER
+    LITRYN_CONTENT_PAGE_NUMBER,
+    /* \\today(format) (doc.today): no children, `format` optional, a String. */
+    LITRYN_CONTENT_TODAY
 } litryn_content_kind;
 
 typedef enum litryn_content_outcome
