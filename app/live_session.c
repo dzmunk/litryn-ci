@@ -6909,123 +6909,6 @@ litryn_live_edit_refusal litryn_live_edit_refused(const litryn_live_session *s, 
     return s->refusal;
 }
 
-void litryn_live_keep_style(litryn_live_session *s, bool kept)
-{
-    if (s)
-    {
-        s->keep_style = kept;
-    }
-}
-
-void litryn_live_kept_spelling(const litryn_live_session *s, size_t *open, size_t *close)
-{
-    *open = s ? s->kept_written[0] : 0;
-    *close = s ? s->kept_written[1] : 0;
-}
-
-/* A deletion `edit` of all of the text `selection` with the formatting around it, nothing else
- * (EDITING "Inside fixed formatting"): its headers [edit start, selection) and closers (selection,
- * edit end), kept for typing at its caret; a link goes with its target and is not kept. Called
- * before the deletion is applied, while its bytes stand. */
-static litryn_result kept_style_record(litryn_live_session *s,
-                                       litryn_authored_edit_selection selection,
-                                       const litryn_source_edit *edit)
-{
-    s->kept_revision = 0;
-    const size_t end = edit->start + edit->delete_length;
-    const size_t text_end = selection.start + selection.length;
-    if (edit->insert_length || !selection.length || edit->start >= selection.start ||
-        text_end >= end || selection.start - edit->start < 2)
-    {
-        return LITRYN_OK;
-    }
-    if (!s->kept_style.element_size)
-    {
-        litryn_result r = litryn_vector_init(&s->kept_style, s->allocator, 1, 1);
-        if (r != LITRYN_OK)
-        {
-            return r;
-        }
-    }
-    const size_t open = selection.start - edit->start, close = end - text_end;
-    litryn_vector_clear(&s->kept_style);
-    litryn_result r = litryn_vector_reserve(&s->kept_style, open + close);
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    unsigned char *bytes = s->kept_style.data;
-    r = litryn_source_copy(s->source, s->state.revision, edit->start, open, bytes);
-    r = r == LITRYN_OK
-            ? litryn_source_copy(s->source, s->state.revision, text_end, close, bytes + open)
-            : r;
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    /* Headers each end at their `{` and closers are `}` alone; a \link's does not carry over. */
-    bool kept = bytes[open - 1] == '{';
-    for (size_t i = 0; kept && i < close; ++i)
-    {
-        kept = bytes[open + i] == '}';
-    }
-    static const char link[] = "\\link";
-    for (size_t i = 0; kept && i + sizeof(link) - 1 <= open; ++i)
-    {
-        kept = memcmp(bytes + i, link, sizeof(link) - 1) != 0;
-    }
-    if (kept)
-    {
-        s->kept_style.length = open + close;
-        s->kept_open = open;
-        s->kept_at = edit->start;
-        s->kept_revision = UINT64_MAX; /* Set to the deletion's revision once it commits. */
-    }
-    return LITRYN_OK;
-}
-
-/* Typed text `edit` at the caret a kept style's deletion left, its caret unmoved
- * (litryn_live_keep_style): rewritten into *buffer (the caller's to free) with the style's headers
- * before and closers after it, the caret after the text inside them. *buffer stays NULL where the
- * style does not apply. */
-static litryn_result kept_style_write(litryn_live_session *s, bool keep, litryn_u64 revision,
-                                      litryn_source_edit *edit,
-                                      litryn_authored_edit_post_selection *post,
-                                      unsigned char **buffer, size_t *buffer_size)
-{
-    *buffer = NULL;
-    *buffer_size = 0;
-    if (!keep || !s->kept_revision || s->kept_revision != revision || edit->delete_length ||
-        !edit->insert_length || edit->start != s->kept_at)
-    {
-        return LITRYN_OK;
-    }
-    const size_t open = s->kept_open, close = s->kept_style.length - open;
-    if (edit->insert_length > SIZE_MAX - s->kept_style.length)
-    {
-        return LITRYN_ERROR_OVERFLOW;
-    }
-    const size_t size = s->kept_style.length + edit->insert_length;
-    litryn_result r = litryn_allocate(s->allocator, size, 1, (void **)buffer);
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    const unsigned char *style = s->kept_style.data;
-    memcpy(*buffer, style, open);
-    memcpy(*buffer + open, edit->insert, edit->insert_length);
-    memcpy(*buffer + open + edit->insert_length, style + open, close);
-    *buffer_size = size;
-    post->start = edit->start + open + edit->insert_length;
-    post->length = 0;
-    post->start_affinity = post->end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
-    edit->insert = *buffer;
-    edit->insert_length = size;
-    s->kept_written[0] = open;
-    s->kept_written[1] = close;
-    return LITRYN_OK;
-}
-
 /* The displayed paragraph holding logical `at`: the last whose text reaches it from before
  * (`before`), else the first whose text starts at or holds it. SIZE_MAX for none. */
 static size_t displayed_paragraph(const litryn_evaluated_snapshot *v, size_t at, bool before)
@@ -7416,6 +7299,8 @@ static litryn_live_edit_refusal capability_refusal(litryn_authored_edit_capabili
         case LITRYN_AUTHORED_EDIT_UNSUPPORTED_MALFORMED_TEXT:
         case LITRYN_AUTHORED_EDIT_UNSUPPORTED_REPLACEMENT:
             return LITRYN_LIVE_EDIT_REFUSAL_SOURCE;
+        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROBLEM:
+            return LITRYN_LIVE_EDIT_REFUSAL_PROBLEM;
         default:
             return LITRYN_LIVE_EDIT_REFUSAL_NONE;
     }
@@ -8047,6 +7932,9 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
     s->refusal = LITRYN_LIVE_EDIT_REFUSAL_NONE;
     const bool keep = s->keep_style;
     s->keep_style = false;
+    const unsigned toggled = s->toggled;
+    s->toggled = 0;
+    s->typing_opens = false;
     native_selection proved;
     litryn_result r = litryn_live_selection_get(s, id, &proved);
     if (r == LITRYN_OK && id.anchor != id.focus &&
@@ -8117,9 +8005,24 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
             return r != LITRYN_OK && s->limited ? LITRYN_ERROR_LIMIT : r;
         }
     }
+    if (action == LITRYN_LIVE_EDIT_REPLACE_RANGE && length && id.anchor == id.focus)
+    {
+        bool formatted = false;
+        r = litryn_live_typing_edit(s, id, &proved, keep, toggled, bytes, length, out, &formatted);
+        if (r != LITRYN_OK || formatted)
+        {
+            if (r == LITRYN_OK)
+            {
+                ++s->state.edit_operations;
+                *work = (litryn_authored_edit_measurement){0};
+            }
+            return r != LITRYN_OK && s->limited ? LITRYN_ERROR_LIMIT : r;
+        }
+    }
     /* Enter over all the text of a heading, a caption or an item: the text goes, and Enter is the
      * one at its end (EDITING "Enter in a heading or a list item"). */
     litryn_general_enter_over over = {0};
+    size_t refused_start = proved.source.start, refused_length = proved.source.length;
     if (action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK)
     {
         r = litryn_general_edit_enter_over(s->source, s->state.revision, s->syntax,
@@ -8326,9 +8229,10 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
         }
         else
         {
-            s->refusal = capability_refusal(capability);
-            s->refusal_start = selection.start;
-            s->refusal_length = selection.length;
+            s->refusal =
+                over.caption ? LITRYN_LIVE_EDIT_REFUSAL_CAPTION : capability_refusal(capability);
+            s->refusal_start = refused_start;
+            s->refusal_length = refused_length;
         }
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -8473,24 +8377,6 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
     static const char *const two_paragraphs[] = {"\\blankline\n\n\\blankline",
                                                  "\\blankline\r\n\r\n\\blankline",
                                                  "\\blankline\r\r\\blankline"};
-    litryn_general_empty_block held = {0};
-    if (r == LITRYN_OK && action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK && edit_count == 1 &&
-        ((const litryn_forward_target *)targets->targets.data)[proved.target].kind ==
-            LITRYN_FORWARD_TARGET_EMPTY_STORY)
-    {
-        r = litryn_general_edit_empty_block(s->source, s->state.revision, s->syntax,
-                                            selection.start, &held);
-    }
-    if (r == LITRYN_OK && held.one_paragraph && edits[0].start == selection.start)
-    {
-        /* A table's caption holds one paragraph and has no place after it for another. */
-        litryn_deallocate(s->allocator, edits, edit_storage, _Alignof(litryn_source_edit));
-        litryn_authored_text_edit_plan_destroy(plan);
-        s->refusal = LITRYN_LIVE_EDIT_REFUSAL_PROFILE;
-        s->refusal_start = selection.start;
-        s->refusal_length = 0;
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
     if (r == LITRYN_OK && edit_count == 1 && !edits[0].delete_length &&
         edits[0].start == selection.start && action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK &&
         ((const litryn_forward_target *)targets->targets.data)[proved.target].kind ==
@@ -8515,13 +8401,13 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
                             action == LITRYN_LIVE_EDIT_REPLACE_RANGE && length && !selection.length;
     if (typed_kept)
     {
-        r = kept_style_write(s, keep, id.revision, edits, &post, &styled, &styled_size);
+        r = litryn_live_kept_write(s, keep, id.revision, edits, &post, &styled, &styled_size);
     }
     const bool deleting =
         r == LITRYN_OK && edit_count == 1 && !length && action != LITRYN_LIVE_EDIT_PARAGRAPH_BREAK;
     if (deleting)
     {
-        r = kept_style_record(s, selection, edits);
+        r = litryn_live_kept_record(s, selection, edits);
     }
     if (r == LITRYN_OK)
     {

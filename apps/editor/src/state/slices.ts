@@ -57,13 +57,15 @@ export interface FormatFact {
     reason: string;
     pressed: boolean | 'mixed' | null;
 }
-/** What a text selection can be formatted with: nothing selected, a query running, or the
+/** What a text selection, or the page's caret, can be formatted with: none, a query running, or the
  * states of Strong, Emphasis, Underline and Strike. */
 export type Formats =
     | { state: 'none' }
     | { state: 'busy' }
     | {
           state: 'ready';
+          /** They are those of the text typed next at the page's caret, not a range's. */
+          caret: boolean;
           strong: FormatFact;
           emphasis: FormatFact;
           underline: FormatFact;

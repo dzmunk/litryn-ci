@@ -237,7 +237,7 @@ function press(h: Handle, event: PointerEvent) {
     if (!event.isTrusted || event.button !== 0) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (!h.inst.kept()) {
+    if (!h.inst.current()) {
         h.inst.report(say('editor.still-updating'));
         return;
     }

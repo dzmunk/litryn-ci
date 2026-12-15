@@ -3,21 +3,26 @@
 import type { Snapshot } from '../protocol';
 import { shown } from '../messages/say';
 import type { CaretMove, Intention, Turn } from './visual_continuation';
+import { formatsAt } from './caret_formats';
 import { type VisualInput, interrupt, notTaken, preview, settling } from './visual_input_state';
 
 /** A visual command at `target`; typed text or a typed deletion names the typing run it extends
- * (Enter, action 1, is never typed). */
+ * (Enter, action 1, is never typed). Text of one line, typed, composed or pasted, takes the formats
+ * turned at its caret. */
 export function visualCommand(
-    { deps, state }: VisualInput,
+    v: VisualInput,
     target: string[],
     action: number,
     text: string,
     typed: boolean,
 ) {
+    const { deps } = v;
+    const formats = !action && text && !/[\r\n]/.test(text) ? formatsAt(v, target) : 0;
     return deps.session.command('visual', {
         target,
         action,
         text,
+        ...(formats ? { formats } : {}),
         ...(typed && action !== 1 ? { typing: deps.session.sourceBoundary + 1 } : {}),
     });
 }

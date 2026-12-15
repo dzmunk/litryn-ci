@@ -456,7 +456,7 @@ static litryn_result typed_prepare(litryn_editor_session *s, const litryn_source
         return r;
     }
     /* Formatting a deletion took away, written again around the typed text
-     * (litryn_live_keep_style): the text stands between its headers and closers, and the run goes
+     * (litryn_live_typing_style): the text stands between its headers and closers, and the run goes
      * on inside them. */
     size_t open = 0, close = 0;
     litryn_live_kept_spelling(s->live, &open, &close);
@@ -1639,23 +1639,10 @@ static bool book_target_elsewhere(litryn_editor_session *s, const litryn_editor_
     }
     if (c->kind == LITRYN_EDITOR_COUNTER_STYLE)
     {
-        /* The first `for:` style of that command, level and kind, as
-         * litryn_publishing_counter_style chooses it. */
-        static const char *const commands[] = {"",      "heading",  "figure",  "list",
-                                               "table", "footnote", "endnote", "equation"};
-        const unsigned command = c->furniture_field;
-        const char *const kind = !strcmp(c->style, "figure") ? "" : c->style;
-        for (size_t i = 0; command >= 1 && command <= 7 && i < v.style_count; ++i)
-        {
-            const litryn_publishing_style *t = v.styles + i;
-            if (!strcmp(t->for_command, commands[command]) &&
-                t->for_level == (unsigned)c->frame_columns &&
-                !strcmp(t->for_kind, command == 3 ? "numbered" : kind))
-            {
-                elsewhere = t->whole.source_entry != 0;
-                break;
-            }
-        }
+        /* The style litryn_publishing_counter_style writes into. */
+        const litryn_publishing_style *t = litryn_publishing_counter_style_chosen(
+            graph.result, c->furniture_field, (unsigned)c->frame_columns, c->style);
+        elsewhere = t && t->whole.source_entry;
     }
     /* A new page copies its reference page's decorations as written: another file's refuse. */
     for (size_t i = 0; c->kind == LITRYN_EDITOR_PAGE_CREATE && i < v.page_count; ++i)
@@ -1987,9 +1974,11 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
         /* Typing straight after a typed deletion took formatting away, the caret unmoved (the
          * same run, nothing else since), writes that formatting around the text (EDITING
          * "Inside fixed formatting"). */
-        litryn_live_keep_style(
-            s->live, s->typed && s->typing == s->typing_run && s->typing_deleted &&
-                         litryn_source_history_get(s->history).content == s->typing_content);
+        litryn_live_typing_style(s->live,
+                                 s->typed && s->typing == s->typing_run && s->typing_deleted &&
+                                     litryn_source_history_get(s->history).content ==
+                                         s->typing_content,
+                                 c->formats);
         receipt.status = litryn_live_edit(s->live, c->target, c->action, c->text, c->length,
                                           &receipt.update, &work);
         size_t start = 0, length = 0, from = 0, to = 0;

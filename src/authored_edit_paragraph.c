@@ -2004,7 +2004,6 @@ static litryn_result paragraph_join_plan(litryn_allocator allocator, const join_
     /* A windowed projection (Backspace and Delete window at the caret) admits each paragraph's
      * inline objects as atoms, kept whole beside the joined seam. */
     left_paragraph.atoms = right_paragraph.atoms = content_scope->windowed;
-    left_paragraph.realized = right_paragraph.realized = content_scope->realized;
     if (left_paragraph.owner_entry != right_paragraph.owner_entry ||
         left_paragraph.syntax_entry >= right_paragraph.syntax_entry ||
         !syntax_paragraph_gap_supported(request->syntax, left_paragraph.owner_entry,
