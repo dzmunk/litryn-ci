@@ -87,6 +87,7 @@ function bindDrawing(inst: Installation, gestures: Gestures, s: Surface) {
         start: null,
         bounds: null,
         reset() {
+            if (drawing.start) gestures.drawing = false;
             drawing.start = null;
             drawing.bounds = null;
             s.ghost.setAttribute('width', '0');
@@ -100,7 +101,7 @@ function bindDrawing(inst: Installation, gestures: Gestures, s: Surface) {
         signal,
     });
     s.surface.addEventListener('pointermove', (event) => move(inst, s, drawing, event), { signal });
-    s.surface.addEventListener('pointerup', (event) => finish(inst, s, drawing, event), {
+    s.surface.addEventListener('pointerup', (event) => finish(inst, gestures, s, drawing, event), {
         signal,
     });
     for (const type of ['pointercancel', 'lostpointercapture'])
@@ -127,11 +128,12 @@ function press(
     // A read in flight refuses no press: the drawing goes on, and what it places waits the read.
     // A publication on its way to the page is waited for: its page takes the press.
     if (!inst.kept()) return waitPress(gestures, inst, s.surface, drawKey(s.page), event);
-    begin(inst, s, drawing, event.pointerId, event);
+    begin(inst, gestures, s, drawing, event.pointerId, event);
 }
 
 function begin(
     inst: Installation,
+    gestures: Gestures,
     s: Surface,
     drawing: Drawing,
     pointer: number,
@@ -140,6 +142,7 @@ function begin(
 ) {
     try {
         drawing.start = { pointer, ...gridPoint(s.svg, at) };
+        gestures.drawing = true;
         // A press taken still down is carried, whether or not the surface could take the pointer;
         // any other pointer the surface cannot capture was released.
         const held = captured(s.surface, pointer);
@@ -160,17 +163,17 @@ function taken(inst: Installation, gestures: Gestures, s: Surface, drawing: Draw
             carryPress(gestures, s.surface.ownerDocument, press, {
                 live: () => !!drawing.start,
                 move: (e) => move(inst, s, drawing, e),
-                end: (e) => finish(inst, s, drawing, e),
+                end: (e) => finish(inst, gestures, s, drawing, e),
                 cancel: () => drawing.reset(),
             });
         const at = { clientX: press.x, clientY: press.y };
-        return begin(inst, s, drawing, press.pointer, at, carry);
+        return begin(inst, gestures, s, drawing, press.pointer, at, carry);
     }
     if (!press.to) return;
     try {
         const start = gridPoint(s.svg, { clientX: press.x, clientY: press.y });
         const end = gridPoint(s.svg, { clientX: press.to.x, clientY: press.to.y });
-        propose(inst, s, start, boxOf(start, end));
+        propose(inst, gestures, s, start, boxOf(start, end));
     } catch (error) {
         inst.report(shown(error));
     }
@@ -209,7 +212,13 @@ function move(inst: Installation, s: Surface, drawing: Drawing, event: PointerEv
 
 // An image takes its width from a drag, and its height follows; a click places it at its natural
 // size, width zero here.
-function finish(inst: Installation, s: Surface, drawing: Drawing, event: PointerEvent) {
+function finish(
+    inst: Installation,
+    gestures: Gestures,
+    s: Surface,
+    drawing: Drawing,
+    event: PointerEvent,
+) {
     const { start, bounds } = drawing;
     if (!start || start.pointer !== event.pointerId) return;
     event.preventDefault();
@@ -217,22 +226,36 @@ function finish(inst: Installation, s: Surface, drawing: Drawing, event: Pointer
     drawing.reset();
     if (s.surface.hasPointerCapture(event.pointerId))
         s.surface.releasePointerCapture(event.pointerId);
-    propose(inst, s, start, bounds);
+    propose(inst, gestures, s, start, bounds);
 }
 
-function propose(inst: Installation, s: Surface, start: Point, bounds: number[] | null) {
+function propose(
+    inst: Installation,
+    gestures: Gestures,
+    s: Surface,
+    start: Point,
+    bounds: number[] | null,
+) {
     const image = inst.context.tool === 'image';
     const proposed = image && (!bounds || bounds[2]! < 4) ? [start.x, start.y, 0, 0] : bounds;
     if (!proposed || (!image && (proposed[2]! < 4 || proposed[3]! < 4))) {
         inst.report(say('canvas.draw-too-small'));
         return;
     }
-    place(inst, s.page, proposed);
+    place(inst, gestures, s.page, proposed);
 }
 
 // A finished gesture is placed unless its publication or source changed; a read still in flight
-// (the press's own, when focus left the text) is waited out by the change it makes.
-function place(inst: Installation, page: number, proposed: number[]) {
-    if (inst.kept()) inst.ports.create?.(page, proposed, inst.context);
-    else inst.report(say('editor.changed-meanwhile'));
+// (the press's own, when focus left the text) is waited out by the change it makes. Until the
+// session has the proposal (an image's bytes are read first), a completion's publication waits.
+function place(inst: Installation, gestures: Gestures, page: number, proposed: number[]) {
+    const create = inst.ports.create;
+    if (!create) return;
+    if (!inst.kept()) return inst.report(say('editor.changed-meanwhile'));
+    let handed = false;
+    gestures.proposing += 1;
+    create(page, proposed, inst.context, () => {
+        if (!handed) gestures.proposing -= 1;
+        handed = true;
+    });
 }

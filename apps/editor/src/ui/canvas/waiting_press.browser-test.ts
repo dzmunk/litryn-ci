@@ -15,6 +15,8 @@ function gestures(): Gestures {
     const g: Gestures = {
         drag: null,
         crop: null,
+        drawing: false,
+        proposing: 0,
         waiting: null,
         carried: null,
         selected: '',

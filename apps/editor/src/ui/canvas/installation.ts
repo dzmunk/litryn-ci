@@ -44,7 +44,9 @@ export interface CanvasPorts {
     report: (text: string, context: CanvasContext) => void;
     /** A click where a frame refused visual text paints: its text is edited in Source. */
     refusedText?: (frame: CanvasFrame, context: CanvasContext) => void;
-    create?: (page: number, bounds: number[], context: CanvasContext) => void;
+    /** Proposes a new object drawn on `context`'s page; `handed` is called once the session has
+     * the change, or once it is refused. */
+    create?: (page: number, bounds: number[], context: CanvasContext, handed: () => void) => void;
     /** Whether the pages installed on paint an object written in text (EDITOR_APP "Objects in
      * text"): only then are their options read; `wanted` reads them whether or not they were wanted
      * before, as the handles of free ones are drawn by their commands. */
@@ -75,6 +77,10 @@ export interface Installation {
     /** Keeps a layer to remove when the installation ends. */
     add(layer: SVGGElement): void;
 }
+
+/** A gesture a new publication would end or refuse: a drag, crop or drawing under way, or a
+ * drawing's proposal the session does not have yet. A completion is not adopted meanwhile. */
+export const holding = (g: Gestures) => !!g.drag || !!g.crop || g.drawing || g.proposing > 0;
 
 /** An object gesture under way: where the press started and the steps it has moved. */
 type Drag = {
@@ -138,6 +144,11 @@ export interface Gestures {
     waiting: Press | null;
     /** A press taken still down, carried by the current installation, which a new one adopts. */
     carried: Press | null;
+    /** A drawing tool's drag is under way. */
+    drawing: boolean;
+    /** Finished drawings whose proposals the session has not yet taken: a publication adopted
+     * meanwhile would refuse them. */
+    proposing: number;
     /** The selected object's key, and the one to focus again after the next installation. */
     selected: string;
     focusFrame: string;

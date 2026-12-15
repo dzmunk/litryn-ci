@@ -29,6 +29,7 @@ export interface VisualInputDeps {
         | 'following'
         | 'follow'
         | 'typedOver'
+        | 'pendingInView'
     >;
     publication: Pick<PublicationService, 'frame' | 'adoptingFrame' | 'upToDate'>;
     source: Pick<SessionSource, 'ready' | 'composing' | 'selection'>;

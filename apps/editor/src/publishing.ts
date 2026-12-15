@@ -1617,7 +1617,8 @@ export function createPublishing(
         layerBlocked: (id) => layers?.blocked(id) ?? false,
         select: (frame) => selectOnCanvas(frame),
         edit: (frame, context) => void editFrame(frame, `${context.document}:${context.revision}`),
-        create: (page, bounds, context) => void createObject(page, bounds, context),
+        create: (page, bounds, context, handed) =>
+            void createObject(page, bounds, context, handed).finally(handed),
         readInText: (painted, wanted) =>
             void ports.commands.run('object.read-in-text', wanted ? undefined : painted),
         selectInText: (key) => void ports.commands.run('object.select-in-text', key),
@@ -1655,7 +1656,7 @@ export function createPublishing(
     });
     gesturing = canvas.gesturing;
     // Completion starts after a gesture, a waiting press or a field in use; installs after a drag.
-    ports.holdCompletion(() => gesturing() || fieldInUse(document.activeElement), canvas.moving);
+    ports.holdCompletion(() => gesturing() || fieldInUse(document.activeElement), canvas.holding);
     for (const [id, value] of [
         ['publishing-frame-tool', true],
         ['publishing-text-tool', false],
@@ -3150,7 +3151,11 @@ export function createPublishing(
             if (sourceKey() !== captured) throw changed();
         }
     }
-    async function workspaceChange(change: PublishingChange, context?: CanvasContext) {
+    async function workspaceChange(
+        change: PublishingChange,
+        context?: CanvasContext,
+        handed?: () => void,
+    ) {
         const current = ports.current,
             captured = sourceKey();
         try {
@@ -3170,7 +3175,11 @@ export function createPublishing(
                 throw busy();
             text('publishing-action-error', '');
             text('publishing-canvas-error', '');
-            await ports.changePublishing(change, current.document, current.revision);
+            // Handed once asked, not once done: the change waits on the source barrier behind a
+            // completion, which waits for the canvas to let it go.
+            const changed = ports.changePublishing(change, current.document, current.revision);
+            handed?.();
+            await changed;
             return true;
         } catch (error) {
             if (current?.document === ports.current?.document)
@@ -3195,7 +3204,14 @@ export function createPublishing(
         threadAfter = object.id;
         setTool('frame');
     }
-    async function createObject(page: number, bounds: number[], context: CanvasContext) {
+    // `handed` is called once the session has the change: until then a completion's publication,
+    // which would refuse it, waits.
+    async function createObject(
+        page: number,
+        bounds: number[],
+        context: CanvasContext,
+        handed: () => void,
+    ) {
         const creationInteraction = interaction;
         const activeTool = context.tool,
             original = context.graph;
@@ -3203,7 +3219,7 @@ export function createPublishing(
             after = threadAfter;
         const q = bounds.map((n) => inches(`${n}/64`));
         const pageId = original.pages[page]?.id;
-        if (!pageId) return;
+        if (!pageId) return text('publishing-canvas-error', say('editor.changed-meanwhile'));
         try {
             let change: PublishingChange;
             if (activeTool === 'frame') {
@@ -3266,7 +3282,7 @@ export function createPublishing(
                     rgb: [0, 0, 0],
                 };
             } else return;
-            if (await workspaceChange(change, context)) {
+            if (await workspaceChange(change, context, handed)) {
                 threadAfter = '';
                 placing = null;
                 if (

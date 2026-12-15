@@ -440,27 +440,73 @@ void litryn_native_edit_capture_destroy(litryn_native_edit_capture *v)
     }
 }
 
-bool litryn_native_edit_sources_equal(const litryn_native_edit_capture *a,
-                                      const litryn_native_edit_capture *b, size_t count)
+/* Whether two edit captures hold equal cells and stop sources on the pages x's display `d` makes
+ * exact (NULL: every page, and as many of each), x holding none on another page: cells run in page
+ * order, each with its two stops. */
+bool litryn_native_edit_captures_equal(const litryn_native_edit_capture *x,
+                                       const litryn_native_edit_capture *y,
+                                       const litryn_text_display_view *view)
 {
-    if (a->stop_count < count || b->stop_count < count)
+    litryn_native_edit_view a;
+    litryn_native_edit_view b;
+    if (litryn_native_edit_get(x->geometry, &a) != LITRYN_OK ||
+        litryn_native_edit_get(y->geometry, &b) != LITRYN_OK || a.count > b.count ||
+        (!view && a.count != b.count) || x->stop_count != 2 * a.count ||
+        y->stop_count != 2 * b.count)
     {
         return false;
     }
-    litryn_native_edit_source_reader x = {.capture = a};
-    litryn_native_edit_source_reader y = {.capture = b};
-    for (size_t i = 0; i < count; ++i)
+    /* Each side read through its own segments: a shared chunk is compared like any other. */
+    litryn_native_edit_reader xr = {.index = x->geometry};
+    litryn_native_edit_reader yr = {.index = y->geometry};
+    litryn_native_edit_source_reader xs = {.capture = x};
+    litryn_native_edit_source_reader ys = {.capture = y};
+    size_t i = 0;
+    for (size_t k = 0; k < b.count; ++k)
     {
-        litryn_native_edit_source p;
-        litryn_native_edit_source q;
-        if (litryn_native_edit_source_read(&x, i, &p) != LITRYN_OK ||
-            litryn_native_edit_source_read(&y, i, &q) != LITRYN_OK || p.position != q.position ||
-            p.affinity != q.affinity)
+        litryn_native_edit_cell cx;
+        litryn_native_edit_cell cy;
+        if (litryn_native_edit_read(&yr, k, &cy) != LITRYN_OK)
         {
             return false;
         }
+        if (view && !litryn_text_display_page_exact(view, cy.page))
+        {
+            continue;
+        }
+        if (i == a.count || litryn_native_edit_read(&xr, i, &cx) != LITRYN_OK)
+        {
+            return false;
+        }
+        const litryn_native_edit_cell *c = &cx;
+        const litryn_native_edit_cell *d = &cy;
+        if (c->target != d->target || c->page != d->page || c->line != d->line ||
+            c->cluster != d->cluster || c->start != d->start || c->length != d->length ||
+            c->left != d->left || c->top != d->top || c->right != d->right ||
+            c->bottom != d->bottom || c->rtl != d->rtl || c->suppressed != d->suppressed ||
+            c->kind != d->kind || c->singleton_right != d->singleton_right ||
+            c->continued != d->continued || c->opening != d->opening ||
+            c->joined_before != d->joined_before || c->joined_after != d->joined_after ||
+            c->navigation_group != d->navigation_group ||
+            c->logical_before_word != d->logical_before_word ||
+            c->logical_after_word != d->logical_after_word || c->units != d->units)
+        {
+            return false;
+        }
+        for (size_t e = 0; e < 2; ++e)
+        {
+            litryn_native_edit_source p;
+            litryn_native_edit_source q;
+            if (litryn_native_edit_source_read(&xs, 2 * i + e, &p) != LITRYN_OK ||
+                litryn_native_edit_source_read(&ys, 2 * k + e, &q) != LITRYN_OK ||
+                p.position != q.position || p.affinity != q.affinity)
+            {
+                return false;
+            }
+        }
+        ++i;
     }
-    return true;
+    return i == a.count;
 }
 
 /* The capture's stop sources as it makes them: the stops of a line it builds are staged, then
@@ -2140,6 +2186,10 @@ litryn_result litryn_native_edit_capture_create(
     for (size_t page = 0; page < d.exact_pages; ++page)
     {
         const litryn_glyph_geometry_page *g = &d.pages[page];
+        if (!litryn_text_display_page_exact(&d, page))
+        {
+            continue;
+        }
         if (fast && reuse->pages[page] != SIZE_MAX)
         {
             size_t count = 0;
@@ -2363,6 +2413,21 @@ litryn_result litryn_native_edit_capture_create(
         }
         const size_t line_cells = cells.length;
         const litryn_glyph_geometry_line *physical = &d.lines[line_id];
+        if (!litryn_text_display_page_exact(&d, physical->page))
+        {
+            /* A pending page between exact ones: no cells, regions or gaps. */
+            r = regions_after(&reader, in.region_count, physical->page, &region);
+            const size_t end =
+                d.pages[physical->page].first_line + d.pages[physical->page].line_count;
+            while (gaps && gap_cursor < gaps->placements.length &&
+                   ((const litryn_native_gap_placement *)gaps->placements.data)[gap_cursor].line <
+                       end)
+            {
+                ++gap_cursor;
+            }
+            line_id = end - 1;
+            continue;
+        }
         if (reuse && reuse->pages[physical->page] != SIZE_MAX &&
             line_id == d.pages[physical->page].first_line)
         {
@@ -3862,7 +3927,8 @@ litryn_result litryn_line_moves_create(litryn_allocator a, const litryn_render_f
              ++k)
         {
             const size_t ml = candidates[k];
-            if (ml >= o.line_count ||
+            /* A pending line holds no records to prove. */
+            if (ml >= o.exact_lines || !litryn_text_display_line_exact(&o, ml) ||
                 (k && (ml == candidates[0] || (k == 2 && ml == candidates[1]))))
             {
                 continue;
@@ -4757,7 +4823,7 @@ litryn_result litryn_page_semantics_create(litryn_allocator a, const litryn_rend
         semantic_writer w = {.bytes = &v.bytes};
         page_items mark = {0};
         /* A pending page holds no items (PUBLISHING "Pending pages"). */
-        r = p >= d.exact_pages
+        r = !litryn_text_display_page_exact(&d, p)
                 ? LITRYN_OK
                 : sign_semantics(&w, &d, &s, targets, gaps, &gap_cursor, authored, p,
                                  previous && previous->semantics && previous->view &&
