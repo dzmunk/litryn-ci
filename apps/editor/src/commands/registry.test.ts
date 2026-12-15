@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createEvents } from '../state/events';
 import { initialState } from '../state/slices';
 import { createStore } from '../state/store';
-import { createRegistry, type CommandSpec } from './registry';
+import { createRegistry, type CommandContext, type CommandSpec } from './registry';
 import type { CommandServices } from './services';
 import { menuBar } from './menus';
 import { commandSpecs } from './specs';
@@ -189,4 +189,32 @@ test('a command asks for the caret in sight as it is pressed, by its own answer'
     await registry.run('find', 'typed');
     await registry.run('find', 'next');
     assert.deepEqual(asked, [true, false, true]);
+});
+
+test('Save and Download write at once while what was typed still waits, never queued behind it', async () => {
+    for (const id of ['file.save', 'file.download-source', 'file.save-project']) {
+        const { store, writers } = createStore(initialState());
+        const saved: string[] = [];
+        const services = {
+            // Typing on the page waits to be sent: an engine that does not answer would hold it
+            // for ever.
+            session: { current: { document: '1', revision: '1' }, busy: true, pending: [1] },
+            input: { continuation: { active: true, pending: 1 }, asksCaret() {} },
+            source: { composing: false },
+            publication: { frame: {} },
+            files: { save: async () => void saved.push(id) },
+        } as unknown as CommandServices;
+        const context = {
+            services,
+            workspace: writers.workspace,
+            state: () => store.get(),
+            events: createEvents(),
+            notify() {},
+        } as unknown as CommandContext;
+        const registry = createRegistry(commandSpecs, context, store, writers.feedback);
+        const ran = registry.run(id);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        assert.deepEqual(saved, [id], `${id} is not held by what waits`);
+        assert.equal((await ran).kind, 'ok');
+    }
 });

@@ -923,9 +923,11 @@ validates bytes before replacement and runs no imported Lua without consent. Sav
 revision-bound snapshot and says Saved only after a successful close; Download records an export,
 never a save.
 
-Save and Download of the source need no engine. With the session well the file holds the session's
-own export. When the connection is lost, or the export does not answer in ten seconds, the page
-writes the text it holds (`apps/editor/src/core/kept_source.ts`): the bytes the session last
+Save and Download of the source need no engine, and wait for nothing before they begin: the press
+is refused only while a character is being composed (`commands/document_commands.ts`). With the
+session well the file holds the session's own export, made once the keys typed on the page have
+been sent. When the connection is lost, or that and the export do not answer in ten seconds, the
+page writes the text it holds (`apps/editor/src/core/kept_source.ts`): the bytes the session last
 acknowledged with every edit Source shows since, so a byte no edit touched is the file's own. The
 message says so, and quotes or names what that text lacks: letters typed on the page that no reply
 confirmed, deletions and line breaks made there, a command whose answer was lost. Problems keeps

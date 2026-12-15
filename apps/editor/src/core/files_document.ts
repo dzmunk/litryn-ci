@@ -43,6 +43,9 @@ export interface FilesDeps {
         recovery: string;
         recoveryActions: { text: string; action: number }[];
         readonly unsent: { text: string; keys: boolean };
+        /** Keys typed on the page not yet sent, while typing there goes on. */
+        readonly active: boolean;
+        readonly pending: number;
         readonly kept: { text: string; keys: boolean } | null;
         forgetKept(): void;
         leftOut(lacked: { text: string; keys: boolean }, document: string): void;
