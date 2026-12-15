@@ -169,7 +169,8 @@ export async function pump(s: Session) {
 
 // Pages left pending (PUBLISHING "Pending pages") are completed once the session has been quiet
 // this long, in batches that double the exact pages, the last one whole: a batch runs between
-// requests, so input waits at most for the one in flight. How often it looks again while the
+// requests, so input waits at most for the one in flight. A page the view holds is asked for as
+// soon as nothing waits on the session: the person sees it and may press it. How often it looks again while the
 // publication it answers installs, and how many times.
 export const QUIET = 250;
 const LOOK = 25;
@@ -180,7 +181,18 @@ function awaitQuiet(s: Session) {
     const { completion } = s.state;
     clearTimeout(completion.timer);
     completion.looks = LOOKS;
-    completion.timer = window.setTimeout(() => void completeBatch(s), QUIET);
+    completion.timer = window.setTimeout(
+        () => void completeBatch(s),
+        completion.inView ? 0 : QUIET,
+    );
+}
+
+/** The shown page told whether its view holds a page left pending: one that does is asked for
+ * now, unless something waits on the session, whose next turn asks for it. */
+export function pendingInView(s: Session, pending: boolean) {
+    const { completion } = s.state;
+    completion.inView = pending;
+    if (pending && quiet(s)) awaitQuiet(s);
 }
 
 /** Whether nothing waits on the session: no input, request, render or query. */
