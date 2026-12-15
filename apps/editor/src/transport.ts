@@ -50,41 +50,9 @@ type ExchangeObservation = {
     usage?: unknown;
     serverTiming: string;
 };
-/** One request the page sent, for a browser test's failure record (`litrynRequestRing`, which the
- * test sets to an array): its route and kind, the revision it names, when it was sent, and when
- * and with which revision it was answered, or that it failed. None while it is in flight. */
-type RequestRecord = {
-    route: string;
-    kind?: unknown;
-    revision?: unknown;
-    sent: number;
-    answered?: number;
-    answeredRevision?: string;
-    failed?: true;
-};
 declare global {
     // eslint-disable-next-line no-var
     var litrynExchangeObservations: ExchangeObservation[] | undefined;
-    // eslint-disable-next-line no-var
-    var litrynRequestRing: RequestRecord[] | undefined;
-}
-
-/** Notes a request sent at `sent` in the ring, when a test keeps one: its last 64. */
-function noted(route: string, body: Record<string, unknown>, sent: number) {
-    const ring = globalThis.litrynRequestRing;
-    if (!Array.isArray(ring)) return null;
-    const record: RequestRecord = { route, kind: body.kind, revision: body.revision, sent };
-    ring.push(record);
-    if (ring.length > 64) ring.splice(0, ring.length - 64);
-    return record;
-}
-
-/** Notes how the request `record` ended: answered at `at`, by `reply` or by a failure. */
-function ended(record: RequestRecord | null, at: number, reply: Snapshot | null) {
-    if (!record) return;
-    record.answered = at;
-    if (reply) record.answeredRevision = reply.revision;
-    else record.failed = true;
 }
 function observe(
     route: string,
@@ -259,29 +227,6 @@ async function attempt(line: Line, encoded: string, base: HeldSource | null) {
     };
 }
 
-/** The render a command's exchange carries after its `reply`, read from `replied`; null when it
- * carries none. */
-function carriedRender(
-    line: Line,
-    rest: Promise<Read | null>,
-    reply: Snapshot,
-    replied: number,
-): Promise<Snapshot | null> {
-    const asked = { revision: reply.revision },
-        record = noted('render', asked, replied);
-    return rest.then(
-        (carried) => {
-            const read = carried ? received(line, 'render', asked, replied, carried) : null;
-            ended(record, line.now(), read ?? reply);
-            return read;
-        },
-        (error) => {
-            ended(record, line.now(), null);
-            throw error;
-        },
-    );
-}
-
 /** A command's exchange: its reply, replayed identically when lost before it, then the render it
  * carries. */
 async function exchangeOn(
@@ -289,25 +234,24 @@ async function exchangeOn(
     encoded: string,
     body: Record<string, unknown>,
 ): Promise<Exchange> {
-    const started = line.now(),
-        record = noted('command', body, started);
+    const started = line.now();
     let answered;
     try {
-        try {
-            answered = await attempt(line, encoded, line.held);
-        } catch (error) {
-            if (!(await replayable(line.wire, 'command', body))) throw error;
-            // The replay's reply is whole: the source named may be what was lost.
-            answered = await attempt(line, encoded, null);
-        }
+        answered = await attempt(line, encoded, line.held);
     } catch (error) {
-        ended(record, line.now(), null);
-        throw error;
+        if (!(await replayable(line.wire, 'command', body))) throw error;
+        // The replay's reply is whole: the source named may be what was lost.
+        answered = await attempt(line, encoded, null);
     }
     const reply = received(line, 'command', body, started, answered.reply),
         replied = line.now();
-    ended(record, replied, reply);
-    const rendered = carriedRender(line, answered.rest(), reply, replied);
+    const rendered = answered
+        .rest()
+        .then((carried) =>
+            carried
+                ? received(line, 'render', { revision: reply.revision }, replied, carried)
+                : null,
+        );
     // A session that stops at the reply (a refusal, a lost text) never reads the rest.
     rendered.catch(() => {});
     const update = rendered.then(
@@ -315,36 +259,6 @@ async function exchangeOn(
         () => null,
     );
     return { reply, rendered, update };
-}
-
-/** One request and its answer, replayed identically when its answer was lost. */
-async function posted(
-    line: Line,
-    route: string,
-    body: Record<string, unknown>,
-    encoded: string,
-): Promise<Snapshot> {
-    const { wire } = line,
-        started = line.now(),
-        record = noted(route, body, started);
-    let reply: Snapshot | null = null;
-    try {
-        reply = received(line, route, body, started, await send(wire, route, encoded, line.held));
-    } catch (error) {
-        if (!(await replayable(wire, route, body))) {
-            ended(record, line.now(), null);
-            throw error;
-        }
-        // The replay's reply is whole: the source named may be what was lost.
-        try {
-            reply = received(line, route, body, started, await send(wire, route, encoded, null));
-        } finally {
-            ended(record, line.now(), reply);
-        }
-        return reply;
-    }
-    ended(record, line.now(), reply);
-    return reply;
 }
 
 export function createTransport(
@@ -376,8 +290,23 @@ export function createTransport(
         stageTiming: deps.stageTiming,
         held: null,
     };
-    const post = (route: string, body: Record<string, unknown>) =>
-        posted(line, route, body, JSON.stringify({ writer, page, viewport: viewport(), ...body }));
+    async function post(route: string, body: Record<string, unknown>): Promise<Snapshot> {
+        const started = line.now();
+        const encoded = JSON.stringify({ writer, page, viewport: viewport(), ...body });
+        try {
+            return received(
+                line,
+                route,
+                body,
+                started,
+                await send(wire, route, encoded, line.held),
+            );
+        } catch (error) {
+            if (!(await replayable(wire, route, body))) throw error;
+            // The replay's reply is whole: the source named may be what was lost.
+            return received(line, route, body, started, await send(wire, route, encoded, null));
+        }
+    }
     const exchange = (body: Record<string, unknown>) =>
         exchangeOn(line, JSON.stringify({ writer, page, viewport: viewport(), ...body }), body);
     return { page, writer, post, exchange };

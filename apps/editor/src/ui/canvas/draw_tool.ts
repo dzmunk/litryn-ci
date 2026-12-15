@@ -7,7 +7,7 @@
 import { say, shown } from '../../messages/say';
 import type { Gestures, Installation, Press } from './installation';
 import { pagePoint, setAttributes } from './svg';
-import { carryPress, elsewhere, waitPress, waitingEnded } from './waiting_press';
+import { waitPress, waitingEnded } from './waiting_press';
 
 type Surface = { page: number; svg: SVGSVGElement; surface: SVGRectElement; ghost: SVGRectElement };
 type Point = { x: number; y: number };
@@ -148,11 +148,9 @@ function begin(
     drawing: Drawing,
     pointer: number,
     at: { clientX: number; clientY: number },
-    carry?: () => void,
 ) {
     try {
         drawing.start = { pointer, ...gridPoint(s.svg, at) };
-        if (carry) return carry();
         s.surface.setPointerCapture(pointer);
         // A pointer released while the press waited takes no drawing here.
         if (!s.surface.hasPointerCapture(pointer)) drawing.reset();
@@ -165,28 +163,8 @@ function begin(
 // A press that waited, taken by this installation's page: still down, the drawing starts from
 // it; released meanwhile, what the drag drew is placed.
 function taken(inst: Installation, s: Surface, drawing: Drawing, press: Press) {
-    if (press.down) {
-        // Taken on a new page, the pointer is followed there (waiting_press.ts `carryPress`).
-        const carry = () =>
-            carryPress(
-                inst,
-                s.surface.ownerDocument,
-                press,
-                () => !!drawing.start,
-                (e) => move(inst, s, drawing, e),
-                (e) => finish(inst, s, drawing, e),
-                () => drawing.reset(),
-            );
-        const at = { clientX: press.x, clientY: press.y };
-        return begin(
-            inst,
-            s,
-            drawing,
-            press.pointer,
-            at,
-            elsewhere(press, s.surface) ? carry : undefined,
-        );
-    }
+    if (press.down)
+        return begin(inst, s, drawing, press.pointer, { clientX: press.x, clientY: press.y });
     if (!press.to) return;
     try {
         const start = gridPoint(s.svg, { clientX: press.x, clientY: press.y });

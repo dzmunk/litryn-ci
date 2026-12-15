@@ -458,10 +458,8 @@ export const MESSAGES = Object.freeze({
     "reveal.select-first": "Select text or an object on the page first.",
     "session.bound-refused": "{field} as {value}: {problem}.",
     "session.change-refused": "This change cannot be made here.",
-    "session.change-refused-because": "This change cannot be made: {problem}.",
     "session.engine-refused": "This copy of the editor is damaged or incomplete, so it cannot start. Reload the page to fetch it again.",
     "session.export-refused": "Nothing was exported: fix what Preflight lists first.",
-    "session.field-emptied-refused": "{field} cannot be left out: {problem}.",
     "session.field-refused": "{field} {value}: {problem}.",
     "session.file-refused": "This file cannot be used.",
     "session.file-refused-because": "File refused: {problem}.",
@@ -962,10 +960,8 @@ export interface MessageValues {
     "reveal.select-first": {};
     "session.bound-refused": { "field": string | number; "problem": string | number; "value": string | number };
     "session.change-refused": {};
-    "session.change-refused-because": { "problem": string | number };
     "session.engine-refused": {};
     "session.export-refused": {};
-    "session.field-emptied-refused": { "field": string | number; "problem": string | number };
     "session.field-refused": { "field": string | number; "problem": string | number; "value": string | number };
     "session.file-refused": {};
     "session.file-refused-because": { "problem": string | number };

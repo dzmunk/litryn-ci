@@ -46,8 +46,7 @@ globalThis.fetch = async (url, options) => {
 console.error = (line) => output.push(line);
 try {
     const error = Error(`navigation failed http://127.0.0.1:1235/${secret}/?private=yes`);
-    const ring = [{ route: 'command', kind: 'undo', revision: '4', sent: 10, answered: 22 }];
-    await diagnostics.report(error, { readyState: 3 }, { pageRequests: ring });
+    await diagnostics.report(error, { readyState: 3 });
     await diagnostics.report(error, { readyState: 3 });
 } finally {
     globalThis.fetch = originalFetch;
@@ -64,9 +63,6 @@ assert.equal(report.history.length, 96);
 assert.equal(report.history.at(-1).kind, 'browser-exit');
 assert(report.stderr.length <= 16384);
 assert.equal(report.socketState, 3);
-assert.deepEqual(report.pageRequests, [
-    { route: 'command', kind: 'undo', revision: '4', sent: 10, answered: 22 },
-]);
 assert(report.error.startsWith('navigation failed'));
 assert(report.http.error.startsWith('probe failed'));
 console.log(
