@@ -5,6 +5,7 @@ import { ChangeSet, Text } from '@codemirror/state';
 import { fault, refusal, say, shown } from '../messages/say';
 import type { Exchange } from '../transport';
 import { adopt } from './session_adopt';
+import type { Places } from './source_queue';
 import {
     type Session,
     disconnect,
@@ -18,7 +19,13 @@ import {
 // Unacknowledged source intentions the editor holds before it stops taking more.
 const PENDING_LIMIT = 256;
 
-export function queueSource(s: Session, changes: ChangeSet, group = '', typing = 0) {
+export function queueSource(
+    s: Session,
+    changes: ChangeSet,
+    group = '',
+    typing = 0,
+    places?: Places,
+) {
     const { state, deps } = s;
     deps.input.interrupt('source-input');
     let { items, bytes } = deps.source.changes(changes);
@@ -29,11 +36,12 @@ export function queueSource(s: Session, changes: ChangeSet, group = '', typing =
     if (group && last && last !== state.inFlightSource && last.group === group) {
         queuedAt = last.queuedAt;
         changes = last.set.compose(changes);
+        places = last.places && places && { before: last.places.before, after: places.after };
         state.pending.pop();
         state.pendingBytes -= last.bytes;
         ({ items, bytes } = deps.source.changes(changes));
     }
-    state.pending.push({ queuedAt, changes: items, set: changes, bytes, group, typing });
+    state.pending.push({ queuedAt, changes: items, set: changes, bytes, group, typing, places });
     state.pendingBytes += bytes;
     deps.publication.retire();
     deps.status();
@@ -71,6 +79,7 @@ async function sendSource(s: Session) {
             kind: 'source',
             changes: item.changes,
             ...(item.typing ? { typing: item.typing } : {}),
+            ...(item.places ? { places: item.places } : {}),
         };
         const exchange = renderAhead ? await deps.exchange({ ...body, ...renderAsked(s) }) : null;
         const next = exchange ? exchange.reply : await deps.post('command', body);

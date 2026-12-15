@@ -249,7 +249,7 @@ function createMarks(root: ServiceRoot, parts: Parts) {
             text: () => parts.source.text(),
             atoms: () => parts.source.atoms(),
             selection: () => parts.source.selection(),
-            edit: (changes, caret, userEvent) => parts.source.edit(changes, caret, userEvent),
+            edit: (...edit) => parts.source.edit(...edit),
             show: (from, to) => parts.source.show(from, to),
             focus: () => parts.source.focus(),
         },

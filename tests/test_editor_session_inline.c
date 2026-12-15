@@ -2472,33 +2472,9 @@ static bool history_caret(litryn_editor_session *session, size_t sequence, bool 
     return caret_left(session, caret);
 }
 
-/* How many `\space` the bytes hold. */
-/* The word spaces written `\\space`, bare or ended by `()`, not a `\\space(kind)`. */
-static size_t spaces_written_in(const char *bytes)
-{
-    size_t count = 0;
-    for (const char *at = strstr(bytes, "\\space"); at; at = strstr(at + 1, "\\space"))
-    {
-        const char next = at[6];
-        count += next == '(' ? at[7] == ')' : !isalnum((unsigned char)next) && next != '-';
-    }
-    return count;
-}
-
-static size_t spaces_written(litryn_editor_session *session)
-{
-    size_t length = 0;
-    const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
-    char copy[1024];
-    CHECK(length < sizeof(copy));
-    memcpy(copy, bytes, length);
-    copy[length] = 0;
-    return spaces_written_in(copy);
-}
-
-/* Undo and Redo leave the page's caret at the restored text's end (EDITING "Undo and Redo"):
- * Undo of a deletion after the text it restores, Undo of typing where the typing began, Redo at
- * the end of the edit it makes again. At every stop of text beside the text atoms (`\space(em)`,
+/* Undo returns the page's caret to where the deletion or the letter undone was made, and Redo to
+ * where that edit left it (EDITING "Undo and Redo"). At every stop of text beside the text atoms
+ * (`\space(em)`,
  * `\tab`, `\nobreak{…}`, `\newline`), in a `\block` of a named style, and of a justified paragraph
  * with protrusion, glyph scaling, word spacing, a non-breaking space, a footnote and a quote: as
  * the session's default and as the worker runs it, equal to cold. Undo and Redo of a setting
@@ -2565,22 +2541,18 @@ static bool history_leaves_the_caret(void)
                     CHECK(committed);
                     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
                           report.phase == LITRYN_LIVE_READY);
-                    /* A deletion that keeps the space beside it as `\space` (EDITING "Literal
-                     * spaces") restores and makes again that space too: the caret stands after
-                     * it. */
-                    const size_t kept = spaces_written(session) > spaces_written_in(documents[d]);
                     size_t edited = 0, undone = 0, redone = 0;
                     CHECK(caret_left(session, &edited));
                     const bool placed = history_caret(session, sequence++, false, &undone) &&
                                         history_caret(session, sequence++, true, &redone);
-                    if (!placed || undone != at + kept || redone != edited + kept)
+                    if (!placed || undone != at || redone != edited)
                         fprintf(stderr,
                                 "history caret: document %zu mode %d %s at %zu: edit %zu, undo "
                                 "%zu, redo %zu\n",
                                 d, mode, typing ? "typed" : "deleted", at, edited, undone, redone);
-                    CHECK(placed && undone == at + kept && redone == edited + kept);
+                    CHECK(placed && undone == at && redone == edited);
                     size_t back = 0;
-                    CHECK(history_caret(session, sequence++, false, &back) && back == at + kept);
+                    CHECK(history_caret(session, sequence++, false, &back) && back == at);
                     ++checked;
                 }
             }
@@ -2615,11 +2587,13 @@ static bool history_leaves_the_caret(void)
             CHECK(!memory.live_count);
         }
     }
-    printf("PASS Undo and Redo leave the page's caret at the restored text's end at %zu edits "
-           "beside text atoms, in a named \\block and in a justified paragraph with protrusion and "
-           "glyph scaling, and move none for a setting, as the session's default and as the worker "
-           "runs it\n",
-           checked);
+    printf(
+        "PASS Undo returns the page's caret to where the edit was made and Redo to where it left "
+        "it at %zu edits beside text atoms, in a named \\block and in a justified paragraph with "
+        "protrusion and "
+        "glyph scaling, and move none for a setting, as the session's default and as the worker "
+        "runs it\n",
+        checked);
     return true;
 }
 

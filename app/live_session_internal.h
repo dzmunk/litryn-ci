@@ -174,6 +174,8 @@ struct litryn_live_session
     bool growing;
 #endif
     litryn_authored_edit_post_selection post;
+    /* The running command's (litryn_live_before). */
+    litryn_authored_edit_post_selection before;
     litryn_library_bank *libraries; /* Project library files, each with its own source. */
     litryn_font_opentype *fonts;    /* The document's faces: its declared ones, else the host's. */
 

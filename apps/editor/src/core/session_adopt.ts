@@ -23,14 +23,11 @@ function carry({ state, deps }: Session, previous: Snapshot, next: Snapshot) {
     if (BigInt(next.revision) !== BigInt(previous.revision) + 1n || deps.source.composing)
         throw Error('The source shown changed while a command completed.');
     const patch = nativePatch(previous.projection, next.projection, next.patch);
-    const carried = carrySourceTail(
-        patch,
-        state.pending.map((item) => item.set),
-    );
-    const mapped = carried.mapped.map((set, i) => ({
+    const carried = carrySourceTail(patch, state.pending);
+    const mapped = carried.mapped.map((item, i) => ({
         ...state.pending[i],
-        set,
-        changes: deps.source.changes(set).items,
+        ...item,
+        changes: deps.source.changes(item.set).items,
     }));
     deps.source.applyRemote(carried.visible);
     state.pending = mapped;
