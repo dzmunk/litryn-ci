@@ -140,9 +140,12 @@ try {
             await b.type('X');
             const length = await b.evaluate('window.pressedLength');
             const wrapped = length === source(first + added, second).length;
-            // Firefox sends the leading space as its own key before the word.
+            // Firefox sends the leading space as its own key. At the paragraph's end
+            // that space is written as \space until the rest of the word lands.
             assert(
-                wrapped || [first, first + ' '].some((s) => length === source(s, second).length),
+                wrapped ||
+                    [first, first + '\\space'].some((s) => length === source(s, second).length),
+                `${stage}: unexpected source length ${length} at pointerdown`,
             );
             if (wrapped) await settled(first + added + 'X', second, stage);
             else await settled(first + added, second.replace('second', 'secondX'), stage);
