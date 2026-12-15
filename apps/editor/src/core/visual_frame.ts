@@ -194,14 +194,13 @@ function defer(v: VisualInput, win: Window, action: number, word = false) {
 function selection(v: VisualInput, win: Window) {
     const { deps } = v;
     if (!shown(v, win)) return true;
-    // A move the continuation carries, or the press it waits for, ends the typing run, as the
-    // page's own key does, and the continuation goes on.
+    // A move the continuation carries ends the typing run, as the page's own key does, and
+    // the continuation goes on.
     if (!deps.publication.adoptingFrame) {
         deps.session.sourceBoundary++;
         deps.moved();
     }
-    if (!deps.publication.adoptingFrame && !v.state.moving && !v.state.continuation.pressed)
-        interrupt(v, 'selection-changed');
+    if (!deps.publication.adoptingFrame && !v.state.moving) interrupt(v, 'selection-changed');
     deps.takePage();
     const p = preview(v);
     if (!deps.publication.adoptingFrame) caretAt(v, p?.commandSelection(p.publication) ?? null);
@@ -270,10 +269,9 @@ export function installFrameBridge(v: VisualInput) {
         pending: (win, kind, value) => {
             if (shown(v, win)) pendingInput(v, kind as PendingKind, value);
         },
-        complete: (win, kind, value) => {
-            if (shown(v, win)) awaitPages(v, kind as PendingKind, value);
+        complete: (win, move) => {
+            if (shown(v, win)) awaitPages(v, move);
         },
-        viewed: (win, pending) => shown(v, win) && deps.session.pendingInView(pending),
         // The page's field left focus: input it held for the continuation ends there.
         blurred: (win) => {
             if (shown(v, win) && !deps.publication.adoptingFrame) interrupt(v, 'focus');

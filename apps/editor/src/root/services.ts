@@ -284,7 +284,7 @@ export function createServices(root: ServiceRoot, parts: Parts) {
         stageTiming: root.stageTiming,
         lost: (cause) => new ConnectionLost(cause),
         stale: () => refusal('editor.changed-meanwhile'),
-        viewport: () => parts.publication?.viewport() ?? [0, 0],
+        viewport: () => parts.publication?.frame.contentWindow?.litrynViewportEnd?.() ?? 0,
     });
     parts.session = createSession(root, parts);
     parts.queries = createQueriesService({
@@ -324,7 +324,6 @@ function loadCaretDeps(root: ServiceRoot, parts: Parts) {
             const reply = await reveal({ document, revision, visual: false, target, from, to });
             return reply.status ? null : (reply.reveal ?? null);
         },
-        completePages: () => parts.session.completePages(),
         page: () => parts.publication.frame.contentWindow,
         onRest: (listener: () => void) => void parts.rest.onRest(listener),
         storage: tabStorage(),

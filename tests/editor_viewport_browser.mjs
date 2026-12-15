@@ -80,23 +80,6 @@ try {
             await visible(),
             'Revealing a later-page caret scrolls its actual native outline into view',
         );
-        // A selection's stops are its publication's own: every page exact first, so no completion
-        // of pending pages (PUBLISHING "Pending pages") brings another publication meanwhile. The
-        // completion keeps the caret's place in the text and the selection shown, as the zoom does.
-        const places = () =>
-            b.evaluate(
-                `(()=>{const p=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.selectionState();return JSON.stringify([p.places?.map(({target,logical,after})=>[target,logical,after]),p.nativeSelection?.collapsed])})()`,
-            );
-        const placed = await places();
-        await b.wait(() =>
-            b.evaluate(
-                `!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.pendingPages()`,
-            ),
-        );
-        check(
-            (await places()) === placed,
-            'The completion of pending pages keeps the caret where it stands in the text',
-        );
         const before = app.snapshot(),
             selection = await b.evaluate(
                 `JSON.stringify(document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection)`,
@@ -129,10 +112,6 @@ try {
                 `JSON.stringify(document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection)`,
             )) === selection,
             'Viewport operations keep exact native selection',
-        );
-        check(
-            (await places()) === placed,
-            'Viewport operations keep the caret where it stands in the text',
         );
         check(
             app.snapshot().revision === before.revision &&

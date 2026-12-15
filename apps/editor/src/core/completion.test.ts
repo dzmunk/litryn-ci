@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSessionState } from './session_state';
-import { completePages, inSlot, pendingInView, pump, QUIET } from './session_queue';
+import { completePages, inSlot, pump, QUIET } from './session_queue';
 
 // The session's completion of pages left pending (PUBLISHING "Pending pages"), over a page whose
 // shown publication states its pending pages and a host that answers each completion at once.
@@ -78,34 +78,6 @@ test('a quiet session completes pending pages a doubling batch at a time, the la
     shown.pending = null;
     await wait(QUIET + 50);
     assert.deepEqual(asked, [2, 4, 0], 'nothing pending, nothing asked');
-});
-
-test('a page left pending in the view is asked for at once, not once the session is quiet', async () => {
-    const { s, asked, shown } = setup(7);
-    // A failed check stops the session, whose pump would otherwise keep the test running.
-    try {
-        void pump(s);
-        pendingInView(s, false);
-        await wait(QUIET / 2);
-        assert.deepEqual(asked, [], 'a view of exact pages waits for quiet');
-        pendingInView(s, true);
-        await wait(10);
-        assert.deepEqual(asked, [2], 'scrolled to a pending page: asked in the same turn');
-        // The answer is adopted, so the page tells again once it shows it.
-        shown.pending = { exact: 2, pages: 7 };
-        await wait(QUIET / 2);
-        assert.deepEqual(asked, [2], 'answered: the next batch waits for quiet again');
-        s.state.busy = true;
-        pendingInView(s, true);
-        await wait(10);
-        assert.deepEqual(asked, [2], 'a request in flight is not overtaken');
-        s.state.busy = false;
-        void pump(s);
-        await wait(10);
-        assert.deepEqual(asked, [2, 4], 'asked at its end, with no quiet wait');
-    } finally {
-        s.state.current = null;
-    }
 });
 
 test('a request in flight, a gesture or completion held asks nothing; a release completes', async () => {

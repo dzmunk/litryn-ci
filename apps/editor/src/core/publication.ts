@@ -10,7 +10,6 @@ import {
     discardFrame,
     installationEnded,
     installing,
-    viewport,
     type Publication,
     type PublicationDeps,
     type PublicationState,
@@ -43,8 +42,6 @@ export interface PublicationService {
     /** The shown current publication's pages left pending (PUBLISHING "Pending pages"): the exact
      * ones before the first pending page, of how many; null when it has none or is not shown. */
     pendingPages(): { exact: number; pages: number } | null;
-    /** The pages the view holds: its first and its last plus one. */
-    viewport(): readonly [number, number];
     /** Shows the publication at `url`: installed in place when the frame can, else loaded. */
     prepareFrame(url: string): void;
     /** The update a command's exchange carries for `rendered`'s publication, which its
@@ -141,7 +138,6 @@ export function createPublicationService(deps: PublicationDeps): PublicationServ
             upToDate(p)
                 ? (state.frame.contentWindow?.litrynPreview?.pendingPages?.() ?? null)
                 : null,
-        viewport: () => viewport(p),
         prepareFrame: (url) => prepareFrame(p, url),
         carry: (rendered, update) => {
             state.carried = rendered.artifact

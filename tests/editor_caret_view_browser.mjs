@@ -312,17 +312,9 @@ try {
         assert.equal((await view()).scroll, put, `${stage}: the view stays where it was put`);
         // The keyboard on the page with its caret at a line in view, wherever the stage before left
         // them: a press in the shell may have taken the keyboard, an edit the view.
-        // Every page the view holds is exact: a press on one still pending waits for it.
-        const viewExact = () =>
-            b.wait(() =>
-                b.evaluate(
-                    `(()=>{const w=${frame}.contentWindow,p=w.litrynPreview.pendingPages();return !p||p.exact>=w.litrynViewport()[1]})()`,
-                ),
-            );
         const toPage = async () => {
             await b.evaluate(`${frame}.contentWindow.scrollTo(0,0)`);
             await stillScroll(async () => (await view()).scroll);
-            await viewExact();
             const { x, y } = (await visible()).at(-1);
             await b.click(x, y);
             await b.wait(async () => {
@@ -458,9 +450,6 @@ try {
         await b.wait(async () => (await bytes()) !== turned);
         await ready();
         await b.wait(async () => (await view()).top !== null);
-        // The turned frame's page shown, as Undo's publication keeps it: with it still pending
-        // (PUBLISHING "Pending pages") nothing on the page waits for the frames' positions.
-        await b.wait(() => b.evaluate(`!${frame}.contentWindow.litrynPreview.pendingPages()`));
         await b.evaluate(
             `(()=>{window.__held=0;window.__hold=true;const original=window.fetch.bind(window);window.fetch=async(...args)=>{const response=await original(...args);if(String(args[0])==='publishing-state')while(window.__hold){window.__held++;await new Promise(r=>setTimeout(r,20));}return response;};})()`,
         );

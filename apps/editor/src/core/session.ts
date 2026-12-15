@@ -16,7 +16,6 @@ import {
     type ReadAt,
     completePages,
     inSlot,
-    pendingInView,
     pump,
     queueSource,
     scheduleRender,
@@ -67,9 +66,6 @@ export interface SessionService extends Fields {
     /** Completes the shown publication's pending pages, for what reads every page
      * (PUBLISHING "Pending pages"); refuses when the page cannot show them. */
     completePages(): Promise<void>;
-    /** Whether the view holds a page left pending, which is then asked for without waiting for
-     * the session to be quiet a while (PUBLISHING "Pending pages"). */
-    pendingInView(pending: boolean): void;
     /** Resolves once the session is idle with no publication on its way to the page: awaited on
      * its transitions. Refuses as `sourceBarrier` does. */
     settled(): Promise<void>;
@@ -273,7 +269,6 @@ function methods(s: Session): PropertyDescriptorMap {
         command: value((kind: string, extra?: Record<string, unknown>) => command(s, kind, extra)),
         sourceBarrier: value(() => sourceBarrier(s)),
         completePages: value(() => completePages(s)),
-        pendingInView: value((pending: boolean) => pendingInView(s, pending)),
         settled: value(() => settled(s)),
         waitSlot: value(() => untilSlot(s)),
         turn: value(() => untilFree(s)),

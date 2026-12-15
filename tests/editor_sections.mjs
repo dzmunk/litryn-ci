@@ -93,20 +93,16 @@ assert.deepEqual(decodePublicationSections(new Uint8Array(bytes)), {
     completeBytes: Buffer.byteLength(html),
     sections: sectionBytes(new Uint8Array(bytes)),
 });
-// The page table: exact pages, whose generated fields alone may be pending, and pending pages, which
-// may be blank, read on both sides; a state bit it does not define, generated fields pending on a
-// pending page, a blank page in any other state, a count that disagrees with the table, or a table
-// that is not the last unit refuse.
+// The page table: one exact page, or pending pages whose generated fields alone may be pending,
+// read on both sides; a state bit it does not define, generated fields pending on a pending
+// page, a count that disagrees with the table, or a table that is not the last unit refuse.
 {
     const states = (table) =>
         decodePublicationSections(new Uint8Array(withPages(envelopeBare(), table))).pages.states;
     assert.deepEqual([...states(pageTableBytes(3, 0))], [0, 0, 0]);
     assert.deepEqual([...states(pageTableBytes(2, 3))], [3, 3]);
-    assert.deepEqual([...states(pageTableBytes(2, 4))], [4, 4]);
     for (const [table, label] of [
-        [pageTableBytes(1, 8), 'an undefined state bit'],
-        [pageTableBytes(1, 5), 'a blank page that is exact'],
-        [pageTableBytes(1, 6), 'a blank page whose generated fields are pending'],
+        [pageTableBytes(1, 4), 'an undefined state bit'],
         [pageTableBytes(1, 2), 'generated fields pending on a pending page'],
         [
             (() => {
