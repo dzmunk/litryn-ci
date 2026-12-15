@@ -17,7 +17,8 @@ const expected = {
 const observation = {
     document: '2',
     revision: '3',
-    model: expected.source,
+    model: true,
+    expectedSource: expected.source,
     active: true,
     identity: { revision: '3', publication: '5', generation: '6' },
     command: ['2', 'x', '3', 'x', '5', '6'],
@@ -64,7 +65,9 @@ for (const patch of [
 for (const patch of [
     { document: '1' },
     { revision: '2' },
-    { model: 'Exact\n' },
+    { model: false },
+    { model: null },
+    { expectedSource: 'Exact\n' },
     { active: false },
     { command: null },
     { command: ['2', 'x', '2', 'x', '5', '6'] },

@@ -360,10 +360,25 @@ try {
             lightState = timed('lightState', () => readState(true));
         // Observing and the reflow check read the frame's whole packet: on a 100-page story in
         // Firefox's Wasm route that outlasts one evaluation's usual deadline.
-        const observation = timed(
-            'observation',
-            async () => (lastObservation = await b.evaluate(`(${observe.toString()})()`, 120000)),
-        );
+        // What the page shows now, its document compared there with `source`, the source the
+        // driver expects (sent to the page only when it changes, and again after a reload).
+        let expectedInPage;
+        const observation = timed('observation', async (source = null) => {
+            if (source !== expectedInPage) {
+                await b.evaluate(
+                    `(()=>{window.litrynExpectedSource=${JSON.stringify(source)};})()`,
+                    120000,
+                );
+                expectedInPage = source;
+            }
+            const o = await b.evaluate(`(${observe.toString()})()`, 120000);
+            // A page that lost it (reloaded) is sent it at the next poll.
+            if (source !== null && o.model === null) expectedInPage = undefined;
+            // Which source `model` answers for, kept out of the records written.
+            return (lastObservation = Object.defineProperty(o, 'expectedSource', {
+                value: source,
+            }));
+        });
         const point = async (selector) => {
             await b.wait(() =>
                 b.evaluate(
@@ -399,8 +414,10 @@ try {
                 const s = await state();
                 return (
                     s.preview === 'current' &&
-                    endpoints(await observation(), { ...stateFields(s), source: s.projection })
-                        .publication
+                    endpoints(await observation(s.projection), {
+                        ...stateFields(s),
+                        source: s.projection,
+                    }).publication
                 );
             });
         });
@@ -540,7 +557,7 @@ try {
                     )
                         return false;
                     const s = await state();
-                    return endpoints(await observation(), {
+                    return endpoints(await observation(s.projection), {
                         ...stateFields(s),
                         source: s.projection,
                     }).usable;
@@ -754,12 +771,12 @@ try {
             try {
                 await b.wait(async () => {
                     const t = performance.now();
-                    const o = await observation();
+                    const o = await observation(expectedSource);
                     pollCosts.push(performance.now() - t);
                     pollCalls++;
                     // Source and diagnostic revision are browser-adopted, not just native ack.
                     const changed = o.revision !== before.revision;
-                    if (!changed || o.model !== expectedSource) return false;
+                    if (!changed || o.model !== true) return false;
                     expected = {
                         document: before.document,
                         revision: o.revision,
@@ -811,7 +828,7 @@ try {
                 // "Pending pages"): the reveal stands in the revision's current publication.
                 let revealUsable;
                 await b.wait(async () => {
-                    final = await observation();
+                    final = await observation(expected.source);
                     if (final.revision === expected.revision)
                         expected = {
                             ...expected,
@@ -1090,8 +1107,10 @@ try {
                     const s = await state();
                     return (
                         s.preview === 'current' &&
-                        endpoints(await observation(), { ...stateFields(s), source: s.projection })
-                            .usable
+                        endpoints(await observation(s.projection), {
+                            ...stateFields(s),
+                            source: s.projection,
+                        }).usable
                     );
                 });
             }
@@ -1128,7 +1147,7 @@ try {
             await b.wait(async () => {
                 const s = await state();
                 if (s.cursor !== before.cursor || s.source !== before.source) return false;
-                final = await observation();
+                final = await observation(s.projection);
                 const e = endpoints(final, { ...stateFields(s), source: s.projection });
                 if (!(e.publication && e.drained)) return false;
                 drainedAt = final.at;
@@ -1230,7 +1249,7 @@ try {
                 await gesture();
                 let final, acknowledgedAt, publicationAt, drainedAt;
                 await b.wait(async () => {
-                    final = await observation();
+                    final = await observation(expectedSource);
                     const current = {
                             document: before.document,
                             revision: final.revision,
