@@ -6,14 +6,18 @@
 // field shows its value again and a menu at the field asks whether to Change for All Readers
 // (the value's own definition, for a field that is the value's name alone) or Use Fixed Value
 // (the typed value written where the field is written now, the others reading the value still).
-import './shared_links.css';
+import sharedLinksCss from './shared_links.css?text';
+import { adoptSheet } from '../kit/adopt_sheet';
 import { say } from '../../messages/say';
-import { make } from '../kit/dom';
+import { make, setAttribute, setHidden } from '../kit/dom';
 import { prependIcon } from '../kit/icons';
 import { contextMenu, type MenuItem } from '../kit/menu';
 import { tooltip } from '../kit/tooltip';
 import { readsValues } from '../../edits/value_reads';
 import type { EditorState } from '../../state/slices';
+
+// Only lazily loaded parts use this, so the shell's style.css does not carry its sheet.
+adoptSheet(sharedLinksCss);
 
 /** The values a field's written value reads: their names, and whether it is one name alone. */
 export interface Link {
@@ -151,9 +155,10 @@ export function linkMark(name: string, label: string, choices: LinkChoices) {
         set(next: Link | undefined, expression?: Computed) {
             link = next ?? null;
             computed = expression ?? null;
-            mark.hidden = !link && !computed;
-            mark.dataset.tooltip = described(link, computed);
-            mark.setAttribute('aria-label', `${label}: ${mark.dataset.tooltip}`);
+            const said = described(link, computed);
+            setHidden(mark, !link && !computed);
+            setAttribute(mark, 'data-tooltip', said);
+            setAttribute(mark, 'aria-label', `${label}: ${said}`);
         },
         /** Asks, at `field`, what the typed value changes: once the key that committed it is
          * done, so the Enter that committed is not taken as a choice in the menu. */
