@@ -166,7 +166,9 @@ export async function launchEditor(options) {
                     Number(req.headers['content-length'] || 0) !== 0
                 )
                     return reject(403, 'Body refused');
-                const asset = assets.get(route === '' ? 'index.html' : route);
+                // `?again`: a module fetched anew at a fresh address (src/state/code_parts.ts).
+                const name = route.replace(/\?again$/, '');
+                const asset = assets.get(name === '' ? 'index.html' : name);
                 if (asset) {
                     res.setHeader('Content-Type', asset.type);
                     res.end(asset.bytes);

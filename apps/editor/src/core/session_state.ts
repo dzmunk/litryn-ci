@@ -6,10 +6,12 @@ import type { Exchange } from '../transport';
 import type { Events } from '../state/events';
 import type { SourceFormat } from '../state/slices';
 import type { PublicationService } from './publication';
+import type { SourceAtoms } from './source_atoms';
 import { RenderSchedule } from './render_schedule';
 import { type SessionPhase, sessionPhase } from './session_phase';
 import type { StageTiming } from './stage_timing';
 import type { MessageKind } from '../messages/say';
+import { revealShell } from './shell_reveal';
 
 /** A source intention, queued until the worker acknowledges it. */
 export type Intent = {
@@ -42,6 +44,8 @@ export interface SessionSource {
     /** The main selection's range. */
     selection(): { from: number; to: number };
     showProblems(problems: Problem[]): void;
+    /** Draws the acknowledged source's atoms, the text now being that source's projection. */
+    showAtoms(atoms: SourceAtoms): void;
     /** Scrolls the source to `from`. */
     reveal(from: number): void;
     focus(): void;
@@ -246,6 +250,8 @@ export function disconnect(s: Session, text: string, retire = true) {
     state.disconnected = true;
     if (retire) deps.publication.retire();
     deps.message(text);
+    // A session that could not open, or was lost, shows the shell saying so.
+    revealShell();
     releaseWaits(s);
     deps.status();
 }

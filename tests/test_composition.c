@@ -959,8 +959,7 @@ static bool admission_hints(void)
     }
     /* A declared outline is drawn by writing its name as a command (LANGUAGE §3), with
      * `\\path`'s options and no body, kind, size, id or colour (each an unknown option at its
-     * bytes). With no paint it paints nothing (LANGUAGE §5: a warning there, which the engine
-     * has no channel for yet). */
+     * bytes). With no paint it draws the 1pt black outline (LANGUAGE §5). */
 #define SHAPE_R "\\let(o:\\ellipse(width:1in,height:1in))\n"
     CHECK(graph_refuses(SHAPE_R BODY("\\o(kind:rectangle,x:0in,y:0in," COLOR ")"),
                         LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_UNKNOWN_OPTION,
@@ -979,21 +978,24 @@ static bool admission_hints(void)
     {
         doc unpainted;
         CHECK(ready_doc(&unpainted, SHAPE_R BODY("\\o(x:0in,y:0in)")));
-        CHECK(unpainted.view.graphic_count == 1 && !unpainted.view.graphics[0].paints);
+        CHECK(unpainted.view.graphic_count == 1 &&
+              unpainted.view.graphics[0].paints == LITRYN_PUBLISHING_STROKED);
         doc_close(&unpainted);
         /* Drawn with no options at all, at its own origin. */
         CHECK(ready_doc(&unpainted, SHAPE_R BODY("\\o")));
-        CHECK(unpainted.view.graphic_count == 1 && !unpainted.view.graphics[0].paints);
+        CHECK(unpainted.view.graphic_count == 1 &&
+              unpainted.view.graphics[0].paints == LITRYN_PUBLISHING_STROKED);
         doc_close(&unpainted);
     }
     {
-        /* An empty {} after a call that takes no body means nothing (LANGUAGE §12): a drawn
-         * outline, a leaf, a path segment and a declaration end their names with it. */
+        /* Options end a call's name (LANGUAGE §12 "Tokens"): a drawn outline, a leaf, a path
+         * segment and a declaration need nothing more before the next command, and `()` ends a
+         * bare one. */
         doc ended;
-        CHECK(ready_doc(&ended, "\\let(w:1in){}\n" SHAPE_R BODY(
-                                    "\\o(x:0in,y:0in," COLOR "){}" RECT "{}"
-                                    "\\path(" COLOR "){\\move(x:0in,y:0in){}\\to(x:w,y:0in){}"
-                                    "\\to(x:0in,y:w)\\close{}}")));
+        CHECK(ready_doc(&ended, "\\let(w:1in)\n" SHAPE_R BODY("\\o(x:0in,y:0in," COLOR ")" RECT
+                                                              "\\path(" COLOR
+                                                              "){\\move(x:0in,y:0in)\\to(x:w,y:0in)"
+                                                              "\\to(x:0in,y:w)\\close()}")));
         CHECK(ended.view.graphic_count == 3);
         doc_close(&ended);
     }
@@ -2456,9 +2458,11 @@ static bool reflection_and_matrix(void)
           d.view.problems[0].hint == LITRYN_PUBLISHING_HINT_TRANSFORM_TWICE &&
           group_effect_at(&d, 0)->has_translate && !group_effect_at(&d, 0)->has_matrix);
     doc_close(&d);
-    /* Six entries, no more and no fewer. */
+    /* Six entries, no more and no fewer, in a list (3424). */
     CHECK(graph_refuses(PAGE "{\\group(matrix:[1,0,0,1,0in]){" RECT "}}\n",
-                        LITRYN_PUBLISHING_GEOMETRY, LITRYN_PUBLISHING_HINT_VALUE_KIND, "["));
+                        LITRYN_PUBLISHING_GEOMETRY, LITRYN_PUBLISHING_HINT_MATRIX_FORM, "["));
+    CHECK(graph_refuses(PAGE "{\\group(matrix:1){" RECT "}}\n", LITRYN_PUBLISHING_GEOMETRY,
+                        LITRYN_PUBLISHING_HINT_MATRIX_FORM, "1)"));
     /* The inverse undoes a map to within a few last places, and the singular one has none. */
     const litryn_affine m = {INCH / 2, INCH / 3, -INCH / 5, 2 * INCH, 7 * INCH, -3 * INCH};
     litryn_affine inverse, back;
@@ -3714,8 +3718,10 @@ static bool non_printing_graph(void)
                         LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_LAYERS, ",notes])"));
     CHECK(graph_refuses("\\document(non-printing:[notes])\n" PAGE "{}\n",
                         LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_LAYERS, "[notes]"));
-    CHECK(graph_refuses(LAYERED(",non-printing:notes") PAGE "{}\n", LITRYN_PUBLISHING_UNSUPPORTED,
-                        LITRYN_PUBLISHING_HINT_LAYERS, "notes)"));
+    /* One layer named alone is the list of it (LANGUAGE "Values"): an undeclared one refuses. */
+    CHECK(graph_refuses(LAYERED(",non-printing:gone") PAGE "{}\n", LITRYN_PUBLISHING_UNSUPPORTED,
+                        LITRYN_PUBLISHING_HINT_LAYERS, "gone)"));
+
     /* One story read partly in output is pending: a problem at the frame that differs, the story
      * read as its first frame's (LANGUAGE "Problems and their stand-ins"). */
     CHECK(graph_refuses(
@@ -3820,13 +3826,14 @@ static bool path_graph(void)
               segments[i].x[1] == want[i].x[1] && segments[i].y[0] == want[i].y[0] &&
               segments[i].y[1] == want[i].y[1]);
     }
-    /* With no option list it is at (0, 0) and paints nothing; a third of an inch materializes
-     * once, rounded down. */
+    /* With no option list it is at (0, 0) and draws the 1pt outline; a third of an inch
+     * materializes once, rounded down. */
     g = &d.view.graphics[1];
     segments = d.view.path_segments + g->segments;
-    CHECK(g->kind == LITRYN_PUBLISHING_PATH && !g->paints && g->segment_count == 2 &&
-          !g->lengths[0].absolute.numerator && segments[0].verb == LITRYN_PATH_MOVE &&
-          segments[0].x[0] == INT64_C(1431655765) && segments[1].y[0] == -I);
+    CHECK(g->kind == LITRYN_PUBLISHING_PATH && g->paints == LITRYN_PUBLISHING_STROKED &&
+          g->segment_count == 2 && !g->lengths[0].absolute.numerator &&
+          segments[0].verb == LITRYN_PATH_MOVE && segments[0].x[0] == INT64_C(1431655765) &&
+          segments[1].y[0] == -I);
     doc_close(&d);
 
     /* A fit takes a path's box of end points and its curves' extremes: here (0, 1in) to (2in,
@@ -4252,7 +4259,8 @@ static bool line_values(void)
         {BODY(LINE_AT("(width:1em)")), "1em", LITRYN_PUBLISHING_HINT_LINE_PART},
         {BODY(LINE_AT("(dash:[0pt])")), "[0pt]", LITRYN_PUBLISHING_HINT_LINE_PART},
         {BODY(LINE_AT("(dash:[1pt,-1pt])")), "[1pt,-1pt]", LITRYN_PUBLISHING_HINT_LINE_PART},
-        {BODY(LINE_AT("(dash:3pt)")), "3pt)", LITRYN_PUBLISHING_HINT_LINE_PART},
+        /* One length alone is the list of it, refused as that one would be. */
+        {BODY(LINE_AT("(dash:0pt)")), "0pt)", LITRYN_PUBLISHING_HINT_LINE_PART},
         {BODY(LINE_AT("(cap:pointy)")), "pointy", LITRYN_PUBLISHING_HINT_LINE_PART},
         {BODY(LINE_AT("(join:none)")), "none", LITRYN_PUBLISHING_HINT_LINE_PART},
         {BODY(LINE_AT("(end:spear)")), "spear", LITRYN_PUBLISHING_HINT_LINE_PART},
@@ -4587,10 +4595,11 @@ static bool edge_values(void)
     /* An edge written as none strokes nothing. */
     CHECK(g[1].edges == 2 && g[1].paints == 1u && rows[1].written == 8u &&
           !rows[1].edge[3].line.painted);
-    /* A line's name; a record without a paint strokes nothing, as a box's stroke does; a zero
-     * corner is square. */
+    /* A line's name; a record without a paint is black, as a box's stroke is; a zero corner is
+     * square. */
     CHECK(g[2].edges == 3 && rows[2].written == 11u && rows[2].edge[1].named &&
-          !rows[2].edge[3].line.painted && rows[2].edge[3].line.width.absolute.denominator == 36 &&
+          rows[2].edge[3].line.painted && !rows[2].edge[3].line.rgb &&
+          rows[2].edge[3].line.width.absolute.denominator == 36 &&
           rows[2].edge[1].line.rgb == 0x141e28u &&
           rows[2].edge[1].line.width.absolute.denominator == 288 && rows[2].edge[0].line.painted &&
           rows[2].edge[0].line.rgb == 0 && rows[2].edge[0].line.align == LITRYN_LINE_ALIGN_OUTSIDE);
@@ -4606,7 +4615,7 @@ static bool edge_values(void)
           at.at[0] == 4294967296 && at.at[2] == 8589934592 - 89478485 && !at.stroke[1] &&
           !at.at[3]);
     CHECK(litryn_publishing_edges_materialize(&g[2], &rows[2], &at) == LITRYN_OK);
-    CHECK(at.painted == 3u && at.at[0] == 4294967296 - 89478485 && at.at[1] == 6 * 4294967296LL &&
+    CHECK(at.painted == 11u && at.at[0] == 4294967296 - 89478485 && at.at[1] == 6 * 4294967296LL &&
           at.stroke[1] == 14913081);
     doc_close(&d);
 

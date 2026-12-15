@@ -478,7 +478,7 @@ static bool multiline_recovery(void)
         {"\\example(\n\\* )", true, "CONSTRUCT", 1, NULL},
         {"\\example(\n\\lua(x){return 1},)", true, "LUA", 1, "return 1"},
         {"\\example(\n\\lua(),)", true, "LUA", 1, NULL},
-        {"\\example()\n{Text}", true, "STANDALONE_CONSTRUCT", 1, NULL},
+        {"\\example()\n{Text}", false, "STANDALONE_CONSTRUCT", 1, NULL},
     };
     for (size_t i = 0; i < sizeof(errors) / sizeof(errors[0]); ++i)
     {
@@ -616,6 +616,42 @@ static bool suffix_locality(const char *pattern, const char *insert, bool fewer)
     return true;
 }
 
+/* A paragraph of many constructs, all on one line, asks at each where a line begins: what it
+ * reads for that grows with the constructs, not with their number times the line. */
+static bool construct_lines_linear(void)
+{
+    static const char pattern[] = "words \\footnote{A note of a few words.} and \\strong{more} ";
+    const size_t width = sizeof(pattern) - 1;
+    const litryn_allocator a = litryn_allocator_system();
+    static const size_t counts[2] = {50, 400};
+    for (size_t n = 0; n < 2; ++n)
+    {
+        char *text = NULL;
+        const size_t length = counts[n] * width;
+        CHECK(litryn_allocate(a, length, 1, (void **)&text) == LITRYN_OK);
+        for (size_t i = 0; i < counts[n]; ++i)
+        {
+            memcpy(text + i * width, pattern, width);
+        }
+        litryn_source *source = NULL;
+        litryn_token_stream *tokens = NULL;
+        litryn_syntax_tree *tree = NULL;
+        CHECK(litryn_source_create(a, text, length, &source) == LITRYN_OK &&
+              litryn_token_stream_create(a, &tokens) == LITRYN_OK &&
+              litryn_syntax_tree_create(a, &tree) == LITRYN_OK &&
+              litryn_token_stream_lex(tokens, source, 1) == LITRYN_OK &&
+              litryn_syntax_tree_parse(tree, source, tokens, 1) == LITRYN_OK);
+        printf("construct lines constructs=%zu bytes=%zu line_bytes=%zu\n", 2 * counts[n], length,
+               tree->test_line_bytes);
+        CHECK(tree->test_line_bytes >= counts[n] && tree->test_line_bytes <= 8 * counts[n]);
+        litryn_syntax_tree_destroy(tree);
+        litryn_token_stream_destroy(tokens);
+        litryn_source_destroy(source);
+        litryn_deallocate(a, text, length, 1);
+    }
+    return true;
+}
+
 static bool header_locality(void)
 {
     CHECK(suffix_locality("\\brandx\n\n", "()", false));
@@ -681,8 +717,8 @@ static bool command_headers(void)
                 const bool attached = g == 0;
                 const bool requires_body = n >= 3 && n != 6 && n != 7;
                 const bool separated = !attached && (args || *body);
-                /* Attached empty options are diagnosed (EMPTY_OPTIONS, LANGUAGE). */
-                const bool error = (separated && requires_body) || (attached && args);
+                /* Attached empty options are an empty option list (LANGUAGE §12 "Tokens"). */
+                const bool error = separated && requires_body;
                 const revision_case item = {text, error, "ARGUMENTS", attached ? args : 0,
                                             n == 8 && attached ? "return '}'" : NULL};
                 valid = check_case(&item) && prefix_history(&item) && valid;
@@ -703,17 +739,17 @@ static bool command_headers(void)
         {"\\space(1)", true, "SPACE", 1, NULL},
         {"\\space\n(1)", false, "SPACE", 1, NULL},
         {"\\newline(){A}", true, "SPACE", 1, NULL},
-        {"\\newline()\n{A}", true, "SPACE", 1, NULL},
-        {"\\brand() (2026)", true, "ARGUMENTS", 1, NULL},
+        {"\\newline()\n{A}", false, "SPACE", 1, NULL},
+        {"\\brand() (2026)", false, "ARGUMENTS", 1, NULL},
         {"\\brand (2026)", false, "ARGUMENTS", 0, NULL},
         {"A\\newline (Aside)", false, "ARGUMENTS", 0, NULL},
-        {"A\\newline()(Aside)", true, "ARGUMENTS", 1, NULL},
+        {"A\\newline()(Aside)", false, "ARGUMENTS", 1, NULL},
         {"\\blanklineTest \\newlinetest \\stronger", false, "ARGUMENTS", 0, NULL},
         {"= \\strong{A}", false, "STRONG", 1, NULL},
         {"= \\strong\n{A}", true, "STRONG", 1, NULL},
-        {"- \\newline()", true, "ARGUMENTS", 1, NULL},
+        {"- \\newline()", false, "ARGUMENTS", 1, NULL},
         {"- \\newline\n()", false, "ARGUMENTS", 0, NULL},
-        {"> \\newline()", true, "ARGUMENTS", 1, NULL},
+        {"> \\newline()", false, "ARGUMENTS", 1, NULL},
         {"> \\newline\n()", false, "ARGUMENTS", 0, NULL},
     };
     for (size_t i = 0; i < sizeof(barriers) / sizeof(barriers[0]); ++i)
@@ -833,11 +869,11 @@ int main(void)
         {"\\component(title: {T}){A}{B}", true, "CONTENT", 3, NULL}, /* CONTENT_VALUE */
         {"\\slot(body)\n-- note\nNext.", false, "STANDALONE_CONSTRUCT", 1, NULL},
         {"\\slot(name: \"body\"){A}{B}", false, "CONTENT", 2, NULL},
-        {"\\component(){A}{B}", true, "CONTENT", 2, NULL},
+        {"\\component(){A}{B}", false, "CONTENT", 2, NULL},
         {"\\component\n--note\n()\n-- =[gap]= \n{A}{B}", false, "ARGUMENTS", 0, NULL},
         {"\\vendor.component{A}{B}", false, "CONTENT", 2, NULL},
         {"\\pair{A}{B}", false, "CONTENT", 2, NULL},
-        {"\\pair(){}{}{}", true, "CONTENT", 3, NULL},
+        {"\\pair(){}{}{}", false, "CONTENT", 3, NULL},
         {"\\pair(label: {Caption}){A}{B}", true, "CONTENT", 3, NULL},
         {"\\pair{\\strong{A}}{B}", false, "CONTENT", 2, NULL},
         {"\\pair{A}(note){B}", false, "CONTENT", 2, NULL},
@@ -864,9 +900,9 @@ int main(void)
         {"\\lua{return '\\\n}' }\n\nAfter", false, "PARAGRAPH", 1, "return '\\\n}' "},
         {"\\lua{return 4 // 2}\n\nAfter", false, "PARAGRAPH", 1, "return 4 // 2"},
 
-        {"\\paragraph(){}", true, "ARGUMENTS", 1, NULL},
+        {"\\paragraph(){}", false, "ARGUMENTS", 1, NULL},
         {"\\future.box(title: {Title}){a\\format{b}c}", true, "CONTENT", 3, NULL},
-        {"\\br()text", true, "ARGUMENTS", 1, NULL},
+        {"\\br()text", false, "ARGUMENTS", 1, NULL},
         {"\\brtext", false, "ARGUMENTS", 0, NULL},
         {"\\br{A}{B}", false, "CONTENT", 2, NULL},
         {"\\br{\\br{A}}{B}", false, "CONSTRUCT", 2, NULL},
@@ -900,7 +936,7 @@ int main(void)
         {"\\package.lua{Text}", false, "CONTENT", 1, NULL},
         {"\\lua{return { a = { 1, 2 }, text = \"}\" }}", false, "LUA", 1,
          "return { a = { 1, 2 }, text = \"}\" }"},
-        {"\\x(width: \\lua(){ return units.cm(10) })", true, "LUA", 1, " return units.cm(10) "},
+        {"\\x(width: \\lua(){ return units.cm(10) })", false, "LUA", 1, " return units.cm(10) "},
         {"\\lua{local a = '}'; -- }\nreturn a}", false, "LUA", 1, "local a = '}'; -- }\nreturn a"},
         {"\\lua{--[==[ } ]=] ]==]\nreturn [=[ } ]] ]=]}", false, "LUA", 1,
          "--[==[ } ]=] ]==]\nreturn [=[ } ]] ]=]"},
@@ -914,9 +950,9 @@ int main(void)
         {"\\lua(x){return 1}", true, "LUA", 1, "return 1"},
         {"\\warning(body: Content){\\box{\\slot(body)}}", false, "CONSTRUCT", 3, NULL},
     };
-    bool valid = content_argument_ownership() && header_locality() && header_ownership() &&
-                 command_headers() && multiline_recovery() && interior_history() &&
-                 invalid_equals_values();
+    bool valid = content_argument_ownership() && construct_lines_linear() && header_locality() &&
+                 header_ownership() && command_headers() && multiline_recovery() &&
+                 interior_history() && invalid_equals_values();
     valid = valid && strcmp(litryn_authored_kind_name(LITRYN_AUTHORED_LUA), "Lua") == 0;
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
     {

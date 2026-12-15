@@ -3,7 +3,7 @@
 // buttons run a command by id; its outcome goes to the feedback slice under the command's id, so
 // the next attempt of that command, never a query, replaces it. Menus, the action bar and
 // tooltips read a command's label, keys and state here, so each is written once.
-import { type MessageKind, shown } from '../messages/say';
+import { type MessageKind, say, shown } from '../messages/say';
 import type { Events } from '../state/events';
 import type { EditorState, FeedbackState, Outcome, WorkspaceState } from '../state/slices';
 import type { Store, Writer } from '../state/store';
@@ -28,6 +28,8 @@ export interface CommandContext {
     sourcePane(open: boolean): void;
     /** Sets the canvas zoom: a scale, the width of the pane, or the whole page once. */
     zoom(value: ZoomChoice): void;
+    /** Scrolls the canvas to the page before (-1) or after (1) the one it shows. */
+    stepPage(by: -1 | 1): void;
     workspace: Writer<WorkspaceState>;
     state(): EditorState;
     events: Events;
@@ -51,6 +53,10 @@ export interface CommandSpec {
     menuTest?: string;
     /** True, or why the command cannot run now: a refused run records the reason. */
     enabled?(state: EditorState): Availability;
+    /** It edits at the selection or steps history, so pressed on the page it takes its turn among
+     * the keys typed there (EDITOR_APP "One keyboard owner"); `joins` those pressed straight
+     * before it, each taking the step the last one left. */
+    turn?: 'waits' | 'joins';
     /** Whether its controls are enabled. A key still runs it: the session waits out a busy
      * queue for Undo, as it does for a key pressed while a render is running. */
     available?(state: EditorState): Availability;
@@ -134,7 +140,13 @@ export function createRegistry(
     };
     return {
         async run(id, arg) {
-            return record(id, await attempt(known(id), arg));
+            const spec = known(id);
+            if (!spec.turn) return record(id, await attempt(spec, arg));
+            const outcome = await context.services.input.inTurn(
+                () => attempt(spec, arg),
+                spec.turn === 'joins',
+            );
+            return record(id, outcome ?? { kind: 'refused', reason: say('input.command-again') });
         },
         spec: (id) => byId.get(id),
         title(id) {

@@ -41,3 +41,15 @@ test('a tree moves with arrows and opens and closes with Right and Left', (root)
     key(t, 'Enter');
     assert.equal(seen.join(), 'a,a1,a,b,open b', 'selections and open reported');
 });
+
+test('a node given open shows open, and stays closed once the person closes it', (root) => {
+    const t = tree({ label: 'Outline' });
+    root.append(t);
+    const given = [{ ...nodes[0]!, open: true }, nodes[1]!];
+    t.setNodes(given);
+    assert.equal(rows(t).join(), 'a,a1,b', 'open at first');
+    t.selected = 'a';
+    key(t, 'ArrowLeft');
+    t.setNodes(given);
+    assert.equal(rows(t).join(), 'a,b', 'closed by the person, it stays closed');
+});

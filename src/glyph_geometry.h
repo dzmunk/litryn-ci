@@ -42,7 +42,9 @@ typedef struct litryn_glyph_geometry_request
      * signed, which narrows that line and moves a left-to-right one's start, and its end indent,
      * which its indent holds and which moves a right-to-left paragraph's lines. NULL: none. */
     const litryn_layout_unit *line_indents;
-    /* Optional per-input-paragraph placement of unjustified lines: 0 start, 1 center, 2 end. */
+    /* Optional per-input-paragraph placement of unjustified lines in its two low bits: 0 start,
+     * 1 center, 2 end; above them, 1 + the placement of a paragraph's line when it is its only
+     * line (a caption's, LANGUAGE §8), zero for none. */
     const unsigned char *placements;
     size_t placement_count;
     /* Optional per-input-paragraph drop caps (LANGUAGE §4, litryn_paragraph_flow.cap_lines),
@@ -180,6 +182,14 @@ typedef struct litryn_glyph_turn
     litryn_layout_unit axes[4], place[2], anchor[2];
 } litryn_glyph_turn;
 
+/* How a turned line holding no cluster stands (an empty paragraph or an empty hard line, on a path
+ * or in a turned table cell): its turn there, anchored at its inline origin. */
+typedef struct litryn_glyph_line_turn
+{
+    size_t line;
+    litryn_glyph_turn turn;
+} litryn_glyph_line_turn;
+
 typedef struct litryn_glyph_geometry_view
 {
     const litryn_pagination_result *pagination;
@@ -189,21 +199,46 @@ typedef struct litryn_glyph_geometry_view
     size_t page_count;
     const litryn_glyph_geometry_line *lines;
     size_t line_count;
+    /* Clusters and glyphs are numbered through the whole story (cluster_count and glyph_count,
+     * and every record's ordinals), but held only for the lines built: a built line's records
+     * stand from line_clusters[line] and line_glyphs[line] in clusters and glyphs, in its order
+     * (litryn_glyph_geometry_cluster_index, litryn_glyph_geometry_glyph_index). A line taken from
+     * an earlier result (reused, reused_lines) holds none. */
     const litryn_glyph_geometry_cluster *clusters;
     size_t cluster_count;
     const litryn_glyph_geometry_glyph *glyphs;
     size_t glyph_count;
+    const litryn_u32 *line_clusters, *line_glyphs;
     /* With a reuse callback, per page: the earlier page it named, or SIZE_MAX. Such a page's
      * clusters and glyphs are unwritten. NULL without one. */
     const size_t *reused;
     /* With a line reuse callback, per line: the earlier line it named, or SIZE_MAX (always on a
      * page that named an earlier page). Such a line's clusters and glyphs are unwritten. */
     const size_t *reused_lines;
-    /* With a turned line (litryn_glyph_geometry_line.turned), one per glyph (litryn_glyph_turn),
-     * zero for an upright glyph; NULL when no line is turned. A turned glyph's origin is already
-     * where it stands. */
+    /* With a turned line (litryn_glyph_geometry_line.turned), one per glyph held
+     * (litryn_glyph_turn, beside glyphs), zero for an upright glyph; NULL when no line is turned. A
+     * turned glyph's origin is already where it stands. */
     const litryn_glyph_turn *turns;
+    /* Each turned line holding no cluster, in line order. */
+    const litryn_glyph_line_turn *empty_turns;
+    size_t empty_turn_count;
 } litryn_glyph_geometry_view;
+
+/* Where a built line's cluster numbered `cluster` (of the line) is held in clusters: at its number
+ * in a view with no line_clusters, which holds every line's. */
+static inline size_t litryn_glyph_geometry_cluster_index(const litryn_glyph_geometry_view *v,
+                                                         size_t line, size_t cluster)
+{
+    return v->line_clusters ? v->line_clusters[line] + (cluster - v->lines[line].first_cluster)
+                            : cluster;
+}
+
+/* Where a built line's glyph numbered `glyph` (of the line) is held in glyphs and turns. */
+static inline size_t litryn_glyph_geometry_glyph_index(const litryn_glyph_geometry_view *v,
+                                                       size_t line, size_t glyph)
+{
+    return v->line_glyphs ? v->line_glyphs[line] + (glyph - v->lines[line].first_glyph) : glyph;
+}
 
 /* Borrows the complete pagination chain. Owns pre-sized geometry only; temporary
  * cluster indexes are released before publication. All failures preserve report.

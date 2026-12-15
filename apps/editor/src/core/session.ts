@@ -12,6 +12,7 @@ import { command } from './session_command';
 import { changePublishing, queryProof, selectStory } from './session_publishing';
 import * as queries from './session_queries';
 import {
+    type ReadAt,
     completePages,
     inSlot,
     pump,
@@ -72,13 +73,15 @@ export interface SessionService extends Fields {
     waitSlot(): Promise<void>;
     /** Resolves once no request is in flight: a query, a render or completion, a command. */
     turn(): Promise<void>;
-    /** Holds the host slot for `run`, a read another owner makes at the acknowledged revision. */
-    ask<T>(run: () => Promise<T>): Promise<T>;
+    /** Holds the host slot for `run`, a read another owner makes at the acknowledged revision:
+     * a read of the revision `at` refuses, unsent, once an edit it waited behind replaced it. */
+    ask<T>(run: () => Promise<T>, at?: ReadAt): Promise<T>;
     /** Takes the writer lease (from another tab with `takeover`) and shows its document. */
     connect(takeover?: boolean): Promise<void>;
     queryPublishing(): Promise<Snapshot>;
     queryCommandSchema(): Promise<Snapshot>;
     queryOutline(document: string, revision: string): Promise<Snapshot>;
+    queryTextObjects(document: string, revision: string): Promise<Snapshot>;
     queryComposition(document: string, revision: string): Promise<Snapshot>;
     queryParagraph(
         document: string,
@@ -262,18 +265,17 @@ function methods(s: Session): PropertyDescriptorMap {
         settled: value(() => settled(s)),
         waitSlot: value(() => untilSlot(s)),
         turn: value(() => untilFree(s)),
-        ask: value(<T>(run: () => Promise<T>) => inSlot(s, run)),
+        ask: value(<T>(run: () => Promise<T>, at?: ReadAt) => inSlot(s, run, at)),
         connect: value((takeover = false) => connect(s, takeover)),
         queryPublishing: value(() => queries.queryPublishing(s)),
         queryCommandSchema: value(() => queries.queryCommandSchema(s)),
         queryOutline: value((d: string, r: string) => queries.queryOutline(s, d, r)),
+        queryTextObjects: value((d: string, r: string) => queries.queryTextObjects(s, d, r)),
         queryComposition: value((d: string, r: string) => queries.queryComposition(s, d, r)),
         queryParagraph: value((d: string, r: string, t: readonly string[]) =>
             queries.queryParagraph(s, d, r, t),
         ),
-        queryStyle: value((d: string, r: string, style: string) =>
-            queries.queryStyle(s, d, r, style),
-        ),
+        queryStyle: value((d: string, r: string, n: string) => queries.queryStyle(s, d, r, n)),
         queryGiven: value((d: string, r: string, starts: readonly number[]) =>
             queries.queryGiven(s, d, r, starts),
         ),

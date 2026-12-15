@@ -372,7 +372,7 @@ console.log(
         _litryn_edit_pointer: () => calls.point++,
         _litryn_edit_frame_pointer: () => calls.point++,
         _litryn_inspection_point: () => calls.point++,
-        _litryn_inspection_abi_version: () => 14,
+        _litryn_inspection_abi_version: () => inspectionAbi(),
         _litryn_inspection_generation: () => 1,
         _malloc: () => 32,
         _free() {},
@@ -392,7 +392,9 @@ console.log(
                         ? stopLogical[id]
                         : 0,
             ),
-        _litryn_edit_range: () => (calls.range++, 0),
+        // The range keeps its focus (one story): litryn_edit_stop answers it.
+        _litryn_edit_range: (anchor, focus) => (calls.range++, (calls.focus = focus), 0),
+        _litryn_edit_stop: () => calls.focus,
         _litryn_inspection_visits: () => 0,
         _litryn_inspection_retire() {},
     };

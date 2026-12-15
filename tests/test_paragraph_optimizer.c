@@ -25,7 +25,7 @@ static litryn_result geometry_strut(void *user, const litryn_line_geometry_strut
 {
     (void)user;
     (void)q;
-    *out = (litryn_line_geometry_strut){5, 2};
+    *out = (litryn_line_geometry_strut){.above_baseline = 5, .below_baseline = 2};
     return LITRYN_OK;
 }
 #endif
@@ -41,6 +41,7 @@ static litryn_result geometry_strut(void *user, const litryn_line_geometry_strut
 #include "litryn/syntax.h"
 #include "paragraph_optimizer.h"
 #include "paragraph_score.h"
+#include "shaping_records.h"
 #include "test.h"
 #include "text_itemize.h"
 #include "utf8.h"
@@ -1829,22 +1830,29 @@ static uint64_t lower_snapshot(const setup *s, const litryn_hyphenation_result *
     litryn_hyphenation_view hv;
     if (litryn_hyphenation_get(h, &hv) != LITRYN_OK)
         return 0;
-    const void *arrays[] = {s->text.utf8, s->tv.pieces->scalars,  s->tv.pieces->graphemes,
-                            s->tv.runs,   s->tv.pieces->clusters, s->bv.opportunities,
-                            hv.spans,     hv.candidates};
-    const size_t sizes[] = {s->text.utf8_length,
-                            s->tv.scalar_count * sizeof(*s->tv.pieces->scalars),
-                            s->tv.grapheme_count * sizeof(*s->tv.pieces->graphemes),
-                            s->tv.run_count * sizeof(*s->tv.runs),
-                            s->tv.cluster_count * sizeof(*s->tv.pieces->clusters),
+    const void *arrays[] = {s->text.utf8, s->tv.runs, s->bv.opportunities, hv.spans, hv.candidates};
+    const size_t sizes[] = {s->text.utf8_length, s->tv.run_count * sizeof(*s->tv.runs),
                             s->bv.opportunity_count * sizeof(*s->bv.opportunities),
                             hv.span_count * sizeof(*hv.spans),
                             hv.candidate_count * sizeof(*hv.candidates)};
-    for (size_t i = 0; i < 8; ++i)
+    for (size_t i = 0; i < 5; ++i)
     {
         const unsigned char *bytes = arrays[i];
         for (size_t j = 0; j < sizes[i]; ++j)
             value = hash_value(value, bytes[j]);
+    }
+    /* Each paragraph's scalars, graphemes and clusters, in its piece. */
+    static const unsigned kinds[] = {LITRYN_TYPESETTING_SCALARS, LITRYN_TYPESETTING_GRAPHEMES,
+                                     LITRYN_TYPESETTING_CLUSTERS};
+    for (size_t i = 0; i < s->tv.piece_count; ++i)
+    {
+        for (size_t k = 0; k < 3; ++k)
+        {
+            size_t length;
+            const unsigned char *bytes = shaping_piece_records(&s->tv, i, kinds[k], &length);
+            for (size_t j = 0; j < length; ++j)
+                value = hash_value(value, bytes[j]);
+        }
     }
     return value;
 }
@@ -2042,8 +2050,8 @@ static bool long_paragraph(size_t words)
 
 static bool greedy_equivalence(void)
 {
-    const char *texts[] = {"short",       "aaa bbb ccc ddd", "a\\newline{}\\newline{}b\\newline{}",
-                           "\\newline{}", "a b ",        "אבג abc דה",
+    const char *texts[] = {"short",       "aaa bbb ccc ddd", "a\\newline()\\newline()b\\newline()",
+                           "\\newline()", "a b ",        "אבג abc דה",
                            "one\n\ntwo",  "\\strong{ }",     ""};
     for (size_t i = 0; i < sizeof(texts) / sizeof(*texts); ++i)
     {
@@ -2257,8 +2265,10 @@ static litryn_result native_region_height(void *user, const litryn_line_compose_
                                           size_t line, litryn_paragraph_vertical *out)
 {
     (void)user;
-    litryn_line_geometry_measure_request q = {
-        .composition = v, .line = line, .strut = {5, 2}, .font_metrics = geometry_metrics};
+    litryn_line_geometry_measure_request q = {.composition = v,
+                                              .line = line,
+                                              .strut = {.above_baseline = 5, .below_baseline = 2},
+                                              .font_metrics = geometry_metrics};
     litryn_line_geometry_measurement r;
     litryn_result status = litryn_line_geometry_measure(&q, &r);
     if (status != LITRYN_OK)
@@ -2332,6 +2342,64 @@ static litryn_result region_reuse_height(void *user, const litryn_line_compose_v
     *out = (litryn_paragraph_vertical){(litryn_layout_unit)metrics->words[v->lines[line].paragraph],
                                        8, 0};
     return LITRYN_OK;
+}
+
+/* Lines of many heights, as inline objects of many sizes give, in a flow with no region: each line
+ * has the request's measure wherever it falls, so an overfull line retires its start as in a
+ * uniform paragraph. The lines equal the complete traversal's, which composes several times the
+ * edges. */
+static litryn_result unplaced_height(void *user, const litryn_line_compose_view *v, size_t line,
+                                     litryn_paragraph_vertical *out)
+{
+    (void)user;
+    if (line >= v->line_count)
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    *out = (litryn_paragraph_vertical){(litryn_layout_unit)(8 + v->lines[line].logical_start % 3),
+                                       2, 0};
+    return LITRYN_OK;
+}
+
+static bool unplaced_lines_of_many_heights(void)
+{
+    char text[4096];
+    size_t n = 0;
+    for (unsigned i = 0; i < 40; ++i)
+        n += (size_t)snprintf(text + n, sizeof(text) - n, "%s ",
+                              i % 3 ? "shadow" : (i % 2 ? "photograph" : "card"));
+    text[n - 1] = 0;
+    setup s = {0};
+    backend b = {0};
+    language l = {0};
+    spacing p = {0};
+    CHECK(prepare(&s, text, 0, &b, LITRYN_TYPESETTING_AUTO));
+    litryn_hyphenation_result *h;
+    CHECK(hyphenate(&s, &l, &h));
+    litryn_paragraph_block_space space = {0};
+    litryn_paragraph_flow flow = {
+        .spacing = &space, .spacing_count = 1, .vertical = unplaced_height};
+    litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 400);
+    q.flow = &flow;
+    litryn_paragraph_optimizer_report searched, complete;
+    litryn_paragraph_optimizer_view x, z;
+    CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, NULL,
+                                                       &searched) == LITRYN_OK &&
+          searched.result);
+    CHECK(litryn_paragraph_optimizer_build_interactive(
+              litryn_allocator_system(), &q,
+              &(litryn_paragraph_interactive_options){.complete_traversal = true},
+              &complete) == LITRYN_OK &&
+          complete.result);
+    CHECK(litryn_paragraph_optimizer_get(searched.result, &x) == LITRYN_OK &&
+          litryn_paragraph_optimizer_get(complete.result, &z) == LITRYN_OK &&
+          value_fingerprint(&x) == value_fingerprint(&z) && x.line_count >= 8);
+    /* Every start open to the paragraph's end composes as many edges as the complete search. */
+    CHECK(searched.work.edges * 3 < complete.work.edges);
+    litryn_paragraph_optimizer_destroy(searched.result);
+    litryn_paragraph_optimizer_destroy(complete.result);
+    litryn_hyphenation_destroy(h);
+    cleanup(&s);
+    puts("PASS lines of many heights in a flow with no region retire their overfull starts");
+    return true;
 }
 
 static bool region_reuse(void)
@@ -2680,8 +2748,9 @@ static bool uniform_region_flow(void)
                        reference.work.materialized_edges);
             }
             else
+                /* The reference retires overfull lines' starts too. */
                 CHECK((variant == 1 || fast.work.materialized_edges <= 2 * v.line_count) &&
-                      fast.work.materialized_edges * 4 < reference.work.materialized_edges);
+                      fast.work.materialized_edges * 3 < reference.work.materialized_edges);
             litryn_paragraph_optimizer_destroy(fast.result);
             litryn_paragraph_optimizer_destroy(reference.result);
             litryn_hyphenation_destroy(h);
@@ -2887,7 +2956,7 @@ static bool column_balance(void)
          2,
          60},
         {"a paragraph entering the frame",
-         "a\n\nb\\newline{}c\\newline{}d\\newline{}e\n\nf\n\ng",
+         "a\n\nb\\newline()c\\newline()d\\newline()e\n\nf\n\ng",
          {{55, 40}, {55, 100}, {55, 100}},
          3,
          {0, 3, 1},
@@ -2919,7 +2988,7 @@ static bool column_balance(void)
          2,
          85},
         {"orphans and widows",
-         "a\n\nb\n\nc\\newline{}d\\newline{}e\\newline{}f",
+         "a\n\nb\n\nc\\newline()d\\newline()e\\newline()f",
          {{55, 100}, {55, 100}},
          2,
          {3, 1},
@@ -2935,7 +3004,7 @@ static bool column_balance(void)
          2,
          80},
         {"no keeps",
-         "a\n\nb\n\nc\\newline{}d\\newline{}e\\newline{}f",
+         "a\n\nb\n\nc\\newline()d\\newline()e\\newline()f",
          {{55, 100}, {55, 100}},
          2,
          {3, 1},
@@ -3334,7 +3403,7 @@ static bool split_lanes(void)
         litryn_layout_unit next_start; /* The next paragraph's first line, in its region. */
     } cases[] = {
         {"two lanes",
-         "a\n\nb\\newline{}c\\newline{}d\\newline{}e\\newline{}f\n\ng",
+         "a\n\nb\\newline()c\\newline()d\\newline()e\\newline()f\n\ng",
          {{55, 200}},
          1,
          2,
@@ -3346,7 +3415,7 @@ static bool split_lanes(void)
          20,
          80},
         {"three lanes",
-         "a\n\nb\\newline{}c\\newline{}d\\newline{}e\\newline{}f\n\ng",
+         "a\n\nb\\newline()c\\newline()d\\newline()e\\newline()f\n\ng",
          {{55, 200}},
          1,
          3,
@@ -3358,7 +3427,7 @@ static bool split_lanes(void)
          20,
          60},
         {"a tall line",
-         "a\n\nb\\newline{}Q\\newline{}d\\newline{}e\\newline{}f\\newline{}g\n\nh",
+         "a\n\nb\\newline()Q\\newline()d\\newline()e\\newline()f\\newline()g\n\nh",
          {{55, 200}},
          1,
          2,
@@ -3370,7 +3439,7 @@ static bool split_lanes(void)
          20,
          100},
         {"past the column's end",
-         "a\n\nb\\newline{}c\\newline{}d\\newline{}e\\newline{}f\n\ng",
+         "a\n\nb\\newline()c\\newline()d\\newline()e\\newline()f\n\ng",
          {{55, 70}, {55, 200}},
          2,
          2,
@@ -3382,7 +3451,7 @@ static bool split_lanes(void)
          20,
          20},
         {"widows move it",
-         "a\n\nb\\newline{}c\\newline{}d\\newline{}e\\newline{}f\n\ng",
+         "a\n\nb\\newline()c\\newline()d\\newline()e\\newline()f\n\ng",
          {{55, 70}, {55, 200}},
          2,
          2,
@@ -3394,7 +3463,7 @@ static bool split_lanes(void)
          0,
          60},
         {"spacing",
-         "a\n\nb\\newline{}c\\newline{}d\\newline{}e\\newline{}f\n\ng",
+         "a\n\nb\\newline()c\\newline()d\\newline()e\\newline()f\n\ng",
          {{55, 200}},
          1,
          2,
@@ -3406,8 +3475,8 @@ static bool split_lanes(void)
          32,
          104},
         {"three columns' worth",
-         "a\n\nb\\newline{}c\\newline{}d\\newline{}e\\newline{}f\\newline{}"
-         "g\\newline{}h\\newline{}i\\newline{}j\\newline{}k\\newline{}l\\newline{}m\n\nn",
+         "a\n\nb\\newline()c\\newline()d\\newline()e\\newline()f\\newline()"
+         "g\\newline()h\\newline()i\\newline()j\\newline()k\\newline()l\\newline()m\n\nn",
          {{55, 50}, {55, 50}, {55, 200}},
          3,
          2,
@@ -3419,8 +3488,8 @@ static bool split_lanes(void)
          20,
          60},
         {"a balanced frame",
-         "a\n\nb\\newline{}c\\newline{}d\\newline{}e\\newline{}f\\newline{}"
-         "g\\newline{}h\\newline{}i\n\nj",
+         "a\n\nb\\newline()c\\newline()d\\newline()e\\newline()f\\newline()"
+         "g\\newline()h\\newline()i\n\nj",
          {{55, 200}, {55, 200}},
          2,
          2,
@@ -3432,8 +3501,8 @@ static bool split_lanes(void)
          20,
          100},
         {"a balanced frame after a tall line",
-         "a\\newline{}Q\n\nb\\newline{}c\\newline{}d\\newline{}e\\newline{}f\\newline{}"
-         "g\\newline{}h\\newline{}i\n\nj",
+         "a\\newline()Q\n\nb\\newline()c\\newline()d\\newline()e\\newline()f\\newline()"
+         "g\\newline()h\\newline()i\n\nj",
          {{55, 200}, {55, 200}},
          2,
          2,
@@ -3447,7 +3516,7 @@ static bool split_lanes(void)
         /* Columns a unit apart, as one authored width can materialize: the indexed route, the
          * lanes' measure the same in both. */
         {"columns a unit apart",
-         "a\n\nb\\newline{}c\\newline{}d\\newline{}e\\newline{}f\n\ng",
+         "a\n\nb\\newline()c\\newline()d\\newline()e\\newline()f\n\ng",
          {{55, 70}, {56, 200}},
          2,
          2,
@@ -3832,7 +3901,7 @@ static bool footnote_areas(void)
         unsigned depth;  /* Its lines. */
     } cases[] = {
         {"a note at its line's foot",
-         "a\\newline{}b\\newline{}c\n\nn",
+         "a\\newline()b\\newline()c\n\nn",
          {200},
          1,
          {1},
@@ -3842,8 +3911,8 @@ static bool footnote_areas(void)
          0,
          0},
         {"a note split into the next region",
-         "a\\newline{}b\\newline{}c\\newline{}d\n\nn\\newline{}n\\newline{}n\\newline{}n\\newline{}"
-         "n\\newline{}n",
+         "a\\newline()b\\newline()c\\newline()d\n\nn\\newline()n\\newline()n\\newline()n\\newline()"
+         "n\\newline()n",
          {100, 100, 100},
          3,
          {0},
@@ -3853,7 +3922,7 @@ static bool footnote_areas(void)
          0,
          0},
         {"the referencing line moves on",
-         "a\\newline{}b\\newline{}c\n\nn\\newline{}n",
+         "a\\newline()b\\newline()c\n\nn\\newline()n",
          {60, 60, 60},
          3,
          {1},
@@ -3863,7 +3932,7 @@ static bool footnote_areas(void)
          0,
          0},
         {"a line waits for a carry",
-         "a\\newline{}b\n\nn\\newline{}n\\newline{}n\\newline{}n\\newline{}n\n\nm",
+         "a\\newline()b\n\nn\\newline()n\\newline()n\\newline()n\\newline()n\n\nm",
          {60, 60, 60, 60},
          4,
          {0, 1},
@@ -3873,7 +3942,7 @@ static bool footnote_areas(void)
          0,
          0},
         {"overset text places no note line",
-         "a\\newline{}b\\newline{}c\\newline{}d\n\nn",
+         "a\\newline()b\\newline()c\\newline()d\n\nn",
          {60},
          1,
          {0},
@@ -3883,7 +3952,7 @@ static bool footnote_areas(void)
          0,
          0},
         {"a carry goes on past the text",
-         "a\n\nn\\newline{}n\\newline{}n\\newline{}n\\newline{}n\\newline{}n\\newline{}n\\newline{}"
+         "a\n\nn\\newline()n\\newline()n\\newline()n\\newline()n\\newline()n\\newline()n\\newline()"
          "n",
          {100, 100, 100},
          3,
@@ -3894,7 +3963,7 @@ static bool footnote_areas(void)
          0,
          0},
         {"two notes on one line",
-         "a\\newline{}b\n\nn\\newline{}n\n\nm\\newline{}m",
+         "a\\newline()b\n\nn\\newline()n\n\nm\\newline()m",
          {100, 100},
          2,
          {0, 0},
@@ -3904,7 +3973,7 @@ static bool footnote_areas(void)
          0,
          0},
         {"a carry past the last region is overset",
-         "a\n\nn\\newline{}n\\newline{}n\\newline{}n\\newline{}n\\newline{}n",
+         "a\n\nn\\newline()n\\newline()n\\newline()n\\newline()n\\newline()n",
          {60, 60},
          2,
          {0},
@@ -3915,7 +3984,7 @@ static bool footnote_areas(void)
          0},
         /* Its first line alone would fit below b; its cap's two do not, so b moves on. */
         {"a drop cap's lines move on together",
-         "a\\newline{}b\\newline{}c\n\nn\\newline{}n\\newline{}n",
+         "a\\newline()b\\newline()c\n\nn\\newline()n\\newline()n",
          {70, 70, 70},
          3,
          {1},
@@ -3926,7 +3995,7 @@ static bool footnote_areas(void)
          2},
         /* A body of one line under a cap three lines deep stands as deep as three. */
         {"a body shorter than its drop cap",
-         "a\\newline{}b\n\nn\n\nm",
+         "a\\newline()b\n\nn\n\nm",
          {100, 100},
          2,
          {0, 1},
@@ -4095,8 +4164,8 @@ static bool footnote_areas(void)
             /* An edit outside the notes composes its paragraph alone; one inside a note composes
              * that body alone, as it is first set and again in order; each equal to cold. */
             static const char *const edited[2] = {
-                "x\\newline{}b\n\nn\\newline{}n\n\nm\\newline{}m",
-                "x\\newline{}b\n\nn\\newline{}n\n\nq\\newline{}m"};
+                "x\\newline()b\n\nn\\newline()n\n\nm\\newline()m",
+                "x\\newline()b\n\nn\\newline()n\n\nq\\newline()m"};
             for (size_t e = 0; e < 2; ++e)
             {
                 setup t = {0};
@@ -4259,16 +4328,16 @@ static bool footnote_balance(void)
         size_t notes;
     } cases[] = {
         {"a note in the first column",
-         "a\\newline{}b\\newline{}c\\newline{}d\\newline{}e\n\nn",
+         "a\\newline()b\\newline()c\\newline()d\\newline()e\n\nn",
          {1},
          1},
         {"a note carried to the second column",
-         "a\\newline{}b\\newline{}c\\newline{}d\n\nn\\newline{}n\\newline{}n\\newline{}n\\newline{}"
+         "a\\newline()b\\newline()c\\newline()d\n\nn\\newline()n\\newline()n\\newline()n\\newline()"
          "n",
          {0},
          1},
         {"two notes",
-         "a\\newline{}b\\newline{}c\\newline{}d\\newline{}e\\newline{}f\n\nn\\newline{}n\n\nm",
+         "a\\newline()b\\newline()c\\newline()d\\newline()e\\newline()f\n\nn\\newline()n\n\nm",
          {0, 5},
          2},
     };
@@ -4467,8 +4536,8 @@ static bool grid_lines(void)
     }
     /* The optimizer: four paragraphs in two columns 100 high (400 when balanced), lines 12 above
      * and 8 below, a grid of 30 from 5; the second paragraph unaligned, before- and after-space. */
-    static const char text[] = "a\\newline{}b\\newline{}c\n\nd\\newline{}e\n\n"
-                               "f\\newline{}g\\newline{}h\n\ni\\newline{}j";
+    static const char text[] = "a\\newline()b\\newline()c\n\nd\\newline()e\n\n"
+                               "f\\newline()g\\newline()h\n\ni\\newline()j";
     for (unsigned variant = 0; variant < 3; ++variant)
     {
         setup s = {0};
@@ -4629,8 +4698,8 @@ static bool span_bands(void)
         bool unit;             /* The second column a unit wider: the indexed route. */
     } cases[] = {
         {"a span below a balanced band",
-         "a\n\nb\\newline{}c\\newline{}d\n\nS\n\ne\\newline{}f\\newline{}g\\newline{}h\n\ni",
-         "a\n\nb\\newline{}c\\newline{}d",
+         "a\n\nb\\newline()c\\newline()d\n\nS\n\ne\\newline()f\\newline()g\\newline()h\n\ni",
+         "a\n\nb\\newline()c\\newline()d",
          {0, 0, 2, 0, 0},
          0,
          0,
@@ -4651,7 +4720,7 @@ static bool span_bands(void)
          0,
          false},
         {"a span first, a title: one line at its width, two at a column's",
-         "SS TT UU VV\n\na\\newline{}b\\newline{}c\\newline{}d",
+         "SS TT UU VV\n\na\\newline()b\\newline()c\\newline()d",
          NULL,
          {2, 0},
          0,
@@ -4671,7 +4740,7 @@ static bool span_bands(void)
          0,
          false},
         {"a title over columns a unit apart",
-         "SS TT UU VV\n\na\\newline{}b\\newline{}c\\newline{}d",
+         "SS TT UU VV\n\na\\newline()b\\newline()c\\newline()d",
          NULL,
          {2, 0},
          0,
@@ -4691,8 +4760,8 @@ static bool span_bands(void)
          0,
          true},
         {"a span last",
-         "a\\newline{}b\\newline{}c\n\nS",
-         "a\\newline{}b\\newline{}c",
+         "a\\newline()b\\newline()c\n\nS",
+         "a\\newline()b\\newline()c",
          {0, 2},
          0,
          0,
@@ -4707,9 +4776,9 @@ static bool span_bands(void)
          0,
          false},
         {"a span past its frame's foot goes on spanning",
-         "a\\newline{}b\\newline{}c\\newline{}d\\newline{}e\\newline{}f\\newline{}g\\newline{}h\n\n"
-         "S\\newline{}T\\newline{}U\n\ni",
-         "a\\newline{}b\\newline{}c\\newline{}d\\newline{}e\\newline{}f\\newline{}g\\newline{}h",
+         "a\\newline()b\\newline()c\\newline()d\\newline()e\\newline()f\\newline()g\\newline()h\n\n"
+         "S\\newline()T\\newline()U\n\ni",
+         "a\\newline()b\\newline()c\\newline()d\\newline()e\\newline()f\\newline()g\\newline()h",
          {0, 2, 0},
          0,
          0,
@@ -4729,8 +4798,8 @@ static bool span_bands(void)
          0,
          false},
         {"two spans in one band, keep-with-next ends at it",
-         "a\\newline{}b\n\nS\n\nT\n\nc",
-         "a\\newline{}b",
+         "a\\newline()b\n\nS\n\nT\n\nc",
+         "a\\newline()b",
          {0, 2, 2, 0},
          0,
          0,
@@ -4751,8 +4820,8 @@ static bool span_bands(void)
          0,
          false},
         {"two of three columns at the right",
-         "a\\newline{}b\\newline{}c\n\nS\n\nd",
-         "a\\newline{}b\\newline{}c",
+         "a\\newline()b\\newline()c\n\nS\n\nd",
+         "a\\newline()b\\newline()c",
          {0, 2, 0},
          2,
          0,
@@ -4776,7 +4845,7 @@ static bool span_bands(void)
          0,
          false},
         {"the final band balances",
-         "a\n\nS\n\nb\\newline{}c\\newline{}d\\newline{}e",
+         "a\n\nS\n\nb\\newline()c\\newline()d\\newline()e",
          "a",
          {0, 2, 0},
          0,
@@ -5180,7 +5249,7 @@ enum
 static bool first_line_breaks(unsigned variant)
 {
     static const char text[] = "aa bbbb c dddddd e\xc2\xad"
-                               "e f gggg hh iii jj k llll\n\nmm nnn o pp\\newline{}q rr sss t";
+                               "e f gggg hh iii jj k llll\n\nmm nnn o pp\\newline()q rr sss t";
     size_t forced_lines = 0, beyond = 0, hyphen_ends = 0, chosen_hyphens = 0;
     {
         setup s = {0};
@@ -5400,7 +5469,7 @@ static bool first_line_indents(void)
     /* A forced line break mid-paragraph and at a paragraph's end: the line after it is not the
      * paragraph's first. */
     static const char text[] =
-        "a bb c dd\\newline{}e ff g\n\nhh i jj k ll m nn o\\newline{}\n\npp q rr s tt u vv w";
+        "a bb c dd\\newline()e ff g\n\nhh i jj k ll m nn o\\newline()\n\npp q rr s tt u vv w";
     /* Per paragraph: its indent (its end indent included), then its first and end indents. */
     const litryn_layout_unit indents[3] = {0, 20, 5};
     const litryn_layout_unit lines[6] = {15, 0, -15, 5, 25, 5};
@@ -5718,8 +5787,8 @@ static bool kept_regions(void)
         backend b = {.concat = true};
         language l = {0};
         spacing p = {0};
-        const char *text = scenario == 2 ? "a\\newline{}b\n\nc\\newline{}d\\newline{}e"
-                                         : "a\\newline{}b\\newline{}c";
+        const char *text = scenario == 2 ? "a\\newline()b\n\nc\\newline()d\\newline()e"
+                                         : "a\\newline()b\\newline()c";
         CHECK(prepare(&s, text, 0, &b, LITRYN_TYPESETTING_LTR));
         litryn_hyphenation_result *h;
         CHECK(hyphenate(&s, &l, &h));
@@ -5857,7 +5926,7 @@ static bool kept_regions(void)
 
 static bool region_search(void)
 {
-    const char *texts[] = {"a b c d e f", "a b Q c d", "a b\\newline{}c d e", "ab­cdef gh",
+    const char *texts[] = {"a b c d e f", "a b Q c d", "a b\\newline()c d e", "ab­cdef gh",
                            "a \\format(font-size:4em){b} c d"};
     const litryn_paragraph_region regions[][3] = {{{25, 20}, {55, 40}, {35, 20}},
                                                   {{80, 40}, {35, 60}, {55, 20}},
@@ -5905,13 +5974,13 @@ static bool region_search(void)
     }
     puts("PASS finite-region exhaustive objective and complete-plan placement oracle");
     return region_boundaries() && mixed_height_paths() && uniform_region_flow() &&
-           region_state_admission() && region_reuse();
+           region_state_admission() && region_reuse() && unplaced_lines_of_many_heights();
 }
 
 static bool line_oriented_search(void)
 {
     const char *texts[] = {"aaa bbb ccc ddd", "ab­cdefgh ij", "a b c d e f g",
-                           "a b\\newline{}c d e", "aa Q bb cc"};
+                           "a b\\newline()c d e", "aa Q bb cc"};
     size_t different = 0;
     for (size_t text = 0; text < sizeof(texts) / sizeof(*texts); ++text)
     {
@@ -6397,7 +6466,7 @@ static bool measured_reuse_scope(void)
 
 static bool measured_search(void)
 {
-    const char *texts[] = {"aaa bbb ccc ddd", "aaa bbb\\newline{}ccc ddd", "aaa bbb\u2028ccc ddd",
+    const char *texts[] = {"aaa bbb ccc ddd", "aaa bbb\\newline()ccc ddd", "aaa bbb\u2028ccc ddd",
                            "ab­cdefgh ij", "a b c d e f g"};
     const litryn_layout_unit widths[][4] = {{35, 95, 45, 75},   {95, 35, 75, 45}, {40, 40, 40, 40},
                                             {15, 120, 15, 120}, {65, 25, 85, 35}, {25, 15, 95, 35}};
@@ -7143,17 +7212,23 @@ int main(int argc, char **argv)
                        tracking_work(256, true, false)
                    ? 0
                    : 1;
+    if (argc == 2 && !strcmp(argv[1], "--tracking-allocations"))
+        return tracking_reference_allocations() ? 0 : 1;
     if (argc == 2 && !strcmp(argv[1], "--tracking-long"))
-        return tracking_work(1024, false, true) && tracking_work(64, true, true) &&
+        return tracking_work(256, false, true) && tracking_work(64, true, true) &&
                        tracking_work(256, true, true)
                    ? 0
                    : 1;
+    if (argc == 2 && !strcmp(argv[1], "--tracking-long-reference"))
+        return tracking_work(1024, false, true) ? 0 : 1;
     if (argc == 2 && !strcmp(argv[1], "--expansion"))
         return expansion_aware_suite() ? 0 : 1;
     if (argc == 2 && !strcmp(argv[1], "--expansion-long"))
-        return expansion_work(1024, false) ? 0 : 1;
+        return expansion_work(1024, false, false) && expansion_work(256, false, true) ? 0 : 1;
+    if (argc == 2 && !strcmp(argv[1], "--expansion-long-reference"))
+        return expansion_work(1024, false, true) ? 0 : 1;
     if (argc == 2 && !strcmp(argv[1], "--expansion-long-liang"))
-        return expansion_work(64, true) && expansion_work(256, true) ? 0 : 1;
+        return expansion_work(64, true, true) && expansion_work(256, true, true) ? 0 : 1;
 #ifdef LITRYN_TEST_EXPANSION
     if (argc == 2 && !strcmp(argv[1], "--expansion-immutability"))
         return expansion_immutability() ? 0 : 1;

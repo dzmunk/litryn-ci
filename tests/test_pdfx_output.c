@@ -12,11 +12,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
 
 #include "icc.h"
 #include "pdf.h"
 #include "pdf_streams.h"
+#include "platform.h"
 
 #define CHECK(x) \
     do \
@@ -75,8 +75,7 @@ static bool copy_file(const char *from, const char *to)
 
 static int run(const char *command)
 {
-    const int status = system(command);
-    return status != -1 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    return litryn_platform_shell(command);
 }
 
 /* Compile work/name.litryn (written from `source`) with the project at `work`, to work/name.pdf,

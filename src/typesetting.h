@@ -56,6 +56,8 @@ typedef enum litryn_typesetting_outcome
      * notation its face cannot set (a character it has no glyph for). */
     LITRYN_TYPESETTING_MATH_UNAVAILABLE,
     LITRYN_TYPESETTING_MATH_REFUSED,
+    /* Maths with a piece that cannot break wider or taller than LITRYN_MATH_EXTENT. */
+    LITRYN_TYPESETTING_MATH_EXTENT,
     /* Maths whose `math-font` names no declared face, or one with no OpenType MATH table. */
     LITRYN_TYPESETTING_MATH_FONT,
     /* A prose script in a script so deep that its size or baseline shift leaves the exact
@@ -507,11 +509,11 @@ typedef struct litryn_typesetting_run
     litryn_quantity_length object_depth;
     /* Inline maths with breaks (math_parse.h) is a run per piece and per space between two, each
      * its own U+FFFC: its extent within the whole formula's box, math_start to math_end from the
-     * box's origin, exact (object_width is their difference). Its glyphs' offsets stay the whole
-     * box's, so a consumer places them from where the box's origin would be: each end is rounded
-     * once, the piece's advance the difference, so pieces side by side are the whole box. A space
-     * (math_gap) holds no glyph after its space's and is discarded where its line breaks after
-     * it; math_penalty is that break's (TeX's units, 500 or 700). Zero otherwise. */
+     * box's origin, exact (object_width is their difference). Each end is rounded once, the piece's
+     * advance the difference, so pieces side by side are the whole box. Its glyphs' offsets are
+     * from the piece's own start, so they fit their records however long the formula is. A space
+     * (math_gap) holds no glyph after its space's and is discarded where its line breaks after it;
+     * math_penalty is that break's (TeX's units, 500 or 700). Zero otherwise. */
     litryn_quantity_length math_start, math_end;
     bool math_gap;
     litryn_u32 math_penalty;
@@ -574,6 +576,9 @@ enum
     LITRYN_TYPESETTING_KINDS
 };
 
+/* Records a piece index entry covers (litryn_typesetting_view.index). */
+#define LITRYN_TYPESETTING_BLOCK 64u
+
 typedef struct litryn_typesetting_piece
 {
     /* The chunk's arrays from its first record. */
@@ -602,18 +607,36 @@ typedef struct litryn_typesetting_view
     /* The pieces in order: read the records through the litryn_typesetting_*_at accessors. */
     const litryn_typesetting_piece *pieces;
     size_t piece_count;
+    /* Of each kind, for every LITRYN_TYPESETTING_BLOCK records, the piece holding the first of
+     * them: a record's piece is that one or one of the few after it. NULL where a view has none,
+     * as a result of few pieces does. */
+    const litryn_u32 *index[LITRYN_TYPESETTING_KINDS];
     const litryn_tab_table *tab_lists; /* The lists its tabs' runs name. */
 } litryn_typesetting_view;
 
 /* The piece holding the view's record i of a kind; i is in range (the caller checks against the
  * view's count). The last piece starting at or before i holds it: an empty piece starts where the
- * next one does. */
+ * next one does. Through the index it is found in a step or two (a piece holds a paragraph or
+ * more, more records than a block); only a run of many empty pieces inside one block is
+ * searched. */
 static inline const litryn_typesetting_piece *
 litryn_typesetting_seek(const litryn_typesetting_view *v, unsigned kind, size_t i)
 {
     const litryn_typesetting_piece *p = v->pieces;
     size_t lo = 0;
     size_t hi = v->piece_count;
+    if (v->index[kind])
+    {
+        lo = v->index[kind][i / LITRYN_TYPESETTING_BLOCK];
+        for (unsigned step = 0; step < 4; ++step)
+        {
+            if (lo + 1 >= hi || p[lo + 1].first[kind] > i)
+            {
+                return &p[lo];
+            }
+            ++lo;
+        }
+    }
     while (hi - lo > 1)
     {
         const size_t mid = lo + (hi - lo) / 2;
@@ -758,7 +781,15 @@ litryn_typesetting_glyphs(const litryn_typesetting_view *v, size_t i)
 litryn_result litryn_typesetting_shape(litryn_allocator allocator,
                                        const litryn_typesetting_request *request,
                                        litryn_typesetting_report *out);
+/* A retained result read again for the same text realized again: its itemization (and the
+ * typography its runs' keys index) is now `itemization`, whose content equals the one it was made
+ * from. */
+void litryn_typesetting_rebind(litryn_typesetting_result *, const litryn_text_itemization *);
 void litryn_typesetting_destroy(litryn_typesetting_result *result);
+/* A shaping chunk (litryn_typesetting_piece.chunk) held by one more owner, which keeps its
+ * records until that owner lets it go: for a composition reading its clusters and glyphs there. */
+void litryn_typesetting_chunk_hold(const void *chunk);
+void litryn_typesetting_chunk_let_go(const void *chunk);
 /* Counts the patches of a retained result: one more each time a call patches it. */
 litryn_u64 litryn_typesetting_generation(const litryn_typesetting_result *result);
 /* Every record equal, field by field: the check of a patched result against a cold one. */

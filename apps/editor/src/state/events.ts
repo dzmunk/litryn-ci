@@ -2,14 +2,18 @@
 // consumer decides whether to act. Emitting is synchronous, so a request lands before the
 // emitter's next step, as the direct calls it replaces did.
 
+import type { LeftTab } from './slices';
+
 export type DialogName =
     | 'about'
     | 'examples'
     | 'new-publication'
+    | 'document-info'
     | 'export'
     | 'new-style'
     | 'new-style-from-selection';
-type PanelName = 'pages' | 'properties';
+/** Properties, or a tab of the left panel. */
+type PanelName = LeftTab | 'properties';
 /** A tab of the dock under Properties. */
 type DockTab = 'styles';
 /** A verb of the Object menu: Layers acts on the selected objects. */
@@ -48,9 +52,14 @@ type EditorEvents = {
     'focus-source': undefined;
     /** Return the keyboard to the page or the source pane, whichever was in use. */
     'focus-page': undefined;
+    /** Undo or Redo took an object's step: select the object whose source holds the restored
+     * interval once the publication of that revision is read, and show it (edits/history_object). */
+    'history-object': { from: number; to: number; revision: string };
     'open-dialog': DialogName;
     'close-dialog': DialogName;
     'toggle-panel': PanelName;
+    /** Shows the left panel on this tab. */
+    'show-panel': LeftTab;
     /** Window › Styles: the dock shows the tab and takes the keyboard. */
     'show-dock': DockTab;
     /** File › Document Settings: select nothing, so Properties shows the page and the document. */

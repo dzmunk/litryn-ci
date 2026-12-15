@@ -909,7 +909,8 @@ radical, fence or matrix; the space after the operator is discarded at the line'
 justified line each medium space of the outermost list (between items in text style, and `\:` or
 `\>`) stretches by up to 2 mu and shrinks by up to 4 mu, each thick space (and `\;`) stretches by up
 to 5 mu and never shrinks, each rounded once at the text's size; other spaces are rigid. At most 255
-of a piece's spaces, and of the gap after it, take part.
+of a piece's spaces, and of the gap after it, take part. Each piece's
+glyphs are placed from its own start, so a formula has no largest length; only a piece has ([LANGUAGE](LANGUAGE.md#limits) "Limits").
 
 ## Writing direction
 

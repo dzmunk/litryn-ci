@@ -90,12 +90,17 @@ typedef struct litryn_live_native_policy
     bool flat_snapshot;   /* Snapshot 3 of a publication: same-build control. */
     /* A complete publication's output in one buffer, not by reference: same-build control. */
     bool one_buffer;
-    bool glyph_runs;  /* The editor's paint form: glyph runs, not one `<use>` per glyph. */
+    bool glyph_runs; /* The editor's paint form: glyph runs, not one `<use>` per glyph. */
+    /* Retained packet bytes kept between outputs, not made again from records when next needed
+     * (litryn_native_publication_release_units): the same-build control. */
+    bool keep_retained;
     bool layout_only; /* Capture only: layout report, no frame/outline/inspection/edit. */
     /* Called once with the laid-out display before a layout-only capture releases it, with each
-     * paragraph's break before it (litryn_text_layout_frames.break_before; none without). */
+     * paragraph's break before it (litryn_text_layout_frames.break_before; none without) and
+     * whether a page that break opens is a `first` page: a `break-before:`'s, not a `\\break`'s
+     * alone (LANGUAGE §7). */
     litryn_result (*on_layout)(void *user, const litryn_text_display *display,
-                               const unsigned char *breaks, size_t break_count);
+                               const unsigned char *breaks, const bool *firsts, size_t break_count);
     void *on_layout_user;
     /* Optional, with publishing: the layout's placement check (litryn_text_layout_request.placed).
      * When it stops the layout the capture fails, its report's layout.placement_stopped set. */
@@ -127,6 +132,14 @@ typedef struct litryn_live_native_policy
     /* With exact_pages: the pages the session holds a last paint of
      * (litryn_text_display_request.painted_pages). */
     size_t painted_pages;
+    /* Optional: the layout continuation of a capture of this story with the same inputs, stopped
+     * before the pages this one wants (litryn_native_presentation.continuation), borrowed for
+     * the call. When the layout request may continue it, the capture continues it instead of
+     * laying the text out again. Its display reads `previous`, the one its capture read. */
+    litryn_text_layout_continuation *continuation;
+    /* A stopped capture keeps its layout's continuation (litryn_native_presentation
+     * .continuation), for a caller that holds it for the captures past its stop. */
+    bool keep_continuation;
 } litryn_live_native_policy;
 
 /* Whether a story's capture took its edit as one paragraph's (PUBLISHING "The
@@ -155,6 +168,8 @@ typedef enum litryn_paragraph_stage
     LITRYN_PARAGRAPH_STAGE_REALIZATION,
     /* The story's evaluated view taken but for the edited paragraph (litryn_evaluated_report). */
     LITRYN_PARAGRAPH_STAGE_VIEW,
+    /* The story's semantic lists moved but for the edited range (collect_semantics). */
+    LITRYN_PARAGRAPH_STAGE_SEMANTICS,
     LITRYN_PARAGRAPH_STAGES
 } litryn_paragraph_stage;
 
@@ -193,6 +208,8 @@ typedef struct litryn_native_report
      * discovery, selection/replay, geometry, display capture, outlines, inspection, serialization.
      */
     litryn_u64 cpu_us[10];
+    /* Its layout was a stopped capture's continued (litryn_live_native_policy.continuation). */
+    bool layout_continued;
     litryn_font_outline_work bounds;
     size_t regions, query_bytes, packet_bytes, svg_bytes;
     size_t kept_units; /* Packet units serialization took from a retained publication's. */
@@ -214,6 +231,8 @@ typedef struct litryn_native_figure
     const char *resource;
     unsigned char digest[32];
     bool artwork;
+    /* Its own options size it (litryn_text_paragraph.object_sized). */
+    bool sized;
     /* An image's group: fit, content-align position (0 to 8) and `clip: bounds`. */
     unsigned fit, align;
     bool clip;
@@ -379,11 +398,12 @@ typedef struct litryn_native_presentation
      * equal chunks, and whole once a publication has written it; made in `records`. */
     litryn_vector chunk_units;
     litryn_allocator records;
-    /* Its snapshot contexts as last written (litryn_native_html_story.contexts_bytes), known when
-     * contexts_known: at capture when the last presentation's were known and equal, and once a
-     * publication has written them. */
-    litryn_vector contexts_bytes;
-    bool contexts_known;
+    /* Its snapshot context units as last written (litryn_native_html_story.context_units): the
+     * first context of each (litryn_snapshot_context_firsts) and its unit, NULL where unknown, each
+     * held. Filled at capture with the last presentation's units that write the same bytes, and
+     * whole once a publication has written them; made in `records`. */
+    litryn_vector context_firsts;
+    litryn_vector context_units;
     litryn_vector source, html;
     /* litryn_publishing_problem: each paragraph set without lanes or a span it could not take,
      * where its text is written (LANGUAGE "Problems and their stand-ins"). */
@@ -400,6 +420,10 @@ typedef struct litryn_native_presentation
     litryn_vector semantic_bytes; /* What those records' offsets index. */
     litryn_vector tags;           /* litryn_native_tag in logical order. */
     litryn_vector line_tags;      /* size_t per display line; SIZE_MAX none. */
+    /* Per input paragraph, what the lists held after it (collect_semantics), so an edit's range
+     * is made again alone. */
+    litryn_vector semantic_marks;
+    size_t semantic_paragraphs; /* How many paragraphs those lists were made from, not moved. */
     /* Paragraph boxes: the boxes its runs draw (litryn_paragraph_box), the runs
      * (litryn_native_box_run) and, per display line, one more than its run or zero. Empty when
      * no paragraph has a box. A line standing apart from the boxes (an object at its column's top
@@ -414,6 +438,12 @@ typedef struct litryn_native_presentation
     litryn_vector table_repeats; /* litryn_native_table_repeat, by part and line. */
     /* Set when this capture, asked to stop, cannot: it is then made again whole. */
     litryn_native_stop_refusal stop_refused;
+    /* A capture that stopped before its last page with a plan store: its layout's continuation
+     * (litryn_text_layout_continue), for a capture of the same inputs past the stop. Its storage
+     * is the capture's allocator's. NULL otherwise. */
+    litryn_text_layout_continuation *continuation;
+    /* Its layout continued a stopped capture's (litryn_live_native_policy.continuation). */
+    bool layout_continued;
     /* Where they stand, as inspection bands (litryn_inspection_band, in line order): a point
      * there finds the repetition, read-only, and no caret. */
     litryn_vector table_bands;

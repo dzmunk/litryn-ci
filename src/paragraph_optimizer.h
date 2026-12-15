@@ -111,8 +111,13 @@ void litryn_paragraph_reuse_keep_lines(litryn_paragraph_reuse *, litryn_paragrap
  * made for them starts there (litryn_typesetting_request.first_generation), so a generation names
  * one shaping across all of theirs. */
 litryn_u64 litryn_paragraph_reuse_first_generation(const litryn_paragraph_reuse *);
+/* Raised each time the store or its partner gives up or takes a shaping or kept lines, and when
+ * they are partnered or parted: while it stays the same, what they held stands as it was. */
+litryn_u64 litryn_paragraph_reuse_stamp(const litryn_paragraph_reuse *);
 /* The store's last generation plus one: the shaping its lines followed; zero when it holds none. */
 litryn_u64 litryn_paragraph_reuse_generation(const litryn_paragraph_reuse *);
+/* Whether a search with the store may take a plan: it or its partner holds a generation's. */
+bool litryn_paragraph_reuse_holds(const litryn_paragraph_reuse *);
 
 typedef struct litryn_paragraph_region
 {
@@ -628,6 +633,10 @@ typedef struct litryn_paragraph_optimizer_request
      * signature is equal has them keyed afresh too and compared, refusing on a difference. The
      * check that the signature holds every input the key reads. */
     bool reuse_verify;
+    /* With reuse, optional: the stamp of a composition the store held (as the display a capture
+     * reads was made from), which the composition keeps a patch from, composed across the builds
+     * since (litryn_line_compose_request.reach). */
+    litryn_u64 reuse_reach;
     /* With reuse, optional: the caller proved that only input paragraphs [local_paragraph,
      * local_paragraph + local_count) changed since the build the store's last generation made,
      * where that build had [local_paragraph, local_paragraph + local_was) (PUBLISHING "The
@@ -639,7 +648,8 @@ typedef struct litryn_paragraph_optimizer_request
     size_t local_paragraph, local_count, local_was;
     /* With reuse, optional: the report of the shaping `linebreak` follows. When it was patched
      * from the shaping the store's last generation followed, the paragraphs it kept take their
-     * plans from that generation by place. */
+     * plans from that generation by place. Its `front` and `back` count only those whose automatic
+     * candidates are that generation's too (litryn_hyphenation_work). */
     const litryn_typesetting_report *shaped;
     const unsigned char *reuse_identity;
     size_t reuse_identity_length;

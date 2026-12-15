@@ -37,3 +37,7 @@ layers.size-refused A use's size is one positive length such as 30mm or 2in, and
 layers.use-scope Use of artwork {artwork}: edit the artwork in Source to change every use. This use's own text is its body.
 layers.use-scope-inputs Use of artwork {artwork}: edit the artwork in Source to change every use. This use's own text is its body, and its inputs are below.
 layers.decoration-scope Decoration of artwork {artwork}: edit the artwork in Source to change it on every page. Its inputs are given in its decorations entry, in Source.
+
+# The Float verb on an object written in text.
+
+layers.choose-in-text Select an object written in text first: with Select on its page, or in Layers › In text.

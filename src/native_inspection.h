@@ -198,6 +198,12 @@ litryn_inspection_segment_region(const litryn_inspection_segment *s, size_t i)
         .edit_target = targeted ? s->target + c->edit_target : 0};
 }
 
+/* The global line of region i of a segment: litryn_inspection_segment_region's, unboxed. */
+static inline size_t litryn_inspection_segment_line(const litryn_inspection_segment *s, size_t i)
+{
+    return s->line + s->regions[i].line;
+}
+
 typedef struct litryn_inspection_limits
 {
     size_t records, storage_bytes, depth, query_visits, candidates, coverage;
@@ -274,6 +280,29 @@ void litryn_inspection_chunk_release(const litryn_inspection_chunk *);
 
 /* How many regions a chunk holds. */
 size_t litryn_inspection_chunk_regions(const litryn_inspection_chunk *);
+
+/* One line's regions in a segment, from the chunk's line table: they end at `end` (relative to
+ * the segment), the kinds they hold (bit 1 << kind), and whether any is an edit target or has
+ * contributors. */
+typedef struct litryn_inspection_line_run
+{
+    size_t end;
+    unsigned kinds;
+    bool targets, contributors;
+    /* Every number global: the first region's first contributor and the line's contributor count,
+     * whether each region's contributors follow the last's (tiled), the bounds of its regions and
+     * their smallest cluster, edit target and component (has_: some region has one). */
+    size_t first_contributor, contributor_count;
+    bool tiled;
+    litryn_i64 left, top, right, bottom;
+    size_t min_cluster, min_target, min_component;
+    bool has_cluster, has_target, has_component;
+} litryn_inspection_line_run;
+
+/* The line whose regions start at region `at` of g, when g's chunk keeps a line table, a line
+ * starts there and its regions lie within g: false otherwise (nothing written). */
+bool litryn_inspection_segment_line_run(const litryn_inspection_segment *g, size_t at,
+                                        litryn_inspection_line_run *out);
 /* Regions [first, end) of segment g on their own, as a segment of the same chunk: its bases,
  * offsets and global numbers g's (first_region and first_contributor the caller's to set), its
  * extent theirs. */

@@ -18,6 +18,11 @@ const load = async (file) => {
 };
 globalThis.window = { addEventListener() {}, setTimeout };
 globalThis.location = { href: 'http://localhost/editor/' };
+// No part shows here, so the parts loaded on first show (Layers, the Outline's tree) never load.
+globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+};
 const deferred = () => {
     let resolve, reject;
     const promise = new Promise((r, j) => {
@@ -441,6 +446,8 @@ class Element extends EventTarget {
             if (!this.value) this.value = child.value;
         }
     }
+    // The Outline's tree stands before its note.
+    before() {}
     setAttribute(name, value) {
         this.attributes.set(name, String(value));
     }
@@ -1484,6 +1491,8 @@ await control('old-document drag feedback cannot replace fresh panel state', asy
     panelPorts.frame.contentDocument = {
         addEventListener() {},
         querySelectorAll: (selector) => (selector === 'svg.page' ? [page] : []),
+        // No free object is painted: Select asks no reading of objects in text.
+        querySelector: () => null,
         createElementNS: (_, name) => new SvgElement(name),
     };
     panelPorts.upToDate = () => true;
@@ -2737,6 +2746,51 @@ console.log(
 console.log(
     'PASS direct draw owner: one atomic intention, exact grid, Escape, duplicate release, tool/source retirement',
 );
+
+// A picture drawn while a background read holds the host is placed: the read changes nothing the
+// drag was made on. Another document meanwhile still refuses it.
+{
+    const page = new SvgElement('svg');
+    panelPorts.upToDate = () => true;
+    panelPorts.frame.contentDocument = {
+        addEventListener() {},
+        querySelectorAll: () => [page],
+        createElementNS: (_, name) => new SvgElement(name),
+    };
+    const picture = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'a.png', {
+        type: 'image/png',
+    });
+    const turns = () => new Promise((next) => setTimeout(next, 20));
+    const draw = async (meanwhile) => {
+        element('place-image-file').files = [picture];
+        element('place-image-file').dispatchEvent(new Event('change'));
+        await turns();
+        // The file's bytes arrive only once `meanwhile` has happened.
+        const bytes = deferred();
+        picture.arrayBuffer = () => bytes.promise;
+        const surface = page.children[0].children[0];
+        surface.event('pointerdown');
+        surface.event('pointermove', { clientX: 4, clientY: 3 });
+        surface.event('pointerup', { clientX: 4, clientY: 3 });
+        meanwhile();
+        bytes.resolve(new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer);
+        await turns();
+        delete picture.arrayBuffer;
+    };
+    selectGate = deferred();
+    const before = composers.length;
+    await draw(() => (panelPorts.querying = true));
+    assert.equal(element('publishing-canvas-error').textContent, '', 'a read refuses no picture');
+    assert.equal(composers.length, before + 1, 'the picture is placed');
+    assert.equal(composers.at(-1)[0].kind, 'image-edit');
+    assert.equal(composers.at(-1)[0].operation, 'create');
+    panelPorts.querying = false;
+    selectGate.reject(new Refusal('not placed in this check'));
+    await turns();
+    await draw(() => (panelPorts.current = state('4')));
+    assert.equal(composers.length, before + 1, 'another document takes no picture drawn before it');
+}
+console.log('PASS a picture drawn while a background read is under way is placed');
 
 // Every document is a publication: its tools open once per document and query the
 // graph; any nonzero graph outcome is a source-located refusal of the whole graph.

@@ -81,7 +81,8 @@ export type CompositionState = {
     scoring: number[];
     optimized: boolean;
     justify: boolean;
-    alignment: number; // 0 start, 1 justify, 2 center, 3 end, 4 center-justify, 5 full-justify.
+    // 0 start, 1 justify, 2 center, 3 end, 4 center-justify, 5 full-justify, 6 end-justify.
+    alignment: number;
     hyphenation: boolean;
     // Each justification range as exact source values: '75%', '99.9999%', '-0.4%'.
     wordSpacing: CompositionRange;
@@ -353,14 +354,32 @@ export type PublishingChange =
     // A use of artwork `artwork` placed on page `pageId` (LANGUAGE §3), drawn where its artwork is
     // drawn, with the inputs it gives, each [name, expression].
     | { kind: 'use-place'; artwork: string; pageId: string; inputs: [string, string][] }
-    // A drawn shape standing free in a story's text (`anchor: free`), named by that story and its
-    // index among the story's figures, moved or resized by (dx, dy) sixty-fourths of an inch.
-    | { kind: 'free-move'; story: string; figure: number; dx: number; dy: number; resize: boolean }
+    // An object standing free in a story's text (`anchor: free`), named by that story and its
+    // index among the story's figures, its box or a grip (`grip`, free_drag.ts dragWord) dragged
+    // (dx, dy) sixty-fourths of an inch.
+    | { kind: 'free-move'; story: string; figure: number; grip: number; dx: number; dy: number }
+    // An object in text that does not stand free carried to a text position, a collapsed visual
+    // target of the shown publication (the page's `dropAt`): its call moves there, its anchor kept.
+    | { kind: 'text-object-move'; story: string; figure: number; target: string[] }
+    // An object in text given options as spelled, '' removing one (EDITOR_APP "Objects in
+    // text"): one source edit, an anchor's change converting what it reads otherwise.
+    | { kind: 'text-object-set'; story: string; figure: number; options: [string, string][] }
     | { kind: 'font-add'; paths: string[] }
     | { kind: 'value-fix'; starts: number[] }
     /** The cells of the UTF-16 source range's first and last characters, and every cell between
      * them in the table's grid, joined as one. */
     | { kind: 'table-join'; from: number; to: number }
+    /** Every paragraph a format selection touches made a heading of `level` (1 to 6) each, or all
+     * of them one list, numbered list or quote (EDITING "Paragraph kinds"). */
+    | {
+          kind: 'paragraph-kind';
+          visual: boolean;
+          target: string[];
+          from: number;
+          to: number;
+          paragraph: 'heading' | 'list' | 'numbered-list' | 'quote';
+          level?: number;
+      }
     | {
           kind: 'frame-geometry';
           frame: string;
@@ -932,15 +951,7 @@ export type BoxField =
 export type GroupFit = 'contain' | 'cover' | 'stretch';
 /** A group's blend mode (LANGUAGE §5), normal aside: the modes PDF and CSS share. */
 // The names a refused visual edit gives (the host's EDIT_REFUSALS, past its null).
-const EDIT_REFUSALS: ReadonlySet<string> = new Set([
-    'cell-boundary',
-    'structure',
-    'spacing',
-    'empty',
-    'selection',
-    'profile',
-    'source',
-]);
+const EDIT_REFUSALS: ReadonlySet<string> = new Set(['cell-boundary', 'profile', 'source']);
 
 const BLEND_MODES = [
     'multiply',
@@ -1031,9 +1042,8 @@ export type Snapshot = {
     flow: FlowState;
     fit?: { outcome: string; added: number; probes: number };
     treeRefusal?: string | null;
-    // A refused visual edit's named reason (EDIT_REFUSALS): 'cell-boundary', across a table
-    // cell's edge, and the planners' 'structure', 'spacing', 'empty', 'selection', 'profile' and
-    // 'source'.
+    // A refused visual edit's named reason (EDIT_REFUSALS): 'cell-boundary', from a table's cell
+    // to text outside it, and the planners' 'profile' and 'source'.
     editRefusal?: string | null;
     // A refused Open with files: the path of the file the session refused.
     refusedFile?: string | null;
@@ -1044,6 +1054,8 @@ export type Snapshot = {
      * expression's UTF-16 range in the source; null where none. */
     given?: readonly (readonly [value: string, from: number, to: number] | null)[];
     outline?: string | null;
+    /** text-objects: the objects written in text, as JSON (EDITOR_APP "Objects in text"). */
+    objects?: string | null;
     explanation?: string | null;
     libraryGeneration?: number;
     // The book this document is one file of (LANGUAGE §7): its main file's project path and
@@ -1122,13 +1134,18 @@ export type Snapshot = {
     reveal: string[] | null;
     problems: Problem[];
     format: FormatInfo;
-    postSelection: null | { from: number; to: number };
+    /** The interval a reveal maps to, or Undo or Redo restored; `object` when that step changed an
+     * object (EDITOR_APP "Undo and Redo of an object"). */
+    postSelection: null | { from: number; to: number; object?: boolean };
     document: string;
     revision: string;
     content: string;
     ackRevision: string;
     projection: string;
     source: string;
+    /** Each atom of the projection (EDITOR_APP "Source projection"): its unit, shown as U+FFFD,
+     * the first of its exact source bytes and how many, three numbers each, in order. */
+    atoms: number[];
     // Changes whenever the project's files do; recovery reads them again then.
     filesGeneration?: number;
     recoveryFiles?: { path: string; bytes: string }[] | null;
@@ -1192,6 +1209,26 @@ function base64Text(value: string) {
           ? value.slice(0, -1)
           : value;
     return value.length % 4 === 0 && !/[^A-Za-z0-9+/]/.test(body);
+}
+
+/** Atoms in order, each on a unit of the projection and its U+FFFD, a run of at least one byte. */
+function validAtoms(atoms: unknown, units: number): atoms is number[] {
+    if (!Array.isArray(atoms) || atoms.length % 3) return false;
+    for (let i = 0; i < atoms.length; i += 3) {
+        const [unit, byte, length] = atoms.slice(i, i + 3) as number[];
+        if (
+            !Number.isSafeInteger(unit) ||
+            !Number.isSafeInteger(byte) ||
+            !Number.isSafeInteger(length) ||
+            unit < 0 ||
+            unit >= units ||
+            byte < 0 ||
+            length < 1 ||
+            (i && (unit <= atoms[i - 3] || byte < atoms[i - 2] + atoms[i - 1]))
+        )
+            return false;
+    }
+    return true;
 }
 
 export function parseSnapshot(value: unknown): Snapshot {
@@ -1260,6 +1297,8 @@ export function parseSnapshot(value: unknown): Snapshot {
     for (const key of ['projection', 'source', 'name', 'preview']) {
         if (typeof item[key] !== 'string') throw Error(`Invalid snapshot text: ${key}`);
     }
+    if (!validAtoms(item.atoms, (item.projection as string).length))
+        throw Error('Invalid snapshot atoms');
     if (
         item.clipboard !== undefined &&
         item.clipboard !== null &&
@@ -1281,10 +1320,10 @@ export function parseSnapshot(value: unknown): Snapshot {
         item.refusalProblem !== undefined &&
         item.refusalProblem !== null &&
         (!Number.isSafeInteger(item.refusalProblem) ||
-            Number(item.refusalProblem) < 3000 ||
+            Number(item.refusalProblem) <= 3000 ||
             Number(item.refusalProblem) >= 4000)
     )
-        throw Error('Invalid image refusal');
+        throw Error('Invalid refusal problem');
     if (
         item.refusedFile !== undefined &&
         item.refusedFile !== null &&

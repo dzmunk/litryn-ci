@@ -3,10 +3,17 @@
 // range; the canvas and Layers report the selected object, re-resolved by owner key against each
 // publication they read. The latest choice is the subject: selecting text makes text the subject,
 // selecting another object the object; the same object read again under a new publication updates
-// it without taking the subject back. An object no longer in the publication clears it.
+// it without taking the subject back. An object no longer in the publication clears it. An object
+// written in text (chosen in Layers or by its handle) is the subject until another is chosen.
 import { objectByKey } from '../edits/object_change';
 import type { PublishingState } from '../protocol';
-import type { Formats, ObjectSubject, SelectionState, Subject } from '../state/slices';
+import type {
+    Formats,
+    InTextSubject,
+    ObjectSubject,
+    SelectionState,
+    Subject,
+} from '../state/slices';
 import type { Writer } from '../state/store';
 
 /** The selected object, by the owner key `key` in the graph last read (under `publication`), as
@@ -30,73 +37,109 @@ export function objectSubject(
 }
 
 /** Text when the person's text selection is the subject, else the object, else nothing. */
-const subjectOf = (text: boolean, page: boolean, object: ObjectSubject | null): Subject =>
+const subjectOf = (text: boolean, page: boolean, object: Subject | null): Subject =>
     text ? { kind: 'text', page } : (object ?? { kind: 'nothing' });
 
 /** The same object, read under the same publication. */
-const sameObject = (a: ObjectSubject | null, b: ObjectSubject | null) =>
+const sameObject = <S extends ObjectSubject | InTextSubject>(a: S | null, b: S | null) =>
     a?.key === b?.key &&
     a?.what === b?.what &&
     a?.page === b?.page &&
     a?.publication === b?.publication;
 
+// What the selection holds. A text range; the page's text holds a caret or a range; the person
+// placed the caret in Source since another subject was chosen; the object chosen on the canvas or
+// in Layers, and the object in text chosen since the canvas or Layers last chose another object.
+type Held = {
+    formats: Formats;
+    object: ObjectSubject | null;
+    inText: InTextSubject | null;
+    text: boolean;
+    onPage: boolean;
+    inSource: boolean;
+    page: string;
+    write(): void;
+};
+
+const holdsText = (h: Held) => h.text || h.onPage || h.inSource;
+const dropText = (h: Held) => (h.text = h.onPage = h.inSource = false);
+
+/** The text selection's format state: `none` without a range, `busy` while a new range's is
+ * asked. A range the person chose makes text the subject; one read later (`chosen` false: once the
+ * session is free, a focus given back) takes no subject chosen since. */
+function showFormats(h: Held, next: Formats, chosen: boolean) {
+    if (next.state === 'none') h.text = false;
+    else if (chosen && (next.state === 'busy' || h.formats.state === 'none')) h.text = true;
+    h.formats = next;
+    h.write();
+}
+
+/** The canvas or Layers selection, or null when no object is selected; `chosen` when the person
+ * selected it now (even the object already held), not a re-read. */
+function chooseObject(h: Held, next: ObjectSubject | null, chosen: boolean) {
+    if (sameObject(next, h.object) && !(chosen && (holdsText(h) || h.inText))) return;
+    if (next && (chosen || next.key !== h.object?.key)) {
+        dropText(h);
+        h.inText = null;
+    }
+    h.object = next;
+    h.write();
+}
+
+/** The object in text Layers or its handle chose (`chosen`), or the one held read again under a
+ * new publication; null clears it. A re-read of another one changes nothing. */
+function chooseInText(h: Held, next: InTextSubject | null, chosen: boolean) {
+    if (sameObject(next, h.inText) && !(chosen && holdsText(h))) return;
+    if (!chosen && next && next.key !== h.inText?.key) return;
+    if (next && chosen) dropText(h);
+    h.inText = next;
+    h.write();
+}
+
+/** The page Properties shows, by its id in the graph last read; `chosen` when the person chose it
+ * (in Pages, or File › Document Settings), which makes it the subject: nothing else is selected. */
+function choosePage(h: Held, id: string, chosen: boolean) {
+    if (id === h.page && !(chosen && (holdsText(h) || h.object || h.inText))) return;
+    h.page = id;
+    if (chosen) {
+        dropText(h);
+        h.object = h.inText = null;
+    }
+    h.write();
+}
+
 export function createSelection(writer: Writer<SelectionState>) {
-    let formats: Formats = { state: 'none' };
-    let object: ObjectSubject | null = null;
-    // A text range; the page's text holds a caret or a range; the person placed the caret in
-    // Source since another subject was chosen.
-    let text = false,
-        onPage = false,
-        inSource = false,
-        page = '';
-    const write = () => {
-        // Source's caret placed since the page's is the subject, the page's caret still shown.
-        const subject = subjectOf(text || onPage || inSource, onPage && !inSource, object);
-        writer.set({ formats, subject, page });
+    const h: Held = {
+        formats: { state: 'none' },
+        object: null,
+        inText: null,
+        text: false,
+        onPage: false,
+        inSource: false,
+        page: '',
+        write() {
+            // Source's caret placed since the page's is the subject, the page's caret still shown.
+            const subject = subjectOf(holdsText(h), h.onPage && !h.inSource, h.inText ?? h.object);
+            writer.set({ formats: h.formats, subject, page: h.page });
+        },
     };
     return {
-        /** The text selection's format state: `none` without a range, `busy` while a new range's
-         * is asked. A range the person chose makes text the subject; one read later (`chosen`
-         * false: once the session is free, a focus given back) takes no subject chosen since. */
-        formats(next: Formats, chosen = true) {
-            if (next.state === 'none') text = false;
-            else if (chosen && (next.state === 'busy' || formats.state === 'none')) text = true;
-            formats = next;
-            write();
-        },
-        /** The canvas or Layers selection, or null when no object is selected; `chosen` when the
-         * person selected it now (even the object already held), not a re-read. */
-        object(next: ObjectSubject | null, chosen = false) {
-            if (sameObject(next, object) && !(chosen && (text || onPage || inSource))) return;
-            if (next && (chosen || next.key !== object?.key)) text = onPage = inSource = false;
-            object = next;
-            write();
-        },
+        formats: (next: Formats, chosen = true) => showFormats(h, next, chosen),
+        object: (next: ObjectSubject | null, chosen = false) => chooseObject(h, next, chosen),
+        inText: (next: InTextSubject | null, chosen = false) => chooseInText(h, next, chosen),
         /** The person placed the caret in Source: its text is the subject. */
         source() {
-            if (inSource) return;
-            inSource = true;
-            write();
+            if (h.inSource) return;
+            h.inSource = true;
+            h.write();
         },
         /** Whether the page's text holds a caret or a range. */
         caret(present: boolean) {
-            if (present === onPage && !(present && inSource)) return;
-            onPage = present;
-            if (present) inSource = false; // The page took the text from Source.
-            write();
+            if (present === h.onPage && !(present && h.inSource)) return;
+            h.onPage = present;
+            if (present) h.inSource = false; // The page took the text from Source.
+            h.write();
         },
-        /** The page Properties shows, by its id in the graph last read; `chosen` when the person
-         * chose it (in Pages, or File › Document Settings), which makes it the subject: nothing
-         * else is selected. */
-        page(id: string, chosen = false) {
-            const held = text || onPage || inSource || object;
-            if (id === page && !(chosen && held)) return;
-            page = id;
-            if (chosen) {
-                text = onPage = inSource = false;
-                object = null;
-            }
-            write();
-        },
+        page: (id: string, chosen = false) => choosePage(h, id, chosen),
     };
 }

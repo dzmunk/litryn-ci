@@ -767,7 +767,7 @@ static bool mixed_failures(void)
             &f,
             bad ? "\\style(basic, font-size: 0pt)\n\\document(style: basic)\n\nText."
                 : "\\style(basic, font-family: \"Family\", language: \"DE\", "
-                  "font-size: 6pt + 0.5em)\n\\document(style: basic)\n\nA\\space{}\\newline{}B.",
+                  "font-size: 6pt + 0.5em)\n\\document(style: basic)\n\nA\\space()\\newline()B.",
             0));
         litryn_content_binding binding;
         CHECK(binding_root(&f, 0, &binding));
@@ -970,7 +970,7 @@ static bool authored_flow(void)
         {"Before \\format(font-weight: 700){A.}\n\n\\format(font-weight: 700){B.} after.",
          "Before A.", "B. after."},
         {"a \\format{ b} c", "a b c", NULL},
-        {"a\n-- [note]\nb \\space{}\\space{}\\newline{}\\newline{} c", "a b   \n\nc", NULL},
+        {"a\n-- [note]\nb \\space()\\space()\\newline()\\newline() c", "a b   \n\nc", NULL},
         {"\\strong{One \\format(italic: true){two.}}\n\n\\strong{\\format(italic: true){Three.} "
          "Four.}",
          "One two.", "Three. Four."},
@@ -1165,7 +1165,7 @@ static bool persistent_empty(void)
     for (unsigned mode = 0; mode < 3; ++mode)
     {
         fixture f;
-        CHECK(create(&f, "A\n\n\\blankline{}\n\n\\blankline{}\n\nB", mode));
+        CHECK(create(&f, "A\n\n\\blankline()\n\n\\blankline()\n\nB", mode));
         litryn_content_binding binding;
         CHECK(binding_root(&f, 0, &binding));
         litryn_content_builder *builder = builder_new();
@@ -1264,7 +1264,7 @@ static bool headings(void)
             litryn_content_realize_report r;
             test_allocator_state memory = {0};
             CHECK(litryn_content_realize(test_allocator_make(&memory), &q, &r) == LITRYN_OK);
-            if (k)
+            if (k == 3) /* Two paragraphs; one with no text is its kind's empty line. */
                 CHECK(r.result == NULL && r.outcome != LITRYN_CONTENT_REALIZED);
             else
             {

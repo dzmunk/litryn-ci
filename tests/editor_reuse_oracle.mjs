@@ -207,7 +207,7 @@ async function moved(file, plans, inserted = phrase) {
 // Three lines' worth: a page a widow ended a line early takes one line in, its later pages unmoved.
 const lines3 = phrase.repeat(3);
 for (const file of ['examples/editor-prose-100.litryn', 'examples/continuation.litryn']) {
-    for (const [, total, matched, , lines, cells, arrived, bytes] of await moved(
+    for (const [, total, matched, , lines, cells, , pieces, , arrived, bytes] of await moved(
         file,
         'on',
         lines3,
@@ -219,6 +219,8 @@ for (const file of ['examples/editor-prose-100.litryn', 'examples/continuation.l
         assert(lines > 0, `${file}: lines on changed pages come from the last display`);
         // Their editing cells too, when their items are that line's moved.
         assert(cells > 0 && cells <= lines, `${file}: ${cells} of ${lines} lines' cells passed`);
+        // And their pieces of their pages' semantic signatures, unread.
+        assert(pieces > 0, `${file}: ${pieces} lines' semantic pieces taken`);
         // Their packet units are the last publication's, referred to: only the changed pages'
         // heads and the edited paragraph's lines arrive.
         console.log(`${file}: ${arrived} of ${bytes} packet bytes arrived`);
@@ -227,6 +229,7 @@ for (const file of ['examples/editor-prose-100.litryn', 'examples/continuation.l
     for (const counts of await moved(file, 'off', lines3)) {
         assert.equal(counts[4], 0, `${file}: cold`);
         assert.equal(counts[5], 0, `${file}: cold cells`);
+        assert.equal(counts[7], 0, `${file}: cold pieces`);
     }
 }
 console.log(
@@ -311,8 +314,8 @@ console.log(
 const pages20 = (phrase.repeat(3) + '\n\n').repeat(20);
 for (const file of ['examples/editor-prose-100.litryn', 'examples/continuation.litryn']) {
     const [
-        [, added, , , lines, , arrived, bytes],
-        [, removed, , , back, , arrivedBack, bytesBack],
+        [, added, , , lines, , , , , arrived, bytes],
+        [, removed, , , back, , , , , arrivedBack, bytesBack],
     ] = await moved(file, 'on', pages20);
     assert(added > removed, `${file}: the insertion adds pages (${removed} to ${added})`);
     assert(lines > 0 && back > 0, `${file}: moved lines come from the last display`);
@@ -454,3 +457,47 @@ for (const file of ['examples/paragraph-typography.litryn', 'examples/editor-pro
     await kept(file);
 }
 console.log('PASS kept chunks, view records, signatures and protrusion agree with cold, verified');
+
+// Every bundled example: a keystroke's pages paint the records their displays keep, by reference;
+// verify paints the same publication cold with every record copied into one view
+// (litryn_text_svg_limits.copy_records) and refuses any byte that differs.
+async function referred(file) {
+    const saved = process.env.LITRYN_PUBLICATION_REUSE;
+    process.env.LITRYN_PUBLICATION_REUSE = 'verify';
+    const w = new EditorWorker(worker, ['Tinos', ...fonts]);
+    if (saved === undefined) delete process.env.LITRYN_PUBLICATION_REUSE;
+    else process.env.LITRYN_PUBLICATION_REUSE = saved;
+    try {
+        const source = await fs.readFile(file);
+        assert.equal((await w.request(1, 1, 0, 0, source)).status, 0);
+        assert.equal((await w.request(8, 1, 1, 1)).status, 0);
+        let r = await w.request(19, 1, 0, 1);
+        if (r.renderStatus !== 0) return false; /* Nothing painted to compare. */
+        const text = source.toString('latin1');
+        const paginate = text.indexOf('\\paginate(');
+        const at = paginate < 0 ? -1 : text.indexOf('. ', paginate) + 2;
+        if (at < 2) return false;
+        let revision = 1;
+        for (const [k, change] of [
+            [{ from: at, to: at, text: 'x' }],
+            [{ from: at, to: at + 1, text: '\n\n' }],
+        ].entries()) {
+            const edited = await w.request(2, 1, 2 + k, revision, encodeChanges(change), 1);
+            assert.equal(edited.status, 0);
+            revision = edited.revision;
+            r = await w.request(19, 1, 0, revision);
+            assert.equal(r.status, 0);
+            assert.equal(r.renderStatus, 0, `${file}: edit ${k} paints as the copied records do`);
+        }
+        return true;
+    } finally {
+        w.close?.();
+    }
+}
+
+let compared = 0;
+for (const name of (await fs.readdir('examples')).filter((f) => f.endsWith('.litryn')).sort()) {
+    compared += await referred(path.join('examples', name));
+}
+assert(compared > 40, `${compared} examples compared`);
+console.log(`PASS ${compared} examples paint their kept records as the copied ones, verified`);

@@ -7,6 +7,7 @@ import type { Availability, CommandContext, CommandSpec } from './registry';
 import { pickReference } from './reference_commands';
 import {
     heading,
+    headingStep,
     insertStructure,
     markCode,
     mergeCells,
@@ -40,6 +41,7 @@ const format = (
     run: guarded((context) => toggleFormat(context, wrapper)),
     label,
     scope: text,
+    turn: 'waits',
     keys,
     available: formatAvailable(name),
     checked: (state) => fact(state, name)?.pressed ?? undefined,
@@ -51,6 +53,8 @@ function insertion(name: string): (context: CommandContext) => unknown {
         return (context) => pickReference(context, name === 'page-reference');
     if (name === 'superscript' || name === 'subscript')
         return (context) => toggleScript(context, name === 'superscript');
+    if (name === 'heading-promote' || name === 'heading-demote')
+        return (context) => headingStep(context, name === 'heading-promote' ? -1 : 1);
     if (name.startsWith('heading-')) return (context) => heading(context, Number(name.slice(-1)));
     if (name === 'merge-cells') return mergeCells;
     return (context) => insertStructure(context, name);
@@ -62,6 +66,8 @@ const MADE: Record<string, string> = {
     'cell-rotation': 'turn a table cell',
     'merge-cells': 'merge table cells',
     code: 'mark code',
+    'heading-promote': 'promote a heading',
+    'heading-demote': 'demote a heading',
     link: 'insert a link',
     reference: 'insert a reference',
     'page-reference': 'insert a page reference',
@@ -102,6 +108,7 @@ const insert = (
     id,
     label,
     scope: text,
+    turn: 'waits',
     run: guarded(insertion(name)),
     available: caretIn(name),
     ...options,
@@ -137,6 +144,12 @@ export const textSpecs: readonly CommandSpec[] = [
     insert('insert.heading-3', 'heading-3', 'Heading 3', {
         menuTest: 'insert.heading-3',
         keys: ['Ctrl+Alt+3'],
+    }),
+    insert('heading.promote', 'heading-promote', 'Promote Heading', {
+        menuTest: 'menu.heading-promote',
+    }),
+    insert('heading.demote', 'heading-demote', 'Demote Heading', {
+        menuTest: 'menu.heading-demote',
     }),
     insert('insert.list', 'list', 'List', { menuTest: 'insert.list' }),
     insert('insert.numbered-list', 'numbered-list', 'Numbered List', {
@@ -190,6 +203,10 @@ export const textSpecs: readonly CommandSpec[] = [
         menuTest: 'menu.frame-break',
     }),
     insert('insert.contents', 'contents', 'Contents'),
-    insert('insert.figure-contents', 'figure-contents', 'List of Figures'),
-    insert('insert.table-contents', 'table-contents', 'List of Tables'),
+    insert('insert.figure-contents', 'figure-contents', 'List of Figures', {
+        menuTest: 'menu.figure-contents',
+    }),
+    insert('insert.table-contents', 'table-contents', 'List of Tables', {
+        menuTest: 'menu.table-contents',
+    }),
 ];
