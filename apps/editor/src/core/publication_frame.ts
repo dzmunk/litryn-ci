@@ -140,6 +140,8 @@ function replaceFrame(
         state.frameResize.observe(candidate);
         win.scrollTo(x, y);
         if (view) win.litrynView?.follow(view);
+        // The view stands where it stood: the editor put it there, not the person.
+        win.litrynView?.placed();
         // The replaced frame took its input field with it: the new page's takes the keyboard in
         // this same task, typing meanwhile going on to the continuation through it.
         win.litrynPreview?.adopted(win.litrynPreview.publication, focused, true);
