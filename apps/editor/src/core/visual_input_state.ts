@@ -9,6 +9,7 @@ import type { CaretFormats } from './caret_formats';
 import type { SessionDeps, SessionService, SessionSource } from './session';
 import { VisualContinuation } from './visual_continuation';
 import { keyboardOnFrame } from './publication_state';
+import type { TextPresses } from './visual_text_press';
 import { type MessageKind, say } from '../messages/say';
 
 export interface VisualInputDeps {
@@ -65,6 +66,9 @@ interface Running {
 
 interface VisualInputState {
     readonly continuation: VisualContinuation;
+    /** A command that need not act at the caret has run since the waiting presses were last
+     * followed (visual_continue.ts `followPresses`). */
+    anywhere: boolean;
     /** Commands pressed in Source behind source that waits for the continuation: run once it has
      * ended and that source is queued. */
     readonly after: (() => void)[];
@@ -93,6 +97,8 @@ interface VisualInputState {
     running: Running | null;
     /** A key pressed on the page is being taken: the command it runs was given there. */
     key: boolean;
+    /** What holds a press in text until its turn, once the canvas is made. */
+    presses: TextPresses | null;
 }
 
 export interface VisualInput {
@@ -103,14 +109,16 @@ export interface VisualInput {
 export function createVisualInputState(deps: VisualInputDeps): VisualInput {
     const after: (() => void)[] = [];
     const ended = () => {
+        v.state.presses?.drop();
         deps.session.follow();
         for (const run of after.splice(0)) run();
     };
-    return {
+    const v: VisualInput = {
         deps,
         state: {
             continuation: new VisualContinuation(ended),
             after,
+            anywhere: false,
             reason: '',
             formatKey: '',
             formats: [],
@@ -124,8 +132,10 @@ export function createVisualInputState(deps: VisualInputDeps): VisualInput {
             completing: false,
             running: null,
             key: false,
+            presses: null,
         },
     };
+    return v;
 }
 
 /** The preview's page, when it is loaded. */
