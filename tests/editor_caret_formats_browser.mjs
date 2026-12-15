@@ -57,6 +57,7 @@ try {
             try {
                 await b.wait(async () => (await bytes()) === expected);
             } catch (error) {
+                console.error('TRAIL', JSON.stringify(await b.evaluate('globalThis.__trail ?? null'), null, 0));
                 throw Error(
                     `${stage}: ${error.message}: expected ${JSON.stringify(expected)}, have ${JSON.stringify(await bytes())}, notice ${JSON.stringify(await notice())}`,
                 );
@@ -186,12 +187,39 @@ try {
         await undo();
 
         stage = 'a format turned between two letters typed at once';
-        await caret(text.length - 1, 'after');
-        await b.key('End');
-        await b.type('a');
-        await b.key('i', [ctrl]);
-        await b.type('b');
-        await until(document(`${body}a\\emph{b}`));
+        const failed = [];
+        for (let round = 0; round < 30; round++) {
+            await b.evaluate('globalThis.__trail = []');
+            await caret(text.length - 1, 'after');
+            await b.key('End');
+            await b.type('a');
+            await b.key('i', [ctrl]);
+            await b.type('b');
+            const expected = document(`${body}a\\emph{b}`);
+            try {
+                await b.wait(async () => (await bytes()) === expected);
+            } catch {
+                failed.push(round);
+                console.error(
+                    'ROUND-FAILED',
+                    round,
+                    JSON.stringify(await bytes()),
+                    JSON.stringify(await notice()),
+                    JSON.stringify(await b.evaluate('globalThis.__trail ?? null')),
+                );
+            }
+            if (round === 0) console.error('TRAIL-ROUND-0', JSON.stringify(await b.evaluate('globalThis.__trail ?? null')));
+            await ready();
+            for (let tries = 0; tries < 6 && (await bytes()) !== source; tries++) {
+                const before = await bytes();
+                await b.key('z', [ctrl]);
+                await b.wait(async () => (await bytes()) !== before).catch(() => {});
+                await ready();
+            }
+            assert.equal(await bytes(), source, `round ${round}: undone`);
+        }
+        console.error('ROUNDS-FAILED', JSON.stringify(failed));
+        assert.deepEqual(failed, [], 'every round');
     });
 } catch (error) {
     console.error(`FAIL at ${stage}`);

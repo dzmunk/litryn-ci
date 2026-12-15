@@ -18,6 +18,7 @@ export function visualCommand(
 ) {
     const { deps } = v;
     const formats = !action && text && !/[\r\n]/.test(text) ? formatsAt(v, target) : 0;
+    ((globalThis as any).__trail ??= []).push(['send', performance.now() | 0, text, action, formats, JSON.stringify([v.deps.session.current?.revision, ...target.slice(7)]), v.state.caretFormats?.at]);
     return deps.session.command('visual', {
         target,
         action,

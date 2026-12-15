@@ -195,6 +195,18 @@ async function reading(s: Session, revision: number) {
     await pause(60);
 }
 
+/** Reads of the page `shown`: a panel's, and one that holds the session, once it has its turn,
+ * until the function it gives lets go. */
+const reads = (s: Session, shown: { revision: number }) => ({
+    read: () => reading(s, shown.revision),
+    holding() {
+        let go = () => {};
+        const gone = new Promise<void>((resolve) => (go = resolve));
+        void inSlot(s, () => gone);
+        return go;
+    },
+});
+
 /** Edits as the page sends them. */
 const sending = ({ win, target }: Page) => ({
     /** A key: handed over while the editor says so, else submitted. */
@@ -275,7 +287,7 @@ export async function completing(commandsOver = noCommands, quiet = false) {
         target,
         bridge: window.litrynEditorFrame!,
         ...sending(page),
-        read: () => reading(s, shown.revision),
+        ...reads(s, shown),
         // Nothing typed waits any longer.
         async rest() {
             for (let i = 0; i < 40 && (i < 4 || input.continuation.open); ++i) await pause(20);
