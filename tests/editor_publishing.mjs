@@ -451,6 +451,10 @@ class Element extends EventTarget {
     setAttribute(name, value) {
         this.attributes.set(name, String(value));
     }
+    toggleAttribute(name, on) {
+        if (on) this.attributes.set(name, '');
+        else this.attributes.delete(name);
+    }
     getAttribute(name) {
         return this.attributes.get(name) ?? null;
     }
