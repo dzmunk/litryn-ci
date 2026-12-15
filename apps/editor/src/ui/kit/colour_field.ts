@@ -1,5 +1,5 @@
 // A colour, by picker or as #rrggbb text; both stay in step.
-import { type Hooked, make } from './dom';
+import { type Hooked, make, setAttribute, setValue } from './dom';
 import { type KitField, fieldShell } from './field';
 
 type ColourOptions = Hooked & { label: string; value?: string; onChange?: (value: string) => void };
@@ -19,8 +19,8 @@ function extendStates(field: KitField<HTMLInputElement>, text: HTMLInputElement)
     const setMixed = field.setMixed;
     field.setMixed = (mixed) => {
         setMixed(mixed);
-        text.value = mixed ? '' : field.control.value;
-        text.placeholder = mixed ? 'Mixed' : '';
+        setValue(text, mixed ? '' : field.control.value);
+        setAttribute(text, 'placeholder', mixed ? 'Mixed' : '');
     };
     const setDisabled = field.setDisabled;
     field.setDisabled = (disabled) => {

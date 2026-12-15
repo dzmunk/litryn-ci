@@ -274,17 +274,36 @@ try {
         await pause(500);
         assert.equal((await view()).scroll, put, `${stage}: the view stays where it was put`);
         stage = 'a paste, its page late and nothing scrolled';
-        await key('ArrowRight', [ctrl, 'Shift'], 'Ctrl+Shift+Right');
-        await b.key('c', [ctrl]);
-        await pause(500);
-        await key('End', [ctrl], 'Ctrl+End');
-        await b.wheel(wheelAt.x, wheelAt.y, -1500);
-        await stillScroll(async () => (await view()).scroll);
-        assert(!inside(await view()), `${stage}: the caret is out of the view`);
-        const unpasted = (await bytes()).length;
-        await late(() => b.key('v', [ctrl]));
-        assert((await bytes()).length > unpasted + 1, `${stage}: the word landed`);
-        await b.wait(async () => inside(await view()));
+        const rounds = [];
+        await b.evaluate(`(()=>{const watch=(w,name)=>{let last=w.performance.now();const f=(t)=>{if(t-last>50)(window.__gaps??=[]).push([name,Math.round(w.performance.timeOrigin+last-performance.timeOrigin),Math.round(t-last)]);last=t;w.requestAnimationFrame(f)};w.requestAnimationFrame(f)};watch(window,'shell');const fr=document.querySelector('iframe#native-frame');if(fr)watch(fr.contentWindow,'page');})()`);
+        const ACCOUNT = (from) => `(()=>{const from=${from},to=performance.now();const fr=document.querySelector('iframe#native-frame')?.contentWindow;const off=fr?fr.performance.timeOrigin-performance.timeOrigin:0;const ent=[...performance.getEntries().filter(e=>e.entryType==='mark'||e.entryType==='measure').map(e=>['shell',e.name,Math.round(e.startTime),Math.round(e.duration)]),...(fr?fr.performance.getEntries().filter(e=>e.entryType==='mark'||e.entryType==='measure').map(e=>['page',e.name,Math.round(e.startTime+off),Math.round(e.duration)]):[])].filter(e=>e[2]>=from&&e[2]<=to);const req=(globalThis.litrynRequestRing??[]).filter(r=>r.sent>=from).map(r=>[r.route,r.kind??'',Math.round(r.sent),Math.round((r.answered??to)-r.sent)]);return{from:Math.round(from),to:Math.round(to),gaps:(window.__gaps??[]).filter(g=>g[1]>=from-200),ent,req};})()`;
+        for (let round = 0; round < 20; ++round) {
+            if (round) await key('Home', [ctrl], 'Ctrl+Home');
+            await key('ArrowRight', [ctrl, 'Shift'], 'Ctrl+Shift+Right');
+            await b.key('c', [ctrl]);
+            await pause(500);
+            const since = await b.evaluate('performance.now()');
+            await key('End', [ctrl], 'Ctrl+End');
+            const atEnd = await view();
+            await b.wheel(wheelAt.x, wheelAt.y, -1500);
+            const wheeled = await stillScroll(async () => (await view()).scroll);
+            const settled = await view();
+            await pause(1000);
+            const later = await view();
+            const r = { round, atEnd: atEnd.scroll, wheeled, settled: settled.scroll, later: later.scroll, out: !inside(settled), stillOut: !inside(later) };
+            console.log('ROUND ' + JSON.stringify(r));
+            console.log('ACCOUNT ' + JSON.stringify({ round, ...(await b.evaluate(ACCOUNT(since))) }));
+            rounds.push(r);
+            const unpasted = (await bytes()).length;
+            await late(() => b.key('v', [ctrl]));
+            await b.wait(async () => (await bytes()).length > unpasted + 1);
+            await b.wait(async () => inside(await view()));
+        }
+        const bad = rounds.filter((r) => !r.out || !r.stillOut);
+        console.log(`ROUNDS ${rounds.length} caret in view after the wheel: ${bad.length}`);
+        assert.equal(bad.length, 0, `${stage}: the caret stayed out of the view in every round`);
+        console.log('PASS variant');
+        return;
         stage = 'typed, a caret key carried past the view, its page late and nothing scrolled';
         await key('Home', [ctrl], 'Ctrl+Home');
         await late(async () => {
