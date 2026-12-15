@@ -116,13 +116,14 @@ the worker's decoder's (`app/editor_worker.c`) and the host's encoder's
 `apps/editor/src/protocol.ts` validates browser types and authority fields, and
 `tests/editor_wire.mjs` holds independent literal-offset fixtures.
 
-Each body follows a four-byte big-endian length. A request header is nine big-endian u64 words (72
-bytes), a response header 252 (2,016 bytes). The request header's last word says where the page
-looks: the last page in the preview's viewport plus one, 0 when not stated. The page measures it once
-a frame after a scroll, a resize, a change of scale or an installation (`litrynViewportEnd`), every
-request carries it (JSON `viewport`; the host keeps the writer's last one for the worker requests that
-follow), and it is outside every replay identity. Every request names a closed operation and a document
-capability; a mutation also needs the writer lease, an increasing sequence, an operation identity
+Each body follows a four-byte big-endian length. A request header is ten big-endian u64 words (80
+bytes), a response header 255 (2,040 bytes). The request header's last two words say where the page
+looks: the preview's viewport's first page and its last plus one, 0 when not stated. The page
+measures them once a frame after a scroll, a resize, a change of scale or an installation
+(`litrynViewport`; a document not shown yet opens at its first page, so `[0, 1]`), every request
+carries them (JSON `viewport`, `[first, end]`; the host keeps the writer's last ones for the worker
+requests that follow), and they are outside every replay identity. Every request names a closed
+operation and a document capability; a mutation also needs the writer lease, an increasing sequence, an operation identity
 and the expected revision (decimal strings in JSON). Its replay identity includes `typing` ([Typing
 and Undo](#typing-and-undo)) and `source_format` (`sourceFormat`: 0 readable, 1 compact, admitted
 only for frame and page creation and fitting, graphic and image edits, page tree actions, style
@@ -563,11 +564,14 @@ Ctrl+Home and Ctrl+End, PageUp and PageDown, Shift extending), a carried one onc
 typed on the page (text, Enter, Backspace, Delete), Undo and Redo, Find and Show on Page scroll the
 page's own window the least that shows the caret, or a selection's moving end, with about two lines
 round it, across pages and at any zoom; PageDown and PageUp move it about a view's height by lines,
-the view going with it. A move that reaches a page still pending (PUBLISHING "Pending pages"):
-Ctrl+Home, Ctrl+End or Ctrl+A whose story's edge may stand on one, or PageUp and PageDown whose
-view's worth of lines goes on to one, is handed to the editor, which completes every page and then
-makes it, so the caret is placed only on an exact page; what is typed after it lands after it, and
-a press of the pointer drops it.
+the view going with it. The caret is placed only on an exact page, so a key that reaches a page
+still pending (PUBLISHING "Pending pages") is handed to the editor, which completes every page and
+then makes the move or deletion. These are Ctrl+Home, Ctrl+End and Ctrl+A when the story's edge may
+stand on such a page, PageUp and PageDown when their view's worth of lines goes on to one, an arrow
+or a deletion that passes one, and Right onto the end of a line whose next line stands on one. What
+is typed after such a key lands after it, and a press of the pointer drops it. A press on a pending
+page waits in the same way, and what is typed after it lands where it puts the caret. PageDown and
+PageUp keep their column across the completion.
 A page that lands late undoes nothing the person did since. What puts in, takes out, joins or moves
 content (typing, Paste, Cut, Delete, inserting an object, a note, a page or a break, Merge Table
 Cells, Undo and Redo), moves the caret or shows a place (Find, an outline entry, Show on Page)
