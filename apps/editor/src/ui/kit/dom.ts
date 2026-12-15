@@ -23,6 +23,17 @@ export const make = <K extends keyof HTMLElementTagNameMap>(
     return e;
 };
 
+/** Sets `name` on `element` to `value`, writing only when it changes: a redraw that shows the same
+ * leaves the element, and what styles it, untouched. */
+export function setAttribute(element: Element, name: string, value: string) {
+    if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+}
+
+/** Shows or hides `element`, writing `hidden` only when it changes. */
+export function setHidden(element: HTMLElement, hidden: boolean) {
+    if (element.hidden !== hidden) element.hidden = hidden;
+}
+
 /** Sets or clears a boolean state attribute (`data-mixed`, `data-error`, …). */
 export const flag = (element: HTMLElement, name: string, on: boolean) =>
     element.toggleAttribute(`data-${name}`, on);
@@ -36,4 +47,21 @@ export function whenShown(element: HTMLElement, then: () => void) {
         then();
     });
     watch.observe(element);
+}
+
+/** Disables `control` with `apply`, except that a control with the focus is disabled only once it
+ * is left: disabling it would drop the focus and what is being entered (a field never goes
+ * disabled under the person mid-edit). Returns the setter. */
+export function focusSafeDisable(
+    control: HTMLElement & { disabled: boolean },
+    apply: (disabled: boolean) => void,
+) {
+    let wanted = control.disabled;
+    control.addEventListener('focusout', () => {
+        if (wanted && !control.disabled) apply(true);
+    });
+    return (disabled: boolean) => {
+        wanted = disabled;
+        if (!disabled || !control.contains(document.activeElement)) apply(disabled);
+    };
 }

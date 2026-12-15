@@ -1,10 +1,10 @@
 {
     "bytes-native": {
-        "html": 185344,
-        "script": 960512,
-        "style": 52224,
+        "html": 64512,
+        "script": 866304,
+        "style": 47104,
         "fonts": 96256,
-        "total": 1230848
+        "total": 1072128
     },
     "requests-native": {
         "script": 2
@@ -22,11 +22,11 @@
         "repeatEditableMs": 1600
     },
     "bytes-wasm": {
-        "html": 12288,
-        "script": 260096,
-        "style": 8704,
+        "html": 8192,
+        "script": 242192,
+        "style": 8192,
         "fonts": 96256,
-        "total": 370672
+        "total": 351232
     },
     "requests-wasm": {
         "script": 2
