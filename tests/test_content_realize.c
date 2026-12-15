@@ -1279,7 +1279,7 @@ static bool headings(void)
                 CHECK(litryn_typography_get_context(items.typography, items.paragraphs[1].context,
                                                     &context) == LITRYN_OK);
                 CHECK(context.values->weight == LITRYN_TYPOGRAPHY_BOLD);
-                const litryn_u64 n[] = {5, 5, 25}, d[] = {18, 24, 144};
+                const litryn_u64 n[] = {5, 25, 11}, d[] = {24, 144, 72};
                 CHECK(context.values->font_size.absolute.numerator == n[level - 1] &&
                       context.values->font_size.absolute.denominator == d[level - 1]);
             }

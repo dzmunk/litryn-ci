@@ -12,6 +12,8 @@ import { carrySourceTail, nativePatch } from './source_queue';
 function forget({ state, deps }: Session) {
     state.renderSchedule.reset();
     state.wantedRender = false;
+    state.unjoined = null;
+    state.unanswered = null;
     delete deps.stageTiming.command;
     delete deps.stageTiming.render;
     delete deps.stageTiming.frame;
@@ -108,6 +110,7 @@ export function adopt(s: Session, next: Snapshot, replaceSource = false, acknowl
         } catch (error) {
             // The source shown and the session's can no longer be joined: the text is kept.
             fault(error);
+            state.unjoined ??= previous;
             disconnect(s, say('session.lost-text-kept'));
             return;
         }

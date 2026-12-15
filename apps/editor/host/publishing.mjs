@@ -4,6 +4,20 @@ import { RECORD } from './protocol_constants.mjs';
 // The most columns a frame, a paginate, a span or a split holds: any count an unsigned 32-bit
 // word holds, but its last (LANGUAGE §12 "Limits").
 export const MOST_COLUMNS = 4294967294;
+// The built-in colours (LANGUAGE §3 "Names"), in the order a box's paint numbers them.
+export const BUILT_IN_PAINTS = [
+    'black',
+    'white',
+    'paper',
+    'registration',
+    'red',
+    'green',
+    'blue',
+    'cyan',
+    'magenta',
+    'yellow',
+    'gray',
+];
 const NONE = (1n << 64n) - 1n;
 const invalid = () => {
     throw Error('Invalid native publishing graph');
@@ -768,16 +782,15 @@ export function decodePublishing(bytes, sourceLength) {
             },
         });
     }
-    const BUILT_IN = ['black', 'white', 'paper', 'registration'];
     const nodePaint = (at) => {
-        const n = bounded(at, 5 + values);
+        const n = bounded(at, 1 + BUILT_IN_PAINTS.length + values);
         return n === 0
             ? { kind: 'none' }
             : n === 1
               ? { kind: 'written' }
-              : n < 6
-                ? { kind: 'named', name: BUILT_IN[n - 2] }
-                : { kind: 'named', value: n - 6 };
+              : n < 2 + BUILT_IN_PAINTS.length
+                ? { kind: 'named', name: BUILT_IN_PAINTS[n - 2] }
+                : { kind: 'named', value: n - 2 - BUILT_IN_PAINTS.length };
     };
     // A box's stroke by edge (LANGUAGE §12), top, right, bottom and left: how each edge is
     // written, its paint, and its width when it paints; null when its stroke is not by edge.

@@ -491,7 +491,7 @@ static bool paintless_lines(void)
     const bool drawn =
         compare("paintless", RULED(""), "\\block(stroke: (width: 3pt)){Boxed.}\n\n\\gen",
                 "doc.table{stroke = {top = {width = 2 * pt}, bottom = 'bold'}, row_rule = {dash = "
-                "{2 * pt}}, body = {doc.row{body = {'a', 'b'}}, doc.row{body = {doc.cell{stroke = "
+                "2 * pt}, body = {doc.row{body = {'a', 'b'}}, doc.row{body = {doc.cell{stroke = "
                 "{width = 2 * pt}, body = 'c'}, 'd'}}}}",
                 "Before.", "After.", "s", 0);
     declarations = LINED("paint: black, ");

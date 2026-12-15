@@ -11,7 +11,7 @@ import { objectByKey, objectChange, type CanvasObject } from './edits/object_cha
 import { createCanvasOverlay, type CanvasContext, type CanvasTool } from './ui/canvas/overlay';
 import { $ } from './dom';
 import { whenShown } from './ui/kit/dom';
-import { colorOf, paintOf } from './edits/paint_values';
+import { colorOf, paintOf, releaseColours } from './edits/paint_values';
 import {
     carryDrafts,
     clearDrafts,
@@ -139,8 +139,8 @@ function paintChoices(
     if (lead) option('', lead);
     option('none', 'None');
     if (paint?.kind === 'written') option('', 'As written in Source');
-    const builtin = ['black', 'white', 'paper', 'registration'];
-    for (const name of builtin) option(name);
+    for (const name of ['black', 'white', 'paper', 'registration']) option(name);
+    for (const { id } of releaseColours(graph?.values ?? [])) option(id);
     for (const v of graph?.values ?? []) if (colorOf(v.spelled) || paintOf(v.spelled)) option(v.id);
     select.value =
         !paint || paint.kind === 'none'
@@ -2150,6 +2150,7 @@ export function createPublishing(
             ...named,
             { id: 'black', paint: 'rgb(0 0 0)' },
             { id: 'white', paint: 'rgb(255 255 255)' },
+            ...releaseColours(graph?.values ?? []),
         ];
         $('publishing-graphic-swatches').replaceChildren(
             ...all.map(({ id, paint }) => {

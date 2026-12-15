@@ -42,13 +42,12 @@ litryn_result litryn_typography_named_box_record(builder *b, litryn_authored_han
     return LITRYN_OK;
 }
 
-/* A record of named parts, each a length, merging by part with zero: `inset` (top, right, bottom,
- * left) and `corner` (top-left, top-right, bottom-right, bottom-left); one length is every part. An
- * unknown or repeated part is located at its binding. */
+/* A record of named parts, each a length, merging by part with what `out` holds: `inset` (top,
+ * right, bottom, left) and `corner` (top-left, top-right, bottom-right, bottom-left); one length is
+ * every part. An unknown or repeated part is located at its binding. */
 litryn_result litryn_typography_box_parts(builder *b, litryn_authored_handle h,
                                           const char *const parts[4], litryn_quantity_length out[4])
 {
-    const litryn_quantity_length zero = {.absolute = {0, 1, false}, .em = {0, 1, false}};
     TRY(litryn_typography_named_box_record(b, h, &h));
     litryn_authored_node_info n;
     TRY(litryn_authored_result_node(b->request->authored, h, &n));
@@ -58,7 +57,6 @@ litryn_result litryn_typography_box_parts(builder *b, litryn_authored_handle h,
         out[1] = out[2] = out[3] = out[0];
         return LITRYN_OK;
     }
-    out[0] = out[1] = out[2] = out[3] = zero;
     unsigned written = 0;
     for (size_t i = 0; i < n.entry_count && !litryn_typography_box_refused(b); ++i)
     {
@@ -367,8 +365,40 @@ static litryn_result box_leave(builder *b, box_scope *scope, unsigned k, litryn_
 
 static litryn_result box_width(builder *b, litryn_authored_handle h, litryn_paragraph_box *out);
 
-litryn_result litryn_typography_box_read_with(builder *b, const shape *s, const native_box *own,
-                                              litryn_paragraph_box *out)
+/* Edge k's line where a built-in look draws one: `width` in inches, black, the default line. */
+static void look_edge(litryn_paragraph_box *box, unsigned k, litryn_quantity_rational width)
+{
+    litryn_publishing_stroke_edge *edge = &box->edges.edge[k];
+    edge->line.painted = true;
+    litryn_color_builtin("black", &edge->line.rgb, &edge->line.ink);
+    edge->line.width = (litryn_quantity_length){.absolute = width, .em = {0, 1, false}};
+    box->edges.written |= (unsigned char)(1u << k);
+    box->paint.paints |= LITRYN_PUBLISHING_STROKED;
+    box->edged = true;
+}
+
+/* The edges a built-in look draws that nothing written names: all of them without a stroke, those
+ * an edge record leaves out. A line for the whole box names every edge. */
+static void look_edges(litryn_paragraph_box *box, litryn_typography_box_look look, bool written)
+{
+    const bool table = look == LITRYN_TYPOGRAPHY_BOX_TABLE;
+    if ((!table && look != LITRYN_TYPOGRAPHY_BOX_HEADER) || (written && !box->edged))
+    {
+        return;
+    }
+    for (unsigned k = table ? 0 : 2; k < 4; k += 2)
+    {
+        if (!(box->edges.written & (1u << k)))
+        {
+            look_edge(box, k, (litryn_quantity_rational){1, table ? 72 : 144, false});
+        }
+    }
+}
+
+litryn_result litryn_typography_box_read(builder *b, const shape *s, const native_box *own,
+                                         litryn_typography_box_look look,
+                                         const litryn_quantity_length inset[4],
+                                         litryn_paragraph_box *out)
 {
     static const char *const corners[4] = {"top-left", "top-right", "bottom-right", "bottom-left"};
     static const char *const sides[4] = {"top", "right", "bottom", "left"};
@@ -389,6 +419,10 @@ litryn_result litryn_typography_box_read_with(builder *b, const shape *s, const 
         .parts = {.corner = {.corner = {.radius = {zero, zero, zero, zero}}}},
         .inset = {zero, zero, zero, zero},
         .width = zero};
+    if (inset)
+    {
+        memcpy(out->inset, inset, sizeof(out->inset));
+    }
     const litryn_authored_handle *v = s->box;
     const unsigned mine = own ? own->set : 0;
     const unsigned set = s->box_set | mine;
@@ -435,6 +469,10 @@ litryn_result litryn_typography_box_read_with(builder *b, const shape *s, const 
             TRY(box_leave(b, &scope, LITRYN_PUBLISHING_BOX_STROKE, out, read));
         }
     }
+    if (!litryn_typography_box_refused(b))
+    {
+        look_edges(out, look, (set & (1u << LITRYN_PUBLISHING_BOX_STROKE)) != 0);
+    }
     if (!litryn_typography_box_refused(b) && (set & (1u << LITRYN_PUBLISHING_BOX_CORNER)))
     {
         out->parts.corner.corner.form = 1;
@@ -451,6 +489,18 @@ litryn_result litryn_typography_box_read_with(builder *b, const shape *s, const 
             const litryn_result read = litryn_typography_box_parts(
                 b, v[LITRYN_PUBLISHING_BOX_CORNER], corners, out->parts.corner.corner.radius);
             TRY(box_leave(b, &scope, LITRYN_PUBLISHING_BOX_CORNER, out, read));
+        }
+    }
+    for (unsigned k = 0; look == LITRYN_TYPOGRAPHY_BOX_PARAGRAPH && k < 4; ++k)
+    {
+        /* A paragraph's box stands 4pt off its text where it paints: at every edge of a fill, at
+         * each edge a stroke draws (LANGUAGE "Built-in looks"). */
+        const bool drawn = out->edged
+                               ? (out->edges.written & (1u << k)) && out->edges.edge[k].line.painted
+                               : (out->paint.paints & LITRYN_PUBLISHING_STROKED) != 0;
+        if (drawn || (out->paint.paints & LITRYN_PUBLISHING_FILLED))
+        {
+            out->inset[k].absolute = (litryn_quantity_rational){1, 18, false};
         }
     }
     if (!litryn_typography_box_refused(b) && (set & (1u << LITRYN_PUBLISHING_BOX_INSET)))
@@ -508,11 +558,6 @@ static litryn_result box_width(builder *b, litryn_authored_handle h, litryn_para
         TRY(litryn_typography_box_length(b, h, true, &out->width));
     }
     return LITRYN_OK;
-}
-
-litryn_result litryn_typography_box_read(builder *b, const shape *s, litryn_paragraph_box *out)
-{
-    return litryn_typography_box_read_with(b, s, NULL, out);
 }
 
 /* A footnote area's box (LANGUAGE "Notes"): the rule its text owner's `footnote-rule:` draws
@@ -682,9 +727,12 @@ static litryn_result native_paint(builder *b, const native_option *o, const char
         const litryn_publishing_value *v = litryn_typography_graph_value(&view, name, strlen(name));
         if (!v)
         {
-            return litryn_typography_native_refuse(b, LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE);
+            if (!litryn_color_release(name, &color, &printed))
+            {
+                return litryn_typography_native_refuse(b, LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE);
+            }
         }
-        if (v->kind == LITRYN_PUBLISHING_VALUE_GRADIENT)
+        else if (v->kind == LITRYN_PUBLISHING_VALUE_GRADIENT)
         {
             /* The graph's gradient, held in the store's lists. */
             *gradient = v->gradient;
@@ -711,7 +759,7 @@ static litryn_result native_paint(builder *b, const native_option *o, const char
 }
 
 /* A line's dash at `key.dash.1`, `key.dash.2`… up to the first missing, at most `below` of them,
- * each counted in *read, held in the store's lists. */
+ * or one length at `key.dash`, each counted in *read, held in the store's lists. */
 static litryn_result native_dash(builder *b, const native_option *o, const char *key, size_t below,
                                  size_t *read, litryn_line_value *line)
 {
@@ -726,7 +774,11 @@ static litryn_result native_dash(builder *b, const native_option *o, const char 
         (void)snprintf(path, sizeof(path), "%s.dash.%zu", key, k + 1);
         if (!litryn_typography_native_find(o, path, &s))
         {
-            break;
+            (void)snprintf(path, sizeof(path), "%s.dash", key);
+            if (k || !litryn_typography_native_find(o, path, &s))
+            {
+                break;
+            }
         }
         litryn_quantity_length length;
         status = litryn_typography_native_length(b, &s, true, &length);
@@ -914,13 +966,12 @@ static litryn_result native_edges(builder *b, const native_option *o, const char
     return LITRYN_OK;
 }
 
-/* Named parts each a length, merging with zero, or one length for every part
+/* Named parts each a length, merging with what `out` holds, or one length for every part
  * (litryn_typography_box_parts). */
 litryn_result litryn_typography_native_parts(builder *b, const native_option *o, const char *key,
                                              const char *const parts[4],
                                              litryn_quantity_length out[4])
 {
-    const litryn_quantity_length zero = {.absolute = {0, 1, false}, .em = {0, 1, false}};
     litryn_content_setting s;
     if (litryn_typography_native_find(o, key, &s))
     {
@@ -928,7 +979,6 @@ litryn_result litryn_typography_native_parts(builder *b, const native_option *o,
         out[1] = out[2] = out[3] = out[0];
         return LITRYN_OK;
     }
-    out[0] = out[1] = out[2] = out[3] = zero;
     for (size_t k = 0; k < 4 && !litryn_typography_box_refused(b); ++k)
     {
         char path[LITRYN_CONTENT_SETTING_KEY_BYTES + 16];

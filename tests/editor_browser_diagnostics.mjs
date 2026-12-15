@@ -174,8 +174,7 @@ export function browserDiagnostics(child, profile) {
                 reason: p.reason ? redactBrowserText(p.reason) : undefined,
             });
         },
-        // `extra` adds what the page itself kept, such as its requests.
-        report(error, socket, extra = {}) {
+        report(error, socket) {
             if (reported) return reported;
             reported = (async () => {
                 const [targets, version, protocol, http, status, resources] = await Promise.all([
@@ -206,7 +205,6 @@ export function browserDiagnostics(child, profile) {
                             resources,
                             stderr: redactBrowserText(stderr),
                             history,
-                            ...JSON.parse(redactBrowserText(JSON.stringify(extra))),
                         },
                     }),
                 );

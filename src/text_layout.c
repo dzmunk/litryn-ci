@@ -2271,7 +2271,8 @@ static litryn_result frame_setup(frame_composition *f, const litryn_linebreak_re
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if ((input->row_roles || input->row_spans || input->cell_turns) && !input->cells)
+    if ((input->row_roles || input->row_spans || input->cell_turns || input->table_spaces) &&
+        !input->cells)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -2326,6 +2327,7 @@ static litryn_result frame_setup(frame_composition *f, const litryn_linebreak_re
     f->flow.cell_measures = f->measures;
     f->flow.cells = input->cells;
     f->flow.row_heights = input->row_heights;
+    f->flow.table_spaces = input->table_spaces;
     f->flow.cell_count = input->cells ? f->paragraphs : 0;
     f->flow.row_roles = input->row_roles;
     f->flow.opens_page = input->opens_page;
@@ -5440,6 +5442,9 @@ shaping:
             .local_paragraph = q->local_paragraph,
             .local_count = q->local_count,
             .local_was = q->local_was,
+            .hold = q->hold,
+            .hold_paragraph = q->hold_paragraph,
+            .hold_measure = q->hold_measure,
             .flow = q->frames ? &frames.flow : NULL,
             .line_oriented = frames.line_oriented,
             .observe_work = q->observe_optimizer,
@@ -5617,6 +5622,12 @@ shaping:
                 r.refusal = LITRYN_TEXT_LAYOUT_REFUSAL_WRAP_ANCHOR;
                 r.logical_start = context.shaped.paragraphs[optimized.paragraph].logical_start;
             }
+            goto cleanup;
+        }
+        r.flow_measure = optimized.flow_measure;
+        if (q->hold && !optimized.held)
+        {
+            r.placement_stopped = true;
             goto cleanup;
         }
         litryn_paragraph_optimizer_view view;
@@ -6115,6 +6126,7 @@ shaping:
             .opens_page = q->frames->opens_page,
             .cells = q->frames->cells,
             .row_heights = q->frames->row_heights,
+            .table_spaces = q->frames->table_spaces,
             .row_roles = q->frames->row_roles,
             .row_spans = q->frames->row_spans,
             .cell_measures = frames.flow.cell_measures,

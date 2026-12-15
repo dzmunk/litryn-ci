@@ -12,6 +12,7 @@ import {
     newDocument,
     reconnect,
     render,
+    savingCommand,
 } from './document_commands';
 import type { Availability, CommandContext, CommandSpec } from './registry';
 import { canvasViewSpecs } from './canvas_view_specs';
@@ -124,13 +125,13 @@ const fileSpecs: readonly CommandSpec[] = [
         shows: false,
         menuTest: 'file.examples',
     }),
-    command('file.save', 'Save', ({ services }) => services.files.save(false, false), {
+    savingCommand('file.save', 'Save', ({ services }) => services.files.save(false, false), {
         shows: false,
         keys: ['Ctrl+S'],
         menuTest: 'file.save-source',
         title: (state) => (state.session.saveAs ? 'Save As…' : 'Download Source'),
     }),
-    command(
+    savingCommand(
         'file.download-source',
         'Download Source',
         ({ services }) => services.files.save(true, false),
@@ -140,7 +141,7 @@ const fileSpecs: readonly CommandSpec[] = [
             hidden: (state) => !state.session.saveAs,
         },
     ),
-    command(
+    savingCommand(
         'file.save-project',
         'Download Project',
         ({ services }) => services.files.save(true, true),

@@ -1616,6 +1616,58 @@ litryn_result litryn_typography_caption_separator(builder *b, litryn_authored_ha
     return LITRYN_OK;
 }
 
+/* Whether `caption` is the first part of its figure's or table's `body`, whose admission left only
+ * layout whitespace beside its parts. */
+static litryn_result leads(builder *b, litryn_authored_handle body, litryn_authored_handle caption,
+                           bool *found, bool *first)
+{
+    litryn_authored_node_info info;
+    TRY(litryn_authored_result_node(b->request->authored, body, &info));
+    for (size_t i = 0; i < info.child_count && !*found; ++i)
+    {
+        litryn_authored_handle child;
+        litryn_authored_node_info c;
+        TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, 1));
+        TRY(litryn_authored_result_child(b->request->authored, body, i, &child));
+        TRY(litryn_authored_result_node(b->request->authored, child, &c));
+        if (c.kind == LITRYN_AUTHORED_PARAGRAPH)
+        {
+            TRY(leads(b, child, caption, found, first));
+        }
+        else if (c.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION &&
+                 !litryn_publishing_omits(b->request->publishing, child))
+        {
+            *found = true;
+            *first = litryn_authored_handle_equal(child, caption);
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* Whether a caption stands above its figure's picture or its table's rows. */
+static litryn_result caption_leads(builder *b, const litryn_semantic_index *index,
+                                   const litryn_semantic_entry *entry, bool *first)
+{
+    const litryn_semantic_entry *owner = NULL;
+    TRY(caption_owner(b, index, entry, &owner));
+    litryn_authored_node_info info = {0};
+    if (owner && litryn_authored_handle_is_valid(owner->node))
+    {
+        TRY(litryn_authored_result_node(b->request->authored, owner->node, &info));
+    }
+    bool found = false;
+    for (size_t i = 0; i < info.entry_count && !found; ++i)
+    {
+        litryn_authored_entry body;
+        TRY(litryn_authored_result_entry(b->request->authored, owner->node, i, &body));
+        if (body.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT)
+        {
+            TRY(leads(b, body.target, entry->node, &found, first));
+        }
+    }
+    return LITRYN_OK;
+}
+
 /* \\caption{inline}: the figure's paragraph, styled by the declared `caption` style, its label
  * and separator before its text. */
 litryn_result litryn_typography_collect_caption(builder *b, litryn_authored_handle node, shape *out)
@@ -1630,6 +1682,7 @@ litryn_result litryn_typography_collect_caption(builder *b, litryn_authored_hand
     }
     out->own_style = values[0];
     out->style = out->paragraph = true;
+    bool above = false;
     const litryn_semantic_index *index = index_of(b);
     const litryn_semantic_entry *entry = index ? litryn_semantic_find_node(index, node) : NULL;
     if (entry)
@@ -1661,9 +1714,11 @@ litryn_result litryn_typography_collect_caption(builder *b, litryn_authored_hand
         {
             return LITRYN_OK;
         }
+        TRY(caption_leads(b, index, entry, &above));
     }
     TRY(litryn_typography_collect_for(b, "caption", 0, "", node, out->own_style,
                                       &out->paragraph_defaults, &out->paragraph_style, NULL));
+    litryn_typography_space_look(&out->paragraph_defaults, 12, above ? 12 : 6);
     return LITRYN_OK;
 }
 

@@ -438,44 +438,6 @@ nothing, and a write accepted before the selection changed is reported as copied
 shows the wrapper on and refuses removing it, as a scope's own `font-weight` or `italic` does for
 Strong and Emphasis. Collapsed carets issue no format queries per keystroke.
 
-### A press that meets pending work
-
-One rule holds for a press on the page while earlier work is pending: an object's or a Crop
-handle, a drawing tool's press, and a press in a story's text.
-
-- **Order.** A press takes effect after everything the person did before it (typed keys still
-  landing, a command in its turn) and before everything after it. Keys typed after a press never
-  drop it: they wait for it and act where it put the caret or selection.
-- **What starts at once.** The busy mark and what the pointer does. While the canvas stands on the
-  current graph, which a read in flight leaves as it is, the gesture starts too: capture, its drag
-  feedback, and its transaction queued behind the read. Otherwise (a publication on its way, typed
-  input still waiting, composition) nothing is drawn: the press only keeps the pointer's path, or
-  its place in the text.
-- **What waits.** The press's effect on the document: the caret placed, the selection made, the
-  object's transaction. It waits for earlier input to land, for a read to end and for a publication
-  on its way. A read alone never ends a press.
-- **Identity.** A press in text is a place in the text, followed through each edit; an object's is
-  its key, an `#N` object only in a graph of the same tree shape. A new graph or publication is what
-  takes a waiting press: still down, the gesture goes on from where it was pressed; released, it is
-  committed once, there.
-- **The pointer, wherever it goes.** A waiting press hears its pointer on the page and around it,
-  not only on the handle it was pressed on, which may be drawn anew before the press is taken: a
-  release anywhere, even on the new handle, is the press's. A press taken still down is followed the
-  same way, since its new handle may not hold the pointer (a browser may refuse it to a handle on a
-  page frame that replaced the one pressed, or drawn anew on the same page, as Firefox does, or take
-  it back, as Chrome does on a new page frame): a move with the button down goes on, its release
-  commits there, and a move with no button or another press commits it where the pointer last went.
-  The handle losing the pointer ends nothing. One commit or none, never two.
-- **Ending.** Escape gives a waiting press up silently, and so does another tool the person chooses;
-  replacing the source or the document ends it. One whose object or text is gone, or that nothing
-  takes within ten seconds, is said on the canvas line, never dropped silently; what was typed after
-  a press in text that ended so is kept for recovery, never written elsewhere.
-
-The page's presses on objects, Crop handles and drawing tools follow this rule
-([PUBLISHING](PUBLISHING.md), `apps/editor/src/ui/canvas/waiting_press.ts`,
-`tests/editor_publishing_browser.mjs` `canvas-drag-held-*`). A press in a story's text is not yet
-held to it: that is the next change to text presses.
-
 ### One keyboard owner
 
 The page has one input field for its window's life, owning the keyboard while the person types: it
@@ -503,7 +465,8 @@ completion of pages an edit left pending (PUBLISHING "Pending pages"), which sta
 a paste, Enter, Backspace and Delete, over a selection too, wait for the page that work brings and
 land at its caret, while caret keys move the caret shown meanwhile. An edit made while a panel reads
 the page waits for that reading, and for other work on the same text that takes the session as it
-ends (files read for recovery, that completion). A command pressed on the page
+ends (files read for recovery, that completion); so do Copy and Cut, at each of their steps
+(`core/visual_gap.test.ts` presses every key there). A command pressed on the page
 that edits at the selection or steps history (a format, an insert, a paragraph kind, Undo and Redo,
 as keys or as the phone's own input events, Copy and Cut; `turn` in `commands/registry.ts`) and
 Ctrl+A take their turn among the keys (`core/visual_turns.ts`): a command runs once what was typed
@@ -525,7 +488,8 @@ placed, already in the source, so a phone's keyboard can read, correct and delet
 a real edit, once: added text typed at the caret, removed text Backspace per grapheme, a correction
 Backspace for what differs and the rest typed, in the field's order. The field empties when the
 caret moves other than by this keyboard, on losing focus and after a word deletion; an update out of
-step refuses visibly and empties it. A composition the page gives up writes nothing. The Firefox
+step refuses visibly and empties it. A composition the page gives up writes nothing,
+and says so unless Escape ended it. The Firefox
 textarea empties after each commit (`tests/editor_phone_keyboard_browser.mjs`).
 
 ### Composition and platform input
@@ -612,7 +576,9 @@ something else (a heading, a list, code), sets how it looks or a setting does on
 on the page, so Ctrl+B brings a scrolled view back and the toolbar's Bold leaves it. Each asks once,
 as it is pressed, however late its page lands, and a wheel, scrollbar or touch scroll or a zoom
 after it ends the asking (`litrynView` in `app/evaluated_preview.js`, `shows` in
-`commands/registry.ts`); a caret taken away (Escape, a press on no text, Document Settings) stays
+`commands/registry.ts`). A scroll the browser reports in the frame the asking began was made before
+it or by it, and a page frame that takes another's place stands where the editor put it: neither
+ends the asking; a caret taken away (Escape, a press on no text, Document Settings) stays
 away. Add Page shows the new page and Undo of an object the object, by the same rule; an object
 drawn or dropped on the page stands where the person looks and asks for nothing. Nothing else
 scrolls: the view stays where it was put until the person next asks, through the landing of what
@@ -880,8 +846,10 @@ dispatching only through the fresh, uniquely relocated caret of the uninterrupte
 coalesce into replacements of about 64 KiB (a larger paste is its own); deletion keys may join
 same-target adjacency edges into one range deletion; no source offsets or future stops are kept.
 Selection, pane, source, history or document changes, or a missing relocation, break the chain,
-keeping unsent intentions for recovery apart from acknowledged bytes. Composition and navigation
-during a continuation refuse. At most 256 events await dispatch.
+keeping unsent intentions for recovery apart from acknowledged bytes: Problems shows their text
+first, to copy, until the person dismisses it or opens another document, and no continuation begins
+before then. Composition and navigation during a continuation refuse. At most 256 events await
+dispatch.
 
 A page with transformed frames is ready once its revision's graph gives their matrices; until then a
 deletion waits for the exact caret, while typing and Enter need no frame. A key nothing can take, a
@@ -955,7 +923,22 @@ request and changes no source, history, publication, saved identity or file; New
 reconnect keeps it, Save As adopts the chosen file's name unless the person renamed meanwhile. Open
 validates bytes before replacement and runs no imported Lua without consent. Save As writes an exact
 revision-bound snapshot and says Saved only after a successful close; Download records an export,
-never a save. The local host serves only bounded capability routes with Host, Origin and CSP
+never a save.
+
+Save and Download of the source need no engine, and wait for nothing before they begin: the press
+is refused only while a character is being composed (`commands/document_commands.ts`). With the
+session well the file holds the session's own export, made once the keys typed on the page have
+been sent. When the connection is lost, or that and the export do not answer in ten seconds, the
+page writes the text it holds (`apps/editor/src/core/kept_source.ts`): the bytes the session last
+acknowledged with every edit Source shows since, so a byte no edit touched is the file's own. The
+message says so, and quotes or names what that text lacks: letters typed on the page that no reply
+confirmed, deletions and line breaks made there, a command whose answer was lost. Problems keeps
+those letters to copy, as it keeps typing that reached no place: while the engine may still answer
+they are marked not yet in the document and go by themselves once they land; if the session is lost
+first they stay, as for an engine that ended. The document stays unsaved, so leaving it asks first.
+A project is packed by the engine: it is refused then, naming the source's Save.
+
+The local host serves only bounded capability routes with Host, Origin and CSP
 protections and no browser-supplied paths. Rich visual paste, collapsed formatting state,
 cross-authority navigation and colour-managed commercial print are outside the editor; PDF/X-4 is
 its press format.
