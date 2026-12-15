@@ -1,0 +1,31 @@
+-- Drop caps: drop-cap: 3 on a paragraph's style sets its first letter three lines deep. The
+-- cap's top lines up with the first line's capitals and its foot with the third line's
+-- baseline; the first three lines start after it. drop-cap-letters takes more letters of the
+-- first word, and drop-cap-style names a style for them: its font, weight, colour and features
+-- (its size is the cap's own). The cap is ordinary text: type before it or delete it in the
+-- page and the next letter becomes the cap.
+\document(font-size: 11pt, leading: 14pt, space-after: 6pt, size: a5,
+  margin: 20mm)
+\style(capital, color: (r: 150, g: 40, b: 30), font-weight: 700)
+\style(opening, drop-cap: 3, drop-cap-style: capital)
+\style(chapter, drop-cap: 2, drop-cap-letters: 4)
+
+\paginate(story){
+\heading{The river at dawn}
+
+\block(opening){Once the mist lifts off the water, the river shows its whole length from
+the weir to the sea wall: the reed beds on the near bank, the willows bent over the ford, and
+far off the grey line of the estuary where the tide is already turning. Boats leave on the
+first of the ebb, and the gulls follow them out past the light.}
+
+The paragraphs after the opening are set as usual. A cap belongs to the paragraph whose
+style sets it, so a block of several paragraphs gives each its own.
+
+\block(chapter){When the tide comes back the whole estuary fills in less than an hour, and the
+mud flats that were full of wading birds become a broad sheet of moving water.}
+
+\block(opening){A short one.}
+
+The next paragraph starts below the cap, even when the paragraph with the cap is shorter than
+its lines.
+}

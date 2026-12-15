@@ -1,0 +1,170 @@
+{
+  "utf8proc": "2.12.0",
+  "commit": "79cdd5ab40c79afa559f689ffc13b76812dee1ac",
+  "unicode": "18.0.0",
+  "uax29_revision": 49,
+  "files": [
+    {
+      "path": "../../dependencies/utf8proc/utf8proc.c",
+      "url": "https://raw.githubusercontent.com/JuliaStrings/utf8proc/79cdd5ab40c79afa559f689ffc13b76812dee1ac/utf8proc.c",
+      "sha256": "f38438eb986ba7eedad0f2e820a70fae1aaf05197364ba0381a5e84775099ef8"
+    },
+    {
+      "path": "../../dependencies/utf8proc/utf8proc.h",
+      "url": "https://raw.githubusercontent.com/JuliaStrings/utf8proc/79cdd5ab40c79afa559f689ffc13b76812dee1ac/utf8proc.h",
+      "sha256": "08da85e820efaa3613500946c26b2dc427a07f76001ed7c16bc90f298b814c35"
+    },
+    {
+      "path": "../../dependencies/utf8proc/utf8proc_data.c",
+      "url": "https://raw.githubusercontent.com/JuliaStrings/utf8proc/79cdd5ab40c79afa559f689ffc13b76812dee1ac/utf8proc_data.c",
+      "sha256": "b4911d4162d216afa612317a9b981851e15d672f4d93b25f3a1eb986f8c0aedb"
+    },
+    {
+      "path": "../../dependencies/utf8proc/LICENSE.md",
+      "url": "https://raw.githubusercontent.com/JuliaStrings/utf8proc/79cdd5ab40c79afa559f689ffc13b76812dee1ac/LICENSE.md",
+      "sha256": "3b510150d34f248a221bb88e1d811238d6c6c18b51231822c42974c39bb07256"
+    },
+    {
+      "path": "data/ReadMe.txt",
+      "upstream_file": "ReadMe.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/ReadMe.txt",
+      "sha256": "b0ea442f29dee90584aacd3665a6e1ce87ffc917a4d31f34e1916d2d6f7f9205"
+    },
+    {
+      "path": "data/GraphemeBreakTest.txt",
+      "upstream_file": "auxiliary/GraphemeBreakTest.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/auxiliary/GraphemeBreakTest.txt",
+      "sha256": "b0cf047ee94485bbdc846de2b902f5f8a815f6b674f9d04223cddadd91c9df31"
+    },
+    {
+      "path": "data/GraphemeBreakProperty.txt",
+      "upstream_file": "auxiliary/GraphemeBreakProperty.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/auxiliary/GraphemeBreakProperty.txt",
+      "sha256": "0839dcb79e4ac639ecd538b1abf7c9d22e3f9dd265b7e182d33627aa4d75b45a"
+    },
+    {
+      "path": "data/emoji-data.txt",
+      "upstream_file": "emoji/emoji-data.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/emoji/emoji-data.txt",
+      "sha256": "80d00f8e616a0ef27fd6b8de3b758c06383b5d917e2977709578e68baf733bf1"
+    },
+    {
+      "path": "data/DerivedCoreProperties.txt",
+      "upstream_file": "DerivedCoreProperties.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/DerivedCoreProperties.txt",
+      "sha256": "09c928886a178fcafd93c29e4bd59073a058e5a100b716d425cb563ab50f68c9"
+    },
+    {
+      "path": "data/BidiTest.txt",
+      "upstream_file": "BidiTest.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/BidiTest.txt",
+      "sha256": "9af2f882a4ab50912e388f069a673b94eacd82fa6d07d20a3ff7f3c759e905aa"
+    },
+    {
+      "path": "data/BidiCharacterTest.txt",
+      "upstream_file": "BidiCharacterTest.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/BidiCharacterTest.txt",
+      "sha256": "045b24d2c8ab066951bd32fe8c6b4de34647f72b5b1c7df0265f24ab53573e01"
+    },
+    {
+      "path": "data/BidiBrackets.txt",
+      "upstream_file": "BidiBrackets.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/BidiBrackets.txt",
+      "sha256": "4b3b62e4a14b84ee752808c810c602534921c09a4a1bf78cfbee566d66c125b3"
+    },
+    {
+      "path": "data/BidiMirroring.txt",
+      "upstream_file": "BidiMirroring.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/BidiMirroring.txt",
+      "sha256": "cd54810ebf52f0e61a730c8b9cb25975de6c85f6d788a559b416afd548923fd6"
+    },
+    {
+      "path": "data/Scripts.txt",
+      "upstream_file": "Scripts.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/Scripts.txt",
+      "sha256": "0071fd81b6aeae25f6e8bce8efec3066a6476a91b49bdb2f52dc76e817862a6a"
+    },
+    {
+      "path": "data/PropertyValueAliases.txt",
+      "upstream_file": "PropertyValueAliases.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/PropertyValueAliases.txt",
+      "sha256": "06c4c8eaf7b0bf34abe73b113da1215bd784ac254d4c223600b90267caa4bbbd"
+    },
+    {
+      "path": "data/PropList.txt",
+      "upstream_file": "PropList.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/PropList.txt",
+      "sha256": "f438f532e8737bb8a2702126cdf9c4af5e357c58c7acf9d9eb2fc7c1a1d955d6"
+    },
+    {
+      "path": "data/DerivedBidiClass.txt",
+      "upstream_file": "extracted/DerivedBidiClass.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedBidiClass.txt",
+      "sha256": "d9e23222522551348ea1ccfbb4f62efbf98982afb95840f8959c08ed992c5607"
+    },
+    {
+      "path": "data/DerivedGeneralCategory.txt",
+      "upstream_file": "extracted/DerivedGeneralCategory.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedGeneralCategory.txt",
+      "sha256": "d6b151d2d40ee9b1876d26f417980f45ffae47b6055ccf7203cb31f07a030f94"
+    },
+    {
+      "path": "data/LICENSE.txt",
+      "url": "https://www.unicode.org/license.txt",
+      "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
+    },
+    {
+      "path": "data/LineBreak.txt",
+      "upstream_file": "LineBreak.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/LineBreak.txt",
+      "sha256": "ae8cf1970c73f3f1a12d77852df96c4b2b1723ca8b388e36bb5739250c6849de"
+    },
+    {
+      "path": "data/EastAsianWidth.txt",
+      "upstream_file": "EastAsianWidth.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/EastAsianWidth.txt",
+      "sha256": "a0cf29eacd00cfcaec4381c6b7c281685f18dbb4e7ff82b4076ccb342ca839aa"
+    },
+    {
+      "path": "data/LineBreakTest.txt",
+      "upstream_file": "auxiliary/LineBreakTest.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/auxiliary/LineBreakTest.txt",
+      "sha256": "fd9ff9eca411080085b41471bba79ae19d9db2e16924f9770b8509f1affd3f95"
+    },
+    {
+      "path": "data/WordBreakProperty.txt",
+      "upstream_file": "auxiliary/WordBreakProperty.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/auxiliary/WordBreakProperty.txt",
+      "sha256": "8dbfa17063e11084201f33c3e76d485d3b9166930c71db8e39ed1c9234171aec"
+    },
+    {
+      "path": "data/WordBreakTest.txt",
+      "upstream_file": "auxiliary/WordBreakTest.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/auxiliary/WordBreakTest.txt",
+      "sha256": "3dd70c071781276067c680d87303f60434adce7b067bd063194af374edad86a5"
+    },
+    {
+      "path": "data/SentenceBreakProperty.txt",
+      "upstream_file": "auxiliary/SentenceBreakProperty.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/auxiliary/SentenceBreakProperty.txt",
+      "sha256": "0ac10c9d6dca3b33ac695ff0968f26356465a51626950c463b3dce8fa07e61cc"
+    },
+    {
+      "path": "data/SentenceBreakTest.txt",
+      "upstream_file": "auxiliary/SentenceBreakTest.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/auxiliary/SentenceBreakTest.txt",
+      "sha256": "84ca7516e7bd1203ab7e8d888ae77f0a0af0a254d10e09a2847000588848885c"
+    }
+  ],
+  "grapheme_corpus": {
+    "vectors": 853,
+    "positions": 3061,
+    "nonbreaks": 661
+  },
+  "uax14_revision": 57,
+  "linebreak_corpus": {
+    "vectors": 19346,
+    "positions": 80131,
+    "allowed": 32021
+  }
+}
