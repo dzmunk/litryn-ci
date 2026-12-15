@@ -340,15 +340,15 @@ static bool publishing_contract(void)
     /* No flow declared: no flow record. One page owner, one frame node, one layer row; then the
      * identity's, the CMYK profile's and the hyphenation exceptions' six lengths, the document
      * layers' count, none declared, the baseline grid's increment and start (none), the size a
-     * page writing none takes (A4), the paper's colour (none) and the counts of artworks' inputs
-     * and of the values uses give them (none). */
+     * page writing none takes (A4), the paper's colour (none), the counts of artworks' inputs
+     * and of the values uses give them (none) and of the headers and footers written (none). */
     /* Each record is its names, a length and the bytes padded to eight, then its words: the page
      * `page`, the story `body`, the frame `frame`, the style `body-style` and its empty kind, the
      * page's owner `page`, the frame's node `frame` with no clip, mask or document layer; the
      * paper's colour has no name. */
     const size_t graph_size = 168 + (16 + 16 + 8 + 296) + (16 + 24) + (16 + 264) + (24 + 8 + 1216) +
                               (16 + 56) + (16 + 3 * 8 + 912) + 64 + 48 + 8 + 32 + 32 + (8 + 16) +
-                              16;
+                              16 + 8;
     CHECK(word(&c, 179) == graph_size);
     const size_t start = 4 + 2040 + (sizeof(source) - 1) * 2;
     CHECK(c.length == start + graph_size);
@@ -494,7 +494,8 @@ static litryn_u64 at_word(const unsigned char *bytes)
     return value;
 }
 
-/* A graph ends with artworks' inputs and the values uses give them: two counts,
+/* A graph ends with artworks' inputs and the values uses give them, then the headers and footers
+ * written (a count, none here): two counts,
  * then each input (its name, its artwork's owner row, kind with bit 8 for a required one, its
  * default as written) and each value (the use's node, the input's row, its bytes in source and
  * their text). */
@@ -519,7 +520,7 @@ static bool use_inputs_contract(void)
                                                 NULL, collect, &c));
     /* Each input's name is four bytes or fewer, its length and one padded word. */
     const size_t input = 16 + 144;
-    const size_t ending = 16 + 3 * input + 2 * 160;
+    const size_t ending = 16 + 3 * input + 2 * 160 + 8;
     CHECK(c.length > ending);
     const unsigned char *t = c.bytes + c.length - ending;
     CHECK(at_word(t) == 3 && at_word(t + 8) == 2);
@@ -609,7 +610,7 @@ static bool gradient_value(size_t stops, bool radial, const char *expected_start
     CHECK(at_word(words) ==
               (litryn_u64)(strstr(source, radial ? "\\radial" : "\\linear") - source) &&
           at_word(words + 16) == 0);
-    CHECK(c.length == (size_t)(words - bytes) + 152 + 48 + 8 + 32 + 32 + (8 + 16) + 16);
+    CHECK(c.length == (size_t)(words - bytes) + 152 + 48 + 8 + 32 + 32 + (8 + 16) + 16 + 8);
     litryn_editor_session_destroy(session);
     CHECK(!memory.live_count && !memory.metadata_error);
     free(bytes);

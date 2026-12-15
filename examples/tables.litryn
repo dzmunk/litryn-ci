@@ -11,8 +11,8 @@
 -- breaks between rows across columns and pages, and its header-rows and footer-rows repeat at
 -- the top and foot of every part. A \cell(row-span: n) stands beside the n rows it spans,
 -- which keep together; alternate-fill fills every other body row; span: all sets a table
--- across its frame's columns. \contents(\table) lists the tables by number and caption, and
--- with page-numbers: true each with its page. A \cell(rotation: 90deg) is turned to read upwards,
+-- across its frame's columns. \contents(\table) lists the tables by number and caption, each with
+-- its page. A \cell(rotation: 90deg) is turned to read upwards,
 -- its row as deep as its longest line, 270deg downwards and 180deg upside down; its text takes a
 -- caret turned with it, and a strike or an underline in it, or a picture in its line (a sized
 -- \group, in a body row), is drawn turned with its letters. Cell
@@ -120,7 +120,7 @@ After the table the text goes back to the page's two columns.
 
 \heading(level: 3){List of tables}
 
-\contents(\table, page-numbers: true)
+\contents(\table)
 }
 
 \artwork(barrier){

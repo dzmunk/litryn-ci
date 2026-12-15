@@ -68,7 +68,7 @@ const cases = [
     {
         name: 'unequal-frames',
         file: 'examples/publishing-stories.litryn',
-        sha256: 'c9e664592dc803efb2b2dded9ffd93af0240e63c6dd2a27ff001eab7f395a36e',
+        sha256: '2ec22729557cef702b4af2d6f018da5c77d613cad61c9f1c49b81e78992e6dc4',
         pages: 2,
         lines: 13,
     },

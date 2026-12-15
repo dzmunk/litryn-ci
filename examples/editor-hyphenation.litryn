@@ -1,4 +1,4 @@
-\document(align: justify, hyphenate: true)
+\document(align: justify)
 \paginate(text, width: 2.5in, height: 5in,
   margin: (top: 0.5in, right: 0.75in, bottom: 0.5in, left: 0.75in)){
 Some hyphenation

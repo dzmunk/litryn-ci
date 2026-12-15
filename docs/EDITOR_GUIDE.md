@@ -536,7 +536,7 @@ Open **Counters**.
 
 1. Figures read `Figure 1.1`, restarting at each chapter (`reset-at: \heading(level: 1)`);
    plates, `\figure(kind: plate)`, count apart as `Plate I`, `Plate II`. The two lists at the top
-   are `\contents(\figure(kind: plate), …)` and `\contents(\figure, …)`.
+   are `\contents(\figure(kind: plate))` and `\contents(\figure)`.
 2. Click in the item **Compare it with last week's.**: **Properties** shows **List**. Type `roman`
    in **Numbering** and press Enter: Source writes `numbering: roman` in the `\list` header and
    the items read i., ii., iii.
@@ -1108,15 +1108,15 @@ Rules: [\paginate](LANGUAGE.md#paginate), [continuation](PUBLISHING.md#continuat
 #### Page settings
 
 Open **Page settings**: `\document(size: a5, margin: (…), paper: cream, slug: (bottom: 12mm),
-decorations: (first: band, rest: folio))` is said once, and each page producer says only what
-differs.
+decorations: (first: band), footer: (first: none, rest: {Page \page-number}))` is said once, and
+each page producer says only what differs.
 
-1. The essay says nothing about its pages: its first page has the band, its second the folio. The
-   notes give a wider left margin, two columns and their own `rest:` folio, *Notes, page N*; their
-   first page keeps the document's band.
-2. The back page names no paper, so it is A5. Its fill is `area: bleed`, its colophon
-   `area: margins`, boxes of the page that follow the paper; the job line below it stands in the
-   slug.
+1. The essay says nothing about its pages: its first page has the band, its second the footer. The
+   notes give a wider left margin, two columns and their own `rest:` footer, *Notes, page N*; their
+   first page keeps the document's band and no footer.
+2. The back page names no paper, so it is A5, and `footer: none` leaves its number off. Its fill
+   is `area: bleed`, its colophon `area: margins`, boxes of the page that follow the paper; the job
+   line below it stands in the slug.
 3. Click a `notes` page in Pages: Properties shows **Pages of paginate**. Type `1.5in` in **Left
    margin** and press Enter: Source changes only the `left:` entry of the notes' margin. Choose
    **A4** in **Paper**: the notes gain `size:a4` and only their pages turn A4; **None** takes it
@@ -1161,8 +1161,9 @@ Open **Facing pages**: `\document(binding: left)` gives every page a side, page 
    marked **opens** and, as `first: []` asks, has no folio.
 3. In Source delete the line `\heading{Spreads}`: the second chapter runs on from page 1
    and the blank page goes. Undo.
-4. In Source delete `binding: left,`: Problems locates `inside`, `outside` and the side
-   decorations, since without a binding pages have no sides. Undo.
+4. In Source delete `binding: left,`: Problems locates the side decorations and the break to a
+   right page, since without a binding pages have no sides. The margins stay: every page is read as
+   a right page of a left-bound document, `inside` at its left. Undo.
 
 Rules: [binding](LANGUAGE.md#document), [breaks and sides](LANGUAGE.md#breaks-and-sides).
 
@@ -1171,18 +1172,73 @@ Rules: [binding](LANGUAGE.md#document), [breaks and sides](LANGUAGE.md#breaks-an
 Open **Page numbers**: every page counts in page order. The cover is page 1 and shows no number
 (`numbering: none`), the preface counts in roman numerals and the chapter starts again at 1.
 
-1. The chapter's folio, `Page \page-number of \page-count`, reads Page 1 of 2, then Page 2 of 2.
+1. The chapter's footer, `Page \page-number of \page-count`, reads Page 1 of 2, then Page 2 of 2.
    **Pages** marks each page whose label is not its place: *no number*, *ii*.
 2. Click the preface page: **Properties › Page** names its numbering's owner, `front`. Choose
-   **I, II, III** in **Numbering**: Source writes `numbering:upper-roman` there and the folio
+   **I, II, III** in **Numbering**: Source writes `numbering:upper-roman` there and the footer
    reads II. **As before it** removes the option. Undo.
 3. Click a chapter page, choose **Format…** in **Numbering**, type `x-{n}` and press Enter: the
-   folios read Page x-1 of x-2. Type `5` in **Start at**: the chapter counts from x-5. Undo both.
-4. Type at the end of the chapter until it needs a third page: every folio counts 3.
+   footers read Page x-1 of x-2. Type `5` in **Start at**: the chapter counts from x-5. Undo both.
+4. Type at the end of the chapter until it needs a third page: every footer counts 3.
 5. **File → Export…**, **Download PDF proof**: the PDF reader shows the same page labels.
 
 Rules: [\page-number, \page-count](LANGUAGE.md#page-number-page-count),
 [numbering](LANGUAGE.md#numbering-logical-order-and-the-outline).
+
+#### Headers and footers
+
+Open **Page numbers** again. A header and a footer are text in the page's margins
+([LANGUAGE](LANGUAGE.md#headers-and-footers)), written on the document, a paginate or a page.
+
+1. Click a chapter page with nothing selected and open **Properties › Header and footer**: it shows
+   the document's (**For**: Document), empty. Choose `chapter` in **For**: its Footer reads
+   `Page \page-number of \page-count`.
+2. Choose Document, type `The Lower Reach` in **Header** and press Enter: Source writes
+   `header:{The Lower Reach}` into `\document`, and every page shows it centred at the top, the
+   cover too, one Undo step. Choose `chapter`: its Header shows the text greyed, inherited.
+3. Turn on **Different first page**: the chapter's own header splits into **Header, first page**,
+   empty, and **Header, other pages**, which keeps the document's text. Source writes
+   `header:(first: none, rest: {The Lower Reach})` on the paginate, and the chapter's opening page
+   has no header. Undo twice.
+4. On a new **Blank** document choose **Insert → Page Number**: Source writes
+   `\document(footer: {\page-number})` and the page shows 1 at its foot. **Insert → Header**
+   writes an empty header and puts the keyboard in its field. Undo.
+5. In Source write `\style(for: \footer, align: end)`: the numbers move to the right edge. In a
+   document with a `binding`, `align: outside` puts them at each page's outer edge.
+
+A cover leaves out what the document writes with `\page(cover, header: none, footer: none)` in
+Source. Text is changed in Properties' fields or in Source; it takes no caret on the page. A header
+too tall for its margin is a problem and moves nothing.
+
+#### Title and author
+
+Choose **File → New…** and **Report**: the text opens with `\title{Report title}` and
+`\author{Your name}`, centred, the title twice the size of the text, and 24pt below them the first
+paragraph, not indented ([LANGUAGE](LANGUAGE.md#title-author)).
+
+1. Click in "Report title" and type: the title changes as any text does, one Undo step. It is no
+   heading: the **Outline** lists Background, Findings and Recommendation at level 1.
+2. **File → Export…**, **Download PDF proof**: the PDF reader's document properties give Report title
+   and Your name as its title and author.
+3. Click in "Background" and choose **Insert → Title**: Source writes `\title{}` at the start of the
+   text with the caret in it; type a second title and Undo. In a page's own frame text it opens that
+   frame's text.
+4. Open **Book** from **File → New…**: its first page has the title and author, and every left page
+   after a chapter's first prints the title, `\ref(\title)`, at its head.
+
+#### Dates
+
+Open **Dates** from **File → Examples…**: the letter's dates are today's, the long date in each
+text's language, English, Danish and French, and the minutes' month and the gauge readings' ISO
+date in the formats `\today(format: …)` names ([LANGUAGE](LANGUAGE.md#today)).
+
+1. In Source add `date: "2026-12-14"` to `\document`: every date becomes 14 December 2026, in its
+   language. Undo.
+2. Click after "Dear Ms Ward," and choose **Insert → Date…**: the dialog shows today in each
+   format. **Insert** writes the long date as text, which never changes; Undo.
+3. Choose **Insert → Date…** again, tick **Update when the document opens** and pick the month and
+   year: Source writes `\today(format: "{month} {year}")`, which prints the month the document is
+   opened in.
 
 #### Running heads
 
@@ -1921,8 +1977,8 @@ column is overset. Not implemented: an object at the top or bottom beside footno
 footer rows, split or spanning paragraphs, the baseline grid or balanced columns (refused at the
 object), or written in a footnote or a table's cell (refused at its `anchor`); a table anchored
 at the top or bottom. A margin note moves no text (text yields to it only through its wrap,
-where its box meets a frame's columns); with no `binding` outside is the right margin and inside
-the left, with one they follow the page's side. A margin note takes no caption and no `align`; one
+where its box meets a frame's columns); [inside and
+outside](LANGUAGE.md#inside-outside) follow the page's side, without a `binding` a right page's. A margin note takes no caption and no `align`; one
 written last in its text, which has no line to stand beside, takes its own line and is listed
 (3107).
 

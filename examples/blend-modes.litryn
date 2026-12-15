@@ -8,7 +8,7 @@
 \artwork(backdrop){
   \image("resources/river.png", sha256: "29a7018abc5f0e74408871edfd56a50325dddab82f8aea8471f01075f64a87f7",
     width: 1.6in)
-  \rectangle(x: 0in, y: 0.7in, width: 1.6in, height: 0.35in, fill: (r: 30, g: 80, b: 200))
+  \rectangle(y: 0.7in, width: 1.6in, height: 0.35in, fill: (r: 30, g: 80, b: 200))
 }
 
 \story(heading, text-style: headline, through: head){Blend modes}

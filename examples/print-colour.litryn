@@ -22,8 +22,8 @@
   \ellipse(x: 40mm, y: 8mm, width: 22mm, height: 22mm, fill: clay)
   \rectangle(x: 68mm, y: 8mm, width: 26mm, height: 22mm, fill: harbour,
     stroke: (paint: black, width: 1pt), overprint: stroke)
-  \line(x: 4mm, y: 0mm, to: (x: 0mm, y: -3mm), stroke: (paint: registration, width: 0.25pt))
-  \line(x: 101mm, y: 0mm, to: (x: 0mm, y: -3mm), stroke: (paint: registration, width: 0.25pt))
+  \line(x: 4mm, to: (x: 0mm, y: -3mm), stroke: (paint: registration, width: 0.25pt))
+  \line(x: 101mm, to: (x: 0mm, y: -3mm), stroke: (paint: registration, width: 0.25pt))
   \frame(caption, x: 8mm, y: 31mm, width: 89mm, height: 6mm){Black text over the tint
 overprints it.}
   \frame(notes, x: 8mm, y: 44mm, width: 89mm, height: 90mm){

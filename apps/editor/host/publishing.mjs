@@ -221,8 +221,9 @@ export function decodePublishing(bytes, sourceLength) {
         // A frame holding its own text, a paginate or a page with no id is `@frameN`,
         // `@paginateN` or `@pageN`, a name no source can spell (an id-less paginate's text is
         // `@@paginateN`).
-        // An artwork no declaration names, a one-off mask or a shape in text, is `@artworkN`.
-        if (/^@(?:frame|paginate|page|artwork)[1-9][0-9]*$/.test(bare)) return name;
+        // An artwork no declaration names, a one-off mask or a shape in text, is `@artworkN`; one
+        // holding a header's or footer's text `@headerN` or `@footerN`.
+        if (/^@(?:frame|paginate|page|artwork|header|footer)[1-9][0-9]*$/.test(bare)) return name;
         if (
             !(
                 qualified
@@ -286,6 +287,7 @@ export function decodePublishing(bytes, sourceLength) {
         values: [],
         bindings: [],
         inputs: [],
+        margins: [],
         useArguments: [],
     };
     for (let i = 0; i < pages; i++, at += RECORD.publishing_page) {
@@ -1256,6 +1258,45 @@ export function decodePublishing(bytes, sourceLength) {
             )
                 invalid();
             result.useArguments.push({ node, input, start, length, text: editable(at + 32, 128) });
+        }
+        // Each header and footer written (LANGUAGE "Headers and footers"): its owner (the
+        // document, a paginate or a page) and field, the value's bytes, then by slot (the value,
+        // first, left, right, rest) its kind and its text's bytes between the braces.
+        if (at + 8 > bytes.length) invalid();
+        const margins = bounded(at, bytes.length);
+        at += 8;
+        if (at + margins * (RECORD.publishing_margin + 40) > bytes.length) invalid();
+        const span = (from) => {
+            const start = bounded(from, sourceLength),
+                length = bounded(from + 8, sourceLength);
+            if (start + length > sourceLength) invalid();
+            return { start, length };
+        };
+        for (let i = 0; i < margins; ++i) {
+            const owner = bounded(at, 2),
+                index = bounded(at + 8, owner === 1 ? flows : owner === 2 ? pages : 0);
+            if ((owner === 1 && index >= flows) || (owner === 2 && index >= pages)) invalid();
+            const slots = [];
+            for (let k = 0; k < 5; ++k)
+                slots.push({
+                    kind: ['unset', 'none', 'text', 'other'][bounded(at + 40 + 24 * k, 3)],
+                    ...span(at + 48 + 24 * k),
+                    text: '',
+                });
+            const margin = {
+                owner: ['document', 'flow', 'page'][owner],
+                index,
+                field: ['header', 'footer'][bounded(at + 16, 1)],
+                ...span(at + 24),
+                slots,
+            };
+            at += RECORD.publishing_margin;
+            // Then each slot's text as written, empty for another.
+            for (const slot of slots) {
+                slot.text = takeName();
+                if (slot.kind !== 'text' && slot.text) invalid();
+            }
+            result.margins.push(margin);
         }
     }
     if (at !== bytes.length) invalid();

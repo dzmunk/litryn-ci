@@ -87,6 +87,18 @@ static void doc_close(doc *d)
     *d = (doc){0};
 }
 
+/* Two lengths written alike, compared by their fields: the bytes between them are padding. */
+static bool same_rational(const litryn_quantity_rational *a, const litryn_quantity_rational *b)
+{
+    return a->numerator == b->numerator && a->denominator == b->denominator &&
+           a->negative == b->negative;
+}
+
+static bool same_length(const litryn_quantity_length *a, const litryn_quantity_length *b)
+{
+    return same_rational(&a->absolute, &b->absolute) && same_rational(&a->em, &b->em);
+}
+
 static bool doc_build(doc *d)
 {
     litryn_allocator a = litryn_allocator_system();
@@ -700,6 +712,11 @@ static bool document_defaults(void)
     return true;
 }
 
+static bool length_is(litryn_quantity_length q, litryn_u64 numerator, litryn_u64 denominator)
+{
+    return q.absolute.numerator == numerator && q.absolute.denominator == denominator;
+}
+
 /* `area:` sizes and places a frame or rectangle to a box of its page: the trim, the trim and its
  * bleed, or the trim less its margins (LANGUAGE §5). In a decoration's artwork each page it is
  * on gives the box; an artwork used by name takes none. Its geometry is the page's, so nothing
@@ -761,6 +778,31 @@ static bool area_boxes(void)
     CHECK(refused(&d, (action){.kind = LITRYN_PUBLISHING_TREE_TRANSLATE, .ids = {"f"}, .dx = half},
                   LITRYN_PUBLISHING_TREE_RELATIONSHIP));
     doc_close(&d);
+    /* A header's and a footer's: as wide as the text, two thirds of the margin from the trim, so a
+     * third of it from the text; a decoration's on each page's own paper and side. */
+    CHECK(doc_open(&d, "\\artwork(band){\\rectangle(area:header,fill:(r:1,g:2,b:3))}\n"
+                       "\\document(binding:left,margin:(top:1.5in,bottom:0.75in,inside:1in,"
+                       "outside:0.5in),decorations:[band])\n"
+                       "\\paginate(t,width:6in,height:9in){x}\n"
+                       "\\page(p,width:4in,height:5in){\\frame(f,area:footer){y}}\n"));
+    CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.placement_override_count == 4);
+    for (size_t i = 0; i < 4; ++i)
+    {
+        const litryn_publishing_placement_override *o = &d.view.placement_overrides[i];
+        const bool left = o->side == LITRYN_PUBLISHING_SIDE_LEFT;
+        CHECK(left || o->side == LITRYN_PUBLISHING_SIDE_RIGHT);
+        CHECK(length_is(o->lengths[0], 1, left ? 2 : 1) && !o->lengths[1].absolute.numerator &&
+              length_is(o->lengths[2], i < 2 ? 9 : 5, 2) && length_is(o->lengths[3], 1, 1));
+    }
+    size_t foot = 0;
+    while (foot < d.view.frame_count && strcmp(d.view.frames[foot].id, "f"))
+        ++foot;
+    /* On page 2, a left page: its outside is its left edge. */
+    CHECK(foot < d.view.frame_count && length_is(d.view.frames[foot].lengths[0], 1, 2) &&
+          length_is(d.view.frames[foot].lengths[1], 9, 2) &&
+          length_is(d.view.frames[foot].lengths[2], 5, 2) &&
+          length_is(d.view.frames[foot].lengths[3], 1, 2));
+    doc_close(&d);
     /* A box beside geometry, no box by that name, a line, or an artwork used by name. */
     CHECK(outcome_is(PAGE_WITH("bleed:0in") "{\\rectangle(x:0in,area:page,"
                                             "fill:(r:1,g:2,b:3))}",
@@ -775,7 +817,8 @@ static bool area_boxes(void)
     CHECK(outcome_is("\\artwork(a){\\rectangle(area:page,fill:(r:1,g:2,b:3))}\n"
                      "\\page(p,width:8in,height:9in){\\a(x:1in)}\n",
                      LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_AREA));
-    puts("PASS area: page, bleed and margins boxes, per decoration page, never moved");
+    puts("PASS area: page, bleed, margins, header and footer boxes, per decoration page, never "
+         "moved");
     return true;
 }
 
@@ -981,11 +1024,38 @@ static bool binding_sides(void)
     CHECK(doc_open(&d, "\\document(binding:left,first-page:left)\n\\paginate(t){x}\n"));
     CHECK(d.view.pages[0].side == LITRYN_PUBLISHING_SIDE_LEFT);
     doc_close(&d);
-    /* Sides need a binding; a record names left and right or inside and outside. */
+    /* Without a binding each page is read as a right page of a left-bound document, so a binding
+     * moves the edges of the left pages alone. */
+#define SIDED \
+    "margin:(inside:1in,outside:0.5in),bleed:(inside:0in,outside:1in/8),slug:(outside:1in/4))"
+    doc unbound;
+    CHECK(doc_open(&unbound, "\\document(" SIDED "\n\\paginate(t){x}\n"));
+    CHECK(doc_open(&d, "\\document(binding:left," SIDED "\n\\paginate(t){x}\n"));
+#undef SIDED
+    d.counts = unbound.counts = &resolved;
+    CHECK(doc_build(&d) && d.report.outcome == LITRYN_PUBLISHING_READY && doc_build(&unbound) &&
+          unbound.report.outcome == LITRYN_PUBLISHING_READY && unbound.view.page_count == 3);
+    for (size_t i = 0; i < 3; ++i)
+    {
+        const litryn_publishing_page *page = &unbound.view.pages[i], *bound = &d.view.pages[i];
+        const litryn_quantity_length *edges[] = {page->margins, page->bleed, page->slug};
+        const litryn_quantity_length *turned[] = {bound->margins, bound->bleed, bound->slug};
+        CHECK(page->side == LITRYN_PUBLISHING_SIDE_NONE);
+        for (size_t k = 0; k < 3; ++k)
+        {
+            for (size_t e = 0; e < 4; ++e)
+            {
+                const size_t at = i == 1 && e % 2 ? 4 - e : e; /* A left page's: mirrored. */
+                CHECK(same_length(&edges[k][e], &turned[k][at]));
+            }
+            CHECK(edges[k][1].absolute.denominator == (k == 0 ? 2U : k == 1 ? 8U : 4U));
+        }
+    }
+    doc_close(&d);
+    doc_close(&unbound);
+    /* Decorations by side need a binding; a record names left and right or inside and outside. */
     CHECK(outcome_is("\\artwork(l){" RECT("gl") "}\n\\paginate(t,decorations:(left:[l])){x}\n",
                      LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_DECORATION_KEY));
-    CHECK(outcome_is("\\paginate(t,margin:(inside:1in)){x}\n", LITRYN_PUBLISHING_UNSUPPORTED,
-                     LITRYN_PUBLISHING_HINT_INSETS));
     CHECK(outcome_is("\\document(binding:left)\n\\paginate(t,margin:(inside:1in,left:1in)){x}\n",
                      LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_INSETS));
     CHECK(outcome_is("\\document(binding:upward)\n", LITRYN_PUBLISHING_UNSUPPORTED,
@@ -2133,11 +2203,6 @@ static bool reparent_and_arrange_have_stated_positions(void)
     CHECK(drawn(&d, 0, "b a c"));
     doc_close(&d);
     return true;
-}
-
-static bool length_is(litryn_quantity_length q, litryn_u64 numerator, litryn_u64 denominator)
-{
-    return q.absolute.numerator == numerator && q.absolute.denominator == denominator;
 }
 
 /* Each placed object once; its contents never; one invalid member moves nothing. */

@@ -937,8 +937,8 @@ try {
                     (await fs.readFile('examples/publishing-paragraphs.litryn', 'utf8'))
                         .replace('Styled paragraph.', '\\nosuch{Styled} paragraph.')
                         .replace(
-                            '\\style(body, font-size: 12pt,',
-                            '\\style(body, font-size:12pt,colr:red,',
+                            '\\style(body, leading: 16pt)',
+                            '\\style(body, leading:16pt,colr:red)',
                         ),
                 );
                 await b.files(hook('file.open-input'), [problemFile]);

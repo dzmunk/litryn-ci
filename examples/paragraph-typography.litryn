@@ -1,4 +1,4 @@
-\document(align: justify, hyphenate: true)
+\document(align: justify)
 \paginate(text, margin: (top: 0in, right: 1.75in, bottom: 0in, left: 1.75in)){
 \block(Headline){One story, different typography}
 

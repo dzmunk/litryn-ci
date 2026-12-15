@@ -5,7 +5,7 @@
 -- first, then what it inherits: text, paragraph and composition properties from the nearest
 -- enclosing element that sets them, a table's cells included; visual properties never inherit.
 -- \let, \style, \artwork and \command share one namespace.
-\document(font-size: 11pt, leading: 15pt, space-after: 6pt)
+\document(font-size: 11pt, leading: 15pt)
 
 \style(for: \heading, font-weight: 700, space-after: 8pt)
 \style(for: \list(kind: numbered), space-after: 2pt)

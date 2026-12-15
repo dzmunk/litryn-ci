@@ -3,7 +3,7 @@
 -- built-in look sets it, so this title breaks into three even lines rather than leave one word
 -- on its last. hyphenate-across: false keeps an automatic hyphen from ending a column, frame or
 -- page (spread: only from a page turn), so the first column ends on a whole word.
-\document(font-size: 8pt, align: justify, hyphenate: true, hyphenate-across: false)
+\document(font-size: 8pt, align: justify, hyphenate-across: false)
 \style(for: \heading, align: start, hyphenate: false)
 
 \paginate(notes, width: 148mm, height: 94mm, margin: 15mm, columns: 2, gutter: 6mm){

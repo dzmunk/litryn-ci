@@ -6,7 +6,7 @@
 \command(edition){ return doc.text("FIELD NOTES / 01") }
 \document(font-size: 11pt)
 
-\style(body, font-size: 11pt, leading: 14pt, space-after: 6pt, composer: paragraph)
+\style(body, font-size: 11pt, leading: 14pt, space-after: 6pt)
 \style(deck, base: body, font-size: 17pt, leading: 22pt, composer: line)
 \style(caption, for: \caption, base: body, font-size: 10pt, italic: true, leading: 13pt, composer: line)
 \style(pullquote, base: body, font-size: 24pt, italic: true, leading: 30pt, composer: line)
@@ -24,18 +24,18 @@
   }
   \frame(deck, x: 0.65in, y: 2.7in, width: 5.9in, height: 1.1in, text-style: deck){A small journal about following a line, noticing its edges, and leaving room for the next reader.}
   \frame(image-caption, x: 0.65in, y: 8.3in, width: 6.5in, height: 0.7in, text-style: caption){A drawn river and three stopping places. Original illustration; the image is part of this project, not a network reference.}
-  \frame(title, x: 0.65in, y: 1.15in, width: 6.7in, height: 1.4in){\block(body, composer: paragraph){\heading{A river, in four pages}}}
+  \frame(title, x: 0.65in, y: 1.15in, width: 6.7in, height: 1.4in){\block(body){\heading{A river, in four pages}}}
 }
 \page(walk, width: 8in, height: 10in, bleed: 0.125in, decorations: journal){
   \rectangle(x: 0.65in, y: 5.9in, width: 6.7in, height: 2.8in, fill: (r: 237, g: 231, b: 212))
   \frame(article-open, x: 0.65in, y: 1.9in, width: 6.7in, height: 3.6in, gutter: 0.4in, columns: 2)
-  \frame(quote, x: 1in, y: 6.2in, width: 5.6in, height: 2in){\block(pullquote, composer: paragraph){The thread belongs to the story. A frame gives it a place.}}
-  \frame(walk-title, x: 0.65in, y: 0.95in, width: 6.7in, height: 0.65in){\block(body, composer: paragraph){\heading(level: 2){Follow the water}}}
+  \frame(quote, x: 1in, y: 6.2in, width: 5.6in, height: 2in){\block(pullquote){The thread belongs to the story. A frame gives it a place.}}
+  \frame(walk-title, x: 0.65in, y: 0.95in, width: 6.7in, height: 0.65in){\block(body){\heading(level: 2){Follow the water}}}
 }
 \page(measure, width: 8in, height: 10in, bleed: 0.125in, decorations: journal){
   \rectangle(x: 4.05in, y: 1.9in, width: 3.3in, height: 6.6in, fill: (r: 226, g: 236, b: 236))
   \frame(article-middle, x: 0.65in, y: 1.9in, width: 3.1in, height: 6.7in)
-  \frame(measure-title, x: 0.65in, y: 0.95in, width: 6.7in, height: 0.65in){\block(body, composer: paragraph){\heading(level: 2){Keep the evidence}}}
+  \frame(measure-title, x: 0.65in, y: 0.95in, width: 6.7in, height: 0.65in){\block(body){\heading(level: 2){Keep the evidence}}}
   \frame(sidebar, x: 4.3in, y: 2.15in, width: 2.7in, height: 5.8in, text-style: deck){Three stopping places
 
 \strong{Observe.} Keep the exact source, not a reconstruction from its appearance.
@@ -54,7 +54,7 @@ Edit a sentence on the page. Compare Source, then Undo. In Publication, narrow t
 Download the project, reopen it in the independent publishing host and explicitly trust evaluation. Preflight the current result. Export a PDF proof and an SVG page from the same native layout.
 
 \emph{About this proof.} It uses the bundled Tinos fonts. The river is an original raster illustration. PDF contains native outlines and RGB images; it is not searchable, tagged or certified for commercial printing.}}
-  \frame(workshop-title, x: 0.65in, y: 0.95in, width: 6.7in, height: 0.65in){\block(body, composer: paragraph){\heading(level: 2){Back at the desk}}}
+  \frame(workshop-title, x: 0.65in, y: 0.95in, width: 6.7in, height: 0.65in){\block(body){\heading(level: 2){Back at the desk}}}
 }
 
 \story(article, through: [article-open, article-middle, article-end]){\block(body, composer: line){The river begins here as a narrow mark between two fields. From the bridge it looks still, though a leaf crossing the shadow tells another story.

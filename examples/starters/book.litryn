@@ -1,15 +1,25 @@
 -- A book: bound pages with sides, each chapter opening on a right-hand page. Replace this text
 -- and keep typing; pages are added as the text grows. No automatic hyphen carries a word over a
--- page turn, where the reader would have to turn the page to finish it.
-\document(size: a5, binding: left, font-size: 10.5pt, align: justify, hyphenate: true,
-  hyphenate-across: spread, protrusion: true, glyph-scaling: (min: 98%, max: 102%),
-  first-indent: 1em, space-after: 0pt)
+-- page turn, where the reader would have to turn the page to finish it. The book's title stands
+-- on its first page. Every page but a chapter's first has a head, the book's title on the left
+-- and the chapter's on the right, and each its number at the outer edge.
+\document(size: a5, binding: left, font-size: 10.5pt, align: justify, hyphenate-across: spread,
+  protrusion: true, glyph-scaling: (min: 98%, max: 102%),
+  first-indent: 1em, space-after: 0pt,
+  header: (first: none, left: {\ref(\title)}, right: {\ref(\heading(level: 1), show: title)}),
+  footer: {\page-number})
 
 \style(chapter, for: \heading(level: 1), font-size: 20pt, space-before: 0.75in, space-after: 18pt,
   break-before: right)
 \style(section, for: \heading(level: 2), font-size: 12pt, space-before: 12pt, space-after: 4pt)
+\style(for: \header, align: outside, italic: true)
+\style(for: \footer, align: outside)
 
 \paginate(book, margin: (top: 0.75in, bottom: 0.9in, inside: 0.8in, outside: 0.6in)){
+\title{Book title}
+
+\author{Author name}
+
 \heading{Chapter one}
 
 Begin the first chapter here. Each chapter heading starts a right-hand page, inserting a blank page where it must.
