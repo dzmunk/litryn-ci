@@ -38,11 +38,14 @@ export interface SourceDeps {
     readonly host: HTMLElement;
     readonly session: Pick<
         SessionService,
-        'current' | 'busy' | 'pending' | 'sourceBoundary' | 'queueSource' | 'pump'
+        'current' | 'busy' | 'pending' | 'following' | 'sourceBoundary' | 'queueSource' | 'pump'
     >;
     readonly publication: { retire(): void };
     /** Typing on the page that waits for its caret, and the selection's format states. */
-    readonly input: { interrupt(reason: string): void; refreshFormats(): Promise<void> };
+    readonly input: {
+        readonly active: boolean;
+        refreshFormats(): Promise<void>;
+    };
     readonly views: SourceViews;
     /** The editor's typing rest, told of each key typed in Source (core/typing_rest.ts); the
      * problem marks wait for it. */

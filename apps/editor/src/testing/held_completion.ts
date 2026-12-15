@@ -148,6 +148,8 @@ const facade = (s: ReturnType<typeof createSessionState>, command: unknown) => (
     disconnected: false,
     wantedRender: false,
     pending: s.state.pending,
+    following: s.state.following,
+    follow() {},
     sourceBoundary: 0,
     settled: () => settled(s),
     waitSlot: () => untilSlot(s),
@@ -228,6 +230,23 @@ function shownMessages() {
     return { messages, message };
 }
 
+/** The pages an edit brings, `show`n at once unless held, until shown. */
+function heldPages(show: () => void) {
+    let held = false;
+    const waiting: (() => void)[] = [];
+    return {
+        adopted: () => void (held ? waiting.push(show) : show()),
+        hold: () => void (held = true),
+        show() {
+            held = false;
+            for (const next of waiting.splice(0)) next();
+        },
+    };
+}
+
+const keyboardIn = (activeElement: unknown) =>
+    Object.assign(globalThis, { document: { activeElement } });
+
 /** The page with its completion in flight, or with `quiet` nothing in flight. */
 export async function completing(commandsOver = noCommands, quiet = false) {
     const landed: string[] = [],
@@ -236,11 +255,9 @@ export async function completing(commandsOver = noCommands, quiet = false) {
     const { shown, target, win } = page;
     shown.pending = !quiet;
     const { s, publication, held, post } = heldSession(page, message);
-    Object.assign(globalThis, { document: { activeElement: publication.frame } });
-    const session = facade(
-        s,
-        answering(page, s, landed, () => void input.continueVisual()),
-    );
+    keyboardIn(publication.frame);
+    const pages = heldPages(() => void input.continueVisual());
+    const session = facade(s, answering(page, s, landed, pages.adopted));
     const shared = { session, publication, onPage: () => true, post },
         chosen = { object: false },
         source = { ready: true, composing: false };
@@ -273,6 +290,10 @@ export async function completing(commandsOver = noCommands, quiet = false) {
         bridge: window.litrynEditorFrame!,
         ...sending(page),
         read: () => reading(s, shown.revision),
+        holdPages: pages.hold,
+        showPages: pages.show,
+        /** The keyboard goes to a field of the shell, or back to the page. */
+        keyboard: (onPage: boolean) => keyboardIn(onPage ? publication.frame : { id: 'field' }),
         // Nothing typed waits any longer.
         async rest() {
             for (let i = 0; i < 40 && (i < 4 || input.continuation.open); ++i) await pause(20);
