@@ -332,6 +332,9 @@ async function geometryCase(kind) {
         owner.retire();
         assert.equal(owner.firstEditable(3, 1), null);
         owner.retire();
+        assert.equal(retired, 0, 'a press on its paint is still placed');
+        owner.release();
+        owner.release();
         assert.equal(retired, 1);
     } else {
         assert(!owner);
@@ -372,7 +375,7 @@ console.log(
         _litryn_edit_pointer: () => calls.point++,
         _litryn_edit_frame_pointer: () => calls.point++,
         _litryn_inspection_point: () => calls.point++,
-        _litryn_inspection_abi_version: () => 14,
+        _litryn_inspection_abi_version: () => inspectionAbi(),
         _litryn_inspection_generation: () => 1,
         _malloc: () => 32,
         _free() {},

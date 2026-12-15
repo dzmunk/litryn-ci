@@ -4803,3 +4803,73 @@ litryn_result litryn_native_edit_target_edge(const litryn_native_edit *v,
     out->visits = h.visits;
     return LITRYN_OK;
 }
+
+/* Takes into `out` a stop of cell `index` at the logical position: the wanted side's, else the
+ * first found. */
+static litryn_result place_of_cell(const litryn_native_edit *v, litryn_inspection_identity id,
+                                   size_t index, size_t logical, bool after,
+                                   litryn_native_edit_hit *out)
+{
+    const litryn_native_edit_cell c = cell_at(v, index);
+    for (size_t side = 0; side < 2; ++side)
+    {
+        litryn_native_edit_stop stop;
+        if (!litryn_native_edit_has_stop(&c, side != 0))
+        {
+            continue;
+        }
+        TRY(litryn_native_edit_stop_get(v, id, 2 * index + side, &stop));
+        if (stop.logical == logical && (out->outcome != LITRYN_NATIVE_EDIT_CARET ||
+                                        (stop.after == after && out->stop.after != after)))
+        {
+            out->outcome = LITRYN_NATIVE_EDIT_CARET;
+            out->stop = stop;
+        }
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_native_edit_target_place(const litryn_native_edit *v,
+                                              litryn_inspection_identity id, size_t target,
+                                              size_t logical, bool after,
+                                              litryn_native_edit_hit *out)
+{
+    REQUIRE(v && !v->released && out && identity(v->data.identity, id) && target < v->data.targets);
+    litryn_native_edit_hit h = {0};
+    *out = h;
+    const size_t first = v->targets[target];
+    const size_t last = v->targets[target + 1];
+    size_t lo = first;
+    size_t hi = last;
+    while (lo < hi)
+    {
+        TRY(visit(v, &h));
+        const size_t mid = lo + (hi - lo) / 2;
+        if (cell_at(v, order_at(v, mid)).start < logical)
+        {
+            lo = mid + 1;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    /* The cells starting there, then those before that end there. */
+    for (size_t at = lo; at < last && cell_at(v, order_at(v, at)).start == logical; ++at)
+    {
+        TRY(visit(v, &h));
+        TRY(place_of_cell(v, id, order_at(v, at), logical, after, out));
+    }
+    for (size_t at = lo; at-- > first;)
+    {
+        TRY(visit(v, &h));
+        const litryn_native_edit_cell c = cell_at(v, order_at(v, at));
+        if (c.start + c.length < logical)
+        {
+            break;
+        }
+        TRY(place_of_cell(v, id, order_at(v, at), logical, after, out));
+    }
+    out->visits = h.visits;
+    return LITRYN_OK;
+}
