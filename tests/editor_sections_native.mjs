@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { EditorWorker, encodeChanges } from '../apps/editor/host/worker.mjs';
 import { sections, shell, fullPublication, verifySections } from '../apps/editor/host/sections.mjs';
-import { fixtures } from './editor_prose_fixtures.mjs';
+import { documentSource, fixtures, variedParagraph } from './editor_prose_fixtures.mjs';
 import { archive } from './editor_archive_fixture.mjs';
 const executable = process.argv[2];
 const incompatible = new EditorWorker(executable, [
@@ -240,4 +240,80 @@ for (const row of rows) {
     } finally {
         w.close();
     }
+}
+// Letters typed at the end of every paragraph: the page after a paragraph that ends its page reads
+// that paragraph's end, so it is not the last one's, yet all its lines but the first are, and are
+// referred to. Such a letter sends about what one in the next paragraph sends; verify, whose units
+// are compared by their bytes, proves the same lines.
+{
+    const count = 45;
+    const texts = Array.from({ length: count }, (_, i) => variedParagraph(i));
+    const frames = Array.from({ length: 8 }, (_, i) => `column-${i}`);
+    const head =
+        '\\style(basic, font-family: "Tinos", font-size: 12pt, language: "en-us", align: justify)\n\\document(style: basic)\n';
+    const noted = texts.map((text, i) =>
+        text.replace('. ', `\\footnote{Note ${i} says where this came from.}. `),
+    );
+    const cases = {
+        text: [texts, documentSource(texts.join('\n\n'))],
+        frames: [
+            texts,
+            `${head}\\story(tale, through: [${frames.join(', ')}]){${texts.join('\n\n')}}\n${frames
+                .map(
+                    (frame, i) =>
+                        `\\page(p${i}, width: 6in, height: 9in){\\frame(${frame}, x: 1in, y: 1in, width: 4in, height: 7in)}\n`,
+                )
+                .join('')}`,
+        ],
+        notes: [noted, documentSource(noted.join('\n\n'))],
+    };
+    for (const [name, [paragraphs, source]] of Object.entries(cases))
+        for (const reuse of ['on', 'verify']) {
+            // The worker reads its control from the environment it is started in.
+            const control = process.env.LITRYN_PUBLICATION_REUSE;
+            process.env.LITRYN_PUBLICATION_REUSE = reuse;
+            const w = new EditorWorker(executable, [
+                'Tinos',
+                ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
+                    (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
+                ),
+            ]);
+            if (control === undefined) delete process.env.LITRYN_PUBLICATION_REUSE;
+            else process.env.LITRYN_PUBLICATION_REUSE = control;
+            try {
+                assert.equal((await w.request(1, 1, 0, 0, Buffer.from(source))).status, 0);
+                assert.equal((await w.request(8, 1, 1, 1)).status, 0);
+                w.viewport = 4;
+                assert.equal((await w.request(19, 1, 0, 1)).renderStatus, 0);
+                const sent = [];
+                let revision = 1,
+                    typed = 0,
+                    end = 0;
+                for (const text of paragraphs) {
+                    end = source.indexOf(text, end) + text.length;
+                    for (let key = 0; key < 2; ++key, ++typed) {
+                        const at = Buffer.byteLength(source.slice(0, end)) + typed;
+                        const change = encodeChanges([{ from: at, to: at, text: 'i' }]);
+                        const edit = await w.request(2, 1, 2 + typed, revision, change, 1);
+                        assert.equal(edit.status, 0);
+                        revision = Number(edit.revision);
+                        const reply = await w.request(19, 1, 0, revision);
+                        assert.equal(reply.renderStatus, 0);
+                        if (key)
+                            sent.push(
+                                reply.sectionUnits.filter((u) => !u.referenced && u.kind === 2)
+                                    .length,
+                            );
+                    }
+                }
+                for (let i = 0; i + 1 < count; ++i)
+                    assert(
+                        sent[i] <= sent[i + 1] + 6,
+                        `${name}, ${reuse}: a letter ending paragraph ${i + 1} sent ${sent[i]} packet units, of ${sent}`,
+                    );
+                console.log(JSON.stringify({ case: `letters at ends, ${name}, ${reuse}`, sent }));
+            } finally {
+                w.close();
+            }
+        }
 }

@@ -822,6 +822,67 @@ static bool locality(void)
     return true;
 }
 
+/* A paragraph justified again after paragraphs that are kept: its records equal a whole build's,
+ * and it reads its own scalars alone, however many paragraphs stand before it. */
+static bool kept_before(void)
+{
+    static const char last[] = "a b  c d longlonglong";
+    for (size_t before = 1; before <= 256; before *= 16)
+    {
+        char text[8192];
+        size_t used = 0;
+        for (size_t i = 0; i < before; ++i)
+        {
+            memcpy(text + used, "some words here\n\n", 17);
+            used += 17;
+        }
+        strcpy(text + used, last);
+        setup s = {0};
+        backend b = {0};
+        CHECK(prepare(&s, text, 0, &b, LITRYN_TYPESETTING_LTR));
+        litryn_line_compose_report c;
+        litryn_line_compose_view cv;
+        CHECK(compose(&s, &b, 65, &c, &cv));
+        const size_t paragraphs = s.tv.paragraph_count;
+        CHECK(paragraphs == before + 1 && paragraphs <= 257);
+        spacing p = {.stretch = 20, .shrink = 5};
+        litryn_justification_request q = {
+            .composition = c.result, .policy = space_policy, .policy_user = &p, .keep = true};
+        litryn_justification_report whole;
+        CHECK(litryn_justification_build(litryn_allocator_system(), &q, &whole) == LITRYN_OK &&
+              whole.result);
+        litryn_justification_view v;
+        CHECK(litryn_justification_get(whole.result, &v) == LITRYN_OK &&
+              v.segment_count == paragraphs);
+        size_t places[257];
+        size_t map[257];
+        unsigned char flags[257];
+        for (size_t i = 0; i < paragraphs; ++i)
+        {
+            places[i] = map[i] = i;
+            flags[i] = litryn_justification_flags(&q, i);
+        }
+        map[before] = SIZE_MAX;
+        const litryn_justification_reuse reuse = {.segments = v.segments,
+                                                  .segment_of = places,
+                                                  .flags = flags,
+                                                  .earlier_paragraphs = paragraphs,
+                                                  .map = map,
+                                                  .paragraph_count = paragraphs};
+        q.reuse = &reuse;
+        litryn_justification_report again;
+        CHECK(litryn_justification_build(litryn_allocator_system(), &q, &again) == LITRYN_OK &&
+              again.result && litryn_justification_equal(whole.result, again.result));
+        CHECK(litryn_justification_kept_lines(again.result) == v.segments[before].first_line);
+        CHECK(again.work.scalars && again.work.scalars < strlen(last));
+        litryn_justification_destroy(again.result);
+        litryn_justification_destroy(whole.result);
+        litryn_line_compose_destroy(c.result);
+        cleanup(&s);
+    }
+    return true;
+}
+
 /* A maths cluster's spaces (LANGUAGE "Maths"): their capacity each rounded once and summed, and a
  * justified line's change to them split in proportion, cumulatively, rounded down, the last
  * shift the whole change; refused past their capacity. */
@@ -857,7 +918,8 @@ static bool math_glue_split(void)
 int main(void)
 {
     if (!ratio() || !basics() || !transformed() || !suppression() || !controls() ||
-        !bidi_fragments() || !varied_runs() || !failures() || !locality() || !math_glue_split())
+        !bidi_fragments() || !varied_runs() || !failures() || !locality() || !kept_before() ||
+        !math_glue_split())
         return 1;
     printf("justification suite fingerprint=%016llx\n", (unsigned long long)suite_fingerprint);
     puts("PASS justification exact spacing, suppression, bidi, transformed provenance, "
