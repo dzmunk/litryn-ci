@@ -1,0 +1,34 @@
+#ifndef LITRYN_PAGE_BOX_H
+#define LITRYN_PAGE_BOX_H
+#include "litryn/types.h"
+#include <stdbool.h>
+
+/* Source-free Q31.32-inch page descriptor, not edit permission. Extents and body
+ * endpoints are nonnegative signed-domain values. Overflow ink remains unclipped. */
+typedef struct litryn_page_box
+{
+    litryn_i64 paper_width, paper_height;
+    litryn_i64 body_left, body_top, body_right, body_bottom;
+    litryn_i64 consumed_flow_extent;
+    bool source_page, blank, overfull;
+} litryn_page_box;
+
+/* One placed line's column and reading ordinal. Paint order may differ from
+ * story order; neither these bounds nor order grant editing permission. */
+typedef struct litryn_line_box
+{
+    litryn_i64 left, top, right, bottom;
+    size_t page, order;
+    size_t frame; /* The graph frame this line is placed in. */
+} litryn_line_box;
+
+bool litryn_line_box_equal(litryn_line_box, litryn_line_box);
+/* scratch has count entries and may change on failure. Validates a permutation
+ * in linear time; column boxes need not coincide with the page's body. */
+bool litryn_line_boxes_valid(const litryn_line_box *, size_t count, const litryn_page_box *,
+                             size_t pages, size_t *scratch);
+
+bool litryn_page_box_valid(litryn_page_box);
+bool litryn_page_box_same_layout(litryn_page_box, litryn_page_box);
+bool litryn_page_box_equal(litryn_page_box, litryn_page_box);
+#endif

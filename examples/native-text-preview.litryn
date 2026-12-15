@@ -1,0 +1,35 @@
+\document(font-family: "Tinos", font-size: 12pt, language: "en-GB", hyphenate: false)
+
+\command(important, inputs: (prefix: "Important: "), takes: blocks){
+  return doc.strong({
+      body = doc.content({doc.text(prefix), body}),
+  })
+}
+\command(b, takes: inline){ doc.strong({body=body}) }
+\command(twice, takes: inline){
+  local shared = doc.format({font_size = 2 * em, body = body})
+  return doc.content({
+      doc.format({font_size = 10 * pt, body = shared}),
+      doc.text(" / "),
+      doc.format({font_size = 20 * pt, body = shared}),
+  })
+}
+\command(omit, takes: inline){
+  return doc.content({})
+}
+
+\paginate(text){
+Opening paragraph.
+
+\important(prefix: "Note: "){
+    First paragraph.
+
+    Second paragraph.
+}
+
+\twice{\b{X}}
+
+Before \omit{\not-registered{Hidden}} after.
+
+\emph{An italic closing paragraph.}
+}
