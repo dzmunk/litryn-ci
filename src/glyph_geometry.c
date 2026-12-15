@@ -802,17 +802,15 @@ static litryn_result emit_glyphs(builder *b, size_t ci, size_t output_cluster,
         }
         else if (r->object && (in->flags & LITRYN_TYPESETTING_GLYPH_MATH))
         {
-            /* A maths glyph (LANGUAGE §12): its place on the maths grid from the object's
-             * origin on the baseline, materialized once; it advances nothing. */
+            /* A maths glyph (LANGUAGE §12): its place on the maths grid from its piece's start
+             * on the baseline, materialized once, moved by the piece's spaces before it in a
+             * justified line; it advances nothing. */
             const litryn_u32 grid = r->units_per_em * (litryn_u32)LITRYN_MATH_GRID;
             REQUIRE(r->units_per_em <= UINT32_MAX / (litryn_u32)LITRYN_MATH_GRID);
             litryn_layout_unit dx;
             litryn_layout_unit dy;
             TRY(litryn_layout_scale_design(in->x_offset, f->size, grid, &dx));
             TRY(litryn_layout_scale_design(in->y_offset, f->size, grid, &dy));
-            /* A piece's glyphs stand on its whole formula's grid, from that formula's origin,
-             * moved by its spaces before them in a justified line. */
-            TRY(subtract(dx, r->math_origin, &dx));
             if (f->math_delta)
             {
                 litryn_layout_unit moved;
@@ -902,7 +900,15 @@ static litryn_result line_offset(builder *b, size_t ci_line, litryn_layout_unit 
      * edges do, as TeX's margin kerns set them: an end-aligned line's end edge past its end, a
      * centred line centred between its hangs. A line wider than its measure (its optical advance,
      * when fitted) stays at that edge: nothing is pushed out of the region's start. */
-    if (l->paragraph < b->placement_count && b->placements[l->paragraph] && !fitted->justified)
+    /* A paragraph's only line takes its lone placement, where it has one. */
+    const unsigned char placed =
+        l->paragraph < b->placement_count ? b->placements[l->paragraph] : 0;
+    const bool lone = (placed >> 2) &&
+                      (!ci_line || b->composed.lines[ci_line - 1].paragraph != l->paragraph) &&
+                      (ci_line + 1 >= b->composed.line_count ||
+                       b->composed.lines[ci_line + 1].paragraph != l->paragraph);
+    const unsigned char placement = lone ? (unsigned char)((placed >> 2) - 1) : placed & 3u;
+    if (placement && !fitted->justified)
     {
         const litryn_layout_unit left = fitted->optically_fitted ? m->left_protrusion : 0;
         const litryn_layout_unit right = fitted->optically_fitted ? m->right_protrusion : 0;
@@ -913,10 +919,7 @@ static litryn_result line_offset(builder *b, size_t ci_line, litryn_layout_unit 
         if (slack >= 0)
         {
             const bool rtl = (b->shaped.paragraphs[l->paragraph].base_level & 1u) != 0;
-            TRY(subtract(b->placements[l->paragraph] == 1 ? slack / 2
-                         : rtl                            ? 0
-                                                          : slack,
-                         left, &origin));
+            TRY(subtract(placement == 1 ? slack / 2 : rtl ? 0 : slack, left, &origin));
         }
     }
     *out = origin;

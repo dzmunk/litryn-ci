@@ -42,7 +42,9 @@ typedef struct litryn_glyph_geometry_request
      * signed, which narrows that line and moves a left-to-right one's start, and its end indent,
      * which its indent holds and which moves a right-to-left paragraph's lines. NULL: none. */
     const litryn_layout_unit *line_indents;
-    /* Optional per-input-paragraph placement of unjustified lines: 0 start, 1 center, 2 end. */
+    /* Optional per-input-paragraph placement of unjustified lines in its two low bits: 0 start,
+     * 1 center, 2 end; above them, 1 + the placement of a paragraph's line when it is its only
+     * line (a caption's, LANGUAGE §8), zero for none. */
     const unsigned char *placements;
     size_t placement_count;
     /* Optional per-input-paragraph drop caps (LANGUAGE §4, litryn_paragraph_flow.cap_lines),

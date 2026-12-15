@@ -1647,6 +1647,14 @@ static bool elsewhere_pages(void)
                                                   text, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
     CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
           t.report.phase == LITRYN_LIVE_READY);
+    /* A letter ending each paragraph: one that ends its page is read by the next page too. */
+    for (int p = 1; p < 60; ++p)
+    {
+        char next[32];
+        (void)snprintf(next, sizeof(next), "\n\nParagraph %d ", p);
+        const size_t end = offset_of(t.s, next);
+        CHECK(session_edit(&t, end, end, "z"));
+    }
     CHECK(session_edit(&t, offset_of(t.s, "Paragraph 30 "), offset_of(t.s, "Paragraph 30 "), "x"));
     CHECK(
         session_edit(&t, offset_of(t.s, "Paragraph 31 "), offset_of(t.s, "Paragraph 31 ") + 1, ""));
@@ -1690,7 +1698,7 @@ static bool elsewhere_pages(void)
     CHECK(equals_cold(t.s, &t.report));
     session_close(&t);
     CHECK(!t.memory.live_count && !t.memory.metadata_error);
-    printf("PASS pages passed through elsewhere: four edits cold-equal, %zu allocation failures "
+    printf("PASS pages passed through elsewhere: 62 edits cold-equal, %zu allocation failures "
            "leave no leak\n",
            sites);
     return true;

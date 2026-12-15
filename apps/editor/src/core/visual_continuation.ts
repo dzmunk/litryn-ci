@@ -10,7 +10,14 @@ export interface Turn {
     dropped(): void;
 }
 /** What the person typed or pressed, waiting its turn. */
-export type Intention = { text: string; action: number; paste?: boolean; move?: CaretMove };
+export type Intention = {
+    text: string;
+    action: number;
+    /** A deletion by word: the word is found in its turn, in the text as it then is. */
+    word?: boolean;
+    paste?: boolean;
+    move?: CaretMove;
+};
 const CARET_KEYS = [
     'ArrowLeft',
     'ArrowRight',
@@ -31,6 +38,7 @@ export class VisualContinuation {
         text: string;
         bytes: number;
         action: number;
+        word?: boolean;
         separate?: boolean;
         move?: CaretMove;
         turn?: Turn;
@@ -110,10 +118,15 @@ export class VisualContinuation {
         this.held = intention;
         return true;
     }
-    appendAction(action: number) {
-        if (!this.open || ![1, 2, 3].includes(action) || this.values.length === this.maxEvents)
+    /** Enter 1, Backspace 2 or Delete 3; `word`: the deletion takes a word. */
+    appendAction(action: number, word = false) {
+        if (
+            !this.open ||
+            !(word ? [2, 3] : [1, 2, 3]).includes(action) ||
+            this.values.length === this.maxEvents
+        )
             return false;
-        this.values.push({ text: '', bytes: 0, action });
+        this.values.push({ text: '', bytes: 0, action, ...(word ? { word } : {}) });
         return true;
     }
     appendTurn(turn: Turn) {
@@ -168,10 +181,11 @@ export class VisualContinuation {
     nextAction() {
         return this.values.length ? this.values[0].action : -1;
     }
+    /** How many of the next intentions are `action`, by character. */
     countAction(action: number) {
         let count = 0;
         for (const value of this.values) {
-            if (value.action !== action || value.move || value.turn) break;
+            if (value.action !== action || value.word || value.move || value.turn) break;
             count++;
         }
         return count;

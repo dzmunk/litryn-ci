@@ -106,6 +106,24 @@ export const preview = ({ deps }: VisualInput) =>
 export const shown = ({ deps }: VisualInput, win: Window) =>
     win === deps.publication.frame.contentWindow;
 
+/** Whether the session answers work that leaves the text the page shows as it is (a render of the
+ * same revision, pages left pending being completed): an edit made now would name a page about to
+ * be replaced, so it waits for the next one. */
+export function settling(v: VisualInput) {
+    const { session, publication, source } = v.deps;
+    const p = preview(v),
+        current = session.current;
+    return (
+        !!p?.isActive() &&
+        !!current &&
+        current.preview === 'current' &&
+        p.identity.revision === current.revision &&
+        !session.pending.length &&
+        !source.composing &&
+        !publication.upToDate()
+    );
+}
+
 /** What ends a continuation when the person does it, not when a command in its turn does. */
 const OWN = ['source-input', 'selection-changed'];
 

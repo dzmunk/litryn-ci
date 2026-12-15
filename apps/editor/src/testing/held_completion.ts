@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict';
 import type { Registry } from '../commands/registry';
 import { createSessionState, releaseWaits } from '../core/session_state';
-import { pump, QUIET, settled } from '../core/session_queue';
+import { inSlot, pump, QUIET, settled, untilSlot } from '../core/session_queue';
+import { queryRecoveryFiles } from '../core/session_queries';
 import { createVisualInputService } from '../core/visual_input';
 
 Object.assign(globalThis, { window: globalThis, location: { href: 'http://editor.test/' } });
@@ -40,7 +41,11 @@ function shownPage() {
             isActive: () => true,
             selectionState: () => ({ nativeSelection: { collapsed: !shown.range } }),
             commandSelection: target,
-            deletionSelection: () => ({ target: target(), action: 2, consumed: 1 }),
+            deletionSelection: (_: string, forward: boolean, count: number, word = false) => ({
+                target: [...target(), word ? `by word at ${shown.revision}` : ''],
+                action: forward ? 3 : 2,
+                consumed: word ? 1 : count,
+            }),
             focusInput: () => true,
             observe: () => ({ input: { hasIntent: false } }),
         },
@@ -79,6 +84,10 @@ function heldSession({ shown, snapshot, win }: Page, message: (text: string) => 
         if (route === 'format-state')
             return { status: 0, format: { state: 1, on: true, off: true, reason: 0 } };
         if (route === 'extract-text') return { status: 0, clipboard: 'cut text' };
+        if (route === 'recovery-files') {
+            await pause(5);
+            return { ...snapshot(), status: 0 };
+        }
         return new Promise((resolve) => {
             held.reply = () => {
                 shown.pending = false;
@@ -112,13 +121,15 @@ const facade = (s: ReturnType<typeof createSessionState>, command: unknown) => (
     get busy() {
         return s.state.busy;
     },
-    querying: false,
+    get querying() {
+        return s.state.querying;
+    },
     disconnected: false,
     wantedRender: false,
     pending: s.state.pending,
     sourceBoundary: 0,
     settled: () => settled(s),
-    waitSlot: async () => {},
+    waitSlot: () => untilSlot(s),
     ask: (run: () => unknown) => run(),
     command,
 });
@@ -126,8 +137,13 @@ const facade = (s: ReturnType<typeof createSessionState>, command: unknown) => (
 /** A command answered a little later, as the worker does, the page it brings shown at once: what
  * was done, and over a range or at a caret, is recorded in `landed`. */
 function answering({ shown, snapshot }: Page, s: Session, landed: string[], adopted: () => void) {
-    return async (kind: string, sent: { text?: string; action?: number } = {}) => {
-        const typed = sent.action ? `action ${sent.action}` : sent.text || 'nothing';
+    return async (
+        kind: string,
+        sent: { text?: string; action?: number; target?: string[] } = {},
+    ) => {
+        const typed = sent.action
+            ? `action ${sent.action} ${sent.target?.[5] ?? ''}`.trim()
+            : sent.text || 'nothing';
         const done = kind === 'visual' ? typed : kind;
         landed.push(shown.range && kind !== 'undo' ? `over the range: ${done}` : done);
         s.state.busy = true;
@@ -149,6 +165,14 @@ type Session = ReturnType<typeof createSessionState>;
 /** Makes the commands over the session and the page, for a test that presses them. */
 type Commands = (services: object, message: (text: string) => void) => Pick<Registry, 'run'>;
 const noCommands: Commands = () => ({ run: async () => ({ kind: 'ok' }) });
+
+/** A panel's reading of the page in flight, and behind it the files kept for recovery, which take
+ * the session as it ends; resolves once both have ended. */
+async function reading(s: Session, revision: number) {
+    const panel = inSlot(s, () => pause(5));
+    await Promise.all([panel, queryRecoveryFiles(s, 'd', String(revision))]);
+    await pause(60);
+}
 
 /** The page with its completion in flight, or with `quiet` nothing in flight. */
 export async function completing(commandsOver = noCommands, quiet = false) {
@@ -201,6 +225,7 @@ export async function completing(commandsOver = noCommands, quiet = false) {
                 bridge.pending(win, action ? 'action' : 'text', action || text);
             else void bridge.submit(win, target(), action, text, true);
         },
+        read: () => reading(s, shown.revision),
         // The completion answered, then every page that brings.
         async end() {
             held.reply();

@@ -8,9 +8,9 @@ import { afterCompletion, continueVisual, continueWhenSettled } from './visual_c
 import { type VisualInput, interrupt, preview } from './visual_input_state';
 
 /** What the page hands over: committed text, a paste, a line break (Shift+Enter), an action (Enter
- * 1, Backspace 2, Delete 3), a caret key (an arrow, Home, End, PageUp or PageDown) or a cancel
- * (Escape). */
-export type PendingKind = 'text' | 'paste' | 'break' | 'action' | 'move' | 'cancel';
+ * 1, Backspace 2, Delete 3), a deletion by word (2 or 3), a caret key (an arrow, Home, End, PageUp
+ * or PageDown) or a cancel (Escape). */
+export type PendingKind = 'text' | 'paste' | 'break' | 'action' | 'word' | 'move' | 'cancel';
 
 /** Begins a continuation at the current revision; one that ended holding unsent input lets none
  * begin. */
@@ -41,24 +41,6 @@ function settledWithoutCaret(v: VisualInput) {
 function dispatch(v: VisualInput) {
     if (!v.deps.session.busy && v.deps.publication.upToDate()) void continueVisual(v);
     else void continueWhenSettled(v);
-}
-
-/** Whether the session answers work that leaves the text the page shows as it is (a render of the
- * same revision, pages left pending being completed): an edit made now would name a page about to
- * be replaced, so it waits for the next one. */
-export function settling(v: VisualInput) {
-    const { session, publication, source } = v.deps;
-    const p = preview(v),
-        current = session.current;
-    return (
-        !!p?.isActive() &&
-        !!current &&
-        current.preview === 'current' &&
-        p.identity.revision === current.revision &&
-        !session.pending.length &&
-        !source.composing &&
-        !publication.upToDate()
-    );
 }
 
 /** Takes a caret key whose place may stand on a page still pending: it moves once every page is
@@ -103,8 +85,8 @@ export function pendingInput(v: VisualInput, kind: PendingKind, value: unknown) 
             interrupt(v, 'limit');
             return;
         }
-    } else if (kind === 'action') {
-        if ((value !== 1 && value !== 2 && value !== 3) || !continuation.appendAction(value)) {
+    } else if (kind === 'action' || kind === 'word') {
+        if (!continuation.appendAction(value as number, kind === 'word')) {
             interrupt(v, 'limit');
             return;
         }

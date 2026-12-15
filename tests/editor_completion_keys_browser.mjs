@@ -3,8 +3,9 @@
 // of it. Its reply is held here while text, Enter, Backspace and text over a selection are typed:
 // the page keeps showing the same text, each key waits for the page the completion brings, and all
 // land in order at the caret, none refused and nothing said. Commands take their turn among them:
-// Strong, Undo, Cut and Ctrl+A pressed between keys leave the bytes they leave when each is pressed
-// once the one before it shows.
+// Strong, Undo, Cut, Ctrl+Backspace, Ctrl+Delete and Ctrl+A pressed between keys leave the bytes
+// they leave when each is pressed once the one before it shows. A caret the person took away
+// meanwhile stays away.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -202,13 +203,52 @@ try {
             () => b.key('x', ['Control']),
             () => b.type('x'),
         ]);
+        await inOrder('words, deleted by word among them', [
+            () => b.type('one two'),
+            () => b.key('Backspace', ['Control']),
+            () => b.type('six '),
+            () => b.key('Delete', ['Control']),
+            () => b.key('Backspace'),
+            () => b.type('x'),
+        ]);
         await inOrder('text, Ctrl+A, then text', [
             () => b.type('a'),
             () => b.key('a', ['Control']),
             () => b.type('z'),
         ]);
+
+        // Document Settings takes the caret away, so that Properties shows the document: the page
+        // the completion brings does not put it back.
+        stage = 'Document Settings while pages complete';
+        await b.files(hook('file.open-input'), [file]);
+        await b.wait(() => bytes() === source);
+        await awaitPublication(b);
+        await whole();
+        await b.wait(() =>
+            b.evaluate(`${preview}.selectionState().nativeSelection?.collapsed===true`),
+        );
+        await b.evaluate('(window.__held=0,window.__hold=true)');
+        for (let i = 0; i < 40; ++i) {
+            const was = bytes();
+            await b.key('Enter');
+            await b.wait(() => bytes() !== was);
+            await awaitPublication(b);
+            if (await b.evaluate(`${preview}?.pendingPages()!==null`)) break;
+        }
+        await b.wait(() => b.evaluate('window.__held>0'));
+        await b.reveal(hook('file.document-settings'));
+        await b.clickElement(hook('file.document-settings'));
+        const settings = () =>
+            b.evaluate(
+                `document.querySelector(${jsHook('identity.author')}).getBoundingClientRect().width>0&&${preview}.selectionState().nativeSelection===null`,
+            );
+        await b.wait(settings);
+        await b.evaluate('window.__hold=false');
+        await whole();
+        await pause(300);
+        assert.ok(await settings(), `${stage}: Properties still shows the document, no caret back`);
         console.log(
-            `PASS keys typed while pending pages complete (${browser}): text, Backspace, Enter and text over a selection waited for the page and landed in order, and Strong, Undo, Cut and Ctrl+A took their turn among them, none refused`,
+            `PASS keys typed while pending pages complete (${browser}): text, Backspace, Enter and text over a selection waited for the page and landed in order, and Strong, Undo, Cut, deletion by word and Ctrl+A took their turn among them, none refused; Document Settings kept its panel`,
         );
     });
 } catch (error) {

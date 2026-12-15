@@ -31,6 +31,36 @@ static bool decimal(const char *text, size_t length, size_t *at, uint64_t *out)
     return *at > start;
 }
 
+/* The number on the line of `text` that `key` (its separator included) starts. */
+static bool keyed(const char *text, size_t length, const char *key, uint64_t *out)
+{
+    const size_t key_length = strlen(key);
+    for (size_t line = 0; line < length;)
+    {
+        if (length - line >= key_length && !memcmp(text + line, key, key_length))
+        {
+            size_t at = line + key_length;
+            return decimal(text, length, &at, out) && at < length && text[at] == '\n';
+        }
+        const char *end = memchr(text + line, '\n', length - line);
+        line = end ? (size_t)(end - text) + 1 : length;
+    }
+    return false;
+}
+
+uint64_t litryn_platform_cgroup_reclaimable(const char *stat, size_t length)
+{
+    uint64_t inactive, dirty, writeback;
+    if (!keyed(stat, length, "inactive_file ", &inactive) ||
+        !keyed(stat, length, "file_dirty ", &dirty) ||
+        !keyed(stat, length, "file_writeback ", &writeback) || dirty > inactive ||
+        writeback > inactive - dirty)
+    {
+        return 0;
+    }
+    return inactive - dirty - writeback;
+}
+
 bool litryn_platform_meminfo_available(const char *text, size_t length, uint64_t *out)
 {
     static const char key[] = "MemAvailable:";
@@ -59,7 +89,7 @@ bool litryn_platform_meminfo_available(const char *text, size_t length, uint64_t
 }
 
 bool litryn_platform_cgroup_room(const char *max, size_t max_length, const char *current,
-                                 size_t current_length, uint64_t *out)
+                                 size_t current_length, uint64_t reclaimable, uint64_t *out)
 {
     uint64_t limit;
     uint64_t used;
@@ -71,6 +101,7 @@ bool litryn_platform_cgroup_room(const char *max, size_t max_length, const char 
     {
         return false; /* "max" (no limit), or text this reader does not know. */
     }
+    used -= reclaimable < used ? reclaimable : used; /* The files are read one after another. */
     *out = used < limit ? limit - used : 0;
     return true;
 }

@@ -96,13 +96,25 @@ clock_t litryn_platform_thread_clock(void);
 uint64_t litryn_platform_thread_cpu(void);
 
 /* The memory the system says is available to the process, in bytes: on Linux the least of
- * /proc/meminfo's MemAvailable and the room of the process's cgroup v2 and its ancestors; on
- * Windows the available physical memory. False where the system says neither. */
+ * /proc/meminfo's MemAvailable and the room of the process's cgroup v2 and its ancestors, both of
+ * which count file data the kernel can drop as room; on Windows the available physical memory.
+ * False where the system says neither. */
 bool litryn_platform_memory_available(uint64_t *out);
 /* The parts read on Linux, apart for tests. MemAvailable from /proc/meminfo's text, in bytes; false
  * when absent or malformed. */
 bool litryn_platform_meminfo_available(const char *, size_t, uint64_t *);
-/* A cgroup's room from its memory.max and memory.current texts: false when unlimited ("max") or
- * malformed; zero when current is past max. */
-bool litryn_platform_cgroup_room(const char *, size_t, const char *, size_t, uint64_t *);
+/* The file data a cgroup can drop at once, from its memory.stat text: inactive_file, the file pages
+ * the kernel reclaims first (shared memory and tmpfs are not among them), less file_dirty and
+ * file_writeback, which are written out before they go. Zero when a count is absent or malformed.
+ */
+uint64_t litryn_platform_cgroup_reclaimable(const char *, size_t);
+/* A cgroup's room from its memory.max and memory.current texts and the bytes of current it can
+ * drop: never more than max. False when unlimited ("max") or malformed; zero when what cannot be
+ * dropped is past max. */
+bool litryn_platform_cgroup_room(const char *, size_t, const char *, size_t, uint64_t, uint64_t *);
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+/* The least room of the cgroup v2 a /proc/self/cgroup text names and its ancestors, their files
+ * under `mount`; false when none is limited, or the text names no cgroup v2. */
+bool litryn_platform_cgroup_least_room(const char *mount, const char *membership, uint64_t *);
+#endif
 #endif

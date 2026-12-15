@@ -2241,6 +2241,15 @@ litryn_result litryn_native_edit_capture_create(
             bool bridge = g->suppressed || g->display_empty ||
                           (regioned ? at.layout_generated : g->inline_start == g->inline_end) ||
                           (turned && !bent);
+            /* The space a soft wrap hangs at its line's end shows nothing, but the place after it
+             * is that line's end (litryn_native_edit_hanging): a cell of its own, after the
+             * line's others, with a stop after it there as well as the next line's start. */
+            const size_t hangs_to = c->logical_start + c->logical_length;
+            const bool hanging = g->suppressed && !turned && cells.length > line_cells &&
+                                 g->inline_start == g->inline_end &&
+                                 c->direction != LITRYN_TYPESETTING_RTL &&
+                                 hangs_to == physical->logical_start + physical->logical_length &&
+                                 hangs_to < p->logical_start + p->logical_length;
             /* An authored character showing nothing that opens its paragraph (a joiner, an
              * untaken soft hyphen) has no stop before it to bridge from: it is a cell of its own,
              * with its two stops, so Delete at the paragraph's start takes it as the grapheme it
@@ -2257,7 +2266,11 @@ litryn_result litryn_native_edit_capture_create(
                 {
                     break;
                 }
-                bridge = !opening_empty;
+                /* Only a text's own space hangs: one inside inline maths is the formula's. */
+                bridge = !opening_empty &&
+                         !(hanging && target != SIZE_MAX &&
+                           ((const litryn_forward_target *)targets->targets.data)[target].kind ==
+                               LITRYN_FORWARD_TARGET_TEXT);
             }
             else if (regioned && at.edit_state == LITRYN_INSPECTION_EDIT_TARGET)
             {
@@ -2373,7 +2386,8 @@ litryn_result litryn_native_edit_capture_create(
                         .rtl = rtl,
                         .bent = bent,
                         .joined_before = joined,
-                        .joined_after = !apart};
+                        .joined_after = !apart,
+                        .paragraph_start = from == p->logical_start};
                     joined = !apart;
                     if (!k && from)
                     {
@@ -2499,7 +2513,8 @@ litryn_result litryn_native_edit_capture_create(
                 .bent = !bridge && bent,
                 .continuation = continuation,
                 .continued = continued,
-                .opening = opening};
+                .opening = opening,
+                .paragraph_start = !bridge && cell_start == p->logical_start};
             if (!bridge && c->logical_start)
             {
                 r = append_break(&s, targets, &cell, &visits, limits.construction_visits, &cells,
@@ -3554,6 +3569,63 @@ litryn_result litryn_line_moves_create(litryn_allocator a, const litryn_render_f
         return r;
     }
     *out = v;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_line_moves_add_pages(const litryn_render_frame *frame,
+                                          const litryn_forward_targets *targets,
+                                          const litryn_native_gap_placements *gaps,
+                                          const litryn_render_frame *previous,
+                                          const litryn_forward_targets *previous_targets,
+                                          const size_t *same_pages, litryn_vector *moves)
+{
+    if (!frame || !targets || !previous || !previous_targets || !same_pages || !moves ||
+        (gaps && gaps->frame != frame))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_text_display_view d;
+    litryn_text_display_view o;
+    litryn_evaluated_snapshot s;
+    litryn_evaluated_snapshot ps;
+    TRY(litryn_text_display_get(litryn_render_frame_display(frame), &d));
+    TRY(litryn_text_display_get(litryn_render_frame_display(previous), &o));
+    TRY(litryn_evaluated_get(litryn_render_frame_semantics(frame), &s));
+    TRY(litryn_evaluated_get(litryn_render_frame_semantics(previous), &ps));
+    if (targets->view != litryn_render_frame_semantics(frame) ||
+        previous_targets->view != litryn_render_frame_semantics(previous) ||
+        targets->mappings.length != s.mapping_count ||
+        previous_targets->mappings.length != ps.mapping_count || moves->length != d.line_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_native_gap_placement *placed = gaps ? gaps->placements.data : NULL;
+    size_t gap = 0;
+    item_walk walks[2] = {{.at = 0, .last = SIZE_MAX}, {.at = 0, .last = SIZE_MAX}};
+    for (size_t p = 0; d.matches && p < d.page_count; ++p)
+    {
+        const size_t q = d.matches[p];
+        if (q == SIZE_MAX || same_pages[p] != SIZE_MAX || q >= o.page_count || p >= d.exact_pages ||
+            q >= o.exact_pages || d.pages[p].line_count != o.pages[q].line_count)
+        {
+            continue;
+        }
+        litryn_line_move *m = moves->data;
+        for (size_t k = 0; k < d.pages[p].line_count; ++k)
+        {
+            const size_t li = d.pages[p].first_line + k;
+            while (gaps && gap < gaps->placements.length && placed[gap].line < li)
+            {
+                ++gap;
+            }
+            const bool gapped = gaps && gap < gaps->placements.length && placed[gap].line == li;
+            if (!gapped && m[li].from == SIZE_MAX)
+            {
+                m[li] = prove_line(&d, &s, targets, li, &o, &ps, previous_targets,
+                                   o.pages[q].first_line + k, walks);
+            }
+        }
+    }
     return LITRYN_OK;
 }
 

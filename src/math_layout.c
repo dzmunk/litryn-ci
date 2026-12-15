@@ -1344,6 +1344,37 @@ void litryn_math_layout_destroy(litryn_math_layout *l)
     *l = (litryn_math_layout){0};
 }
 
+static bool within(int64_t v)
+{
+    return v >= -LITRYN_MATH_EXTENT && v <= LITRYN_MATH_EXTENT;
+}
+
+/* Whether each piece's glyphs and rules stand within LITRYN_MATH_EXTENT of the piece's start,
+ * which is what their 32-bit records are measured from, and the box's height and depth do. */
+static bool pieces_fit(const layout *L, const box *whole)
+{
+    const litryn_math_piece *piece = L->pieces.data;
+    const litryn_math_glyph *g = L->glyphs.data;
+    const litryn_math_rule *r = L->rules.data;
+    size_t glyph = 0, rule = 0;
+    bool fit = within(whole->h) && within(whole->d);
+    for (size_t p = 0; fit && p < L->pieces.length; ++p)
+    {
+        const int64_t start = piece[p].start;
+        fit = within(piece[p].end - start);
+        for (; fit && glyph < piece[p].glyph_end; ++glyph)
+        {
+            fit = within(g[glyph].x - start) && within(g[glyph].y);
+        }
+        for (; fit && rule < piece[p].rule_end; ++rule)
+        {
+            fit = within(r[rule].x - start) && within(r[rule].y) &&
+                  r[rule].width <= LITRYN_MATH_EXTENT && r[rule].height <= LITRYN_MATH_EXTENT;
+        }
+    }
+    return fit;
+}
+
 litryn_result litryn_math_layout_build(litryn_allocator allocator, const litryn_math_tree *tree,
                                        const unsigned char *payload, const litryn_math_face *face,
                                        bool display, litryn_math_layout *out,
@@ -1456,23 +1487,8 @@ litryn_result litryn_math_layout_build(litryn_allocator allocator, const litryn_
             piece[L.pieces.length - 1].end = whole.w;
         }
     }
-    /* Every place within the grid's 32-bit range. */
-    const litryn_math_glyph *g = L.glyphs.data;
-    const litryn_math_rule *r = L.rules.data;
-    bool inside = whole.w <= LITRYN_MATH_EXTENT && whole.h <= LITRYN_MATH_EXTENT &&
-                  whole.d <= LITRYN_MATH_EXTENT && whole.h >= -LITRYN_MATH_EXTENT &&
-                  whole.d >= -LITRYN_MATH_EXTENT && whole.w >= 0;
-    for (size_t i = 0; s == LITRYN_OK && inside && i < L.glyphs.length; ++i)
-    {
-        inside = g[i].x <= LITRYN_MATH_EXTENT && g[i].x >= -LITRYN_MATH_EXTENT &&
-                 g[i].y <= LITRYN_MATH_EXTENT && g[i].y >= -LITRYN_MATH_EXTENT;
-    }
-    for (size_t i = 0; s == LITRYN_OK && inside && i < L.rules.length; ++i)
-    {
-        inside = r[i].x <= LITRYN_MATH_EXTENT && r[i].x >= -LITRYN_MATH_EXTENT &&
-                 r[i].y <= LITRYN_MATH_EXTENT && r[i].y >= -LITRYN_MATH_EXTENT &&
-                 r[i].width <= LITRYN_MATH_EXTENT && r[i].height <= LITRYN_MATH_EXTENT;
-    }
+    /* Every piece within the grid's 32-bit range of its own start, whatever stands before it. */
+    const bool inside = s != LITRYN_OK || pieces_fit(&L, &whole);
     if (s == LITRYN_OK && !inside)
     {
         s = refuse(&L, LITRYN_MATH_LAYOUT_EXTENT, root->start, root->length);

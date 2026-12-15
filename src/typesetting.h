@@ -56,6 +56,8 @@ typedef enum litryn_typesetting_outcome
      * notation its face cannot set (a character it has no glyph for). */
     LITRYN_TYPESETTING_MATH_UNAVAILABLE,
     LITRYN_TYPESETTING_MATH_REFUSED,
+    /* Maths with a piece that cannot break wider or taller than LITRYN_MATH_EXTENT. */
+    LITRYN_TYPESETTING_MATH_EXTENT,
     /* Maths whose `math-font` names no declared face, or one with no OpenType MATH table. */
     LITRYN_TYPESETTING_MATH_FONT,
     /* A prose script in a script so deep that its size or baseline shift leaves the exact
@@ -507,11 +509,11 @@ typedef struct litryn_typesetting_run
     litryn_quantity_length object_depth;
     /* Inline maths with breaks (math_parse.h) is a run per piece and per space between two, each
      * its own U+FFFC: its extent within the whole formula's box, math_start to math_end from the
-     * box's origin, exact (object_width is their difference). Its glyphs' offsets stay the whole
-     * box's, so a consumer places them from where the box's origin would be: each end is rounded
-     * once, the piece's advance the difference, so pieces side by side are the whole box. A space
-     * (math_gap) holds no glyph after its space's and is discarded where its line breaks after
-     * it; math_penalty is that break's (TeX's units, 500 or 700). Zero otherwise. */
+     * box's origin, exact (object_width is their difference). Each end is rounded once, the piece's
+     * advance the difference, so pieces side by side are the whole box. Its glyphs' offsets are
+     * from the piece's own start, so they fit their records however long the formula is. A space
+     * (math_gap) holds no glyph after its space's and is discarded where its line breaks after it;
+     * math_penalty is that break's (TeX's units, 500 or 700). Zero otherwise. */
     litryn_quantity_length math_start, math_end;
     bool math_gap;
     litryn_u32 math_penalty;

@@ -60,19 +60,21 @@ async function ask(context: CommandContext, visual: boolean) {
     const { document, revision } = session.current!;
     input.formatKey = '';
     services.showFormats({ state: 'busy' });
-    const result = await session.ask(() =>
-        services.post('reveal', {
-            document,
-            revision,
-            kind: 'format',
-            visual,
-            component,
-            target,
-            from: selected.from,
-            to: selected.to,
-            wrapper: 0,
-            state: 0,
-        }),
+    const result = await session.ask(
+        () =>
+            services.post('reveal', {
+                document,
+                revision,
+                kind: 'format',
+                visual,
+                component,
+                target,
+                from: selected.from,
+                to: selected.to,
+                wrapper: 0,
+                state: 0,
+            }),
+        { document, revision },
     );
     const current = session.current!;
     if (
