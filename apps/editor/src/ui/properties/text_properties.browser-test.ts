@@ -254,8 +254,8 @@ test('Character, Keeps and Paragraph box show each option where it is written', 
     assert.equal(field('keep-together', 'select').value, 'true', 'a keep from its style');
     assert.equal(field('fill').value, 'linen', 'its own fill');
     assert.equal(field('inset').value, '4pt', 'its style’s inset');
-    assert.equal(field('corner').value, '', 'a box is never inherited from a base');
-    assert.equal(where('corner').split(': ')[0], 'default', 'nothing writes it');
+    assert.equal(field('corner').value, '2pt', 'a box part merges through the style’s bases');
+    assert.equal(where('corner'), 'inherited: From the style #2', 'its base');
     const section = (title: string) =>
         text.root.querySelector<HTMLElement>(
             `[data-test="paragraph.section"][data-test-key="${title}"]`,

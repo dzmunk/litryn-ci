@@ -271,7 +271,17 @@ try {
                 `(()=>{const e=document.querySelector(${JSON.stringify(own(name))});e.focus();e.value=${JSON.stringify(value)}})()`,
             );
             await b.key('Enter');
-            await b.wait(async () => (await state()).revision !== from.revision);
+            // Not written: what the field and the panel showed says why.
+            await b
+                .wait(async () => (await state()).revision !== from.revision)
+                .catch(async (error) => {
+                    const seen = await b.evaluate(
+                        `(()=>{const e=document.querySelector(${JSON.stringify(own(name))});return JSON.stringify({disabled:e?.disabled,focused:document.activeElement===e,value:e?.value,errors:[...document.querySelectorAll(${jsHook('paragraph.error')})].map((x)=>x.textContent).join('|'),notice:document.querySelector(${jsHook('status.notice')})?.textContent})})()`,
+                    );
+                    throw Error(`${name} typed ${value} was not written: ${seen}`, {
+                        cause: error,
+                    });
+                });
             await ready();
             await b.wait(async () => b.evaluate(shown));
         };
