@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-10 -10 40 20" preserveAspectRatio="xMinYMax slice" width="60" height="60">
+  <!-- An original Litryn test drawing: a viewBox wider than its viewport, sliced, at its left. -->
+  <rect x="-10" y="-10" width="40" height="20" fill="#ddd"/>
+  <path d="M-10 -10h8l-8 8z" fill="#c22"/>
+  <rect x="20" y="0" width="10" height="10" fill="#22c"/>
+</svg>

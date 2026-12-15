@@ -1,0 +1,40 @@
+-- Split paragraphs: split: 2 sets a paragraph's lines in two lanes of one width side by side in
+-- its column, filled in order to the least height that holds them all; split-gutter is the space
+-- between the lanes, 1 em of the paragraph's font size when omitted. The lanes share the column's
+-- width less their gutters, so the lines break as in a narrower column. A split paragraph that
+-- does not fit fills its lanes to the column's end and goes on, split again, in the next column.
+-- A list item may be split too: its lanes each take the item's indent, its number beside the first.
+\style(ingredients, split: 2, split-gutter: 6mm)
+\style(glossary, split: 3, split-gutter: 4mm, font-size: 9pt, leading: 12pt)
+\document(font-size: 10pt, leading: 13pt, space-after: 6pt, size: a5,
+  margin: 18mm)
+
+\paginate(recipe){
+\heading{Fish stew from the harbour}
+
+A stew for four, made with whatever the boats brought in that morning. Any firm white fish will
+do; the mussels and the saffron are what make it the harbour's.
+
+\block(ingredients){800 g firm white fish\newline()400 g mussels\newline()2 onions\newline()3
+cloves of garlic\newline()1 fennel bulb\newline()400 g tomatoes\newline()1 pinch of saffron\newline()2
+bay leaves\newline()150 ml white wine\newline()1 litre fish stock\newline()Olive oil\newline()Salt
+and pepper}
+
+Soften the onions, garlic and fennel in the oil without letting them colour. Add the tomatoes, the
+bay leaves and the wine, and let it bubble for a few minutes before the stock goes in with the
+saffron. Simmer for twenty minutes, then add the fish in large pieces and the mussels on top, cover,
+and cook until the mussels open. Serve with bread.
+
+\list(kind: numbered){
+\item{Warm the bowls and ladle the fish and mussels in first.}
+\item(style: ingredients){Rouille\newline()Toasted bread\newline()Grated cheese\newline()Lemon wedges}
+}
+
+\heading(level: 2){Words from the quay}
+
+\block(glossary){Breakwater\newline()Bollard\newline()Capstan\newline()Chandlery\newline()Davit\newline()Fender\newline()Hawser\newline()Jetty\newline()Keel\newline()Mooring\newline()Quay\newline()Slipway\newline()Stern\newline()Tide
+gauge\newline()Winch\newline()Yard}
+
+Each word is a line of the glossary: its three lanes are filled in order, the first lane first, to
+the least height that holds them all, six lines, so the last lane takes the four left.
+}
