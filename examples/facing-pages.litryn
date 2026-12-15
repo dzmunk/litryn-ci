@@ -1,0 +1,58 @@
+-- Facing pages: with a binding, pages have sides. The margins name the spine (inside) and the
+-- outer edge (outside), and the folios differ by side. Each chapter starts on a right page, after
+-- a blank page when it would fall on a left one, and its opening page carries no folio.
+\document(size: a5, binding: left, margin: (top: 18mm, bottom: 22mm, inside: 22mm, outside: 14mm),
+  decorations: (left: folio-left, right: folio-right))
+
+\artwork(folio-left){
+  \frame(number, x: 14mm, y: 195mm, width: 40mm, height: 8mm){\page-number}
+}
+
+\artwork(folio-right){
+  \frame(number, x: 94mm, y: 195mm, width: 40mm, height: 8mm, text-style: folio-end){\page-number}
+}
+
+\style(folio-end, align: end)
+\style(chapter, for: \heading(level: 1), break-before: right, space-before: 30mm)
+
+\paginate(book, decorations: (first: [])){
+\heading{Sides}
+
+A bound book has sides. Page one is a right page, the next a left, and so on, and the spine runs between the two pages of every spread. The margins of this book are written for that: twenty-two millimetres at the spine, fourteen at the outer edge.
+
+Inside and outside are not left and right. On a right page the inside edge is the left one; on a left page it is the right one. The text area moves with them, so every spread is symmetrical about its spine.
+
+The folios stand at the outer corner of each page: the left pages and the right pages name different artworks in the decorations, each placed for its own side.
+
+\heading{Spreads}
+
+A bound book has sides. Page one is a right page, the next a left, and so on, and the spine runs between the two pages of every spread. The margins of this book are written for that: twenty-two millimetres at the spine, fourteen at the outer edge.
+
+Inside and outside are not left and right. On a right page the inside edge is the left one; on a left page it is the right one. The text area moves with them, so every spread is symmetrical about its spine.
+
+The folios stand at the outer corner of each page: the left pages and the right pages name different artworks in the decorations, each placed for its own side.
+
+A bound book has sides. Page one is a right page, the next a left, and so on, and the spine runs between the two pages of every spread. The margins of this book are written for that: twenty-two millimetres at the spine, fourteen at the outer edge.
+
+Inside and outside are not left and right. On a right page the inside edge is the left one; on a left page it is the right one. The text area moves with them, so every spread is symmetrical about its spine.
+
+The folios stand at the outer corner of each page: the left pages and the right pages name different artworks in the decorations, each placed for its own side.
+
+A bound book has sides. Page one is a right page, the next a left, and so on, and the spine runs between the two pages of every spread. The margins of this book are written for that: twenty-two millimetres at the spine, fourteen at the outer edge.
+
+Inside and outside are not left and right. On a right page the inside edge is the left one; on a left page it is the right one. The text area moves with them, so every spread is symmetrical about its spine.
+
+The folios stand at the outer corner of each page: the left pages and the right pages name different artworks in the decorations, each placed for its own side.
+
+A bound book has sides. Page one is a right page, the next a left, and so on, and the spine runs between the two pages of every spread. The margins of this book are written for that: twenty-two millimetres at the spine, fourteen at the outer edge.
+
+Inside and outside are not left and right. On a right page the inside edge is the left one; on a left page it is the right one. The text area moves with them, so every spread is symmetrical about its spine.
+
+The folios stand at the outer corner of each page: the left pages and the right pages name different artworks in the decorations, each placed for its own side.
+
+A bound book has sides. Page one is a right page, the next a left, and so on, and the spine runs between the two pages of every spread. The margins of this book are written for that: twenty-two millimetres at the spine, fourteen at the outer edge.
+
+Inside and outside are not left and right. On a right page the inside edge is the left one; on a left page it is the right one. The text area moves with them, so every spread is symmetrical about its spine.
+
+The folios stand at the outer corner of each page: the left pages and the right pages name different artworks in the decorations, each placed for its own side.
+}
