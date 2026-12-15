@@ -1167,6 +1167,37 @@ litryn_typography_context_table(const litryn_typography_result *result,
     return place;
 }
 
+const litryn_typography_context *
+litryn_typography_body_context(const litryn_typography_result *result, size_t first)
+{
+    size_t at = first;
+    const litryn_typography_context *context = litryn_typography_context_at(result, at);
+    while (context && at && context->parent && context->parent < at)
+    {
+        at = context->parent;
+        context = litryn_typography_context_at(result, at);
+    }
+    return context;
+}
+
+/* The \\title or \\author scope a paragraph in context `at` stands in, NULL for none. */
+static const litryn_typography_context *title_scope(const litryn_typography_result *result,
+                                                    size_t at)
+{
+    const litryn_typography_context *c = litryn_typography_context_at(result, at);
+    c = c && c->paragraph_scope ? litryn_typography_context_at(result, c->paragraph_scope) : NULL;
+    return c && (c->semantic == LITRYN_TYPOGRAPHY_SEMANTIC_TITLE ||
+                 c->semantic == LITRYN_TYPOGRAPHY_SEMANTIC_AUTHOR)
+               ? c
+               : NULL;
+}
+
+bool litryn_typography_title_end(const litryn_typography_result *result, size_t at, size_t next)
+{
+    const litryn_typography_context *title = title_scope(result, at);
+    return title && title->title_after && !title_scope(result, next);
+}
+
 const litryn_paragraph_box *litryn_typography_box_at(const litryn_typography_result *result,
                                                      size_t box)
 {

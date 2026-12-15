@@ -12,6 +12,7 @@ import {
     contentsChanges,
     discretionaryHyphenChanges,
 } from '../apps/editor/src/edits/vocabulary_source.ts';
+import { titleChanges } from '../apps/editor/src/edits/title_source.ts';
 import {
     figureChanges,
     artworkFigureChanges,
@@ -83,16 +84,16 @@ assert.equal(apply('See .', referenceChanges('See .', 4, 4, 'steps')), 'See \\re
 assert.equal(apply('a\n\nb', contentsChanges('a\n\nb', 2, 2)), 'a\n\\contents(depth: 3)\nb');
 assert.equal(
     apply('a\n\nb', contentsChanges('a\n\nb', 2, 2, 'tables')),
-    'a\n\\contents(\\table, page-numbers: true)\nb',
+    'a\n\\contents(\\table)\nb',
 );
 // The caret in text, as the page's always is: the block follows its paragraph.
 assert.equal(
     apply('text\n}', contentsChanges('text\n}', 1, 1, 'tables')),
-    'text\n\\contents(\\table, page-numbers: true)\n}',
+    'text\n\\contents(\\table)\n}',
 );
 assert.equal(
     apply('a\n\nb', contentsChanges('a\n\nb', 2, 2, 'figures')),
-    'a\n\\contents(\\figure, page-numbers: true)\nb',
+    'a\n\\contents(\\figure)\nb',
 );
 for (const [doc, at, expected] of [
     ['a\n\n\n\nb', 3, 'a\n\n\\contents(depth: 3)\n\nb'],
@@ -272,6 +273,27 @@ assert.equal(
 assert.equal(apply(essay, endnotesChanges(essay, 3, 3)), 'The mill ground corn.\n\\endnotes\n\n');
 assert.equal(apply('Corn.\n\n}', endnotesChanges('Corn.\n\n}', 6, 6)), 'Corn.\n\\endnotes\n}');
 console.log('PASS native vocabulary source insertion without setup');
+
+// Insert › Title: `\title{}` opens the text the caret is in, the innermost text owner's, whose
+// options may hold braces; outside every text it is refused.
+{
+    const report =
+        '\\document(footer: {\\page-number})\n\\paginate(report, footer: {x}){\nBody \\emph{text}.\n}\n';
+    const made = titleChanges(report, report.indexOf('text'), report.indexOf('text'));
+    assert.equal(
+        apply(report, made.changes),
+        '\\document(footer: {\\page-number})\n\\paginate(report, footer: {x}){\n\\title{}\n\nBody \\emph{text}.\n}\n',
+    );
+    assert.equal(made.caret, report.indexOf('Body') + '\\title{'.length);
+    const cover = '\\page(cover){\\frame(t, x: 1in, y: 1in, width: 2in, height: 1in){Name}}';
+    const framed = titleChanges(cover, cover.indexOf('Name'), cover.indexOf('Name'));
+    assert.equal(
+        apply(cover, framed.changes),
+        '\\page(cover){\\frame(t, x: 1in, y: 1in, width: 2in, height: 1in){\\title{}\n\nName}}',
+    );
+    assert.throws(() => titleChanges(cover, 3, 3));
+    console.log('PASS Insert Title opens the text the caret is in');
+}
 
 // A reference to an Outline target writes an id on it first when it has none (LANGUAGE §3), in
 // one change list: as the subject of its options, or in options of its own; a taken name or one

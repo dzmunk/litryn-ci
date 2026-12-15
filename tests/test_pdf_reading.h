@@ -5847,12 +5847,84 @@ static bool valued_choices(void)
     return true;
 }
 
+/* The spine's words without a binding (LANGUAGE "Inside and outside"): every page is read as a
+ * right page of a left-bound document, so each document below is, byte for byte, the one naming the
+ * edge; with the binding a first page is the same page, and the page after it is not. */
+static bool spine_words(void)
+{
+#define SPINE_TEXT \
+    "The tide reached the outer wall at six, and the harbour lights came on one by one along " \
+    "the quay while the boats turned on their moorings. "
+#define SPINE_PAGE(head, options) \
+    "\\document(" head "width: 4in, height: 3in, margin: 0.25in)\n\\page(p){\\frame(f, area: " \
+    "margins){" SPINE_TEXT SPINE_TEXT SPINE_TEXT "}\\rectangle(x: 1.6in, y: 0.5in, width: 0.6in, " \
+    "height: 0.8in, fill: black, " options ")}\n"
+#define SPINE_OBJECT(options) \
+    "\\document(width: 4in, height: 3in, margin: 0.75in)\n\\paginate(a){" SPINE_TEXT \
+    "\n\n\\group(anchor: above, align: center, width: 0.6in, height: 0.6in, " options \
+    "){\\rectangle(width: 0.6in, height: 0.6in, fill: black)}\n\n" SPINE_TEXT SPINE_TEXT "}\n"
+#define SPINE_MARGIN(head, value) \
+    "\\document(" head "width: 4in, height: 3in, margin: (" value \
+    "))\n\\paginate(a){" SPINE_TEXT SPINE_TEXT SPINE_TEXT SPINE_TEXT SPINE_TEXT SPINE_TEXT \
+        SPINE_TEXT SPINE_TEXT SPINE_TEXT "}\n"
+
+    static const struct
+    {
+        const char *name, *spoken, *edge;
+        bool same;
+    } pairs[] = {
+        {"side-in", SPINE_PAGE("", "wrap: bounds, wrap-side: inside"),
+         SPINE_PAGE("", "wrap: bounds, wrap-side: left"), true},
+        {"side-out", SPINE_PAGE("", "wrap: bounds, wrap-side: outside"),
+         SPINE_PAGE("", "wrap: bounds, wrap-side: right"), true},
+        {"side-bound", SPINE_PAGE("", "wrap: bounds, wrap-side: inside"),
+         SPINE_PAGE("binding: left, ", "wrap: bounds, wrap-side: inside"), true},
+        {"side-turned", SPINE_PAGE("", "wrap: bounds, wrap-side: inside"),
+         SPINE_PAGE("binding: left, first-page: left, ", "wrap: bounds, wrap-side: inside"), false},
+        {"outline-out",
+         SPINE_PAGE("", "wrap: outline, wrap-side: outside, wrap-gap: (inside: 4pt)"),
+         SPINE_PAGE("", "wrap: outline, wrap-side: right, wrap-gap: (left: 4pt)"), true},
+        {"gap", SPINE_PAGE("", "wrap: bounds, wrap-side: both, wrap-gap: (inside: 12pt)"),
+         SPINE_PAGE("", "wrap: bounds, wrap-side: both, wrap-gap: (left: 12pt)"), true},
+        {"anchored", SPINE_OBJECT("wrap: bounds, wrap-side: outside, wrap-gap: (outside: 9pt)"),
+         SPINE_OBJECT("wrap: bounds, wrap-side: right, wrap-gap: (right: 9pt)"), true},
+        {"margin", SPINE_MARGIN("", "inside: 1in, outside: 0.5in"),
+         SPINE_MARGIN("", "left: 1in, right: 0.5in"), true},
+        {"margin-bound", SPINE_MARGIN("", "inside: 1in, outside: 0.5in"),
+         SPINE_MARGIN("binding: left, ", "inside: 1in, outside: 0.5in"), false},
+    };
+
+    bool good = true;
+    for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i)
+    {
+        bytes a = {0}, b = {0};
+        char name[64];
+        snprintf(name, sizeof(name), "spine-%s-spoken", pairs[i].name);
+        CHECK(output_of(pairs[i].spoken, name, ".pdf", "", &a));
+        snprintf(name, sizeof(name), "spine-%s-edge", pairs[i].name);
+        CHECK(output_of(pairs[i].edge, name, ".pdf", "", &b));
+        const bool same = a.length == b.length && !memcmp(a.data, b.data, a.length);
+        if (same != pairs[i].same)
+            fprintf(stderr, "spine words, %s: %s\n", pairs[i].name, same ? "alike" : "different");
+        good = good && same == pairs[i].same;
+        bytes_free(&a);
+        bytes_free(&b);
+    }
+#undef SPINE_MARGIN
+#undef SPINE_OBJECT
+#undef SPINE_PAGE
+#undef SPINE_TEXT
+    CHECK(good);
+    puts("PASS inside and outside without a binding are a right page's left and right edges");
+    return true;
+}
+
 /* A choice input read where no stroke reads it (LANGUAGE §12 "Inputs", `side: \choice([left,
  * right])`): as a drawn shape's, an image's, a group's or a nested use's `wrap-side:`, each use's
  * word deciding which side of the shape text keeps, and a choice of built-in colours read as a
  * fill. Drawn and wrapped byte-equal to artworks declared with those words; a use's word no wrap
- * side is, a spine side without a binding and a word the choice lacks are refused at the use, a
- * value of another kind where a word is read at the input's name. */
+ * side is and a word the choice lacks are refused at the use, a value of another kind where a word
+ * is read at the input's name. */
 static bool side_choices(void)
 {
 #define SIDE_TEXT \
@@ -5908,13 +5980,11 @@ static bool side_choices(void)
         const char *name, *source, *line, *message;
     } refused[] = {
         {"side-choice-word", SIDE_USE("\\choice([left, round])", SIDE_SHAPE, "(side: round)"),
-         ".litryn:2:", "its wrap-side largest, left or right"},
-        {"side-choice-spine", SIDE_USE("\\choice([left, inside])", SIDE_SHAPE, "(side: inside)"),
-         ".litryn:2:", "with a binding"},
+         ".litryn:2:", "its wrap-side largest, left, right"},
         {"side-choice-given", SIDE_USE("\\choice([left, right])", SIDE_SHAPE, "(side: both)"),
          ".litryn:2:", "one of a choice's"},
         {"side-choice-kind", SIDE_USE("2mm", SIDE_SHAPE, ""),
-         ".litryn:1:", "its wrap-side largest, left or right"},
+         ".litryn:1:", "its wrap-side largest, left, right"},
         {"side-choice-cap",
          SIDE_USE("\\choice([left, right])",
                   "\\line(x: 0in, y: 0in, to: (x: 1in, y: 0in), stroke: (width: 1pt, cap: side))",
@@ -7528,9 +7598,6 @@ static bool text_wrap_layout(void)
                   ""),
         WRAP_PAGE("\\rectangle(x:2.5in,y:1in,width:2in,height:1in,wrap-gap:2pt)", ""),
         WRAP_PAGE("\\rectangle(x:2.5in,y:1in,width:2in,height:1in,wrap:bounds,wrap-gap:-2pt)", ""),
-        WRAP_PAGE("\\rectangle(x:2.5in,y:1in,width:2in,height:1in,wrap:bounds,"
-                  "wrap-side:inside)",
-                  ""),
         /* An object in its line stands among its words, and a figure's caption and a table's
          * rows are text in its column: refused at the wrap, a group in its line, a figure in a
          * margin and a table. */
@@ -7568,13 +7635,12 @@ static bool text_wrap_layout(void)
                                        "wrap: outline follows",
                                        "go with wrap",
                                        "does not take this value",
-                                       "with a binding",
                                        "wraps no text",
                                        "wraps no text",
                                        "wraps no text",
                                        "go with wrap",
                                        "a page tree body holds",
-                                       "largest, left or right",
+                                       "largest, left, right",
                                        "a list beside a wrap is not implemented",
                                        "moves that column's lines",
                                        "reaches into the footnotes"};
@@ -7876,6 +7942,73 @@ static bool frame_alignment_layout(void)
 #undef ALIGNED_TEXT
     puts("PASS frame vertical-align: center and bottom move a frame's lines down together, by "
          "half and all of its room; justify spreads them to its foot; none moves sideways");
+    return true;
+}
+
+/* An artwork frame's vertical-align (LANGUAGE §5): its text, composed for each page, stands as it
+ * does in a frame placed where the line then falls, so a footer's `area:` band holds its line at
+ * the top and a header's at the bottom, a third of the margin from the text. */
+static bool artwork_alignment(void)
+{
+#define BAND(head, foot, text) \
+    "\\style(b,leading:12pt)\n\\artwork(band){\\frame(" head "){Head\\tab Page \\page-number}" \
+    "\\frame(" foot "){Foot}}\n\\document(style:b,width:4in,height:4in,margin:(top:1in," \
+    "bottom:0.75in,left:0.5in,right:0.5in),decorations:[band])\n\\paginate(a){" text "}\n"
+#define TWO "One.\n\n\\break(page)\n\nTwo."
+#define AT(y, height) "x:0.5in,y:" y ",width:3in,height:" height
+    /* The bands are those boxes of the page, on each of its pages. */
+    bytes area = {0}, placed = {0};
+    CHECK(output_of(BAND("area:header,vertical-align:bottom", "area:footer", TWO),
+                    "artwork-aligned-area", ".pdf", "", &area));
+    CHECK(output_of(BAND(AT("0in", "2in/3,vertical-align:bottom"), AT("3.5in", "0.5in"), TWO),
+                    "artwork-aligned-placed", ".pdf", "", &placed));
+    const bool same = area.length == placed.length && !memcmp(area.data, placed.data, area.length);
+    bytes_free(&area);
+    bytes_free(&placed);
+    CHECK(same);
+
+    enum
+    {
+        GLYPHS = 64
+    };
+
+    static const char *const aligned[] = {
+        BAND("area:header,vertical-align:top", "area:footer", "One."),
+        BAND("area:header,vertical-align:center", "area:footer", "One."),
+        BAND("area:header,vertical-align:bottom", "area:footer", "One.")};
+    double xs[3][GLYPHS], ys[3][GLYPHS];
+    size_t counts[3];
+    for (size_t k = 0; k < 3; ++k)
+    {
+        char name[32];
+        bytes svg = {0};
+        snprintf(name, sizeof(name), "artwork-aligned-%zu", k);
+        CHECK(output_of(aligned[k], name, ".svg", "", &svg));
+        CHECK(use_places(&svg, xs[k], ys[k], GLYPHS, &counts[k]));
+        bytes_free(&svg);
+        CHECK(counts[k] == counts[0] && counts[k] > 12);
+    }
+    /* The header's glyphs alone move: to the foot of its band, 2/3in down, and half as far. */
+    size_t moved = 0;
+    for (size_t i = 0; i < counts[0]; ++i)
+    {
+        CHECK(xs[1][i] == xs[0][i] && xs[2][i] == xs[0][i]);
+        if (ys[0][i] > 0.5)
+        {
+            CHECK(ys[1][i] == ys[0][i] && ys[2][i] == ys[0][i]);
+            CHECK(ys[0][i] < 1.5 || (ys[0][i] > 3.6 && ys[0][i] < 3.7)); /* The footer's line. */
+            continue;
+        }
+        ++moved;
+        const double by = ys[2][i] - ys[0][i], half = ys[1][i] - ys[0][i];
+        CHECK(ys[2][i] > 0.6 && ys[2][i] < 2.0 / 3 && by > 0.4 && by - 2 * half < 1e-6 &&
+              2 * half - by < 1e-6);
+    }
+    CHECK(moved > 6 && moved < counts[0]);
+#undef BAND
+#undef TWO
+#undef AT
+    puts("PASS artwork frames: vertical-align and the header and footer bands place their lines");
     return true;
 }
 

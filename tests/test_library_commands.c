@@ -1147,11 +1147,10 @@ static bool library_object_properties(void)
         litryn_editor_session_destroy(a);
     }
     session_native.reuse_plans = session_native.verify_pages = false;
-    /* Refused at the style's name: an inset by side on a frame, `fill` overprint on a line, a side
-     * towards the spine with no binding; a library's columns past 16 refuse the library. */
-    static const char refusing[] =
-        "\\let(pad: 4pt)\n\\style(sided, inset: (top: pad, left: 2pt))\n"
-        "\\style(over, overprint: fill)\n\\style(spine, wrap: bounds, wrap-side: inside)\n";
+    /* Refused at the style's name: an inset by side on a frame and `fill` overprint on a
+     * line; a library's columns past 16 refuse the library. */
+    static const char refusing[] = "\\let(pad: 4pt)\n\\style(sided, inset: (top: pad, left: 2pt))\n"
+                                   "\\style(over, overprint: fill)\n";
 
     static const struct
     {
@@ -1165,9 +1164,6 @@ static bool library_object_properties(void)
         {"\\page(p, width: 3in, height: 3in){\\line(to: (x: 1in, y: 1in), stroke: (r: 0, g: 0, "
          "b: 0), style: house.over)}\n",
          LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_OVERPRINT},
-        {"\\page(p, width: 3in, height: 3in){\\rectangle(width: 1in, height: 1in, fill: (r: 0, g: "
-         "0, b: 0), style: house.spine)}\n",
-         LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_WRAP_FORM},
     };
 
     for (size_t i = 0; i < sizeof(refusals) / sizeof(*refusals); ++i)
@@ -1180,9 +1176,7 @@ static bool library_object_properties(void)
         const char *at = strstr(doc, "house.");
         if (graph.outcome != refusals[i].outcome || graph.hint != refusals[i].hint ||
             graph.origin.start != (size_t)(strstr(at + 6, "house.") - doc) ||
-            graph.origin.length != strlen("house.") + (i == 0   ? 5
-                                                       : i == 1 ? 4
-                                                                : 5))
+            graph.origin.length != strlen("house.") + (i == 0 ? 5 : 4))
         {
             fprintf(stderr, "object property refusal %zu: outcome %d hint %d at %zu+%zu\n", i,
                     (int)graph.outcome, (int)graph.hint, graph.origin.start, graph.origin.length);

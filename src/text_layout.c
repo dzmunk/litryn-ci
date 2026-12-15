@@ -234,9 +234,10 @@ static bool justifies_last(const litryn_composition_spec *p)
 
 /* Where a paragraph's lines that fill no measure sit: centre or end, or the start (0); a fully
  * justified paragraph's underfull lines stay at the start. */
-static unsigned char line_placement(const litryn_composition_spec *p)
+static unsigned char line_placement(const composition_context *c, const litryn_composition_spec *p,
+                                    size_t pi)
 {
-    return p->placement == LITRYN_COMPOSITION_PLACE_JUSTIFIED ? 0 : (unsigned char)p->placement;
+    return p ? (unsigned char)litryn_composition_line_placement(p, right_to_left(c, pi)) : 0;
 }
 
 /* The `protrusion-amounts` table a digest names, from whichever store holds it; false for one
@@ -249,10 +250,13 @@ static bool amounts_of(const composition_context *c, litryn_u64 digest,
 }
 
 /* What a protruded paragraph's edges hang by: its faces' margin data and its table, if any. */
-static bool margins_of(const composition_context *c, const litryn_composition_spec *p,
+static bool margins_of(const composition_context *c, const litryn_composition_spec *p, size_t pi,
                        litryn_prose_margins *out)
 {
-    *out = (litryn_prose_margins){p, c->margins, c->margin_count, NULL, 0};
+    *out = (litryn_prose_margins){.spec = p,
+                                  .faces = c->margins,
+                                  .face_count = c->margin_count,
+                                  .right_to_left = right_to_left(c, pi)};
     return !p->protrusion_amounts ||
            amounts_of(c, p->protrusion_amounts, &out->amounts, &out->amount_count);
 }
@@ -424,7 +428,7 @@ static litryn_result scoped_fitting(void *user, const litryn_optical_fitting_req
         return LITRYN_OK;
     }
     litryn_prose_margins margins;
-    if (!margins_of(user, p, &margins))
+    if (!margins_of(user, p, q->composition->lines[q->line].paragraph, &margins))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -541,7 +545,7 @@ static litryn_result scoped_protrusion(void *user, const litryn_margin_protrusio
         return LITRYN_OK;
     }
     litryn_prose_margins margins;
-    if (!margins_of(user, p, &margins))
+    if (!margins_of(user, p, q->paragraph, &margins))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -619,7 +623,7 @@ static litryn_result scoped_fitting_intrinsic(void *user, const litryn_fitting_i
     }
     const composition_context *c = user;
     litryn_prose_margins margins;
-    if (!margins_of(c, p, &margins))
+    if (!margins_of(c, p, q->paragraph, &margins))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -6260,7 +6264,7 @@ shaping:
     for (size_t i = 0; i < items.paragraph_count && !placements; ++i)
     {
         const litryn_composition_spec *policy_at = paragraph_policy(&context, i);
-        if ((policy_at && line_placement(policy_at)) || items.paragraphs[i].lone_placement)
+        if (line_placement(&context, policy_at, i) || items.paragraphs[i].lone_placement)
         {
             RUN(litryn_allocate(a, items.paragraph_count, 1, (void **)&placements));
             memset(placements, 0, items.paragraph_count);
@@ -6270,7 +6274,7 @@ shaping:
     for (size_t i = 0; placements && i < items.paragraph_count; ++i)
     {
         const litryn_composition_spec *policy_at = paragraph_policy(&context, i);
-        placements[i] = (unsigned char)((policy_at ? line_placement(policy_at) : 0) |
+        placements[i] = (unsigned char)(line_placement(&context, policy_at, i) |
                                         items.paragraphs[i].lone_placement << 2);
     }
     /* Decorations and the display request come first: with plan identities, a signer reads them

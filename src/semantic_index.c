@@ -85,7 +85,7 @@ litryn_result litryn_semantic_index_init(litryn_semantic_index *x, litryn_alloca
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    *x = (litryn_semantic_index){.allocator = allocator};
+    *x = (litryn_semantic_index){.allocator = allocator, .title = "", .authors = ""};
     litryn_held_text_init(&x->text, allocator);
     TRY(litryn_vector_init(&x->entries, allocator, sizeof(litryn_semantic_entry),
                            _Alignof(litryn_semantic_entry)));
@@ -807,6 +807,59 @@ litryn_result litryn_semantic_note_footnote(const litryn_source *source, litryn_
     return LITRYN_OK;
 }
 
+/* Whether the block `node` is a \\title, or an \\author when `author`. */
+static litryn_result title_block(const walker *w, litryn_authored_handle node, bool author,
+                                 bool *out)
+{
+    *out = false;
+    litryn_authored_name name;
+    size_t segments;
+    TRY(litryn_authored_result_name(w->authored, node, &name));
+    TRY(litryn_authored_result_name_segment_count(w->authored, name, &segments));
+    litryn_authored_origin segment = {0};
+    if (segments == 1)
+    {
+        TRY(litryn_authored_result_name_segment(w->authored, name, 0, &segment));
+    }
+    char bytes[6];
+    const size_t length = author ? 6 : 5;
+    if (segment.length != length)
+    {
+        return LITRYN_OK;
+    }
+    TRY(litryn_authored_result_copy_origin(w->authored, &segment, w->source_id, w->source, bytes));
+    *out = !memcmp(bytes, author ? "author" : "title", length);
+    return LITRYN_OK;
+}
+
+/* A \\title's or \\author's plain text: the first title is the document's, and the authors are
+ * joined with ", " (LANGUAGE "\\title, \\author"). */
+static litryn_result title_text_of(walker *w, litryn_authored_handle node, bool author)
+{
+    litryn_semantic_entry read = {0};
+    TRY(entry_title(w, node, &read));
+    const char *now = author ? w->index->authors : w->index->title;
+    if (!read.title || !read.title[0] || (!author && now[0]))
+    {
+        return LITRYN_OK;
+    }
+    if (!now[0])
+    {
+        *(author ? &w->index->authors : &w->index->title) = read.title;
+        return LITRYN_OK;
+    }
+    litryn_vector joined;
+    TRY(litryn_vector_init(&joined, w->index->allocator, 1, 1));
+    litryn_result r = litryn_vector_append(&joined, now, strlen(now));
+    r = r == LITRYN_OK ? litryn_vector_append(&joined, ", ", 2) : r;
+    r = r == LITRYN_OK ? litryn_vector_append(&joined, read.title, strlen(read.title)) : r;
+    r = r == LITRYN_OK
+            ? litryn_semantic_index_hold(w->index, joined.data, joined.length, &w->index->authors)
+            : r;
+    litryn_vector_destroy(&joined);
+    return r;
+}
+
 typedef struct counters
 {
     unsigned headings[6];
@@ -1314,6 +1367,17 @@ static litryn_result visit(walker *w, litryn_authored_handle node, unsigned dept
         case LITRYN_AUTHORED_CORE_ANCHORED:
             /* A figure's picture, an anchored object: no text, and an artwork use is no call. */
             return LITRYN_OK;
+        case LITRYN_AUTHORED_CORE_BLOCK:
+        {
+            bool title = false, author = false;
+            if (w->declares && w->reading && !w->non_printing && construct.complete)
+            {
+                TRY(title_block(w, node, false, &title));
+                TRY(title ? LITRYN_OK : title_block(w, node, true, &author));
+            }
+            TRY(title || author ? title_text_of(w, node, author) : LITRYN_OK);
+            break;
+        }
         default:
             break;
     }
