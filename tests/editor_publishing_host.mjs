@@ -94,6 +94,10 @@ try {
     current = await post('render', { story: null, sections: true });
     assert.equal(current.preview, 'current');
     assert.equal(current.selectedStory, null);
+    // The page reads the host's own snapshot as it is sent: its protocol, its project fields and
+    // every other check the page keeps of what the host may send.
+    const { parseSnapshot } = await import('../apps/editor/src/protocol.ts');
+    assert.equal(parseSnapshot(JSON.parse(JSON.stringify(current))).revision, current.revision);
     assert.equal(current.compositionView, 'Publication');
     const facts = await post('layout-facts', { publication: current.artifact.publication });
     assert.equal(facts.status, 0);

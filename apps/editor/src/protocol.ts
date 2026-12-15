@@ -1,4 +1,12 @@
 import type { ProjectionPatch } from './core/source_queue';
+import { COMPOSITION_FIELDS, EDIT_REFUSALS, FLOW_OUTCOMES } from '../host/protocol_constants.mjs';
+import type {
+    BLENDS,
+    BOX_PROPERTIES,
+    FITS,
+    PARAGRAPH_FIELDS,
+    TEXT_PROPERTIES,
+} from '../host/protocol_constants.mjs';
 /** The numbered kinds a counter style selects (LANGUAGE §8). */
 type CountedElement = 'heading' | 'figure' | 'list' | 'table' | 'footnote' | 'endnote' | 'equation';
 
@@ -140,77 +148,23 @@ export type ImageChange = { kind: 'image-edit'; imageId: string } & (
           png?: string;
       }
 );
-// Composition properties by their value-matrix paths, in wire order
-// (protocol/editor_app.json compositionFields; tools/editor_protocol.py --check verifies this
-// copy). Indices address the decoded scopes/origins arrays and specified/mixed masks; intentions
-// name the field and give a limit as its exact source value, such as '50%' or '0.002em'.
-export const COMPOSITION_FIELDS = [
-    'align',
-    'hyphenate',
-    'word-spacing',
-    'word-spacing.min',
-    'word-spacing.desired',
-    'word-spacing.max',
-    'glyph-scaling',
-    'glyph-scaling.min',
-    'glyph-scaling.desired',
-    'glyph-scaling.max',
-    'letter-spacing',
-    'letter-spacing.min',
-    'letter-spacing.desired',
-    'letter-spacing.max',
-    'protrusion',
-    'scoring',
-    'scoring.line-penalty',
-    'scoring.auto-hyphen-penalty',
-    'direction',
-    'composer',
-    'protrusion-amounts',
-] as const;
+// Composition properties by their value-matrix paths, in wire order (protocol/editor_app.json
+// compositionFields). Indices address the decoded scopes/origins arrays and specified/mixed masks;
+// intentions name the field and give a limit as its exact source value, such as '50%' or '0.002em'.
+export { COMPOSITION_FIELDS };
 export type CompositionField = Exclude<
     (typeof COMPOSITION_FIELDS)[number],
     'word-spacing' | 'glyph-scaling' | 'letter-spacing' | 'scoring'
 >;
 export type FrameField = 'x' | 'y' | 'width' | 'height' | 'inset' | 'gutter';
-export type TextStyleField =
-    | 'font-family'
-    | 'font-size'
-    | 'language'
-    | 'font-weight'
-    | 'italic'
-    | 'underline'
-    | 'overline'
-    | 'color'
-    // OpenType (LANGUAGE §6): each sent as its spelling, `small`, `false`, `[1, 3]`.
-    | 'caps'
-    | 'figures'
-    | 'figure-spacing'
-    | 'ligatures'
-    | 'discretionary-ligatures'
-    | 'kerning'
-    | 'fractions'
-    | 'ordinals'
-    | 'swash'
-    | 'stylistic-sets'
-    // Fixed letter spacing, sent as its spelling, `0.05em`.
-    | 'tracking'
-    // Maths' face, a family name (LANGUAGE §6).
-    | 'math-font'
-    // A strike, sent as its spelling: `true`, `false` or a line, `(paint: rust, dash: [3pt, 2pt])`.
-    | 'strike'
-    // Which of the text's paints print over what is under them: `none`, `fill`, `stroke`, `both`.
-    | 'overprint'
-    // The glyphs' outlines stroked, sent as its spelling: `none`, a paint or a line,
-    // `(paint: rust, width: 0.5pt, join: round)`.
-    | 'text-stroke'
-    // The character transforms, each sent as its spelling: `2pt`, `-0.2em`, `80%`, `12deg`.
-    | 'baseline-shift'
-    | 'horizontal-scale'
-    | 'vertical-scale'
-    | 'slant'
-    | 'font-width'
-    // The OpenType features no other property sets, sent as its spelling: `["zero", "-calt"]`.
-    | 'features';
+/** A text property (LANGUAGE §6), as the engine's registry names it, each sent as its spelling:
+ * OpenType's `small`, `false`, `[1, 3]`; tracking's `0.05em`; a strike's `true`, `false` or a
+ * line, `(paint: rust, dash: [3pt, 2pt])`; overprint's `none`, `fill`, `stroke` or `both`; a text
+ * stroke's `none`, a paint or a line; the character transforms' `2pt`, `-0.2em`, `80%`, `12deg`;
+ * the other OpenType features' `["zero", "-calt"]`. */
+export type TextStyleField = (typeof TEXT_PROPERTIES)[number];
+/** A paragraph field (LANGUAGE §4, §6), as the engine's registry names it. */
+export type ParagraphField = (typeof PARAGRAPH_FIELDS)[number];
 
 /** The unit a length was typed in: the source writes it in that unit when it is exact there. */
 export type LengthUnit = 'in' | 'mm' | 'cm' | 'pt' | 'pc';
@@ -228,33 +182,11 @@ type PropertyChange = {
 
 /** A paragraph field's value, as a style or a paragraph writes it (LANGUAGE §4, §6). */
 type ParagraphFieldChange = {
-    field:
-        | 'leading'
-        | 'space-before'
-        | 'space-after'
-        | 'break-before'
-        | 'keep-with-next'
-        | 'orphans'
-        | 'widows'
-        | 'drop-cap'
-        | 'start-indent'
-        | 'first-indent'
-        | 'end-indent'
-        | 'split'
-        | 'split-gutter'
-        | 'span'
-        | 'first-line-style'
-        | 'baseline-grid-align'
-        | 'hyphenate-min-word'
-        | 'hyphenate-before'
-        | 'hyphenate-after'
-        | 'hyphenate-limit'
-        | 'hyphenate-capitalized'
-        | 'hyphenate-zone'
-        | 'keep-together'
-        | 'indent-after'
-        | 'balance-lines'
-        | 'hyphenate-across';
+    // Each but the tab, drop cap letter and list marker fields, which other edits write.
+    field: Exclude<
+        ParagraphField,
+        'tab-size' | 'tab-stops' | 'drop-cap-letters' | 'drop-cap-style' | 'marker' | 'marker-gap'
+    >;
     inherit: boolean;
     /** A first-line style's name (LANGUAGE §4), a declared style. */
     name?: string;
@@ -725,7 +657,7 @@ export type PublishingState = {
             widows: number;
         };
         // The paragraph box properties it sets (LANGUAGE §6).
-        box: ('fill' | 'stroke' | 'corner' | 'inset' | 'box-width')[];
+        box: (typeof BOX_PROPERTIES)[number][];
         // Each option it writes, by name, with its value's byte span in the source; none for a
         // library's or another file's.
         written: Record<string, { start: number; length: number }>;
@@ -948,35 +880,12 @@ export type BoxField =
     | 'first-baseline'
     // A frame's `column-rule:` as a colour's name, or none.
     | 'column-rule';
-export type GroupFit = 'contain' | 'cover' | 'stretch';
+/** How a group fits its children into its box (LANGUAGE §5), as the engine names it. */
+export type GroupFit = Exclude<(typeof FITS)[number], null>;
 /** A group's blend mode (LANGUAGE §5), normal aside: the modes PDF and CSS share. */
-// The names a refused visual edit gives (the host's EDIT_REFUSALS, past its null).
-const EDIT_REFUSALS: ReadonlySet<string> = new Set([
-    'cell-boundary',
-    'profile',
-    'source',
-    'caption',
-    'problem',
-]);
-
-const BLEND_MODES = [
-    'multiply',
-    'screen',
-    'overlay',
-    'darken',
-    'lighten',
-    'color-dodge',
-    'color-burn',
-    'hard-light',
-    'soft-light',
-    'difference',
-    'exclusion',
-    'hue',
-    'saturation',
-    'color',
-    'luminosity',
-] as const;
-type BlendMode = (typeof BLEND_MODES)[number];
+type BlendMode = Exclude<(typeof BLENDS)[number], null>;
+// The names a refused visual edit gives, past its null.
+const EDIT_REFUSAL_NAMES: ReadonlySet<unknown> = new Set(EDIT_REFUSALS.slice(1));
 export type ContentAlign =
     | 'top-left'
     | 'top'
@@ -1009,18 +918,15 @@ type PdfxWarnings = {
 }[];
 type Preflight = { pages: number; blocked: number; flags: number[] };
 type FlowState = {
-    outcome: 'ready' | 'unplaceable' | 'limit';
+    outcome: (typeof FLOW_OUTCOMES)[number];
     failed: number | null;
     passes: number;
     unplaced: number;
 };
-// A book context's two project paths (relative, `.litryn`, no `.` or `..` part), distinct.
+// A book context's two project paths, distinct. Their form is the host's to check (a library's
+// path, projectLibraryPathAllowed), where they are opened: any length, as any path.
 function validBook(value: unknown): value is { main: string; path: string } {
-    const path = (p: unknown) =>
-        typeof p === 'string' &&
-        p.length < 256 &&
-        /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\.litryn$/.test(p) &&
-        !p.split('/').some((part) => part === '.' || part === '..');
+    const path = (p: unknown) => typeof p === 'string' && p.length > 0;
     const b = value as { main: unknown; path: unknown } | null;
     return (
         !!b &&
@@ -1286,7 +1192,7 @@ export function parseSnapshot(value: unknown): Snapshot {
     const flow = item.flow as FlowState | undefined;
     if (
         !flow ||
-        !['ready', 'unplaceable', 'limit'].includes(flow.outcome) ||
+        !(FLOW_OUTCOMES as readonly string[]).includes(flow.outcome) ||
         !(flow.failed === null || (Number.isSafeInteger(flow.failed) && flow.failed >= 0)) ||
         !Number.isSafeInteger(flow.passes) ||
         flow.passes < 0 ||
@@ -1320,7 +1226,7 @@ export function parseSnapshot(value: unknown): Snapshot {
     if (
         item.editRefusal !== undefined &&
         item.editRefusal !== null &&
-        (typeof item.editRefusal !== 'string' || !EDIT_REFUSALS.has(item.editRefusal))
+        (typeof item.editRefusal !== 'string' || !EDIT_REFUSAL_NAMES.has(item.editRefusal))
     )
         throw Error('Invalid edit refusal');
     if (
@@ -1356,24 +1262,19 @@ export function parseSnapshot(value: unknown): Snapshot {
     }
     // A project has no ceiling (DEVELOPMENT "No artificial limits"), as the host's PROJECT_LIMIT says: a print TIFF alone
     // is often larger than the former 8 MiB.
-    for (const [key, limit] of [
-        ['project', Number.MAX_SAFE_INTEGER],
-        ['projectProfile', 87384],
-    ] as const) {
+    for (const key of ['project', 'projectProfile'] as const) {
         const value = item[key];
         if (
             value !== undefined &&
             !(key === 'projectProfile' && value === null) &&
-            (typeof value !== 'string' || value.length > limit || !base64Text(value))
+            (typeof value !== 'string' || !base64Text(value))
         )
             throw Error('Invalid project snapshot bytes: ' + key);
     }
     if (item.book !== undefined && item.book !== null && !validBook(item.book))
         throw Error('Invalid book context');
-    if (
-        item.projectError !== undefined &&
-        (typeof item.projectError !== 'string' || item.projectError.length > 512)
-    )
+    // The reason a project cannot be written, as the host words it: any length.
+    if (item.projectError !== undefined && typeof item.projectError !== 'string')
         throw Error('Invalid project availability diagnostic');
     if (
         !item.protocols ||

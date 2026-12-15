@@ -1,8 +1,8 @@
 import { base64Text, base64Decode, base64Encode } from './project.mjs';
 import { writeProjectEntries, encodeProject } from './project.mjs';
-import { compareProjectProfile } from './project.mjs';
+import { compareProjectProfile, projectLibraryPathAllowed } from './project.mjs';
 import { projectProfile } from './project_profile.mjs';
-import { VERSION, OP, COMPOSITION_FIELD } from './protocol_constants.mjs';
+import { VERSION, OP, COMPOSITION_FIELD, PARAGRAPH_FIELDS } from './protocol_constants.mjs';
 import { MOST_COLUMNS } from './publishing.mjs';
 // Session metadata and request mapping shared by process and browser hosts.
 // Source, history, command receipts and edit authority remain owned by C.
@@ -689,41 +689,8 @@ const propertyChange = (body) => {
 // A paragraph field's change, as a style's or a paragraph's own (LANGUAGE §4, §6): its 40-byte
 // field, inherit, choice and length words; `lined` for a first line's style.
 const paragraphChange = (body) => {
-    // The paragraph record's fields in order: three lengths, then the rest.
-    const names = [
-        'leading',
-        'space-before',
-        'space-after',
-        'break-before',
-        'keep-with-next',
-        'orphans',
-        'widows',
-        'start-indent',
-        'tab-size',
-        'tab-stops',
-        'drop-cap',
-        'drop-cap-letters',
-        'drop-cap-style',
-        'first-indent',
-        'end-indent',
-        'split',
-        'split-gutter',
-        'span',
-        'first-line-style',
-        'baseline-grid-align',
-        'marker',
-        'marker-gap',
-        'hyphenate-min-word',
-        'hyphenate-before',
-        'hyphenate-after',
-        'hyphenate-limit',
-        'hyphenate-capitalized',
-        'hyphenate-zone',
-        'keep-together',
-        'indent-after',
-        'balance-lines',
-        'hyphenate-across',
-    ];
+    // The paragraph record's fields in the engine's order: three lengths, then the rest.
+    const names = PARAGRAPH_FIELDS;
     const name = body.field;
     const field = names.indexOf(name);
     const is = (...these) => these.includes(name);
@@ -1305,8 +1272,7 @@ export async function createEditorHost({
                     typeof body.book !== 'string' ||
                     typeof body.bookPath !== 'string' ||
                     body.bookPath === body.book ||
-                    !/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\.litryn$/.test(body.bookPath) ||
-                    body.bookPath.split('/').some((part) => part === '.' || part === '..') ||
+                    !projectLibraryPathAllowed(body.bookPath) ||
                     !(body.libraries ?? []).some((file) => file?.path === body.book))
             )
                 throw Error('Invalid book');
