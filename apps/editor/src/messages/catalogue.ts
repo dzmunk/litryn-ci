@@ -168,8 +168,12 @@ export const MESSAGES = Object.freeze({
     "files.copy-unmade": "This browser could not make the copy, so nothing was saved.",
     "files.discard-changes": "Discard the unsaved changes in this document?",
     "files.downloaded": "Downloaded a copy of the source.",
+    "files.downloaded-by-page": "Downloaded from this page, because the editor’s engine does not answer: the document still counts as not saved.",
     "files.downloaded-earlier": "Downloaded, but without your latest changes: download again to include them.",
     "files.downloaded-project": "Downloaded the project: its source, fonts and resources.",
+    "files.lacks-keys": "Not in the file: the last deletions or line breaks made on the page.",
+    "files.lacks-typed": "Not in the file: “{text}”, typed on the page, which had not reached the source.",
+    "files.may-lack-command": "The last change may not be in the file: check it there.",
     "files.name-empty": "Enter a name for the document.",
     "files.not-a-project": "This file is not a Litryn project, or it is damaged.",
     "files.not-saved": "The document was not saved.",
@@ -179,10 +183,12 @@ export const MESSAGES = Object.freeze({
     "files.opened": "Opened.",
     "files.opened-other-build": "Opened. This project's {parts} differ from this version of Litryn, so its pages may be set differently.",
     "files.picture-too-large": "This browser cannot hold a picture this large.",
+    "files.project-needs-engine": "The project was not saved: the editor’s engine, which packs it, does not answer. Save the source instead: that works without it.",
     "files.project-other-build": "This project cannot be opened with this version of Litryn: Extract Source gives its source.",
     "files.projects-unavailable": "Projects cannot be opened here: open the project's source file instead.",
     "files.renamed": "Document renamed. Files already saved keep their names.",
     "files.saved": "Saved.",
+    "files.saved-by-page": "Saved from this page, because the editor’s engine does not answer: the document still counts as not saved.",
     "files.saved-earlier": "Saved, but without your latest changes: save again to keep them.",
     "files.saving": "A save is still running: wait for it to finish.",
     "files.undecodable": "This browser cannot read this file either, so no copy can be made from it: supply the file again from where it came.",
@@ -223,7 +229,7 @@ export const MESSAGES = Object.freeze({
     "input.retype": "The document is still updating, so that was not typed: type it again.",
     "input.select-to-copy": "Select text to copy or cut.",
     "input.selection-changed": "The selection changed meanwhile: select the text again.",
-    "input.text-kept": "Some of what you typed could not be placed. It is kept: download it from Problems → Download recovery bundle.",
+    "input.text-kept": "Some of what you typed could not be placed. It is kept in Problems: copy it from there, or dismiss it.",
     "layers.both-width-height": "Give both width and height, or neither.",
     "layers.both-x-y": "Give both x and y, or neither.",
     "layers.choose-in-text": "Select an object written in text first: with Select on its page, or in Layers › In text.",
@@ -670,8 +676,12 @@ export interface MessageValues {
     "files.copy-unmade": {};
     "files.discard-changes": {};
     "files.downloaded": {};
+    "files.downloaded-by-page": {};
     "files.downloaded-earlier": {};
     "files.downloaded-project": {};
+    "files.lacks-keys": {};
+    "files.lacks-typed": { "text": string | number };
+    "files.may-lack-command": {};
     "files.name-empty": {};
     "files.not-a-project": {};
     "files.not-saved": {};
@@ -681,10 +691,12 @@ export interface MessageValues {
     "files.opened": {};
     "files.opened-other-build": { "parts": string | number };
     "files.picture-too-large": {};
+    "files.project-needs-engine": {};
     "files.project-other-build": {};
     "files.projects-unavailable": {};
     "files.renamed": {};
     "files.saved": {};
+    "files.saved-by-page": {};
     "files.saved-earlier": {};
     "files.saving": {};
     "files.undecodable": {};
