@@ -206,6 +206,12 @@ if(LITRYN_BUILD_EDITOR)
             "$<TARGET_FILE:litryn_editor_worker>")
         set_tests_properties(litryn.editor_sections PROPERTIES LABELS "text_display;editor;integration"
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 120)
+        add_test(NAME litryn.editor_pending_examples COMMAND "${LITRYN_NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor_pending_examples.mjs"
+            "$<TARGET_FILE:litryn_editor_worker>")
+        set_tests_properties(litryn.editor_pending_examples PROPERTIES
+            LABELS "text_display;editor;integration"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 600)
         add_test(NAME litryn.editor_retained_bytes COMMAND "${LITRYN_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor_retained_bytes.mjs"
             "$<TARGET_FILE:litryn_editor_worker>")

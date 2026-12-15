@@ -37,6 +37,8 @@ interface LoadCaretDeps {
     ): Promise<{ from: number; to: number } | null>;
     /** The source range as the page's stops: op 13's reveal, or null where it has none. */
     pageOf(from: number, to: number, document: string, revision: string): Promise<string[] | null>;
+    /** Every page of the shown publication exact, the session idle. */
+    completePages(): Promise<void>;
     /** The page's window, while one is shown. */
     page(): Window | null;
     onRest(listener: () => void): void;
@@ -73,9 +75,8 @@ interface State {
     moved: boolean;
     /** This placement sets the page's caret now: no move of the person's. */
     placing: boolean;
-    /** A kept place on a page still pending, shown once that page is (the caret not moved);
-     * `started` once the caret stands at the text's start meanwhile. */
-    waiting: { document: string; at: Rested; take: boolean; started: boolean } | null;
+    /** A kept place is being found: it stays the one kept until the caret stands. */
+    restoring: boolean;
 }
 
 function hex(bytes: Uint8Array) {
@@ -117,7 +118,7 @@ export function createLoadCaret(deps: LoadCaretDeps): LoadCaret {
         pause: null,
         moved: false,
         placing: false,
-        waiting: null,
+        restoring: false,
     };
     deps.host.addEventListener('pointerdown', (e) => (s.interacted ||= e.isTrusted), true);
     deps.host.addEventListener(
@@ -139,13 +140,8 @@ export function createLoadCaret(deps: LoadCaretDeps): LoadCaret {
             const p = win.litrynPreview;
             const current = deps.current();
             if (!p?.isActive() || !current) return;
-            if (s.placed === current.document) {
-                if (s.waiting?.document === current.document && s.waiting.started)
-                    void retry(deps, s);
-                return;
-            }
+            if (s.placed === current.document) return;
             s.placed = current.document;
-            s.waiting = null;
             s.moved = false;
             placeFirst(deps, s, p, current);
         },
@@ -204,36 +200,37 @@ async function restore(
     s.hashed = { document: current.document, revision: current.revision, sha256: sha };
     const at = kept.find((e) => e.sha256 === sha);
     if (!at) return atStart(deps, s, take);
-    s.waiting = { document: current.document, at, take, started: false };
-    await retry(deps, s);
+    s.restoring = true;
+    try {
+        if (await reveal(deps, s, current, at, take)) return;
+        // Its place may stand on a page still pending: no caret stands, so no key is taken, until
+        // every page is exact.
+        if (!s.moved && deps.page()?.litrynPreview?.pendingPages?.()) {
+            await deps.completePages().catch(() => {});
+            if (await reveal(deps, s, current, at, take)) return;
+        }
+        atStart(deps, s, take);
+    } finally {
+        s.restoring = false;
+    }
 }
 
-/** Shows the waiting place, unless the person placed a caret since it began to wait; on a page
- * still pending, the caret starts at the text's start and the place is shown once its page is.
- * Where it no longer resolves, the start stands. */
-async function retry(deps: LoadCaretDeps, s: State) {
-    const w = s.waiting;
+/** Shows the kept place, unless the person placed a caret meanwhile; false where the page shown
+ * has no place for it. */
+async function reveal(deps: LoadCaretDeps, s: State, loaded: Snapshot, at: Rested, take: boolean) {
     const current = deps.current();
-    if (!w || !current || current.document !== w.document || s.moved)
-        return void (s.waiting = null);
-    const reveal = await deps
-        .pageOf(w.at.from, w.at.to, current.document, current.revision)
+    if (current?.document !== loaded.document || s.moved) return true;
+    if (current.revision !== loaded.revision) return false;
+    const place = await deps
+        .pageOf(at.from, at.to, current.document, current.revision)
         .catch(() => null);
-    if (s.waiting !== w) return;
+    if (s.moved || deps.current()?.document !== loaded.document) return true;
     const page = deps.page()?.litrynPreview;
-    if (!page?.isActive() || s.moved) return void (s.waiting = null);
-    const take = w.take && (w.started || mayTake(deps, s));
-    if (reveal && page.identity.publication === reveal[4]) {
-        const [story, anchor, focus] = reveal.slice(7) as [string, string, string];
-        const shown = placing(s, () =>
-            page.revealSelection(page.publication, story, anchor, focus, take),
-        );
-        if (shown) return void (s.waiting = null);
-    }
-    if (!w.started) atStart(deps, s, take);
-    if (!reveal || !page.pendingPages?.()) return void (s.waiting = null);
-    // Its page still pending: shown once it is, unless the caret moves first.
-    s.waiting = { ...w, take, started: true };
+    if (!place || !page?.isActive() || page.identity.publication !== place[4]) return false;
+    const [story, anchor, focus] = place.slice(7) as [string, string, string];
+    return placing(s, () =>
+        page.revealSelection(page.publication, story, anchor, focus, take && mayTake(deps, s)),
+    );
 }
 
 /** Runs `set`, which sets the page's caret: the move is the placement's, not the person's. */
@@ -252,8 +249,7 @@ async function record(deps: LoadCaretDeps, s: State) {
     const p = deps.page()?.litrynPreview;
     const current = deps.current();
     const target = p?.commandSelection(p.publication);
-    // A kept place still waiting for its page stays the one kept.
-    if (!target || !current || s.placed !== current.document || s.waiting) return;
+    if (!target || !current || s.placed !== current.document || s.restoring) return;
     s.asking = true;
     try {
         const at = await deps.sourceOf(target, current.document, current.revision);
