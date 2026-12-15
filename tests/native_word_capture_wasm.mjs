@@ -169,7 +169,7 @@ try {
             realFrameWordMoves: rows.length,
             paperGeometryQueries: geometry.length,
             parityPasses: 6,
-            abi: inspectionAbi(),
+            abi: 14,
             packet: 14,
             native: native.stdout.trim(),
         }),

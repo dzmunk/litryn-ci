@@ -1,7 +1,7 @@
 /** A caret key (an arrow, Home, End, PageUp or PageDown): an arrow by word or paragraph with
  * `unit`, Home and End to the story's edge with it, `a` with it the whole story; extending the
- * selection with `shift`. Or a `press` on the page, as the page described it. */
-export type CaretMove = { key: string; shift: boolean; unit: boolean; press?: object };
+ * selection with `shift`. */
+export type CaretMove = { key: string; shift: boolean; unit: boolean };
 /** A command that takes its turn among the keys typed (core/visual_turns.ts): run in its turn, or
  * told it was dropped; one that `joins` runs with others that do straight after it. */
 export interface Turn {
@@ -32,11 +32,6 @@ const CARET_KEYS = [
 // Bounded committed intentions only. Neither stops nor source positions survive
 // a publication here; the host must reacquire the next exact relocated caret.
 export class VisualContinuation {
-    /** Runs each time it ends, all of it landed or what is left kept for recovery. */
-    private readonly ended: () => void;
-    constructor(ended = () => {}) {
-        this.ended = ended;
-    }
     readonly maxEvents = 256;
     readonly maxBytes = Number.MAX_SAFE_INTEGER;
     private values: {
@@ -64,14 +59,13 @@ export class VisualContinuation {
     revision = '';
     recovery = '';
     recoveryActions: { text: string; action: number }[] = [];
-    /** What a Save left out while the engine might still answer it, in `document`. */
-    private notYet: { text: string; keys: boolean; document: string } | null = null;
     /** Whether what is typed waits to land: a command, a render or a panel waits for it. */
     get active() {
         return this.open && !this.commanding;
     }
     begin(document: string, revision: string) {
-        if (this.open || this.values.length || this.kept) return false;
+        if (this.open || this.values.length || this.recovery || this.recoveryActions.length)
+            return false;
         this.open = true;
         this.document = document;
         this.revision = revision;
@@ -105,39 +99,18 @@ export class VisualContinuation {
     appendMove(move: CaretMove) {
         if (
             !this.open ||
-            !(
-                CARET_KEYS.includes(move?.key) ||
-                (move?.key === 'a' && move.unit) ||
-                (move?.key === 'press' && move.press)
-            ) ||
+            !(CARET_KEYS.includes(move?.key) || (move?.key === 'a' && move.unit)) ||
             (move.key.startsWith('Page') && move.unit) ||
-            (!move.press && this.values.length === this.maxEvents)
+            this.values.length === this.maxEvents
         )
             return false;
-        // Only the last press counts: it undoes the presses and the caret keys before it, down to
-        // what is typed there; extending with Shift, it undoes only one that did.
-        const last = () => this.values.at(-1)?.move;
-        if (move.press) {
-            if (!move.shift) while (last()) this.values.pop();
-            else if (last()?.press && last()!.shift) this.values.pop();
-            if (!move.shift && !this.values.length && this.held?.move) this.held = null;
-        }
         this.values.push({
             text: '',
             bytes: 0,
             action: 0,
-            move: {
-                key: move.key,
-                shift: !!move.shift,
-                unit: !!move.unit,
-                ...(move.press ? { press: move.press } : {}),
-            },
+            move: { key: move.key, shift: !!move.shift, unit: !!move.unit },
         });
         return true;
-    }
-    /** The presses that wait, as the page described them. */
-    get presses() {
-        return [this.held?.move, ...this.values.map((v) => v.move)].flatMap((m) => m?.press ?? []);
     }
     /** Puts `intention` before everything that waits; false when one is held there already. */
     hold(intention: Intention) {
@@ -225,51 +198,8 @@ export class VisualContinuation {
     take() {
         return this.takeCommand()?.text || '';
     }
-    /** The text typed that waits to land. */
-    private get waiting() {
-        return (this.held?.text ?? '') + this.values.map((v) => v.text).join('');
-    }
-    /** What was typed on the page and is not in the source: its text, and whether a deletion or
-     * Enter is among it. */
-    get unsent() {
-        const { held, values, recoveryActions } = this;
-        return {
-            text: this.recovery + this.waiting,
-            keys: [...(held ? [held] : []), ...values, ...recoveryActions].some((v) => v.action),
-        };
-    }
-    /** What an ended continuation had not sent, until it is dismissed or the document replaced. */
-    get kept() {
-        const { recovery: text, recoveryActions: actions } = this;
-        return text || actions.length ? { text, keys: actions.some((v) => v.action) } : null;
-    }
-    forgetKept() {
-        this.recovery = '';
-        this.recoveryActions = [];
-        this.notYet = null;
-    }
-    /** A Save wrote the file without `lacked`, typed text the engine has not answered yet
-     * (EDITOR_APP "Application and files"). */
-    leftOut(lacked: { text: string; keys: boolean }, document: string) {
-        this.notYet = lacked.text || lacked.keys ? { ...lacked, document } : null;
-    }
-    /** What Problems shows: the text kept, or, after a Save that left typing out while the engine
-     * might still answer it, that typing, `notYet` in the document. It goes by itself once
-     * nothing typed waits on the session (`unanswered`) or here, or in another document; if the
-     * session is lost meanwhile, the text kept takes its place. */
-    shown(session: { unanswered: unknown; document: string | undefined }) {
-        const kept = this.kept;
-        if (kept) {
-            this.notYet = null;
-            return { ...kept, notYet: false };
-        }
-        const landed = !session.unanswered && !this.held && !this.values.length;
-        if (this.notYet && (landed || this.notYet.document !== session.document))
-            this.notYet = null;
-        return this.notYet && { text: this.notYet.text, keys: this.notYet.keys, notYet: true };
-    }
     interrupt(uncertain = '') {
-        this.recovery = uncertain + this.waiting;
+        this.recovery = uncertain + this.values.map((v) => v.text).join('');
         // A caret key moves nothing in the text kept, and a command is told it was not run.
         const kept = [
             ...(this.held ? [this.held] : []),
@@ -285,14 +215,12 @@ export class VisualContinuation {
         this.open = false;
         this.moved = false;
         for (const turn of turns) turn.dropped();
-        this.ended();
         return turns.length;
     }
     finish() {
         if (this.held || this.values.length) throw Error('Unsent continuation');
         this.open = false;
         this.moved = false;
-        this.ended();
     }
     get pending() {
         return this.values.length + (this.held ? 1 : 0);

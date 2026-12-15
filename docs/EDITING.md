@@ -158,14 +158,14 @@ internal error, which the edit sweep (`litryn.edit_sweep`) counts as a missing e
 A selected slice uses BEFORE_NEXT at its start and AFTER_PREVIOUS at its end; an empty slice at a
 Paragraph edge keeps that endpoint's content-side affinity, a caret its own. Atoms map whole:
 
-| Atom                 | Display              | Source                                             |
-| -------------------- | -------------------- | -------------------------------------------------- |
-| LiteralBytes         | its UTF-8 scalars    | exact bytes                                        |
-| EscapedPunctuation   | one scalar           | the whole escape                                   |
-| HorizontalWhitespace | one ordinary U+0020  | the whole ASCII space/tab run                      |
-| SoftWhitespace       | one ordinary U+0020  | the whole LF, CR or CRLF                           |
-| ExplicitSpace        | one preserved U+0020 | the whole command                                  |
-| HardBreak            | one LF               | the whole command, with derived line-edge coverage |
+| Atom | Display | Source |
+| --- | --- | --- |
+| LiteralBytes | its UTF-8 scalars | exact bytes |
+| EscapedPunctuation | one scalar | the whole escape |
+| HorizontalWhitespace | one ordinary U+0020 | the whole ASCII space/tab run |
+| SoftWhitespace | one ordinary U+0020 | the whole LF, CR or CRLF |
+| ExplicitSpace | one preserved U+0020 | the whole command |
+| HardBreak | one LF | the whole command, with derived line-edge coverage |
 
 No position inside a scalar, escape, command or CRLF is invented; empty blocks use their insertion
 origin, never a fabricated Text; relied-on UTF-8 must be valid. Carets are the native stops. A
@@ -427,27 +427,25 @@ Enter, and Backspace or Delete at a paragraph's edge, are planned by
 supplied scope: the split stage (`paragraph_break_plan`) or the join stage
 (`scoped_paragraph_join_stage`, [joins](#joins)). New separators use the session's line ending (LF
 by default, immutable; the session requests the document's first line ending); existing bytes are
-untouched and sufficient separation is reused. An edit that brings a lone CR against a lone LF makes
-one CRLF of them in the session; a file Save writes without the session keeps them two line endings,
-as Source shows them. Text written beside a `\quote`, `\block` or heading
+untouched and sufficient separation is reused. Text written beside a `\quote`, `\block` or heading
 with no blank line between is one source paragraph with it; Enter at that text's edge beside the
 block writes an empty paragraph between them, as at a paragraph's end. The caret Enter leaves before the
 next paragraph's text, where that text starts inside a scope's header (`⏎⏎\strong{|ryn}`) whose
 place has no stop, stands at the first stop after it.
 
-| Target                                                        | Source effect                                                                                                                             | Caret                         |
-| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
-| MIDDLE `Hel\|lo`                                              | `Hel⏎⏎lo`                                                                                                                                 | right Text start, BEFORE_NEXT |
-| beside spaces `Hello\| world`                                 | `Hello⏎⏎ world`: a space/tab run stays where it is written, ending the paragraph before or starting the one after, where it shows nothing | right Text start              |
-| END `Hello\|`                                                 | `Hello⏎⏎\blankline`; before another paragraph, after the line endings written between them (`for\|⏎⏎⏎each` → `for⏎⏎⏎\blankline⏎⏎each`)    | the new marker                |
-| START `\|Hello`                                               | `\blankline⏎⏎Hello`                                                                                                                       | the text's start              |
-| END `Hello\|⏎\quote{…}`, a block in the same source paragraph | `Hello⏎⏎\blankline⏎\quote{…}`: the line ending written before the block stays the marker's                                                | the new marker                |
-| START `\quote{…}⏎\|Hello`                                     | `\quote{…}⏎\blankline⏎⏎Hello`                                                                                                             | the text's start              |
-| END of a heading or a caption                                 | an empty plain paragraph after it, in the body style ([below](#enter-in-a-heading-or-a-list-item))                                        | the new marker                |
-| END of a list item                                            | a new empty item; on an empty item the list ends there                                                                                    | the new item                  |
-| END in a `\block` (a named block style) or a `\quote`         | an empty paragraph in the block, its style continued                                                                                      | the new marker                |
-| a marker                                                      | one following marker                                                                                                                      | the new marker                |
-| an empty supplied Content's GAP                               | `\blankline`                                                                                                                              | the new marker                |
+| Target | Source effect | Caret |
+| --- | --- | --- |
+| MIDDLE `Hel\|lo` | `Hel⏎⏎lo` | right Text start, BEFORE_NEXT |
+| beside spaces `Hello\| world` | `Hello⏎⏎ world`: a space/tab run stays where it is written, ending the paragraph before or starting the one after, where it shows nothing | right Text start |
+| END `Hello\|` | `Hello⏎⏎\blankline`; before another paragraph, after the line endings written between them (`for\|⏎⏎⏎each` → `for⏎⏎⏎\blankline⏎⏎each`) | the new marker |
+| START `\|Hello` | `\blankline⏎⏎Hello` | the text's start |
+| END `Hello\|⏎\quote{…}`, a block in the same source paragraph | `Hello⏎⏎\blankline⏎\quote{…}`: the line ending written before the block stays the marker's | the new marker |
+| START `\quote{…}⏎\|Hello` | `\quote{…}⏎\blankline⏎⏎Hello` | the text's start |
+| END of a heading or a caption | an empty plain paragraph after it, in the body style ([below](#enter-in-a-heading-or-a-list-item)) | the new marker |
+| END of a list item | a new empty item; on an empty item the list ends there | the new item |
+| END in a `\block` (a named block style) or a `\quote` | an empty paragraph in the block, its style continued | the new marker |
+| a marker | one following marker | the new marker |
+| an empty supplied Content's GAP | `\blankline` | the new marker |
 
 In a `\block`'s or `\quote`'s body Enter splits the paragraph within it, and both halves keep its
 style, as Word continues a paragraph's style. A body's paragraphs, parted by blank lines, share one
@@ -740,34 +738,29 @@ selection.
 
 ### Undo and Redo
 
-Undo returns the caret or the selection to where it was just before the step it undoes, and Redo to
-where it was just after the step it makes again, visible, the view scrolled to it: for typing, Enter,
-a deletion, a paste and a command alike, so a press made by mistake is taken back with the person
-where they were. A run of typing or of a held deletion undone as one step returns to where the run
-began. Each step holds both places, as source positions with their kind and sides
-(`litryn_source_history_places`), within the history's byte budget: the one before is the visual
-target the command was given (`litryn_live_before`), the one after what its planner left
-(`litryn_live_post`). An edit in the source pane brings the pane's own caret or selection before and
-after it. Both views take the one place, the source pane with its moving end where it was; the page's
-caret for a place kept in the source pane is that of text restored there (below).
-
-Where the step holds no place, or the place has no stop now, the caret stands at the restored text
-instead (POST_RESTORED, AFTER_PREVIOUS): at its end; else, in order, at the stop past the whitespace
-after it; the last stop inside it (a `\nobreak{…}` whose closing brace has none, or a restored
-`\blankline`); the stop before the whitespace before it; the first text of a command standing
-directly after it, whose text starts inside it (`\strong{…}`, `\heading{…}`, `\list{…}`); the last
-text of a command ending directly before it (an `\item{…}`), which comes before that one where only
-it touches the place. Across stories an earlier of these wins, and the step's own place before all. A
-step restoring two places, as a join across a block's edge (the seam, and the block's closing or
-header), ends at the later one. Restored text with none of them, as a setting, a page box or a
-declaration, moves no caret: the page keeps its selection, so Properties and Settings stay on what
-they show, and only the source pane selects the restored range. An object's step reveals its object.
+Undo and Redo of text leave a caret, visible and at a valid stop, the view scrolled to it. It stands
+at the restored text's end: Undo of a deletion after the text it restores, Undo of typing where the
+typing began, Redo at the end of the edit it makes again. Both views take that one position: the
+source pane selects the restored range, and the publication relocates the page's caret
+(POST_RESTORED, AFTER_PREVIOUS) to the stop at that end, of either affinity when the exact one is
+absent. Where the end has no stop, the caret takes, in order: the stop past the whitespace after it,
+before the next paragraph's text (Undo of a join); the last stop inside the restored text (a
+`\nobreak{…}` whose closing brace has none, or a restored `\blankline`); the stop before the
+whitespace before it, after the last paragraph's text (Undo of Enter before a `\quote`); the first
+text of a command standing directly after it, whose text starts inside it (Undo of Enter or typing
+before a text's first `\strong{…}`, `\heading{…}` or `\list{…}`); the last text of a command ending
+directly before it (Undo of Enter at the end of an `\item{…}`), which comes first where only it
+touches the place, the other standing after whitespace. Across
+stories an earlier of these places wins. A step restoring two places, as a join across a block's
+edge (the seam, and the block's closing or header), ends at the later one. Restored text with none of them, as a setting, a page box
+or a declaration, moves no caret: the page keeps its selection, so Properties and Settings stay on
+what they show, and only the source pane selects the restored range.
 
 Undo and Redo keep the keyboard where the person was. Pressed on the page while it holds a caret
 (its keys, or the Edit menu while the page last held the caret), the page keeps the keyboard with
-its caret at that place; the source pane's selection moves without taking focus. Pressed in
+its caret at the restored end; the source pane's selection moves without taking focus. Pressed in
 the source pane, or on a page holding no caret (a frame chosen with the selection tool, a setting
-changed), the source pane takes the keyboard with that place selected, and the page's caret
+changed), the source pane takes the keyboard with the restored range selected, and the page's caret
 moves too where the restored text has one, so switching views later shows the same place.
 
 ### Empty paragraphs and gaps
@@ -898,11 +891,11 @@ a line's start, so the line ending before separates (`a⏎-- note⏎b` is `a b`)
 make no Paragraph. Non-ASCII whitespace is outside the rule. Lone spaces stay inside LiteralBytes;
 longer runs and lone tabs lower to HorizontalWhitespace with one origin.
 
-| Source                                                 | Logical spaces |
-| ------------------------------------------------------ | -------------: |
-| `a b`, `a      b`, `a<TAB><SPACE><TAB>b`, `a\space()b` |              1 |
-| `a\space b`, `a \space()b`, `a\space\space()b`         |              2 |
-| `a \space b`                                           |              3 |
+| Source | Logical spaces |
+| --- | ---: |
+| `a b`, `a      b`, `a<TAB><SPACE><TAB>b`, `a\space()b` | 1 |
+| `a\space b`, `a \space()b`, `a\space\space()b` | 2 |
+| `a \space b` | 3 |
 
 `\space` is exact unqualified core identity with no options or body (`\space(3)` is no count): one
 ExplicitSpace U+0020 with its command origin, present content, neither measured nor non-breaking.
@@ -954,10 +947,10 @@ indentation is not materialized, nor the line break after a heading, `\block`, `
 `a\newline \tab b`). Partial edits beside retained same-Text horizontal break formatting are
 admitted after the planner proves coverage:
 
-| Edit                                          | Result                         | POST_TEXT         |
-| --------------------------------------------- | ------------------------------ | ----------------- |
-| Delete a from `a   \newline()   b`            | `   \newline()   b`            | 3/BEFORE_NEXT     |
-| Delete b from the same                        | `a   \newline()   `            | 14/AFTER_PREVIOUS |
+| Edit | Result | POST_TEXT |
+| --- | --- | --- |
+| Delete a from `a   \newline()   b` | `   \newline()   b` | 3/BEFORE_NEXT |
+| Delete b from the same | `a   \newline()   ` | 14/AFTER_PREVIOUS |
 | Delete X from `a\newline()   X   \newline()b` | `a\newline()      \newline()b` | 17/AFTER_PREVIOUS |
 
 Retained physical-newline seams refuse here; [the general edit](#the-general-edit) removes X from
@@ -1045,13 +1038,13 @@ mark; one survivor pass streams kept prefix and suffix in one state. Exterior by
 another's start, holding only separators and empty lines, joins the two, text typed over it going
 between them.
 
-| Source, range                | Result             | Caret            |
-| ---------------------------- | ------------------ | ---------------- |
-| `abcdef`, [2,4)              | `abef`             | 2/AFTER_PREVIOUS |
-| `abcdef`, [0,2)              | `cdef`             | 0/BEFORE_NEXT    |
-| `a\space()\space()b`, [1,17) | `ab`               | 1/AFTER_PREVIOUS |
-| `Hello world`, [0,11)        | `\blankline`       | marker 0         |
-| `   Hello   `, [3,8)         | `   \blankline   ` | marker 3         |
+| Source, range | Result | Caret |
+| --- | --- | --- |
+| `abcdef`, [2,4) | `abef` | 2/AFTER_PREVIOUS |
+| `abcdef`, [0,2) | `cdef` | 0/BEFORE_NEXT |
+| `a\space()\space()b`, [1,17) | `ab` | 1/AFTER_PREVIOUS |
+| `Hello world`, [0,11) | `\blankline` | marker 0 |
+| `   Hello   `, [3,8) | `   \blankline   ` | marker 3 |
 
 ### Clearing
 
@@ -1150,13 +1143,13 @@ and a join across configuration refuses.
 edge use one private entry with a checked direction and no payload; a correction deletes no
 grapheme.
 
-| Target                             | Backspace                                                          | Delete                                                               |
-| ---------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------- |
-| a marker                           | remove it; caret to the previous Text end or marker, else the next | remove it; caret to the next Text start or marker, else the previous |
-| a marker leaving nothing           | the caret line or the GAP (POST_PARAGRAPH_START)                   | the same                                                             |
-| a GAP                              | no-op                                                              | no-op                                                                |
-| a Text's first stop, marker before | remove it; the Text's start, BEFORE_NEXT                           | —                                                                    |
-| a Text's last stop, marker after   | —                                                                  | remove it; the Text's end, AFTER_PREVIOUS                            |
+| Target | Backspace | Delete |
+| --- | --- | --- |
+| a marker | remove it; caret to the previous Text end or marker, else the next | remove it; caret to the next Text start or marker, else the previous |
+| a marker leaving nothing | the caret line or the GAP (POST_PARAGRAPH_START) | the same |
+| a GAP | no-op | no-op |
+| a Text's first stop, marker before | remove it; the Text's start, BEFORE_NEXT | — |
+| a Text's last stop, marker after | — | remove it; the Text's end, AFTER_PREVIOUS |
 
 In `A\blankline()B` Backspace on the marker gives `A⏎⏎B` at 1, Delete at 3. A marker standing
 apart from both neighbours goes with the line endings on one side only, the other side's staying

@@ -191,8 +191,8 @@ try {
         }
         assert((await bytes()).includes('New'), `${stage}: the typing landed`);
 
-        // Undo and Redo pages away from the view: the selection or caret stands where it was before
-        // or after the change (EDITING "Undo and Redo") and the view goes there.
+        // Undo and Redo pages away from the view: the caret stands where the change was
+        // (EDITING "Undo and Redo") and the view goes there.
         stage = 'Undo and Redo of an edit pages away';
         const origin = await key('Home', [ctrl], 'Ctrl+Home');
         const word = await key('ArrowRight', [ctrl, 'Shift'], 'Ctrl+Shift+Right');
@@ -232,7 +232,7 @@ try {
         await b.key('z', [ctrl]);
         await b.wait(async () => (await bytes()) === unchanged);
         await ready();
-        await there('Undo selects the word the typing replaced again, in view', false);
+        await there('Undo puts the caret at the restored word’s end, in view', true);
         far = await awayFrom();
         assert(!inside(far), `${stage}: the change is out of the view again`);
         await b.key('y', [ctrl]);

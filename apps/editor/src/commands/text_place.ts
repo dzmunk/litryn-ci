@@ -133,7 +133,7 @@ export async function editAt(
     const { source } = context.services;
     const old = source.text();
     source.show(place.from, place.to);
-    source.edit(changes, caret, userEvent, true);
+    source.edit(changes, caret, userEvent);
     if (!place.page) return source.focus();
     await caretBack(context, place, old, caret);
 }
