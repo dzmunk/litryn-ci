@@ -80,7 +80,6 @@ async function send(s: Session, kind: string, extra: Record<string, unknown>, on
     state.busyYields = isHistory(kind);
     if (!READ_ONLY.includes(kind))
         state.unanswered = { text: kind === 'visual' ? String(extra.text ?? '') : '' };
-    ((globalThis as any).__trail ??= []).push(['send', performance.now() | 0, kind, String(extra.text ?? '')]);
     const retiring = !['visual', ...READ_ONLY].includes(kind);
     if (retiring)
         deps.publication.retire(
@@ -99,7 +98,6 @@ async function send(s: Session, kind: string, extra: Record<string, unknown>, on
         const exchange =
             kind === 'visual' ? await deps.exchange({ ...body, ...renderAsked(s) }) : null;
         const next = exchange ? exchange.reply : await deps.post('command', body);
-        ((globalThis as any).__trail ??= []).push(['answered', performance.now() | 0, kind]);
         state.unanswered = null;
         state.reinstall = retiring && !!next.status && !next.committed;
         adopt(s, next);
@@ -109,7 +107,6 @@ async function send(s: Session, kind: string, extra: Record<string, unknown>, on
     } catch (error) {
         // Whether the command was taken is unknown: nothing more is sent, the text is kept.
         fault(error);
-        ((globalThis as any).__trail ??= []).push(['command-lost', performance.now() | 0, kind, String(error)]);
         state.disconnected = true;
         if (state.unanswered?.text) state.unanswered = null;
         deps.message(say('session.lost-text-kept'));

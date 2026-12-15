@@ -12,7 +12,6 @@ import { inTurn } from './visual_turns';
 import {
     type VisualInput,
     interrupt,
-    keyboardOnPage,
     notTaken,
     preview,
     settling,
@@ -46,8 +45,7 @@ async function submit(
         if (shown(v, win)) deps.message(say('input.retype'));
         return { committed: false };
     }
-    // A word being composed is written as the person leaves the page for a field of the shell.
-    if (keyboardOnPage(v)) deps.takePage();
+    deps.takePage();
     const current = deps.session.current!;
     const started = state.continuation.begin(current.document, current.revision);
     // Keys pressed while the edit lands reach the continuation through the bridge (`pending`)
@@ -273,6 +271,10 @@ export function installFrameBridge(v: VisualInput) {
         },
         complete: (win, move) => {
             if (shown(v, win)) awaitPages(v, move);
+        },
+        // The page's field left focus: input it held for the continuation ends there.
+        blurred: (win) => {
+            if (shown(v, win) && !deps.publication.adoptingFrame) interrupt(v, 'focus');
         },
         // The current page can take keys needing its stops now: pending input that waited for it
         // goes on. While a command or render is in flight, the publication it brings resumes it.

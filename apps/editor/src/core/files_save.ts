@@ -119,13 +119,10 @@ async function answered<T>(
 /** How often Save looks again whether what was typed on the page has been sent. */
 const LOOK = 25;
 
-/** Resolves once nothing typed on the page waits to be sent, nor source typed behind it, or after
- * `patience`. */
+/** Resolves once nothing typed on the page waits to be sent, or after `patience`. */
 async function typedSent({ deps: { continuation, session } }: Files, patience: number) {
     const until = performance.now() + patience;
-    const typing = () =>
-        continuation.active && (continuation.pending > 0 || session.following() > 0);
-    while (typing() && !session.lost()) {
+    while (continuation.active && continuation.pending > 0 && !session.lost()) {
         if (performance.now() > until) return;
         await new Promise((resolve) => setTimeout(resolve, LOOK));
     }
@@ -153,7 +150,6 @@ function lacking({ deps: { session, continuation } }: Files) {
     const { text: waiting, keys } = continuation.unsent,
         sent = session.unanswered(),
         text = (sent?.text ?? '') + waiting;
-    ((globalThis as any).__trail ??= []).push(['lacking', performance.now() | 0, sent?.text ?? null, waiting, session.lost()]);
     // An engine that may still answer keeps it in Problems until it lands.
     if (!session.lost()) continuation.leftOut({ text, keys }, session.current()!.document);
     return [

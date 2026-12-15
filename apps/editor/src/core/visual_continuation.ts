@@ -32,11 +32,6 @@ const CARET_KEYS = [
 // Bounded committed intentions only. Neither stops nor source positions survive
 // a publication here; the host must reacquire the next exact relocated caret.
 export class VisualContinuation {
-    /** Runs each time it ends, all of it landed or what is left kept for recovery. */
-    private readonly ended: () => void;
-    constructor(ended = () => {}) {
-        this.ended = ended;
-    }
     readonly maxEvents = 256;
     readonly maxBytes = Number.MAX_SAFE_INTEGER;
     private values: {
@@ -230,7 +225,6 @@ export class VisualContinuation {
     /** A Save wrote the file without `lacked`, typed text the engine has not answered yet
      * (EDITOR_APP "Application and files"). */
     leftOut(lacked: { text: string; keys: boolean }, document: string) {
-        ((globalThis as any).__trail ??= []).push(['leftOut', performance.now() | 0, lacked.text, this.values.length, !!this.held]);
         this.notYet = lacked.text || lacked.keys ? { ...lacked, document } : null;
     }
     /** What Problems shows: the text kept, or, after a Save that left typing out while the engine
@@ -244,14 +238,11 @@ export class VisualContinuation {
             return { ...kept, notYet: false };
         }
         const landed = !session.unanswered && !this.held && !this.values.length;
-        if (this.notYet && (landed || this.notYet.document !== session.document)) {
-            ((globalThis as any).__trail ??= []).push(['notYet-cleared', performance.now() | 0, landed, this.notYet.document, session.document]);
+        if (this.notYet && (landed || this.notYet.document !== session.document))
             this.notYet = null;
-        }
         return this.notYet && { text: this.notYet.text, keys: this.notYet.keys, notYet: true };
     }
     interrupt(uncertain = '') {
-        ((globalThis as any).__trail ??= []).push(['cont-interrupt', performance.now() | 0, uncertain, this.waiting]);
         this.recovery = uncertain + this.waiting;
         // A caret key moves nothing in the text kept, and a command is told it was not run.
         const kept = [
@@ -268,14 +259,12 @@ export class VisualContinuation {
         this.open = false;
         this.moved = false;
         for (const turn of turns) turn.dropped();
-        this.ended();
         return turns.length;
     }
     finish() {
         if (this.held || this.values.length) throw Error('Unsent continuation');
         this.open = false;
         this.moved = false;
-        this.ended();
     }
     get pending() {
         return this.values.length + (this.held ? 1 : 0);

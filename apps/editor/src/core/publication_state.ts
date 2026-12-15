@@ -107,18 +107,10 @@ export function installationEnded(p: Publication) {
 }
 
 /** Gives a document New made its caret, once its first publication is shown. */
-/** Whether the keyboard is on the page shown in `frame`: in it, or nowhere while what is typed on
- * the page goes on (a frame being replaced). Letters still landing after the person went elsewhere
- * (Source, a field) leave the keyboard there. The one rule for where an adopted publication keeps
- * the keyboard and whether a command was pressed on the page. */
-export function keyboardOnFrame(frame: unknown, continuation: { readonly active: boolean }) {
-    const active = document.activeElement;
-    return active === frame || (continuation.active && (!active || active === document.body));
-}
-
 /** Whether the keyboard is on the page, where an adopted publication keeps it. */
-export const documentFocused = ({ state, deps }: Publication) =>
-    keyboardOnFrame(state.frame, deps.continuation);
+export function documentFocused({ state, deps }: Publication) {
+    return document.activeElement === state.frame || deps.continuation.active;
+}
 
 /** The timing of a publication just shown, from its reader's own marks. */
 export function frameTiming(
