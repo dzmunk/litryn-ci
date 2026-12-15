@@ -2242,9 +2242,8 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     }
     const size_t diagnostic = report->document.runtime.diagnostic_length;
     litryn_editor_composition_state composition = {0};
-    if (result == LITRYN_OK && receipt->composition &&
-        (operation == LITRYN_APP_OP_PARAGRAPH_SETTINGS ||
-         operation == LITRYN_APP_OP_STYLE_SETTINGS || operation == LITRYN_APP_OP_STORY_SETTINGS))
+    if (receipt->composition && litryn_app_field_carried(LITRYN_APP_FIELD_SCOPE_PARAGRAPHS,
+                                                         (unsigned)operation, result == LITRYN_OK))
     {
         composition = *receipt->composition;
     }
@@ -2261,34 +2260,26 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     /* Graph queries share the existing artifact budget, never a larger frame. */
     if (graph_length > SIZE_MAX - snapshot.html_length ||
         clipboard_length > SIZE_MAX - snapshot.html_length - graph_length ||
-        (!clipboard && clipboard_length) ||
-        (clipboard_length && (operation != LITRYN_APP_OP_EXTRACT_TEXT || result != LITRYN_OK)))
+        (!clipboard && clipboard_length))
     {
         return false;
     }
     const size_t resource_length = resource ? 32 + resource->length : 0;
-    if ((resource && (!resource->bytes || !resource->length ||
-                      operation != LITRYN_APP_OP_LIBRARY_GET || result != LITRYN_OK)) ||
+    if ((resource && (!resource->bytes || !resource->length)) ||
         resource_length > SIZE_MAX - snapshot.html_length - graph_length - clipboard_length)
     {
         return false;
     }
     /* JSON queries answer through the same query-payload vector, on their own wire field. */
     const bool schema =
-        operation == LITRYN_APP_OP_COMMAND_SCHEMA || operation == LITRYN_APP_OP_OUTLINE ||
-        operation == LITRYN_APP_OP_EXPLAIN || operation == LITRYN_APP_OP_LIBRARY_STATE ||
-        operation == LITRYN_APP_OP_PARAGRAPH_SETTINGS || operation == LITRYN_APP_OP_VALUE_GIVEN ||
-        operation == LITRYN_APP_OP_TEXT_OBJECTS;
+        litryn_app_field_carried(LITRYN_APP_FIELD_SCHEMA_LENGTH, (unsigned)operation, true);
     const size_t schema_length = schema && facts ? facts->length : 0;
     const size_t facts_length = !schema && facts ? facts->length : 0;
     if ((facts && !schema &&
          (!facts->data || facts_length < 56 || facts->element_size != 1 ||
-          operation != LITRYN_APP_OP_LAYOUT_FACTS || result != LITRYN_OK ||
           memcmp(facts->data, "LTF1LE\0", 8))) ||
-        (!facts && operation == LITRYN_APP_OP_LAYOUT_FACTS && result == LITRYN_OK) ||
-        (schema && result == LITRYN_OK &&
-         (!facts || !facts->data || !schema_length || facts->element_size != 1)) ||
-        (schema && facts && result != LITRYN_OK) || facts_length > SIZE_MAX - schema_length ||
+        (schema && facts && (!facts->data || !schema_length || facts->element_size != 1)) ||
+        facts_length > SIZE_MAX - schema_length ||
         facts_length + schema_length >
             SIZE_MAX - snapshot.html_length - graph_length - clipboard_length - resource_length)
     {
@@ -2299,8 +2290,7 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     size_t preflight_length = 0;
     if (preflight)
     {
-        if (operation != LITRYN_APP_OP_PREFLIGHT || result != LITRYN_OK ||
-            preflight->pages > LITRYN_PUBLISHING_PAGE_NUMBERS ||
+        if (preflight->pages > LITRYN_PUBLISHING_PAGE_NUMBERS ||
             (preflight->stories && !preflight->flags) ||
             preflight->stories >
                 (SIZE_MAX - LITRYN_APP_RECORD_PREFLIGHT_HEADER) / LITRYN_APP_RECORD_PREFLIGHT_STORY)
@@ -2328,13 +2318,6 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
         preflight_length = LITRYN_APP_RECORD_PREFLIGHT_HEADER +
                            preflight->stories * LITRYN_APP_RECORD_PREFLIGHT_STORY;
     }
-    else if (operation == LITRYN_APP_OP_PREFLIGHT && result == LITRYN_OK)
-    {
-        return false;
-    }
-    const bool proof_operation = operation == LITRYN_APP_OP_PROOF_PDF ||
-                                 operation == LITRYN_APP_OP_PROOF_SVG ||
-                                 operation == LITRYN_APP_OP_PROOF_PDFX;
     const size_t proof_length = proof ? proof->length : 0;
     /* A proof answers with its file or its refusal (litryn_editor_session_proof); PDF/X-4 also with
      * its file after its warnings (litryn_editor_session_proof_pdfx). */
@@ -2352,9 +2335,7 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
                                                  warned <= 64 && proof_length >= 24 + warned * 32 &&
                                                  !memcmp(head + 16 + warned * 32, "%PDF-1.6", 8))
               : !memcmp(head, operation == LITRYN_APP_OP_PROOF_PDF ? "%PDF-1.7" : "<svg xml", 8)));
-    if ((proof &&
-         (!proof_operation || result != LITRYN_OK || proof->element_size != 1 || !proof_known)) ||
-        (!proof && proof_operation && result == LITRYN_OK) ||
+    if ((proof && (proof->element_size != 1 || !proof_known)) ||
         preflight_length > SIZE_MAX - snapshot.html_length - graph_length - clipboard_length -
                                resource_length - facts_length ||
         proof_length > SIZE_MAX - snapshot.html_length - graph_length - clipboard_length -
@@ -2629,6 +2610,18 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
         for (size_t j = 0; j < 11; ++j)
         {
             encode(line_bytes + i * LITRYN_APP_RECORD_LINE + j * 8, 8, line_words[j]);
+        }
+    }
+    /* A field only some operations carry (protocol/editor_app.json `carriers`): in no other's
+     * response, and in every answered one of those that always carry it. */
+    for (unsigned field = 0; field < LITRYN_APP_RESPONSE_WORDS; ++field)
+    {
+        const bool given = be64(header + 4 + (size_t)field * 8) != 0;
+        if ((given && !litryn_app_field_carried(field, (unsigned)operation, result == LITRYN_OK)) ||
+            (!given && result == LITRYN_OK &&
+             litryn_app_field_required(field, (unsigned)operation)))
+        {
+            return false;
         }
     }
     const bool sent = write(user, header, sizeof(header)) && write(user, source, source_length) &&

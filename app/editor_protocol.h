@@ -2,7 +2,7 @@
 #ifndef LITRYN_EDITOR_PROTOCOL_H
 #define LITRYN_EDITOR_PROTOCOL_H
 
-#define LITRYN_APP_VERSION 0x24e4fd7au
+#define LITRYN_APP_VERSION 0xc3e7ac72u
 #define LITRYN_APP_RESPONSE_WORDS 255u
 #define LITRYN_APP_RESPONSE_HEADER 2040u
 #define LITRYN_APP_REQUEST_HEADER 72u
@@ -404,5 +404,177 @@
 #define LITRYN_APP_COMPOSITION_FIELD_DIRECTION 18u
 #define LITRYN_APP_COMPOSITION_FIELD_COMPOSER 19u
 #define LITRYN_APP_COMPOSITION_FIELD_PROTRUSION_AMOUNTS 20u
+
+/* Whether response field `field` may be nonzero in operation `operation`'s response,
+ * answered (status 0) or refused: a field no `carriers` entry names may be in any. */
+static inline int litryn_app_field_carried(unsigned field, unsigned operation, int answered)
+{
+    if (field == 183u)
+    {
+        switch (operation)
+        {
+            case 44u:
+                return answered;
+            default:
+                return 0;
+        }
+    }
+    if (field == 243u)
+    {
+        switch (operation)
+        {
+            case 57u:
+            case 60u:
+            case 70u:
+            case 73u:
+            case 75u:
+            case 112u:
+            case 117u:
+                return answered;
+            default:
+                return 0;
+        }
+    }
+    if (field == 182u)
+    {
+        switch (operation)
+        {
+            case 76u:
+                return answered;
+            default:
+                return 0;
+        }
+    }
+    if (field == 180u)
+    {
+        switch (operation)
+        {
+            case 30u:
+                return answered;
+            default:
+                return 0;
+        }
+    }
+    if (field == 179u)
+    {
+        switch (operation)
+        {
+            case 24u:
+                return answered;
+            default:
+                return 0;
+        }
+    }
+    if (field == 184u)
+    {
+        switch (operation)
+        {
+            case 45u:
+                return answered;
+            default:
+                return 0;
+        }
+    }
+    if (field == 185u)
+    {
+        switch (operation)
+        {
+            case 46u:
+            case 47u:
+            case 93u:
+                return answered;
+            default:
+                return 0;
+        }
+    }
+    if (field == 204u)
+    {
+        switch (operation)
+        {
+            case 86u:
+                return !answered;
+            default:
+                return 0;
+        }
+    }
+    if (field >= 215u && field <= 242u)
+    {
+        switch (operation)
+        {
+            case 15u:
+            case 57u:
+            case 58u:
+            case 94u:
+                return answered;
+            default:
+                return 0;
+        }
+    }
+    return 1;
+}
+
+/* Whether an answered response of operation `operation` always carries field `field`. */
+static inline int litryn_app_field_required(unsigned field, unsigned operation)
+{
+    if (field == 183u)
+    {
+        switch (operation)
+        {
+            case 44u:
+                return 1;
+            default:
+                return 0;
+        }
+    }
+    if (field == 243u)
+    {
+        switch (operation)
+        {
+            case 57u:
+            case 60u:
+            case 70u:
+            case 73u:
+            case 75u:
+            case 112u:
+            case 117u:
+                return 1;
+            default:
+                return 0;
+        }
+    }
+    if (field == 179u)
+    {
+        switch (operation)
+        {
+            case 24u:
+                return 1;
+            default:
+                return 0;
+        }
+    }
+    if (field == 184u)
+    {
+        switch (operation)
+        {
+            case 45u:
+                return 1;
+            default:
+                return 0;
+        }
+    }
+    if (field == 185u)
+    {
+        switch (operation)
+        {
+            case 46u:
+            case 47u:
+            case 93u:
+                return 1;
+            default:
+                return 0;
+        }
+    }
+    return 0;
+}
 
 #endif

@@ -3,6 +3,10 @@
 // what a change refused for a document's problem gave.
 import { type MessageKey, type Refusal, refusal, say } from '../messages/say';
 import type { PublishingChange } from '../protocol';
+import type { EDIT_REFUSALS, FIT_OUTCOMES, TREE_REFUSALS } from '../../host/protocol_constants.mjs';
+
+// Each name the engine gives one key: a name it adds is a type error here until it has words.
+type Named<T extends readonly (string | null)[]> = Record<Exclude<T[number], null>, MessageKey>;
 
 const TREE = {
     unknown: 'refusals.tree-unknown',
@@ -33,7 +37,7 @@ const TREE = {
     'decoration-order': 'refusals.tree-decoration-order',
     layered: 'refusals.tree-layered',
     spread: 'refusals.tree-spread',
-} as const satisfies Record<string, MessageKey>;
+} as const satisfies Named<typeof TREE_REFUSALS>;
 
 const FIT = {
     'no-frame': 'refusals.fit-no-frame',
@@ -47,7 +51,7 @@ const FIT = {
     source: 'refusals.fit-source',
     work: 'refusals.fit-work',
     stale: 'refusals.fit-stale',
-} as const satisfies Record<string, MessageKey>;
+} as const satisfies Omit<Named<typeof FIT_OUTCOMES>, 'ready' | 'unchanged'>;
 
 const EDIT = {
     'cell-boundary': 'refusals.edit-cell-boundary',
@@ -55,7 +59,7 @@ const EDIT = {
     source: 'refusals.edit-source',
     caption: 'refusals.edit-caption',
     problem: 'refusals.edit-problem',
-} as const satisfies Record<string, MessageKey>;
+} as const satisfies Named<typeof EDIT_REFUSALS>;
 
 const keyOf = <T extends Record<string, MessageKey>>(
     table: T,

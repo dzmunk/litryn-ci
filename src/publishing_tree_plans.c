@@ -2255,10 +2255,10 @@ static litryn_result tree_set(tree_stage *t, size_t at, const litryn_publishing_
     if (!q->clear)
     {
         /* What the request spells must be a value: a zero denominator is no number. */
-        const bool lengths = q->field == LITRYN_PUBLISHING_TREE_FIELD_TRANSLATE ||
+        const bool lengths = q->field == LITRYN_PUBLISHING_TREE_FIELD_POSITION ||
                              q->field == LITRYN_PUBLISHING_TREE_FIELD_ORIGIN ||
                              (q->field == LITRYN_PUBLISHING_TREE_FIELD_CLIP && !q->name[0]);
-        const bool ratios = q->field == LITRYN_PUBLISHING_TREE_FIELD_ROTATE ||
+        const bool ratios = q->field == LITRYN_PUBLISHING_TREE_FIELD_ROTATION ||
                             q->field == LITRYN_PUBLISHING_TREE_FIELD_SCALE ||
                             q->field == LITRYN_PUBLISHING_TREE_FIELD_SKEW ||
                             q->field == LITRYN_PUBLISHING_TREE_FIELD_OPACITY;
@@ -2275,8 +2275,8 @@ static litryn_result tree_set(tree_stage *t, size_t at, const litryn_publishing_
     }
     /* A matrix stands instead of the named operations, so it has to go before they can be set. */
     if (e->has_matrix && !q->clear &&
-        (q->field == LITRYN_PUBLISHING_TREE_FIELD_TRANSLATE ||
-         q->field == LITRYN_PUBLISHING_TREE_FIELD_ROTATE ||
+        (q->field == LITRYN_PUBLISHING_TREE_FIELD_POSITION ||
+         q->field == LITRYN_PUBLISHING_TREE_FIELD_ROTATION ||
          q->field == LITRYN_PUBLISHING_TREE_FIELD_SCALE ||
          q->field == LITRYN_PUBLISHING_TREE_FIELD_SKEW ||
          q->field == LITRYN_PUBLISHING_TREE_FIELD_ORIGIN))
@@ -2297,7 +2297,7 @@ static litryn_result tree_set(tree_stage *t, size_t at, const litryn_publishing_
     const char *field = NULL;
     switch (q->field)
     {
-        case LITRYN_PUBLISHING_TREE_FIELD_TRANSLATE:
+        case LITRYN_PUBLISHING_TREE_FIELD_POSITION:
             if (q->clear)
             {
                 return tree_set_position(t, node, NULL, NULL);
@@ -2315,7 +2315,7 @@ static litryn_result tree_set(tree_stage *t, size_t at, const litryn_publishing_
                 snprintf(text, sizeof(text), "(x: %s, y: %s)", a, b);
             }
             break;
-        case LITRYN_PUBLISHING_TREE_FIELD_ROTATE:
+        case LITRYN_PUBLISHING_TREE_FIELD_ROTATION:
             /* The request carries the source's turn: counter-clockwise degrees (LANGUAGE). */
             field = "rotation";
             binding = e->rotate_binding;

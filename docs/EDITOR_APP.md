@@ -110,7 +110,16 @@ their own and a merge of both gets a third. A change to a payload's layout that 
 otherwise show runs `tools/editor_protocol.py --new-payload-layouts`, which gives the file's
 `payloadLayouts` token a fresh random value; a merge conflict on that token or on the generated
 constants is resolved by running it again. Every request and response carries the version in its
-first word, and the worker, the host's reader and the asset manifest each refuse any other. Payload layouts are
+first word, and the worker, the host's reader and the asset manifest each refuse any other. Its
+`carriers` name the response fields only some operations carry (a section's length, a refused
+file, a paragraph's scopes): each run of fields, the operations that carry it, answered or refused,
+and whether an answered one always does. The worker's encoder (`litryn_app_field_carried`) and the
+host's reader (`CARRIERS`) both take them from the generated constants, so neither keeps a list of
+its own; any other field may be in any operation's response. The same generator reads the names a response or a
+publishing record gives by number from their owners (the engine's refusal, outcome, kind, fit and
+blend enumerations, its property registry, the file's composition fields) into the constants and
+a type declaration (`protocol_constants.d.mts`) the page reads, so neither keeps a copy and
+`--check` fails when an owner changes until they are regenerated. Payload layouts are
 the worker's decoder's (`app/editor_worker.c`) and the host's encoder's
 (`apps/editor/host/session.mjs`); `apps/editor/host/protocol.mjs` decodes bodies,
 `apps/editor/src/protocol.ts` validates browser types and authority fields, and

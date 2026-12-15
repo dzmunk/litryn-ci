@@ -9,7 +9,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { EditorWorker } from '../apps/editor/host/worker.mjs';
 import { createEditorHost } from '../apps/editor/host/session.mjs';
-import { VERSION } from '../apps/editor/host/protocol_constants.mjs';
+import { TREE_FIELDS, VERSION } from '../apps/editor/host/protocol_constants.mjs';
 import { portableAssets } from './portable_assets.mjs';
 
 const blank = await fs.readFile('examples/starters/blank.litryn', 'utf8');
@@ -425,12 +425,13 @@ const kinds = {
     paginate: { make: [], first: true, edits: flowEdits },
 };
 
-// Every field the protocol has is above (apps/editor/src/protocol.ts).
+// Every field the protocol has is above (apps/editor/src/protocol.ts), every tree field the
+// engine has (litryn_publishing_tree_field) among them.
+assert.deepEqual(Object.keys(treeValues).sort(), [...TREE_FIELDS].sort(), 'TreeField');
 const protocol = await fs.readFile('apps/editor/src/protocol.ts', 'utf8');
 for (const [type, values] of Object.entries({
     BoxField: Object.keys(boxValues),
     StrokePart: Object.keys(strokeValues),
-    TreeField: Object.keys(treeValues),
     FrameField: Object.keys(frameValues),
     FlowField: [...flowLengths, 'columns', 'column-balance', 'size'],
     FigureField: Object.keys(figureValues),
