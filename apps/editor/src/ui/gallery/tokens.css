@@ -1,0 +1,9 @@
+/* The component gallery's measures, beside the interface's tokens (ui/styles/tokens.css). */
+:root {
+    --gallery-width: 1100px;
+    --gallery-column: 220px;
+    --gallery-panel: 240px;
+    --gallery-list: 120px;
+    --gallery-target-width: 120px;
+    --gallery-target-height: 64px;
+}

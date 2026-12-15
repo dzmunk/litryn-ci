@@ -105,7 +105,7 @@ test('a field written as an expression shows its value and replaces it with that
     const space = text.root.querySelector<HTMLInputElement>(
         '[data-test="paragraph.field"][data-test-key="space-after"] input',
     )!;
-    assert.equal(space.value, '8pt', 'the field shows the value it gives');
+    assert.equal(space.value, '8', 'the field shows the value it gives, in its unit');
     const body = text.root.ownerDocument.body;
     mark.click();
     await settle();

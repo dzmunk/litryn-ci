@@ -15,6 +15,7 @@ const object = (figure: number, page: number, command: string, anchor?: string):
     free: anchor === 'free',
     inLine: !anchor,
     sized: true,
+    outlined: false,
     source: [figure * 10, figure * 10 + 8],
     options: anchor ? [['anchor', anchor, figure * 10 + 4]] : [],
 });

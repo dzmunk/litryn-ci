@@ -2,10 +2,14 @@
 // steps the last term (Shift: ten steps, Alt: a tenth) as a preview, Escape while dragging
 // restores it, and releasing commits it once. The field itself keeps the number field's typing, stepping and
 // refusals.
-import './scrub_number.css';
+import scrubNumberCss from './scrub_number.css?text';
+import { adoptSheet } from './adopt_sheet';
 import { flag } from './dom';
 import { type KitNumberField, numberField } from './number_field';
 import { parseQuantity, stepQuantity } from './quantity';
+
+// Only lazily loaded parts use this, so the shell's style.css does not carry its sheet.
+adoptSheet(scrubNumberCss);
 
 type ScrubOptions = Parameters<typeof numberField>[0];
 /** Pixels of pointer travel per step. */
