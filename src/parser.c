@@ -1845,15 +1845,15 @@ static size_t parse_prose_escape(parser *p)
     return id;
 }
 
-/* The start of a line: its spaces and tabs end at `first_non_h`, and a blank line has nothing
- * else before its newline (newline_length, 0 at the input's end). */
-typedef struct line_head
+typedef struct physical_line
 {
     size_t start;
-    size_t first_non_h;
+    size_t content_end;
+    size_t end;
     size_t newline_length;
+    size_t first_non_h;
     bool blank;
-} line_head;
+} physical_line;
 
 typedef enum content_block_kind
 {
@@ -1861,21 +1861,31 @@ typedef enum content_block_kind
     CONTENT_BLOCK_BLANK
 } content_block_kind;
 
-/* Reads no further than the first byte that is not a space or tab: a paragraph of many
- * constructs asks at each, and its lines may be long. */
-static line_head inspect_line(const parser *p, litryn_parser_cursor cursor)
+static physical_line inspect_line(litryn_parser_cursor cursor)
 {
-    line_head line = {.start = cursor.position};
-    int byte = litryn_parser_peek(&cursor, 0);
-    while (byte == ' ' || byte == '\t')
+    physical_line line = {0};
+    litryn_parser_cursor scan = cursor;
+    line.start = cursor.position;
+    while (litryn_parser_peek(&scan, 0) >= 0 && litryn_parser_newline(&scan) == 0)
     {
-        litryn_parser_advance(&cursor, 1);
-        byte = litryn_parser_peek(&cursor, 0);
+        litryn_parser_advance(&scan, 1);
     }
-    line.first_non_h = cursor.position;
-    p->tree->line_bytes += line.first_non_h - line.start + 1;
-    line.newline_length = litryn_parser_newline(&cursor);
-    line.blank = byte < 0 || line.newline_length != 0;
+    line.content_end = scan.position;
+    line.newline_length = litryn_parser_newline(&scan);
+    line.end = line.content_end + line.newline_length;
+    scan = cursor;
+    line.first_non_h = scan.position;
+    while (line.first_non_h < line.content_end)
+    {
+        const int byte = litryn_parser_peek(&scan, 0);
+        if (byte != ' ' && byte != '\t')
+        {
+            break;
+        }
+        litryn_parser_advance(&scan, 1);
+        line.first_non_h = scan.position;
+    }
+    line.blank = line.first_non_h == line.content_end;
     return line;
 }
 
@@ -1893,12 +1903,12 @@ static bool paragraph_end_at(const parser *p)
         }
         litryn_parser_advance(&next, newline);
     }
-    return litryn_parser_peek(&next, 0) >= 0 && inspect_line(p, next).blank;
+    return litryn_parser_peek(&next, 0) >= 0 && inspect_line(next).blank;
 }
 
 static content_block_kind inspect_block(parser *p)
 {
-    return inspect_line(p, p->cursor).blank ? CONTENT_BLOCK_BLANK : CONTENT_BLOCK_PARAGRAPH;
+    return inspect_line(p->cursor).blank ? CONTENT_BLOCK_BLANK : CONTENT_BLOCK_PARAGRAPH;
 }
 
 typedef struct inline_state
@@ -2108,11 +2118,11 @@ static size_t parse_cell_separator(parser *p)
 
 static size_t parse_blank_line(parser *p)
 {
-    const line_head line = inspect_line(p, p->cursor);
+    const physical_line line = inspect_line(p->cursor);
     const size_t id = begin(p, LITRYN_SYNTAX_BLANK_LINE, p->cursor.position);
-    if (line.first_non_h != p->cursor.position)
+    if (line.content_end != p->cursor.position)
     {
-        leaf(p, id, LITRYN_SYNTAX_TRIVIA, line.first_non_h - p->cursor.position);
+        leaf(p, id, LITRYN_SYNTAX_TRIVIA, line.content_end - p->cursor.position);
     }
     if (line.newline_length != 0)
     {
@@ -2176,7 +2186,7 @@ static void skip_comment_lines(litryn_parser_cursor *cursor)
 
 static bool try_standalone(parser *p, size_t *out)
 {
-    const line_head initial = inspect_line(p, p->cursor);
+    const physical_line initial = inspect_line(p->cursor);
     const size_t id = begin(p, LITRYN_SYNTAX_STANDALONE_CONSTRUCT, p->cursor.position);
     if (initial.first_non_h != p->cursor.position)
     {
@@ -2208,8 +2218,8 @@ static bool try_standalone(parser *p, size_t *out)
  * indentation, not one whose flow is inline or presentation. */
 static bool standalone_candidate(const parser *p)
 {
-    const line_head line = inspect_line(p, p->cursor);
-    if (line.blank)
+    const physical_line line = inspect_line(p->cursor);
+    if (line.first_non_h >= line.content_end)
     {
         return false;
     }
@@ -2540,15 +2550,15 @@ static void content_child(parser *p, size_t parent, bool root, size_t start, con
                 break;
         }
     }
-    else if (p->cursor.row && inspect_line(p, p->cursor).blank)
+    else if (p->cursor.row && inspect_line(p->cursor).blank)
     {
         /* The rest of a row's line after its opening brace or a `|`: trivia, never a blank line
          * between paragraphs (LANGUAGE §8). */
-        const line_head line = inspect_line(p, p->cursor);
+        const physical_line line = inspect_line(p->cursor);
         child = begin(p, LITRYN_SYNTAX_TRIVIA, p->cursor.position);
-        if (line.first_non_h != p->cursor.position)
+        if (line.content_end != p->cursor.position)
         {
-            leaf(p, child, LITRYN_SYNTAX_TRIVIA, line.first_non_h - p->cursor.position);
+            leaf(p, child, LITRYN_SYNTAX_TRIVIA, line.content_end - p->cursor.position);
         }
         if (line.newline_length != 0)
         {
@@ -2558,7 +2568,7 @@ static void content_child(parser *p, size_t parent, bool root, size_t start, con
     }
     else
     {
-        child = !compact && inspect_line(p, p->cursor).blank
+        child = !compact && inspect_line(p->cursor).blank
                     ? parse_blank_line(p)
                     : parse_paragraph(p, root, &c.neutral_raw, &c.neutral_ending, owner);
     }
@@ -2721,7 +2731,6 @@ litryn_result litryn_syntax_tree_parse(litryn_syntax_tree *tree, const litryn_so
         staged.publication = tree->publication + 1;
         staged.token_publication = tokens->publication;
         staged.root = 0;
-        staged.test_line_bytes = builder.line_bytes;
         staged.stats = (litryn_incremental_stats){.bytes = staged.source_length,
                                                   .records = staged.records.total[1]};
         staged.stats.primary_publication = staged.records.work;

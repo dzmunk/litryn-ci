@@ -53,7 +53,6 @@
         {"name": "editor_prose_browser", "lane": "acceptance", "seconds": 29},
         {"name": "editor_prose_capacity_browser", "lane": "acceptance", "seconds": 133},
         {"name": "editor_publication_reuse_browser", "lane": "acceptance", "seconds": 25},
-        {"name": "editor_publication_reuse", "lane": "acceptance", "browsers": [], "args": ["{worker}", "{inspection}"], "seconds": 160},
         {"name": "editor_readiness_browser", "lane": "acceptance", "seconds": 25},
         {"name": "editor_transfer_drain_browser", "lane": "acceptance", "routes": ["native", "wasm"], "args": ["{worker}", "{browser}", "{route}"], "seconds": 32},
         {"name": "editor_hyphenation_browser", "lane": "acceptance", "seconds": 18},

@@ -11,7 +11,6 @@
 #include "typesetting_harfbuzz.h"
 #ifdef LITRYN_TEXT_OPTIMIZER
 #include "library.h"
-#include "plan_stores.h"
 #include "publication_compile.h"
 #endif
 
@@ -157,11 +156,17 @@ struct litryn_live_session
     litryn_paragraph_reuse *reuse;
     const litryn_font_opentype *reuse_fonts;
 
-    litryn_plan_stores plans; /* Every story's, and the numbers of `reuse`'s paragraphs. */
+    /* Selected plans per story and pass. Continuing-flow sizing composes against
+     * the capacity graph and the final pass against the resolved graph; their
+     * exact keys differ, so each keeps its own previous generation. */
+    litryn_vector story_reuse; /* reuse_slot, one per story seen (DEVELOPMENT "No artificial
+                                  limits": no table). */
 
     litryn_publication_retention *retention;
     litryn_story_store *stories;  /* Retained story results; created with plan reuse. */
     litryn_effect_cache *effects; /* Kept shadows and glows; created with plan reuse. */
+
+    const litryn_font_opentype *story_fonts;
 #endif
 #if LITRYN_NATIVE_RASTER
     /* The exact image inventory, grown as resources are staged (DEVELOPMENT "No artificial limits":
@@ -189,6 +194,7 @@ struct litryn_live_session
     /* Each font set created in this session takes the next identity; 1 is the base fonts'. An
      * identity names one set's exact bytes, so layout reuse may key on it. */
     litryn_u64 font_identities;
+    litryn_u64 stores_made; /* Plan stores made, for their identity ranges. */
     /* Resolved flow occurrences of the last sized revision. Every graph query
      * of that revision uses them, so generated rows match the publication. */
     litryn_u64 flow_revision;

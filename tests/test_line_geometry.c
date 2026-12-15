@@ -50,7 +50,7 @@ static litryn_result strut(void *user, const litryn_line_geometry_strut_request 
     {
         return LITRYN_ERROR_OUT_OF_MEMORY;
     }
-    *out = (litryn_line_geometry_strut){.above_baseline = s->above, .below_baseline = s->below};
+    *out = (litryn_line_geometry_strut){s->above, s->below};
     if (s->invalid == 3)
     {
         out->above_baseline = -1;
@@ -267,12 +267,11 @@ static bool verify(const litryn_line_compose_view *c, const derived *d,
             }
             CHECK(l->above_baseline == above && l->below_baseline == below);
             metrics_state measured_metrics = {0};
-            litryn_line_geometry_measure_request mq = {
-                .composition = c,
-                .line = i,
-                .strut = {.above_baseline = l->strut_above, .below_baseline = l->strut_below},
-                .font_metrics = metrics,
-                .font_metrics_user = &measured_metrics};
+            litryn_line_geometry_measure_request mq = {.composition = c,
+                                                       .line = i,
+                                                       .strut = {l->strut_above, l->strut_below},
+                                                       .font_metrics = metrics,
+                                                       .font_metrics_user = &measured_metrics};
             litryn_line_geometry_measurement measurement;
             CHECK(litryn_line_geometry_measure(&mq, &measurement) == LITRYN_OK &&
                   measurement.outcome == LITRYN_LINE_GEOMETRY_READY);
@@ -468,12 +467,11 @@ static bool failures(void)
     {
         metrics_state mm = {.fail_metrics = bad == 0, .invalid = bad == 1 ? 1 : 0};
         litryn_line_compose_view local = cv;
-        litryn_line_geometry_measure_request mq = {
-            .composition = &local,
-            .line = 0,
-            .strut = {.above_baseline = 5, .below_baseline = 2},
-            .font_metrics = metrics,
-            .font_metrics_user = &mm};
+        litryn_line_geometry_measure_request mq = {.composition = &local,
+                                                   .line = 0,
+                                                   .strut = {5, 2},
+                                                   .font_metrics = metrics,
+                                                   .font_metrics_user = &mm};
         if (bad == 2)
             mq.strut.above_baseline = -1;
         if (bad == 3)

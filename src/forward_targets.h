@@ -44,9 +44,9 @@ typedef struct litryn_forward_target
     litryn_forward_target_kind kind;
     size_t paragraph, gap_position; /* Source evidence stays native; never serialized. */
     litryn_authored_origin marker_origin;
-    /* The planner's Content when it is not the authority's (`scoped`): the body of the note
-     * whose collected text this is, set at a column's foot or where \\endnotes stands and planned
-     * on its own, never as part of the paragraph around its mark. */
+    /* The planner's Content when it is not the authority's (`scoped`): the body of the \\endnote
+     * whose collected text this is, set where \\endnotes stands and planned on its own, never as
+     * part of the paragraph around its mark. */
     litryn_authored_handle scope;
     bool scoped;
     litryn_u64 token; /* A direct Text's locator token its answer is kept under, zero for none. */

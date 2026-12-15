@@ -264,14 +264,8 @@ static bool basic(void)
         litryn_font_expansion_view v;
         CHECK(expand(litryn_allocator_system(), j.result, pass == 5 ? NULL : &p, &r, &v));
         CHECK(snapshot(&cv, &jv) == before && shapes == b.shapes && fonts == b.fonts);
-        if (pass == 5)
-            /* Without a policy no slice can scale: none is measured or listed. */
-            CHECK(!v.opportunity_count && r.work.eligible_lines && !r.work.fragments &&
-                  !r.work.glyphs_inspected && !r.work.mappings_inspected);
-        else
-            CHECK(v.lines[0].opportunity_count == 1 && v.opportunities[0].base_advance == 50 &&
-                  v.opportunities[0].cluster_count == 5 &&
-                  r.work.suppressed_clusters_excluded == 1);
+        CHECK(v.lines[0].opportunity_count == 1 && v.opportunities[0].base_advance == 50);
+        CHECK(v.opportunities[0].cluster_count == 5 && r.work.suppressed_clusters_excluded == 1);
         CHECK(v.lines[1].opportunity_count == 0 &&
               v.lines[1].final_advance == jv.lines[1].final_advance);
         if (pass == 0 || pass == 6)

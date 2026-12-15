@@ -55,7 +55,7 @@ typedef struct litryn_font_expansion_reuse
 typedef struct litryn_font_expansion_request
 {
     const litryn_justification_result *justification;
-    litryn_font_expansion_policy_fn policy; /* NULL: no slice scales and none is listed. */
+    litryn_font_expansion_policy_fn policy; /* NULL means zero capacity. */
     void *policy_user;
     const litryn_font_expansion_reuse *reuse; /* Optional; not with a selection mask. */
     /* The result may be kept by a store: its records go to a shared chunk sized exactly. */

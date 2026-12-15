@@ -697,6 +697,7 @@ static litryn_result assemble(litryn_native_scene *s, const litryn_source *sourc
     /* Every record below is written into storage reserved here, none appended one by one. */
     REQUIRE(!s->lines.length && !s->cells.length && !components->length && !pages->length);
     TRY(litryn_vector_reserve(&s->lines, line_count));
+    TRY(litryn_vector_reserve(&s->cells, cell_count));
     TRY(litryn_vector_reserve(components, component_count));
     TRY(litryn_vector_reserve(pages, page_count));
     litryn_vector_clear(&s->bleed);
@@ -807,8 +808,7 @@ static litryn_result assemble(litryn_native_scene *s, const litryn_source *sourc
     /* One fresh story whose lines keep their own order, under the same identity and pages: every
      * base is zero and every renumbering the identity, so the descriptors built below would equal
      * the story's own, entry for entry. Its inspection and editing index then serve the scene as
-     * they are, its cells the scene's by their own numbers (native_scene_internal.h `cells`);
-     * building equal copies doubled both. */
+     * they are; building equal copies doubled both. */
     bool borrow = count == 1 && !children[0].retained && children[0].owner->inspection &&
                   children[0].owner->interaction.geometry &&
                   !litryn_native_edit_queries_released(children[0].owner->interaction.geometry) &&
@@ -836,6 +836,11 @@ static litryn_result assemble(litryn_native_scene *s, const litryn_source *sourc
         lines[i].first_cluster = first;
         first += children[0].display.lines[i].cluster_count;
     }
+    for (size_t k = 0; borrow && k < cell_count; ++k)
+    {
+        ((litryn_native_scene_ref *)s->cells.data)[s->cells.length++] =
+            (litryn_native_scene_ref){0, k};
+    }
     if (borrow)
     {
         s->inspection = children[0].owner->inspection;
@@ -844,7 +849,6 @@ static litryn_result assemble(litryn_native_scene *s, const litryn_source *sourc
         return litryn_native_scene_collect_graphics(s, publishing, &model, resources,
                                                     resource_count);
     }
-    TRY(litryn_vector_reserve(&s->cells, cell_count));
     const bool paged = s->limits.edit.without_movement && s->limits.edit.without_points;
     /* Copied records: every one when flat. Paged, only lines no story chunk holds are copied
      * (mostly none), so they grow as taken rather than reserving the whole publication's. */
