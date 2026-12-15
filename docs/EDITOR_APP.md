@@ -576,7 +576,9 @@ something else (a heading, a list, code), sets how it looks or a setting does on
 on the page, so Ctrl+B brings a scrolled view back and the toolbar's Bold leaves it. Each asks once,
 as it is pressed, however late its page lands, and a wheel, scrollbar or touch scroll or a zoom
 after it ends the asking (`litrynView` in `app/evaluated_preview.js`, `shows` in
-`commands/registry.ts`); a caret taken away (Escape, a press on no text, Document Settings) stays
+`commands/registry.ts`). A scroll the browser reports in the frame the asking began was made before
+it or by it, and a page frame that takes another's place stands where the editor put it: neither
+ends the asking; a caret taken away (Escape, a press on no text, Document Settings) stays
 away. Add Page shows the new page and Undo of an object the object, by the same rule; an object
 drawn or dropped on the page stands where the person looks and asks for nothing. Nothing else
 scrolls: the view stays where it was put until the person next asks, through the landing of what
