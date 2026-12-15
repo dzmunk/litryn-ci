@@ -358,7 +358,20 @@ def editor_app(build_root: Path, jobs: int, suite: str, browser: str) -> None:
             "--target",
             "litryn_editor_worker",
             "litryn_native_paint_tests",
+            "litryn_reader_tests",
             "litryn",
+        ]
+    )
+    # The compiled reader against the native one, which only a tree with its assets registers.
+    run_tests(
+        [
+            require("ctest"),
+            "--test-dir",
+            str(worker_build),
+            "-L",
+            "^reader$",
+            "--output-on-failure",
+            "--no-tests=error",
         ]
     )
     worker = worker_build / "litryn_editor_worker"
@@ -736,6 +749,8 @@ DISPLAY_CONSUMERS = {
     "text_svg_pdf_order.c",
     "text_svg_publication.c",
     "compile_command.c",
+    "plan_stores.c",
+    "plan_stores.h",
     "publication_compile.c",
     "publication_compile.h",
     "font_outline.c",
@@ -744,6 +759,8 @@ DISPLAY_CONSUMERS = {
     "inspection_capture.h",
     "native_presentation.c",
     "native_presentation.h",
+    "native_page_targets.c",
+    "native_page_targets.h",
     "native_scene.c",
     "native_scene.h",
     "native_scene_internal.h",
@@ -765,6 +782,7 @@ DISPLAY_CONSUMERS = {
     "font_catalogue.h",
     "live_session.c",
     "live_session_format.c",
+    "live_session_typing.c",
     "live_session_internal.h",
     "editor_worker.c",
     "forward_targets.c",
@@ -2905,13 +2923,27 @@ def dead_check(build_root: Path, jobs: int) -> None:
     )
     build(tree, jobs)
     run([sys.executable, "tools/dead_code.py", "--build", str(tree)])
+    # The only gated tree that builds the token and syntax dumps runs their tests.
+    run_tests(
+        [
+            require("ctest"),
+            "--test-dir",
+            str(tree),
+            "-R",
+            r"^litryn\.(lex|parse)_dump$",
+            "--output-on-failure",
+            "--no-tests=error",
+        ]
+    )
 
 
 def current_state_check() -> None:
-    """Code, tests and contracts cite current contracts, never development history, and the
-    documents' check of editor names passes what the editor shows and fails what it does not."""
+    """Code, tests and contracts cite current contracts, never development history, the
+    documents' check of editor names passes what the editor shows and fails what it does not, and
+    LANGUAGE's drift checks fail the drift each names."""
     run([sys.executable, "tools/test_current_state.py"])
     run([sys.executable, "tools/test_check_docs.py"])
+    run([sys.executable, "tools/test_spec_checks.py"])
     run([sys.executable, "tools/current_state.py"])
 
 

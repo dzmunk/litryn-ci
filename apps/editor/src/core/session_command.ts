@@ -78,6 +78,8 @@ async function send(s: Session, kind: string, extra: Record<string, unknown>, on
     const current = state.current!;
     state.busy = true;
     state.busyYields = isHistory(kind);
+    if (!READ_ONLY.includes(kind))
+        state.unanswered = { text: kind === 'visual' ? String(extra.text ?? '') : '' };
     const retiring = !['visual', ...READ_ONLY].includes(kind);
     if (retiring)
         deps.publication.retire(
@@ -96,6 +98,7 @@ async function send(s: Session, kind: string, extra: Record<string, unknown>, on
         const exchange =
             kind === 'visual' ? await deps.exchange({ ...body, ...renderAsked(s) }) : null;
         const next = exchange ? exchange.reply : await deps.post('command', body);
+        state.unanswered = null;
         state.reinstall = retiring && !!next.status && !next.committed;
         adopt(s, next);
         if (!state.disconnected) report(s, kind, next, onPage);
@@ -105,6 +108,7 @@ async function send(s: Session, kind: string, extra: Record<string, unknown>, on
         // Whether the command was taken is unknown: nothing more is sent, the text is kept.
         fault(error);
         state.disconnected = true;
+        if (state.unanswered?.text) state.unanswered = null;
         deps.message(say('session.lost-text-kept'));
         return null;
     } finally {

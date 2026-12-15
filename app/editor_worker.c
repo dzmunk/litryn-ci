@@ -754,8 +754,10 @@ static litryn_result fonts(litryn_allocator allocator, char **argv,
                                     &native->fonts);
 }
 
+/* `count` changes, then optionally the Source pane's two places (litryn_editor_command.places). */
 static litryn_result source_changes(litryn_allocator allocator, const unsigned char *data,
-                                    size_t length, size_t count, litryn_vector *out)
+                                    size_t length, size_t count, litryn_vector *out,
+                                    litryn_editor_command *command)
 {
     litryn_vector changes = {0};
     litryn_result r = litryn_vector_init(&changes, allocator, sizeof(litryn_editor_source_change),
@@ -791,6 +793,16 @@ static litryn_result source_changes(litryn_allocator allocator, const unsigned c
         r = litryn_vector_append(&changes, &c, 1);
         at += (size_t)size;
     }
+    if (r == LITRYN_OK && length - at == 32)
+    {
+        command->source_places = true;
+        for (size_t i = 0; r == LITRYN_OK && i < 4; ++i, at += 8)
+        {
+            const litryn_u64 place = decode(data + at, 8);
+            command->places[i / 2][i % 2] = (size_t)place;
+            r = place > SIZE_MAX ? LITRYN_ERROR_INVALID_ARGUMENT : r;
+        }
+    }
     if (r == LITRYN_OK && at != length)
     {
         r = LITRYN_ERROR_INVALID_ARGUMENT;
@@ -815,13 +827,16 @@ static litryn_result visual(const unsigned char *payload, size_t length, litryn_
     {
         v[i] = decode(payload + i * 8, 8);
     }
-    if (v[7] > SIZE_MAX || v[8] > SIZE_MAX || v[9] > SIZE_MAX || v[10] > 3)
+    if (v[7] > SIZE_MAX || v[8] > SIZE_MAX || v[9] > SIZE_MAX || (v[10] & 0xFF) > 3 ||
+        v[10] >> 8 >= 2u << LITRYN_AUTHORED_WRAPPER_UNDERLINE || (v[10] > 3 && (v[10] & 0xFF)))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     c->target = (litryn_live_edit_target){v[0], v[1], v[2],         v[3],         v[4],
                                           v[5], v[6], (size_t)v[7], (size_t)v[8], (size_t)v[9]};
-    c->action = (litryn_live_edit_action)v[10];
+    /* The action, and for typed text the formats toggled at its caret above it. */
+    c->action = (litryn_live_edit_action)(v[10] & 0xFF);
+    c->formats = (unsigned)(v[10] >> 8);
     c->text = payload + 88;
     c->length = length - 88;
     return LITRYN_OK;
@@ -962,8 +977,9 @@ static bool step(worker *w, unsigned char *frame, size_t length)
     const litryn_u64 revision = decode(frame + 8 * LITRYN_APP_REQUEST_REVISION, 8);
     const litryn_u64 count = decode(frame + 8 * LITRYN_APP_REQUEST_COUNT, 8);
     const litryn_u64 source_format = decode(frame + 8 * LITRYN_APP_REQUEST_SOURCE_FORMAT, 8);
-    /* A source or visual edit's typing run, 0 when it is not typed (EDITOR_APP "Typing and
-     * Undo"); zero for every other operation. */
+    /* A source or visual edit's typing run, 0 when it is not typed, and a format query's, the one
+     * text typed at its caret would have (EDITOR_APP "Typing and Undo"); zero for every other
+     * operation. */
     const litryn_u64 typing = decode(frame + 8 * LITRYN_APP_REQUEST_TYPING, 8);
     w->viewport_end = decode(frame + 8 * LITRYN_APP_REQUEST_VIEWPORT, 8);
     /* The request's payload, after its header. */
@@ -974,7 +990,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                             op == LITRYN_APP_OP_IMAGE_EDIT || op == LITRYN_APP_OP_STYLE_CREATE ||
                             op == LITRYN_APP_OP_FLOW_SET || op == LITRYN_APP_OP_FRAME_FIT ||
                             op == LITRYN_APP_OP_PAGE_TREE || op == LITRYN_APP_OP_PARAGRAPH_FIELDS ||
-                            op == LITRYN_APP_OP_TABLE_JOIN || op == LITRYN_APP_OP_USE_PLACE;
+                            op == LITRYN_APP_OP_TABLE_JOIN || op == LITRYN_APP_OP_USE_PLACE ||
+                            op == LITRYN_APP_OP_PARAGRAPH_KIND;
     litryn_result r = LITRYN_OK;
     litryn_editor_receipt receipt = {.sequence = sequence};
     litryn_editor_composition_state scope_state = {0};
@@ -995,9 +1012,10 @@ static bool step(worker *w, unsigned char *frame, size_t length)
          op != LITRYN_APP_OP_VALUE_GIVEN && op != LITRYN_APP_OP_TABLE_JOIN &&
          op != LITRYN_APP_OP_USE_PLACE && op != LITRYN_APP_OP_FREE_MOVE &&
          op != LITRYN_APP_OP_TEXT_OBJECT_SET && op != LITRYN_APP_OP_TEXT_OBJECTS &&
-         op != LITRYN_APP_OP_TEXT_OBJECT_MOVE) ||
+         op != LITRYN_APP_OP_TEXT_OBJECT_MOVE && op != LITRYN_APP_OP_PARAGRAPH_KIND) ||
         !id || count > SIZE_MAX || source_format > 1 || (source_format && !can_format) ||
-        (typing && op != LITRYN_APP_OP_SOURCE_EDIT && op != LITRYN_APP_OP_VISUAL_EDIT))
+        (typing && op != LITRYN_APP_OP_SOURCE_EDIT && op != LITRYN_APP_OP_VISUAL_EDIT &&
+         op != LITRYN_APP_OP_FORMAT_STATE))
     {
         r = LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1539,6 +1557,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                     : op == LITRYN_APP_OP_FREE_MOVE         ? LITRYN_EDITOR_FREE_MOVE
                     : op == LITRYN_APP_OP_TEXT_OBJECT_SET   ? LITRYN_EDITOR_TEXT_OBJECT_SET
                     : op == LITRYN_APP_OP_TEXT_OBJECT_MOVE  ? LITRYN_EDITOR_TEXT_OBJECT_MOVE
+                    : op == LITRYN_APP_OP_PARAGRAPH_KIND    ? LITRYN_EDITOR_PARAGRAPH_KIND
                     : op == LITRYN_APP_OP_FRAME_PROPERTIES  ? LITRYN_EDITOR_FRAME_PROPERTIES
                     : op == LITRYN_APP_OP_FRAME_AUTO        ? LITRYN_EDITOR_FRAME_AUTO
                     : op == LITRYN_APP_OP_PAGE_CREATE       ? LITRYN_EDITOR_PAGE_CREATE
@@ -1563,7 +1582,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         payload_reader body = payload_of(payload, payload_length, &names);
         if (op == LITRYN_APP_OP_SOURCE_EDIT)
         {
-            r = source_changes(allocator, payload, payload_length, (size_t)count, &changes);
+            r = source_changes(allocator, payload, payload_length, (size_t)count, &changes,
+                               &command);
             command.changes = changes.data;
             command.count = changes.length;
         }
@@ -2291,6 +2311,24 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                 command.length = payload_length - 16;
             }
         }
+        else if (op == LITRYN_APP_OP_PARAGRAPH_KIND)
+        {
+            /* A format's selection (its wrapper and state words zero), then the kind and a
+             * heading's level: kind in bits 0 to 7, level in bits 8 to 15. */
+            const litryn_u64 word = payload_length == 128 ? decode(payload + 120, 8) : 0;
+            r = count || payload_length != 128 ? LITRYN_ERROR_INVALID_ARGUMENT
+                                               : format(payload, 120, &command);
+            if (r == LITRYN_OK &&
+                (command.wrapper || command.wrapper_state || word >> 16 ||
+                 (word & 0xFF) > LITRYN_LIVE_KIND_QUOTE ||
+                 ((word & 0xFF) == LITRYN_LIVE_KIND_HEADING) != ((word >> 8) != 0) ||
+                 (word >> 8) > 6))
+            {
+                r = LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            command.paragraph_kind = (litryn_live_paragraph_kind)(word & 0xFF);
+            command.level = (unsigned)(word >> 8);
+        }
         else if (op == LITRYN_APP_OP_TEXT_OBJECT_MOVE)
         {
             /* Its index among its story's figures, the text position as a collapsed visual target
@@ -2891,6 +2929,7 @@ static bool worker_init(worker *w, char **argv)
     w->policy.editable = true;
     w->policy.document.baseline.font_family = argv[1];
     w->policy.document.baseline.font_family_length = strlen(argv[1]);
+    w->policy.document.baseline.code_family = LITRYN_PUBLICATION_CODE_FAMILY;
     return true;
 }
 

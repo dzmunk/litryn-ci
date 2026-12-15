@@ -3,7 +3,7 @@
 // planner.
 import type { ChangeSpec } from '@codemirror/state';
 import { codeChanges } from '../edits/code_source';
-import { headingChanges, headingStepChanges } from '../edits/heading_source';
+import { headingStepChanges } from '../edits/heading_source';
 import * as p from '../edits/picture_source';
 import * as v from '../edits/vocabulary_source';
 import { breakChanges } from '../edits/break_source';
@@ -12,7 +12,7 @@ import { formatRefusal } from '../core/visual_formats';
 import { ChangeRefused } from '../core/session_publishing';
 import { refusal, say, shown } from '../messages/say';
 import { settle } from './settle';
-import { editAt, textPlace } from './text_place';
+import { caretBack, editAt, textPlace } from './text_place';
 
 type Made = { changes: ChangeSpec; caret?: number } | null;
 type Maker = (source: string, from: number, to: number) => Made;
@@ -69,9 +69,6 @@ const STRUCTURES: Record<string, Maker> = {
     math: v.mathChanges,
     equation: v.equationChanges,
     endnotes: plain(v.endnotesChanges),
-    list: plain((source, from, to) => v.listChanges(source, from, to, false)),
-    'numbered-list': plain((source, from, to) => v.listChanges(source, from, to, true)),
-    quote: plain(v.quoteChanges),
     contents: contents('headings'),
     'table-contents': contents('tables'),
     'figure-contents': contents('figures'),
@@ -128,8 +125,10 @@ export async function mergeCells(context: CommandContext) {
     }
 }
 
-/** Inserts a structure (a list, a note, a table…) at the caret. */
+/** Inserts a structure (a note, a table…) at the caret; a list or a quote is a paragraph kind. */
 export function insertStructure(context: CommandContext, name: string) {
+    if (name === 'list' || name === 'numbered-list' || name === 'quote')
+        return paragraphKind(context, name);
     return editHere(context, STRUCTURES[name]!, 'input.vocabulary');
 }
 
@@ -138,13 +137,50 @@ export function markCode(context: CommandContext) {
     return editHere(context, plain(codeChanges), 'input.code');
 }
 
-/** Makes the caret's paragraph a heading of `level`, or inserts one. */
+/** Every paragraph the selection touches, on the page or in Source, made a heading of `level`
+ * each, or all of them one list or one quote (EDITING "Paragraph kinds"): one native command, the
+ * paragraphs' bytes kept, one Undo step. A caret on an empty line or in an empty paragraph makes
+ * it an empty one, the caret in it. */
+async function paragraphKind(context: CommandContext, kind: v.ParagraphKind, level = 1) {
+    const place = await textPlace(context);
+    if (typeof place === 'string') return context.notify(place);
+    const { services } = context;
+    const empty = v.emptyKind(services.source.text(), place.from, place.to, kind, level);
+    if (empty && !empty.changes.length) return;
+    if (empty) return editAt(context, place, empty.changes, empty.caret, 'input.vocabulary');
+    const selection = services.input.selectionCommand(),
+        live = services.session.current;
+    if (!selection || !live) return context.notify(say('text.no-caret'));
+    try {
+        const change = {
+            kind: 'paragraph-kind' as const,
+            ...selection,
+            paragraph: kind,
+            ...(kind === 'heading' ? { level } : {}),
+        };
+        const old = services.source.text();
+        await services.session.changePublishing(change, live.document, live.revision);
+        // The page, when it held the caret, takes it back where the change left it.
+        if (place.page) await caretBack(context, place, old);
+    } catch (error) {
+        context.notify(
+            error instanceof ChangeRefused
+                ? say('text.paragraph-kind-refused', { kind: KIND_NAMES[kind] })
+                : shown(error),
+        );
+    }
+}
+
+const KIND_NAMES: Record<v.ParagraphKind, string> = {
+    heading: 'a heading',
+    list: 'a list',
+    'numbered-list': 'a numbered list',
+    quote: 'a quotation',
+};
+
+/** Makes every paragraph the selection touches a heading of `level`. */
 export function heading(context: CommandContext, level: number) {
-    return editHere(
-        context,
-        plain((source, from, to) => headingChanges(source, from, to, level)),
-        'input.heading',
-    );
+    return paragraphKind(context, 'heading', level);
 }
 
 /** Promotes (`step` -1) or demotes (+1) the heading at the caret by one level. */
@@ -162,7 +198,7 @@ async function formatSelection({ services }: CommandContext) {
     const blocked = await settle(services, services.onPage() ? 'page' : 'queue');
     if (blocked) return blocked;
     const { input } = services;
-    if (input.selectionKey() !== input.formatKey) await input.refreshFormats();
+    if (input.selectionKey() !== input.formatKey) await input.refreshFormats(true);
     const selection = input.selectionCommand();
     if (!selection || !input.selectionKey() || input.selectionKey() !== input.formatKey)
         return say('text.select-to-format');
@@ -170,7 +206,7 @@ async function formatSelection({ services }: CommandContext) {
 }
 
 /** Strong, Emphasis, Strike or Underline (wrappers 0 to 2 and 5) made or removed at the
- * selection, from the format states read for it. */
+ * selection, from the format states read for it; at the page's caret, for the text typed next. */
 export async function toggleFormat(context: CommandContext, wrapper: number) {
     const { services, notify } = context;
     const { input, session } = services;
@@ -179,6 +215,7 @@ export async function toggleFormat(context: CommandContext, wrapper: number) {
     const f = input.formats[wrapper]!,
         state = f.state === 2 ? 0 : 1;
     if (state ? !f.on : !f.off) return notify(formatRefusal(f.reason));
+    if (input.turnAtCaret(wrapper, f)) return;
     await session.command('format', { ...selection, wrapper, state });
     input.formatKey = '';
     void input.refreshFormats();
@@ -199,20 +236,11 @@ export async function toggleScript(context: CommandContext, superscript: boolean
         return notify(
             say('text.select-for-script', { script: superscript ? 'superscript' : 'subscript' }),
         );
-    const result = await session.ask(() =>
-        services.post('format-state', {
-            document: current.document,
-            revision: current.revision,
-            kind: 'format',
-            ...selection,
-            wrapper,
-            state: 1,
-        }),
-    );
+    const f = await session.ask(() => input.readFormat(wrapper), current);
     if (key !== input.selectionKey()) return;
-    const f = result.status ? null : result.format,
-        state = f && f.state === 2 ? 0 : 1;
-    if (!f || (state ? !f.on : !f.off)) return notify(formatRefusal(f ? f.reason : 0));
+    const state = f.state === 2 ? 0 : 1;
+    if (state ? !f.on : !f.off) return notify(formatRefusal(f.reason));
+    if (input.turnAtCaret(wrapper, f)) return;
     await session.command('format', { ...selection, wrapper, state });
     input.formatKey = '';
     void input.refreshFormats();

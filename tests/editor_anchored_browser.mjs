@@ -1,25 +1,26 @@
 // Anchored objects in the running editor, through visible UI and real input only (LANGUAGE §5).
 // The Anchored objects example opens from the gallery; clicking Figure 1 on the page shows the
 // Structure form with its Anchor (Above, Top and Bottom of column; the placements not yet built
-// listed and disabled) and its Align. Apply Align: End writes `align: end` on the figure, one Undo
-// step, and the painted figure moves to the column's end; Undo restores the exact source and its
-// place. Apply Anchor: Top writes `anchor:top`, one Undo step, and the painted figure moves up to
-// the column's top, above the heading; Undo restores it. The green post, a margin note anchored
-// outside, stands in the right margin; Anchor: Inside margin moves it to the left one, one Undo
-// step. The amber flag, a margin note written after text of its paragraph, stands beside the line
-// holding it: words typed before it carry it down a line, and a click just after it and Backspace
-// remove its whole command, one Undo step. On the second page, in two columns,
+// listed and disabled) and its Align. Apply Align: End writes `align: end` on the figure, one
+// Undo step, and the painted figure moves to the column's end; Undo restores the exact source
+// and its place. Apply Anchor: Top writes `anchor:top`, one Undo step, and the painted figure
+// moves up to the column's top, above the heading; Undo restores it. The green post, a margin
+// note anchored outside, stands in the right margin; Anchor: Inside margin moves it to the left
+// one, one Undo step. The amber flag, a margin note written after text of its paragraph, stands
+// beside the line holding it: words typed before it carry it down a line, and a click just after
+// it and Backspace remove its whole command, one Undo step. On the second page, in two columns,
 // Span: All columns on Figure 4 writes `span:all`, one Undo step, and centres it across both
-// columns. A click just after the
-// red can set in its line and Backspace remove its whole \group command, one Undo step. The can's
-// group writes no size: widening its artwork's rectangle in Source widens it. Image in text writes
-// `\image("resources/star.png")` at the Source caret, painted in its line. Enter just before the
-// green cone, an artwork's use in its line, splits its paragraph there, one Undo step. Enter typed
-// before the heading moves every object down with its text. The amber cone's input, renamed in
-// Source, repaints it. With Select, the can a group draws on the quay's last line moves by its x
-// and its corner writes the group's box with `fit: stretch`; the star a group fits into its box
-// is sized by its corner, its fit kept; the post, an artwork's use, moves by its y and its corner
-// writes its one width. Every step checks the exact source bytes.
+// columns; the press's own move of the page's caret, held until the keyboard is in that list,
+// leaves it there. A click just after the red can set in its line and Backspace remove its whole
+// \group command, one Undo step. The can's group writes no size: widening its artwork's
+// rectangle in Source widens it. Image in text writes `\image("resources/star.png")` at the
+// Source caret, painted in its line. Enter just before the green cone, an artwork's use in its
+// line, splits its paragraph there, one Undo step. Enter typed before the heading moves every
+// object down with its text. The amber cone's input, renamed in Source, repaints it. With
+// Select, the can a group draws on the quay's last line moves by its x and its corner writes the
+// group's box with `fit: stretch`; the star a group fits into its box is sized by its corner,
+// its fit kept; the post, an artwork's use, moves by its y and its corner writes its one width.
+// Every step checks the exact source bytes.
 // argv: worker, browser.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -101,13 +102,15 @@ try {
             await b.clickElement(selector);
         };
         // A select changed with the keyboard, as a person does: the arrows pass over disabled
-        // options, so the steps count the enabled ones before it.
-        const choose = async (selector, value) => {
+        // options, so the steps count the enabled ones before it. `gone` runs once the keyboard is
+        // in the select, before its keys.
+        const choose = async (selector, value, gone = async () => {}) => {
             await b.reveal(selector);
             const index = await b.evaluate(
                 `(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.focus();return [...e.options].filter(o=>!o.disabled).findIndex(o=>o.value===${JSON.stringify(value)})})()`,
             );
             assert(index >= 0, `${selector} offers ${value}`);
+            await gone();
             await b.key('Home');
             for (let i = 0; i < index; i++) await b.key('ArrowDown');
             // Before Tab: whether the keys reached the select (it is focused and holds the value).
@@ -238,8 +241,8 @@ try {
         console.log(`PASS ${stage}`);
 
         stage = "Anchor: Top moves the figure to the column's top, one Undo step";
-        // A5 with an 18 mm margin: the column's top is 18/210 of the page down.
-        const columnTop = 18 / 210;
+        // A5 with a 15 mm margin at the top: the column's top is 15/210 of the page down.
+        const columnTop = 15 / 210;
         assert(centred.top > columnTop + 0.05, 'Figure 1 starts below the heading');
         const again = await painted();
         await b.click(again.x, again.y);
@@ -419,7 +422,14 @@ try {
             Math.abs(inColumn.left - 24.2 / 148) < 0.01,
             `Figure 4 stands centred in its column: ${JSON.stringify(inColumn)}`,
         );
+        // A press on a figure selects it and asks the worker for its place on the page, to move the
+        // page's caret there. That answer is held until the person is in the form's list, as a
+        // slow worker's is: it moves the caret and leaves the keyboard in the list.
+        await b.evaluate(
+            `(()=>{const original=window.fetch;window.placeHeld=null;window.fetch=async(...args)=>{const response=await original(...args);if(String(args[0])==='reveal'&&!JSON.parse(args[1].body).visual){window.fetch=original;await new Promise((done)=>{window.placeHeld=done;});}return response;};})()`,
+        );
         await b.click(inColumn.x, inColumn.y);
+        await b.wait(() => b.evaluate('!!window.placeHeld'));
         // The form shows Figure 4 itself (its id, chart), not the figure the caret stood in
         // before the click, whose form a choice made now would leave behind.
         await b.wait(
@@ -432,7 +442,15 @@ try {
                 (await b.evaluate(`document.querySelector(${jsHook('figure.span')}).value`)) === '',
         );
         const spanned = (await state()).cursor;
-        await choose(hook('figure.span'), 'all');
+        await choose(hook('figure.span'), 'all', async () => {
+            await b.evaluate('window.placeHeld()');
+            await queriesQuiet(b);
+            assert.equal(
+                await b.evaluate('document.activeElement?.dataset.test'),
+                'figure.span',
+                'the list keeps the keyboard once the page has its caret',
+            );
+        });
         await click(hook('figure.apply'));
         const allSource = example.replace('\\figure(chart){', '\\figure(chart,span:all){');
         assert.notEqual(allSource, example);
@@ -1052,7 +1070,14 @@ try {
             await b
                 .wait(async () => (await chosen(canKey)) && (await canShown()))
                 .catch(async (error) => {
-                    const facts = { chosen: await chosen(canKey), shown: await canShown() };
+                    const facts = {
+                        chosen: await chosen(canKey),
+                        shown: await canShown(),
+                        // The page view's order of acts and scrolls, where it stands, and the can.
+                        view: await b.evaluate(
+                            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,h=f.contentDocument.querySelector('[data-publishing-free=${JSON.stringify(canKey)}] rect');return {state:w.litrynView?.state(),y:w.scrollY,height:w.innerHeight,can:h?.getBoundingClientRect().top??null}})()`,
+                        ),
+                    };
                     throw Error(`${error.message}: Ctrl+${keyName} ${JSON.stringify(facts)}`);
                 });
         }

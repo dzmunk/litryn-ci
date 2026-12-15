@@ -30,7 +30,7 @@ export function declaredArtwork(id: string) {
 
 /** A story for people: an id-less paginate's text `@@paginateN` is "Paginate N text". */
 export function storyName(id: string) {
-    const text = /^@@paginate([1-9][0-9]{0,5})$/.exec(id);
+    const text = /^@@paginate([1-9][0-9]*)$/.exec(id);
     return text ? `Paginate ${text[1]} text` : id;
 }
 /**
@@ -369,6 +369,17 @@ export type PublishingChange =
     /** The cells of the UTF-16 source range's first and last characters, and every cell between
      * them in the table's grid, joined as one. */
     | { kind: 'table-join'; from: number; to: number }
+    /** Every paragraph a format selection touches made a heading of `level` (1 to 6) each, or all
+     * of them one list, numbered list or quote (EDITING "Paragraph kinds"). */
+    | {
+          kind: 'paragraph-kind';
+          visual: boolean;
+          target: string[];
+          from: number;
+          to: number;
+          paragraph: 'heading' | 'list' | 'numbered-list' | 'quote';
+          level?: number;
+      }
     | {
           kind: 'frame-geometry';
           frame: string;
@@ -940,7 +951,13 @@ export type BoxField =
 export type GroupFit = 'contain' | 'cover' | 'stretch';
 /** A group's blend mode (LANGUAGE §5), normal aside: the modes PDF and CSS share. */
 // The names a refused visual edit gives (the host's EDIT_REFUSALS, past its null).
-const EDIT_REFUSALS: ReadonlySet<string> = new Set(['cell-boundary', 'profile', 'source']);
+const EDIT_REFUSALS: ReadonlySet<string> = new Set([
+    'cell-boundary',
+    'profile',
+    'source',
+    'caption',
+    'problem',
+]);
 
 const BLEND_MODES = [
     'multiply',
@@ -1032,7 +1049,8 @@ export type Snapshot = {
     fit?: { outcome: string; added: number; probes: number };
     treeRefusal?: string | null;
     // A refused visual edit's named reason (EDIT_REFUSALS): 'cell-boundary', from a table's cell
-    // to text outside it, and the planners' 'profile' and 'source'.
+    // to text outside it, the planners' 'profile' and 'source', 'caption', Enter in one, and
+    // 'problem', beside text holding a problem.
     editRefusal?: string | null;
     // A refused Open with files: the path of the file the session refused.
     refusedFile?: string | null;
@@ -1309,10 +1327,10 @@ export function parseSnapshot(value: unknown): Snapshot {
         item.refusalProblem !== undefined &&
         item.refusalProblem !== null &&
         (!Number.isSafeInteger(item.refusalProblem) ||
-            Number(item.refusalProblem) < 3000 ||
+            Number(item.refusalProblem) <= 3000 ||
             Number(item.refusalProblem) >= 4000)
     )
-        throw Error('Invalid image refusal');
+        throw Error('Invalid refusal problem');
     if (
         item.refusedFile !== undefined &&
         item.refusedFile !== null &&

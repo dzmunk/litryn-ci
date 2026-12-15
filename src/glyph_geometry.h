@@ -42,7 +42,9 @@ typedef struct litryn_glyph_geometry_request
      * signed, which narrows that line and moves a left-to-right one's start, and its end indent,
      * which its indent holds and which moves a right-to-left paragraph's lines. NULL: none. */
     const litryn_layout_unit *line_indents;
-    /* Optional per-input-paragraph placement of unjustified lines: 0 start, 1 center, 2 end. */
+    /* Optional per-input-paragraph placement of unjustified lines in its two low bits: 0 start,
+     * 1 center, 2 end; above them, 1 + the placement of a paragraph's line when it is its only
+     * line (a caption's, LANGUAGE §8), zero for none. */
     const unsigned char *placements;
     size_t placement_count;
     /* Optional per-input-paragraph drop caps (LANGUAGE §4, litryn_paragraph_flow.cap_lines),
@@ -180,6 +182,14 @@ typedef struct litryn_glyph_turn
     litryn_layout_unit axes[4], place[2], anchor[2];
 } litryn_glyph_turn;
 
+/* How a turned line holding no cluster stands (an empty paragraph or an empty hard line, on a path
+ * or in a turned table cell): its turn there, anchored at its inline origin. */
+typedef struct litryn_glyph_line_turn
+{
+    size_t line;
+    litryn_glyph_turn turn;
+} litryn_glyph_line_turn;
+
 typedef struct litryn_glyph_geometry_view
 {
     const litryn_pagination_result *pagination;
@@ -209,6 +219,9 @@ typedef struct litryn_glyph_geometry_view
      * (litryn_glyph_turn, beside glyphs), zero for an upright glyph; NULL when no line is turned. A
      * turned glyph's origin is already where it stands. */
     const litryn_glyph_turn *turns;
+    /* Each turned line holding no cluster, in line order. */
+    const litryn_glyph_line_turn *empty_turns;
+    size_t empty_turn_count;
 } litryn_glyph_geometry_view;
 
 /* Where a built line's cluster numbered `cluster` (of the line) is held in clusters: at its number

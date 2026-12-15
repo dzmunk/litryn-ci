@@ -1417,6 +1417,10 @@ litryn_result litryn_editor_session_format_command(litryn_editor_session *s,
             : c->kind == LITRYN_EDITOR_PARAGRAPH_STYLE
                 ? litryn_live_paragraph_style(s->live, selection, c->style, &receipt->format,
                                               &receipt->update, &post)
+            : c->kind == LITRYN_EDITOR_PARAGRAPH_KIND
+                ? litryn_live_paragraph_kind_apply(s->live, selection, c->paragraph_kind, c->level,
+                                                   c->compact_source, apply, &receipt->format,
+                                                   &receipt->update, &post)
             : c->kind == LITRYN_EDITOR_TEXT_STYLE
                 ? litryn_live_named_style(s->live, selection, c->style, &receipt->format,
                                           &receipt->update, &post)
@@ -1425,6 +1429,7 @@ litryn_result litryn_editor_session_format_command(litryn_editor_session *s,
     }
     if (r == LITRYN_OK &&
         (c->kind == LITRYN_EDITOR_TEXT_STYLE || c->kind == LITRYN_EDITOR_PARAGRAPH_STYLE ||
+         c->kind == LITRYN_EDITOR_PARAGRAPH_KIND ||
          c->kind == LITRYN_EDITOR_PARAGRAPH_COMPOSITION ||
          c->kind == LITRYN_EDITOR_PARAGRAPH_FIELDS) &&
         !list && !receipt->format.set_on)
@@ -2416,6 +2421,11 @@ litryn_result litryn_editor_session_format_query(litryn_editor_session *s,
         return LITRYN_ERROR_REVISION_MISMATCH;
     }
     litryn_editor_receipt receipt = {0};
+    /* At the caret a deletion left, what it took away is written again round the next text. */
+    litryn_live_typing_style(s->live,
+                             c->typing && c->typing == s->typing_run && s->typing_deleted &&
+                                 litryn_source_history_get(s->history).content == s->typing_content,
+                             0);
     litryn_result r = litryn_editor_session_format_command(s, c, false, &receipt);
     if (r == LITRYN_OK)
     {

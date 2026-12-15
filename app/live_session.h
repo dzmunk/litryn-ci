@@ -124,6 +124,12 @@ typedef struct litryn_live_report
     unsigned flow_speculation_stops;
     /* Compositions until page references settled (LANGUAGE §12): 1 when none are read. */
     unsigned page_passes;
+    /* Paragraphs whose lines the compositions before the last searched: none when the first one's
+     * pages were held. */
+    size_t page_pass_searches;
+    /* The first of them was not composed: the pages it set were known
+     * (litryn_publication_compile_request.first_pages). */
+    bool first_pages_held;
     /* Compositions until the places of objects in text with a wrap held (LANGUAGE "Text wrap"),
      * in the last of those: 1 when there are none. */
     unsigned wrap_passes;
@@ -375,6 +381,17 @@ litryn_result litryn_live_apply(litryn_live_session *session, litryn_u64 epoch, 
  * [start, end), for its publication to place (EDITING "Undo and Redo"). */
 void litryn_live_restored_caret(litryn_live_session *session, litryn_u64 revision, size_t start,
                                 size_t end);
+/* The selection the last committed edit left for its publication to place, as that edit's planner
+ * gave it (source_id 0: none). */
+litryn_authored_edit_post_selection litryn_live_post(const litryn_live_session *session);
+/* After litryn_live_restored_caret: the place beside the step, which the publication takes first
+ * where it still has a stop. */
+void litryn_live_restored_place(litryn_live_session *session,
+                                litryn_authored_edit_post_selection place);
+/* Where the caret or selection of the command begun stood, in the bytes before it: that of the
+ * first visual target proved since (source_id 0: none, as for a Source edit or a setting). */
+void litryn_live_command_begin(litryn_live_session *session);
+litryn_authored_edit_post_selection litryn_live_before(const litryn_live_session *session);
 
 /* Another file of the book a transaction edits: a file the bank holds, whose bytes must have
  * `digest` (SHA-256), and its ascending edits against those bytes. */
@@ -555,23 +572,28 @@ typedef enum litryn_live_edit_refusal
     /* A range from inside a table to text outside it, whose cells no one edit clears (part of a
      * block in a cell). */
     LITRYN_LIVE_EDIT_REFUSAL_CELL_BOUNDARY,
-    LITRYN_LIVE_EDIT_REFUSAL_PROFILE, /* The element or style admits no such edit (a caption's
-                                         one paragraph, a style's mark). */
-    LITRYN_LIVE_EDIT_REFUSAL_SOURCE   /* Bytes only Source edits (malformed UTF-8, a NUL, a
+    LITRYN_LIVE_EDIT_REFUSAL_PROFILE, /* The element or style admits no such edit (a style's
+                                         mark). */
+    LITRYN_LIVE_EDIT_REFUSAL_SOURCE,  /* Bytes only Source edits (malformed UTF-8, a NUL, a
                                          typed CR); an escape is one atom, never cut. */
+    LITRYN_LIVE_EDIT_REFUSAL_CAPTION, /* Enter that would put a paragraph between a caption and
+                                         its picture or table. */
+    LITRYN_LIVE_EDIT_REFUSAL_PROBLEM  /* The text beside holds a problem (an unfinished form, an
+                                         error) that only Source mends. */
 } litryn_live_edit_refusal;
 
 litryn_live_edit_refusal litryn_live_edit_refused(const litryn_live_session *, size_t *start,
                                                   size_t *length);
 
-/* The formatting a visual deletion takes away with all of its text, its caret kept where it stood
- * (EDITING "Inside fixed formatting"): with `kept`, the next litryn_live_edit, if it types text at
- * that caret in the revision the deletion made, writes the formatting's headers and closers around
- * it, the caret after the text inside them. The caller says whether the caret is the one the
- * deletion left (a move drops the style); every litryn_live_edit consumes it. A caret move never
- * edits source: nothing is written until text is typed. */
-void litryn_live_keep_style(litryn_live_session *, bool kept);
-/* While an edit that writes a kept style is applied (litryn_live_keep_style): the bytes its
+/* The formats of the next litryn_live_edit's text, typed at a caret (EDITING "Formats at a caret"),
+ * which consumes both. With `kept`, the formatting a visual deletion took away with all of its
+ * text, when the text is typed at the caret it left in the revision it made: its headers and
+ * closers are written round it, the caret after the text inside them. `toggled`, a set of
+ * `1u << litryn_authored_wrapper_kind`, turns each mark the text would have on or off. The caller
+ * says whether the caret is the one the deletion left (a move drops both). Nothing is written
+ * until text is typed. */
+void litryn_live_typing_style(litryn_live_session *, bool kept, unsigned toggled);
+/* While an edit that writes a kept style is applied (litryn_live_typing_style): the bytes its
  * headers and its closers take at the edit's ends; 0 and 0 otherwise. */
 void litryn_live_kept_spelling(const litryn_live_session *, size_t *open, size_t *close);
 
@@ -737,7 +759,7 @@ litryn_result litryn_live_named_style(litryn_live_session *, litryn_live_format_
                                       const char *name, litryn_live_format_info *,
                                       litryn_live_update *, litryn_authored_edit_post_selection *);
 
-/* Applies only to one fully selected current native paragraph. */
+/* Applies to every native paragraph a selection touches, in one transaction and one Undo step. */
 typedef struct litryn_live_composition_change
 {
     litryn_composition_field field;
@@ -754,6 +776,29 @@ litryn_result litryn_live_paragraph_style(litryn_live_session *, litryn_live_for
                                           const char *name, litryn_live_format_info *,
                                           litryn_live_update *,
                                           litryn_authored_edit_post_selection *);
+
+/* What the paragraphs a selection touches become (EDITING "Paragraph kinds"). */
+typedef enum litryn_live_paragraph_kind
+{
+    LITRYN_LIVE_KIND_HEADING,  /* Each one a heading of the level asked for. */
+    LITRYN_LIVE_KIND_LIST,     /* All of them one \\list, each an \\item of it. */
+    LITRYN_LIVE_KIND_NUMBERED, /* As LIST, `kind: numbered`. */
+    LITRYN_LIVE_KIND_QUOTE     /* All of them one \\quote. */
+} litryn_live_paragraph_kind;
+
+/* Makes every paragraph a selection touches (a caret's paragraph alone) a heading of `level` (1 to
+ * 6), or all of them one list or one quote, in one transaction and one Undo step: a scope is
+ * written round each paragraph's own bytes (its own scope's, a heading's say, when it has one), or
+ * round all of them, the bytes inside kept exact; a heading changes only its `level:`. The state
+ * is ON where every paragraph already is what is asked (nothing written), else OFF. A paragraph
+ * whose own scope is of another kind, a paragraph without text between list items, and a result
+ * that would not parse as cleanly as the source refuse, nothing written. `compact` spells a new
+ * `level:2`, else `level: 2`. */
+litryn_result litryn_live_paragraph_kind_apply(litryn_live_session *, litryn_live_format_selection,
+                                               litryn_live_paragraph_kind, unsigned level,
+                                               bool compact, bool apply, litryn_live_format_info *,
+                                               litryn_live_update *,
+                                               litryn_authored_edit_post_selection *);
 
 /* What a paragraph's own fields undergo (LANGUAGE §6): its text, paragraph, composition and box
  * properties written among its own scope's options. */
@@ -779,7 +824,7 @@ typedef struct litryn_live_paragraph_fields
     unsigned box;
     /* NEW_STYLE: its name, based on the paragraph's style when it has one of its own. */
     const char *style;
-    bool compact; /* NEW_STYLE: the declaration written without spaces. */
+    bool compact; /* NEW_STYLE's declaration, or a text property's \\format, without spaces. */
     /* When given, whether the planned edits, in order and not overlapping, may commit: asked
      * after they parse and before they apply, so a refusal leaves nothing. */
     litryn_result (*admits)(void *context, const litryn_source_edit *edits, size_t count,
@@ -792,12 +837,14 @@ typedef struct litryn_live_paragraph_fields
  * option; a cell's `span` and its paint are the cell's own. */
 bool litryn_live_paragraph_field(const char *name, bool cell);
 
-/* One whole native paragraph's own fields changed, one checked edit and one Undo step: among its
- * own scope's options (a new \\block, or a bare cell's \\cell, round it when it has none), and,
- * for UPDATE_STYLE and NEW_STYLE, its style's declaration in the same transaction. A field is an
- * option of the text, paragraph, composition or box class that is neither identifying nor
- * element-only, nor a cell's own `span` or paint. A scope holding other paragraphs, a style of a
- * library or of another file, a name declared already and a comment in what changes refuse. */
+/* A native paragraph's own fields changed, one checked edit and one Undo step: among its own
+ * scope's options (a new \\block, or a bare cell's \\cell, round it when it has none), and, for
+ * UPDATE_STYLE and NEW_STYLE, its style's declaration in the same transaction. A SET acts on every
+ * paragraph the selection touches, all checked together, except a text property set on selected
+ * text, which is written as `\\format(name: value){…}` round the selected text of each paragraph. A
+ * field is an option of the text, paragraph, composition or box class that is neither identifying
+ * nor element-only, nor a cell's own `span` or paint. A scope holding other paragraphs, a style of
+ * a library or of another file, a name declared already and a comment in what changes refuse. */
 litryn_result litryn_live_paragraph_fields_apply(litryn_live_session *,
                                                  litryn_live_format_selection,
                                                  const litryn_live_paragraph_fields *,

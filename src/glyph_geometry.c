@@ -802,17 +802,15 @@ static litryn_result emit_glyphs(builder *b, size_t ci, size_t output_cluster,
         }
         else if (r->object && (in->flags & LITRYN_TYPESETTING_GLYPH_MATH))
         {
-            /* A maths glyph (LANGUAGE §12): its place on the maths grid from the object's
-             * origin on the baseline, materialized once; it advances nothing. */
+            /* A maths glyph (LANGUAGE §12): its place on the maths grid from its piece's start
+             * on the baseline, materialized once, moved by the piece's spaces before it in a
+             * justified line; it advances nothing. */
             const litryn_u32 grid = r->units_per_em * (litryn_u32)LITRYN_MATH_GRID;
             REQUIRE(r->units_per_em <= UINT32_MAX / (litryn_u32)LITRYN_MATH_GRID);
             litryn_layout_unit dx;
             litryn_layout_unit dy;
             TRY(litryn_layout_scale_design(in->x_offset, f->size, grid, &dx));
             TRY(litryn_layout_scale_design(in->y_offset, f->size, grid, &dy));
-            /* A piece's glyphs stand on its whole formula's grid, from that formula's origin,
-             * moved by its spaces before them in a justified line. */
-            TRY(subtract(dx, r->math_origin, &dx));
             if (f->math_delta)
             {
                 litryn_layout_unit moved;
@@ -902,7 +900,15 @@ static litryn_result line_offset(builder *b, size_t ci_line, litryn_layout_unit 
      * edges do, as TeX's margin kerns set them: an end-aligned line's end edge past its end, a
      * centred line centred between its hangs. A line wider than its measure (its optical advance,
      * when fitted) stays at that edge: nothing is pushed out of the region's start. */
-    if (l->paragraph < b->placement_count && b->placements[l->paragraph] && !fitted->justified)
+    /* A paragraph's only line takes its lone placement, where it has one. */
+    const unsigned char placed =
+        l->paragraph < b->placement_count ? b->placements[l->paragraph] : 0;
+    const bool lone = (placed >> 2) &&
+                      (!ci_line || b->composed.lines[ci_line - 1].paragraph != l->paragraph) &&
+                      (ci_line + 1 >= b->composed.line_count ||
+                       b->composed.lines[ci_line + 1].paragraph != l->paragraph);
+    const unsigned char placement = lone ? (unsigned char)((placed >> 2) - 1) : placed & 3u;
+    if (placement && !fitted->justified)
     {
         const litryn_layout_unit left = fitted->optically_fitted ? m->left_protrusion : 0;
         const litryn_layout_unit right = fitted->optically_fitted ? m->right_protrusion : 0;
@@ -913,10 +919,7 @@ static litryn_result line_offset(builder *b, size_t ci_line, litryn_layout_unit 
         if (slack >= 0)
         {
             const bool rtl = (b->shaped.paragraphs[l->paragraph].base_level & 1u) != 0;
-            TRY(subtract(b->placements[l->paragraph] == 1 ? slack / 2
-                         : rtl                            ? 0
-                                                          : slack,
-                         left, &origin));
+            TRY(subtract(placement == 1 ? slack / 2 : rtl ? 0 : slack, left, &origin));
         }
     }
     *out = origin;
@@ -1028,7 +1031,9 @@ static litryn_result anchor_line(const builder *b, const litryn_glyph_geometry_l
     const litryn_line_geometry_line *g = &b->geometry.lines[at];
     REQUIRE(g->first_fragment <= b->geometry.fragment_count &&
             g->fragment_count <= b->geometry.fragment_count - g->first_fragment);
-    litryn_layout_unit ascender = 0, descender = 0;
+    /* A line with no run has the extents of the face typed text takes. */
+    litryn_layout_unit ascender = g->fragment_count ? 0 : g->content_ascent,
+                       descender = g->fragment_count ? 0 : g->content_descent;
     for (size_t k = g->first_fragment; k < g->first_fragment + g->fragment_count; ++k)
     {
         const litryn_line_geometry_fragment *f = &b->geometry.fragments[k];
@@ -1103,6 +1108,24 @@ static litryn_result path_axes(const litryn_publishing_path *path, const int64_t
     }
 }
 
+/* How the point `middle` along a path frame's line, on its anchor line (anchor_line), stands:
+ * at path-start + m (or path-end - m read backwards), m the point's distance from the line's
+ * unbent start, its axes those its effect gives the chord's direction there (path_axes). */
+static litryn_result path_turn(const builder *b, const litryn_publishing_flow_column *column,
+                               int64_t middle, int64_t anchor, litryn_glyph_turn *out)
+{
+    const litryn_publishing_path *path = &column->path;
+    REQUIRE(column->chord_count &&
+            column->chord_first + column->chord_count <= b->flow.chord_count);
+    int64_t x, at, point[2], direction[2];
+    TRY(subtract(middle, column->box.left, &x));
+    TRY(path->reversed ? subtract(path->end, x, &at) : add(path->start, x, &at));
+    TRY(litryn_path_place(b->flow.chords + column->chord_first, column->chord_count, at,
+                          path->reversed, point, direction));
+    *out = (litryn_glyph_turn){.place = {point[0], point[1]}, .anchor = {middle, anchor}};
+    return path_axes(path, point, direction, out->axes);
+}
+
 /* A path frame's line bent onto its path: each cluster's advance
  * midpoint m (its start plus half its advance, truncated toward zero), from the line's unbent
  * start, on its anchor line (anchor_line) stands at path-start + m (or path-end - m read
@@ -1121,12 +1144,9 @@ static litryn_result bend(builder *b, size_t li, const litryn_glyph_geometry_lin
         line->glyph_count ? (litryn_glyph_geometry_glyph *)v->glyphs + v->line_glyphs[li] : NULL;
     litryn_glyph_turn *turns =
         line->glyph_count && v->turns ? (litryn_glyph_turn *)v->turns + v->line_glyphs[li] : NULL;
-    const litryn_path_chord *chords = b->flow.chords + column->chord_first;
-    const litryn_publishing_path *path = &column->path;
-    REQUIRE((turns || !line->glyph_count) && column->chord_count &&
-            column->chord_first + column->chord_count <= b->flow.chord_count);
+    REQUIRE(turns || !line->glyph_count);
     litryn_layout_unit anchor;
-    TRY(anchor_line(b, line, path->align, &anchor));
+    TRY(anchor_line(b, line, column->path.align, &anchor));
     for (size_t k = 0; k < line->cluster_count; ++k)
     {
         const litryn_glyph_geometry_cluster *c = &clusters[k];
@@ -1135,15 +1155,11 @@ static litryn_result bend(builder *b, size_t li, const litryn_glyph_geometry_lin
             continue;
         }
         /* Half its advance from its start, truncated toward zero. */
-        int64_t advance, middle, x, at;
+        int64_t advance, middle;
         TRY(subtract(c->inline_end, c->inline_start, &advance));
         TRY(add(c->inline_start, advance / 2, &middle));
-        TRY(subtract(middle, column->box.left, &x));
-        TRY(path->reversed ? subtract(path->end, x, &at) : add(path->start, x, &at));
-        int64_t point[2], turn[2];
-        TRY(litryn_path_place(chords, column->chord_count, at, path->reversed, point, turn));
-        int64_t axes[4];
-        TRY(path_axes(path, point, turn, axes));
+        litryn_glyph_turn turn;
+        TRY(path_turn(b, column, middle, anchor, &turn));
         REQUIRE(c->first_glyph >= line->first_glyph &&
                 c->first_glyph - line->first_glyph <= line->glyph_count &&
                 c->glyph_count <= line->glyph_count - (c->first_glyph - line->first_glyph));
@@ -1151,23 +1167,50 @@ static litryn_result bend(builder *b, size_t li, const litryn_glyph_geometry_lin
              g < c->first_glyph - line->first_glyph + c->glyph_count; ++g)
         {
             litryn_glyph_geometry_glyph *glyph = &glyphs[g];
-            int64_t u, w, offset[2];
-            TRY(subtract(glyph->inline_origin, middle, &u));
-            TRY(subtract(glyph->block_origin, anchor, &w));
-            TRY(litryn_turn_apply(axes, u, w, offset));
-            TRY(add(point[0], offset[0], &glyph->inline_origin));
-            TRY(add(point[1], offset[1], &glyph->block_origin));
-            turns[g] = (litryn_glyph_turn){
-                {axes[0], axes[1], axes[2], axes[3]}, {point[0], point[1]}, {middle, anchor}};
+            int64_t at[2];
+            TRY(litryn_turn_point(turn.axes, turn.place, turn.anchor, glyph->inline_origin,
+                                  glyph->block_origin, at));
+            glyph->inline_origin = at[0];
+            glyph->block_origin = at[1];
+            turns[g] = turn;
         }
     }
     return LITRYN_OK;
 }
 
-/* A turned table cell's line (litryn_glyph_geometry_request.cell_turns): each glyph's origin turned
- * with its cell's block, and the glyph with it; its clusters stay unturned. Half a turn is about
- * the block's centre; a quarter stands the block (its measure long, its lines' depth across) at the
- * cell's left from its top, three quarters at its right. */
+/* How the point (x, y) of a turned table cell's line stands (litryn_glyph_geometry_request
+ * .cell_turns). Half a turn is about the cell's block's centre; a quarter stands the block (its
+ * measure long, its lines' depth across) at the cell's left from its top, three quarters at its
+ * right. */
+static litryn_result cell_turn(const cell_block *cell, int64_t x, int64_t y, litryn_glyph_turn *out)
+{
+    REQUIRE(cell->turn && cell->turn < 4);
+    const int64_t one = INT64_C(1) << 32;
+    int64_t along, across;
+    TRY(subtract(x, cell->start, &along));
+    TRY(subtract(y, cell->top, &across));
+    *out = (litryn_glyph_turn){.anchor = {x, y}};
+    if (cell->turn == 2)
+    {
+        out->axes[0] = out->axes[3] = -one;
+        TRY(subtract(cell->end, along, &out->place[0]));
+        return subtract(cell->bottom, across, &out->place[1]);
+    }
+    const int64_t quarter = cell->turn == 1 ? one : -one;
+    out->axes[1] = -quarter;
+    out->axes[2] = quarter;
+    if (cell->turn == 1)
+    {
+        TRY(add(cell->start, across, &out->place[0]));
+        TRY(add(cell->top, cell->measure, &out->place[1]));
+        return subtract(out->place[1], along, &out->place[1]);
+    }
+    TRY(subtract(cell->end, across, &out->place[0]));
+    return add(cell->top, along, &out->place[1]);
+}
+
+/* A turned table cell's line: each glyph's origin turned with its cell's block, and the glyph with
+ * it; its clusters stay unturned. */
 static litryn_result turn_cell(builder *b, size_t li, const litryn_glyph_geometry_line *line,
                                const cell_block *cell)
 {
@@ -1179,58 +1222,65 @@ static litryn_result turn_cell(builder *b, size_t li, const litryn_glyph_geometr
         line->glyph_count && v->turns ? (litryn_glyph_turn *)v->turns + v->line_glyphs[li] : NULL;
     const litryn_glyph_geometry_cluster *clusters =
         line->cluster_count ? v->clusters + v->line_clusters[li] : NULL;
-    REQUIRE((turns || !line->glyph_count) && cell->turn && cell->turn < 4);
-    const int64_t one = INT64_C(1) << 32;
+    REQUIRE(turns || !line->glyph_count);
     for (size_t g = 0; g < line->glyph_count; ++g)
     {
         litryn_glyph_geometry_glyph *glyph = &glyphs[g];
-        /* Its cluster's anchor (litryn_glyph_turn), placed as its glyphs' origins are below. */
+        /* Its cluster's anchor (litryn_glyph_turn). */
         REQUIRE(glyph->cluster >= line->first_cluster &&
                 glyph->cluster - line->first_cluster < line->cluster_count);
         const litryn_glyph_geometry_cluster *k = &clusters[glyph->cluster - line->first_cluster];
-        int64_t advance, middle, au, aw, place[2];
+        int64_t advance, middle, at[2];
         TRY(subtract(k->inline_end, k->inline_start, &advance));
         TRY(add(k->inline_start, advance / 2, &middle));
-        TRY(subtract(middle, cell->start, &au));
-        TRY(subtract(line->baseline, cell->top, &aw));
-        int64_t u, w, x, y;
-        TRY(subtract(glyph->inline_origin, cell->start, &u));
-        TRY(subtract(glyph->block_origin, cell->top, &w));
-        if (cell->turn == 2)
+        TRY(cell_turn(cell, middle, line->baseline, &turns[g]));
+        TRY(litryn_turn_point(turns[g].axes, turns[g].place, turns[g].anchor, glyph->inline_origin,
+                              glyph->block_origin, at));
+        glyph->inline_origin = at[0];
+        glyph->block_origin = at[1];
+    }
+    return LITRYN_OK;
+}
+
+/* How each turned line holding no cluster stands (litryn_glyph_geometry_view.empty_turns). */
+static litryn_result empty_turns(builder *b)
+{
+    litryn_glyph_geometry_view *v = &b->result->view;
+    size_t count = 0;
+    for (size_t li = 0; b->turned && li < v->line_count; ++li)
+    {
+        count += v->lines[li].turned && !v->lines[li].cluster_count;
+    }
+    if (!count)
+    {
+        return LITRYN_OK;
+    }
+    void *storage = NULL;
+    TRY(allocate(b->result->allocator, count, sizeof(litryn_glyph_line_turn),
+                 _Alignof(litryn_glyph_line_turn), &storage));
+    litryn_glyph_line_turn *out = storage;
+    v->empty_turns = out;
+    v->empty_turn_count = count;
+    for (size_t li = 0; li < v->line_count; ++li)
+    {
+        const litryn_glyph_geometry_line *line = &v->lines[li];
+        if (!line->turned || line->cluster_count)
         {
-            int64_t across, down;
-            TRY(add(cell->start, cell->end, &across));
-            TRY(add(cell->top, cell->bottom, &down));
-            TRY(subtract(across, glyph->inline_origin, &x));
-            TRY(subtract(down, glyph->block_origin, &y));
-            TRY(subtract(across, middle, &place[0]));
-            TRY(subtract(down, line->baseline, &place[1]));
-            turns[g] = (litryn_glyph_turn){.axes = {-one, 0, 0, -one}};
+            continue;
         }
-        else if (cell->turn == 1)
+        out->line = li;
+        if (b->line_path && b->line_path[li] != SIZE_MAX)
         {
-            TRY(add(cell->start, w, &x));
-            TRY(add(cell->top, cell->measure, &y));
-            TRY(subtract(y, u, &y));
-            TRY(add(cell->start, aw, &place[0]));
-            TRY(add(cell->top, cell->measure, &place[1]));
-            TRY(subtract(place[1], au, &place[1]));
-            turns[g] = (litryn_glyph_turn){.axes = {0, -one, one, 0}};
+            const litryn_publishing_flow_column *column = &b->flow.columns[b->line_path[li]];
+            litryn_layout_unit anchor;
+            TRY(anchor_line(b, line, column->path.align, &anchor));
+            TRY(path_turn(b, column, line->inline_origin, anchor, &out->turn));
         }
         else
         {
-            TRY(subtract(cell->end, w, &x));
-            TRY(add(cell->top, u, &y));
-            TRY(subtract(cell->end, aw, &place[0]));
-            TRY(add(cell->top, au, &place[1]));
-            turns[g] = (litryn_glyph_turn){.axes = {0, one, -one, 0}};
+            TRY(cell_turn(&b->line_cell[li], line->inline_origin, line->baseline, &out->turn));
         }
-        turns[g].place[0] = place[0];
-        turns[g].place[1] = place[1];
-        turns[g].anchor[0] = middle;
-        turns[g].anchor[1] = line->baseline;
-        glyph->inline_origin = x;
-        glyph->block_origin = y;
+        ++out;
     }
     return LITRYN_OK;
 }
@@ -2010,6 +2060,7 @@ static litryn_result build_thread(builder *b)
     }
     REQUIRE(output_line == v->line_count);
     TRY(fill_pages(b));
+    TRY(empty_turns(b));
     b->work.pages = v->page_count;
     b->work.lines = v->line_count;
     b->work.visual_clusters = v->cluster_count;
@@ -2079,6 +2130,10 @@ void litryn_glyph_geometry_destroy(litryn_glyph_geometry_result *r)
     if (r->view.turns)
     {
         FREE(turns, r->glyphs_held, litryn_glyph_turn);
+    }
+    if (r->view.empty_turns)
+    {
+        FREE(empty_turns, r->view.empty_turn_count, litryn_glyph_line_turn);
     }
 #undef FREE
     litryn_deallocate(r->allocator, r, sizeof(*r), _Alignof(litryn_glyph_geometry_result));

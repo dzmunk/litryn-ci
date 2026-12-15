@@ -262,11 +262,53 @@ static bool same_view(const litryn_text_itemization_view *a, const litryn_text_i
     return true;
 }
 
+/* Each source byte's place in the text, and past the last one's, against every mapping read. */
+static bool source_positions(const litryn_text_itemization_view *v)
+{
+    size_t end = 0;
+    for (size_t i = 0; i < v->mapping_count; ++i)
+    {
+        const litryn_text_mapping m = litryn_text_mapping_get(v, i);
+        const size_t last = m.origin.source_entry ? 0 : m.origin.start + m.origin.length;
+        end = last > end ? last : end;
+    }
+    for (size_t at = 0; at <= end + 2; ++at)
+    {
+        size_t expected = 0;
+        bool starts = false;
+        bool ends = false;
+        for (size_t i = 0; i < v->mapping_count; ++i)
+        {
+            const litryn_text_mapping m = litryn_text_mapping_get(v, i);
+            if (m.origin.source_entry || !m.origin.length)
+            {
+                continue;
+            }
+            ends = ends || m.origin.start + m.origin.length >= at;
+            if (m.origin.start <= at)
+            {
+                const size_t into = at - m.origin.start;
+                const size_t place =
+                    m.logical_start + (into < m.logical_length ? into : m.logical_length);
+                expected = place > expected ? place : expected;
+                starts = true;
+            }
+        }
+        size_t position = 0;
+        size_t visited = 0;
+        const bool found = litryn_text_source_position(v, at, &position, &visited);
+        CHECK(found == (starts && ends) && (!found || position == expected) &&
+              visited <= v->mapping_count);
+    }
+    return true;
+}
+
 /* The item search against a linear scan: every bound, every position from zero to past the text,
  * with no hint and with each item (and the count) as the hint, from every cursor (persistent empty
  * paragraphs' item-less chunks: test_content_realize). */
 static bool searches(const litryn_text_itemization_view *v)
 {
+    CHECK(source_positions(v));
     const litryn_text_item_bound bounds[] = {LITRYN_TEXT_ITEM_ENDS_PAST,
                                              LITRYN_TEXT_ITEM_ENDS_AT_OR_PAST,
                                              LITRYN_TEXT_ITEM_STARTS_AT_OR_PAST};

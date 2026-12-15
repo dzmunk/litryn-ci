@@ -2,10 +2,22 @@
 // (edits/history_object) scrolls the page view to the object it selected.
 import type { RestoredTarget } from '../../edits/history_object';
 
+/** Scrolls the page view to `element`, unless the person scrolled it since they asked. */
+function show(view: Window, element: Element, block: ScrollLogicalPosition) {
+    if (view.litrynView?.left()) return;
+    element.scrollIntoView({ block, inline: 'nearest' });
+    view.litrynView?.placed();
+}
+
 /** Scrolls the page view so that the target shows: its handle when the tool draws one, else what
  * paints it, else its page (`page`, its index). A view already showing any of it stays where it
  * is. */
-export function showRestored(doc: Document, target: RestoredTarget, page: number | null) {
+export function showRestored(
+    { contentDocument: doc }: HTMLIFrameElement,
+    target: RestoredTarget,
+    page: number | null,
+) {
+    if (!doc) return;
     const key = CSS.escape(target.key);
     const element =
         doc.querySelector(
@@ -22,7 +34,25 @@ export function showRestored(doc: Document, target: RestoredTarget, page: number
     const r = element.getBoundingClientRect();
     const shown =
         r.bottom > 0 && r.top < view.innerHeight && r.right > 0 && r.left < view.innerWidth;
-    if (!shown) element.scrollIntoView({ block: 'center', inline: 'nearest' });
+    if (!shown) show(view, element, 'center');
+}
+
+/** Adds a page after the others (`add`) and shows it once it is `read`; whether it was added. */
+export async function showAdded(
+    frame: () => HTMLIFrameElement,
+    add: () => Promise<boolean>,
+    read: () => Promise<void>,
+) {
+    frame().contentWindow?.litrynView?.act();
+    if (!(await add())) return false;
+    const landed = () => {
+        const { contentDocument: doc, contentWindow: view } = frame();
+        const page = [...(doc?.querySelectorAll('svg.page') ?? [])].at(-1);
+        if (page && view) show(view, page, 'start');
+    };
+    // A change made meanwhile shows its own place.
+    void read().then(landed, () => {});
+    return true;
 }
 
 /** Watches for a choice the person makes from now on in the editor or its page view: a press of

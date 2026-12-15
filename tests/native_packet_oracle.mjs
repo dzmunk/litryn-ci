@@ -251,7 +251,8 @@ export function flatSnapshot(data) {
                     referenceCall: m[5],
                     construction: construction + m[6],
                     context: context + m[7],
-                    source: [sum(source, m[8]), m[9]],
+                    // Less the chunk's base only for a source position (authored or trivia).
+                    source: [sum(m[3] === 0 || m[3] === 2 ? source : '0', m[8]), m[9]],
                     generated: [m[10], m[11]],
                 });
             flat.text += chunk.t;

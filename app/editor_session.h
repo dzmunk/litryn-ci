@@ -118,7 +118,11 @@ typedef enum litryn_editor_command_kind
     /* An object written in a story's text carried to a text position: from its index among its
      * story's figures; target the position, a collapsed visual target of the current publication;
      * text the story's id. One source edit. */
-    LITRYN_EDITOR_TEXT_OBJECT_MOVE
+    LITRYN_EDITOR_TEXT_OBJECT_MOVE,
+    /* Every paragraph a selection touches made a heading of `level` (1 to 6), or all of them one
+     * list or one quote (`paragraph_kind`, litryn_live_paragraph_kind_apply); a selection as
+     * SET_FORMAT's. One source edit. */
+    LITRYN_EDITOR_PARAGRAPH_KIND
 } litryn_editor_command_kind;
 
 typedef struct litryn_editor_command
@@ -126,17 +130,25 @@ typedef struct litryn_editor_command
     litryn_u64 sequence;
     litryn_u64 revision;
     litryn_editor_command_kind kind;
-    /* SOURCE_EDIT and a VISUAL_EDIT inserting text: nonzero when it is typed, the client's name
-     * for the typing run it belongs to (a caret or selection move, a focus change, a paste or a
-     * composition starts another); 0 for anything else. Typed insertions of one run share Undo
-     * steps (EDITOR_APP "Typing and Undo"). */
+    /* SOURCE_EDIT, a VISUAL_EDIT inserting text and a format query, for text typed at its caret:
+     * nonzero when it is typed, the client's name for the typing run it belongs to (a caret or
+     * selection move, a focus change, a paste or a composition starts another); 0 for anything
+     * else. Typed insertions of one run share Undo steps (EDITOR_APP "Typing and Undo"). */
     litryn_u64 typing;
     const litryn_editor_source_change *changes;
     size_t count;
+    /* SOURCE_EDIT, optional: where the Source pane's caret or selection stood just before the
+     * changes and just after them, the anchor and the head of each in that text's UTF-16 units
+     * (EDITING "Undo and Redo"). */
+    bool source_places;
+    size_t places[2][2];
     litryn_live_edit_target target;
     litryn_live_edit_action action;
     const void *text;
     size_t length;
+    /* A VISUAL_EDIT's text at a caret: the marks turned on or off from those it would have there, a
+     * set of `1u << litryn_authored_wrapper_kind` (litryn_live_typing_style). */
+    unsigned formats;
     bool format_visual;
     bool compact_source; /* Spelling of newly generated declarations only. */
     bool reveal_component;
@@ -144,6 +156,8 @@ typedef struct litryn_editor_command
     size_t to;
     litryn_authored_wrapper_kind wrapper;
     litryn_authored_edit_wrapper_state wrapper_state;
+    litryn_live_paragraph_kind paragraph_kind; /* PARAGRAPH_KIND, with a heading's `level`. */
+    unsigned level;
     litryn_u64 snapshot;
     bool saved;
     litryn_composition_field composition_field;
@@ -222,7 +236,7 @@ typedef struct litryn_editor_receipt
     bool replayed;
     litryn_u64 snapshot;
     litryn_live_format_info format;
-    bool has_selection;
+    bool has_selection; /* Undo's and Redo's runs from its anchor to its head, either way round. */
     size_t selection_from;
     size_t selection_to;
     /* Undo or Redo took a step changing an object, on a page or written in text, as the canvas,

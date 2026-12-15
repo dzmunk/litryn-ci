@@ -15,6 +15,7 @@
 #define JOINED_BEFORE_FLAG 16384u
 #define JOINED_AFTER_FLAG 32768u
 #define UNITS_SHIFT 16u /* litryn_native_edit_cell.units, four bits. */
+#define PARAGRAPH_START_FLAG (1u << 20)
 #define REGION 104u
 #define TRY(x) \
     do \
@@ -301,6 +302,7 @@ static litryn_result packet_emit(litryn_inspection_descriptors d, readers *rd,
                 (c->continuation ? CONTINUATION_FLAG : 0u) | (c->continued ? CONTINUED_FLAG : 0u) |
                 (c->opening ? OPENING_FLAG : 0u) | (c->joined_before ? JOINED_BEFORE_FLAG : 0u) |
                 (c->joined_after ? JOINED_AFTER_FLAG : 0u) |
+                (c->paragraph_start ? PARAGRAPH_START_FLAG : 0u) |
                 ((litryn_u64)(c->units & 15u) << UNITS_SHIFT),
             c->navigation_group};
         for (size_t j = 0; j < 12; ++j)
@@ -539,13 +541,14 @@ static litryn_result unpack_cells(const unsigned char *p, size_t cell_count,
         k->top = signed_value(get(at + 56));
         k->right = signed_value(get(at + 64));
         k->bottom = signed_value(get(at + 72));
-        if (get(at + 80) >> (UNITS_SHIFT + 4u))
+        if (get(at + 80) >> (UNITS_SHIFT + 5u))
         {
             s = LITRYN_ERROR_INVALID_ARGUMENT;
         }
         k->joined_before = (get(at + 80) & JOINED_BEFORE_FLAG) != 0;
         k->joined_after = (get(at + 80) & JOINED_AFTER_FLAG) != 0;
         k->units = (unsigned char)((get(at + 80) >> UNITS_SHIFT) & 15u);
+        k->paragraph_start = (get(at + 80) & PARAGRAPH_START_FLAG) != 0;
         k->bent = (get(at + 80) & BENT_FLAG) != 0;
         k->continuation = (get(at + 80) & CONTINUATION_FLAG) != 0;
         k->continued = (get(at + 80) & CONTINUED_FLAG) != 0;
@@ -677,7 +680,7 @@ static litryn_result associate(const litryn_inspection_region *r, size_t region_
             {
                 break;
             }
-            /* An empty turned line's hard-line cell, bent as the line before it: its line's blank
+            /* An empty hard line's cell on a turned line: its line's blank
              * region stands one unit high at the line's unturned top and takes no edit target
              * (an upright cell where it lies keeps its own); its bend places its caret. */
             if (k->bent && k->kind == LITRYN_NATIVE_EDIT_HARDLINE)
@@ -742,6 +745,15 @@ static litryn_result associate(const litryn_inspection_region *r, size_t region_
             {
                 associated = true;
             }
+        }
+        /* The space a soft wrap hangs at a line's end shows nothing and has no region: a text
+         * cell of no width, the last of its line after another (litryn_native_edit_hanging),
+         * whose page and height litryn_native_edit_create holds to its line's. */
+        if (!associated && own == SIZE_MAX)
+        {
+            associated = k->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && k->left == k->right &&
+                         !k->rtl && !k->bent && i > 0 && cells[i - 1].line == k->line &&
+                         (i + 1 == cell_count || cells[i + 1].line != k->line);
         }
         if (!associated)
         {
@@ -1021,6 +1033,7 @@ static litryn_u64 cell_flags(const litryn_native_edit_cell *c)
            (c->continued ? CONTINUED_FLAG : 0u) | (c->opening ? OPENING_FLAG : 0u) |
            (c->joined_before ? JOINED_BEFORE_FLAG : 0u) |
            (c->joined_after ? JOINED_AFTER_FLAG : 0u) |
+           (c->paragraph_start ? PARAGRAPH_START_FLAG : 0u) |
            ((litryn_u64)(c->units & 15u) << UNITS_SHIFT);
 }
 
