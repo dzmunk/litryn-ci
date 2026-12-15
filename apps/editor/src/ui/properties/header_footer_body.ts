@@ -18,8 +18,9 @@ import {
     type MarginOwner,
     headerFooterFacts,
     inherited,
+    marginOwner,
     sameHeaderFooter,
-} from './header_footer_facts';
+} from '../../edits/header_footer_facts';
 import {
     FIRST_PAGE_LABEL,
     MARGIN_FIELDS,
@@ -180,8 +181,8 @@ function showSection(state: Section, { section, choose, first, sides, fields }: 
     }
 }
 
-/** Fills the section with its fields; `edit` puts the keyboard in a field of the document's,
- * once its value is read (Insert › Header or Footer). */
+/** Fills the section with its fields; `edit` puts the keyboard in a field of the owner whose
+ * header or footer the current page shows, once its value is read (Insert › Header or Footer). */
 export function fillHeaderFooter(ui: UiContext, section: KitSection) {
     const line = make('p');
     line.dataset.test = 'header-footer.error';
@@ -208,6 +209,12 @@ export function fillHeaderFooter(ui: UiContext, section: KitSection) {
     const show = () => showSection(state, { section, choose, first, sides, fields });
     let wanted: MarginField | null = null;
     const focus = () => {
+        if (!wanted || !state.facts) return;
+        const owner = marginOwner(state.facts, wanted);
+        if (owner !== state.target) {
+            state.target = owner;
+            show();
+        }
         const row = fields.find((f) => f.name === wanted && !f.field.element.hidden);
         if (!row || row.field.control.disabled) return;
         wanted = null;
@@ -225,8 +232,6 @@ export function fillHeaderFooter(ui: UiContext, section: KitSection) {
     return {
         edit(name: MarginField) {
             wanted = name;
-            state.target = 0;
-            show();
             focus();
         },
         destroy: unwatch,

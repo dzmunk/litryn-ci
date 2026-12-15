@@ -589,9 +589,13 @@ try {
                 await ready();
                 await hidePages(opened);
             }
-            // Headers and footers (LANGUAGE "Headers and footers"): Insert › Page Number writes the
-            // document's footer, which every page then shows; Insert › Header writes an empty
-            // header and puts the keyboard in its field in Properties, whose text is the header.
+            // Headers and footers (LANGUAGE "Headers and footers"): Insert › Page Number writes on
+            // the footer the current page shows. On a page of the guide that is its paginate's,
+            // which already holds the number: the command says so and writes nothing. On the cover
+            // it is the document's, unwritten: written, it shows on the cover and the back page,
+            // and the guide's pages keep their paginate's. Insert › Header, written nowhere,
+            // writes an empty header on the document and puts the keyboard in its field in
+            // Properties, whose text is the header on every page.
             stage = 'header-footer';
             {
                 // The glyphs with ink on each page: a header or footer adds its own to every page.
@@ -612,12 +616,41 @@ try {
                     after?.length === before.length &&
                     after.every((n, i) => (n ?? 0) - (before[i] ?? 0) >= least);
                 const plain = await inked();
+                // A page of the guide, then the cover.
+                const current = async (selector, owner) => {
+                    const opened = await showPages();
+                    await click(`${hook('pages.list')} ${selector}`);
+                    await b.wait(() =>
+                        b.evaluate(
+                            `document.querySelector(${jsHook('properties.page')}).dataset.owner===${JSON.stringify(owner)}`,
+                        ),
+                    );
+                    await hidePages(opened);
+                };
+                await current('button[data-generated=true]', 'guide');
                 await click(hook('menu.insert'));
                 await click(hook('menu.page-number'));
-                await b.wait(async () => /footer: ?\{\\page-number\}/.test(await source()));
+                await b.wait(() =>
+                    b.evaluate(
+                        `/guide's, already holds the page number/.test(document.querySelector(${jsHook('status.notice')}).textContent)`,
+                    ),
+                );
+                assert.equal(await source(), retained);
+                await current('li:first-child button', 'cover');
+                await click(hook('menu.insert'));
+                await click(hook('menu.page-number'));
+                await b.wait(async () =>
+                    /\\document\([^)]*footer: ?\{\\page-number\}/.test(await source()),
+                );
                 await ready();
                 const numbered = await inked();
-                assert(added(plain, numbered, 1), JSON.stringify({ plain, numbered }));
+                const last = plain.length - 1;
+                assert(
+                    added([plain[0], plain[last]], [numbered[0], numbered[last]], 1) &&
+                        numbered.length === plain.length &&
+                        numbered.slice(1, last).every((n, i) => n === plain[i + 1]),
+                    JSON.stringify({ plain, numbered }),
+                );
                 await click(hook('menu.insert'));
                 await click(hook('menu.header'));
                 await b.wait(async () => /header: ?\{\}/.test(await source()));

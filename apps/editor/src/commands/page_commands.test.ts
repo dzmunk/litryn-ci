@@ -89,41 +89,84 @@ test('numbering is written on its owner; a book says where its settings are', as
     assert.deepEqual(book, { kind: 'refused', reason: 'In a book, front is chapter.litryn’s' });
 });
 
-test('Insert › Page Number writes the footer, or ends each text of the one there with the number', async () => {
-    const margins: unknown[] = [];
+/** A context whose state holds a cover page, then a page of the paginate guide, and the margins
+ * given; it records events and notices. */
+function marginSetup(margins: unknown[], page: { id: string }) {
     const events: unknown[] = [];
+    const notices: unknown[] = [];
     const { context, changes } = setup();
+    const graph = {
+        outcome: 0,
+        margins,
+        pages: [
+            { id: 'cover', flow: null, opening: 'page', side: null },
+            { id: 'guide/1', flow: 0, opening: 'flow', side: null },
+        ],
+        flows: [{ id: 'guide' }],
+        nodes: [],
+    };
     Object.assign(context, {
-        state: () => ({ model: { publishing: { graph: { outcome: 0, margins } } } }),
+        state: () => ({
+            session: { document: '1' },
+            selection: { page: page.id },
+            model: { publishing: { key: { document: '1' }, graph } },
+        }),
         events: { emit: (...e: unknown[]) => events.push(e) },
+        notify: (text: string) => notices.push(text),
     });
-    const spec = (id: string) => pagePropertySpecs.find((s) => s.id === id)!;
-    await spec('insert.page-number').run!(context);
+    const run = (id: string) => pagePropertySpecs.find((s) => s.id === id)!.run!(context);
+    return { run, changes, events, notices };
+}
+const slots = (...kinds: [string, string][]) =>
+    kinds.map(([kind, text]) => ({ kind, text, start: 0, length: 0 }));
+const unset: [string, string] = ['unset', ''];
+
+test('Insert › Page Number writes the footer the page shows, or ends each text with the number', async () => {
+    const margins: unknown[] = [];
+    const { run, changes } = marginSetup(margins, { id: 'cover' });
+    // Nothing written: the document's footer.
+    await run('insert.page-number');
     margins.push({
         owner: 'document',
+        index: 0,
         field: 'footer',
-        slots: [
-            { kind: 'unset', text: '' },
-            { kind: 'none', text: '' },
-            { kind: 'unset', text: '' },
-            { kind: 'unset', text: '' },
-            { kind: 'text', text: 'Draft' },
-        ],
+        slots: slots(unset, ['none', ''], unset, unset, ['text', 'Draft']),
     });
-    await spec('insert.page-number').run!(context);
-    // A footer already written takes Properties' field; an unwritten header is written empty.
-    await spec('insert.footer').run!(context);
-    await spec('insert.header').run!(context);
+    // The document's footer there: each text ends with the number.
+    await run('insert.page-number');
     const footer = { kind: 'margin-text', owner: '', field: 'footer' };
     assert.deepEqual(changes, [
         { ...footer, slots: [{ text: '\\page-number' }, null, null, null, null] },
         { ...footer, slots: [null, 'none', null, null, { text: 'Draft \\page-number' }] },
+    ]);
+});
+
+test('on a paginate’s page whose footer holds the number, Insert says so; Header is the document’s', async () => {
+    const margins = [
+        {
+            owner: 'flow',
+            index: 0,
+            field: 'footer',
+            slots: slots(['text', 'Page \\page-number'], unset, unset, unset, unset),
+        },
+    ];
+    const { run, changes, events, notices } = marginSetup(margins, { id: 'guide/1' });
+    const shown = await run('insert.page-number');
+    assert.equal((shown as { kind: string }).kind, 'refused');
+    // A footer already written takes Properties' field; an unwritten header is the document's,
+    // written empty.
+    await run('insert.footer');
+    await run('insert.header');
+    assert.deepEqual(changes, [
         {
             kind: 'margin-text',
             owner: '',
             field: 'header',
             slots: [{ text: '' }, null, null, null, null],
         },
+    ]);
+    assert.deepEqual(notices, [
+        "The footer this page shows, guide's, already holds the page number.",
     ]);
     assert.deepEqual(events, [
         ['show-document'],

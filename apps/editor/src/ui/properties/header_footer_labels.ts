@@ -1,6 +1,6 @@
 // The Header and footer section's rows, by hook and label: its fields draw them, and Find reads
 // them before the fields have loaded (header_footer_properties.ts).
-import type { MarginField } from './header_footer_facts';
+import type { MarginField } from '../../edits/header_footer_facts';
 
 export const MARGIN_FIELDS: readonly MarginField[] = ['header', 'footer'];
 

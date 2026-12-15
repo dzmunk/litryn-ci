@@ -121,7 +121,7 @@ test('the document’s header and a paginate’s footer by page, each written as
     properties.destroy();
 });
 
-test('Different first page splits a value inherited, and Insert › Header takes the field', async (root) => {
+test('Different first page splits a value inherited, and Insert takes the field the page shows', async (root) => {
     const { ui, ran, events } = setup();
     const properties = createHeaderFooterProperties(ui);
     root.append(properties.root);
@@ -141,8 +141,12 @@ test('Different first page splits a value inherited, and Insert › Header takes
     await settle();
     events.emit('edit-margin-text', 'header');
     await settle();
-    assert.equal(owner.value, '0', 'the document’s');
+    assert.equal(owner.value, '0', 'the document’s, the header the page shows');
     assert.equal(document.activeElement, input(root, 'header', 0), 'its header field');
+    // The paginate writes the footer the page shows: Insert › Footer takes its field.
+    events.emit('edit-margin-text', 'footer');
+    await settle();
+    assert.equal(owner.value, '1', 'the paginate’s');
     properties.destroy();
 });
 

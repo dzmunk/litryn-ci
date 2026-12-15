@@ -1202,7 +1202,10 @@ Open **Page numbers** again. A header and a footer are text in the page's margin
    has no header. Undo twice.
 4. On a new **Blank** document choose **Insert → Page Number**: Source writes
    `\document(footer: {\page-number})` and the page shows 1 at its foot. **Insert → Header**
-   writes an empty header and puts the keyboard in its field. Undo.
+   writes an empty header and puts the keyboard in its field. Undo. In the **Continuous pages**
+   example (**File → Examples…**), whose guide writes its own footer with the number, Page Number
+   on a page of the guide says that footer already holds it; on the cover it writes the
+   document's, which the cover and the back page show.
 5. In Source write `\style(for: \footer, align: end)`: the numbers move to the right edge. In a
    document with a `binding`, `align: outside` puts them at each page's outer edge.
 

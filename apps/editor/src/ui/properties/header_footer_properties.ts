@@ -8,7 +8,7 @@ import { panelSection } from '../kit/section';
 import type { UiContext } from '../shell/context';
 import { loadPart } from '../../state/code_parts';
 import type { EditorState } from '../../state/slices';
-import type { MarginField } from './header_footer_facts';
+import type { MarginField } from '../../edits/header_footer_facts';
 import { headerFooterRows } from './header_footer_labels';
 
 type Body = { edit(name: MarginField): void; destroy(): void };

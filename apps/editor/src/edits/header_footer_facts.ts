@@ -1,10 +1,11 @@
-// The headers and footers Properties shows with nothing selected (LANGUAGE "Headers and footers"):
-// for the current page, the document's, its paginate's or its own page's `header:` and `footer:`
-// as written, by slot, from the publishing graph read for the current document.
-import { producerName } from '../../edits/pages';
-import { say } from '../../messages/say';
-import type { MarginSlot, PublishingState } from '../../protocol';
-import type { EditorState } from '../../state/slices';
+// The headers and footers Properties shows with nothing selected, and Insert › Page Number, Header
+// and Footer write (LANGUAGE "Headers and footers"): for the current page, the document's, its
+// paginate's or its own page's `header:` and `footer:` as written, by slot, from the publishing
+// graph read for the current document.
+import { producerName } from './pages';
+import { say } from '../messages/say';
+import type { MarginSlot, PublishingState } from '../protocol';
+import type { EditorState } from '../state/slices';
 
 export type MarginField = 'header' | 'footer';
 /** The slots of a value: the value itself, then its keys first, left, right and rest. */
@@ -77,6 +78,17 @@ export function headerFooterFacts(state: EditorState): HeaderFooterFacts | null 
         });
     }
     return { owners, sides: graph.pages.some((p) => p.side !== null) };
+}
+
+/** The owner whose header or footer the current page shows (LANGUAGE "Headers and footers"): its
+ * own page's, else its paginate's, else the document's, the nearest that writes the field; the
+ * document where none does. An index into the facts' owners. */
+export function marginOwner(facts: HeaderFooterFacts, field: MarginField) {
+    for (let i = facts.owners.length - 1; i > 0; --i) {
+        const value = facts.owners[i]![field];
+        if (!value || value.some((slot) => slot !== null)) return i;
+    }
+    return 0;
 }
 
 /** The text a page of the given slot shows from the owners up to `upto`, nearer replacing

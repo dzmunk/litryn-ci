@@ -1483,7 +1483,12 @@ try {
                 assert.equal(originalCell.left, '4294967296');
                 await openEditStyle(b, 'body');
                 await setStyleField(b, field, String(value));
-                const changedSource = keepSource.replace(`${field}: 0`, `${field}: ${value}`);
+                // The example writes orphans and widows as 0 and leaves keep-with-next at its
+                // default, 0: a value is changed where written, else written first in the style.
+                const written = keepSource.includes(`${field}: 0`);
+                const changedSource = written
+                    ? keepSource.replace(`${field}: 0`, `${field}: ${value}`)
+                    : keepSource.replace('\\style(body, ', `\\style(body, ${field}: ${value}, `);
                 await b.wait(async () => (await state()).projection === changedSource);
                 await closeSurface();
                 await ready();
@@ -1525,10 +1530,11 @@ try {
                 await ready();
                 await openEditStyle(b, 'body');
                 await resetStyleField(b, field);
-                const inherited =
-                    field === 'keep-with-next'
-                        ? keepSource.replace(', keep-with-next: 0', '')
-                        : keepSource.replace(`${field}: 0, `, '');
+                const inherited = !written
+                    ? keepSource
+                    : keepSource.includes(`${field}: 0, `)
+                      ? keepSource.replace(`${field}: 0, `, '')
+                      : keepSource.replace(`, ${field}: 0`, '');
                 await b.wait(async () => (await state()).projection === inherited);
                 await closeSurface();
                 await ready();

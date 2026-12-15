@@ -1,7 +1,9 @@
 // Headers and footers (LANGUAGE "Headers and footers") as Properties writes them, and Insert ›
-// Page Number, Header and Footer, which write the document's. Loaded when one is first wanted.
+// Page Number, Header and Footer, which write the one the current page shows. Loaded when one is
+// first wanted.
 import { refusal, say } from '../messages/say';
 import type { MarginSlot } from '../protocol';
+import { headerFooterFacts, type MarginField, marginOwner } from '../edits/header_footer_facts';
 import { change, refused } from './property_commands';
 import type { CommandContext } from './registry';
 
@@ -27,22 +29,29 @@ export function setMarginText(context: CommandContext, arg: unknown) {
     );
 }
 
-/** The document's footer as written, by slot, or null where it writes another value. */
-function documentFooter(context: CommandContext): MarginSlot[] | null {
-    const graph = context.state().model.publishing?.graph;
-    const written = graph?.margins.find((m) => m.owner === 'document' && m.field === 'footer');
-    if (!written) return [null, null, null, null, null];
-    if (written.slots.some((slot) => slot.kind === 'other')) return null;
-    return written.slots.map((slot) =>
-        slot.kind === 'unset' ? null : slot.kind === 'none' ? 'none' : { text: slot.text },
-    );
+/** The owner whose header or footer the current page shows, with its value of `field` as
+ * written, by slot, or null where it writes another value; undefined before the page's owners
+ * are read. */
+function shownOwner(context: CommandContext, field: MarginField) {
+    const facts = headerFooterFacts(context.state());
+    if (!facts) return undefined;
+    const owner = facts.owners[marginOwner(facts, field)]!;
+    return { id: owner.id, name: owner.name, value: owner[field] };
 }
 
-/** Insert › Page Number: the document's footer, `{\page-number}`, or the number at the end of
- * each text of the footer already there (LANGUAGE "Headers and footers"). */
+/** Insert › Page Number: on the footer the current page shows (LANGUAGE "Headers and footers"),
+ * `{\page-number}` where none is written, else the number at the end of each of its texts; a
+ * footer whose text already holds the number says so and changes nothing. */
 export function insertPageNumber(context: CommandContext) {
-    const now = documentFooter(context);
+    const owner = shownOwner(context, 'footer');
+    if (!owner) return refused(say('pages.margin-text-none'));
+    const now = owner.value;
     if (!now) return refused(say('pages.margin-text'));
+    if (now.some((slot) => slot && slot !== 'none' && slot.text.includes('\\page-number'))) {
+        const reason = say('pages.page-number-shown', { owner: owner.name });
+        context.notify(reason);
+        return refused(reason);
+    }
     const slots: MarginSlot[] = now.every((slot) => slot === null)
         ? [{ text: '\\page-number' }, null, null, null, null]
         : now.map((slot) =>
@@ -50,18 +59,19 @@ export function insertPageNumber(context: CommandContext) {
                   ? { text: slot.text ? `${slot.text} \\page-number` : '\\page-number' }
                   : slot,
           );
-    return setMarginText(context, { owner: '', field: 'footer', slots });
+    return setMarginText(context, { owner: owner.id, field: 'footer', slots });
 }
 
-/** Insert › Header or Footer: the document's, empty where none is written, and its field in
- * Properties takes the keyboard. */
-export async function insertMarginText(context: CommandContext, field: 'header' | 'footer') {
-    const graph = context.state().model.publishing?.graph;
-    const written = graph?.margins.some((m) => m.owner === 'document' && m.field === field);
+/** Insert › Header or Footer: the one the current page shows, the document's written empty where
+ * no owner writes one, and its field in Properties takes the keyboard. */
+export async function insertMarginText(context: CommandContext, field: MarginField) {
+    const owner = shownOwner(context, field);
+    if (!owner) return refused(say('pages.margin-text-none'));
+    const written = owner.value?.some((slot) => slot !== null) ?? true;
     const outcome = written
         ? undefined
         : await setMarginText(context, {
-              owner: '',
+              owner: owner.id,
               field,
               slots: [{ text: '' }, null, null, null, null],
           });
