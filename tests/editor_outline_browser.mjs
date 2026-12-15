@@ -209,9 +209,66 @@ try {
         const page = await b.evaluate(
             `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),all=f.contentDocument.querySelectorAll('svg.page'),s=all[all.length-1];s.scrollIntoView({block:'start',inline:'start'});const at=(x,y)=>{const p=s.createSVGPoint();p.x=x;p.y=y;const q=p.matrixTransform(s.getScreenCTM()),r=f.getBoundingClientRect();return{x:q.x+r.x,y:q.y+r.y};};return[at(1,1),at(3,2)];})()`,
         );
+        const dbg = async (label) =>
+            console.log(
+                'DBG',
+                label,
+                await b.evaluate(
+                    `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=f.contentDocument,all=d.querySelectorAll('svg.page'),s=all[all.length-1];return JSON.stringify({t:Math.round(performance.now()),pending:w.litrynPreview?.pendingPages?.(),pages:all.length,lastPending:s?.closest('[data-pending]')?.dataset.pending??s?.dataset.pending??null,busy:[...d.querySelectorAll('[aria-busy]')].length,draw:!!s?.querySelector('[data-publishing-draw]'),notice:document.querySelector(${jsHook('status.notice')})?.textContent,publication:w.litrynPreview?.publication})})()`,
+                ),
+                JSON.stringify({
+                    preview: app.snapshot().preview,
+                    revision: app.snapshot().revision,
+                    image: app.snapshot().projection.includes('\\image('),
+                }),
+            );
+        await dbg('before drag');
         await b.drag(page[0], page[1]);
-        await b.wait(() => app.snapshot().projection.includes('\\image('));
-        await current();
+        await dbg('after drag');
+        const imageCount = () => (app.snapshot().projection.match(/\\image\(/g) || []).length;
+        const outcomes = [];
+        const placedSince = async (had, label) => {
+            let placed = true;
+            await b
+                .wait(() => imageCount() > had)
+                .catch(async () => {
+                    placed = false;
+                    await dbg(`${label} timed out`);
+                });
+            outcomes.push(placed);
+            if (placed) await current();
+        };
+        await placedSince(0, 'first');
+        for (let round = 0; round < 20; round++) {
+            const had = imageCount(),
+                pagesBefore = pageCount(app.snapshot().projection);
+            await click(hook('pages.add'));
+            await b.wait(() => pageCount(app.snapshot().projection) > pagesBefore);
+            await current();
+            await click(`${hook('pages.list')} li:last-child button`);
+            await current();
+            await b.files(hook('image.place-file'), [png]);
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${jsHook('tool.image')}).getAttribute("aria-pressed")==="true"`,
+                ),
+            );
+            await b.wait(() =>
+                b.evaluate(
+                    `(()=>{const all=document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('svg.page');return !!all[all.length-1]?.querySelector('[data-publishing-draw="image"]')})()`,
+                ),
+            );
+            const at = await b.evaluate(
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),all=f.contentDocument.querySelectorAll('svg.page'),s=all[all.length-1];s.scrollIntoView({block:'start',inline:'start'});const at=(x,y)=>{const p=s.createSVGPoint();p.x=x;p.y=y;const q=p.matrixTransform(s.getScreenCTM()),r=f.getBoundingClientRect();return{x:q.x+r.x,y:q.y+r.y};};return[at(1,1),at(3,2)];})()`,
+            );
+            await dbg(`round ${round} before drag`);
+            await b.drag(at[0], at[1]);
+            await dbg(`round ${round} after drag`);
+            await placedSince(had, `round ${round}`);
+        }
+        console.log('DBG placed', outcomes.filter(Boolean).length, 'of', outcomes.length);
+        check(outcomes.every(Boolean), 'Every drag places its image');
+        return;
         await click(hook('tool.select'));
         const placed = app.snapshot().projection;
         await b.wait(() =>

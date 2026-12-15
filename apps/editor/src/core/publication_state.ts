@@ -97,6 +97,28 @@ export function cancelInstallation(p: Publication) {
     installationEnded(p);
 }
 
+/** The document an artifact's URL names (`/<token>/artifact/<document>/…`). */
+const documentOf = (url: string) => new URL(url, location.href).pathname.split('/')[3];
+
+/** Whether the frame shows `document`, by the URL of what it shows. */
+const showsDocument = ({ state }: Publication, document: string) =>
+    !!state.installedUrl && documentOf(state.installedUrl) === document;
+
+/** Where the page at `url` opens: scrolled as the shown one is, or at its top when it is another
+ * document's. */
+export function openingScroll(p: Publication, url: string): [number, number] {
+    const win = p.state.frame.contentWindow;
+    return win && showsDocument(p, documentOf(url)) ? [win.scrollX, win.scrollY] : [0, 0];
+}
+
+/** The pages the view holds, its first and its last plus one: a document not shown yet opens at
+ * its first. [0, 0] before any page is shown. */
+export function viewport(p: Publication): readonly [number, number] {
+    const shown = p.state.frame.contentWindow?.litrynViewport?.() ?? [0, 0];
+    const current = p.deps.session.current();
+    return shown[1] && current && !showsDocument(p, current.document) ? [0, 1] : shown;
+}
+
 /** Whether a publication is on its way to the frame: installed in place or loading in a new one. */
 export const installing = ({ state }: Publication) => !!state.installation || !!state.preparedFrame;
 
@@ -106,7 +128,6 @@ export function installationEnded(p: Publication) {
     if (!installing(p)) p.state.installedWaiters.splice(0).forEach((resolve) => resolve());
 }
 
-/** Gives a document New made its caret, once its first publication is shown. */
 /** Whether the keyboard is on the page, where an adopted publication keeps it. */
 export function documentFocused({ state, deps }: Publication) {
     return document.activeElement === state.frame || deps.continuation.active;

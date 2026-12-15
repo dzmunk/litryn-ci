@@ -24,6 +24,7 @@ export interface VisualInputDeps {
         | 'ask'
         | 'settled'
         | 'completePages'
+        | 'pendingInView'
     >;
     publication: Pick<PublicationService, 'frame' | 'adoptingFrame' | 'upToDate'>;
     source: Pick<SessionSource, 'ready' | 'composing' | 'selection'>;

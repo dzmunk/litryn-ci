@@ -541,11 +541,12 @@ litryn_result litryn_text_display_signer_create(litryn_allocator a,
             s = litryn_text_display_copy(a, NULL, g->slots, sizeof(size_t), _Alignof(size_t),
                                          (const void **)&g->table);
         }
-        for (size_t i = 0; s == LITRYN_OK && i < o->page_count; ++i)
+        /* Only exact pages: a pending one has no records to take. */
+        for (size_t i = 0; s == LITRYN_OK && i < o->exact_pages; ++i)
         {
             const size_t at = signature_start(o, i);
             const size_t n = o->signature_ends[i] - at;
-            if (!n)
+            if (!n || !litryn_text_display_page_exact(o, i))
             {
                 continue;
             }
@@ -578,11 +579,11 @@ litryn_result litryn_text_display_signer_create(litryn_allocator a,
             {
                 g->line_slots = g->line_table ? g->line_slots : 0;
             }
-            for (size_t i = 0; s == LITRYN_OK && i < o->line_count; ++i)
+            for (size_t i = 0; s == LITRYN_OK && i < o->exact_lines; ++i)
             {
                 const size_t at = line_signature_start(o, i);
                 const size_t n = o->line_signature_ends[i] - at;
-                if (!n)
+                if (!n || !litryn_text_display_line_exact(o, i))
                 {
                     continue;
                 }
@@ -856,6 +857,11 @@ litryn_result litryn_text_display_sign_page(void *user, size_t page,
     {
         REQUIRE(!q->verify || signed_as(g, local, start));
         const litryn_text_display_view *o = litryn_text_display_view_of(q->previous);
+        if (!litryn_text_display_page_exact(o, local))
+        {
+            /* A pending page: its signatures taken, but no records. */
+            return LITRYN_OK;
+        }
         g->matches[page] = local;
         ++g->matched;
         ++g->taken;
@@ -871,8 +877,9 @@ litryn_result litryn_text_display_sign_page(void *user, size_t page,
     const litryn_text_display_view *o = litryn_text_display_view_of(q->previous);
     if (g->indexed)
     {
-        const size_t at = page < o->page_count ? signature_start(o, page) : 0;
-        if (page < o->page_count && o->signature_ends[page] - at == n &&
+        const bool exact = page < o->page_count && litryn_text_display_page_exact(o, page);
+        const size_t at = exact ? signature_start(o, page) : 0;
+        if (exact && o->signature_ends[page] - at == n &&
             !memcmp(o->signatures + at, g->bytes + start, n))
         {
             g->matches[page] = page;
@@ -919,8 +926,9 @@ litryn_result litryn_text_display_sign_line(void *user, size_t line,
     const litryn_text_display_view *o = litryn_text_display_view_of(g->q->previous);
     if (g->indexed)
     {
-        const size_t at = line < o->line_count ? line_signature_start(o, line) : 0;
-        if (line < o->line_count && o->line_signature_ends[line] - at == n &&
+        const bool exact = line < o->line_count && litryn_text_display_line_exact(o, line);
+        const size_t at = exact ? line_signature_start(o, line) : 0;
+        if (exact && o->line_signature_ends[line] - at == n &&
             !memcmp(o->line_signatures + at, bytes, n) &&
             o->lines[line].cluster_count == record->cluster_count)
         {

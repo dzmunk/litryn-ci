@@ -87,6 +87,7 @@ function bindDrawing(inst: Installation, gestures: Gestures, s: Surface) {
         start: null,
         bounds: null,
         reset() {
+            if (drawing.start) gestures.drawing = false;
             drawing.start = null;
             drawing.bounds = null;
             s.ghost.setAttribute('width', '0');
@@ -94,7 +95,7 @@ function bindDrawing(inst: Installation, gestures: Gestures, s: Surface) {
         },
     };
     const signal = inst.signal;
-    gestures.starts.set(drawKey(s.page), (waited) => taken(inst, s, drawing, waited));
+    gestures.starts.set(drawKey(s.page), (waited) => taken(inst, gestures, s, drawing, waited));
     s.surface.addEventListener('pointerdown', (event) => press(inst, gestures, s, drawing, event), {
         capture: true,
         signal,
@@ -139,11 +140,12 @@ function press(
     // A read in flight refuses no press: the drawing goes on, and what it places waits the read.
     // A publication on its way to the page is waited for: its page takes the press.
     if (!inst.kept()) return waitPress(gestures, inst, s.surface, drawKey(s.page), event);
-    begin(inst, s, drawing, event.pointerId, event);
+    begin(inst, gestures, s, drawing, event.pointerId, event);
 }
 
 function begin(
     inst: Installation,
+    gestures: Gestures,
     s: Surface,
     drawing: Drawing,
     pointer: number,
@@ -151,6 +153,7 @@ function begin(
 ) {
     try {
         drawing.start = { pointer, ...gridPoint(s.svg, at) };
+        gestures.drawing = true;
         s.surface.setPointerCapture(pointer);
         // A pointer released while the press waited takes no drawing here.
         if (!s.surface.hasPointerCapture(pointer)) drawing.reset();
@@ -162,9 +165,12 @@ function begin(
 
 // A press that waited, taken by this installation's page: still down, the drawing starts from
 // it; released meanwhile, what the drag drew is placed.
-function taken(inst: Installation, s: Surface, drawing: Drawing, press: Press) {
+function taken(inst: Installation, gestures: Gestures, s: Surface, drawing: Drawing, press: Press) {
     if (press.down)
-        return begin(inst, s, drawing, press.pointer, { clientX: press.x, clientY: press.y });
+        return begin(inst, gestures, s, drawing, press.pointer, {
+            clientX: press.x,
+            clientY: press.y,
+        });
     if (!press.to) return;
     try {
         const start = gridPoint(s.svg, { clientX: press.x, clientY: press.y });
