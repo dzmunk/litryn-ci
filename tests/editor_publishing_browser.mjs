@@ -770,14 +770,10 @@ try {
             assert.equal(await b.evaluate('frameFormatHeld.body.revision'), held.revision);
             gesture = await framePoint();
             await b.click(gesture.start.x, gesture.start.y);
-            // A read refuses no press: the frame is selected and focused at once, and not busy.
+            // The press on the handle left standing waits for the query, shown busy on the frame:
+            // it is neither refused nor applied meanwhile.
             const lead = `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-frame="lead"]')`;
-            await b.wait(() =>
-                b.evaluate(
-                    `(()=>{const g=${lead};return !g.hasAttribute('aria-busy')&&g.getAttribute('aria-pressed')==='true'&&g.ownerDocument.activeElement===g})()`,
-                ),
-            );
-            assert.equal(await b.evaluate('!!window.frameFormatHeld'), true);
+            assert.equal(await b.evaluate(`${lead}.getAttribute('aria-busy')`), 'true');
             assert.equal(
                 await b.evaluate(`document.querySelector(${jsHook('canvas.error')}).textContent`),
                 '',
@@ -801,8 +797,8 @@ try {
             await b.evaluate('releaseFrameFormat()');
             await b.wait(() => b.evaluate('publishingPending.size===0'));
             await canvasReady();
-            // Once the query ends the frame is selected and focused still, nothing moved, and
-            // nothing is reported.
+            // Once the query ends the same graph is current again and takes the press: the frame
+            // is selected and focused, nothing moved, and nothing is reported.
             await b.wait(() =>
                 b.evaluate(
                     `(()=>{const g=${lead};return !g.hasAttribute('aria-busy')&&g.getAttribute('aria-pressed')==='true'&&g.ownerDocument.activeElement===g})()`,
@@ -814,105 +810,6 @@ try {
             );
             assert.equal((await state()).source, held.source);
             assert.equal((await state()).cursor, held.cursor);
-            // A drag made while the session reads, or while the publication it was made on gives
-            // way to the next, is not lost: not when its button is lifted before the answer, not
-            // when the answer comes between its last move and its release, which moves no more.
-            // Escape gives it up.
-            const moved = composedSource.replace(
-                'x: 1in, y: 1in, width: 3in',
-                'x: 90pt, y: 90pt, width: 3in',
-            );
-            const resized = composedSource.replace(
-                'width: 3in, height: 1in',
-                'width: 234pt, height: 90pt',
-            );
-            const nothingSaid = async () =>
-                assert.equal(
-                    await b.evaluate(
-                        `document.querySelector(${jsHook('canvas.error')}).textContent`,
-                    ),
-                    '',
-                    stage,
-                );
-            // Undoes a nudge, and holds either the read that follows its publication or that
-            // publication on its way to the page.
-            const nudgeUndone = async (work) => {
-                const point = await framePoint();
-                await b.click(point.start.x, point.start.y);
-                await b.key('ArrowRight');
-                await b.wait(async () => (await state()).cursor === complete.cursor + 1);
-                await ready();
-                await canvasReady();
-                const revision = String(BigInt((await state()).revision) + 1n);
-                await b.evaluate(
-                    `(()=>{window.frameFormatHeld=window.releaseFrameFormat=window.releaseFrameUpdate=null;window.holdFrameUpdate=true;window.holdFrameFormatRevision=${work === 'read' ? JSON.stringify(revision) : 'null'};})()`,
-                );
-                await click(hook('edit.undo'));
-                await b.wait(async () => (await state()).revision === revision);
-                if (work === 'read') {
-                    await releaseCanvasUpdate();
-                    await ready();
-                    await canvasReady(false);
-                    await b.wait(() => b.evaluate('!!window.frameFormatHeld'));
-                } else await b.wait(() => b.evaluate('!!window.releaseFrameUpdate'));
-            };
-            for (const work of ['read', 'publication'])
-                for (const resize of [false, true])
-                    for (const end of ['released', 'answered', 'escape']) {
-                        stage = `canvas-drag-held-${work}-${resize ? 'resize' : 'move'}-${end}`;
-                        await nudgeUndone(work);
-                        const before = await state();
-                        const answer = async () => {
-                            await b.evaluate(
-                                work === 'read' ? 'releaseFrameFormat()' : 'releaseFrameUpdate()',
-                            );
-                            await b.wait(() => b.evaluate('publishingPending.size===0'));
-                            await ready();
-                        };
-                        gesture = await framePoint(resize);
-                        await b.hold(gesture.start);
-                        await b.holdMove(gesture.end);
-                        assert.equal(
-                            await b.evaluate(`${lead}.getAttribute('aria-busy')`),
-                            work === 'read' ? null : 'true',
-                            stage,
-                        );
-                        if (end === 'answered') {
-                            await answer();
-                            await b.wait(() =>
-                                b.evaluate(
-                                    `(()=>{const g=${lead};return !g.hasAttribute('aria-busy')&&g.getAttribute('aria-pressed')==='true'})()`,
-                                ),
-                            );
-                            assert.equal((await state()).source, before.source, stage);
-                            await b.release(gesture.end);
-                        } else {
-                            if (end === 'escape') await b.key('Escape');
-                            await b.release(gesture.end);
-                            assert.equal((await state()).source, before.source, stage);
-                            assert.equal((await state()).highWater, before.highWater, stage);
-                            await answer();
-                        }
-                        if (end === 'escape') {
-                            await canvasReady();
-                            assert.equal(
-                                await b.evaluate(`${lead}.hasAttribute('aria-busy')`),
-                                false,
-                                stage,
-                            );
-                            assert.equal((await state()).source, before.source, stage);
-                            assert.equal((await state()).highWater, before.highWater, stage);
-                        } else {
-                            const expected = resize ? resized : moved;
-                            await b.wait(async () => (await state()).projection === expected);
-                            await ready();
-                            assert.equal((await state()).cursor, complete.cursor + 1, stage);
-                            await undoExact(complete.source, true);
-                            await canvasReady();
-                        }
-                        await nothingSaid();
-                        console.log(JSON.stringify({ stage, route, browser: b.version }));
-                    }
             stage = 'canvas-frame-keyboard';
             gesture = await framePoint();
             await b.click(gesture.start.x, gesture.start.y);

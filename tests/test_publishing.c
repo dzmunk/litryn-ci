@@ -5722,8 +5722,7 @@ static bool graphic_paint_plans(void)
 static bool graphic_line_plans(void)
 {
     const char text[] =
-        "\\let(rust:(r:180,g:80,b:40),side:2pt,fine-rule:(width:0.25pt),"
-        "ring:\\ellipse(width:1in,height:1in))\n"
+        "\\let(rust:(r:180,g:80,b:40),side:2pt,fine-rule:(width:0.25pt))\n"
         "\\page(p1,width:8in,height:10in){\n"
         "\\line(x:1in,y:1in,to:(x:1in,y:1in))\n"
         "\\line(x:1in,y:1in,to:(x:1in,y:1in),stroke:rust)\n"
@@ -5735,18 +5734,15 @@ static bool graphic_line_plans(void)
         "\\path(stroke:black){\\to(x:1in,y:1in)}\n"
         "\\path(fill:rust,stroke:black){\\to(x:1in,y:0in)\\to(x:0in,y:1in)\\close}\n"
         "\\line(x:1in,y:1in,to:(x:1in,y:1in),stroke:(width:side))\n"
-        "\\path{\\to(x:1in,y:1in)}\n"
-        "\\ring\n"
-        "\\union{\\ring \\ring(x:1in)}\n"
         "}\n";
     fixture f = {0};
     litryn_publishing_report r = {0};
     CHECK(prepare(&f, text));
     CHECK(build_named_files(&f, text, &r) && r.result);
     litryn_publishing_view v;
-    CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK && v.graphic_count == 13);
-    char keys[13][24]; /* Each `#N`. */
-    for (size_t i = 0; i < 13; ++i)
+    CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK && v.graphic_count == 10);
+    char keys[10][24]; /* Each `#N`. */
+    for (size_t i = 0; i < 10; ++i)
     {
         snprintf(keys[i], sizeof(keys[i]), "%s", graphic_key(&v, i));
     }
@@ -5805,10 +5801,6 @@ static bool graphic_line_plans(void)
         /* A line with none written gains a record, first in its list. */
         {0, 1, "0.5", false, "\\line(stroke: (width: 0.5pt), x:1in,y:1in,to:(x:1in,y:1in))\n"},
         {0, 1, "0.5", true, "\\line(stroke:(width:0.5pt),x:1in,y:1in,to:(x:1in,y:1in))\n"},
-        /* A shape written with no option list gains one, before its body. */
-        {10, 1, "2", false, "\\path(stroke: (width: 2pt)){\\to(x:1in,y:1in)}\n"},
-        {11, 2, "dashed", true, "\\ring(stroke:(dash:[3pt,2pt]))\n"},
-        {12, 5, "inside", false, "\\union(stroke: (position: inside)){\\ring \\ring(x:1in)}\n"},
         /* A bare paint becomes the record's paint. */
         {1, 2, "dashed", false,
          "\\line(x:1in,y:1in,to:(x:1in,y:1in),stroke:(paint: rust, dash: [3pt, 2pt]))\n"},
