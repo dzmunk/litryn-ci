@@ -452,19 +452,8 @@ with Shift, move the caret each edit's page places as
 the page's own key would, and text, Backspace or Delete after a range they made replaces or deletes
 it. A key the page refuses is said, even while its page is being replaced; one pressed on a current
 page that shows no caret asks for one.
-
-What is typed on the page belongs in the document wherever the person goes next. Escape, a press on
-the page, a hidden tab, a lost connection or text gone from under it end the continuation, its input
-kept for recovery; leaving the page does not, for nothing outside moves its caret. What waits lands
-before what the person does next: a command of a menu or Properties takes its turn, and source typed
-meanwhile shows in Source at once and is sent after it (`core/source_following.ts`). A command
-pressed away from the page waits only until what was typed is sent, not for the pages that brings
-(`commands/settle.ts`, `core/visual_turns.ts`); one that has waited ten seconds says it waits. Once that
-source touches the paragraph the page's caret stands in, or the break either side of it, what still
-waits is refused and kept, never written to another place (`core/source_following.test.ts`).
-
-Only a frame replaced whole takes its field with it, the new field taking the keyboard in the same
-task. While the person has
+Leaving the field ends the continuation, its input kept for recovery. Only a frame replaced whole
+takes its field with it, the new field taking the keyboard in the same task. While the person has
 moved the keyboard to another control (the document name, a field, a menu or a dialog), the page
 shows no caret and a publication adopted meanwhile leaves the keyboard where it is. So does a
 command that moves the page's caret once the worker has answered (an outline entry or a figure
@@ -854,11 +843,11 @@ Trusted visual literals, Enter, Backspace and Delete may queue outside the repla
 dispatching only through the fresh, uniquely relocated caret of the uninterrupted chain. Literals
 coalesce into replacements of about 64 KiB (a larger paste is its own); deletion keys may join
 same-target adjacency edges into one range deletion; no source offsets or future stops are kept.
-A selection moved by anything else, a document change or a missing relocation breaks the chain,
-keeping unsent intentions for recovery apart from acknowledged bytes ([One keyboard
-owner](#one-keyboard-owner)): Problems shows their text first, to copy, until the person dismisses
-it or opens another document, and no continuation begins before then. Source composition during a
-continuation refuses. At most 256 events await dispatch.
+Selection, pane, source, history or document changes, or a missing relocation, break the chain,
+keeping unsent intentions for recovery apart from acknowledged bytes: Problems shows their text
+first, to copy, until the person dismisses it or opens another document, and no continuation begins
+before then. Composition and navigation during a continuation refuse. At most 256 events await
+dispatch.
 
 A page with transformed frames is ready once its revision's graph gives their matrices; until then a
 deletion waits for the exact caret, while typing and Enter need no frame. A key nothing can take, a
@@ -936,10 +925,9 @@ never a save.
 
 Save and Download of the source need no engine, and wait for nothing before they begin: the press
 is refused only while a character is being composed (`commands/document_commands.ts`). With the
-session well the file holds the session's own export, made once the keys typed on the page and the
-source typed behind them have been sent. When the connection is lost, or that and the export do not
-answer in ten seconds, the page
-writes the text it holds (`apps/editor/src/core/kept_source.ts`): the bytes the session last
+session well the file holds the session's own export, made once the keys typed on the page have
+been sent. When the connection is lost, or that and the export do not answer in ten seconds, the
+page writes the text it holds (`apps/editor/src/core/kept_source.ts`): the bytes the session last
 acknowledged with every edit Source shows since, so a byte no edit touched is the file's own. The
 message says so, and quotes or names what that text lacks: letters typed on the page that no reply
 confirmed, deletions and line breaks made there, a command whose answer was lost. Problems keeps

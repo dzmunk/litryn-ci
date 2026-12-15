@@ -640,13 +640,14 @@ static bool composed_gradient_lines(litryn_font_opentype *fonts)
     litryn_vector_destroy(&pdf);
     litryn_vector_destroy(&svg);
     /* A table's rules, each a form of its own, all spanning the table part's box. */
-    CHECK(gradient_lines_output(COMPOSED_HEAD SKY
-                                "\\story(s,through:[f]){\\table(row-rule:(paint:sky,width:1pt),"
-                                "column-rule:(paint:sky,width:1pt)){\\row{A | B | C}"
-                                "\\row{D | E | F}\\row{G | H | I}}}\n"
-                                "\\page(p,width:4in,height:4in){\\frame(f,x:1in,y:1in,width:2in,"
-                                "height:2in)}\n",
-                                fonts, &pdf, NULL));
+    CHECK(gradient_lines_output(
+        COMPOSED_HEAD SKY
+        "\\story(s,through:[f]){\\table(stroke:none,row-rule:(paint:sky,width:1pt),"
+        "column-rule:(paint:sky,width:1pt)){\\row{A | B | C}"
+        "\\row{D | E | F}\\row{G | H | I}}}\n"
+        "\\page(p,width:4in,height:4in){\\frame(f,x:1in,y:1in,width:2in,"
+        "height:2in)}\n",
+        fonts, &pdf, NULL));
     const size_t rules = scene_occurrences(&pdf, "/Pattern CS /p SCN\n");
     CHECK(rules >= 3);
     char first[256], other[256];

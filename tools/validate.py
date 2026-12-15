@@ -759,6 +759,8 @@ DISPLAY_CONSUMERS = {
     "inspection_capture.h",
     "native_presentation.c",
     "native_presentation.h",
+    "native_page_targets.c",
+    "native_page_targets.h",
     "native_scene.c",
     "native_scene.h",
     "native_scene_internal.h",

@@ -4323,7 +4323,7 @@ static bool language_admission(void)
                   "\\story(a,through:[f,g,f]){A}\n",
                   LITRYN_PUBLISHING_UNSUPPORTED));
     /* Geometry: explicit fields validate against the defaults of the omitted ones. */
-    CHECK(outcome("\\paginate(s,width:1in){A}\n", LITRYN_PUBLISHING_GEOMETRY));
+    CHECK(outcome("\\paginate(s,width:1in,margin:0.75in){A}\n", LITRYN_PUBLISHING_GEOMETRY));
     CHECK(outcome("\\paginate(s,width:2in,height:2in,margin:(left:1in,right:1in)){A}\n",
                   LITRYN_PUBLISHING_GEOMETRY));
     CHECK(outcome("\\paginate(s,columns:100000){A}\n", LITRYN_PUBLISHING_GEOMETRY));
@@ -4472,8 +4472,8 @@ static bool flow_geometry(void)
 {
     const char *const sources[] = {
         "\\paginate(main){Prose.}\n",
-        ("\\paginate(main,size:a4,margin:0.75in,columns:1,gutter:4mm){Prose.}\n"),
-        "\\paginate(s,margin:(left:1in),columns:2,gutter:0.5in){P}\n"};
+        ("\\paginate(main,size:a4,margin:1in,columns:1,gutter:4mm){Prose.}\n"),
+        "\\paginate(s,margin:(left:2in),columns:2,gutter:0.5in){P}\n"};
     const char *const ids[] = {"main", "main", "s"};
     litryn_publishing_sequence seen[3];
     for (size_t i = 0; i < 3; ++i)
@@ -4492,22 +4492,22 @@ static bool flow_geometry(void)
         CHECK(!strcmp(seen[i].id, ids[i]) && seen[i].story == 0 && v.stories[0].sequence == 0 &&
               seen[i].whole.length != 0);
         const litryn_publishing_frame *g = &v.frames[0];
-        CHECK(g->lengths[LITRYN_PUBLISHING_Y].absolute.numerator == 3 &&
-              g->lengths[LITRYN_PUBLISHING_Y].absolute.denominator == 4);
+        CHECK(g->lengths[LITRYN_PUBLISHING_Y].absolute.numerator == 1 &&
+              g->lengths[LITRYN_PUBLISHING_Y].absolute.denominator == 1);
         if (i < 2)
         {
-            /* A4 less 0.75in margins: 1719/254in by 2589/254in. */
-            CHECK(g->lengths[LITRYN_PUBLISHING_WIDTH].absolute.numerator == 1719 &&
-                  g->lengths[LITRYN_PUBLISHING_WIDTH].absolute.denominator == 254 &&
-                  g->lengths[LITRYN_PUBLISHING_HEIGHT].absolute.numerator == 2589 &&
-                  g->lengths[LITRYN_PUBLISHING_HEIGHT].absolute.denominator == 254);
+            /* A4 less 1in margins: 796/127in by 1231/127in. */
+            CHECK(g->lengths[LITRYN_PUBLISHING_WIDTH].absolute.numerator == 796 &&
+                  g->lengths[LITRYN_PUBLISHING_WIDTH].absolute.denominator == 127 &&
+                  g->lengths[LITRYN_PUBLISHING_HEIGHT].absolute.numerator == 1231 &&
+                  g->lengths[LITRYN_PUBLISHING_HEIGHT].absolute.denominator == 127);
         }
         else
         {
-            /* A4 less a 1in and a 0.75in margin: 3311/508in. */
-            CHECK(g->lengths[LITRYN_PUBLISHING_X].absolute.numerator == 1 && g->columns == 2 &&
-                  g->lengths[LITRYN_PUBLISHING_WIDTH].absolute.numerator == 3311 &&
-                  g->lengths[LITRYN_PUBLISHING_WIDTH].absolute.denominator == 508);
+            /* A4 less a 2in and a 1in margin: 669/127in. */
+            CHECK(g->lengths[LITRYN_PUBLISHING_X].absolute.numerator == 2 && g->columns == 2 &&
+                  g->lengths[LITRYN_PUBLISHING_WIDTH].absolute.numerator == 669 &&
+                  g->lengths[LITRYN_PUBLISHING_WIDTH].absolute.denominator == 127);
         }
         litryn_publishing_report_destroy(&r);
         destroy(&f);
@@ -4792,16 +4792,16 @@ static bool flow_edits(void)
     litryn_publishing_report r = {0};
     fixture f = {0};
     /* Field edits keep unrelated bytes, omitted defaults stay absent until set. */
-    const char text[] = "\\paginate(t,width:4in,height:6in){A}\n"
+    const char text[] = "\\paginate(t,width:8in,height:9in){A}\n"
                         "-- keep\n"
-                        "\\paginate(u,width:4in,height:6in){B}\n";
+                        "\\paginate(u,width:8in,height:9in){B}\n";
     CHECK(prepare(&f, text));
     CHECK(build_named_files(&f, text, &r) && r.result);
     litryn_source_edit both[2] = {{0}};
     char second[64];
     const litryn_quantity_length five = {.absolute = {5, 1, false}, .em = {0, 1, false}};
     const litryn_quantity_length half = {.absolute = {1, 2, false}, .em = {0, 1, false}};
-    const litryn_quantity_length default_margin = {.absolute = {3, 4, false}, .em = {0, 1, false}};
+    const litryn_quantity_length default_margin = {.absolute = {1, 1, false}, .em = {0, 1, false}};
     CHECK(litryn_publishing_sequence_set(r.result, f.source, (litryn_source_id){91}, 1, "u",
                                          LITRYN_PUBLISHING_SEQUENCE_WIDTH, five, 0, second,
                                          sizeof(second), &both[1]) == LITRYN_OK);
@@ -4818,9 +4818,9 @@ static bool flow_edits(void)
                                          LITRYN_PUBLISHING_MARGIN_LEFT, wide, 0, bytes + 512, 64,
                                          &edit) == LITRYN_ERROR_INVALID_ARGUMENT);
     CHECK(apply_edit(&f, both, 2,
-                     "\\paginate(t,margin:(top:36pt),width:4in,height:6in){A}\n"
+                     "\\paginate(t,margin:(top:36pt),width:8in,height:9in){A}\n"
                      "-- keep\n"
-                     "\\paginate(u,width:360pt,height:6in){B}\n"));
+                     "\\paginate(u,width:360pt,height:9in){B}\n"));
     litryn_publishing_report_destroy(&r);
     destroy(&f);
     puts("PASS flow edits: field edits keep unrelated bytes, defaults absent until set");
@@ -4925,8 +4925,8 @@ static bool paper_and_margins(void)
           t[LITRYN_PUBLISHING_SEQUENCE_WIDTH].absolute.denominator == 127 &&
           t[LITRYN_PUBLISHING_SEQUENCE_HEIGHT].absolute.numerator == 1485);
     CHECK(t[LITRYN_PUBLISHING_MARGIN_TOP].absolute.numerator == 2 &&
-          t[LITRYN_PUBLISHING_MARGIN_LEFT].absolute.numerator == 3 &&
-          t[LITRYN_PUBLISHING_MARGIN_LEFT].absolute.denominator == 4);
+          t[LITRYN_PUBLISHING_MARGIN_LEFT].absolute.numerator == 1 &&
+          t[LITRYN_PUBLISHING_MARGIN_LEFT].absolute.denominator == 1);
     const litryn_quantity_length *u = v.sequences[1].lengths;
     CHECK(u[LITRYN_PUBLISHING_SEQUENCE_WIDTH].absolute.numerator == 17 &&
           u[LITRYN_PUBLISHING_SEQUENCE_WIDTH].absolute.denominator == 2 &&
@@ -4952,7 +4952,7 @@ static bool paper_and_margins(void)
                   page->height.absolute.numerator == 1050 &&
                   page->margins[3].absolute.numerator == 1 &&
                   page->margins[3].absolute.denominator == 2 &&
-                  page->margins[0].absolute.numerator == 3);
+                  page->margins[0].absolute.numerator == 185);
         }
     }
     litryn_publishing_report_destroy(&r);
@@ -5041,8 +5041,9 @@ static bool paper_and_margins(void)
     {
         char bytes[256];
         litryn_source_edit edit;
+        const litryn_quantity_length five = {.absolute = {5, 1, false}, .em = {0, 1, false}};
         CHECK(litryn_publishing_sequence_set(r.result, f.source, (litryn_source_id){91}, 1, "t",
-                                             LITRYN_PUBLISHING_SEQUENCE_WIDTH, two, 0, bytes,
+                                             LITRYN_PUBLISHING_SEQUENCE_WIDTH, five, 0, bytes,
                                              sizeof(bytes), &edit) == LITRYN_ERROR_RELATIONSHIP);
     }
     litryn_publishing_report_destroy(&r);

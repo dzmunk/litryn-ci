@@ -47,6 +47,18 @@ typedef struct faces_held
     bool any;
 } faces_held;
 
+/* What the questions asked of the whole document's fonts read (LANGUAGE "Font catalogue",
+ * "Maths"): its `font-family` and `math-font` literals (litryn_font_catalogue_literals),
+ * whether its own text sets maths or holds Lua, and whether it or a library has code
+ * (litryn_font_catalogue_code); of `revision` and the library bank's generation `bank`. */
+typedef struct questions_held
+{
+    bool held;
+    litryn_u64 revision, bank;
+    bool maths, code;
+    litryn_vector literals;
+} questions_held;
+
 struct litryn_live_session
 {
     litryn_allocator caller, allocator;
@@ -160,7 +172,11 @@ struct litryn_live_session
     litryn_plan_stores plans; /* Every story's, and the numbers of `reuse`'s paragraphs. */
 
     litryn_publication_retention *retention;
-    litryn_story_store *stories;  /* Retained story results; created with plan reuse. */
+    litryn_story_store *stories; /* Retained story results; created with plan reuse. */
+    /* The pages the first pass of a compile set at that revision; zero when none are known
+     * (litryn_publication_compile_request.first_pages). */
+    litryn_publication_first_pages first_pages;
+    litryn_u64 first_pages_revision;
     litryn_effect_cache *effects; /* Kept shadows and glows; created with plan reuse. */
 #endif
 #if LITRYN_NATIVE_RASTER
@@ -187,6 +203,7 @@ struct litryn_live_session
      * release fallback families the text needs. */
     const litryn_font_opentype *release_base;
     faces_held faces;
+    questions_held questions;
     bool faces_kept; /* The last selection took the fallback's marks without the scan. */
     /* Each font set created in this session takes the next identity; 1 is the base fonts'. An
      * identity names one set's exact bytes, so layout reuse may key on it. */

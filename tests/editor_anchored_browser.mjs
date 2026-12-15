@@ -241,8 +241,8 @@ try {
         console.log(`PASS ${stage}`);
 
         stage = "Anchor: Top moves the figure to the column's top, one Undo step";
-        // A5 with an 18 mm margin: the column's top is 18/210 of the page down.
-        const columnTop = 18 / 210;
+        // A5 with a 15 mm margin at the top: the column's top is 15/210 of the page down.
+        const columnTop = 15 / 210;
         assert(centred.top > columnTop + 0.05, 'Figure 1 starts below the heading');
         const again = await painted();
         await b.click(again.x, again.y);
@@ -1070,16 +1070,7 @@ try {
             await b
                 .wait(async () => (await chosen(canKey)) && (await canShown()))
                 .catch(async (error) => {
-                    const facts = {
-                        chosen: await chosen(canKey),
-                        shown: await canShown(),
-                        keyboard: await b.evaluate(
-                            `(()=>{const a=document.activeElement;return a?.id||a?.className||a?.tagName})()`,
-                        ),
-                        queue: await b.evaluate(
-                            `JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent).queue`,
-                        ),
-                    };
+                    const facts = { chosen: await chosen(canKey), shown: await canShown() };
                     throw Error(`${error.message}: Ctrl+${keyName} ${JSON.stringify(facts)}`);
                 });
         }

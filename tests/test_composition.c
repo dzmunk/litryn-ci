@@ -4461,7 +4461,7 @@ static bool corner_values(void)
           box->lengths[4].absolute.denominator == 36 &&
           GRAPHIC_PARTS(d.view, box).corner->corner.form == 1 &&
           GRAPHIC_PARTS(d.view, box).corner->corner.radius[0].absolute.denominator == 12 &&
-          box->fill_name == 5 && box->stroke_name == 5 && box->color_value.length == 3);
+          box->fill_name == 12 && box->stroke_name == 12 && box->color_value.length == 3);
     /* Corners alone paint nothing. */
     CHECK(!d.view.frame_paints[1].paints &&
           GRAPHIC_PARTS(d.view, &d.view.frame_paints[1]).corner->corner.form == 1);
@@ -4470,7 +4470,7 @@ static bool corner_values(void)
     /* A paint's name is known to the editor wherever its \\let is written. */
     CHECK(ready_doc(&d, PAGE "{\\frame(f,x:1in,y:1in,width:1in,height:1in,fill:late,"
                              "stroke:white){x}}\n\\let(late:(r:1,g:2,b:3))\n"));
-    CHECK(d.view.frame_paint_count == 1 && d.view.frame_paints[0].fill_name == 5 &&
+    CHECK(d.view.frame_paint_count == 1 && d.view.frame_paints[0].fill_name == 12 &&
           d.view.frame_paints[0].stroke_name == 2 && d.view.frame_paints[0].rgb[2] == 3);
     doc_close(&d);
 
@@ -4605,7 +4605,7 @@ static bool edge_values(void)
           rows[2].edge[0].line.rgb == 0 && rows[2].edge[0].line.align == LITRYN_LINE_ALIGN_OUTSIDE);
     CHECK(d.view.frames[0].paint_box == 1 && d.view.frame_paints[0].edges == 4 &&
           d.view.frame_paints[0].paints == 2u && rows[3].written == 4u &&
-          rows[3].edge[2].paint_name == 5);
+          rows[3].edge[2].paint_name == 12);
     /* Each edge's line, its box's edge moved half its width, the sum rounded once: 3pt is
      * 178956970.67 units, half of it 89478485.33, so the inside bottom of a box ending at 2in
      * runs at 2in less that, never at a rounded width halved. */
@@ -4711,11 +4711,11 @@ static bool style_box_values(void)
           callout->box_values[LITRYN_PUBLISHING_BOX_WIDTH].length == 4 &&
           callout->box_bindings[LITRYN_PUBLISHING_BOX_INSET].length == 15);
     const litryn_publishing_graphic *paint = &d.view.frame_paints[0];
-    CHECK(paint->paints == 3u && paint->fill_name == 5 && paint->edges == 1 &&
+    CHECK(paint->paints == 3u && paint->fill_name == 12 && paint->edges == 1 &&
           d.view.box_edges[0].written == 5u && paint->node == SIZE_MAX);
     CHECK(round->box_specified == 6u && round->paint_box == 2 &&
           GRAPHIC_PARTS(d.view, &d.view.frame_paints[1]).corner->corner.form &&
-          d.view.frame_paints[1].stroke_name == 5);
+          d.view.frame_paints[1].stroke_name == 12);
     CHECK(wide->box_specified == 16u && !wide->paint_box && !plain->box_specified &&
           !plain->paint_box);
     doc_close(&d);

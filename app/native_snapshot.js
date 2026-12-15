@@ -96,7 +96,9 @@
                         referenceCall: m[5],
                         construction: construction + m[6],
                         context: context + m[7],
-                        source: [add(source, m[8]), m[9]],
+                        // A source position (authored text, domain 0, or source trivia, 2)
+                        // is written less its chunk's base; a generated origin as it is.
+                        source: [add(m[3] === 0 || m[3] === 2 ? source : '0', m[8]), m[9]],
                         generated: [m[10], m[11]],
                     });
                 text.push(chunk.t);

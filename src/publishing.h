@@ -1669,7 +1669,8 @@ typedef struct litryn_publishing_graphic
      * `gradients`, `line_parts` and `corner_parts`, zero for the neutral part. */
     size_t gradients, line_part, corner_part;
     /* Its fill and its stroke's paint when written as a bare name, for the editor's choices:
-     * 0 not a name, 1 to 4 black, white, paper, registration, 5 + k shared value k. */
+     * 0 not a name, 1 to LITRYN_COLOR_NAMES a built-in colour (litryn_color_release_at), then
+     * shared value k. */
     size_t fill_name, stroke_name;
     /* A rectangle's or a frame's stroke written by edge: one more than its row in the view's
      * box_edges, which a copy shares; zero when the stroke is one line or not written. Then

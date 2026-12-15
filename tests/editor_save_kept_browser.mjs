@@ -132,10 +132,7 @@ try {
                     const closed = () => b.evaluate('!!window.__file?.closed');
                     for (let i = 0; i < 3 && !(await closed()); i++)
                         await b.wait(closed).catch(() => {});
-                    if (!(await closed()))
-                        assert.fail(
-                            `${stage}: nothing was saved; said ${JSON.stringify(await notice())}, keyboard in ${await b.evaluate('document.activeElement?.className||document.activeElement?.tagName')}`,
-                        );
+                    assert(await closed(), `${stage}: nothing was saved`);
                     return Buffer.from(await b.evaluate('window.__file.bytes'), 'base64');
                 };
                 const same = (bytes, expected) =>

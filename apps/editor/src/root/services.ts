@@ -74,9 +74,7 @@ function createSource(root: ServiceRoot, parts: Parts) {
         },
         publication: { retire: () => parts.publication.retire() },
         input: {
-            get active() {
-                return parts.input.continuation.active;
-            },
+            interrupt: (reason) => parts.input.interrupt(reason),
             refreshFormats: () => parts.input.refreshFormats(),
         },
         views: root.sourceViews,
@@ -162,15 +160,13 @@ function createFiles(root: ServiceRoot, parts: Parts) {
             querying: () => session().querying,
             setBusy: (busy) => (session().busy = busy),
             turn: () => session().turn(),
-            pending: () => [...session().pending, ...session().following],
-            following: () => session().following.length,
+            pending: () => session().pending,
             lost: () => session().disconnected,
             unjoined: () => session().unjoined,
             unanswered: () => session().unanswered,
             composing: () => parts.source.composing,
             discardPending() {
                 session().pending = [];
-                session().following = [];
                 session().pendingBytes = 0;
             },
             post: (route, body) => parts.transport.post(route, body),

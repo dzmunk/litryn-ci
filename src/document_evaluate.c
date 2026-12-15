@@ -1086,6 +1086,7 @@ static litryn_result stand_in(coordinator *c)
     static const char label[] = "Needs trust";
     litryn_content_outcome outcome = LITRYN_CONTENT_BUILT;
     litryn_content_handle text, strong, gap, source, call, parts[3];
+    const litryn_content_setting literal = LITRYN_CONTENT_STAND_IN;
     const bool blocks = c->returns == LITRYN_COMMAND_RETURNS_BLOCKS;
 #define BUILT(call) \
     (s == LITRYN_OK && outcome == LITRYN_CONTENT_BUILT && ((s = (call)) == LITRYN_OK))
@@ -1096,7 +1097,7 @@ static litryn_result stand_in(coordinator *c)
         BUILT(litryn_content_text(builder, (const unsigned char *)" ", 1, &outcome, &gap)) &&
         BUILT(litryn_content_text(builder, bytes, whole.length, &outcome, &source)) &&
         BUILT(litryn_content_native(builder, blocks ? LITRYN_CONTENT_VERBATIM : LITRYN_CONTENT_VERB,
-                                    &source, 1, NULL, 0, &outcome, &call)))
+                                    &source, 1, &literal, 1, &outcome, &call)))
     {
         parts[0] = strong;
         parts[1] = blocks ? call : gap;
@@ -1299,13 +1300,14 @@ static litryn_result problem_stand_in(coordinator *c)
         s = litryn_content_builder_command(builder, &provenance);
     }
     litryn_content_outcome outcome = LITRYN_CONTENT_BUILT;
+    const litryn_content_setting literal = LITRYN_CONTENT_STAND_IN;
     litryn_content_handle text, root;
     litryn_content_value *value = NULL;
 #define BUILT(call) \
     (s == LITRYN_OK && outcome == LITRYN_CONTENT_BUILT && ((s = (call)) == LITRYN_OK))
     if (length ? BUILT(litryn_content_text(builder, bytes, shown, &outcome, &text)) &&
-                     BUILT(litryn_content_native(builder, LITRYN_CONTENT_VERB, &text, 1, NULL, 0,
-                                                 &outcome, &root))
+                     BUILT(litryn_content_native(builder, LITRYN_CONTENT_VERB, &text, 1, &literal,
+                                                 1, &outcome, &root))
                : BUILT(litryn_content_sequence(builder, NULL, 0, &outcome, &root)))
     {
         if (BUILT(litryn_content_finish(builder, root, &outcome, &value)))

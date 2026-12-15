@@ -2924,6 +2924,7 @@ static bool worker_init(worker *w, char **argv)
     w->policy.editable = true;
     w->policy.document.baseline.font_family = argv[1];
     w->policy.document.baseline.font_family_length = strlen(argv[1]);
+    w->policy.document.baseline.code_family = LITRYN_PUBLICATION_CODE_FAMILY;
     return true;
 }
 
