@@ -858,6 +858,7 @@ static const char kinds_chapter[] =
     "\\let(gap: 2mm)\n"
     "\\style(aside, font-size: 9pt)\n"
     "\\style(for: \\heading(level: 2), numbering: \"{n}\")\n"
+    "\\style(for: \\caption, label-separator: \": \")\n"
     "\\artwork(side){\\frame(sd, x: 1in, y: 0.2in, width: 2in, height: 0.3in){Side}}\n"
     "\\page(plate, size: a6){\\frame(plate-box, x: 10mm, y: 10mm, width: 40mm, height: 20mm, "
     "columns: 2, gutter: gap){Plate}\n"
@@ -2561,12 +2562,59 @@ static bool page_tree_tools_both_ways(void)
     return true;
 }
 
+/* Captions' counter style is chosen as every counted kind's is: the chapter's `for: \\caption` is
+ * the book's, so in the main file's session its separator refuses `included` with both files kept,
+ * and in the chapter's session it commits. */
+static bool caption_counter_both_ways(void)
+{
+    for (int within = 0; within < 2; ++within)
+    {
+        test_allocator_state memory = {0};
+        litryn_editor_session *s = NULL;
+        CHECK(kinds_session(within, &memory, &s) == LITRYN_OK);
+        litryn_vector first = {0}; /* Grants trust, as facts_of does. */
+        CHECK(facts_of(s, &first));
+        litryn_vector_destroy(&first);
+        char own[8192];
+        char held[8192];
+        CHECK(both_files(s, within, own, held, sizeof(own)));
+        const litryn_editor_command c = {.sequence = 200,
+                                         .revision = litryn_editor_session_state(s).revision,
+                                         .kind = LITRYN_EDITOR_COUNTER_STYLE,
+                                         .style = "",
+                                         .furniture_field = 8,
+                                         .paragraph_choice = 4,
+                                         .text = " - ",
+                                         .length = 3};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK);
+        char own_after[8192];
+        char held_after[8192];
+        CHECK(both_files(s, within, own_after, held_after, sizeof(own_after)));
+        if (within)
+        {
+            CHECK(receipt.status == LITRYN_OK && receipt.update.committed);
+            CHECK(strstr(own_after, "label-separator: \" - \"") && !strcmp(held, held_after));
+        }
+        else
+        {
+            CHECK(receipt.status != LITRYN_OK &&
+                  receipt.tree_refusal == LITRYN_PUBLISHING_TREE_INCLUDED &&
+                  !receipt.update.committed && !strcmp(own, own_after) &&
+                  !strcmp(held, held_after));
+        }
+        litryn_editor_session_destroy(s);
+        CHECK(!memory.live_count && !memory.metadata_error);
+    }
+    return true;
+}
+
 static bool audited_kinds_both_ways(void)
 {
-    CHECK(kinds_both_ways(false) && kinds_both_ways(true) && non_printing_both_ways() &&
-          font_added_in_own_file() && new_objects_both_ways() && new_pages_both_ways() &&
-          new_page_copies_own_decorations() && page_order_both_ways() && fit_both_ways() &&
-          page_tree_both_ways() && page_tree_tools_both_ways());
+    CHECK(kinds_both_ways(false) && kinds_both_ways(true) && caption_counter_both_ways() &&
+          non_printing_both_ways() && font_added_in_own_file() && new_objects_both_ways() &&
+          new_pages_both_ways() && new_page_copies_own_decorations() && page_order_both_ways() &&
+          fit_both_ways() && page_tree_both_ways() && page_tree_tools_both_ways());
     puts("PASS every audited kind both ways in a book: the session's own record commits warm "
          "equal to cold, the other file's refuses included with every file unchanged");
     return true;

@@ -198,7 +198,7 @@ async function formatSelection({ services }: CommandContext) {
     const blocked = await settle(services, services.onPage() ? 'page' : 'queue');
     if (blocked) return blocked;
     const { input } = services;
-    if (input.selectionKey() !== input.formatKey) await input.refreshFormats();
+    if (input.selectionKey() !== input.formatKey) await input.refreshFormats(true);
     const selection = input.selectionCommand();
     if (!selection || !input.selectionKey() || input.selectionKey() !== input.formatKey)
         return say('text.select-to-format');
@@ -206,7 +206,7 @@ async function formatSelection({ services }: CommandContext) {
 }
 
 /** Strong, Emphasis, Strike or Underline (wrappers 0 to 2 and 5) made or removed at the
- * selection, from the format states read for it. */
+ * selection, from the format states read for it; at the page's caret, for the text typed next. */
 export async function toggleFormat(context: CommandContext, wrapper: number) {
     const { services, notify } = context;
     const { input, session } = services;
@@ -215,6 +215,7 @@ export async function toggleFormat(context: CommandContext, wrapper: number) {
     const f = input.formats[wrapper]!,
         state = f.state === 2 ? 0 : 1;
     if (state ? !f.on : !f.off) return notify(formatRefusal(f.reason));
+    if (input.turnAtCaret(wrapper, f)) return;
     await session.command('format', { ...selection, wrapper, state });
     input.formatKey = '';
     void input.refreshFormats();
@@ -235,22 +236,11 @@ export async function toggleScript(context: CommandContext, superscript: boolean
         return notify(
             say('text.select-for-script', { script: superscript ? 'superscript' : 'subscript' }),
         );
-    const result = await session.ask(
-        () =>
-            services.post('format-state', {
-                document: current.document,
-                revision: current.revision,
-                kind: 'format',
-                ...selection,
-                wrapper,
-                state: 1,
-            }),
-        current,
-    );
+    const f = await session.ask(() => input.readFormat(wrapper), current);
     if (key !== input.selectionKey()) return;
-    const f = result.status ? null : result.format,
-        state = f && f.state === 2 ? 0 : 1;
-    if (!f || (state ? !f.on : !f.off)) return notify(formatRefusal(f ? f.reason : 0));
+    const state = f.state === 2 ? 0 : 1;
+    if (state ? !f.on : !f.off) return notify(formatRefusal(f.reason));
+    if (input.turnAtCaret(wrapper, f)) return;
     await session.command('format', { ...selection, wrapper, state });
     input.formatKey = '';
     void input.refreshFormats();

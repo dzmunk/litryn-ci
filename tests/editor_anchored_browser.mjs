@@ -1070,7 +1070,14 @@ try {
             await b
                 .wait(async () => (await chosen(canKey)) && (await canShown()))
                 .catch(async (error) => {
-                    const facts = { chosen: await chosen(canKey), shown: await canShown() };
+                    const facts = {
+                        chosen: await chosen(canKey),
+                        shown: await canShown(),
+                        // The page view's order of acts and scrolls, where it stands, and the can.
+                        view: await b.evaluate(
+                            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,h=f.contentDocument.querySelector('[data-publishing-free=${JSON.stringify(canKey)}] rect');return {state:w.litrynView?.state(),y:w.scrollY,height:w.innerHeight,can:h?.getBoundingClientRect().top??null}})()`,
+                        ),
+                    };
                     throw Error(`${error.message}: Ctrl+${keyName} ${JSON.stringify(facts)}`);
                 });
         }

@@ -827,13 +827,16 @@ static litryn_result visual(const unsigned char *payload, size_t length, litryn_
     {
         v[i] = decode(payload + i * 8, 8);
     }
-    if (v[7] > SIZE_MAX || v[8] > SIZE_MAX || v[9] > SIZE_MAX || v[10] > 3)
+    if (v[7] > SIZE_MAX || v[8] > SIZE_MAX || v[9] > SIZE_MAX || (v[10] & 0xFF) > 3 ||
+        v[10] >> 8 >= 2u << LITRYN_AUTHORED_WRAPPER_UNDERLINE || (v[10] > 3 && (v[10] & 0xFF)))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     c->target = (litryn_live_edit_target){v[0], v[1], v[2],         v[3],         v[4],
                                           v[5], v[6], (size_t)v[7], (size_t)v[8], (size_t)v[9]};
-    c->action = (litryn_live_edit_action)v[10];
+    /* The action, and for typed text the formats toggled at its caret above it. */
+    c->action = (litryn_live_edit_action)(v[10] & 0xFF);
+    c->formats = (unsigned)(v[10] >> 8);
     c->text = payload + 88;
     c->length = length - 88;
     return LITRYN_OK;
@@ -917,10 +920,10 @@ typedef struct worker
     litryn_editor_receipt open_receipt;
     litryn_u64 request;
     size_t serialization_count;
-    /* The viewport's first page and its last plus one, as the last request stated them (header
-     * words LITRYN_APP_REQUEST_VIEWPORT_START and _END); 0 when not stated. The page states where
-     * it is looking: it names no identity and is outside every replay. */
-    litryn_u64 viewport_start, viewport_end;
+    /* The last page in the viewport plus one, as the last request stated it (header word
+     * LITRYN_APP_REQUEST_VIEWPORT); 0 when not stated. The page states where it is looking: it
+     * names no identity and is outside every replay. */
+    litryn_u64 viewport_end;
     /* The release's maths face (LANGUAGE §7), read the first time a document holding maths needs
      * it; NULL without one. Once read it is held for the worker's life. */
     const char *math_font_path;
@@ -935,28 +938,14 @@ typedef struct worker
     bool serialization;
 } worker;
 
-/* Whether two request frames are the same request: every byte but the viewport words, which say
- * where the page looks and are outside replay identity. */
+/* Whether two request frames are the same request: every byte but the viewport word, which says
+ * where the page looks and is outside replay identity. */
 static bool same_request(const unsigned char *x, const unsigned char *y, size_t x_length,
                          size_t y_length)
 {
-    const size_t viewport = 8 * LITRYN_APP_REQUEST_VIEWPORT_START;
-    const size_t after = 8 * (LITRYN_APP_REQUEST_VIEWPORT_END + 1);
+    const size_t viewport = 8 * LITRYN_APP_REQUEST_VIEWPORT;
     return x_length == y_length && !memcmp(x, y, viewport) &&
-           !memcmp(x + after, y + after, x_length - after);
-}
-
-/* Asks the next sections publication to be exact on the viewport's pages and pages [0, `prefix`)
- * besides the edit's and the caret's, every other page pending (PUBLISHING "Pending pages");
- * `stops` false: every page. Without a viewport stated, the prefix alone. */
-static void exact_window(worker *w, bool stops, litryn_u64 prefix)
-{
-    const bool viewport = w->viewport_start < w->viewport_end && w->viewport_end <= SIZE_MAX;
-    stops = stops && prefix <= SIZE_MAX && (viewport || prefix);
-    w->native.exact_set = stops;
-    w->native.exact_pages = !stops ? 0 : viewport ? (size_t)w->viewport_end : (size_t)prefix;
-    w->native.exact_from = stops && viewport ? (size_t)w->viewport_start : 0;
-    w->native.exact_prefix = stops && viewport ? (size_t)prefix : 0;
+           !memcmp(x + viewport + 8, y + viewport + 8, x_length - viewport - 8);
 }
 
 /* One request frame, owned by the worker's allocator: the frame becomes the open receipt or is
@@ -988,11 +977,11 @@ static bool step(worker *w, unsigned char *frame, size_t length)
     const litryn_u64 revision = decode(frame + 8 * LITRYN_APP_REQUEST_REVISION, 8);
     const litryn_u64 count = decode(frame + 8 * LITRYN_APP_REQUEST_COUNT, 8);
     const litryn_u64 source_format = decode(frame + 8 * LITRYN_APP_REQUEST_SOURCE_FORMAT, 8);
-    /* A source or visual edit's typing run, 0 when it is not typed (EDITOR_APP "Typing and
-     * Undo"); zero for every other operation. */
+    /* A source or visual edit's typing run, 0 when it is not typed, and a format query's, the one
+     * text typed at its caret would have (EDITOR_APP "Typing and Undo"); zero for every other
+     * operation. */
     const litryn_u64 typing = decode(frame + 8 * LITRYN_APP_REQUEST_TYPING, 8);
-    w->viewport_start = decode(frame + 8 * LITRYN_APP_REQUEST_VIEWPORT_START, 8);
-    w->viewport_end = decode(frame + 8 * LITRYN_APP_REQUEST_VIEWPORT_END, 8);
+    w->viewport_end = decode(frame + 8 * LITRYN_APP_REQUEST_VIEWPORT, 8);
     /* The request's payload, after its header. */
     const unsigned char *payload = frame + LITRYN_APP_REQUEST_HEADER;
     const size_t payload_length = length - LITRYN_APP_REQUEST_HEADER;
@@ -1025,7 +1014,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
          op != LITRYN_APP_OP_TEXT_OBJECT_SET && op != LITRYN_APP_OP_TEXT_OBJECTS &&
          op != LITRYN_APP_OP_TEXT_OBJECT_MOVE && op != LITRYN_APP_OP_PARAGRAPH_KIND) ||
         !id || count > SIZE_MAX || source_format > 1 || (source_format && !can_format) ||
-        (typing && op != LITRYN_APP_OP_SOURCE_EDIT && op != LITRYN_APP_OP_VISUAL_EDIT))
+        (typing && op != LITRYN_APP_OP_SOURCE_EDIT && op != LITRYN_APP_OP_VISUAL_EDIT &&
+         op != LITRYN_APP_OP_FORMAT_STATE))
     {
         r = LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1473,9 +1463,9 @@ static bool step(worker *w, unsigned char *frame, size_t length)
     }
     else if (op == LITRYN_APP_OP_COMPLETE)
     {
-        /* A sections publication of the current revision exact on its first `stop` pages besides
-         * the viewport's, the edit's and the caret's; 0, every page (PUBLISHING "Pending pages").
-         * The page asks for one batch at a time while no input waits, the last one whole. */
+        /* A sections publication of the current revision exact through `stop` pages, at least the
+         * viewport's, the edit's and the caret's; 0, every page (PUBLISHING "Pending pages"). The
+         * page asks for one batch at a time while no input waits, the last one whole. */
         const litryn_u64 stop = payload_length == 8 ? decode(payload, 8) : 0;
         if (payload_length != 8 || count || sequence || stop > SIZE_MAX ||
             revision != litryn_editor_session_state(session).revision)
@@ -1484,11 +1474,12 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         }
         else
         {
+            const litryn_u64 exact = !stop ? 0 : stop > w->viewport_end ? stop : w->viewport_end;
             w->native.update_sections = true;
-            exact_window(w, stop != 0, stop);
+            w->native.exact_pages = exact <= SIZE_MAX ? (size_t)exact : 0;
             r = litryn_editor_session_prepare(session, &report);
             w->native.update_sections = false;
-            exact_window(w, false, 0);
+            w->native.exact_pages = 0;
             paint =
                 r == LITRYN_OK && report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK;
         }
@@ -1507,12 +1498,14 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         else if (op == LITRYN_APP_OP_PREPARE || op == LITRYN_APP_OP_PREPARE_SECTIONS)
         {
             w->native.update_sections = op == LITRYN_APP_OP_PREPARE_SECTIONS;
-            /* Sections are exact on the viewport's pages, the edit's and the caret's; every other
-             * page is pending (PUBLISHING "Pending pages"). */
-            exact_window(w, w->native.update_sections, 0);
+            /* Sections are exact through the viewport's last page, the edit's and the caret's;
+             * every later page is pending (PUBLISHING "Pending pages"). */
+            w->native.exact_pages = w->native.update_sections && w->viewport_end <= SIZE_MAX
+                                        ? (size_t)w->viewport_end
+                                        : 0;
             r = litryn_editor_session_prepare(session, &report);
             w->native.update_sections = false;
-            exact_window(w, false, 0);
+            w->native.exact_pages = 0;
             paint =
                 r == LITRYN_OK && report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK;
         }

@@ -6,6 +6,7 @@ import { createInspectionEngine, discardInspectionEngine } from '../inspection_r
 import { fault, refusal, say, shown as shownText } from '../messages/say';
 import { carried, continueVisual, continueWhenSettled, visualCommand } from './visual_continue';
 import { refreshFormats } from './visual_formats';
+import { caretAt } from './caret_formats';
 import { type PendingKind, awaitPages, pendingInput } from './visual_pending';
 import { inTurn } from './visual_turns';
 import {
@@ -193,15 +194,16 @@ function defer(v: VisualInput, win: Window, action: number, word = false) {
 function selection(v: VisualInput, win: Window) {
     const { deps } = v;
     if (!shown(v, win)) return true;
-    // A move the continuation carries, or the press it waits for, ends the typing run, as the
-    // page's own key does, and the continuation goes on.
+    // A move the continuation carries ends the typing run, as the page's own key does, and
+    // the continuation goes on.
     if (!deps.publication.adoptingFrame) {
         deps.session.sourceBoundary++;
         deps.moved();
     }
-    if (!deps.publication.adoptingFrame && !v.state.moving && !v.state.continuation.pressed)
-        interrupt(v, 'selection-changed');
+    if (!deps.publication.adoptingFrame && !v.state.moving) interrupt(v, 'selection-changed');
     deps.takePage();
+    const p = preview(v);
+    if (!deps.publication.adoptingFrame) caretAt(v, p?.commandSelection(p.publication) ?? null);
     // A selection the page moves by itself (its caret settling after a click, a publication
     // restoring it) never takes the keyboard from a field or list of the shell the person has
     // gone to since: their keys go where they put them.
@@ -267,8 +269,8 @@ export function installFrameBridge(v: VisualInput) {
         pending: (win, kind, value) => {
             if (shown(v, win)) pendingInput(v, kind as PendingKind, value);
         },
-        complete: (win, kind, value) => {
-            if (shown(v, win)) awaitPages(v, kind as PendingKind, value);
+        complete: (win, move) => {
+            if (shown(v, win)) awaitPages(v, move);
         },
         // The page's field left focus: input it held for the continuation ends there.
         blurred: (win) => {

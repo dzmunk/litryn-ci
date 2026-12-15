@@ -1295,8 +1295,8 @@ static bool first_line_own_editing(const litryn_live_policy *policy, test_alloca
 }
 
 /* A paragraph's own style removed (the style bar's None, LANGUAGE §6): a \block's subject goes, a
- * heading's `style:` option goes, its other options stay; one Undo step each. A paragraph whose
- * scope names no style, or with no scope, has none of its own to remove. */
+ * heading's or a quote's `style:` option goes, its other options stay; one Undo step each. A
+ * paragraph whose scope names no style, or with no scope, has none of its own to remove. */
 static bool own_style_removal(const litryn_live_policy *policy, test_allocator_state *memory,
                               litryn_u64 identity)
 {
@@ -1313,6 +1313,8 @@ static bool own_style_removal(const litryn_live_policy *policy, test_allocator_s
         HEAD ONE "\n\n\\block(space-after: 6pt){Other.}\n\n" THREE REST,
         HEAD ONE "\n\n" TWO "\n\n\\heading{Third.}" REST,
     };
+    static const char quoted[] = HEAD "\\quote(style: lead){Eighth.}}\n";
+    static const char quote_removed[] = HEAD "\\quote{Eighth.}}\n";
 #undef HEAD
 #undef ONE
 #undef TWO
@@ -1339,6 +1341,15 @@ static bool own_style_removal(const litryn_live_policy *policy, test_allocator_s
         CHECK(own_fields(session, &sequence, none[i], c, &committed) && !committed);
         CHECK(bytes_are(session, source));
     }
+    litryn_editor_session_destroy(session);
+    CHECK(!memory->live_count);
+    /* A quote's style is its `style:` option, as a heading's: it goes, the quote stays. */
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(memory), identity + 1, policy,
+                                                  quoted, sizeof(quoted) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    CHECK(own_fields(session, &sequence, 0, c, &committed) && committed);
+    CHECK(bytes_are(session, quote_removed));
+    CHECK(undo_once(session, &sequence) && bytes_are(session, quoted));
     litryn_editor_session_destroy(session);
     CHECK(!memory->live_count);
     return true;
@@ -2161,6 +2172,28 @@ static bool paragraph_fields_editing(void)
         CHECK(proof_of(session, &page));
         litryn_vector_destroy(&page);
         CHECK(undo_once(session, &sequence) && bytes_are(session, heading));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+        /* So is a quote's: it has no subject (litryn_command_subject), so a new style is never
+         * written as `\quote(name){`. */
+        static const char quoted[] = "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+                                     "\\document(style: basic)\n"
+                                     "\\paginate(t,width:3in,height:4in,margin:0.5in){"
+                                     "\\quote(keep-together:true){Said}}\n";
+        static const char quote_styled[] = "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+                                           "\\document(style: basic)\n"
+                                           "\\paginate(t,width:3in,height:4in,margin:0.5in){"
+                                           "\\quote(style:Q){Said}}\n"
+                                           "\\style(Q,keep-together:true)\n";
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2313 + reuse,
+                                                      &policy, quoted, sizeof(quoted) - 1, NULL, 0,
+                                                      NULL, &session) == LITRYN_OK);
+        named.style = "Q";
+        CHECK(own_fields(session, &sequence, 0, named, &committed) && committed);
+        CHECK(bytes_are(session, quote_styled));
+        CHECK(proof_of(session, &page));
+        litryn_vector_destroy(&page);
+        CHECK(undo_once(session, &sequence) && bytes_are(session, quoted));
         litryn_editor_session_destroy(session);
         CHECK(!memory.live_count);
         CHECK(list_options_editing(&policy, &memory, 2321 + reuse));

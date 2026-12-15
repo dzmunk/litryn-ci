@@ -416,8 +416,10 @@ export const MESSAGES = Object.freeze({
     "recovery.unavailable": "Recovery is not available in this browser: its storage could not be opened.",
     "recovery.unnamed": "Unknown document",
     "refusals.edit": "This edit cannot be made here.",
+    "refusals.edit-caption": "No paragraph can stand between a caption and its picture or table. Press Shift+Enter for a new line in the caption.",
     "refusals.edit-cell-boundary": "A change from a table's cell to text outside the table cannot be made in one step: edit the cells and the text apart, or in Source.",
-    "refusals.edit-profile": "This element or style does not take that edit: a caption keeps its text, and a style's own formatting changes in the style.",
+    "refusals.edit-problem": "The text next to this has a problem, such as a command left open: mend it in Source first (Problems lists it).",
+    "refusals.edit-profile": "This element or style does not take that edit: a style's own formatting changes in the style.",
     "refusals.edit-source": "This text holds bytes only Source edits, such as malformed UTF-8.",
     "refusals.fit": "This frame cannot be fitted.",
     "refusals.fit-composition": "A trial layout did not compose (see Problems).",
@@ -926,7 +928,9 @@ export interface MessageValues {
     "recovery.unavailable": {};
     "recovery.unnamed": {};
     "refusals.edit": {};
+    "refusals.edit-caption": {};
     "refusals.edit-cell-boundary": {};
+    "refusals.edit-problem": {};
     "refusals.edit-profile": {};
     "refusals.edit-source": {};
     "refusals.fit": {};

@@ -3096,9 +3096,9 @@ static bool enter_in_blocks_at_every_stop(void)
 
 /* Every refusal of Enter, Backspace or Delete at a stop of the current publication reaches the
  * receipt named, with the source bytes it would have changed (EDITING "Planners and admission"):
- * none is the bare "cannot be made here". Enter in a caption, which holds one paragraph, is
- * `profile`; Enter where the rest would start at a note's mark is the general edit's and commits
- * (EDITING "The general edit"). The bytes stay. */
+ * none is the bare "cannot be made here". Enter at the start of a caption after its
+ * picture is `caption`; Enter where the rest would start at a note's mark is the general edit's and
+ * commits (EDITING "The general edit"). The bytes stay. */
 static bool refusals_named(void)
 {
     static const char *const sources[] = {
@@ -3110,7 +3110,7 @@ static bool refusals_named(void)
     static const litryn_live_edit_action actions[] = {LITRYN_LIVE_EDIT_PARAGRAPH_BREAK,
                                                       LITRYN_LIVE_EDIT_DELETE_BACKWARD,
                                                       LITRYN_LIVE_EDIT_DELETE_FORWARD};
-    size_t refused = 0, profile = 0, generally = 0;
+    size_t refused = 0, captions = 0, generally = 0;
     for (size_t k = 0; k < sizeof(sources) / sizeof(*sources); ++k)
     {
         case_line = (int)k;
@@ -3187,13 +3187,13 @@ static bool refusals_named(void)
                       receipt.selection_from <= receipt.selection_to &&
                       bytes_are(session, sources[k]));
                 ++refused;
-                profile +=
-                    k == 0 && a == 0 && receipt.edit_refusal == LITRYN_LIVE_EDIT_REFUSAL_PROFILE;
+                captions +=
+                    k == 0 && a == 0 && receipt.edit_refusal == LITRYN_LIVE_EDIT_REFUSAL_CAPTION;
             }
         }
         litryn_editor_session_destroy(session);
     }
-    CHECK(refused && profile && generally);
+    CHECK(refused && captions && generally);
     printf(
         "PASS each of %zu refusals of Enter, Backspace and Delete at every stop beside a caption, "
         "a note's mark, a colour scope, a comment line and a non-breaking space is named and "
@@ -3427,114 +3427,6 @@ static bool ends_near(const litryn_i64 a[4], const litryn_i64 b[4])
     return true;
 }
 
-/* The caret a click on source byte `at` gives, false for none. */
-static bool byte_stop(litryn_editor_session *session, size_t at, litryn_live_edit_target *out)
-{
-    litryn_editor_receipt receipt;
-    const litryn_editor_command q = {
-        .revision = litryn_editor_session_state(session).revision, .from = at, .to = at};
-    const bool found = litryn_editor_session_reveal(session, &q, &receipt) == LITRYN_OK &&
-                       receipt.status == LITRYN_OK;
-    *out = receipt.reveal;
-    return found;
-}
-
-/* Enter over selected text: the text goes, then Enter does what it does there without a selection
- * (EDITING "Enter in a heading or a list item"), in one Undo step. */
-static bool enter_over_text(void)
-{
-    static const char head[] = "\\paginate(t, width: 4in, height: 6in, margin: 0.5in){\n";
-#define EF_FIG "\\figure{\\rectangle(width: 1in, height: 0.5in, fill: red)\n"
-
-    static const struct
-    {
-        /* The selection between `<` and `>`, or the caret at `<`; NULL after for a refusal. */
-        const char *source, *after;
-        litryn_live_edit_refusal refusal;
-    } rows[] = {
-        {"One.\n\n\\heading{<Title>}\n\nTwo.", "One.\n\n\\heading{}\n\n\\blankline\n\nTwo.", 0},
-        {"One.\n\n\\heading(intro, level: 2){<Title>}\n\nTwo.",
-         "One.\n\n\\heading(intro, level: 2){}\n\n\\blankline\n\nTwo.", 0},
-        {"One.\n\n\\heading{<Ti\\footnote{N}tle>}\n\nTwo.",
-         "One.\n\n\\heading{}\n\n\\blankline\n\nTwo.", 0},
-        {"One.\n\n\\heading{\\strong{<Title>}}\n\nTwo.",
-         "One.\n\n\\heading{}\n\n\\blankline\n\nTwo.", 0},
-        {"One.\n\n\\heading{<Title>}", "One.\n\n\\heading{}\n\n\\blankline", 0},
-        {"One.\n\\heading{<Title>}\nTwo.", "One.\n\\heading{}\n\n\\blankline\n\nTwo.", 0},
-        {"\\list{\\item{A}\n\\item{<B>}\n\\item{C}}\n\nTwo.",
-         "\\list{\\item{A}\n\\item{}\n\\item{}\n\\item{C}}\n\nTwo.", 0},
-        {"\\list{\\item{<A>}}\n\nTwo.", "\\list{\\item{}\n\\item{}}\n\nTwo.", 0},
-        {"\\list{\\item{\\emph{<A>}}}\n\nTwo.", "\\list{\\item{}\n\\item{}}\n\nTwo.", 0},
-        {"\\list{\\item{<A>\n\\list{\\item{B}}}}\n\nTwo.",
-         "\\list{\\item{}\n\\item{\n\\list{\\item{B}}}}\n\nTwo.", 0},
-        {"\\quote{<A>}\n\nTwo.", "\\quote{\\blankline\n\n\\blankline}\n\nTwo.", 0},
-        {"\\block{<A>}\n\nTwo.", "\\block{\\blankline\n\n\\blankline}\n\nTwo.", 0},
-        {"One.\\footnote{<N>}\n\nTwo.", "One.\\footnote{\\blankline\n\n\\blankline}\n\nTwo.", 0},
-        {"<One.>\n\nTwo.", "\\blankline\n\n\\blankline\n\nTwo.", 0},
-        {EF_FIG "\\caption{<Cap>}}\n\nTwo.", EF_FIG "\\caption{}}\n\n\\blankline\n\nTwo.", 0},
-        {EF_FIG "\\caption{C<a>p}}\n\nTwo.", EF_FIG "\\caption{C}}\n\np\n\nTwo.", 0},
-        {EF_FIG "\\caption{Ca<p>}}\n\nTwo.", EF_FIG "\\caption{Ca}}\n\n\\blankline\n\nTwo.", 0},
-    };
-
-    bool passed = true;
-    for (size_t row = 0; row < sizeof(rows) / sizeof(*rows); ++row)
-    {
-        const char *given = rows[row].source, *expected = rows[row].after;
-        const size_t from = strcspn(given, "<"), to = strcspn(given, ">");
-        const size_t rest = given[to] ? to + 1 : from + 1;
-        char source[512], after[512];
-        snprintf(source, sizeof(source), "%s%.*s%.*s%s\n}\n", head, (int)from, given,
-                 given[to] ? (int)(to - from - 1) : 0, given + from + 1, given + rest);
-        snprintf(after, sizeof(after), "%s%s\n}\n", head, expected ? expected : "");
-        const char *wanted = expected ? after : source;
-        litryn_live_policy policy = session_policy();
-        policy.editable = true;
-        litryn_editor_session *session;
-        CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 2421, &policy,
-                                                      source, strlen(source), NULL, 0, NULL,
-                                                      &session) == LITRYN_OK);
-        litryn_live_report report;
-        litryn_live_edit_target target, last, settled;
-        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-              report.phase == LITRYN_LIVE_READY &&
-              byte_stop(session, sizeof(head) - 1 + from, &target) &&
-              byte_stop(session, sizeof(head) - 1 + (given[to] ? to - 1 : from), &last));
-        target.focus = last.anchor;
-        const litryn_editor_command c = {.sequence = 1,
-                                         .revision = litryn_editor_session_state(session).revision,
-                                         .kind = LITRYN_EDITOR_VISUAL_EDIT,
-                                         .target = target,
-                                         .action = LITRYN_LIVE_EDIT_PARAGRAPH_BREAK};
-        litryn_editor_receipt receipt;
-        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
-        size_t length;
-        const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
-        bool ok = length == strlen(wanted) && !memcmp(bytes, wanted, length) &&
-                  receipt.update.committed == (expected != NULL) &&
-                  receipt.edit_refusal == rows[row].refusal;
-        if (ok && expected)
-        {
-            ok = litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-                 report.phase == LITRYN_LIVE_READY && relocated_caret(session, &settled) &&
-                 equals_cold(session, &report) && undo_step(session, 2, false, &report) &&
-                 bytes_are(session, source);
-        }
-        if (!ok)
-        {
-            fprintf(stderr, "enter over text: row %zu %s: status %d refusal %d: %.*s\n", row, given,
-                    (int)receipt.status, (int)receipt.edit_refusal,
-                    (int)(length - sizeof(head) - 2), bytes + sizeof(head) - 1);
-            passed = false;
-        }
-        litryn_editor_session_destroy(session);
-    }
-#undef EF_FIG
-    CHECK(passed);
-    puts("PASS Enter over all the text of a heading, an item, a caption, a quote, a block or a "
-         "note: the text goes, then Enter as at its end, in one Undo step");
-    return true;
-}
-
 /* Enter, Backspace and Delete at a caret in an empty block (EDITING "Empty blocks"), and Backspace
  * taking a block's last text: each result's bytes, its caret placed and its cold build equal. */
 static bool empty_block_keys(void)
@@ -3563,6 +3455,16 @@ static bool empty_block_keys(void)
           "red)\n\\caption{}}\n\n\\blankline\n\nTwo.",
           NULL, NULL}},
         {"\\table{\\caption{[}\\row{A|B}}\n\nTwo.", {NULL, NULL, NULL}},
+        {"\\table{\\row{A|B}\\caption{[}}\n\nTwo.",
+         {"\\table{\\row{A|B}\\caption{}}\n\n\\blankline\n\nTwo.", NULL, NULL}},
+        /* The empty paragraph Enter wrote after text at its body's end. */
+        {"\\block{One.\n\n[\\blankline}\n\nTwo.",
+         {"", "\\block{One.}\n\nTwo.", "\\block{One.}\n\nTwo."}},
+        {"\\block{One.\n\n[\\blankline\n}\n\nTwo.",
+         {"", "\\block{One.\n}\n\nTwo.", "\\block{One.\n}\n\nTwo."}},
+        {"One.\n\n[\\blankline", {"", "One.", "One."}},
+        {"\\block{\\strong{One.}\n\n[\\blankline}\n\nTwo.",
+         {"", "\\block{\\strong{One.}}\n\nTwo.", "\\block{\\strong{One.}}\n\nTwo."}},
         {"\\list{\\item{A}\n\\item{[}\n\\item{B}}",
          {"\\list{\\item{A}}\n\n\\blankline\n\n\\list{\\item{B}}",
           "\\list{\\item{A}}\n\n\\blankline\n\n\\list{\\item{B}}", "\\list{\\item{A}\n\\item{B}}"}},
@@ -3626,6 +3528,12 @@ static bool empty_block_keys(void)
         {"[\\blankline\n\n\\figure{\\rectangle(width: 1in, height: 0.5in, fill: red)}\n\nTwo.",
          {"", "\\figure{\\rectangle(width: 1in, height: 0.5in, fill: red)}\n\nTwo.",
           "\\figure{\\rectangle(width: 1in, height: 0.5in, fill: red)}\n\nTwo."}},
+        /* The one line left to type beside objects alone stays. */
+        {"[\\blankline\n\n\\rectangle(width: 1in, height: 0.5in, fill: red)", {"", NULL, NULL}},
+        {"\\rectangle(width: 1in, height: 0.5in, fill: red)\n\n[\\blankline\n\n\\ellipse(width: "
+         "1in, "
+         "height: 0.5in)",
+         {"", NULL, NULL}},
     };
 
     static const litryn_live_edit_action actions[] = {LITRYN_LIVE_EDIT_PARAGRAPH_BREAK,
@@ -3687,7 +3595,146 @@ static bool empty_block_keys(void)
     }
     CHECK(passed);
     puts("PASS Enter, Backspace and Delete in an empty heading, caption, item, quote, note and "
-         "cell, and Backspace taking a block's last text, each keeping a caret");
+         "cell, Backspace taking a block's last text, each keeping a caret, and the one line left "
+         "beside objects staying");
+    return true;
+}
+
+/* Enter over selected text: the text goes, then Enter does what it does there without a selection
+ * (EDITING "Enter in a heading or a list item"); refused, it says why and the bytes stay. */
+static bool enter_over_text(void)
+{
+    static const char head[] = "\\paginate(t, width: 4in, height: 6in, margin: 0.5in){\n";
+#define EF_FIG "\\figure{\\rectangle(width: 1in, height: 0.5in, fill: red)\n"
+
+    static const struct
+    {
+        /* The selection between `<` and `>`, or the caret at `<`; NULL after for a refusal. */
+        const char *source, *after;
+        litryn_live_edit_refusal refusal;
+    } rows[] = {
+        /* Beside a paragraph holding a problem (an `\\emph` left open, which takes the
+         * story's closing brace), Enter says so. */
+        {"A.\n\n<\\blankline\n\nBy \\emph{in.\n\nAfter.", NULL, LITRYN_LIVE_EDIT_REFUSAL_PROBLEM},
+        /* An empty paragraph beside any complete call: its neighbour stays whole. */
+        {"A.\n\n<\\blankline\n\nTwo \\verb{x}.",
+         "A.\n\n\\blankline\n\n\\blankline\n\nTwo \\verb{x}.", 0},
+        {"A \\verb{x}.\n\n<\\blankline\n\nTwo.",
+         "A \\verb{x}.\n\n\\blankline\n\n\\blankline\n\nTwo.", 0},
+        {"A.\n\n<\\blankline\n\n\\rectangle(width: 10mm, height: 5mm)\n\nTwo.",
+         "A.\n\n\\blankline\n\n\\blankline\n\n\\rectangle(width: 10mm, height: 5mm)\n\nTwo.", 0},
+        {"A.\n\n<\\blankline\n\n\\group(width: 10mm, height: 5mm){\\rectangle(width: 10mm, height: "
+         "5mm)}\n\nTwo.",
+         "A.\n\n\\blankline\n\n\\blankline\n\n\\group(width: 10mm, height: 5mm){\\rectangle(width: "
+         "10mm, height: 5mm)}\n\nTwo.",
+         0},
+        {"One.\n\n\\heading{<Title>}\n\nTwo.", "One.\n\n\\heading{}\n\n\\blankline\n\nTwo.", 0},
+        {"One.\n\n\\heading(intro, level: 2){<Title>}\n\nTwo.",
+         "One.\n\n\\heading(intro, level: 2){}\n\n\\blankline\n\nTwo.", 0},
+        {"One.\n\n\\heading{<Ti\\footnote{N}tle>}\n\nTwo.",
+         "One.\n\n\\heading{}\n\n\\blankline\n\nTwo.", 0},
+        {"One.\n\n\\heading{\\strong{<Title>}}\n\nTwo.",
+         "One.\n\n\\heading{}\n\n\\blankline\n\nTwo.", 0},
+        {"One.\n\n\\heading{<Title>}", "One.\n\n\\heading{}\n\n\\blankline", 0},
+        {"One.\n\\heading{<Title>}\nTwo.", "One.\n\\heading{}\n\n\\blankline\n\nTwo.", 0},
+        {"\\list{\\item{A}\n\\item{<B>}\n\\item{C}}\n\nTwo.",
+         "\\list{\\item{A}\n\\item{}\n\\item{}\n\\item{C}}\n\nTwo.", 0},
+        {"\\list{\\item{<A>}}\n\nTwo.", "\\list{\\item{}\n\\item{}}\n\nTwo.", 0},
+        {"\\list{\\item{\\emph{<A>}}}\n\nTwo.", "\\list{\\item{}\n\\item{}}\n\nTwo.", 0},
+        {"\\list{\\item{<A>\n\\list{\\item{B}}}}\n\nTwo.",
+         "\\list{\\item{}\n\\item{\n\\list{\\item{B}}}}\n\nTwo.", 0},
+        {"\\quote{<A>}\n\nTwo.", "\\quote{\\blankline\n\n\\blankline}\n\nTwo.", 0},
+        {"\\block{<A>}\n\nTwo.", "\\block{\\blankline\n\n\\blankline}\n\nTwo.", 0},
+        {"One.\\footnote{<N>}\n\nTwo.", "One.\\footnote{\\blankline\n\n\\blankline}\n\nTwo.", 0},
+        {"<One.>\n\nTwo.", "\\blankline\n\n\\blankline\n\nTwo.", 0},
+        {EF_FIG "\\caption{<Cap>}}\n\nTwo.", EF_FIG "\\caption{}}\n\n\\blankline\n\nTwo.", 0},
+        {EF_FIG "\\caption{<C>ap}}\n\nTwo.", NULL, LITRYN_LIVE_EDIT_REFUSAL_CAPTION},
+        {EF_FIG "\\caption{C<a>p}}\n\nTwo.", EF_FIG "\\caption{C}}\n\np\n\nTwo.", 0},
+        {EF_FIG "\\caption{Ca<p>}}\n\nTwo.", EF_FIG "\\caption{Ca}}\n\n\\blankline\n\nTwo.", 0},
+        {EF_FIG "\\caption{<Cap}}\n\nTwo.", NULL, LITRYN_LIVE_EDIT_REFUSAL_CAPTION},
+        {"\\figure{\\caption{<Cap>}\n\\rectangle(width: 1in, height: 0.5in)}\n\nTwo.", NULL,
+         LITRYN_LIVE_EDIT_REFUSAL_CAPTION},
+        {"\\figure{\\caption{<}\n\\rectangle(width: 1in, height: 0.5in)}\n\nTwo.", NULL,
+         LITRYN_LIVE_EDIT_REFUSAL_CAPTION},
+        {"\\figure{\\caption{Cap<}\n\\rectangle(width: 1in, height: 0.5in)}\n\nTwo.", NULL,
+         LITRYN_LIVE_EDIT_REFUSAL_CAPTION},
+        {"\\table{\\row{A|B}\n\\caption{<Cap>}}\n\nTwo.",
+         "\\table{\\row{A|B}\n\\caption{}}\n\n\\blankline\n\nTwo.", 0},
+        {"\\table{\\row{A|B}\n\\caption{C<a>p}}\n\nTwo.",
+         "\\table{\\row{A|B}\n\\caption{C}}\n\np\n\nTwo.", 0},
+        {"\\table{\\row{A|B}\n\\caption{Ca<p>}}\n\nTwo.",
+         "\\table{\\row{A|B}\n\\caption{Ca}}\n\n\\blankline\n\nTwo.", 0},
+        {"\\table{\\row{A|B}\n\\caption{Cap<}}\n\nTwo.",
+         "\\table{\\row{A|B}\n\\caption{Cap}}\n\n\\blankline\n\nTwo.", 0},
+        {"\\table{\\row{A|B}\n\\caption{C<ap}}\n\nTwo.",
+         "\\table{\\row{A|B}\n\\caption{C}}\n\nap\n\nTwo.", 0},
+        {"\\table{\\row{A|B}\n\\caption{<Cap}}\n\nTwo.", NULL, LITRYN_LIVE_EDIT_REFUSAL_CAPTION},
+        {"\\table{\\row{A|B}\n\\caption{<}}\n\nTwo.",
+         "\\table{\\row{A|B}\n\\caption{}}\n\n\\blankline\n\nTwo.", 0},
+        {"\\table{\\caption{<Cap>}\n\\row{A|B}}\n\nTwo.", NULL, LITRYN_LIVE_EDIT_REFUSAL_CAPTION},
+        {"\\table{\\caption{C<a>p}\n\\row{A|B}}\n\nTwo.", NULL, LITRYN_LIVE_EDIT_REFUSAL_CAPTION},
+        {"\\table{\\caption{Cap<}\n\\row{A|B}}\n\nTwo.", NULL, LITRYN_LIVE_EDIT_REFUSAL_CAPTION},
+        {"\\table{\\caption{<}\n\\row{A|B}}\n\nTwo.", NULL, LITRYN_LIVE_EDIT_REFUSAL_CAPTION},
+        {"\\table{\\row{<A>|B}}\n\nTwo.", "\\table{\\row{\\newline|B}}\n\nTwo.", 0},
+    };
+
+    bool passed = true;
+    for (size_t row = 0; row < sizeof(rows) / sizeof(*rows); ++row)
+    {
+        const char *given = rows[row].source, *expected = rows[row].after;
+        const size_t from = strcspn(given, "<"), to = strcspn(given, ">");
+        const size_t rest = given[to] ? to + 1 : from + 1;
+        char source[512], after[512];
+        snprintf(source, sizeof(source), "%s%.*s%.*s%s\n}\n", head, (int)from, given,
+                 given[to] ? (int)(to - from - 1) : 0, given + from + 1, given + rest);
+        snprintf(after, sizeof(after), "%s%s\n}\n", head, expected ? expected : "");
+        const char *wanted = expected ? after : source;
+        litryn_live_policy policy = session_policy();
+        policy.editable = true;
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 2421, &policy,
+                                                      source, strlen(source), NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        litryn_live_edit_target target, last, settled;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY &&
+              byte_stop(session, sizeof(head) - 1 + from, &target) &&
+              byte_stop(session, sizeof(head) - 1 + (given[to] ? to - 1 : from), &last));
+        target.focus = last.anchor;
+        const litryn_editor_command c = {.sequence = 1,
+                                         .revision = litryn_editor_session_state(session).revision,
+                                         .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                         .target = target,
+                                         .action = LITRYN_LIVE_EDIT_PARAGRAPH_BREAK};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
+        size_t length;
+        const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
+        bool ok = length == strlen(wanted) && !memcmp(bytes, wanted, length) &&
+                  receipt.update.committed == (expected != NULL) &&
+                  receipt.edit_refusal == rows[row].refusal;
+        if (ok && expected)
+        {
+            ok = litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                 report.phase == LITRYN_LIVE_READY && relocated_caret(session, &settled) &&
+                 equals_cold(session, &report) && undo_step(session, 2, false, &report) &&
+                 bytes_are(session, source);
+        }
+        if (!ok)
+        {
+            fprintf(stderr, "enter over text: row %zu %s: status %d refusal %d: %.*s\n", row, given,
+                    (int)receipt.status, (int)receipt.edit_refusal,
+                    (int)(length - sizeof(head) - 2), bytes + sizeof(head) - 1);
+            passed = false;
+        }
+        litryn_editor_session_destroy(session);
+    }
+#undef EF_FIG
+    CHECK(passed);
+    puts("PASS Enter over all the text of a heading, an item, a caption, a quote, a block or a "
+         "note, and on an empty paragraph beside any call: as at its end, each refusal with its "
+         "reason");
     return true;
 }
 

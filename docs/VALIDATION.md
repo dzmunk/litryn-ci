@@ -685,7 +685,8 @@ zone (the cases it lists), `incremental` (the randomized trials it lists; block 
 in place of 2 MiB), `syntax_revision` (patterns of 256 groups grow to 101 copies in place of
 1001) and `publication_burst_capacity` (100 pages in place of 400, as `publication_locality` has).
 SHA-256 (`src/resource_digest.c`), which digests every font, image and pack a compile loads, is
-compiled optimized in a sanitizer tree and stays instrumented.
+compiled optimized in a sanitizer tree and stays instrumented. At these sizes the lane takes 36 minutes at `-j5`, its
+longest test 5.
 
 ### Stack
 

@@ -798,37 +798,9 @@ const paragraphChange = (body) => {
             !lengthField &&
             !indent &&
             !lined &&
-            (body.value !== undefined ||
-                choice < 0 ||
-                choice >
-                    (is('drop-cap')
-                        ? 10
-                        : is('hyphenate-limit', 'keep-with-next')
-                          ? 0xffffffff
-                          : is('split', 'span')
-                            ? MOST_COLUMNS
-                            : is('hyphenate-min-word')
-                              ? 32
-                              : is('hyphenate-before', 'hyphenate-after')
-                                ? 16
-                                : is(
-                                        'baseline-grid-align',
-                                        'hyphenate-capitalized',
-                                        'keep-together',
-                                        'indent-after',
-                                        'balance-lines',
-                                    )
-                                  ? 1
-                                  : is('hyphenate-across')
-                                    ? 2
-                                    : field >= 4
-                                      ? 8
-                                      : 3) ||
-                (is('drop-cap') && choice < 1) ||
-                (is('split') && choice < 2) ||
-                (is('hyphenate-min-word', 'hyphenate-before', 'hyphenate-after') && choice < 1) ||
-                // A span's count is its columns, zero for all of them.
-                (is('span') && choice === 1))) ||
+            // Its range is the engine's (publishing_plans.c), which refuses one it does not
+            // take: here only a whole number the request's word holds.
+            (body.value !== undefined || choice < 0 || choice > 0xffffffff)) ||
         (!body.inherit && (lengthField || indent) && body.value === undefined)
     )
         throw Error('Invalid style paragraph intention');
@@ -1152,20 +1124,13 @@ export async function createEditorHost({
                       : 'untrusted',
         });
 
-    // Where the writer's page looks (EDITOR_APP "Protocol"): its viewport's first page and its
-    // last plus one, carried to every worker request after it; [0, 0] when not stated.
+    // Where the writer's page looks (EDITOR_APP "Protocol"): the last page in its viewport
+    // plus one, carried to every worker request after it; 0 when not stated.
     function viewportOf(body) {
         if (body.viewport === undefined) return;
-        const [start, end] = Array.isArray(body.viewport) ? body.viewport : [];
-        if (
-            body.viewport.length !== 2 ||
-            !Number.isSafeInteger(start) ||
-            !Number.isSafeInteger(end) ||
-            start < 0 ||
-            end < start
-        )
+        if (!Number.isSafeInteger(body.viewport) || body.viewport < 0)
             throw Error('Invalid viewport');
-        worker.viewport = [start, end];
+        worker.viewport = body.viewport;
     }
 
     // Dispatch is one at a time (EDITOR_APP "Protocol"): a request made while another is served
@@ -1206,7 +1171,7 @@ export async function createEditorHost({
                 );
             writer = body.writer;
             writerPage = body.page;
-            worker.viewport = [0, 0];
+            worker.viewport = 0;
             viewportOf(body);
             // A new page instance gets a fresh native publication, never the stops
             // retained by the page it replaced. Document consent remains session-owned; an
@@ -2399,14 +2364,20 @@ export async function createEditorHost({
                     body.action < 0 ||
                     body.action > 3 ||
                     typeof body.text !== 'string' ||
-                    !body.text.isWellFormed()
+                    !body.text.isWellFormed() ||
+                    (body.formats !== undefined &&
+                        (!Number.isInteger(body.formats) ||
+                            body.formats < 0 ||
+                            body.formats > 63 ||
+                            body.action !== 0))
                 )
                     throw Error('Invalid visual intention');
                 const bytes = Buffer.from(body.text, 'utf8');
                 payload = Buffer.alloc(88 + bytes.length);
-                [...body.target, String(body.action)].forEach((v, i) =>
-                    payload.writeBigUInt64BE(id(v), i * 8),
-                );
+                // The formats toggled at the caret the text is typed at, a bit for each wrapper, in
+                // the action's word above it.
+                const action = String(body.action + 256 * (body.formats ?? 0));
+                [...body.target, action].forEach((v, i) => payload.writeBigUInt64BE(id(v), i * 8));
                 bytes.copy(payload, 88);
             } else throw Error('Unknown application command');
             if (
@@ -2417,12 +2388,17 @@ export async function createEditorHost({
                 throw Error('Invalid generated source format');
             // A typed source edit, inserted text or a deletion names its typing run, whose
             // insertions, and whose deletions, share Undo steps (EDITOR_APP "Typing and
-            // Undo"); nothing else is typed (Enter is action 1).
+            // Undo"); a format query the run text typed at its caret would have. Nothing else is
+            // typed (Enter is action 1).
             if (
                 body.typing !== undefined &&
                 (!Number.isSafeInteger(body.typing) ||
                     body.typing < 1 ||
-                    !(body.kind === 'source' || (body.kind === 'visual' && body.action !== 1)))
+                    !(
+                        body.kind === 'source' ||
+                        (body.kind === 'visual' && body.action !== 1) ||
+                        route === 'format-state'
+                    ))
             )
                 throw Error('Invalid typing run');
             const reply = await worker.request(

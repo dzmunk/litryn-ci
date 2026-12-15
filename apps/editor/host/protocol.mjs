@@ -5,7 +5,7 @@ import { Buffer } from 'buffer';
 import { base64Encode } from './project.mjs';
 import { compositionPartValue } from './composition_values.mjs';
 // litryn_live_edit_refusal, in value order.
-const EDIT_REFUSALS = [null, 'cell-boundary', 'profile', 'source'];
+const EDIT_REFUSALS = [null, 'cell-boundary', 'profile', 'source', 'caption', 'problem'];
 // litryn_publishing_tree_refusal, in value order.
 const TREE_REFUSALS = [
     null,

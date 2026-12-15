@@ -137,7 +137,7 @@ const render = async (extra = {}) => {
         document: snapshot.document,
         revision: snapshot.revision,
         sections: true,
-        viewport: [0, 52],
+        viewport: 52,
         ...extra,
     });
     if (r.status) throw Error(`render refused: ${JSON.stringify(r)}`);
