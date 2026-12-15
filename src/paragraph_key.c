@@ -180,8 +180,76 @@ static litryn_result close_span(key_writer *w, litryn_vector *spans)
     return LITRYN_OK;
 }
 
+/* A paragraph's styled ranges in its input key: the first of each distinct style is written whole
+ * after a zero, and each later equal one as its number plus one. The numbers follow from the bytes
+ * alone (a context is one style), so equal inputs still have equal keys and different inputs
+ * different ones. Most of a paragraph's ranges share a few styles, which were most of a store's
+ * key bytes. */
+#define STYLE_NAMES 64
+
+typedef struct style_names
+{
+    litryn_vector bytes; /* The styles numbered so far, end to end. */
+    size_t ends[STYLE_NAMES];
+    size_t count;
+    size_t context, number; /* The context last written and its style's number; SIZE_MAX none. */
+} style_names;
+
+static litryn_result named_style(key_writer *w, style_names *names,
+                                 const litryn_typography_result *t, size_t context,
+                                 litryn_typesetting_key k)
+{
+    if (!names)
+    {
+        return style(w, t, k);
+    }
+    if (context == names->context)
+    {
+        N(names->number + 1);
+        return LITRYN_OK;
+    }
+    const size_t at = names->bytes.length;
+    key_writer own; /* Not cleared: its buffer is written before it is read. */
+    own.v = &names->bytes;
+    own.cap = SIZE_MAX;
+    own.n = 0;
+    TRY(style(&own, t, k));
+    TRY(flush(&own));
+    const unsigned char *bytes = names->bytes.data;
+    const size_t length = names->bytes.length - at;
+    size_t start = 0;
+    for (size_t i = 0; i < names->count; ++i)
+    {
+        if (names->ends[i] - start == length && !memcmp(bytes + start, bytes + at, length))
+        {
+            names->bytes.length = at;
+            names->context = context;
+            names->number = i;
+            N(i + 1);
+            return LITRYN_OK;
+        }
+        start = names->ends[i];
+    }
+    N(0);
+    TRY(put_bytes(w, bytes + at, length));
+    if (names->count < STYLE_NAMES)
+    {
+        names->ends[names->count] = names->bytes.length;
+        names->number = names->count++;
+        names->context = context;
+    }
+    else
+    {
+        names->bytes.length = at;
+        names->context = SIZE_MAX;
+    }
+    return LITRYN_OK;
+}
+
 static litryn_result input_key(key_writer *w, const litryn_linebreak_result *input, size_t pi,
-                               const litryn_composition_spec *defaults, litryn_vector *spans)
+                               const litryn_composition_spec *defaults,
+                               const litryn_protrusion_tables *tables, litryn_vector *spans,
+                               style_names *names)
 {
     litryn_linebreak_view breaks;
     litryn_typesetting_view text;
@@ -202,7 +270,9 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
     }
     N(p->policy);
     N(p->base_level);
-    N(ip->kind);
+    /* Its kind, and a caption's placement of its one line (litryn_text_paragraph), which its
+     * lines' places read. */
+    N((litryn_u64)ip->kind | (litryn_u64)ip->lone_placement << 16);
     const litryn_composition_spec *composition =
         ip->paragraph_composition.present ? &ip->paragraph_composition : defaults;
     N(composition != NULL);
@@ -213,7 +283,27 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
         N(composition->placement);
         N(composition->hyphenation);
         N(composition->direction);
-        N(composition->protrusion);
+        /* Its `protrusion-amounts` table, whole, where it has one; a key without one is as it
+         * always was. */
+        N((litryn_u64)composition->protrusion | (composition->protrusion_amounts ? 2u : 0u));
+        if (composition->protrusion_amounts)
+        {
+            const litryn_protrusion_amount *amounts = NULL;
+            size_t count = 0;
+            if (!litryn_protrusion_find(litryn_typography_protrusion_tables(items.typography),
+                                        composition->protrusion_amounts, &amounts, &count) &&
+                !litryn_protrusion_find(tables, composition->protrusion_amounts, &amounts, &count))
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            N(count);
+            for (size_t i = 0; i < count; ++i)
+            {
+                N(amounts[i].scalar);
+                N(amounts[i].left);
+                N(amounts[i].right);
+            }
+        }
         N(LITRYN_RANGE_STRETCH(composition->word_spacing));
         N(LITRYN_RANGE_SHRINK(composition->word_spacing));
         N(LITRYN_RANGE_STRETCH(composition->glyph_scaling));
@@ -359,7 +449,7 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
                 N(m->logical_length);
             }
             N(m->role);
-            TRY(style(w, items.typography, context_key(c->values)));
+            TRY(named_style(w, names, items.typography, m->context, context_key(c->values)));
             const litryn_typography_context *twin =
                 lined && c->first_line
                     ? litryn_typography_context_at(items.typography, c->first_line - 1)
@@ -370,7 +460,8 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
             }
             if (twin)
             {
-                TRY(style(w, items.typography, context_key(twin->values)));
+                TRY(named_style(w, names, items.typography, c->first_line - 1,
+                                context_key(twin->values)));
             }
             N(c->values->decoration);
             N(c->nobreak); /* \\nobreak removes break opportunities. */
@@ -410,18 +501,23 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
 
 litryn_result litryn_paragraph_input_key(litryn_vector *v, size_t cap,
                                          const litryn_linebreak_result *input, size_t pi,
-                                         const litryn_composition_spec *defaults)
+                                         const litryn_composition_spec *defaults,
+                                         const litryn_protrusion_tables *tables)
 {
     key_writer w = {.v = v, .cap = cap};
-    TRY(input_key(&w, input, pi, defaults, NULL));
-    return flush(&w);
+    style_names names = {.context = SIZE_MAX, .number = SIZE_MAX};
+    TRY(litryn_vector_init(&names.bytes, v->allocator, 1, 1));
+    litryn_result r = input_key(&w, input, pi, defaults, tables, NULL, &names);
+    litryn_vector_destroy(&names.bytes);
+    return r == LITRYN_OK ? flush(&w) : r;
 }
 
 litryn_result litryn_paragraph_resume_key(litryn_vector *v, litryn_vector *spans,
                                           const litryn_linebreak_result *input, size_t pi,
-                                          const litryn_composition_spec *defaults)
+                                          const litryn_composition_spec *defaults,
+                                          const litryn_protrusion_tables *tables)
 {
     key_writer w = {.v = v, .cap = SIZE_MAX};
-    TRY(input_key(&w, input, pi, defaults, spans));
+    TRY(input_key(&w, input, pi, defaults, tables, spans, NULL));
     return flush(&w);
 }

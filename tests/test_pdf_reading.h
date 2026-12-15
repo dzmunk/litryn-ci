@@ -5,11 +5,33 @@
 #ifndef LITRYN_TEST_PDF_READING_H
 #define LITRYN_TEST_PDF_READING_H
 
+/* The first group scope at or after `from` that writes a transform, and its matrix. A scope may
+ * name its figure or object in text (`data-figure`, `data-object`, `data-free`) before it. */
+static const unsigned char *scope_matrix(const unsigned char *from, const unsigned char *end,
+                                         double m[6])
+{
+    static const char open[] = "<g data-scope=\"1\"";
+    for (const unsigned char *at = from; at && at < end;)
+    {
+        at = find_in(at, (size_t)(end - at), open);
+        const unsigned char *close = at ? memchr(at, '>', (size_t)(end - at)) : NULL;
+        const unsigned char *matrix =
+            close ? find_in(at, (size_t)(close - at), " transform=\"matrix(") : NULL;
+        if (matrix && sscanf((const char *)matrix, " transform=\"matrix(%lf %lf %lf %lf %lf %lf)\"",
+                             &m[0], &m[1], &m[2], &m[3], &m[4], &m[5]) == 6)
+        {
+            return at;
+        }
+        at = at ? at + 1 : NULL;
+    }
+    return NULL;
+}
+
 static bool tool_available(const char *name, const char *probe)
 {
     char command[256];
     snprintf(command, sizeof(command), "%s > /dev/null 2>&1", probe);
-    if (system(command) == 0)
+    if (run(command) == 0)
     {
         return true;
     }
@@ -25,14 +47,31 @@ static bool tool_read(const char *tool, const char *flags, const char *name, byt
     snprintf(command, sizeof(command), "%s %s '%s/%s.pdf' > '%s' 2>/dev/null", tool, flags, work,
              name, path);
     CHECK(run(command) == 0);
-    return read_file(path, out);
+    if (!read_file(path, out))
+    {
+        return false;
+    }
+    /* Lines as LF alone: a Windows program prints CRLF. */
+    size_t kept = 0;
+    for (size_t k = 0; k < out->length; ++k)
+    {
+        if (out->data[k] != '\r' || k + 1 == out->length || out->data[k + 1] != '\n')
+        {
+            out->data[kept++] = out->data[k];
+        }
+    }
+    out->length = kept;
+    out->data[kept] = 0;
+    return true;
 }
 
 static bool pdftotext_read(const char *flags, const char *name, bytes *out)
 {
     char command[2048], path[1024];
     snprintf(path, sizeof(path), "%s/%s.txt", work, name);
-    snprintf(command, sizeof(command), "pdftotext %s '%s/%s.pdf' '%s'", flags, work, name, path);
+    /* Lines end in LF on every system (Poppler's default on Windows is CRLF). */
+    snprintf(command, sizeof(command), "pdftotext -eol unix %s '%s/%s.pdf' '%s'", flags, work, name,
+             path);
     CHECK(run(command) == 0);
     return read_file(path, out);
 }
@@ -138,15 +177,15 @@ static size_t glyph_uses(const char *body, const char *name)
     return uses;
 }
 
-/* One drawn glyph of an SVG proof (text_svg's data-draw): its glyph, block origin, materialized
+/* One drawn glyph of an SVG proof (text_svg's data-draw): its glyph, origin, materialized
  * size and exact size, and its cluster's logical start. */
 typedef struct drawn_glyph
 {
     unsigned long long glyph, logical, size_numerator, size_denominator;
-    long long block, materialized;
+    long long inline_at, block, materialized;
 } drawn_glyph;
 
-/* The glyphs of a one-line SVG proof, in drawing order; SIZE_MAX when none could be read. */
+/* The glyphs of an SVG proof, in drawing order; SIZE_MAX when none could be read. */
 static size_t drawn_glyphs(const bytes *svg, drawn_glyph *out, size_t capacity)
 {
     size_t count = 0;
@@ -154,12 +193,11 @@ static size_t drawn_glyphs(const bytes *svg, drawn_glyph *out, size_t capacity)
          (at = find_in(at, svg->length - (size_t)(at - svg->data), "data-draw=\"3 ")) != NULL; ++at)
     {
         unsigned long long line, face, upem, sn, sd, cluster, length;
-        long long inline_origin;
         drawn_glyph g;
         if (count == capacity ||
             sscanf((const char *)at + 12,
                    "%llu %llu %llu %lld %lld %lld %llu %llu %llu %llu %llu %llu %llu %llu", &line,
-                   &face, &g.glyph, &inline_origin, &g.block, &g.materialized, &g.size_numerator,
+                   &face, &g.glyph, &g.inline_at, &g.block, &g.materialized, &g.size_numerator,
                    &g.size_denominator, &upem, &sn, &sd, &cluster, &g.logical, &length) != 14)
         {
             return SIZE_MAX;
@@ -277,6 +315,66 @@ static bool math_script_evidence(void)
     return true;
 }
 
+/* Inline maths of any length is set: 800 equal terms, several times the extent of a part that
+ * cannot break, each line's glyphs where the second line's stand, and the last term's rule with its
+ * fraction. */
+static bool math_long_evidence(void)
+{
+    enum
+    {
+        TERMS = 800,
+        CAP = 4 * TERMS
+    };
+
+    static char source[4 * TERMS + 256];
+    static drawn_glyph g[CAP];
+    char extra[1200];
+    snprintf(
+        extra, sizeof(extra),
+        "--format svg --math-font '%s/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'",
+        root);
+    size_t length =
+        (size_t)snprintf(source, sizeof(source), "\\paginate(t, width: 6in, height: 30in){Set \\(");
+    for (int t = 0; t < TERMS; ++t)
+    {
+        length += (size_t)snprintf(source + length, sizeof(source) - length, "x + ");
+    }
+    snprintf(source + length, sizeof(source) - length, "\\frac{a}{b}\\)}\n");
+    bytes svg = {0};
+    CHECK(output_of(source, "maths-long", ".svg", extra, &svg));
+    const size_t n = drawn_glyphs(&svg, g, CAP);
+    CHECK(n != SIZE_MAX);
+    size_t second = 0, lines = 1, equal = 0;
+    while (second < n && g[second].block == g[0].block)
+    {
+        ++second;
+    }
+    for (size_t i = second, start = second; i < n; ++i)
+    {
+        if (g[i].block > g[start].block && g[i].logical > g[start].logical + 3)
+        {
+            start = i;
+            ++lines;
+        }
+        const size_t k = second + (i - start);
+        if (g[i].glyph == g[k].glyph && g[i].block == g[start].block)
+        {
+            CHECK(close_to((double)g[i].inline_at, (double)g[k].inline_at, 2));
+            ++equal;
+        }
+    }
+    CHECK(lines > 20 && equal > 2 * (TERMS - 60));
+    const unsigned char *rule = find_in(svg.data, svg.length, "data-rule=\"");
+    long long from = 0, to = 0, top = 0, bottom = 0;
+    CHECK(rule && sscanf((const char *)rule + 11, "%*s %*s %*s %lld %lld %lld %lld", &from, &top,
+                         &to, &bottom) == 4);
+    bytes_free(&svg);
+    const drawn_glyph *under = &g[n - 1], *over = &g[n - 2];
+    CHECK(from <= over->inline_at && over->inline_at < to && from <= under->inline_at &&
+          under->inline_at < to && over->block < top && bottom < under->block);
+    return true;
+}
+
 static bool math_evidence(void)
 {
     enum
@@ -361,6 +459,18 @@ static bool math_evidence(void)
     CHECK(
         read_file(path, &message) &&
         strstr((const char *)message.data, "missing font: the maths face needs no-such-face.otf"));
+    bytes_free(&message);
+    /* A part that cannot break, past its extent: refused at the maths (3203). */
+    char wide[1100];
+    size_t length =
+        (size_t)snprintf(wide, sizeof(wide), "\\paginate(t, width: 4in, height: 8in){Set \\(");
+    memset(wide + length, 'x', 1000);
+    snprintf(wide + length + 1000, sizeof(wide) - length - 1000, "\\) here.}\n");
+    CHECK(compile_as(wide, "maths-wide", ".pdf", extra) == 3);
+    snprintf(path, sizeof(path), "%s/maths-wide.err", work);
+    CHECK(read_file(path, &message) &&
+          strstr((const char *)message.data,
+                 "maths-wide.litryn:1:43: this maths has a part too large to place"));
     bytes_free(&message);
     /* A character the maths face has no glyph for: refused at the maths (3153). */
     CHECK(compile_as("\\paginate(t, width: 4in, height: 3in){Set \\(x + \xe4\xb8\xad\\) here.}\n",
@@ -1034,7 +1144,7 @@ static bool page_label_evidence(void)
     static const char source[] =
         "\\document(width:4in,height:4in,decorations:[folio])\n"
         "\\artwork(folio){\\frame(n,x:0.5in,y:3.5in,width:3in,height:0.4in){"
-        "Folio \\page-number{} of \\page-count{}}}\n"
+        "Folio \\page-number() of \\page-count()}}\n"
         "\\page(cover,numbering:none)\n"
         "\\paginate(front,numbering:roman){Preface.}\n"
         "\\paginate(body,start:1,numbering:\"x-{n}\"){Body.}\n";
@@ -1549,8 +1659,8 @@ static bool text_scope_evidence(void)
     CHECK(output_of(WORD_FRAME("(rotation:-90deg,origin:(x:1in,y:1in))"), "scope-turned", ".pdf",
                     "", &pdf));
     bytes_free(&pdf);
-    /* Under opacity the outlines are in a transparency form, and the text stays on the page, inside
-     * the clip of its scope, so no form has to be opened to find it. */
+    /* Under opacity the glyphs are text in the transparency form, marked there, which the
+     * page draws inside the clip of its scope. */
     CHECK(output_of(WORD_FRAME("(opacity:50%,clip:\\rectangle(x:1in,y:1in,width:1in,"
                                "height:1in))"),
                     "scope-clipped", ".pdf", "", &pdf));
@@ -1558,12 +1668,10 @@ static bool text_scope_evidence(void)
     size_t page_length, form_length;
     CHECK(pdf_page_stream(&pdf, 0, &page, &page_length));
     CHECK(pdf_form_stream(&pdf, 0, &form, &form_length));
-    CHECK(!find_in(form, form_length, "BT\n"));
-    const unsigned char *text = find_in(page, page_length, "BT\n");
-    CHECK(text);
-    /* Two clips: the one before the form that paints, and the one the text replays. */
-    CHECK(count_in(page, (size_t)(text - page), "W n\n") == 2);
-    CHECK(count_in(page, page_length, "/T0 1 Tf") == 1);
+    CHECK(find_in(form, form_length, "/P << /MCID 0 >> BDC\nq\n/ov gs\nBT\n/F0 "));
+    CHECK(!find_in(page, page_length, "BT\n"));
+    const unsigned char *drawn = find_in(page, page_length, "/f0 Do");
+    CHECK(drawn && count_in(page, (size_t)(drawn - page), "W n\n") == 1);
     bytes_free(&pdf);
     /* Fully transparent: nothing shows, and nothing is offered. */
     CHECK(output_of(WORD_FRAME("(opacity:0%)"), "scope-clear", ".pdf", "", &pdf));
@@ -1606,8 +1714,8 @@ static bool repeated_furniture_evidence(void)
         "\\frame(g,x:1in,y:2in,width:4in,height:1in)\n"
         "}\n"
         "\\story(s,through:[f,g]){Body words on the first "
-        "page.\\newline{}\\newline{}\\newline{}\\newline{}\\newline{}\\newline{}\\newline{}"
-        "\\newline{}\\newline{}Body words on the second page.}\n";
+        "page.\\newline()\\newline()\\newline()\\newline()\\newline()\\newline()\\newline()"
+        "\\newline()\\newline()Body words on the second page.}\n";
     bytes pdf = {0};
     CHECK(output_of(source, "furniture", ".pdf", "", &pdf));
     bytes_free(&pdf);
@@ -1677,8 +1785,8 @@ static size_t annotations_of(const bytes *pdf, annotation *out, size_t capacity)
            "Some words before " \
            "\\link(\"https://example.org/a b(c)é\"){a link whose words run across the " \
            "wrapped line of this frame} and after. See \\link(far){the far part}" reference \
-           ".\\newline{}\\newline{}\\newline{}\\newline{}\\newline{}\\newline{}\\newline{}" \
-           "\\newline{}\\newline{}\\newline{}\\newline{}\\newline{}\n\n" \
+           ".\\newline()\\newline()\\newline()\\newline()\\newline()\\newline()\\newline()" \
+           "\\newline()\\newline()\\newline()\\newline()\\newline()\n\n" \
            "\\heading(far,level:2){Far heading}\n\n" \
            "Closing words.}}\n" \
            "\\page(p,width:6in,height:9in){\\frame(f,x:1in,y:1in,width:2.5in," \
@@ -2281,7 +2389,7 @@ static bool note_span_evidence(void)
                     "notes-spans", ".pdf", extra, &pdf));
     CHECK(count(&pdf, "/S /Note ") == 2 && count(&pdf, "/S /Span ") == 3);
     CHECK(count(&pdf, "/S /Span /P ") == 3 && count(&pdf, "/Lang (de) ") == 2 &&
-          count(&pdf, "/Lang (en-us) /K") == 1);
+          count(&pdf, "/Lang (en-us) /Pg ") == 1);
     const unsigned char *page;
     size_t page_length;
     CHECK(pdf_page_stream(&pdf, 0, &page, &page_length) && balanced(page, page_length));
@@ -2830,12 +2938,13 @@ static bool tagged_edge_evidence(void)
     "width:4in,height:5in)}}\n"
     bytes pdf = {0};
     CHECK(output_of(FADED_FIGURE("A faded square"), "tag-faded", ".pdf", "", &pdf));
-    /* The image paints inside the form, so its reader needs the form as well as the page. */
+    /* The image and the text paint inside the form, so their reader needs the form as well as
+     * the page: the paragraph before, the figure, its caption and the paragraph after. */
     const unsigned char *form;
     size_t form_length;
     CHECK(pdf_form_stream(&pdf, 0, &form, &form_length));
-    CHECK(find_in(form, form_length, "/Figure << /MCID 0 >> BDC"));
-    CHECK(count(&pdf, "/Stm ") == 1);
+    CHECK(find_in(form, form_length, "/Figure << /MCID 1 >> BDC"));
+    CHECK(count(&pdf, "/Stm ") == 4);
     CHECK(count(&pdf, "/StructParents 1 ") == 1); /* One page, so the form holds key one. */
     bytes_free(&pdf);
     /* Written as empty, the description says the figure is decoration; its caption is not. */
@@ -3198,12 +3307,9 @@ static bool natural_size_objects(void)
     }
     /* The artwork's box is 1.25in wide (its rectangle from 0.25in to 1.25in), set at the column's
      * end: its origin 3.25in from the page's left edge. */
-    const unsigned char *scope = find_in(svg.data, svg.length, "<g data-scope=\"1\" transform=");
-    double a, b, c, d, e, f;
-    CHECK(scope && sscanf((const char *)scope,
-                          "<g data-scope=\"1\" transform=\"matrix(%lf %lf %lf %lf %lf %lf", &a, &b,
-                          &c, &d, &e, &f) == 6);
-    CHECK(e > 3.249 && e < 3.251);
+    double m[6];
+    CHECK(scope_matrix(svg.data, svg.data + svg.length, m));
+    CHECK(m[4] > 3.249 && m[4] < 3.251);
     bytes_free(&svg);
     bytes pdf = {0};
     CHECK(output_of(source, "natural-sizes", ".pdf", "", &pdf));
@@ -3510,11 +3616,14 @@ static bool object_painted_at(const bytes *svg, double at[2])
     {
         return sscanf((const char *)picture, "<image x=\"%lf\" y=\"%lf\"", &at[0], &at[1]) == 2;
     }
-    const unsigned char *scope = find_in(svg->data, svg->length, "<g data-scope=\"1\" transform=");
-    double m[4];
-    return scope && sscanf((const char *)scope,
-                           "<g data-scope=\"1\" transform=\"matrix(%lf %lf %lf %lf %lf %lf)\"",
-                           &m[0], &m[1], &m[2], &m[3], &at[0], &at[1]) == 6;
+    double m[6];
+    if (!scope_matrix(svg->data, svg->data + svg->length, m))
+    {
+        return false;
+    }
+    at[0] = m[4];
+    at[1] = m[5];
+    return true;
 }
 
 /* Every glyph drawn, in order: its `<use href` element up to its end. */
@@ -3739,11 +3848,11 @@ static bool nudged_tables(void)
         char plain[2048], nudged[2048], name[64];
         const char *at = strchr(cases[i].body, '@');
         snprintf(plain, sizeof(plain),
-                 "\\paginate(t, width: 5in, height: 4in, columns: %s, margin: "
+                 "\\paginate(t, width: 5in, height: 4.5in, columns: %s, margin: "
                  "1in){A.\n\n%.*s%s\n\nB.}\n",
                  i == 1 ? "2" : "1", (int)(at - cases[i].body), cases[i].body, at + 1);
         snprintf(nudged, sizeof(nudged),
-                 "\\paginate(t, width: 5in, height: 4in, columns: %s, margin: 1in){A.\n\n%.*sx: "
+                 "\\paginate(t, width: 5in, height: 4.5in, columns: %s, margin: 1in){A.\n\n%.*sx: "
                  "0.125in, y: -0.0625in, %s\n\nB.}\n",
                  i == 1 ? "2" : "1", (int)(at - cases[i].body), cases[i].body, at + 1);
         bytes a = {0}, b = {0};
@@ -3823,16 +3932,16 @@ static bool turned_images(const bytes *svg, double place[3][2], double turn[3][4
         {
             --opened;
         }
+        /* The nearest scope before it that writes its turn. */
         const unsigned char *scope = opened;
-        while (scope > svg->data && memcmp(scope, "<g data-scope=\"1\" transform=", 28))
+        double x = 0, y = 0, m[6] = {0};
+        while (scope > svg->data && (memcmp(scope, "<g data-scope=\"1\"", 17) ||
+                                     scope_matrix(scope, opened, m) != scope))
         {
             --scope;
         }
-        double x = 0, y = 0, m[6] = {0};
+        CHECK(scope > svg->data);
         CHECK(sscanf((const char *)opened, "<image x=\"%lf\" y=\"%lf\"", &x, &y) == 2);
-        CHECK(sscanf((const char *)scope,
-                     "<g data-scope=\"1\" transform=\"matrix(%lf %lf %lf %lf %lf %lf)\"", &m[0],
-                     &m[1], &m[2], &m[3], &m[4], &m[5]) == 6);
         place[k][0] = m[0] * x + m[2] * y + m[4];
         place[k][1] = m[1] * x + m[3] * y + m[5];
         memcpy(turn[k], m, sizeof(turn[k]));
@@ -3995,6 +4104,29 @@ static bool objects_in_any_text(void)
     return true;
 }
 
+/* How many glyphs a PDF's pages show: the two-byte codes of their TJ arrays' strings. */
+static size_t shown_codes(const bytes *pdf)
+{
+    size_t n = 0;
+    for (size_t p = 0; p < count(pdf, "/Type /Page "); ++p)
+    {
+        const unsigned char *page;
+        size_t page_length;
+        if (!pdf_page_stream(pdf, p, &page, &page_length))
+        {
+            return 0;
+        }
+        bool array = false, string = false;
+        for (size_t k = 0; k < page_length; ++k)
+        {
+            array = page[k] == '[' ? true : page[k] == ']' ? false : array;
+            string = page[k] == '<' ? array : page[k] == '>' ? false : string;
+            n += string && page[k] != '<';
+        }
+    }
+    return n / 4;
+}
+
 /* An object in its line with alternative text (LANGUAGE §5) is a Figure read among its
  * paragraph's text, with its own /Alt and a Layout /BBox where it paints, its picture and its
  * U+FFFC its marked content: a group, a bare image, an artwork's use, one in a link (the Link's
@@ -4023,7 +4155,7 @@ static bool objects_in_text_tagged(void)
     CHECK(output_of(named, "in-text-tagged", ".pdf", "--evaluate", &pdf));
     CHECK(output_of(unnamed, "in-text-untagged", ".pdf", "--evaluate", &plain));
     CHECK(count(&pdf, "/S /Figure") == 7 && count(&plain, "/S /Figure") == 0);
-    /* Each its picture's paint and its U+FFFC in the text layer, on the second page too. */
+    /* Each its picture's paint and its U+FFFC in the text, on the second page too. */
     CHECK(count(&pdf, "/Figure << /MCID") == 14 && count(&plain, "/Figure << /MCID") == 0);
     CHECK(count(&pdf, "/O /Layout /BBox") == 7 && count(&pdf, "/Type /Page ") == 2);
     static const char *const alts[] = {"M", "Can", "Grad", "Linked", "Margin", "Made", "Later"};
@@ -4053,9 +4185,9 @@ static bool objects_in_text_tagged(void)
         const unsigned char *s_at = find_in(owner, pdf.length - (size_t)(owner - pdf.data), "/S /");
         CHECK(s_at && !memcmp(s_at, role, strlen(role)));
     }
-    /* The same words in the text layer, the same paint. */
+    /* The same words in the text, the same paint. */
     CHECK(count(&pdf, "/S /P ") == count(&plain, "/S /P ") &&
-          count(&pdf, " Tj\n") == count(&plain, " Tj\n"));
+          shown_codes(&pdf) == shown_codes(&plain));
     bytes_free(&pdf);
     bytes_free(&plain);
     puts(
@@ -4639,16 +4771,16 @@ static bool margin_notes_in_lines(void)
     "\\group(width:0.5in,height:0.25in,fit:stretch,anchor:outside){\\image(\"resources/" \
     "gradient.png\")}"
     bytes plain = {0}, own = {0}, first = {0}, third = {0};
-    CHECK(output_of(LINE_PAGE "Words before.\n\nOne\\newline{}Two\\newline{}Three more.}\n",
+    CHECK(output_of(LINE_PAGE "Words before.\n\nOne\\newline()Two\\newline()Three more.}\n",
                     "line-note-none", ".svg", "--format svg", &plain));
     /* Beside the line after it, on lines of its own; beside its own line, the same line. */
     CHECK(output_of(LINE_PAGE "Words before.\n\n" LINE_NOTE
-                              "\n\nOne\\newline{}Two\\newline{}Three more.}\n",
+                              "\n\nOne\\newline()Two\\newline()Three more.}\n",
                     "line-note-own", ".svg", "--format svg", &own));
     CHECK(output_of(LINE_PAGE "Words before.\n\nOne" LINE_NOTE
-                              "\\newline{}Two\\newline{}Three more.}\n",
+                              "\\newline()Two\\newline()Three more.}\n",
                     "line-note-first", ".svg", "--format svg", &first));
-    CHECK(output_of(LINE_PAGE "Words before.\n\nOne\\newline{}Two\\newline{}Three" LINE_NOTE
+    CHECK(output_of(LINE_PAGE "Words before.\n\nOne\\newline()Two\\newline()Three" LINE_NOTE
                               " more.}\n",
                     "line-note-third", ".svg", "--format svg", &third));
     double x0, y0, x1, y1, x3, y3;
@@ -4664,7 +4796,7 @@ static bool margin_notes_in_lines(void)
         CHECK(output_of(LINE_PAGE
                         "Words before.\n\nOne\\figure(anchor:outside){"
                         "\\group(width:0.5in,height:0.25in,fit:stretch){\\image(\"resources/"
-                        "gradient.png\")}}\\newline{}Two\\newline{}Three more.}\n",
+                        "gradient.png\")}}\\newline()Two\\newline()Three more.}\n",
                         "line-note-figure", ".svg", "--format svg", &figure));
         double xf, yf;
         CHECK(image_at(&figure, figure.data, &xf, &yf) && xf > x1 - 0.000001 &&
@@ -4713,7 +4845,7 @@ static bool margin_notes_in_lines(void)
     {
         bytes two = {0};
         CHECK(output_of(LINE_PAGE "Words before.\n\nOne" LINE_NOTE LINE_NOTE
-                                  "\\newline{}Two\\newline{}Three more.}\n",
+                                  "\\newline()Two\\newline()Three more.}\n",
                         "line-note-two", ".svg", "--format svg", &two));
         double xa, ya, xb, yb;
         const unsigned char *a = image_at(&two, two.data, &xa, &ya);
@@ -4730,7 +4862,7 @@ static bool margin_notes_in_lines(void)
     {
         bytes svg = {0};
         CHECK(output_of("\\document(binding:left,first-page:left)\n" LINE_PAGE
-                        "Words before.\n\nOne\\newline{}Two" LINE_NOTE " more.}\n",
+                        "Words before.\n\nOne\\newline()Two" LINE_NOTE " more.}\n",
                         "line-note-left-page", ".svg", "--format svg", &svg));
         double x, y;
         CHECK(image_at(&svg, svg.data, &x, &y) && x < 0.75 - 0.5);
@@ -4739,7 +4871,7 @@ static bool margin_notes_in_lines(void)
     /* Taller than the page allows below its line: refused at the note. */
     {
         static const char refused[] =
-            LINE_PAGE "Words before.\n\nOne\\newline{}Two\\newline{}Three\\group(width:0.5in,"
+            LINE_PAGE "Words before.\n\nOne\\newline()Two\\newline()Three\\group(width:0.5in,"
                       "height:3in,anchor:outside){\\image(\"resources/gradient.png\")} more.}\n";
         CHECK(compile_as(refused, "line-note-refused", ".pdf", "") != 0);
         char err[1024];
@@ -4754,6 +4886,150 @@ static bool margin_notes_in_lines(void)
 #undef LINE_PAGE
     puts("PASS a margin note in a line stands beside it, moving no text, stacked, on its page's "
          "outside; refused at the note where it cannot stand");
+    return true;
+}
+
+/* A free object (`anchor: free`, LANGUAGE "Anchored objects") stands its top left at the left
+ * edge of its anchor line's column and that line's top, moved by its `x` and `y`, and moves no
+ * text: on lines of its own and first in its paragraph it stands by the paragraph's first line,
+ * written after text by the line holding it, in a second column by that column's edge; a wrap,
+ * written, moves the text round where it stands. */
+static bool free_objects(void)
+{
+#define FREE_PAGE "\\paginate(t,width:5in,height:4in,margin:0.75in){"
+#define FREE_TEXT "One\\newline()Two\\newline()Three more.}\n"
+#define FREE_OBJECT(place) \
+    "\\group(width:0.5in,height:0.25in,fit:stretch,anchor:free" place "){\\image(\"resources/" \
+    "gradient.png\")}"
+    bytes plain = {0}, own = {0}, first = {0}, second = {0}, moved = {0};
+    CHECK(output_of(FREE_PAGE "Words before.\n\n" FREE_TEXT, "free-none", ".svg", "--format svg",
+                    &plain));
+    CHECK(output_of(FREE_PAGE "Words before.\n\n" FREE_OBJECT("") "\n\n" FREE_TEXT, "free-own",
+                    ".svg", "--format svg", &own));
+    CHECK(output_of(FREE_PAGE "Words before.\n\n" FREE_OBJECT("") FREE_TEXT, "free-first", ".svg",
+                    "--format svg", &first));
+    CHECK(output_of(
+        FREE_PAGE "Words before.\n\nOne\\newline()" FREE_OBJECT("") "Two\\newline()Three more.}\n",
+        "free-second", ".svg", "--format svg", &second));
+    CHECK(output_of(FREE_PAGE "Words before.\n\n" FREE_OBJECT(",x:1.5in,y:-0.125in") FREE_TEXT,
+                    "free-moved", ".svg", "--format svg", &moved));
+    double x0, y0, x1, y1, x2, y2, xm, ym;
+    CHECK(image_at(&own, own.data, &x0, &y0) && image_at(&first, first.data, &x1, &y1) &&
+          image_at(&second, second.data, &x2, &y2) && image_at(&moved, moved.data, &xm, &ym));
+    /* At the column's left edge, by the line "One", below the line before it. */
+    CHECK(x0 > 0.75 - 0.000001 && x0 < 0.75 + 0.000001 && y0 > 0.75 + 0.1);
+    CHECK(x1 > x0 - 0.000001 && x1 < x0 + 0.000001 && y1 > y0 - 0.000001 && y1 < y0 + 0.000001);
+    CHECK(xm > x0 + 1.5 - 0.000001 && xm < x0 + 1.5 + 0.000001 && ym > y0 - 0.125 - 0.000001 &&
+          ym < y0 - 0.125 + 0.000001);
+    /* No text moves: every glyph where it stands without one (an object in its line adds its
+     * cell's glyph). */
+    CHECK(same_glyph_places(&plain, &own, 0) && same_glyph_places(&plain, &first, 0) &&
+          same_glyph_places(&plain, &moved, 0) && same_glyph_places(&plain, &second, 1));
+    /* Written after text, by the line holding it: one line pitch below the first line's. */
+    double baselines[8];
+    size_t lines = 0;
+    for (const unsigned char *g = plain.data; lines < 8;)
+    {
+        double y;
+        if (!glyph_baseline(&plain, g, &y))
+        {
+            break;
+        }
+        if (!lines || y > baselines[lines - 1] + 0.000001)
+        {
+            baselines[lines++] = y;
+        }
+        g = find_in(g, plain.length - (size_t)(g - plain.data), "transform=\"matrix(") + 1;
+    }
+    CHECK(lines == 4);
+    const double pitch = baselines[2] - baselines[1];
+    CHECK(x2 > x0 - 0.000001 && x2 < x0 + 0.000001 && y2 > y0 + pitch - 0.000001 &&
+          y2 < y0 + pitch + 0.000001);
+    bytes_free(&own);
+    bytes_free(&first);
+    bytes_free(&second);
+    bytes_free(&moved);
+    /* In a second column, from that column's left edge: 0.75in + 1.5in + 0.5in. */
+    {
+        bytes columns = {0};
+        CHECK(output_of("\\paginate(t,width:5in,height:4in,margin:0.75in,columns:2,gutter:0.5in){"
+                        "Words before.\\break(column)" FREE_OBJECT("") "Two more.}\n",
+                        "free-column", ".svg", "--format svg", &columns));
+        double x, y;
+        CHECK(image_at(&columns, columns.data, &x, &y) && x > 2.75 - 0.000001 &&
+              x < 2.75 + 0.000001 && y > 0.75 - 0.000001 && y < 0.75 + 0.000001);
+        bytes_free(&columns);
+    }
+    /* With a wrap, the text goes round it where it stands; without, it stands in front. */
+    {
+        bytes wrapped = {0};
+        CHECK(output_of(FREE_PAGE "Words before.\n\n" FREE_OBJECT(",wrap:bounds") FREE_TEXT,
+                        "free-wrap", ".svg", "--format svg", &wrapped));
+        CHECK(!same_glyph_places(&plain, &wrapped, 0));
+        bytes_free(&wrapped);
+    }
+    /* Written last in its text, by its own line: an empty text's column top. */
+    {
+        bytes alone = {0};
+        CHECK(output_of(FREE_PAGE FREE_OBJECT(",x:0.25in,y:0.5in") "}\n", "free-alone", ".svg",
+                        "--format svg", &alone));
+        double x, y;
+        CHECK(image_at(&alone, alone.data, &x, &y) && x > 1 - 0.000001 && x < 1 + 0.000001 &&
+              y > 1.25 - 0.000001 && y < 1.25 + 0.000001);
+        bytes_free(&alone);
+    }
+    bytes_free(&plain);
+#undef FREE_OBJECT
+#undef FREE_TEXT
+#undef FREE_PAGE
+    puts("PASS a free object stands from its anchor line's column edge and top, moved by x and y, "
+         "moving no text but by its wrap");
+    return true;
+}
+
+/* Each object written in text is painted named for the editor (`data-object`, its story and index
+ * among the story's figures), and a free one with what Select may do with it (`data-free`): size a
+ * shape drawn directly, an image, a use and a group, whose own options size what they draw; only
+ * move a path, which its points do. One in its line is named but not free. A group fitting a use
+ * scales it into its box as a page's group does (LANGUAGE "Figures"): the 3 mm artwork stretched
+ * to 1 in by 0.25 in. */
+static bool free_objects_named(void)
+{
+    static const char document[] =
+        "\\artwork(pic){\\rectangle(width: 3mm, height: 3mm, fill: black)}\n"
+        "\\paginate(t,width:5in,height:4in,margin:0.75in){"
+        "\\rectangle(anchor: free, width: 1in, height: 0.5in, fill: black)"
+        "\\group(anchor: free, x: 1in){\\rectangle(width: 1in, height: 0.5in, fill: black)}"
+        "\\pic(anchor: free, x: 2in)"
+        "\\path(anchor: free, y: 1in, stroke: black){\\to(x: 1in, y: 0.5in)}"
+        "\\image(\"resources/gradient.png\", anchor: free, x: 3in, width: 0.5in)"
+        "\\group(anchor: free, y: 2in, width: 0.5in, height: 0.25in){"
+        "\\image(\"resources/gradient.png\")}"
+        "\\group(anchor: free, y: 2.5in, width: 1in, height: 0.25in, fit: stretch){\\pic}"
+        "Words \\pic more.}\n";
+    static const char *const named[] = {"data-object=\"t 0\" data-free=\"size\"",
+                                        "data-object=\"t 1\" data-free=\"size\"",
+                                        "data-object=\"t 2\" data-free=\"size\"",
+                                        "data-object=\"t 3\" data-free=\"move\"",
+                                        "data-object=\"t 4\" data-free=\"size\"",
+                                        "data-object=\"t 5\" data-free=\"size\"",
+                                        "data-object=\"t 6\" data-free=\"size\"",
+                                        "matrix(8.466666667 0.000000000 0.000000000 2.116666667 ",
+                                        "data-object=\"t 7\" transform"};
+    bytes svg = {0};
+    CHECK(output_of(document, "free-named", ".svg", "--format svg", &svg));
+    for (size_t i = 0; i < sizeof(named) / sizeof(*named); ++i)
+    {
+        if (!find_in(svg.data, svg.length, named[i]))
+        {
+            fprintf(stderr, "not painted: %s\n", named[i]);
+            bytes_free(&svg);
+            return false;
+        }
+    }
+    bytes_free(&svg);
+    puts("PASS each object in text is painted named, a free one sized by Select only where its "
+         "own options size what it draws, and a group in text fits its use");
     return true;
 }
 
@@ -4953,8 +5229,8 @@ static bool element_references(void)
     bytes_free(&text);
     /* Lua's doc.ref reads the same pages (parity with the source form). */
     static const char lua[] =
-        "\\command(see,returns:inline){ return doc.ref{to = 'cover'} }\n"
-        "\\command(seebox,returns:inline){ return doc.ref{to = 'box'} }\n"
+        "\\command(see,returns:inline){ return doc.ref{target = 'cover'} }\n"
+        "\\command(seebox,returns:inline){ return doc.ref{target = 'box'} }\n"
         "\\page(cover,width:5in,height:4in){\\frame(box,x:1in,y:1in,width:3in,height:2in)}\n"
         "\\story(aside,through:[box]){Lua p\\see, box p\\seebox, main p\\ref(main).}\n"
         "\\paginate(main,width:5in,height:4in){First.\n\n\\block(break-before:page){Second.}}\n";
@@ -5014,7 +5290,7 @@ static bool element_links(void)
     char path[1024];
     snprintf(path, sizeof(path), "%s/element-links.pdf", work);
     bytes pdf = {0};
-    CHECK(read_file(path, &pdf));
+    CHECK(read_pdf(path, &pdf));
 
     /* Each destination's page object and what follows it: the cover's page is the box's, and
      * main's (the second page) and back's (the third) follow it, three objects apart. */
@@ -5060,12 +5336,13 @@ static bool element_links(void)
         "\\page(cover,width:4in,height:3in,margin:0.5in){\\frame(colophon,area:margins){Area.}}\n"
         "\\page(round,width:4in,height:3in){\\frame(pond,x:1in,y:1in,width:2in,height:1in){Pond.}}"
         "\n"
-        "\\command(home,returns:inline){ return doc.link{to = 'round', body = doc.text('Lua')} }\n"
+        "\\command(home,returns:inline){ return doc.link{target = 'round', body = doc.text('Lua')} "
+        "}\n"
         "\\paginate(main,width:4in,height:3in,decorations:[head]){To \\link(colophon){it}, "
         "\\ref(pond), \\home.}\n";
     CHECK(compile_as(more, "element-links-more", ".pdf", "--evaluate") == 0);
     snprintf(path, sizeof(path), "%s/element-links-more.pdf", work);
-    CHECK(read_file(path, &pdf));
+    CHECK(read_pdf(path, &pdf));
     size_t covers = 0;
     for (const unsigned char *at = pdf.data;
          (at = find_in(at, pdf.length - (size_t)(at - pdf.data), "/GoTo /D /cover")); ++at)
@@ -5898,19 +6175,15 @@ static bool artwork_text_in_text(void)
                  i == 2 ? "1.2in" : "0.5in", hosts[i]);
         snprintf(name, sizeof(name), "card-host-%zu", i);
         CHECK(output_of(source, name, ".svg", "", &a));
-        static const char scope[] = "<g data-scope=\"1\" transform=\"";
-        const unsigned char *shapes = find_in(a.data, a.length, scope);
+        /* The same matrix twice and no third, the second scope holding glyphs (its text); the
+         * first, the card's shapes, names its object in text. */
+        const unsigned char *end = a.data + a.length;
+        double first[6], second[6], third[6];
+        const unsigned char *shapes = scope_matrix(a.data, end, first);
         CHECK(shapes != NULL);
-        const unsigned char *text =
-            find_in(shapes + 1, a.length - (size_t)(shapes + 1 - a.data), scope);
-        CHECK(text != NULL);
-        const unsigned char *end = memchr(shapes, '"', a.length - (size_t)(shapes - a.data));
-        end = end ? memchr(end + 1, '"', a.length - (size_t)(end + 1 - a.data)) : NULL;
-        CHECK(end != NULL);
-        const size_t span = (size_t)(end - shapes);
-        /* The same matrix twice and no third, the second scope holding glyphs (its text). */
-        CHECK(!memcmp(shapes, text, span));
-        CHECK(!find_in(text + 1, a.length - (size_t)(text + 1 - a.data), scope));
+        const unsigned char *text = scope_matrix(shapes + 1, end, second);
+        CHECK(text != NULL && !memcmp(first, second, sizeof(first)));
+        CHECK(!scope_matrix(text + 1, end, third));
         const unsigned char *close = find_in(text, a.length - (size_t)(text - a.data), "</g>");
         CHECK(close && find_in(text, (size_t)(close - text), "<use href=\"#g"));
         bytes_free(&a);
@@ -6405,11 +6678,11 @@ static bool list_inputs(void)
          LIST_HEAD LIST_ART("rule, inputs: (pattern: [3pt, 2pt])",
                             "pattern") "\\page(p, width: 4in, height: 3in){\\rule(pattern: [1pt, "
                                        "-2pt])}\n",
-         ".litryn:3:", "dash: [3pt, 2pt]"},
+         ".litryn:3:", "dash: 3pt or [3pt, 2pt]"},
         {"list-input-default",
          LIST_HEAD LIST_ART("rule, inputs: (pattern: [3pt, -2pt])",
                             "pattern") "\\page(p, width: 4in, height: 3in){\\rule}\n",
-         ".litryn:2:", "dash: [3pt, 2pt]"},
+         ".litryn:2:", "dash: 3pt or [3pt, 2pt]"},
         {"list-input-width",
          LIST_HEAD "\\artwork(rule, inputs: (pattern: [3pt])){\\rectangle(width: pattern, height: "
                    "1in)}\n\\page(p, width: 4in, height: 3in){\\rule}\n",
@@ -6418,7 +6691,8 @@ static bool list_inputs(void)
          LIST_HEAD "\\artwork(rule, inputs: (tone: black)){\\line(x: 0in, y: 0in, to: (x: 1in, y: "
                    "0in), stroke: (width: 1pt, dash: tone))}\n\\page(p, width: 4in, height: "
                    "3in){\\rule}\n",
-         ".litryn:2:", "a line is a paint"},
+         /* A colour's name where a dash goes is one dash written alone, as in `[tone]`. */
+         ".litryn:2:", "this name is not a shared value"},
     };
 
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
@@ -7273,8 +7547,9 @@ static bool text_wrap_layout(void)
         "\\page(p,width:5in,height:4in){\n\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)\n"
         "\\rectangle(x:2.5in,y:1in,width:2in,height:1in,wrap:bounds)\n}\n"
         "\\story(s,through:[a]){A.\n\n\\list{\\item{One}\\item{Two}}}\n",
-        /* An object at a column's top moving lines into a wrap (3160). */
-        EDGE_STORY("\\rectangle(x:2.5in,y:1.3in,width:2in,height:0.6in,wrap:bounds)", "", "top"),
+        /* An object at a column's top moving lines into a wrap (3160), no keep moving a line. */
+        "\\document(orphans:0,widows:0)\n" EDGE_STORY(
+            "\\rectangle(x:2.5in,y:1.3in,width:2in,height:0.6in,wrap:bounds)", "", "top"),
         /* A wrap reaching into the footnotes at its column's foot: at the note's text. */
         "\\page(p,width:5in,height:4in){\n\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)\n"
         "\\rectangle(x:2.5in,y:3in,width:2in,height:0.4in,wrap:bounds)\n}\n"
@@ -7995,9 +8270,8 @@ static size_t svg_glyphs(const bytes *svg, unsigned long long *line, long long *
     }
 }
 
-/* Each glyph's six-number matrix, in paint order: from the SVG's `<use … transform="matrix(…)"`
- * or the PDF page stream's `q … cm /gN Do Q`. */
-static size_t glyph_matrices(const unsigned char *data, size_t length, bool svg, double (*m)[6],
+/* Each glyph's six-number matrix, in paint order, from the SVG's `<use … transform="matrix(…)"`. */
+static size_t glyph_matrices(const unsigned char *data, size_t length, double (*m)[6],
                              size_t capacity)
 {
     size_t n = 0;
@@ -8005,33 +8279,15 @@ static size_t glyph_matrices(const unsigned char *data, size_t length, bool svg,
     for (;;)
     {
         const size_t left = length - (size_t)(at - data);
-        const unsigned char *hit = find_in(at, left, svg ? "<use href=" : " cm /g");
+        const unsigned char *hit = find_in(at, left, "<use href=");
         if (!hit || n == capacity)
         {
             return n;
         }
-        const char *numbers;
-        if (svg)
-        {
-            const unsigned char *matrix =
-                find_in(hit, length - (size_t)(hit - data), "transform=\"matrix(");
-            if (!matrix)
-            {
-                return 0;
-            }
-            numbers = (const char *)matrix + 18;
-        }
-        else
-        {
-            const unsigned char *q = hit;
-            while (q > data && !(q[0] == 'q' && q[1] == ' '))
-            {
-                --q;
-            }
-            numbers = (const char *)q + 2;
-        }
-        if (sscanf(numbers, "%lf %lf %lf %lf %lf %lf", &m[n][0], &m[n][1], &m[n][2], &m[n][3],
-                   &m[n][4], &m[n][5]) != 6)
+        const unsigned char *matrix =
+            find_in(hit, length - (size_t)(hit - data), "transform=\"matrix(");
+        if (!matrix || sscanf((const char *)matrix + 18, "%lf %lf %lf %lf %lf %lf", &m[n][0],
+                              &m[n][1], &m[n][2], &m[n][3], &m[n][4], &m[n][5]) != 6)
         {
             return 0;
         }
@@ -8040,13 +8296,254 @@ static size_t glyph_matrices(const unsigned char *data, size_t length, bool svg,
     }
 }
 
+/* A shown font as a reader takes it (OUTPUT "PDF fonts"): its resource number, its program's
+ * units per em (a TrueType program's head; a CFF one's 1000) and its descendant's /W widths. */
+enum
+{
+    SHOWN_FONTS = 64,
+    SHOWN_CODES = 2048
+};
+
+typedef struct shown_font
+{
+    unsigned long resource;
+    double upem, width[SHOWN_CODES];
+} shown_font;
+
+static bool shown_object(const bytes *pdf, unsigned long id, const char *key, unsigned long *out)
+{
+    const unsigned char *object;
+    size_t length;
+    CHECK(pdf_object(pdf, id, &object, &length));
+    const unsigned char *at = find_in(object, length, key);
+    CHECK(at);
+    *out = strtoul((const char *)at + strlen(key), NULL, 10);
+    return true;
+}
+
+static bool shown_font_read(const bytes *pdf, unsigned long resource, unsigned long id,
+                            shown_font *f)
+{
+    f->resource = resource;
+    for (size_t k = 0; k < SHOWN_CODES; ++k)
+    {
+        f->width[k] = -1;
+    }
+    unsigned long descendant = 0, descriptor = 0, program = 0;
+    CHECK(shown_object(pdf, id, "/DescendantFonts [", &descendant));
+    const unsigned char *object;
+    size_t length;
+    CHECK(pdf_object(pdf, descendant, &object, &length));
+    /* /W [c [w1 w2 …] …]: consecutive codes from c. */
+    const unsigned char *w = find_in(object, length, "/W [");
+    CHECK(w);
+    const char *at = (const char *)w + 4;
+    while (*at != ']')
+    {
+        char *end = NULL;
+        unsigned long code = strtoul(at, &end, 10);
+        CHECK(end != at && end[0] == ' ' && end[1] == '[');
+        at = end + 2;
+        while (*at != ']')
+        {
+            const double width = strtod(at, &end);
+            CHECK(end != at && code < SHOWN_CODES);
+            f->width[code++] = width;
+            at = end + (*end == ' ');
+        }
+        ++at;
+    }
+    CHECK(shown_object(pdf, descendant, "/FontDescriptor ", &descriptor));
+    const bool cff = find_in(object, length, "/CIDFontType0 ") != NULL;
+    CHECK(shown_object(pdf, descriptor, cff ? "/FontFile3 " : "/FontFile2 ", &program));
+    f->upem = 1000;
+    if (!cff)
+    {
+        const unsigned char *dictionary, *data;
+        size_t dictionary_length, data_length;
+        CHECK(pdf_object(pdf, program, &dictionary, &dictionary_length));
+        CHECK(pdf_stream_after(pdf, dictionary, &data, &data_length));
+        CHECK(data_length >= 12);
+        const size_t tables = (size_t)data[4] << 8 | data[5];
+        CHECK(data_length >= 12 + 16 * tables);
+        f->upem = 0;
+        for (size_t k = 0; k < tables; ++k)
+        {
+            const unsigned char *entry = data + 12 + 16 * k;
+            const size_t offset = (size_t)entry[8] << 24 | (size_t)entry[9] << 16 |
+                                  (size_t)entry[10] << 8 | entry[11];
+            if (!memcmp(entry, "head", 4))
+            {
+                CHECK(offset + 20 <= data_length);
+                f->upem = (double)((unsigned)data[offset + 18] << 8 | data[offset + 19]);
+            }
+        }
+        CHECK(f->upem > 0);
+    }
+    return true;
+}
+
+/* Each glyph's matrix as a reader shows it, from design units to the page, in the stream's
+ * order: the text matrix and its operators (Tf, Tz, Tm, Ts, TJ) interpreted with the shown fonts'
+ * widths (ISO 32000-1 9.4.4), in the form the SVG writes, matrix(s·h·a, s·h·b, s·c, s·d, x, y). */
+static size_t pdf_glyph_matrices(const bytes *pdf, const unsigned char *data, size_t length,
+                                 double (*m)[6], size_t capacity)
+{
+    static shown_font fonts[SHOWN_FONTS];
+    size_t font_count = 0;
+    const unsigned char *resources = find_in(pdf->data, pdf->length, "/Font << ");
+    if (resources)
+    {
+        const char *at = (const char *)resources + strlen("/Font << ");
+        while (*at == '/' && font_count < SHOWN_FONTS)
+        {
+            char *end = NULL;
+            const unsigned long resource = strtoul(at + 2, &end, 10);
+            const unsigned long id = strtoul(end + 1, &end, 10);
+            if (!shown_font_read(pdf, resource, id, &fonts[font_count++]))
+            {
+                return 0;
+            }
+            at = end + strlen(" 0 R ");
+        }
+    }
+    const shown_font *font = NULL;
+    unsigned long named = ULONG_MAX; /* The last name: a font resource's, for Tf. */
+    double size = 0, scale = 100, rise = 0, x = 0, tm[6] = {1, 0, 0, 1, 0, 0}, operand[6];
+    size_t operands = 0, n = 0;
+    bool array = false;
+    const char *at = (const char *)data, *end = (const char *)data + length;
+    while (at < end)
+    {
+        if (*at == ' ' || *at == '\n')
+        {
+            ++at;
+        }
+        else if (*at == '(')
+        {
+            for (int depth = 0; at < end; ++at)
+            {
+                at += *at == '\\';
+                depth += *at == '(' ? 1 : *at == ')' ? -1 : 0;
+                if (!depth)
+                {
+                    break;
+                }
+            }
+            ++at;
+        }
+        else if (*at == '<' && at + 1 < end && at[1] != '<' && !array)
+        {
+            while (at < end && *at != '>')
+            {
+                ++at;
+            }
+            ++at;
+        }
+        else if (*at == '<' && at + 1 < end && at[1] != '<')
+        {
+            /* Two-byte codes: each a glyph at the pen, which its width then moves. */
+            for (++at; at + 4 <= end && *at != '>'; at += 4)
+            {
+                const unsigned code =
+                    (unsigned)strtoul((char[5]){at[0], at[1], at[2], at[3], 0}, NULL, 16);
+                if (!font || code >= SHOWN_CODES || font->width[code] < 0 || n == capacity)
+                {
+                    return n == capacity ? n : 0;
+                }
+                const double s = size / font->upem, h = scale / 100;
+                m[n][0] = s * h * tm[0];
+                m[n][1] = s * h * tm[1];
+                m[n][2] = s * tm[2];
+                m[n][3] = s * tm[3];
+                m[n][4] = tm[4] + x * tm[0] + rise * tm[2];
+                m[n][5] = tm[5] + x * tm[1] + rise * tm[3];
+                ++n;
+                x += font->width[code] / 1000 * size * h;
+            }
+            ++at;
+        }
+        else if (*at == '[' || *at == ']')
+        {
+            array = *at == '[';
+            ++at;
+        }
+        else if ((*at >= '0' && *at <= '9') || *at == '-' || *at == '.')
+        {
+            char *after = NULL;
+            const double value = strtod(at, &after);
+            if (array)
+            {
+                x -= value / 1000 * size * scale / 100;
+            }
+            else if (operands < 6)
+            {
+                operand[operands++] = value;
+            }
+            at = after;
+        }
+        else
+        {
+            const char *word = at;
+            while (at < end && *at != ' ' && *at != '\n')
+            {
+                ++at;
+            }
+            const size_t word_length = (size_t)(at - word);
+            if (*word == '/')
+            {
+                named = word[1] == 'F' && word[2] >= '0' && word[2] <= '9'
+                            ? strtoul(word + 2, NULL, 10)
+                            : ULONG_MAX;
+                continue;
+            }
+            if (word_length == 2 && !memcmp(word, "Tf", 2) && operands)
+            {
+                size = operand[operands - 1];
+                font = NULL;
+                for (size_t k = 0; k < font_count; ++k)
+                {
+                    font = fonts[k].resource == named ? &fonts[k] : font;
+                }
+            }
+            else if (word_length == 2 && !memcmp(word, "Tz", 2) && operands)
+            {
+                scale = operand[operands - 1];
+            }
+            else if (word_length == 2 && !memcmp(word, "Ts", 2) && operands)
+            {
+                rise = operand[operands - 1];
+            }
+            else if (word_length == 2 && !memcmp(word, "Tm", 2) && operands == 6)
+            {
+                memcpy(tm, operand, sizeof(tm));
+                x = 0;
+                rise = 0;
+            }
+            else if (word_length == 2 && !memcmp(word, "BT", 2))
+            {
+                memcpy(tm, (double[6]){1, 0, 0, 1, 0, 0}, sizeof(tm));
+                x = 0;
+            }
+            else if (word_length == 1 && *word == 'Q')
+            {
+                scale = 100; /* What the page set: the writer's text is inside q … Q. */
+                rise = 0;
+            }
+            operands = 0;
+        }
+    }
+    return n;
+}
+
 /* The character transforms (LANGUAGE §6) paint the same in the PDF and the SVG preview: a
  * slant shears a glyph about its baseline by tan(slant), a vertical scale stretches it up, a
  * horizontal scale narrows its outline and its advance alike, and a baseline shift raises it; only
  * the horizontal scale moves the glyphs after it. */
 /* Variable fonts (LANGUAGE §6, "Fonts"): one declaration provides every weight (and width) its
- * axes cover; each instance draws its own outlines and advances, the PDF's glyph matrices equal the
- * SVG's, and output is byte-reproducible. Weights and widths outside the axes refuse precisely. */
+ * axes cover; each instance draws its own outlines and advances, the PDF's glyph matrices as a
+ * reader shows them equal the SVG's (to a millionth of an inch), and output is byte-reproducible.
+ * Weights and widths outside the axes refuse precisely. */
 static bool variable_font_evidence(void)
 {
 #define VARIABLE_PAGE \
@@ -8059,7 +8556,7 @@ static bool variable_font_evidence(void)
     double m[2][8][6];
     bytes svg = {0}, pdf = {0}, again = {0};
     CHECK(output_of(weights, "variable", ".svg", "", &svg));
-    CHECK(glyph_matrices(svg.data, svg.length, true, m[0], 8) == 8);
+    CHECK(glyph_matrices(svg.data, svg.length, m[0], 8) == 8);
     /* Three instances, three outlines of O: 250, 850 and 400 (written or not, the same face). */
     CHECK(count(&svg, "<path id=\"g") == 3);
     CHECK(output_of(weights, "variable", ".pdf", "", &pdf));
@@ -8068,12 +8565,12 @@ static bool variable_font_evidence(void)
     const unsigned char *stream;
     size_t stream_length;
     CHECK(pdf_page_stream(&pdf, 0, &stream, &stream_length));
-    CHECK(glyph_matrices(stream, stream_length, false, m[1], 8) == 8);
+    CHECK(pdf_glyph_matrices(&pdf, stream, stream_length, m[1], 8) == 8);
     for (size_t g = 0; g < 8; ++g)
     {
         for (size_t k = 0; k < 6; ++k)
         {
-            CHECK(m[0][g][k] == m[1][g][k]);
+            CHECK(magnitude(m[0][g][k] - m[1][g][k]) < 1e-6);
         }
     }
     /* Each weight's advance is its own: heavier is wider, and the regular O's advance is the same
@@ -8094,7 +8591,7 @@ static bool variable_font_evidence(void)
         "\\document(style:b)\n\\story(s,through:[f]){HH\\format(font-width:75%){HH}"
         "\\format(font-width:87.5%,font-weight:300){HH}}\n" VARIABLE_PAGE;
     CHECK(output_of(widths, "variable-width", ".svg", extra, &svg));
-    CHECK(glyph_matrices(svg.data, svg.length, true, m[0], 8) == 6);
+    CHECK(glyph_matrices(svg.data, svg.length, m[0], 8) == 6);
     CHECK(count(&svg, "<path id=\"g") == 3);
     const double normal = m[0][1][4] - m[0][0][4], condensed = m[0][3][4] - m[0][2][4],
                  between = m[0][5][4] - m[0][4][4];
@@ -8108,17 +8605,17 @@ static bool variable_font_evidence(void)
         "\\document(style:b)\n\\story(s,through:[f]){\\format(font-weight:250){OO}"
         "\\format(font-weight:850){OO}OO}\n" VARIABLE_PAGE;
     CHECK(output_of(cff2, "variable-cff2", ".svg", extra, &svg));
-    CHECK(glyph_matrices(svg.data, svg.length, true, m[0], 8) == 6);
+    CHECK(glyph_matrices(svg.data, svg.length, m[0], 8) == 6);
     CHECK(count(&svg, "<path id=\"g") == 3);
     bytes_free(&svg);
     CHECK(output_of(cff2, "variable-cff2", ".pdf", extra, &pdf));
     CHECK(pdf_page_stream(&pdf, 0, &stream, &stream_length));
-    CHECK(glyph_matrices(stream, stream_length, false, m[1], 8) == 6);
+    CHECK(pdf_glyph_matrices(&pdf, stream, stream_length, m[1], 8) == 6);
     for (size_t g = 0; g < 6; ++g)
     {
         for (size_t k = 0; k < 6; ++k)
         {
-            CHECK(m[0][g][k] == m[1][g][k]);
+            CHECK(magnitude(m[0][g][k] - m[1][g][k]) < 1e-6);
         }
     }
     bytes_free(&pdf);
@@ -8180,7 +8677,7 @@ static bool variable_font_evidence(void)
                            "font-weight:600)\n"
                          : "") > 0);
         CHECK(output_of(source, "variable-exact", ".svg", "", &svg));
-        CHECK(glyph_matrices(svg.data, svg.length, true, exact[i], 4) == 4);
+        CHECK(glyph_matrices(svg.data, svg.length, exact[i], 4) == 4);
         bytes_free(&svg);
     }
     /* To the rounding of a run's start in its line. */
@@ -8246,7 +8743,7 @@ static bool transform_evidence(void)
     {
         bytes svg = {0};
         CHECK(output_of(i ? transformed : plain, "transforms", ".svg", "", &svg));
-        CHECK(glyph_matrices(svg.data, svg.length, true, m[i], 8) == 7);
+        CHECK(glyph_matrices(svg.data, svg.length, m[i], 8) == 7);
         bytes_free(&svg);
     }
     bytes pdf = {0};
@@ -8254,13 +8751,13 @@ static bool transform_evidence(void)
     const unsigned char *stream;
     size_t stream_length;
     CHECK(pdf_page_stream(&pdf, 0, &stream, &stream_length));
-    CHECK(glyph_matrices(stream, stream_length, false, m[2], 8) == 7);
+    CHECK(pdf_glyph_matrices(&pdf, stream, stream_length, m[2], 8) == 7);
     bytes_free(&pdf);
     for (size_t g = 0; g < 7; ++g)
     {
         for (size_t k = 0; k < 6; ++k)
         {
-            if (m[1][g][k] != m[2][g][k])
+            if (magnitude(m[1][g][k] - m[2][g][k]) > 1e-6)
             {
                 fprintf(stderr, "transform glyph %zu: SVG %.9f, PDF %.9f\n", g, m[1][g][k],
                         m[2][g][k]);
@@ -8301,7 +8798,7 @@ static bool transform_evidence(void)
                        i ? "}" : "") > 0);
         bytes svg = {0};
         CHECK(output_of(source, "transforms-path", ".svg", "", &svg));
-        counts[i] = glyph_matrices(svg.data, svg.length, true, turned[i], 64);
+        counts[i] = glyph_matrices(svg.data, svg.length, turned[i], 64);
         bytes_free(&svg);
         if (i)
         {
@@ -8309,12 +8806,12 @@ static bool transform_evidence(void)
             CHECK(output_of(source, "transforms-path", ".pdf", "", &path_pdf));
             CHECK(pdf_page_stream(&path_pdf, 0, &stream, &stream_length));
             static double painted[64][6];
-            CHECK(glyph_matrices(stream, stream_length, false, painted, 64) == counts[1]);
+            CHECK(pdf_glyph_matrices(&path_pdf, stream, stream_length, painted, 64) == counts[1]);
             for (size_t g = 0; g < counts[1]; ++g)
             {
                 for (size_t k = 0; k < 6; ++k)
                 {
-                    CHECK(painted[g][k] == turned[1][g][k]);
+                    CHECK(magnitude(painted[g][k] - turned[1][g][k]) < 1e-6);
                 }
             }
             bytes_free(&path_pdf);

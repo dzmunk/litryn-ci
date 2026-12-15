@@ -42,14 +42,14 @@ export interface RootPorts {
     readonly menus: { readonly isOpen: boolean; close(): void };
     /** Copies the session's facts into the store. */
     mirror(): void;
+    /** Copies at once what commitment decides (the history, the work in flight) into the store. */
+    mirrorCommit(): void;
     showObject(object: ObjectSubject | null, chosen?: boolean): void;
     /** Whether the page's text holds a caret or a range. */
     showCaret(present: boolean): void;
     /** The page Properties shows, by its id; `chosen` makes it the subject. */
     showPage(id: string, chosen?: boolean): void;
     showView(view: Partial<Pick<WorkspaceState, 'sourcePane' | 'zoom' | 'fitWidth'>>): void;
-    /** A document New made takes its caret on its first adoption. */
-    newDocumentCaret: boolean;
 }
 
 const SESSION = [
@@ -74,7 +74,11 @@ const SESSION = [
     'queryComposition',
     'queryExplanation',
     'queryOutline',
+    'queryTextObjects',
     'queryProof',
+    'completePages',
+    'settled',
+    'holdCompletion',
     'querySourceAt',
     'queryTypography',
 ] as const;
@@ -95,6 +99,7 @@ const ROOT = [
     'stageTiming',
     'menus',
     'mirror',
+    'mirrorCommit',
     'showObject',
     'showCaret',
     'showPage',
@@ -115,7 +120,7 @@ export interface EditorPorts
     extends Pick<SessionService, (typeof SESSION)[number]>,
         Pick<PublicationService, (typeof PUBLICATION)[number]>,
         Pick<FilesService, 'bytes' | 'download' | 'replaceDocument'>,
-        Pick<RootPorts, (typeof ROOT)[number] | 'newDocumentCaret'>,
+        Pick<RootPorts, (typeof ROOT)[number]>,
         OwnerPorts {
     readonly view: EditorView;
     readonly sourceComposition: boolean;
@@ -180,7 +185,6 @@ export function editorPorts({ root, services: parts, owners }: PortParts): Edito
     forward(ports, () => parts.session, SESSION);
     forward(ports, () => parts.publication, PUBLICATION);
     forward(ports, () => root, ROOT);
-    forward(ports, () => root, ['newDocumentCaret'], true);
     forward(ports, () => owners, ['activePane'], true);
     forward(ports, () => parts.source, ['view']);
     Object.defineProperties(ports, {

@@ -48,9 +48,10 @@ try {
         const click = (selector) =>
             b.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
         // The composed pages: line counts and glyph runs, which recomposition changes.
+        // The pages as painted, without the caret and selection the page draws over them.
         const paint = () =>
             b.evaluate(
-                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-lines]')].map((e)=>e.dataset.lines+':'+e.innerHTML).join('|')`,
+                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-lines]')].map((e)=>{const c=e.cloneNode(true);c.querySelectorAll('[data-native-edit]').forEach((n)=>n.remove());return e.dataset.lines+':'+c.innerHTML}).join('|')`,
             );
         stage = 'examples';
         await ready();
@@ -340,7 +341,12 @@ try {
         await click(hook('file.dependencies'));
         await b.wait(() => b.evaluate(`!!${button('Open in Source')}`));
         await b.evaluate(`${button('Open in Source')}.click()`);
-        await b.wait(async () => (await state()).document !== house.document);
+        // The host's state is read as it stands, mid-request too: the library's session names
+        // its book once Open has joined it, a step after the document changes.
+        await b.wait(async () => {
+            const now = await state();
+            return now.document !== house.document && now.book !== null;
+        });
         const own = await state();
         assert.deepEqual(own.book, { main: 'main.litryn', path: 'styles/house.litryn' });
         assert.match(Buffer.from(own.source, 'base64').toString(), /font-size: 11pt/);

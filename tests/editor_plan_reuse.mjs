@@ -6,9 +6,7 @@ import { EditorWorker, encodeChanges } from '../apps/editor/host/worker.mjs';
 import { fixtures } from './editor_prose_fixtures.mjs';
 import { canonicalSvg } from './native_svg_oracle.mjs';
 import { packetOracle } from './native_packet_oracle.mjs';
-const executable = path.resolve(
-    process.argv[2] || 'build-editor-prose-plans-native/litryn_editor_worker',
-);
+const executable = path.resolve(process.argv[2]);
 const fonts = ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
     path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
 );

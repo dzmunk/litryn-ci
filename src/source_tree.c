@@ -1,9 +1,12 @@
 #include "source_internal.h"
 
 #include <assert.h>
+#include <limits.h>
 #include <string.h>
 
 #define LITRYN_SOURCE_LEAF_MIN (LITRYN_SOURCE_LEAF_CAPACITY / 2u)
+_Static_assert(LITRYN_SOURCE_INTERNAL_CAPACITY + 1u <= UCHAR_MAX,
+               "a cursor's child index is a byte (source_cursor.h)");
 #define LITRYN_SOURCE_INTERNAL_MIN (LITRYN_SOURCE_INTERNAL_CAPACITY / 2u)
 
 typedef struct edit_path
@@ -1376,7 +1379,7 @@ static litryn_result cursor_seek_tree(const litryn_source *source, litryn_source
                                       : &metrics_source->metrics.read_node_visits);
         child = select_child(node, &local);
         cursor.path[cursor.depth] = id;
-        cursor.child[cursor.depth] = child;
+        cursor.child[cursor.depth] = (unsigned char)child;
         ++cursor.depth;
         id = node->as.internal[child].node;
     }

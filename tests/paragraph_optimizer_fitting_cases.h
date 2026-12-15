@@ -85,10 +85,11 @@ static bool fitting_backtracking(void)
 #ifdef LITRYN_TEST_PROSE_FITTING
         litryn_composition_spec product = litryn_composition_defaults();
         product.justify = true;
+        litryn_prose_margins margins = {.spec = &product};
         q.fitting = litryn_prose_fitting;
-        q.fitting_user = &product;
+        q.fitting_user = &margins;
         options.fitting_intrinsic = litryn_prose_fitting_intrinsic;
-        options.fitting_intrinsic_user = &product;
+        options.fitting_intrinsic_user = &margins;
 #endif
         litryn_paragraph_optimizer_report sentinel;
         memset(&sentinel, 0xa5, sizeof(sentinel));

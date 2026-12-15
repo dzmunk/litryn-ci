@@ -24,7 +24,7 @@ colour #D11A2A
 
 1 [closed] this is incomplete: a closing brace, bracket or parenthesis, or a value, is missing
 2 [text] this does not fit the syntax here: check the braces, brackets and parentheses around it
-3 [option] a list is written in brackets, [a, b], and a record in parentheses with every field named, (x: 1, y: 2): write this one as either
+3 [option] a list is written in brackets, [a, b], or as one item alone, and a record in parentheses with every field named, (x: 1, y: 2): write this one as either
 4 [option] this string has an escape it does not take: write the character itself, or remove the backslash
 5 [option] this string holds a byte that is not text: remove it
 9 [text] this is nested too deeply: nest fewer commands, groups or values inside one another
@@ -32,11 +32,10 @@ colour #D11A2A
 13 [option] an arithmetic operator needs a value on each side: write one, as in a - 5mm
 14 [text] \lua takes nothing in parentheses: write \lua{...}
 15 [closed] this Lua string is not closed: end it with the quote or long bracket that opens it
-16 [text] this command takes no body: an empty {} after it only ends its name
+16 [text] this command takes no body: remove its braces, and end its name with () where text would continue it
 17 [closed] this literal group is not closed: end it with ]]
 18 [closed] this maths is not closed: end it with \)
 19 [option] a space is thin, hair, em, en or figure: \space(thin)
-20 [option] empty parentheses: write the command without them, or end it with {}
 21 [option] an option value is not text in braces: a command takes one body, and [[...]] writes literal text
 22 [text] braces open no command's body here: \{ and \} write braces, and a command takes the text it formats as its body
 23 [option] a + or - between two values needs a space on each side, and a sign is written against its number: write a - 5mm, or -5mm
@@ -99,15 +98,16 @@ colour #D11A2A
 3042 [declaration] `for:` selects \heading, \list, \item, \emph, \strong, \caption, \link, \verb, \verbatim, \contents, \quote, \figure, \equation, \footnote, \endnote, \table, \row, \cell, \frame, a drawn shape, \group or \image: select one of these
 3043 [option] `for:` takes only the options that identify an element: a heading's level, a list's kind and level
 3044 [option] a level is a whole number from 1 to 6: write one
-3045 [option] decorations are a list, or a record of first: and rest: on a paginate and rest: on a page; left: and right: need a binding
-3046 [declaration] a story runs through the frames it names: \story(id, through: [frame, ...]){...}
+3045 [option] decorations are a name, or a list of names, or a record of first: and rest: on a paginate and rest: on a page; left: and right: need a binding
+3046 [declaration] a story runs through the frames it names, a name, or a list of names: \story(id, through: frame){...} or \story(id, through: [frame, ...]){...}
 3047 [declaration] each frame takes its text from one place: its own text, \frame(...){text}, or the through: list of one story
 3048 [declaration] an artwork or an outline is used by writing its name as a command, so it cannot take the name of a built-in command: rename it
 3049 [option] an artwork input has a default value of its kind, inputs: (size: 1in, cols: 2, tone: sand, legend: "Methods"), a choice of different values or of different words, the first its default, ends: \choice([butt, round]), or a type a use must give, tone: color; it is named like no option of a use, and a use gives each input a value of its kind, one of a choice's
+3050 [option] a designed page has no first page: its decorations are a list, or a record of rest:, and left: and right: with a binding
 3051 [option] name a paper with size: (a3, a4, a5, a6, b5, letter, legal or tabloid), or give width and height, not both
 3052 [option] a margin, bleed, slug or a paragraph box's inset is a length, or a record of top, right, bottom and left: margin: (top: 1in); inside and outside need a binding
 3053 [option] a box of the page, area: page, bleed or margins, sizes a frame, rectangle, ellipse or top-level group with no x, y, width or height of its own, in a page or a decoration's artwork; a group's box is one for every page it decorates and may not depend on the page's side
-3054 [option] a document layer is named by layer: on a top-level child of a page or artwork, one of \document(layers: [...]), the children in the declared order; layers need default-layer:, and non-printing: lists declared layers, each once
+3054 [option] a document layer is named by layer: on a top-level child of a page or artwork, one of \document(layers: [...]), the children in the declared order; layers need default-layer:, and non-printing: is a name, or a list of names, of declared layers, each once
 3055 [object] a spread holds two or more pages, in a row, a column or free with x and y on each page, and paints its other children across them: give it two or more pages
 3056 [option] page numbering is arabic, roman, upper-roman, alpha, upper-alpha, symbols or none, or a format with text only before the number, "A-{n}" or "{n:i}"; start: is a whole number from 1
 3057 [option] numbering is arabic, roman, upper-roman, alpha, upper-alpha, symbols or none, or a format such as "Chapter {n}", "{1}.{n}" or "{p}{n}.": write one of these
@@ -120,7 +120,7 @@ colour #D11A2A
 3064 [file] this image's file is not a PNG, JPEG, TIFF, PDF or SVG whose header gives its size: a PNG's signature, IHDR first with both sides from 1 to 2147483647 and a pHYs, if any, of 9 bytes before the image data; a JPEG's SOI, a frame of 1, 3 or 4 components before its first scan, and a JFIF density, if any, above zero; a TIFF's II or MM and a first directory whose tags read; a PDF's %PDF- at its first byte; an SVG's markup
 3065 [layout] a story runs through frames on printing layers or through frames on non-printing ones, not both: put its frames on one kind of layer
 3066 [object] a path's body holds only segments: \move(x: ..., y: ...) starts an outline, \to(x: ..., y: ...) draws to a point, straight or curved through via: (x: ..., y: ...), and \close closes it; a \move is followed by a \to, and segments belong only in a \path
-3067 [option] a line is a paint, a line's name, or a record of the parts its option takes: paint, width (a positive length), dash: [3pt, 2pt] (positive lengths, any number of them; [] is solid), cap: butt, round or square, join: miter, round or bevel, position: inside, center or outside (not on a \line), and start and end: none, arrow, triangle, circle or bar (on a \line or a \path)
+3067 [option] a line is a paint, a line's name, or a record of the parts its option takes: paint, width (a positive length), dash: 3pt or [3pt, 2pt] (a positive length, or a list of them; [] is solid), cap: butt, round or square, join: miter, round or bevel, position: inside, center or outside (not on a \line), and start and end: none, arrow, triangle, circle or bar (on a \line or a \path)
 3068 [option] a stroke stands inside or outside an outline whose every part is closed, and outside a \path only when it is filled, since an unfilled path may cross itself: close the outline, or set position: center
 3069 [option] start and end draw arrowheads on a \line, and on a \path's open ends: its first outline's start and its last outline's end
 3070 [option] a corner is one length of zero or more, or a record of the corners' radii: (top-left: ..., top-right: ..., bottom-right: ..., bottom-left: ...), each at most once; it rounds a \rectangle, a \frame or a paragraph box
@@ -130,7 +130,7 @@ colour #D11A2A
 3074 [option] a CMYK profile is a relative path inside the project, with no `..` or backslash, ending in .icc or .icm: \document(cmyk-profile: "press.icc")
 3076 [file] this file is not a CMYK ICC profile: an ICC header whose size is the file's, with the signature acsp and the colour space CMYK
 3077 [reference] this page reference has not settled after four passes: set with the page it names, the text moves its target to another page
-3078 [option] tab stops are a list of increasing positive lengths from the line's start, each alone or a record, (at: 60mm, align: end), with at: end last and any leader text on one line: tab-stops: [30mm, (at: end, align: end, leader: ". ")]
+3078 [option] tab stops are a stop, or a list of stops at increasing positive lengths from the line's start; a stop is its length alone or a record, (at: 60mm, align: end), with at: end last and any leader text on one line: tab-stops: [30mm, (at: end, align: end, leader: ". ")]
 3079 [option] a drop cap is a number of lines from 1 to 10 and its letters a number from 1 to 8: drop-cap: 3, drop-cap-letters: 1
 3080 [option] an indent is a length or em: start-indent and end-indent zero or more, first-indent negative for a hanging first line: first-indent: 1.5em
 3081 [option] a split paragraph has 2 or more lanes and a gutter between them of a nonnegative length or em: split: 2, split-gutter: 1em
@@ -143,7 +143,7 @@ colour #D11A2A
 3088 [option] the baseline grid is a positive length, its start a length from zero down the frame, and baseline-grid-align true or false: baseline-grid: 12pt, baseline-grid-align: true
 3089 [layout] a table's header rows, and its footer rows with them, repeat in every column the table continues in and leave room there for a row: repeat fewer rows (header-rows, footer-rows), or give the column more height
 3090 [layout] a footnote is set at the foot of a column of a story's frames, and its text has no break or span: set the footnote in such text without them, or write \endnote
-3091 [layout] this text fits at the top of no column, however many pages are added: its keeps (orphans, widows, keep-with-next, a drop cap's lines, an object at a column's top or bottom with the line after it) or the first lines of its footnotes need more room than a column gives; lower them, shorten the notes or the object, or give the columns more height
+3091 [layout] this text fits at the top of no column, however many pages are added: its keeps (keep-with-next, a drop cap's lines, an object at a column's top or bottom with the line after it) or the first lines of its footnotes need more room than a column gives; lower them, shorten the notes or the object, or give the columns more height
 3092 [file] this JPEG's coding is not implemented: baseline and progressive Huffman coding at 8 bits with 1, 3 or 4 components is, four with an Adobe marker; save it again as such (not arithmetic, lossless, hierarchical or 12-bit JPEG)
 3093 [file] this image's embedded colour profile cannot be used: it is damaged or incomplete, is not for the image's colours (a grey profile for grey, RGB for colour, CMYK for CMYK), or is a kind PDF does not carry (a device link, an abstract or named-colour profile, a version after 4); save it again with a working profile, or none
 3095 [option] a group's blend is one of normal, multiply, screen, overlay, darken, lighten, color-dodge, color-burn, hard-light, soft-light, difference, exclusion, hue, saturation, color and luminosity: write one of these
@@ -205,7 +205,7 @@ colour #D11A2A
 3166 [option] first-baseline is ascent, cap-height, x-height, leading or a length of zero or more, how far below the top inset a column's first baseline stands; other than ascent it places a rectangular frame's first lines as they are composed: not in a shaped frame, beside a wrap, nor with an object at a column's top or bottom; set first-baseline: ascent, wrap-ignore: true, or move that text to another frame
 3167 [option] a style sets properties only: an identifying option (level, kind) is written on the element or in for:, and an element-only one (id, x, y, width, height, start, style, ...) on the element; build on another style with base:
 3168 [declaration] \let, \style, \artwork, \command and \use share one namespace: another declaration already has this name; rename one of them
-3169 [option] two for: styles, neither built on the other, set this property on this object: remove it from one, build one on the other with base:, or set it on the object or its own style
+3169 [option] two for: styles, neither built on the other, set this property on this element: remove it from one, build one on the other with base:, or set it on the element or its own style
 3170 [option] no style has this name: declare it with \style(name, ...) or name a declared one
 3171 [option] reset-at is \heading(level: 1 to 6) or none, and reset-at: page is not implemented: reset at a heading, or write start: where the count begins again
 3172 [option] a marker is a string of 1 to 15 bytes, such as "-" or "*", and a marker gap a length of zero or more, such as 4pt or 0.5em: write such a marker or gap
@@ -221,6 +221,8 @@ colour #D11A2A
 3199 [text] this command's Lua stopped with an error or a limit before giving its value: correct the Lua or its arguments
 3200 [declaration] a library's own value cannot come from Lua: the document using it may call this command in an option
 3201 [layout] this script is nested too deep to be sized exactly: each script is 7/12 of the size of the text holding it; write fewer scripts inside one another
+3202 [text] this maths is nested too deeply: at most 48 groups, scripts and arguments stand inside one another; nest fewer
+3203 [layout] this maths has a part too large to place: what cannot break across lines (a fraction, a matrix, text with no operator in it, or a whole equation) reaches at most 335 times its text's size in the release's maths font; write it as several
 3215 [file] this image's file ends before its picture does, as a copy or download cut short leaves it: supply the whole file again, or open it in an image program and save it again
 3216 [file] this image's data is damaged: a PNG chunk's checksum or compressed data, a JPEG's coded data or markers, a TIFF's strips or tiles, or bytes after a PNG's end do not read: save it again from the program that made it
 3217 [file] decoding this image needs more memory than this computer could give it: close other work, or save a copy with fewer pixels
@@ -242,7 +244,7 @@ colour #D11A2A
 3250 [file] this font has colour or bitmap glyphs, which cannot be set: declare a face with outlines, static or variable
 3251 [file] this variable font's axis does not reach the weight or width declared: write one in its range, or leave it out to take every weight or width it covers
 3252 [option] a font's font-weight: is a whole number from 100 to 900; leave it out of a variable font's \font to take every weight its axis covers, which font-weight selects
-3260 [option] hyphenate-exceptions is a record of languages, each a list of words with a hyphen where each may break: (en-us: ["tide-way", "harbour-master"]); a hyphen stands between two letters, and a word is listed once
+3260 [option] hyphenate-exceptions is a record of languages, each a word, or a list of words, with a hyphen where each may break: (en-us: ["tide-way", "harbour-master"]); a hyphen stands between two letters, and a word is listed once
 3261 [option] hyphenate-min-word is a whole number from 1 to 32, hyphenate-before and hyphenate-after from 1 to 16, hyphenate-limit any whole number (0 for no limit), hyphenate-capitalized true or false, and hyphenate-zone a length of zero or more, such as 3mm or 2em: write such a value
 3270 [text] this command returns a visual: its Lua returns one shape, image or group built by a doc constructor, as doc.rectangle{x = 5 * mm, ...} or doc.group{body = {...}}
 3271 [option] pages, frames, stories, paginates, headings, figures, equations and tables share one namespace of ids: another element already has this id; rename one of them
@@ -253,7 +255,7 @@ colour #D11A2A
 3300 [option] this option is given twice: keep one
 3301 [text] this does not belong here: move it, or remove it
 3302 [option] this paragraph's first line would start before its start edge: make first-indent no more negative than start-indent
-3303 [option] this anchor does not place this object: a figure or group stands on its own lines (anchor: above), at its column's top or bottom (anchor: top, bottom) or in a page margin (anchor: outside, inside), a group also in its line (anchor: inline), and a table above
+3303 [option] this anchor does not place this object: a figure or group stands on its own lines (anchor: above), at its column's top or bottom (anchor: top, bottom) or in a page margin (anchor: outside, inside), a group also in its line (anchor: inline) or free beside it (anchor: free), and a table above
 3304 [option] area and layer place a page's objects, and a figure places its picture: leave this out here
 3305 [layout] an object at its column's top or bottom is placed from no footnote, whose text stands at its column's foot: anchor it above, or write it after the note
 3306 [option] a figure in a page margin has no caption: remove the caption, or anchor the figure above
@@ -269,7 +271,7 @@ colour #D11A2A
 3317 [declaration] the document is configured once, by its first \document: move these options into that one
 3318 [text] a heading stands in a paragraph's text or among its blocks, not inside a formatting command: move it out
 3319 [text] a listing stands in a paragraph's text or among its blocks, not inside a formatting command: move it out
-3320 [text] a list, figure, table, \block, \contents or \endnotes stands in a paragraph's text or among its blocks, not inside a formatting command, and an object anchored off its line stands alone on its lines: move it out, or put it on lines of its own
+3320 [text] a list, figure, table, \block, \contents, \endnotes or \break stands in a paragraph's text or among its blocks, not inside a formatting command, and an object anchored off its line stands alone on its lines: move it out, or put it on lines of its own
 3321 [text] an \item stands in a \list, a \caption in a \figure or \table, a \row in a \table and a \cell in a \row: move it into one
 3322 [text] only `|` separates a row's cells: a cell of paragraphs is written \cell{...}
 3324 [object] this command is not written in this form: give it the options and body its form takes
@@ -296,7 +298,7 @@ colour #D11A2A
 3401 [declaration] this artwork uses itself, directly or through another artwork: remove the use that leads back to it
 3402 [declaration] this outline is built from itself, directly or through another outline: remove the use that leads back to it
 3404 [option] no outline has this name: declare it with \let, \let(lens: \ellipse(width: 1in, height: 1in)), or name a declared one
-3405 [object] no story has this id: declare it with \story(id, through: [...]){...} or name a declared one
+3405 [object] no story has this id: declare it with \story(id, through: frame){...} or name a declared one
 3406 [option] no frame has this id: name a declared frame
 3407 [option] a story's frames make one thread: each frame is listed once, in one story's through:, and the list does not return to a frame it has passed
 3409 [declaration] this library or file is already used under another name: keep one \use
@@ -309,15 +311,23 @@ colour #D11A2A
 3416 [option] this record lacks a field its option needs, as a tab stop its at:: give it, as the option's section shows
 3418 [layout] a table in a footnote is not implemented, and its cells are set as plain paragraphs of the note: write the table after the note, or write \endnote
 3419 [layout] an object at its column's top or bottom written in a table's cell is not implemented, and it stands at its anchor line: anchor it above, or write it after the table
+3420 [declaration] this \command cannot be declared as written: an input takes no name Lua reserves (a keyword, body, doc or a unit) and no name twice, a command has at most 128 inputs, and its name is no built-in's or reserved one: rename or remove it
+3421 [file] missing font: the text needs a family or face this document does not provide: declare it with \font, or name a family of the catalogue
+3422 [text] a page cannot stand here: write \page or \spread at the root, or between the paragraphs of a paginate's text
+3423 [option] this row's cells, spans counted with the cells spanning into it, make another number of columns than the table's other rows: add a cell, or change a span
+3424 [option] matrix: is a list of six numbers, [a, b, c, d, e, f], the last two lengths: write all six
+3430 [declaration] this \command declaration is not of its form: a name, then inputs, subject, takes, returns or value, and its Lua in braces or a value:, as its section shows
 3600 [option] a numbering format takes {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*} for this counter, {1} to {6} for the heading numbers and {tab} for a tab, and {{ or }} writes a brace: write one of these
 3601 [option] a list's numbering format takes {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*} for this counter, {1} to {6} for the heading numbers, {p} for the parent item's label and {tab} for a tab, and {{ or }} writes a brace: write one of these
 3602 [option] a page's numbering format is its text and then {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*}, and {{ or }} writes a brace: write one of these
 3603 [option] label-separator is a String of at most 15 bytes with no control character, as ": ", the text between a caption's label and its text: write one
+3700 [option] \break(left) and \break(right) need a binding, so that pages have sides: give \document a binding, or write \break(page)
 
-4001 this shape has no fill and no stroke, so it paints nothing: give it fill: or stroke:
+4001 this shape's fill and stroke are both none, so it paints nothing: give it a fill or a stroke, or leave both out for its outline
 4002 no text or object uses this style: name it where it applies, or give it for:
 4003 this frame reaches past its page's bleed, where output trims it away: move it or make it smaller
 4004 this frame is empty: its story holds no text
+4005 this stands wholly off its page, past the bleed, so none of it prints there: move it onto the page, or put it on a non-printing layer
 4006 this frame grows with its text past its page's bleed, where output trims it away: shorten its text or give it more room
 4010 needs trust: this value comes from Lua, so the page shows a stand-in until the document is trusted
 4015 this image prints at fewer than 150 pixels per inch as placed, so it may look soft or blocky in print: place it smaller, or use a file with more pixels

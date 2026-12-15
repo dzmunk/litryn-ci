@@ -242,7 +242,7 @@ const worker = new EditorWorker(workerPath, workerArguments);
         const set = await own.request(OP.non_printing, 1, 2, opened.revision, notes, 1);
         assert.equal(set.status, 0);
         assert(set.committed);
-        assert(Buffer.from(set.source, 'base64').includes('non-printing:[notes]'));
+        assert(Buffer.from(set.source, 'base64').includes('non-printing:notes'));
         const after = await listed(set.revision);
         assert.deepEqual(
             after.flatMap((l, k) => (l.nonPrinting ? [k] : [])),
@@ -350,12 +350,18 @@ const worker = new EditorWorker(workerPath, workerArguments);
         assert.deepEqual(parsed.commands, []);
         assert.equal(parsed.problem.from, invalid.indexOf('\\command'));
         assert.match(parsed.problem.message, /reserved/);
-        // Explicit trust refuses at the declaration before the looping setup can start.
+        // With explicit trust the declaration is its problem (3420), before the looping setup
+        // can start.
         const trust = await own.request(8, 2, 1, reopened.revision);
         assert.equal(trust.trusted, true);
         const rendered = await own.request(6, 2, 0, reopened.revision);
-        assert.equal(rendered.documentOutcome, 9);
-        assert.match(rendered.diagnostic, /reserved/);
+        assert.deepEqual(rendered.problems, [
+            {
+                code: 3420,
+                from: invalid.indexOf('\\command'),
+                to: invalid.indexOf('\n\\paginate'),
+            },
+        ]);
         // A page width relative to nothing stands in: the page is left out with it, and the
         // document still renders.
         const relative = Buffer.from('\\page(p,width:50%,height:9in)\n');
@@ -368,8 +374,7 @@ const worker = new EditorWorker(workerPath, workerArguments);
         assert.equal(standing.diagnostic, '');
         // A call's message reaches the host whole, here naming a 999-byte global.
         const failing = Buffer.from(
-            `\\command(bad){ return ${'w'.repeat(999)}() }\n` +
-                '\\paginate(s){Text \\bad{} more.}\n',
+            `\\command(bad){ return ${'w'.repeat(999)}() }\n` + '\\paginate(s){Text \\bad more.}\n',
         );
         const calling = await own.request(1, 4, 2, geometryTrust.revision, failing);
         assert.equal(calling.status, 0);
@@ -390,7 +395,11 @@ try {
     let r = await worker.request(1, 1, 0, 0, a);
     assert.equal(r.status, 0);
     assert.equal(r.document, '1');
+    // Where the page looks is outside replay identity: the same Open, stated from another
+    // viewport, is the same request.
+    worker.viewport = 7;
     r = await worker.request(1, 1, 0, 0, a);
+    worker.viewport = 0;
     assert(r.replayed);
     assert.equal(r.revision, '1');
     r = await worker.request(2, 1, 1, 1, encodeChanges([{ from: hello, to: hello, text: 'X' }]), 1);
@@ -410,13 +419,14 @@ try {
     r = await worker.request(1, 2, 2, 2, b);
     assert(r.replayed);
     assert.equal(r.document, '2');
-    const invalid = Buffer.from([0xff]);
-    r = await worker.request(1, 3, 1, 1, invalid);
+    // A refused Open (here a files payload with no frame) leaves the current document.
+    const invalid = Buffer.alloc(8);
+    r = await worker.request(OP.open_with_files, 3, 1, 1, invalid);
     assert.notEqual(r.status, 0);
     assert.equal(r.document, '2');
     assert.equal(r.source, b.toString('base64'));
     assert.equal(r.highWater, '1');
-    r = await worker.request(1, 3, 1, 1, invalid);
+    r = await worker.request(OP.open_with_files, 3, 1, 1, invalid);
     assert(r.replayed);
     assert.notEqual(r.status, 0);
     assert.equal(r.highWater, '1');
@@ -533,6 +543,8 @@ try {
         r.problems.map((p) => [p.code, bad.slice(p.from, p.to)]),
         [[3035, '201%']],
     );
+    // With what the option takes, as `litryn compile` says it.
+    assert.match(r.problems[0].note, /^`max` in `word-spacing` takes /);
     assert.equal(r.source, retained);
     const steps = r.steps;
     r = await worker.request(6, 3, 0, 7);
@@ -623,7 +635,7 @@ try {
   \frame(f,x:1in / 3,y:1in,width:3in,height:2in)
   \frame(g,x:1in,y:3in,width:3in,height:2in)
 }
-\story(a,through:[f]){Alpha}
+\story(a,through:f){Alpha}
 \story(b,through:[g]){\block(composer:line){Beta}}
 `;
     r = await worker.request(1, 4, 16, 12, Buffer.from(publication));
@@ -872,8 +884,8 @@ try {
     assert.equal(r.revision, '4');
     const composed = Buffer.from(
         publication.replace(
-            '\\story(a,through:[f]){Alpha}',
-            '\\story(a,through:[f]){\\block(composer:line){Alpha}}',
+            '\\story(a,through:f){Alpha}',
+            '\\story(a,through:f){\\block(composer:line){Alpha}}',
         ),
     ).toString('base64');
     assert.equal(r.source, composed);
@@ -1027,8 +1039,8 @@ try {
     assert.equal(
         r.projection,
         styledSource.replace(
-            '\\story(a,through:[f]){Alpha}',
-            '\\story(a,text-style:body,through:[f]){Alpha}',
+            '\\story(a,through:f){Alpha}',
+            '\\story(a,text-style:body,through:f){Alpha}',
         ),
     );
     r = await worker.request(31, 6, 1, 1, stylePayload);
@@ -1250,8 +1262,8 @@ try {
     }
     {
         const original = styledSource.replace(
-            '\\story(a,through:[f]){Alpha}',
-            '\\story(a,through:[f]){\\block(body){Alpha}}',
+            '\\story(a,through:f){Alpha}',
+            '\\story(a,through:f){\\block(body){Alpha}}',
         );
         r = await worker.request(1, 8, 6, 5, Buffer.from(original));
         assert.equal(r.status, 0);
@@ -1316,8 +1328,8 @@ try {
     }
     {
         const original = styledSource.replace(
-            '\\story(a,through:[f]){Alpha}',
-            '\\story(a,through:[f]){\\block(body){Alpha}}',
+            '\\story(a,through:f){Alpha}',
+            '\\story(a,through:f){\\block(body){Alpha}}',
         );
         r = await worker.request(1, 9, BigInt(r.highWater) + 1n, r.revision, Buffer.from(original));
         assert.equal(r.status, 0);
@@ -1331,7 +1343,7 @@ try {
             return Buffer.concat([object('body'), b]);
         };
         for (const bad of [
-            setting(20, 0, 0),
+            setting(21, 0, 0),
             setting(1, 2, 0),
             setting(1, 1, 1),
             setting(3, 0, 2000001),
@@ -1694,7 +1706,8 @@ try {
         // A new shape has no id; an existing one is `#N`.
         let key = '';
         // Its key and page, then operation 0, kind 8, five signed lengths 16 and RGB 136; a new
-        // shape's words start at 24, after its empty key and `opening`.
+        // shape's words start at 24, after its empty key and `opening`. A new one names no
+        // colour: it is drawn as its defaults draw it.
         const payload = (op = 0) => {
             const b = Buffer.alloc(160);
             b.writeBigUInt64BE(BigInt(op), 0);
@@ -1708,9 +1721,6 @@ try {
                     [80, 1],
                     [112, 1],
                     [120, 72],
-                    [136, 30],
-                    [144, 60],
-                    [152, 90],
                 ])
                     b.writeBigUInt64BE(BigInt(n), at);
             }
@@ -1767,7 +1777,7 @@ try {
         assert(
             Buffer.from(created, 'base64')
                 .toString()
-                .includes('\\line(\n    x: 144pt, y: 72pt, to: (x: -72pt, y: 0pt),\n'),
+                .includes('\\line(\n    x: 144pt, y: 72pt, to: (x: -72pt, y: 0pt)\n'),
         );
         r = await worker.request(24, 13, 0, 2);
         assert.equal(r.publishing.graphics.length, 1);
@@ -2168,8 +2178,20 @@ try {
     console.log(
         'PASS publishing worker: nonexecuting exact graph, trust, source-bound story/full/sections, malformed/stale/unknown refusal, exact edit/Undo and fresh publication',
     );
+    // Any bytes open (EDITING "Bytes are authority"): a run no UTF-8 holds and a NUL are each
+    // one atom, a unit shown as U+FFFD, and the source is kept exactly.
+    {
+        const bytes = Buffer.from([0x41, 0xff, 0xfe, 0x42, 0x00, 0x43]);
+        const next = BigInt(r.document) + 1n;
+        r = await worker.request(1, next, BigInt(r.highWater) + 1n, r.revision, bytes);
+        assert.equal(r.status, 0);
+        assert.equal(r.document, String(next));
+        assert.equal(r.source, bytes.toString('base64'));
+        assert.equal(r.projection, 'A\ufffdB\ufffdC');
+        assert.deepEqual(r.atoms, [1, 1, 2, 3, 4, 1]);
+    }
     console.log(
-        'PASS native application protocol: exact source, lifecycle/typing/Undo replay, failed Open retention, changed/evicted identity refusal, typed settings/query/replay/source-first refusal and Retry',
+        'PASS native application protocol: exact source, any bytes opened as atoms, lifecycle/typing/Undo replay, failed Open retention, changed/evicted identity refusal, typed settings/query/replay/source-first refusal and Retry',
     );
 } finally {
     worker.close();

@@ -219,7 +219,7 @@ resolve by the bounded recomposition page references use (`page_references_settl
 comparison, a width change that alters pagination counting as one iteration, and a document built to
 oscillate reporting nonconvergence and blocking output rather than guessing. Callbacks never query
 final layout. **Initial use:** a running head in a chapter's opening paragraph; a contents list
-styling its level-1 entries apart. **Owner:** `src/semantic_index.c`, `cli/publication_compile.c`.
+styling its level-1 entries apart. **Owner:** `src/semantic_index.c`, `app/publication_compile.c`.
 **Acceptance:** convergence within the bound on the report; output independent of edit history;
 sizing and final passes agree.
 
@@ -236,7 +236,7 @@ entries are read-only.
 
 The [tagged PDF profile](OUTPUT.md#tagged-pdf-profile) exists. **Design:** conformance is its own
 acceptance work, and no standard is claimed until it is done. **Owner:** `src/text_svg_pdf.c`,
-`cli/native_scene_output.c`. **Acceptance:** a named validator passes for a named standard; `\contents`
+`app/native_scene_output.c`. **Acceptance:** a named validator passes for a named standard; `\contents`
 entries link to their headings; glyph geometry is byte-unchanged.
 
 ### Extension utilities, data-driven publishing and caching
@@ -271,7 +271,7 @@ stays deterministic; Fit and planners write exact values or refuse.
 documented workspace preference writing the same plans. Cleanup removes only objects provably
 written by a helper and still unedited, and otherwise refuses. Rendering, Open, export, recovery,
 Undo and Redo never invoke it. **Initial use:** keep a finite article's frame fitted while typing.
-**Owner:** `cli/frame_fit.c`, `cli/editor_session.c`. **Acceptance:** every write is one Undo step
+**Owner:** `app/frame_fit.c`, `app/editor_session_objects.c`. **Acceptance:** every write is one Undo step
 with exact unrelated bytes; standalone output is identical with the preference on or off; stale
 measurement refuses.
 
@@ -294,26 +294,24 @@ capture; a placement-changing edit repaints and reparses only the pages it chang
 pages install lazily, only under a separately designed authority rule. What
 [PUBLISHING](PUBLISHING.md#proportionate-updates) states as built stays; not built:
 
-- *Visible pages first.* A partial generation of a revision whose pages up to the edited one (and
-  the next paragraph a keep may pull back) are exact and every later page pending, showing the
-  previous paint, marked, with no hit regions or edit targets; the completing generation follows in
-  batches when no command is queued. A command names its generation; edit targets are admitted only
-  on its exact pages, a press on a pending page waits, and outputs, preflight and layout facts take
-  complete generations only. A page is exact only when nothing on it reads a later page
-  ([Dependency categories](PUBLISHING.md#dependency-categories)); a generated read-only field alone
-  may be pending on an exact page.
-- *Page states and marks.* Directory unit kind 4, one per publication: per page a state word (bit 0
-  exact, bit 1 pending generated fields, other bits refusing) and its mark unit's digest, a generation
-  naming its revision's base generation; kind 5, one per page with marks: each problem's code,
-  severity, page-relative box and source range relative to the page. Marks grant no authority;
-  `LITRYN_PUBLICATION_UPDATE=full` stays the all-exact control.
+- *An edit as a range of paragraphs* is taken where the range keeps its lines
+  ([PUBLISHING](PUBLISHING.md#the-paragraph-local-edit)); with exact pages the composer, the line
+  proof, display and geometry, page semantics and the sections take it up to the last exact page,
+  so a range that moves later lines leaves the later pages pending.
+- *Visible pages first* stops a publication at the viewport's, the edit's and the caret's page and
+  completes the rest when the session is quiet ([PUBLISHING](PUBLISHING.md#pending-pages)). Not
+  built: composition stopped with the display rather than kept whole; a completion batch given up
+  for input rather than finished before it.
+- *Mark units.* Kind 5, one per page with marks: each problem's code, severity, page-relative box
+  and source range relative to the page. Marks grant no authority.
 - *Remaining whole-story stages.* Shared text and per-paragraph lists in place of story-wide arrays;
   prefix sums in the line-flow engine; the graph kept across prepares; per-page scene and
   serialization comparison across several stories; the SVG writer and packet units made per page
   without a growing buffer; the worker's queried indexes built per page; change-only installation.
 
 **Owner:**
-`cli/publication_compile.c`, `cli/native_publication.c`, `cli/native_snapshot.js`. **Acceptance:**
+`app/publication_compile.c`, `app/native_publication.c`, `app/native_publication_output.c`,
+`app/native_snapshot.js`. **Acceptance:**
 the [visual-first targets](EDITOR_PERFORMANCE.md#visual-first-endpoint-definitions) on the frozen
 fixtures, with cold equality kept.
 
@@ -324,7 +322,7 @@ fixtures, with cold equality kept.
 ([LANGUAGE §10](LANGUAGE.md#10-language-versus-gui)): the editor captures an adjusted photo as a new
 image. No effect is approximated or omitted at export; a filter with no exact PDF form needs a stated
 rasterization profile first. **Initial use:** a photograph masked by its own luminance. **Owner:**
-`src/text_svg.c`, `src/text_svg_pdf.c`, `cli/native_scene_effects.c`, `src/publishing.c`.
+`src/text_svg.c`, `src/text_svg_pdf.c`, `app/native_scene_effects.c`, `src/publishing.c`.
 **Acceptance:** PDF and SVG render the
 same exact formula against an independent pixel oracle; neutral documents keep their bytes.
 
@@ -356,10 +354,19 @@ a name outside the subset is refused at the maths, located (3150).
 exceeds a threshold (for example above 450 ppi to 300 ppi). Placement never changes; resampled
 samples go to output only, never back to the project, and a JPEG is re-encoded only when its own
 resolution exceeds the threshold. **Initial use:** a 24-megapixel photo placed 5 cm wide, about
-3,000 ppi in the PDF. **Owner:** `src/text_svg_pdf.c`, `cli/native_scene_output.c` and the export
+3,000 ppi in the PDF. **Owner:** `src/text_svg_pdf.c`, `app/native_scene_output.c` and the export
 settings.
 **Acceptance:** with the option off PDF bytes are unchanged; with it on the resampler is
 deterministic on every host and checked against an independent reference.
+
+### Reading a run of kept bytes as Latin-1
+
+**Design:** a quick fix at problem 3380 that rewrites one run, or every run in the file, as the
+UTF-8 of the same bytes read as Latin-1 or Windows-1252, one source transaction undone by one Undo;
+bytes outside the run are untouched. **Owner:** the quick-fix planner and `apps/editor`.
+**Until then:** a run is kept exactly, shown as one U+FFFD and a box of its bytes, and is deleted
+whole ([EDITING](EDITING.md#bytes-are-authority)). **Acceptance:** the Kept bytes example mended by the
+fix, its other bytes compared exactly, and Undo restoring the file's bytes.
 
 ### Print check: RGB images in a CMYK document
 
@@ -399,7 +406,7 @@ compiles alike without the script. It has no permission by default; the user gra
 writing named folders and reaching named hosts, by CLI flags or a dialog remembered per project.
 Document code keeps its isolation whatever a script was granted. **Initial use:** fetch prices into a
 project data file a catalogue reads; batch-place a folder of images. **Owner:**
-`cli/editor_session.c`, the project host and `litryn`.
+`app/editor_session.c`, the project host and `litryn`.
 
 ### Document inputs and batch rendering
 

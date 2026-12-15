@@ -208,19 +208,20 @@ static bool source_preamble(void)
                 litryn_document_destroy(r.result);
                 litryn_document_report_release(&r);
             }
-    /* These are invalid UTF-8 Text, not incomplete preambles to discard. */
+    /* These are Text holding bytes no UTF-8 holds, not incomplete preambles to discard: realized
+     * as their bytes, each run standing as one U+FFFD where the text is set. */
     const char *invalid[] = {"\xef", "\xef\xbb", "\xef\xbbX", "\xef\xbb\xbeX"};
+    const char *shown[] = {"\xef\xbf\xbd", "\xef\xbf\xbd", "\xef\xbf\xbdX"};
     for (unsigned mode = 0; mode < 3; ++mode)
         for (size_t i = 0; i < 3; ++i)
         {
             fixture f;
             CHECK(create(&f, invalid[i], mode));
-            litryn_document_request q = document_request(&f);
             litryn_document_report r;
-            CHECK(litryn_document_evaluate(litryn_allocator_system(), &q, &r) == LITRYN_OK);
-            CHECK(r.outcome == LITRYN_DOCUMENT_REALIZATION &&
-                  r.realization.outcome == LITRYN_CONTENT_REALIZE_UNSUPPORTED_TEXT &&
-                  r.result == NULL);
+            CHECK(document_success(&f, &r) &&
+                  realization_text(litryn_document_realization(r.result), shown[i], NULL));
+            litryn_document_destroy(r.result);
+            litryn_document_report_release(&r);
             destroy(&f);
         }
     fixture valid;
@@ -232,7 +233,7 @@ static bool source_preamble(void)
     litryn_document_report_release(&result);
     destroy(&valid);
     puts("PASS document preamble: exact root BOM, empty/plain/configured/setup/late calls, "
-         "interior generated/String/reference FEFF, partial-byte refusal");
+         "interior generated/String/reference FEFF, partial bytes kept as text");
     return true;
 }
 
@@ -1491,9 +1492,9 @@ static bool native_headings(void)
                          "\\heading(level: 7){X}",
                          "\\heading(level: 1pt){X}",
                          "\\heading(level: 1){}",
-                         "\\heading(level: 1){\\blankline{}}",
-                         "\\heading(level: 1){\\newline{}}",
-                         "\\heading(level: 1){X\\blankline{}}",
+                         "\\heading(level: 1){\\blankline()}",
+                         "\\heading(level: 1){\\newline()}",
+                         "\\heading(level: 1){X\\blankline()}",
                          "\\heading(level: 1){A\n\nB}",
                          "\\heading(level: 1){\\heading(level: 2){Nested}}"};
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i)
@@ -2242,7 +2243,7 @@ static bool publishing_paragraph_styles(void)
 {
     const char *bodies[] = {"A\n\n\\block(accent){B\\emph{C}\n\nD}\nE",
                             "\\block(accent){A}\n\\block(accent){B}",
-                            "\\block(accent){\\blankline{}}\nZ",
+                            "\\block(accent){\\blankline()}\nZ",
                             "\\echo{\\block(accent){A}}B",
                             "\\block(accent){\\gen}\nB",
                             "\\block(accent){\\head{Title}}\nB",
@@ -2332,10 +2333,12 @@ static bool publishing_paragraph_styles(void)
                            : 0u));
                 if (masks[test] & (1u << pi))
                 {
-                    /* A heading's built-in look: keep-with-next, no first indent. */
+                    /* A heading's built-in look: keep-with-next, no first indent and balanced
+                     * lines. */
                     const unsigned keep = para->heading_level
                                               ? 1u << LITRYN_PUBLISHING_KEEP_WITH_NEXT |
-                                                    1u << LITRYN_PUBLISHING_FIRST_INDENT
+                                                    1u << LITRYN_PUBLISHING_FIRST_INDENT |
+                                                    1u << LITRYN_PUBLISHING_BALANCE_LINES
                                               : 0u;
                     CHECK(p->specified == (7u | keep) &&
                           p->lengths[LITRYN_PUBLISHING_LEADING].absolute.numerator == 13 &&
@@ -2348,9 +2351,10 @@ static bool publishing_paragraph_styles(void)
                 else if (para->heading_level != 0 && (test == 6 || test == 8))
                 {
                     /* A native heading after the block keeps its own native keep-with-next and
-                     * first indent and nothing of the block's style. */
+                     * first indent and balanced lines and nothing of the block's style. */
                     CHECK(p->specified == (1u << LITRYN_PUBLISHING_KEEP_WITH_NEXT |
-                                           1u << LITRYN_PUBLISHING_FIRST_INDENT));
+                                           1u << LITRYN_PUBLISHING_FIRST_INDENT |
+                                           1u << LITRYN_PUBLISHING_BALANCE_LINES));
                 }
                 else
                     CHECK(!p->specified);
@@ -2390,7 +2394,7 @@ static bool publishing_paragraph_styles(void)
                             "\\block(accent){B}E",
                             "A\n\\block(accent){B}\nE",
                             "\\block(accent){A}\\block(accent){B}",
-                            "\\block(accent){\\blankline{}}Z",
+                            "\\block(accent){\\blankline()}Z",
                             "\\block{A\n\\block(accent){B}}",
                             "\\emph{\\block(accent){B}}"};
     for (size_t test = 0; test < sizeof(inside) / sizeof(*inside); ++test)
@@ -2825,9 +2829,9 @@ static bool generated_vocabulary(void)
          "B", 4},
         {"c.list{body={c.item{body=c.list{body={c.item{body=t('deep')}}}}}}", "\xE2\x80\xA2",
          "deep", 3},
-        {"c.link{to='https://example.org',body=t('out')}", "out", "out", 1},
-        {"c.link{to='x',body=doc.forward(body)}", "typed", "typed", 1},
-        {"c.ref{to='x'}", "?", "?", 1},
+        {"c.link{target='https://example.org',body=t('out')}", "out", "out", 1},
+        {"c.link{target='x',body=doc.forward(body)}", "typed", "typed", 1},
+        {"c.ref{target='x'}", "?", "?", 1},
         {"c.block{style='loose',composer='line',align='end',body=t('B')}", "B", "B", 1},
         {"c.block{hyphenate=true,word_spacing={min=doc.percent(90),max=doc.percent(120)},"
          "letter_spacing={min=doc.percent(-1),max=doc.percent(2)},"
@@ -3015,10 +3019,10 @@ static bool generated_vocabulary(void)
         {"c.format{text_stroke={r=1,g=2},body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
         {"c.format{text_stroke={r=1,g=2,b=300},body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
         {"c.link{body=t('x')}", LITRYN_CONTENT_INVALID_INPUT},
-        {"c.link{to='a b',body=t('x')}", LITRYN_CONTENT_INVALID_INPUT},
+        {"c.link{target='a b',body=t('x')}", LITRYN_CONTENT_INVALID_INPUT},
         {"c.list{kind='lettered',body={}}", LITRYN_CONTENT_INVALID_INPUT},
         {"c.ref{}", LITRYN_CONTENT_INVALID_INPUT},
-        {"c.ref{to='x',show='page'}", LITRYN_CONTENT_INVALID_INPUT},
+        {"c.ref{target='x',show='page'}", LITRYN_CONTENT_INVALID_INPUT},
         /* A figure holds one picture and at most one caption; its old keys are no options. */
         {"c.figure{c.caption{body=t('x')}}", LITRYN_CONTENT_INVALID_INPUT},
         {"c.figure{c.image{file='pic.png'},c.place{'a'}}", LITRYN_CONTENT_INVALID_INPUT},
@@ -3270,7 +3274,7 @@ static bool generated_semantics(void)
         "  if not show then return doc.text('hidden') end\n"
         "  return doc.content({c.heading({level=1,numbering = 'arabic',id=name,\n"
         "                                 body=doc.content({doc.text('T '),doc.forward(body)})}),\n"
-        "                      c.ref({to=name})})\n"
+        "                      c.ref({target=name})})\n"
         "}\n"
         "\\command(bare, returns: blocks){ return c.heading({level=2,body=doc.text('Plain')}) }\n"
         "\\lua{c=doc\n"
@@ -3998,6 +4002,32 @@ static bool quote_blocks(void)
     return true;
 }
 
+/* A `label-style:` naming no style is a problem at that name where the element writes it (a
+ * caption's on its figure), not at the whole element. */
+static bool unknown_label_style_at_its_name(void)
+{
+    static const char figure[] = "\\paginate(s){\\figure(label-style: missing){"
+                                 "\\rectangle(width: 1in, height: 1in)\\caption{Ford.}}}\n";
+    static const char *const sources[] = {
+        "\\paginate(s){\\heading(numbering: arabic, label-style: missing){Tides}}\n",
+        figure,
+        "\\paginate(s){\\list(kind: numbered, label-style: missing){\\item{One}}}\n",
+    };
+    for (size_t i = 0; i < sizeof(sources) / sizeof(*sources); ++i)
+    {
+        fixture f;
+        litryn_publishing_report graph = {0};
+        litryn_document_report report;
+        CHECK(story_report(&f, sources[i], &graph, &report));
+        CHECK(problem_at(&report, (size_t)(strstr(sources[i], "missing") - sources[i])));
+        litryn_document_destroy(report.result);
+        litryn_publishing_destroy(graph.result);
+        destroy(&f);
+    }
+    puts("PASS an unknown label style written on an element is a problem at its name");
+    return true;
+}
+
 #if LITRYN_TEST_LINEBREAK
 /* A stub font and shaper for line-break analysis: every scalar one glyph. */
 static litryn_result stub_font(void *user, const litryn_typesetting_font_request *q,
@@ -4581,7 +4611,7 @@ static bool needs_trust(void)
     } shown[] = {
         {"A \\tag(n: 2) here.", {"A Needs trust \\tag(n: 2) here."}, 1},
         {"Before.\n\n\\big\n\nAfter.", {"Before.", "Needs trust", "\\big", "After."}, 4},
-        {"\\strong{\\tag} and \\tag{}.", {"Needs trust \\tag and Needs trust \\tag{}."}, 1},
+        {"\\strong{\\tag} and \\tag().", {"Needs trust \\tag and Needs trust \\tag()."}, 1},
     };
 
     for (size_t i = 0; i < sizeof(shown) / sizeof(shown[0]); ++i)
@@ -4664,7 +4694,7 @@ static bool space_kinds(void)
     litryn_document_report report;
     CHECK(story_report(&f,
                        "\\paginate(s){1\\space(thin)2\\space(hair)3\\space(em)4\\space(en)5\\space("
-                       "figure)6\\space{}7}\n",
+                       "figure)6\\space()7}\n",
                        &graph, &report));
     CHECK(report.result);
     litryn_text_itemization_view view;
@@ -4684,12 +4714,12 @@ static bool space_kinds(void)
     {
         explicit_spaces += litryn_text_item_get(&view, i).kind == LITRYN_TEXT_ITEM_EXPLICIT_SPACE;
     }
-    CHECK(explicit_spaces == 1); /* Only `\\space{}`; the kinds are text. */
+    CHECK(explicit_spaces == 1); /* Only `\\space()`; the kinds are text. */
     litryn_document_destroy(report.result);
     litryn_document_report_release(&report);
     litryn_publishing_report_destroy(&graph);
     destroy(&f);
-    puts("PASS \\space(kind) is its fixed-width character; \\space{} the explicit space");
+    puts("PASS \\space(kind) is its fixed-width character; \\space() the explicit space");
     return true;
 }
 
@@ -4743,9 +4773,10 @@ static bool table_refusals(void)
     {
         const char *text, *at, *says;
     } cases[] = {
-        /* Rows with different column counts, spans counted: at the row that differs. */
-        {"\\table{\\row{a | b}\n\\row{c | d | e}}", "\\row{c", "out of range"},
-        {"\\table{\\row{\\cell(span: 2){a}}\n\\row{c | d | e}}", "\\row{c", "out of range"},
+        /* Rows with different column counts, spans counted: at the row that differs (3423). */
+        {"\\table{\\row{a | b}\n\\row{c | d | e}}", "\\row{c", "another number of columns"},
+        {"\\table{\\row{\\cell(span: 2){a}}\n\\row{c | d | e}}", "\\row{c",
+         "another number of columns"},
         /* One width a column; `fr` is a unit only there. */
         {"\\table(column-widths: [1fr]){\\row{a | b}}", "[1fr]", "out of range"},
         {"\\table(width: 1fr){\\row{a}}", "1fr", "out of range"},
@@ -4767,7 +4798,8 @@ static bool table_refusals(void)
         {"\\table{\\row{\\cell(row-span: 2){a}}}", "2)", "out of range"},
         {"\\table(header-rows: 1){\\row{\\cell(row-span: 2){a} | b}\n\\row{c}}", "2)",
          "out of range"},
-        {"\\table{\\row{\\cell(row-span: 2){a} | b}\n\\row{c | d}}", "\\row{c", "out of range"},
+        {"\\table{\\row{\\cell(row-span: 2){a} | b}\n\\row{c | d}}", "\\row{c",
+         "another number of columns"},
         {"\\table{\\row{\\cell(row-span: 0){a}}}", "0)", "out of range"},
         /* A cell turns by 0, 90, 180 or 270 degrees, counter-clockwise. */
         {"\\table{\\row{\\cell(rotation: 45deg){a}}}", "45deg", "out of range"},
@@ -5988,7 +6020,7 @@ static bool generated_pictures(void)
     const char *source =
         "\\command(mark){ return doc.content{'x ', doc.rectangle{width = 4 * mm, height = 3 * mm, "
         "fill = 'black'}} }\n"
-        "\\paginate(s){A \\mark{} B}\n";
+        "\\paginate(s){A \\mark() B}\n";
     fixture f;
     CHECK(create(&f, source, 0));
     litryn_publishing_report graph = {0};
@@ -6008,7 +6040,7 @@ static bool generated_pictures(void)
               strlen("\\rectangle(fill: black, height: 3mm, width: 4mm)") &&
           !memcmp(pictures->items[0].spelling, "\\rectangle(fill: black, height: 3mm, width: 4mm)",
                   pictures->items[0].length));
-    const char *call = strstr(source, "\\mark{}");
+    const char *call = strstr(source, "\\mark()");
     CHECK(pictures->items[0].call.start == (size_t)(call - source));
     litryn_document_report report;
     CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &report) == LITRYN_OK);
@@ -6059,8 +6091,9 @@ int main(int argc, char **argv)
         !short_formats() || !for_styles() || !own_styles() || !many_for_styles() || !text_lines() ||
         !text_strokes() || !space_kinds() || !call_kinds() || !needs_trust() || !quote_blocks() ||
         !endnote_collection() || !label_styles() || !indent_after_paragraphs() ||
-        !caption_separators() || !nobreak_note_marks() || !indent_cascade() || !paragraph_boxes() ||
-        !input_kinds() || !shared_contexts() || !generated_pictures())
+        !unknown_label_style_at_its_name() || !caption_separators() || !nobreak_note_marks() ||
+        !indent_cascade() || !paragraph_boxes() || !input_kinds() || !shared_contexts() ||
+        !generated_pictures())
         return 1;
     puts("PASS explicit source document evaluation");
     return 0;

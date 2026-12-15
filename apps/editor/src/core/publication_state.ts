@@ -3,9 +3,10 @@
 import type { NativePreview } from '../native_bridge';
 import type { Snapshot } from '../protocol';
 import type { CarriedUpdate } from '../exchange';
-import type { SectionBytes } from '../publication';
+import type { SectionBytes, SectionUnits } from '../publication';
 import { type StageTiming, reuseStatistics } from './stage_timing';
 import type { MessageKind } from '../messages/say';
+import { revealShell } from './shell_reveal';
 
 /** What the service reads from the session and asks of the views. */
 export interface PublicationDeps {
@@ -20,8 +21,8 @@ export interface PublicationDeps {
     };
     /** Typing on the page that waits for its caret (VisualContinuation). */
     readonly continuation: { readonly active: boolean; readonly pending: number };
-    /** A document New made takes its caret on its first publication, once. */
-    readonly newDocumentCaret: { wanted(): boolean; placed(): void };
+    /** Each document takes its caret with its first publication (core/load_caret.ts). */
+    readonly loadCaret: { place(win: Window): void };
     readonly stageTiming: StageTiming;
     fitWidth(): boolean;
     applyZoom(target?: HTMLIFrameElement, keepCaret?: boolean): void;
@@ -37,8 +38,7 @@ interface InstalledBase {
     document: string;
     publication: string;
     sections: SectionBytes;
-    units?: Map<number, Uint8Array>;
-    decoded?: Map<string, string>;
+    units?: SectionUnits;
 }
 
 export interface PublicationState {
@@ -64,6 +64,8 @@ export interface PublicationState {
     adoptingFrame: boolean;
     // At most one obsolete transfer drains outside the serial installation owner.
     draining: Promise<void> | null;
+    // What waits for the installation or frame load in progress to end (PublicationService.installed).
+    readonly installedWaiters: (() => void)[];
     readonly frameResize: ResizeObserver;
 }
 
@@ -78,6 +80,7 @@ export interface Publication {
 export function markEditable() {
     if (!performance.getEntriesByName('litryn-editable').length)
         performance.mark('litryn-editable');
+    revealShell();
 }
 
 export function discardFrame(target: HTMLIFrameElement) {
@@ -85,20 +88,25 @@ export function discardFrame(target: HTMLIFrameElement) {
     target.remove();
 }
 
-export function cancelInstallation({ state }: Publication) {
+export function cancelInstallation(p: Publication) {
+    const { state } = p;
     state.installation?.abort();
     state.frame.contentWindow?.litrynPreviewInstallation?.cancel();
     state.installation = null;
     state.installationUrl = '';
+    installationEnded(p);
+}
+
+/** Whether a publication is on its way to the frame: installed in place or loading in a new one. */
+export const installing = ({ state }: Publication) => !!state.installation || !!state.preparedFrame;
+
+/** An installation or frame load ended (shown, stale, cancelled or failed): what waits for it
+ * goes on once none is in progress. */
+export function installationEnded(p: Publication) {
+    if (!installing(p)) p.state.installedWaiters.splice(0).forEach((resolve) => resolve());
 }
 
 /** Gives a document New made its caret, once its first publication is shown. */
-export function placeNewDocumentCaret({ deps }: Publication, win: Window) {
-    if (!deps.newDocumentCaret.wanted() || !win.litrynPreview?.isActive()) return;
-    win.litrynPreview.focusOwner(win.litrynPreview.publication);
-    deps.newDocumentCaret.placed();
-}
-
 /** Whether the keyboard is on the page, where an adopted publication keeps it. */
 export function documentFocused({ state, deps }: Publication) {
     return document.activeElement === state.frame || deps.continuation.active;

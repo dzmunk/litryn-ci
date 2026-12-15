@@ -25,7 +25,9 @@
 /* Page numbers and flow occurrences are 32-bit: a representation width, not a page ceiling
  * (DEVELOPMENT "No artificial limits"). */
 #define LITRYN_PUBLISHING_PAGE_NUMBERS UINT32_MAX
-/* The ordered page tree: every group and leaf in one document, and its bodies. */
+/* The ordered page tree: every group and leaf in one document, and its bodies. Groups nest at
+ * most 15 deep, and so deep compile whole in under 160 KiB of stack (test litryn.stack_group-15;
+ * docs/VALIDATION.md "Stack"). */
 #define LITRYN_PUBLISHING_GROUP_DEPTH 16
 /* Outlines (geometry values), and what one boolean may spend. A `\path` holds at most
  * LITRYN_PUBLISHING_SHAPE_SEGMENTS segments too, each point within plus or minus 4096in of its
@@ -135,17 +137,18 @@ typedef enum litryn_publishing_hint
     LITRYN_PUBLISHING_HINT_FRAME_OWNER,     /* A frame in no story's through:, or in two. */
     LITRYN_PUBLISHING_HINT_ARTWORK_NAME,    /* An artwork named like a built-in command. */
     LITRYN_PUBLISHING_HINT_INPUT_FORM,      /* An input's type, or a use's value of another. */
-    LITRYN_PUBLISHING_HINT_SIZE = 51,       /* An unknown paper size, or one beside width/height. */
-    LITRYN_PUBLISHING_HINT_INSETS,          /* A margin that is no length or edge record. */
-    LITRYN_PUBLISHING_HINT_AREA,            /* An area: no box, beside geometry, or on no box. */
-    LITRYN_PUBLISHING_HINT_LAYERS,          /* A layer undeclared, nested or out of order. */
-    LITRYN_PUBLISHING_HINT_SPREAD,          /* A spread of fewer than two pages, or misplaced. */
-    LITRYN_PUBLISHING_HINT_NUMBERING,       /* A page numbering no style or page format. */
-    LITRYN_PUBLISHING_HINT_COUNTER,         /* A style's numbering no style or format. */
-    LITRYN_PUBLISHING_HINT_FIGURE_STYLE,    /* A `for: \figure` style setting text or paragraph. */
-    LITRYN_PUBLISHING_HINT_COLOR,           /* No colour, or a colour's part out of range. */
-    LITRYN_PUBLISHING_HINT_COLOR_NUMBER,    /* A colour value read as a number. */
-    LITRYN_PUBLISHING_HINT_GRADIENT,        /* A gradient written wrongly, or as a colour. */
+    LITRYN_PUBLISHING_HINT_DECORATION_FIRST, /* `first:` in a designed page's decorations. */
+    LITRYN_PUBLISHING_HINT_SIZE = 51,    /* An unknown paper size, or one beside width/height. */
+    LITRYN_PUBLISHING_HINT_INSETS,       /* A margin that is no length or edge record. */
+    LITRYN_PUBLISHING_HINT_AREA,         /* An area: no box, beside geometry, or on no box. */
+    LITRYN_PUBLISHING_HINT_LAYERS,       /* A layer undeclared, nested or out of order. */
+    LITRYN_PUBLISHING_HINT_SPREAD,       /* A spread of fewer than two pages, or misplaced. */
+    LITRYN_PUBLISHING_HINT_NUMBERING,    /* A page numbering no style or page format. */
+    LITRYN_PUBLISHING_HINT_COUNTER,      /* A style's numbering no style or format. */
+    LITRYN_PUBLISHING_HINT_FIGURE_STYLE, /* A `for: \figure` style setting text or paragraph. */
+    LITRYN_PUBLISHING_HINT_COLOR,        /* No colour, or a colour's part out of range. */
+    LITRYN_PUBLISHING_HINT_COLOR_NUMBER, /* A colour value read as a number. */
+    LITRYN_PUBLISHING_HINT_GRADIENT,     /* A gradient written wrongly, or as a colour. */
     LITRYN_PUBLISHING_HINT_GROUP_BOX,    /* A group's box, fit, content-align or bounds misused. */
     LITRYN_PUBLISHING_HINT_GROUP_FIT,    /* Content a group cannot fit: no exact bounds. */
     LITRYN_PUBLISHING_HINT_IMAGE_HEADER, /* An image's file whose PNG or JPEG header does not
@@ -266,8 +269,8 @@ typedef enum litryn_publishing_hint
      * share one namespace (LANGUAGE §12 "Names") (3168). */
     LITRYN_PUBLISHING_HINT_DECLARATION_NAME,
     /* Two `for:` styles of one specificity, neither built on the other, setting one property on
-     * one object (LANGUAGE §6 "Matching") (3169). */
-    LITRYN_PUBLISHING_HINT_OBJECT_STYLE,
+     * one element or object (LANGUAGE §6 "Matching") (3169). */
+    LITRYN_PUBLISHING_HINT_STYLES_CONFLICT,
     /* An object's `style:` naming no declared style (3170). */
     LITRYN_PUBLISHING_HINT_STYLE_UNKNOWN,
     /* `reset-at:` neither `\\heading(level: 1 to 6)` nor `none`, or `page` (3171). */
@@ -305,6 +308,11 @@ typedef enum litryn_publishing_hint
     /* A prose script in a script so deep that its size or baseline shift leaves the exact number
      * range: each level is 7/12 of the one holding it (LANGUAGE §12) (3201). */
     LITRYN_PUBLISHING_HINT_SCRIPT_SIZE = 201,
+    /* Maths whose groups, scripts or arguments nest past LITRYN_MATH_DEPTH, at the one that
+     * opens past it (3202). */
+    LITRYN_PUBLISHING_HINT_MATH_DEPTH = 202,
+    /* Maths with a part that cannot break wider or taller than LITRYN_MATH_EXTENT (3203). */
+    LITRYN_PUBLISHING_HINT_MATH_EXTENT,
     /* `break-before: left` or `right` in a document with no binding, where pages have no sides
      * (LANGUAGE §4 rule 7) (3175). */
     LITRYN_PUBLISHING_HINT_SIDE_BREAK = 175,
@@ -470,8 +478,8 @@ typedef enum litryn_publishing_hint
     LITRYN_PUBLISHING_HINT_THREADED_TEXT_OPTION = 368,
     /* Options that leave an object no box: empty, out of reach or flattened. */
     LITRYN_PUBLISHING_HINT_OBJECT_BOX = 369,
-    /* Text whose bytes are not UTF-8 (LANGUAGE "Problems and their stand-ins"; 3380): at the
-     * malformed bytes, from the byte their sequence starts at. */
+    /* Bytes no UTF-8 holds (LANGUAGE "Problems and their stand-ins"; 3380), at the run's first
+     * byte: in text each run stands as one U+FFFD; in a value its option is left out. */
     LITRYN_PUBLISHING_HINT_MALFORMED_TEXT = 380,
     /* Declarations that reach themselves (3400-3402): a style's `base:` chain, at the `base:`
      * closing it; an artwork using itself through its uses; an outline built from itself. */
@@ -499,6 +507,25 @@ typedef enum litryn_publishing_hint
      * one in a footnote is 3305). */
     LITRYN_PUBLISHING_HINT_FOOTNOTE_TABLE = 418,
     LITRYN_PUBLISHING_HINT_ANCHOR_CELL,
+    /* A \\command that cannot be declared as written (LANGUAGE §9; 3420), at what it names: an
+     * input named like a Lua keyword, `body`, `doc` or a unit, an input named twice, more than
+     * 128 inputs or a name no command may take (a built-in's or a reserved one); one another
+     * \\command has is 3168. */
+    LITRYN_PUBLISHING_HINT_COMMAND_DECLARATION,
+    /* Text needing a family or face the document does not have (LANGUAGE "Selection"; 3421):
+     * `litryn compile` exits 5. */
+    LITRYN_PUBLISHING_HINT_MISSING_FONT,
+    /* A \\page or \\spread where a page cannot stand (LANGUAGE "Where blocks stand"; 3422): in
+     * an item, a cell, a note, inline text, a story's or a frame's text or an artwork. */
+    LITRYN_PUBLISHING_HINT_PAGE_PLACE,
+    /* A table row whose cells, spans counted with the cells spanning into it, make another number
+     * of columns than its table's rows (LANGUAGE §8 "Tables"; 3423), at the row. */
+    LITRYN_PUBLISHING_HINT_ROW_COLUMNS,
+    /* A group's `matrix:` that is not a list of six values (LANGUAGE §5 "\\group"; 3424). */
+    LITRYN_PUBLISHING_HINT_MATRIX_FORM,
+    /* A \\command declaration not of its form (LANGUAGE §9; 3430), refused before any Lua runs at
+     * the part in error: an option it does not take, a value: with Lua, Lua or a value: missing. */
+    LITRYN_PUBLISHING_HINT_COMMAND_FORM = 430,
     /* A numbering format holding a placeholder its element does not take, or a brace opening or
      * closing none, located at those bytes, its default label standing in (LANGUAGE §8): in an
      * element's label (3600, LITRYN_SEMANTIC_FORMAT_CODE), a list's (3601) or a page's (3602). */
@@ -508,6 +535,9 @@ typedef enum litryn_publishing_hint
     /* A style's `label-separator:` that is no String of at most LITRYN_COUNTER_SEPARATOR_MAX
      * bytes free of control characters (3603), its captions' default standing in. */
     LITRYN_PUBLISHING_HINT_LABEL_SEPARATOR,
+    /* `\\break(left)` or `\\break(right)` in a document with no binding, where pages have no
+     * sides (LANGUAGE "\\break") (3700). */
+    LITRYN_PUBLISHING_HINT_BREAK_SIDE = 700,
 } litryn_publishing_hint;
 
 #define LITRYN_PUBLISHING_HINT_PROBLEM_BASE 3000u
@@ -544,10 +574,14 @@ litryn_publishing_element litryn_publishing_element_find(const litryn_publishing
  * LITRYN_PUBLISHING_WARNING_BASE + kind. */
 typedef enum litryn_publishing_warning_kind
 {
-    LITRYN_PUBLISHING_WARNING_SHAPE_PAINT = 1, /* A drawn shape with no fill and no stroke. */
-    LITRYN_PUBLISHING_WARNING_UNUSED_STYLE,    /* A style no name and no `for:` applies. */
-    LITRYN_PUBLISHING_WARNING_FRAME_BLEED,     /* A page's frame reaching past its bleed. */
-    LITRYN_PUBLISHING_WARNING_EMPTY_FRAME,     /* A frame whose story holds no text. */
+    LITRYN_PUBLISHING_WARNING_SHAPE_PAINT =
+        1,                                  /* A drawn shape whose fill and stroke are both none. */
+    LITRYN_PUBLISHING_WARNING_UNUSED_STYLE, /* A style no name and no `for:` applies. */
+    LITRYN_PUBLISHING_WARNING_FRAME_BLEED,  /* A page's frame reaching past its bleed. */
+    LITRYN_PUBLISHING_WARNING_EMPTY_FRAME,  /* A frame whose story holds no text. */
+    /* An object, or one of a decoration's, on a printing layer that stands wholly past the bleed
+     * and slug of a page it is on (4005), so none of it prints there. */
+    LITRYN_PUBLISHING_WARNING_OFF_PAGE,
     /* An auto-size frame on its page that its text grew past the page's bleed (4006). */
     LITRYN_PUBLISHING_WARNING_FRAME_GROWN = 6,
     /* A PNG or JPEG placed so that it prints at fewer than LITRYN_PUBLISHING_LOW_PPI pixels per
@@ -909,7 +943,8 @@ typedef struct litryn_publishing_page
     litryn_publishing_edges margin_edges; /* Its own `margin:`, resolved by side once ordered. */
     unsigned char side; /* litryn_publishing_side, from its place in page order. */
     /* What a break made of it (LANGUAGE §4 rules 3 and 7, §7): LITRYN_PUBLISHING_PAGE_OPENED,
-     * a paginate's page a `break-before` page break opens, which takes `first:` decorations; or
+     * a paginate's page a `break-before:` page break opens, which takes `first:` decorations (a
+     * `\\break` alone opens an ordinary page); or
      * LITRYN_PUBLISHING_PAGE_BLANK, the blank page a side break inserts (one of its paginate's
      * occurrences) or one inserted so that a root spread starts on a left page (no sequence, id
      * `@blankN`, the spread's first page's paper): it carries nothing, decorations included, and
@@ -1032,6 +1067,8 @@ typedef enum litryn_publishing_paragraph_field
     LITRYN_PUBLISHING_KEEP_TOGETHER, /* Its lines in one column (LANGUAGE §6). */
     /* Whether the paragraph after its element takes its first indent (LANGUAGE §4). */
     LITRYN_PUBLISHING_INDENT_AFTER,
+    LITRYN_PUBLISHING_BALANCE_LINES,    /* Its lines as even as its fewest lines allow. */
+    LITRYN_PUBLISHING_HYPHENATE_ACROSS, /* An automatic hyphen ending a column or a page. */
     LITRYN_PUBLISHING_PARAGRAPH_FIELDS
 } litryn_publishing_paragraph_field;
 
@@ -1055,6 +1092,14 @@ typedef struct litryn_publishing_paragraph
      * no first indent of its own scope's inheriting. Its element's own: it never inherits, and
      * unset it is false for a heading, true for anything else. */
     bool indent_after;
+    /* `balance-lines` (LANGUAGE §6): a ragged paragraph's lines, at the fewest it can have, as even
+     * as they can be, its last line too (InDesign's Balance Ragged Lines, CSS text-wrap: balance).
+     */
+    bool balance_lines;
+    /* `hyphenate-across` (LANGUAGE §6): 0 `true`, an automatic hyphen may end any line; 1 `false`,
+     * none ends a column, frame or page; 2 `spread`, none ends the last page before a page turn.
+     */
+    unsigned char hyphenate_across;
     unsigned orphans, widows; /* 0/1 unrestricted; at most 8 physical lines per split segment. */
     litryn_quantity_length start_indent; /* Nonnegative; narrows the measure at the start edge. */
     /* Its first line's indent (LANGUAGE §4), signed, added to the start indent of that line
@@ -1126,6 +1171,13 @@ static inline bool litryn_publishing_indent_after_element(litryn_authored_core_f
            core == LITRYN_AUTHORED_CORE_LISTING || core == LITRYN_AUTHORED_CORE_CONTENTS;
 }
 
+/* A paragraph length nothing writes (no element, style or document), as layout gives it
+ * (VALUE_MATRIX "paragraph"): leading 1.2em of the paragraph's own font size; space before 0pt, a
+ * heading's 12pt; space after 6pt. False for a field without such a length; the one function
+ * layout and the editor's presets read. */
+bool litryn_publishing_paragraph_default(litryn_publishing_paragraph_field field,
+                                         unsigned heading_level, litryn_quantity_length *out);
+
 /* Copies each hyphenation word rule (LANGUAGE §6) whose bit `fields` holds from `from`. */
 static inline void litryn_publishing_paragraph_hyphenation(litryn_publishing_paragraph *into,
                                                            const litryn_publishing_paragraph *from,
@@ -1154,6 +1206,10 @@ static inline void litryn_publishing_paragraph_hyphenation(litryn_publishing_par
     if (fields & (1u << LITRYN_PUBLISHING_HYPHENATE_ZONE))
     {
         into->hyphenate_zone = from->hyphenate_zone;
+    }
+    if (fields & (1u << LITRYN_PUBLISHING_HYPHENATE_ACROSS))
+    {
+        into->hyphenate_across = from->hyphenate_across;
     }
 }
 
@@ -1501,8 +1557,9 @@ typedef enum litryn_publishing_graphic_kind
     LITRYN_PUBLISHING_PATH
 } litryn_publishing_graphic_kind;
 
-/* What a drawn shape paints (LANGUAGE §5): `fill` and `stroke` default to none, a line's stroke
- * to black; a shape painting neither paints nothing. */
+/* What a drawn shape paints (LANGUAGE §5): a shape given neither a fill that paints nor a stroke
+ * draws a 1pt black outline, a line's stroke is black unless written, and a shape whose fill and
+ * stroke are both none paints nothing. */
 enum
 {
     LITRYN_PUBLISHING_FILLED = 1u,
@@ -1703,7 +1760,8 @@ typedef struct litryn_publishing_graphic_plan
 /* One checked source transaction. UPDATE changes only different scalar values,
  * never serializes existing records; the kind is fixed. An existing drawn shape is its `#N`
  * (node N of this graph); CREATE takes an empty id and writes `\\rectangle` or `\\ellipse`
- * filled with `rgb`, or a `\\line` stroked with it, at lengths[4] when that is not 1pt. A line's
+ * unpainted, drawn with its default outline, or a `\\line` with its black stroke at lengths[4]
+ * when that is not 1pt, its `rgb` zero: a nonzero one refuses. A line's
  * lengths 2 and 3 are its `to:`, relative to x and y; its width, written nowhere, is added to its
  * stroke.
  * Drawn shapes never grant text authority.
@@ -1716,6 +1774,41 @@ litryn_result litryn_publishing_graphic_edit(const litryn_publishing *, const li
                                              const litryn_publishing_graphic *request, char *bytes,
                                              size_t capacity, litryn_publishing_graphic_plan *,
                                              bool compact);
+
+/* A drawn shape written into text at source byte `at`, free beside its anchor line (`anchor:
+ * free`, LANGUAGE "Anchored objects"): `\\rectangle` or `\\ellipse` unpainted, drawn with its
+ * default outline, or a `\\line` with its black stroke at lengths[4] when that is not 1pt, on one
+ * line; a nonzero `rgb` refuses. lengths[0] and [1] are
+ * its `x` and `y` from its anchor line's column's left edge and top, of either sign; [2] and [3]
+ * its width and height or a line's `to:`, positive. The request's id and page are not read. Source
+ * and revision checked before output; caller storage unchanged on failure; journal commits
+ * separately. */
+litryn_result litryn_publishing_free_graphic(const litryn_publishing *, const litryn_source *,
+                                             litryn_source_id, litryn_u64 revision,
+                                             const litryn_publishing_graphic *request, size_t at,
+                                             char *bytes, size_t capacity,
+                                             litryn_publishing_graphic_plan *);
+
+/* An exact absolute length spelled as the editor writes a drawn value (`36pt`, `-1.125pt`, as
+ * litryn_publishing_free_graphic writes one), NUL-ended into `out`. INVALID_ARGUMENT for a share
+ * of the line (em); LIMIT when it does not fit. */
+litryn_result litryn_publishing_length_spelling(litryn_quantity_length, char *out, size_t size);
+
+/* The drawn rectangle, ellipse or line spelled at source byte `at`, standing free in text (`anchor:
+ * free`), moved by `delta` or, with `resize`, resized by it (its width and height, which stay
+ * positive, or a line's `to:`, whose ends stay apart): only those values are written, exactly. Its
+ * `x` and `y` are typography's, not its drawing's: a move displaces `place`, their values, whose
+ * value origins are `place_origins` (empty where unwritten: a new field is written).
+ * INVALID_ARGUMENT where no such shape is spelled there or an origin lies outside it. Source and
+ * revision checked before output; caller storage unchanged on failure; journal commits separately.
+ */
+litryn_result litryn_publishing_free_graphic_move(const litryn_publishing *, const litryn_source *,
+                                                  litryn_source_id, litryn_u64 revision, size_t at,
+                                                  const litryn_authored_origin place_origins[2],
+                                                  const litryn_quantity_length place[2],
+                                                  const litryn_quantity_length delta[2],
+                                                  bool resize, char *bytes, size_t capacity,
+                                                  litryn_publishing_graphic_plan *);
 
 /* One part of a drawn shape's stroke (LANGUAGE §5), `#N` as for litryn_publishing_graphic_edit:
  * `part` is its index among the line's parts, 1 width to 7 end (LITRYN_LINE_PARTS order), and
@@ -1779,7 +1872,9 @@ litryn_result litryn_publishing_box_spelling(const litryn_publishing *, unsigned
  * record of that edge. A width needs the edge painted. A stroke by edge refuses fields 1 and 2;
  * corners and edges go together (an edge's line runs along a rounded corner's arc). A comment in
  * what changes refuses;
- * an unchanged value is no edit. */
+ * an unchanged value is no edit. A shape without a fill draws the default line where no stroke is
+ * written (LANGUAGE §5): its edges are written from that line as `black`, and a change that leaves
+ * no stroke writes `stroke: none`. */
 litryn_result litryn_publishing_box_edit(const litryn_publishing *, const litryn_source *,
                                          litryn_source_id, litryn_u64 revision, const char *box,
                                          unsigned field, const char *value, char *bytes,
@@ -2711,6 +2806,9 @@ typedef struct litryn_publishing_view
     litryn_u32 paper_rgb;
     litryn_authored_origin paper_origin, slug_origin;
     const char *paper_name;
+    /* The size a paginate or page that writes none takes (PUBLISHING "Paginate and page
+     * order"): `\document`'s `size:` or `width:` and `height:`, else A4. */
+    litryn_quantity_length page_width, page_height;
     litryn_source_id source_id;
     litryn_u64 revision;
 } litryn_publishing_view;
@@ -3432,12 +3530,18 @@ void litryn_publishing_resource_path(const unsigned char digest[32],
 
 /* An exact value's readable spelling, for an explanation; never parsed back. */
 int litryn_publishing_value_spell(const litryn_quantity *value, char *out, size_t size);
-/* A shared value as the editor shows it, NUL-terminated within `size`: a quantity as it spells,
- * a colour as its record, `(r: 180, g: 80, b: 40)`, a gradient as CSS draws it,
+/* A number as `%g` spells it, NUL-terminated within `size`, with a full stop for its point in
+ * every locale; its length, or -1. */
+int litryn_publishing_number_text(char *out, size_t size, double value);
+/* Takes the next bytes of a text; false stops its writer. */
+typedef bool (*litryn_publishing_text_fn)(void *user, const void *bytes, size_t length);
+/* A shared value as the editor shows it, whole, in pieces: a quantity as it spells, a colour as
+ * its record, `(r: 180, g: 80, b: 40)`, a gradient as CSS draws it,
  * `linear-gradient(0deg, #1f4e79 0%, #decba4 100%)`, its angle turned to CSS's, its stops read in
- * `stops`, its graph's. */
-int litryn_publishing_value_text(const litryn_stop_table *stops,
-                                 const litryn_publishing_value *value, char *out, size_t size);
+ * `stops`, its graph's. False when `write` refused a piece. */
+bool litryn_publishing_value_write(const litryn_stop_table *stops,
+                                   const litryn_publishing_value *value,
+                                   litryn_publishing_text_fn write, void *user);
 
 /* Whether these bytes read a shared value. No planner overwrites such a field: it refuses, and
  * the author chooses between changing the definition and replacing the relationship. */
@@ -3530,7 +3634,9 @@ typedef struct litryn_publishing_frame_plan
     size_t count;
 } litryn_publishing_frame_plan;
 
-/* Create one canonical readable record and splice it into its story thread.
+/* Create one canonical readable record and splice it into its story thread: its width and height,
+ * its x and y where not zero, and its inset, gutter and columns where not 0in, 0in and 1 (all three
+ * when a `for: \\frame` style may give a frame its own).
  * Existing record formatting/comments and Content remain exact. Duplication uses
  * the same operation with explicit copied properties and a new ID. Delete removes
  * only the selected record (including its own comments), necessary punctuation
@@ -3558,8 +3664,9 @@ litryn_result litryn_publishing_create_frame_auto(const litryn_publishing *, con
                                                   const litryn_publishing_frame_create *, char *,
                                                   size_t, litryn_publishing_frame_plan *,
                                                   bool compact);
-/* Explicitly add a page using a source page's exact paper/parent settings.
- * Local overrides and objects are not duplicated. New native page name is stable. */
+/* Explicitly add a page with no id on the reference page's paper and bleed, written only where
+ * they are not what a page takes (the document's paper, else A4, and the document's bleed), with
+ * its decorations as written. Local overrides and objects are not duplicated. */
 litryn_result litryn_publishing_create_page(const litryn_publishing *, const litryn_source *,
                                             litryn_source_id, litryn_u64 revision,
                                             const char *reference, char *, size_t,
@@ -3624,7 +3731,10 @@ litryn_result litryn_publishing_page_numbering(const litryn_publishing *, const 
  * `6` for `\heading(level: k)`), 2 `mark-style:` (a declared style's name; notes only), 3
  * `label-style:` (a declared style's name), 4 `label-separator:` (a String of at most
  * LITRYN_COUNTER_SEPARATOR_MAX bytes; captions only, and captions take nothing else). An empty
- * value removes the option and declares nothing; an unchanged value is no edit. */
+ * value removes the option and declares nothing; an unchanged value is no edit; a value the
+ * elements take without the option (from another `for:` style, else the kind's own: none for
+ * headings and equations, ". " for a caption's separator, arabic for the rest) writes nothing and
+ * removes the style's own. */
 litryn_result litryn_publishing_counter_style(const litryn_publishing *, const litryn_source *,
                                               litryn_source_id, litryn_u64 revision,
                                               unsigned command, unsigned level, const char *kind,
@@ -3713,7 +3823,8 @@ litryn_result litryn_publishing_graphic_wrap(const litryn_publishing *, const li
  * colour's name or a built-in other than `paper`, LANGUAGE §5) or its slug (8 `slug`, decimal
  * inches written `0.5in` on every edge, LANGUAGE §7) into \\document, adding the field, or a
  * \\document, when absent. An unchanged value is no edit; an empty profile or grid refuses
- * (remove it in Source); an empty paper or slug removes the option. Field 9 declares `value`, a
+ * (remove it in Source); an empty identity field (keywords of commas and spaces alone), paper or
+ * slug removes the option. Field 9 declares `value`, a
  * `\\document(hyphenate-exceptions: …)` as litryn_exceptions_plan spells it (LANGUAGE §6), of any
  * length, where the source has no \\document; with one it refuses (that plan writes its parts). */
 litryn_result litryn_publishing_document_identity(const litryn_publishing *, const litryn_source *,
@@ -3749,10 +3860,10 @@ typedef struct litryn_publishing_extend_plan
 } litryn_publishing_extend_plan;
 
 /* Continue the finite thread ending in `tail` over `count` new explicit pages: each
- * \page copies the paper of the tail's page and is inserted directly after it, each
- * \frame copies the tail's box and, as written, its own fill, stroke, corner, overprint,
- * column rule and style (a comment in one refuses), and next links chain tail -> first -> ... ->
- * last.
+ * \page copies the paper and bleed of the tail's page where they are not the document's and is
+ * inserted directly after it, each \frame copies the tail's box (x and y where not zero) and, as
+ * written, its own inset, gutter, columns, column balance, fill, stroke, corner, overprint, column
+ * rule and style (a comment in one refuses), and next links chain tail -> first -> ... -> last.
  * IDs are the first free page<N> and frame<N>. Nothing else is rewritten or removed.
  * A tail on a generated page, a story with a flow, and a page, frame or story ceiling
  * refuse. One complete plan; failure leaves *out unchanged. Edits borrow plan bytes. */

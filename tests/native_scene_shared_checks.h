@@ -63,13 +63,19 @@ static bool scene_pdf_checks(const litryn_native_scene *scene, const char *prefi
           LITRYN_OK);
     const size_t sites = memory.attempts;
     CHECK(pdf.length > 100 && !memcmp(pdf.data, "%PDF-1.7\n", 9));
-    CHECK(scene_occurrences(&pdf, "/Type /Page ") == pages);
-    CHECK(scene_occurrences(&pdf, "/SMask ") == masks);
-    CHECK(scene_occurrences(&pdf, "/Subtype /Image ") == images + masks);
-    CHECK(scene_occurrences(&pdf, "/TrimBox [") == pages &&
-          scene_occurrences(&pdf, "/BleedBox [") == pages);
-    CHECK(scene_occurrences(&pdf, "startxref\n") == 1 && scene_occurrences(&pdf, "%%EOF\n") == 1);
-    CHECK(!scene_occurrences(&pdf, "/JavaScript") && !scene_occurrences(&pdf, "/CreationDate"));
+    litryn_vector objects;
+    CHECK(pdf_streams_expand(pdf.data, pdf.length, &objects));
+    CHECK(scene_occurrences(&objects, "/Type /Page ") == pages);
+    CHECK(scene_occurrences(&objects, "/SMask ") == masks);
+    CHECK(scene_occurrences(&objects, "/Subtype /Image ") == images + masks);
+    CHECK(scene_occurrences(&objects, "/TrimBox [") == pages &&
+          scene_occurrences(&objects, "/BleedBox [") == pages);
+    pdf_streams_file structure;
+    CHECK(scene_occurrences(&pdf, "startxref\n") == 1 && scene_occurrences(&pdf, "%%EOF\n") == 1 &&
+          pdf_streams_structure(pdf.data, pdf.length, &structure));
+    CHECK(!scene_occurrences(&objects, "/JavaScript") &&
+          !scene_occurrences(&objects, "/CreationDate"));
+    litryn_vector_destroy(&objects);
     litryn_vector repeat;
     litryn_text_svg_work repeated;
     CHECK(litryn_native_scene_pdf(scene, litryn_allocator_system(), svg_limits(), &repeat,
@@ -92,6 +98,13 @@ static bool scene_pdf_checks(const litryn_native_scene *scene, const char *prefi
     tight.output_bytes = pdf.length - 1;
     litryn_vector sentinel = pdf;
     litryn_text_svg_work observed = {.glyphs = 937};
+    CHECK(litryn_native_scene_pdf(scene, test_allocator_make(&memory), tight, &sentinel,
+                                  &observed) == LITRYN_ERROR_LIMIT);
+    CHECK(sentinel.data == pdf.data && observed.glyphs == 937 && memory.live_count == live);
+    /* Storage one byte short of the writer's peak (its plans, fonts and order among it) refuses
+     * as a limit, with nothing written. */
+    tight = svg_limits();
+    tight.storage_bytes = work.peak_bytes - 1;
     CHECK(litryn_native_scene_pdf(scene, test_allocator_make(&memory), tight, &sentinel,
                                   &observed) == LITRYN_ERROR_LIMIT);
     CHECK(sentinel.data == pdf.data && observed.glyphs == 937 && memory.live_count == live);

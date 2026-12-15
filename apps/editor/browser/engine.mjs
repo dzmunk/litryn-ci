@@ -148,7 +148,7 @@ self.onmessage = async ({ data, ports }) => {
             self.postMessage({ held: face.name });
             return true;
         };
-        // A language's hyphenation pack or a script's word list (cli/native_policy.c): 1 there
+        // A language's hyphenation pack or a script's word list (app/native_policy.c): 1 there
         // (fetched ahead, below, or now), 0 not to be had now, -1 none in this release.
         const packs = new Map(
             [...manifest.policies.hyphenation, ...manifest.policies.words].map((pack) => [

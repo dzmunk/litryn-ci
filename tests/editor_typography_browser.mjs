@@ -26,6 +26,7 @@ import {
     applyStyle,
     styleRow,
     dockStyleLabels,
+    downloadCheck,
 } from './editor_browser_driver.mjs';
 import { fieldControl, hook, jsHook, jsHookKey } from './editor_hooks.mjs';
 const [
@@ -50,7 +51,7 @@ try {
         await openSourcePane(b);
         const ready = () =>
             b.evaluate(
-                `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)};})()`,
+                `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)};})()`,
             );
         await b.wait(ready);
         // Native settings values belong to one revision; edit only after the panel
@@ -341,27 +342,21 @@ try {
         );
         await click(hook('properties.toggle'));
         const exact = app.snapshot().source;
+        const before = new Set(await fs.readdir(b.downloadDir));
         await click(
             (await b.evaluate(`document.querySelector(${jsHook('file.download-source')}).hidden`))
                 ? hook('file.save-source')
                 : hook('file.download-source'),
         );
         await b.wait(() => app.snapshot().exported);
-        let names = [];
-        await b.wait(async () => {
-            names = await fs.readdir(b.downloadDir);
-            const file = names.find((n) => n.endsWith('.litryn'));
-            return (
-                !!file &&
-                !names.some((n) => n.endsWith('.part')) &&
-                (await fs.stat(path.join(b.downloadDir, file))).size ===
-                    Buffer.from(exact, 'base64').length
-            );
-        });
-        const downloaded = path.join(
+        const whole = downloadCheck(
             b.downloadDir,
-            names.find((n) => n.endsWith('.litryn')),
+            before,
+            '.litryn',
+            Buffer.from(exact, 'base64').length,
         );
+        let downloaded;
+        await b.wait(async () => !!(downloaded = await whole()));
         check(
             (await fs.readFile(downloaded)).toString('base64') === exact,
             'Downloaded source is exact',
@@ -410,7 +405,7 @@ try {
             await b.wait(
                 () => app.snapshot().source !== before && app.snapshot().preview === 'current',
             );
-            await awaitPublication(b, app);
+            await awaitPublication(b);
             await b.wait(ready);
         };
         await choose('0');
@@ -474,10 +469,10 @@ try {
         );
         // Chrome may reuse the download filename; remove only this test's first artifact.
         await fs.unlink(downloaded);
-        // A completed file transfer precedes the application's save acknowledgement.
-        // Hold that real response to exercise refusal before a second explicit Open.
+        // A completed file transfer precedes the application's save acknowledgement. Hold that
+        // real response: an Open made meanwhile waits for it and is sent after it.
         await b.evaluate(
-            `(()=>{const original=window.fetch.bind(window);window.__saveMarkHeld=false;window.fetch=async(...args)=>{const response=await original(...args);if(String(args[0])==='command'&&JSON.parse(args[1].body).kind==='mark'){window.fetch=original;window.__saveMarkHeld=true;await new Promise(resolve=>window.__releaseSaveMark=resolve);}return response;};})()`,
+            `(()=>{const original=window.fetch.bind(window);window.__saveMarkHeld=false;window.__saveMarkReleased=false;window.__opens=[];window.fetch=async(...args)=>{if(String(args[0])==='open')window.__opens.push(window.__saveMarkReleased?'after':'during');const response=await original(...args);if(String(args[0])==='command'&&JSON.parse(args[1].body).kind==='mark'&&!window.__saveMarkHeld){window.__saveMarkHeld=true;await new Promise(resolve=>window.__releaseSaveMark=()=>{window.__saveMarkReleased=true;resolve();});}return response;};})()`,
         );
         const previousDownloads = new Set(await fs.readdir(b.downloadDir));
         await click(
@@ -485,19 +480,14 @@ try {
                 ? hook('file.save-source')
                 : hook('file.download-source'),
         );
+        const optimizedWhole = downloadCheck(
+            b.downloadDir,
+            previousDownloads,
+            '.litryn',
+            Buffer.from(optimizedSource, 'base64').length,
+        );
         let optimizedFile;
-        await b.wait(async () => {
-            optimizedFile = (await fs.readdir(b.downloadDir)).find(
-                (n) => n.endsWith('.litryn') && !previousDownloads.has(n),
-            );
-            return (
-                !!optimizedFile &&
-                !(await fs.readdir(b.downloadDir)).some((n) => n.endsWith('.part')) &&
-                (await fs.stat(path.join(b.downloadDir, optimizedFile))).size ===
-                    Buffer.from(optimizedSource, 'base64').length
-            );
-        });
-        optimizedFile = path.join(b.downloadDir, optimizedFile);
+        await b.wait(async () => !!(optimizedFile = await optimizedWhole()));
         check(
             (await fs.readFile(optimizedFile)).toString('base64') === optimizedSource,
             'Optimized download has exact source',
@@ -505,26 +495,18 @@ try {
         await b.wait(() => b.evaluate('window.__saveMarkHeld'));
         const pendingSaveSource = app.snapshot().source,
             pendingSaveHistory = app.snapshot().steps;
+        // Open while the save is acknowledged: it waits for the save and is served after it
+        // (EDITOR_APP "Protocol"), neither refusing nor changing anything meanwhile.
         await b.files(hook('file.open-input'), [optimizedFile]);
-        await b.wait(() =>
-            b.evaluate(
-                `document.querySelector(${jsHook('status.notice')}).textContent.includes("The document is still updating")`,
-            ),
-        );
+        await new Promise((resolve) => setTimeout(resolve, 500));
         check(
             app.snapshot().document === '3' &&
                 app.snapshot().source === pendingSaveSource &&
-                app.snapshot().steps === pendingSaveHistory,
-            'Busy Open refuses without source/history mutation',
+                app.snapshot().steps === pendingSaveHistory &&
+                (await b.evaluate('window.__opens.length')) === 0,
+            'An Open made during a save waits without source/history mutation',
         );
         await b.evaluate('window.__releaseSaveMark()');
-        await b.wait(() => app.snapshot().exported);
-        await b.wait(() =>
-            b.evaluate(
-                `document.querySelector(${jsHook('status.save-state')}).textContent.includes("Exported copy")`,
-            ),
-        );
-        await b.files(hook('file.open-input'), [optimizedFile]);
         try {
             await b.wait(() => app.snapshot().document === '4');
         } catch (error) {
@@ -550,10 +532,14 @@ try {
             app.snapshot().source === optimizedSource && !app.snapshot().trusted,
             'Optimized reopen retains exact untrusted source',
         );
+        check(
+            (await b.evaluate('JSON.stringify(window.__opens)')) === '["after"]',
+            'The Open is sent once, after the save it waited for',
+        );
         if (!app.snapshot().authorized) await click(hook('scripts.trust'));
         await b.wait(() => app.snapshot().authorized && app.snapshot().preview === 'current');
         await b.wait(ready);
-        await awaitPublication(b, app);
+        await awaitPublication(b);
         check(
             app.snapshot().usage.optimized &&
                 JSON.stringify(await lineStarts()) === JSON.stringify(optimizedLines),
@@ -575,7 +561,7 @@ try {
                 app.snapshot().preview === 'current',
         );
         await b.wait(ready);
-        await awaitPublication(b, app);
+        await awaitPublication(b);
         check(
             app.snapshot().usage.automaticBreaks > 0 &&
                 app.snapshot().usage.optical > 0 &&
@@ -773,10 +759,8 @@ try {
             await b.wait(
                 () =>
                     text() ===
-                        headings.replace(
-                            '\\heading(intro, level: 1)',
-                            '\\heading(intro, level: 1, style: aside)',
-                        ) && app.snapshot().preview === 'current',
+                        headings.replace('\\heading(intro)', '\\heading(intro, style: aside)') &&
+                    app.snapshot().preview === 'current',
             );
             await b.wait(ready);
             await click(hook('edit.undo'));
@@ -956,7 +940,7 @@ try {
             );
             check(
                 await b.evaluate(
-                    `document.querySelector(${jsHookKey('edit-style.section', 'Paragraph box')}).hidden`,
+                    `document.querySelector(${jsHookKey('edit-style.section', 'Paragraph rules and box')}).hidden`,
                 ),
                 'Document has no paragraph box',
             );
@@ -994,10 +978,10 @@ try {
             await b.wait(() => text() === counted && app.snapshot().preview === 'current');
             await b.wait(ready);
             // A heading in a list item (Counters step 9): set, in the outline after Soundings.
-            await b.reveal(hook('outline.list'));
+            await click(hook('left.outline'));
             await b.wait(() =>
                 b.evaluate(
-                    `(()=>{const t=document.querySelector(${jsHook('outline.list')}).textContent,s=t.indexOf('Soundings');return s>=0&&t.indexOf('The gauge')>s&&!${JSON.stringify(app.snapshot().problems.length)};})()`,
+                    `(()=>{const t=document.querySelector(${jsHook('outline.list')})?.textContent??'',s=t.indexOf('Soundings');return s>=0&&t.indexOf('The gauge')>s&&!${JSON.stringify(app.snapshot().problems.length)};})()`,
                 ),
             );
             const countedList = counted.indexOf('\\list(kind: numbered)') + 3;

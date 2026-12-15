@@ -7,7 +7,8 @@ import { EditorView } from '@codemirror/view';
 import type { Problem, SourceChange } from '../protocol';
 import type { SessionSource } from './session';
 import { installComposition } from './source_composition';
-import { problemUpdate, whenNoted } from './source_problems';
+import { atomsIn, atomsUpdate, type SourceAtoms } from './source_atoms';
+import { problemUpdate } from './source_problems';
 import { type Projection, type SourceDeps, remote } from './source_projection';
 import { makeState, position } from './source_state';
 
@@ -23,6 +24,9 @@ export interface SourceService extends SessionSource {
     edit(changes: ChangeSpec, caret: number | undefined, userEvent: string): void;
     /** Selects the range and scrolls it into view. */
     show(from: number, to: number): void;
+    /** The text's atoms, three numbers each: unit, then first byte and length in the acknowledged
+     * source (core/source_atoms.ts). */
+    atoms(): number[];
     /** Opens the find bar, with replacing when asked. */
     find(replace: boolean): void;
 }
@@ -50,6 +54,18 @@ function replace(view: EditorView, text: string) {
     });
 }
 
+/** Whether `element`'s window lost the keyboard (to another window, a dialog of the system) and
+ * has not had the person's press or key since: a focus its return gives back is no caret the
+ * person placed. */
+function windowAway(element: HTMLElement) {
+    const win = element.ownerDocument.defaultView;
+    let away = false;
+    win?.addEventListener('blur', () => (away = true));
+    for (const type of ['pointerdown', 'keydown'])
+        win?.addEventListener(type, () => (away = false), true);
+    return () => away;
+}
+
 /** What the session drives: the worker's changes, never the person's. The problem marks of a
  * source acknowledged while the person types are drawn once typing rests, so none flickers by the
  * caret meanwhile. */
@@ -59,8 +75,6 @@ function sessionSide(p: Projection, view: () => EditorView) {
     let focusing = false;
     const mark = (problems: Problem[]): void => {
         view().dispatch({ effects: problemUpdate.of(problems), annotations: remote.of(true) });
-        const doc = view().state.doc; // marked again, unchanged, once a value's note can be said
-        whenNoted(problems, () => p.view && view().state.doc === doc && mark(problems));
     };
     p.deps.rest.onRest(() => {
         if (held && p.view) mark(held);
@@ -72,9 +86,11 @@ function sessionSide(p: Projection, view: () => EditorView) {
             // Focus in the editor gives Source the keyboard even when the window itself has no
             // focus (CodeMirror then reports no focus change), and its caret is where commands
             // act; the person's focusing it makes its caret the subject.
-            p.view.contentDOM.addEventListener('focusin', () => {
+            const content = p.view.contentDOM,
+                away = windowAway(content);
+            content.addEventListener('focusin', () => {
                 p.deps.focused();
-                if (!focusing) queueMicrotask(() => p.deps.caretMoved());
+                if (!focusing && !away()) queueMicrotask(() => p.deps.caretMoved());
             });
             installComposition(p);
         },
@@ -110,6 +126,15 @@ function sessionSide(p: Projection, view: () => EditorView) {
         },
         dispose: () => p.dispose(),
         position: () => position(p),
+    };
+}
+
+/** The atoms the session gives (core/source_atoms.ts), and those the text holds now. */
+function atomSide(view: () => EditorView) {
+    return {
+        showAtoms: (atoms: SourceAtoms) =>
+            view().dispatch({ effects: atomsUpdate.of(atoms), annotations: remote.of(true) }),
+        atoms: () => atomsIn(view().state, 0, view().state.doc.length),
     };
 }
 
@@ -154,6 +179,7 @@ export function createSourceService(deps: SourceDeps): SourceService {
     return {
         ...sessionSide(p, view),
         ...commandSide(p, view),
+        ...atomSide(view),
         get ready() {
             return !!p.view;
         },

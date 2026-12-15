@@ -12,7 +12,16 @@ import { type MessageKind, say } from '../messages/say';
 export interface VisualInputDeps {
     session: Pick<
         SessionService,
-        'current' | 'busy' | 'querying' | 'sourceBoundary' | 'command' | 'waitSlot' | 'ask'
+        | 'current'
+        | 'busy'
+        | 'pending'
+        | 'querying'
+        | 'sourceBoundary'
+        | 'command'
+        | 'waitSlot'
+        | 'ask'
+        | 'settled'
+        | 'completePages'
     >;
     publication: Pick<PublicationService, 'frame' | 'adoptingFrame' | 'upToDate'>;
     source: Pick<SessionSource, 'ready' | 'composing' | 'selection'>;
@@ -22,6 +31,8 @@ export interface VisualInputDeps {
     onPage(): boolean;
     /** The page takes the keyboard: the person acted there. */
     takePage(): void;
+    /** The person placed the page's caret or selection (an adoption's relocation is not). */
+    moved(): void;
     /** Runs the command a key chord names; whether one ran. */
     shortcut(event: KeyboardEvent): boolean;
     /** Undo, or Redo, as the page asks. */
@@ -29,10 +40,18 @@ export interface VisualInputDeps {
     /** A problem's mark was clicked on the page (core/problem_marks.ts). */
     problem(invocation: readonly [number, number], x: number, y: number): void;
     post: SessionDeps['post'];
-    showFormats(formats: Formats): void;
+    /** The selection's format state; `chosen` false: read for a range standing, no choice. */
+    showFormats(formats: Formats, chosen?: boolean): void;
     /** Shows a message (messages/say.ts): a refusal unless `kind` says otherwise. */
     message(text: string, kind?: MessageKind): void;
     status(): void;
+}
+
+/** Commands under way together: Undo and Redo join one another, so a held key's presses run
+ * without waiting for the page each of them brings. */
+interface Running {
+    readonly joins: boolean;
+    readonly commands: Promise<void>[];
 }
 
 interface VisualInputState {
@@ -47,6 +66,13 @@ interface VisualInputState {
     clipboard: { document: string | undefined } | null;
     dispatching: boolean;
     again: boolean;
+    /** A carried caret key is moving the page's caret: the move is the continuation's own. */
+    moving: boolean;
+    /** The continuation waits for every page to be exact: its first intention reaches a page
+     * still pending. */
+    completing: boolean;
+    /** The command having its turn, with those that joined it. */
+    running: Running | null;
 }
 
 export interface VisualInput {
@@ -65,6 +91,9 @@ export function createVisualInputState(deps: VisualInputDeps): VisualInput {
             clipboard: null,
             dispatching: false,
             again: false,
+            moving: false,
+            completing: false,
+            running: null,
         },
     };
 }
@@ -77,17 +106,40 @@ export const preview = ({ deps }: VisualInput) =>
 export const shown = ({ deps }: VisualInput, win: Window) =>
     win === deps.publication.frame.contentWindow;
 
+/** Whether the session answers work that leaves the text the page shows as it is (a render of the
+ * same revision, pages left pending being completed): an edit made now would name a page about to
+ * be replaced, so it waits for the next one. */
+export function settling(v: VisualInput) {
+    const { session, publication, source } = v.deps;
+    const p = preview(v),
+        current = session.current;
+    return (
+        !!p?.isActive() &&
+        !!current &&
+        current.preview === 'current' &&
+        p.identity.revision === current.revision &&
+        !session.pending.length &&
+        !source.composing &&
+        !publication.upToDate()
+    );
+}
+
+/** What ends a continuation when the person does it, not when a command in its turn does. */
+const OWN = ['source-input', 'selection-changed'];
+
 /** Ends the continuation, keeping what it had not sent for recovery; `reason` is a tag
  * ('pointer', 'focus'…) kept for diagnostics. */
 export function interrupt(v: VisualInput, reason: string, uncertain = '') {
     const { continuation } = v.state;
-    if (!continuation.active) return;
+    // A command having its turn moves the selection and edits the source itself.
+    if (!continuation.open || (continuation.commanding && OWN.includes(reason))) return;
     v.state.reason = reason;
-    continuation.interrupt(uncertain);
+    const dropped = continuation.interrupt(uncertain);
     // Retired paint may keep its caret while the continuation owns input.
     // Once that ownership ends, remove it without cancelling the replacement.
     const p = preview(v);
     if (p && !p.isActive()) p.retire(p.publication);
     if (continuation.recovery || continuation.recoveryActions.length)
         v.deps.message(say('input.text-kept'));
+    else if (dropped) v.deps.message(say('input.command-again'));
 }

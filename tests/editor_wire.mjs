@@ -7,7 +7,7 @@ import { parseSnapshot, decimalIdentity, elementTarget } from '../apps/editor/sr
 
 // Independently authored offsets: do not import generated field constants here.
 const fixture = () => {
-    const bytes = Buffer.alloc(2008 + 3 + 3);
+    const bytes = Buffer.alloc(2040 + 3 + 3);
     for (const [word, value] of [
         [0, 35],
         [1, 2],
@@ -26,8 +26,8 @@ const fixture = () => {
         [40, 18446744073709551615n],
     ])
         bytes.writeBigUInt64BE(BigInt(value), word * 8);
-    bytes.set([0xef, 0xbb, 0xbf], 2008); // exact source bytes are never decoded
-    bytes.set(Buffer.from('Aé'), 2011);
+    bytes.set([0xef, 0xbb, 0xbf], 2040); // exact source bytes are never decoded
+    bytes.set(Buffer.from('Aé'), 2043);
     return bytes;
 };
 const decode = (b) => decodeResponse(b, { protocol: 35, op: 2 });
@@ -40,8 +40,8 @@ assert.equal(r.source, '77u/');
 assert.equal(r.committed, true);
 assert.equal(r.derivedStatus, 9);
 assert.equal(r.renderStatus, 9); // committed, not renderable
-assert.throws(() => decode(fixture().subarray(0, 2007)), /Truncated/);
-assert.throws(() => decode(fixture().subarray(0, 2013)), /Contradictory/);
+assert.throws(() => decode(fixture().subarray(0, 2039)), /Truncated/);
+assert.throws(() => decode(fixture().subarray(0, 2045)), /Contradictory/);
 assert.throws(() => decode(Buffer.concat([fixture(), Buffer.alloc(1)])), /Contradictory/);
 for (const [word, value] of [
     [0, 18],
@@ -71,14 +71,14 @@ for (const [word, value] of [
     assert.equal(decode(many).flow.unplaced, 5000);
 }
 const badUtf8 = fixture();
-badUtf8[2011] = 255;
+badUtf8[2043] = 255;
 assert.throws(() => decode(badUtf8), /UTF-8/);
 // Words 244-250: a replacement of the last reply's source (EDITOR_APP "Source replacements"):
 // whether it replaces, the source's kept bytes at each end, the projection's kept bytes and its
 // kept UTF-16 units at each end; the carried bytes are what lies between.
 {
-    const replacement = (words, carried, text) => {
-        const b = Buffer.alloc(2008 + carried.length + text.length);
+    const replacement = (words, carried, text, atoms = []) => {
+        const b = Buffer.alloc(2040 + carried.length + text.length + 8 * atoms.length);
         for (const [word, value] of [
             [0, 35],
             [1, 2],
@@ -90,13 +90,17 @@ assert.throws(() => decode(badUtf8), /UTF-8/);
             ...words,
         ])
             b.writeBigUInt64BE(BigInt(value), word * 8);
-        carried.copy(b, 2008);
-        text.copy(b, 2008 + carried.length);
+        carried.copy(b, 2040);
+        text.copy(b, 2040 + carried.length);
+        atoms.forEach((n, i) =>
+            b.writeBigUInt64BE(BigInt(n), 2040 + carried.length + text.length + 8 * i),
+        );
         return b;
     };
     const base = {
         bytes: Pieces.bytes(Buffer.from([0xff, 0x41, 0x00, 0x42])),
         projection: Pieces.text('x\u{1f600}y'),
+        atoms: [0, 0, 1, 3, 2, 1],
     };
     const kept = [
         [244, 1],
@@ -123,6 +127,43 @@ assert.throws(() => decode(badUtf8), /UTF-8/);
     assert.throws(() => replaced([...kept, [249, 2]]), /Invalid native projection/);
     assert.throws(() => replaced([...kept, [244, 2]]), /Invalid native source replacement/);
     assert.throws(() => replaced([...kept, [244, 0]]), /Invalid native source replacement/);
+    // Words 252-254: the atoms kept of the base's at each end and how many records of three words
+    // (unit, first byte, length) follow the projection; the kept end moves by the change in units
+    // and bytes.
+    const atoms = (words, records) =>
+        decodeResponse(
+            replacement(
+                [...kept, [252, words[0]], [253, words[1]], [254, records.length / 3]],
+                Buffer.from([0x10, 0x11]),
+                Buffer.from('z'),
+                records,
+            ),
+            { protocol: 35, op: 2, base },
+        ).atoms;
+    assert.deepEqual(r.atoms, []);
+    assert.deepEqual(atoms([1, 0], [3, 3, 1]), [0, 0, 1, 3, 3, 1]);
+    assert.deepEqual(atoms([0, 1], []), [3, 2, 1]);
+    assert.deepEqual(atoms([1, 1], []), [0, 0, 1, 3, 2, 1]);
+    for (const [words, records] of [
+        [[2, 1], []], // more kept than the base holds
+        [
+            [1, 0],
+            [4, 3, 1],
+        ], // past the projection
+        [
+            [1, 0],
+            [3, 3, 2],
+        ], // past the source
+        [
+            [1, 0],
+            [3, 3, 0],
+        ], // no bytes
+        [
+            [1, 0],
+            [0, 0, 1],
+        ], // out of order
+    ])
+        assert.throws(() => atoms(words, records), /Invalid native atoms/);
 }
 // Source pieces (host/source_pieces.mjs): replacements equal the joined oracle over random edits,
 // keep the base's pieces as views rather than copying the source, and stay bounded in count.
@@ -219,12 +260,16 @@ console.log(
 // occurrence, then 128 bytes of label and numbering; story 88 flow; frame 248 generated, flow,
 // occurrence, tree node and column balance; style 192 its `for:` selector
 // (88 bytes, zero: none), its paragraph box's properties (8 bytes, zero: none) and the spans of
-// the values it writes (1016 bytes, zero: none written). Records after
+// the values it writes (STYLE_VALUES bytes, zero: none written). Records after
 // the authored 808 bytes are written in the current layout.
 // This fixture has no flows.
 const NONE = 18446744073709551615n;
-// A style's written values: a mask, then 64 spans of 16 bytes.
-const STYLE_VALUES = 8 + 64 * 16;
+// A style's paragraph fields, LITRYN_PUBLISHING_PARAGRAPH_FIELDS, and its character properties.
+const PARAGRAPH_FIELDS = 32,
+    CHARACTER_PROPERTIES = 29;
+// A style's written values: a mask, then a span of 16 bytes for each paragraph field, character
+// property and box property (5).
+const STYLE_VALUES = 8 + (PARAGRAPH_FIELDS + CHARACTER_PROPERTIES + 5) * 16;
 const withContinuation = (old, placed) => {
     // A frame record holds its bounds' start too, 16 bytes more, and its
     // first-baseline's length, an exact-inch triple, zero. A story's and a style's
@@ -306,23 +351,25 @@ const graphFixture = () => {
 };
 // A graph ends with the document's identity and CMYK profile, five zero lengths for none, then its
 // layers: a zero count for none; then its baseline grid, increment and
-// start each a numerator and a denominator (zero over one: none).
+// start each a numerator and a denominator (zero over one: none); then the size a page writing
+// none takes, width and height the same (A4 by default).
 // Then the paper's colour: unset, 0, no name (80 bytes). Then the
 // counts of artworks' inputs and of the values uses give them, zero, and their records.
-const gridTail = (increment = [0n, 1n], start = [0n, 1n], inputs = Buffer.alloc(16)) => {
-    const tail = Buffer.alloc(32 + 80);
-    [...increment, ...start].forEach((word, k) => tail.writeBigUInt64BE(word, k * 8));
+const A4 = [1050n, 127n, 1485n, 127n];
+const gridTail = (increment = [0n, 1n], start = [0n, 1n], inputs = Buffer.alloc(16), size = A4) => {
+    const tail = Buffer.alloc(32 + 32 + 80);
+    [...increment, ...start, ...size].forEach((word, k) => tail.writeBigUInt64BE(word, k * 8));
     return Buffer.concat([tail, inputs]);
 };
 const graphResponse = (old, placed = false, grid = gridTail()) => {
     const graph = old.length
         ? Buffer.concat([withContinuation(old, placed), Buffer.alloc(48 + 8), grid])
         : old;
-    const b = Buffer.alloc(2008 + graph.length);
+    const b = Buffer.alloc(2040 + graph.length);
     b.writeBigUInt64BE(35n, 0);
     b.writeBigUInt64BE(24n, 8);
     b.writeBigUInt64BE(BigInt(graph.length), 1432);
-    graph.copy(b, 2008);
+    graph.copy(b, 2040);
     return b;
 };
 const placedResponse = (old) => graphResponse(old, true);
@@ -341,7 +388,7 @@ const NAMED_RECORDS = [
     [[40], 88, [0]],
     [[48, 104], 328, [0]],
     [[96], 376, [0]],
-    [[56], 1312, [0, 208]],
+    [[56], 280 + STYLE_VALUES, [0, 208]],
     [[64], 64, [0]],
     [[72], 120, []],
     [[80], 384, [0, 256]],
@@ -393,8 +440,8 @@ const namedGraph = (graph) => {
         }
         if (graph.readBigUInt64BE(8) !== 0n) return true;
         // The identity's, the CMYK profile's and the hyphenation exceptions' six lengths and
-        // padded values, the document layers' count and each one's word and name, the baseline grid, the
-        // paper's colour (its name at 16), then the inputs' counts, each input (its owner, its
+        // padded values, the document layers' count and each one's word and name, the baseline grid,
+        // the size a page writing none takes, the paper's colour (its name at 16), then the inputs' counts, each input (its owner, its
         // name at 8) and each value a use gives.
         if (at + 48 > graph.length) return false;
         let identity = 48;
@@ -406,7 +453,8 @@ const namedGraph = (graph) => {
         const layers = Number(graph.readBigUInt64BE(at));
         if (!take(8, [])) return false;
         for (let k = 0; k < layers; ++k) if (!take(72, [0])) return false;
-        if (!take(32, []) || !take(80, [16]) || at + 16 > graph.length) return false;
+        if (!take(32, []) || !take(32, []) || !take(80, [16]) || at + 16 > graph.length)
+            return false;
         const inputs = Number(graph.readBigUInt64BE(at)),
             uses = Number(graph.readBigUInt64BE(at + 8));
         if (!take(16, [])) return false;
@@ -418,14 +466,14 @@ const namedGraph = (graph) => {
     return Buffer.concat(parts);
 };
 const namedResponse = (response) => {
-    if (response.length < 2008) return response;
+    if (response.length < 2040) return response;
     const length = Number(response.readBigUInt64BE(1432));
-    if (2008 + length > response.length) return response;
-    const graph = namedGraph(response.subarray(2008, 2008 + length));
+    if (2040 + length > response.length) return response;
+    const graph = namedGraph(response.subarray(2040, 2040 + length));
     const out = Buffer.concat([
-        response.subarray(0, 2008),
+        response.subarray(0, 2040),
         graph,
-        response.subarray(2008 + length),
+        response.subarray(2040 + length),
     ]);
     out.writeBigUInt64BE(BigInt(graph.length), 1432);
     return out;
@@ -445,11 +493,11 @@ assert.equal(graph.pages[0].id, 'page');
     identity.write('p.icc', 56);
     identity.write('en\0a-b\0\0de\0\0', 64);
     const whole = Buffer.concat([withContinuation(graphFixture(), false), identity, gridTail()]);
-    const b = Buffer.alloc(2008 + whole.length);
+    const b = Buffer.alloc(2040 + whole.length);
     b.writeBigUInt64BE(35n, 0);
     b.writeBigUInt64BE(24n, 8);
     b.writeBigUInt64BE(BigInt(whole.length), 1432);
-    whole.copy(b, 2008);
+    whole.copy(b, 2040);
     assert.deepEqual(graphDecode(b).publishing.identity, {
         title: 'T',
         author: '',
@@ -461,11 +509,11 @@ assert.equal(graph.pages[0].id, 'page');
             { language: 'de', words: [] },
         ],
     });
-    const exceptions = 2008 + whole.length - 128 - identity.length + 64;
+    const exceptions = 2040 + whole.length - 160 - identity.length + 64;
     b.write('en\0a-b\0\0\0\0\0\0', exceptions); // An empty tag.
     assert.throws(() => graphDecode(b), /Invalid native publishing graph/);
     b.write('en\0a-b\0\0de\0\0', exceptions);
-    b.writeBigUInt64BE(1000n, 2008 + whole.length - 128 - identity.length); // A title longer than the graph.
+    b.writeBigUInt64BE(1000n, 2040 + whole.length - 160 - identity.length); // A title longer than the graph.
     assert.throws(() => graphDecode(b), /Invalid native publishing graph/);
 }
 {
@@ -479,11 +527,11 @@ assert.equal(graph.pages[0].id, 'page');
             tail.writeBigUInt64BE(BigInt(flags[k] ?? 0), 120 + k * 72);
         });
         const whole = Buffer.concat([withContinuation(graphFixture(), false), tail, gridTail()]);
-        const b = Buffer.alloc(2008 + whole.length);
+        const b = Buffer.alloc(2040 + whole.length);
         b.writeBigUInt64BE(35n, 0);
         b.writeBigUInt64BE(24n, 8);
         b.writeBigUInt64BE(BigInt(whole.length), 1432);
-        whole.copy(b, 2008);
+        whole.copy(b, 2040);
         return b;
     };
     assert.deepEqual(graphDecode(layers(2, [0, 1], ['art', 'notes'])).publishing.documentLayers, [
@@ -517,7 +565,32 @@ assert.equal(graph.pages[0].id, 'page');
             start: { numerator: '1', denominator: '24' },
         },
     );
-    for (const grid of [gridTail([1n, 0n]), gridTail([0n, 2n]), Buffer.alloc(0)])
+    // The size a page writing none takes, exact: A4 here, `\document`'s A5 there; a zero width
+    // or height refuses.
+    assert.deepEqual(graph.pageSize, {
+        width: { numerator: '1050', denominator: '127' },
+        height: { numerator: '1485', denominator: '127' },
+    });
+    assert.deepEqual(
+        graphDecode(
+            graphResponse(
+                graphFixture(),
+                false,
+                gridTail(undefined, undefined, undefined, [740n, 127n, 1050n, 127n]),
+            ),
+        ).publishing.pageSize,
+        {
+            width: { numerator: '740', denominator: '127' },
+            height: { numerator: '1050', denominator: '127' },
+        },
+    );
+    for (const grid of [
+        gridTail([1n, 0n]),
+        gridTail([0n, 2n]),
+        gridTail(undefined, undefined, undefined, [0n, 1n, 1485n, 127n]),
+        gridTail(undefined, undefined, undefined, [1050n, 127n, 0n, 1n]),
+        Buffer.alloc(0),
+    ])
         assert.throws(
             () => graphDecode(graphResponse(graphFixture(), false, grid)),
             /Invalid native publishing graph/,
@@ -530,7 +603,7 @@ assert.equal(graph.pages[0].inherits, false);
     // the word after them is its side, 0 none, 1 left or 2 right. This fixture has no paginate.
     const pageWord = (offset, n) => {
         const b = graphResponse(graphFixture());
-        b.writeBigUInt64BE(BigInt(n), 2008 + 168 + offset);
+        b.writeBigUInt64BE(BigInt(n), 2040 + 168 + offset);
         return b;
     };
     assert.equal(graphDecode(pageWord(112, 0)).publishing.pages[0].written, null);
@@ -556,8 +629,8 @@ assert.equal(graph.pages[0].inherits, false);
     // The blank page before a root spread: no paginate, named `@blankN`, and nothing else.
     const blank = (name) => {
         const b = pageWord(128, (2 << 8) | 2);
-        Buffer.alloc(64).copy(b, 2008 + 168);
-        b.write(name, 2008 + 168, 'ascii');
+        Buffer.alloc(64).copy(b, 2040 + 168);
+        b.write(name, 2040 + 168, 'ascii');
         return b;
     };
     const page = graphDecode(blank('@blank1')).publishing.pages[0];
@@ -592,7 +665,7 @@ assert.deepEqual(graph.styles, [
     // and box-width; no sixth.
     const boxed = (bits) => {
         const b = graphResponse(graphFixture());
-        b.writeBigUInt64BE(BigInt(bits), 2008 + 1056 + 272);
+        b.writeBigUInt64BE(BigInt(bits), 2040 + 1056 + 272);
         return b;
     };
     assert.deepEqual(graphDecode(boxed(25)).publishing.styles[0].box, [
@@ -627,15 +700,15 @@ assert.deepEqual(graph.styles, [
     assert.deepEqual(
         spans([
             [0, 2],
-            [8 + 30 * 16 + 16, 1],
-            [8 + 30 * 16 + 24, 1],
+            [8 + PARAGRAPH_FIELDS * 16 + 16, 1],
+            [8 + PARAGRAPH_FIELDS * 16 + 24, 1],
         ]),
         { 'font-size': { start: 1, length: 1 } },
     );
     for (const writes of [
         [[8 + 16 + 8, 1]],
-        [[8 + 30 * 16 + 8, 1]],
-        [[8 + 59 * 16 + 8, 1]],
+        [[8 + PARAGRAPH_FIELDS * 16 + 8, 1]],
+        [[8 + (PARAGRAPH_FIELDS + CHARACTER_PROPERTIES) * 16 + 8, 1]],
         [
             [8, 4],
             [16, 1],
@@ -649,9 +722,9 @@ assert.deepEqual(graph.styles, [
     // authored as a 64-byte field, which `namedGraph` moves among the style's names.
     const selected = (command, level, kind) => {
         const b = graphResponse(graphFixture());
-        b.write(command, 2008 + 1056 + 184, 'latin1');
-        b.writeBigUInt64BE(BigInt(level), 2008 + 1056 + 200);
-        b.write(kind, 2008 + 1056 + 208, 'latin1');
+        b.write(command, 2040 + 1056 + 184, 'latin1');
+        b.writeBigUInt64BE(BigInt(level), 2040 + 1056 + 200);
+        b.write(kind, 2040 + 1056 + 208, 'latin1');
         return b;
     };
     assert.deepEqual(graphDecode(selected('list', 2, 'numbered')).publishing.styles[0].for, {
@@ -677,7 +750,7 @@ assert.deepEqual(graph.styles, [
     // no word, and a frame with a shape does not grow.
     const grown = (bits) => {
         const b = graphResponse(graphFixture());
-        b.writeBigUInt64BE(bits, 2008 + 728 + 280);
+        b.writeBigUInt64BE(bits, 2040 + 728 + 280);
         return b;
     };
     assert.equal(graphDecode(grown(0n)).publishing.frames[0].grow, null);
@@ -743,14 +816,14 @@ assert.throws(() => graphDecode(graphResponse(badId)), /publishing graph/);
     // zero byte in it, nonzero padding, a length past every reply and an empty id refuse.
     const page = (bytes, padding = 0) => {
         const b = namedResponse(graphResponse(graphFixture()));
-        const at = 2008 + 168,
+        const at = 2040 + 168,
             was = 8 + Math.ceil(Number(b.readBigUInt64BE(at)) / 8) * 8;
         const field = Buffer.alloc(8 + Math.ceil(bytes.length / 8) * 8);
         field.writeBigUInt64BE(BigInt(bytes.length));
         bytes.copy(field, 8);
         if (padding) field[field.length - 1] = padding;
         const out = Buffer.concat([b.subarray(0, at), field, b.subarray(at + was)]);
-        out.writeBigUInt64BE(BigInt(out.length - 2008), 1432);
+        out.writeBigUInt64BE(BigInt(out.length - 2040), 1432);
         return out;
     };
     const decoded = (b) => decodeResponse(b, { protocol: 35, op: 24 }).publishing;
@@ -759,7 +832,7 @@ assert.throws(() => graphDecode(graphResponse(badId)), /publishing graph/);
         assert.equal(decoded(page(Buffer.from(id))).pages[0].id, id);
     }
     const length = (b, value) => {
-        b.writeBigUInt64BE(value, 2008 + 168);
+        b.writeBigUInt64BE(value, 2040 + 168);
         return b;
     };
     for (const bad of [
@@ -786,12 +859,12 @@ assert.throws(() => graphDecode(graphResponse(badId)), /publishing graph/);
     const named = (label, prefix, style) => {
         const b = namedResponse(graphResponse(graphFixture()));
         const size = (at) => 8 + Math.ceil(Number(b.readBigUInt64BE(at)) / 8) * 8;
-        const labelAt = 2008 + 168 + size(2008 + 168);
+        const labelAt = 2040 + 168 + size(2040 + 168);
         const prefixAt = labelAt + size(labelAt);
         const rest = prefixAt + size(prefixAt);
         const names = Buffer.concat([field(label), field(prefix)]);
         const out = Buffer.concat([b.subarray(0, labelAt), names, b.subarray(rest)]);
-        out.writeBigUInt64BE(BigInt(out.length - 2008), 1432);
+        out.writeBigUInt64BE(BigInt(out.length - 2040), 1432);
         out.writeBigUInt64BE(BigInt(style), labelAt + names.length + 112);
         return decodeResponse(out, { protocol: 35, op: 24 }).publishing.pages[0];
     };
@@ -845,11 +918,11 @@ assert.throws(() => graphDecode(graphResponse(negativeGraph)), /publishing graph
 // Extraction response: independently specified word180, UTF-8 tail and unchanged
 // semantic bounds. It cannot masquerade as another operation or a failed query.
 const extraction = (text = Buffer.from('Bé\nEnd')) => {
-    const b = Buffer.alloc(2008 + text.length);
+    const b = Buffer.alloc(2040 + text.length);
     b.writeBigUInt64BE(35n, 0);
     b.writeBigUInt64BE(30n, 8);
     b.writeBigUInt64BE(BigInt(text.length), 1440);
-    text.copy(b, 2008);
+    text.copy(b, 2040);
     return b;
 };
 const extractDecode = (b) => decodeResponse(b, { protocol: 35, op: 30 });
@@ -1398,7 +1471,7 @@ const holderFixture = (group, parent = 0) => {
     ])
         b.writeBigUInt64BE(BigInt(n), at);
     const response = placedResponse(b);
-    response.writeBigUInt64BE(2n, 2008 + 120);
+    response.writeBigUInt64BE(2n, 2040 + 120);
     return response;
 };
 {
@@ -1512,11 +1585,11 @@ const groupResponse = (bytes, inputs = Buffer.alloc(16)) => {
     whole.writeBigUInt64BE(1n, 112);
     whole.writeBigUInt64BE(1n, 120);
     whole.writeBigUInt64BE(1n, 136);
-    const out = Buffer.alloc(2008 + whole.length);
+    const out = Buffer.alloc(2040 + whole.length);
     out.writeBigUInt64BE(35n, 0);
     out.writeBigUInt64BE(24n, 8);
     out.writeBigUInt64BE(BigInt(whole.length), 1432);
-    whole.copy(out, 2008);
+    whole.copy(out, 2040);
     return out;
 };
 const grouped = graphDecode(groupResponse(groupFixture())).publishing;
@@ -2220,13 +2293,13 @@ console.log(
 // A project file's section: header word 182, a digest32 followed by the file's opaque bytes;
 // word 181 is the files generation.
 const resourceFixture = () => {
-    const b = Buffer.alloc(2008 + 35);
+    const b = Buffer.alloc(2040 + 35);
     b.writeBigUInt64BE(35n);
     b.writeBigUInt64BE(76n, 8);
     b.writeBigUInt64BE(1n, 1448);
     b.writeBigUInt64BE(35n, 1456);
-    b.fill(0xab, 2008, 2040);
-    b.set([0, 255, 13], 2040);
+    b.fill(0xab, 2040, 2072);
+    b.set([0, 255, 13], 2072);
     return b;
 };
 const resourceDecode = (b) => decodeResponse(b, { protocol: 35, op: 76 });
@@ -2255,15 +2328,15 @@ console.log(
 
 // Facts have independent length field184 and versioned opaque bytes, never UTF-8 text.
 const factsFixture = () => {
-    const b = Buffer.alloc(2008 + 56);
+    const b = Buffer.alloc(2040 + 56);
     b.writeBigUInt64BE(35n);
     b.writeBigUInt64BE(44n, 8);
     b.writeBigUInt64BE(56n, 1464);
-    b.set([76, 84, 70, 49, 76, 69, 0, 0], 2008);
+    b.set([76, 84, 70, 49, 76, 69, 0, 0], 2040);
     return b;
 };
 const factsDecode = (b) => decodeResponse(b, { protocol: 35, op: 44 });
-assert.equal(factsDecode(factsFixture()).facts, factsFixture().subarray(2008).toString('base64'));
+assert.equal(factsDecode(factsFixture()).facts, factsFixture().subarray(2040).toString('base64'));
 for (const [at, n] of [
     [0, 23],
     [8, 43],
@@ -2277,7 +2350,7 @@ for (const [at, n] of [
     assert.throws(() => factsDecode(b), /Contradictory/);
 }
 const unknownFacts = factsFixture();
-unknownFacts[2011] = 50;
+unknownFacts[2043] = 50;
 assert.throws(() => factsDecode(unknownFacts), /facts version/);
 assert.throws(() => factsDecode(factsFixture().subarray(0, -1)), /Contradictory/);
 assert.throws(() => factsDecode(Buffer.concat([factsFixture(), Buffer.alloc(1)])), /Contradictory/);
@@ -2288,12 +2361,12 @@ console.log(
 // Independent preflight v1: header words are version/pages/stories/blocked;
 // each story flag is overset(1), unplaced(2), overfull(4), never edit authority.
 const preflightFixture = () => {
-    const b = Buffer.alloc(2008 + 56);
+    const b = Buffer.alloc(2040 + 56);
     b.writeBigUInt64BE(35n);
     b.writeBigUInt64BE(45n, 8);
     b.writeBigUInt64BE(56n, 1472);
     for (const [i, v] of [1, 2, 3, 2, 0, 3, 4].entries())
-        b.writeBigUInt64BE(BigInt(v), 2008 + i * 8);
+        b.writeBigUInt64BE(BigInt(v), 2040 + i * 8);
     return b;
 };
 const preflightDecode = (b) => decodeResponse(b, { protocol: 35, op: 45 });
@@ -2305,11 +2378,11 @@ assert.deepEqual(preflightDecode(preflightFixture()).preflight, {
 // An empty publication reports zero pages; that is an answer, not a malformed record.
 {
     const empty = preflightFixture();
-    empty.writeBigUInt64BE(0n, 2016);
+    empty.writeBigUInt64BE(0n, 2048);
     assert.equal(preflightDecode(empty).preflight.pages, 0);
     // A preflight counts every page: no ceiling (DEVELOPMENT "No artificial limits").
     const long = preflightFixture();
-    long.writeBigUInt64BE(1025n, 2016);
+    long.writeBigUInt64BE(1025n, 2048);
     assert.equal(preflightDecode(long).preflight.pages, 1025);
 }
 for (const [at, n] of [
@@ -2319,12 +2392,12 @@ for (const [at, n] of [
     [1472, 0],
     [1472, 55],
     [1472, 1057],
-    [2008, 2],
-    [2024, 0],
-    [2024, 4097],
-    [2032, 1],
-    [2032, 4],
-    [2040, 8],
+    [2040, 2],
+    [2056, 0],
+    [2056, 4097],
+    [2064, 1],
+    [2064, 4],
+    [2072, 8],
 ]) {
     const b = preflightFixture();
     b.writeBigUInt64BE(BigInt(n), at);
@@ -2337,15 +2410,15 @@ assert.throws(
 );
 for (const op of [46, 47]) {
     const magic = op === 46 ? '%PDF-1.7' : '<svg xml';
-    const b = Buffer.alloc(2008 + 10);
+    const b = Buffer.alloc(2040 + 10);
     b.writeBigUInt64BE(35n);
     b.writeBigUInt64BE(BigInt(op), 8);
     b.writeBigUInt64BE(10n, 1480);
-    b.write(magic, 2008);
-    b[2016] = 0;
-    b[2049] = 255;
+    b.write(magic, 2040);
+    b[2048] = 0;
+    b[2081] = 255;
     const decode = (b) => decodeResponse(b, { protocol: 35, op });
-    assert.deepEqual(Buffer.from(decode(b).proof, 'base64'), b.subarray(2008));
+    assert.deepEqual(Buffer.from(decode(b).proof, 'base64'), b.subarray(2040));
     for (const [at, n] of [
         [0, 24],
         [8, 45],
@@ -2361,7 +2434,7 @@ for (const op of [46, 47]) {
         assert.throws(() => decode(bad), /Contradictory/);
     }
     const bad = Buffer.from(b);
-    bad[2008] = 0;
+    bad[2040] = 0;
     assert.throws(() => decode(bad), /proof format/);
     assert.throws(() => decode(b.subarray(0, -1)), /Contradictory/);
     assert.throws(() => decode(Buffer.concat([b, Buffer.alloc(1)])), /Contradictory/);
@@ -2459,8 +2532,12 @@ assert.equal(scopeResult.composition.scopes[3], 4);
     placed.writeBigUInt64BE(11n, 197 * 8);
     placed.writeBigUInt64BE(13n, 198 * 8);
     placed.writeBigUInt64BE(1n, 199 * 8);
+    // Origin 20 (`protrusion-amounts`) past the composer's word.
+    placed.writeBigUInt64BE(21n, 200 * 8);
+    placed.writeBigUInt64BE(60n, 201 * 8);
     const c = decodeResponse(placed, { protocol: 35, op: 57 }).composition;
     assert.deepEqual(c.origins[19], { from: 11, to: 13 });
+    assert.deepEqual(c.origins[20], { from: 21, to: 60 });
     assert.equal(c.composer, 'line');
     assert.deepEqual(c.origins[0], { from: 3, to: 5 });
     assert.deepEqual(c.origins[16], { from: 40, to: 44 });
@@ -2482,10 +2559,11 @@ for (const [at, v] of [
     [223, 6],
     [238, 6],
     [239, 6],
-    [240, 1],
+    [240, 6],
+    [241, 1],
     [242, 1],
     [199, 2],
-    [200, 1],
+    [202, 1],
     [203, 99],
     [204, 1],
     // Field 206 is a refused change's problem: a code outside 3000-3999 is
@@ -2523,17 +2601,20 @@ for (const [at, v] of [
     }
 }
 {
-    // Word 205: a refused command names a visual edit across a table cell's edge.
+    // Word 205: a refused visual edit's named reason, a table cell's edge first.
     const refused = fixture();
     refused.writeBigUInt64BE(3n, 8);
     refused.writeBigUInt64BE(1n, 5 * 8);
-    refused.writeBigUInt64BE(1n, 205 * 8);
-    assert.equal(decodeResponse(refused, { protocol: 35, op: 3 }).editRefusal, 'cell-boundary');
+    const names = ['cell-boundary', 'profile', 'source'];
+    for (const [index, name] of names.entries()) {
+        refused.writeBigUInt64BE(BigInt(index + 1), 205 * 8);
+        assert.equal(decodeResponse(refused, { protocol: 35, op: 3 }).editRefusal, name);
+    }
     refused.writeBigUInt64BE(0n, 205 * 8);
     assert.equal(decodeResponse(refused, { protocol: 35, op: 3 }).editRefusal, null);
     for (const [status, value] of [
         [0n, 1n],
-        [1n, 2n],
+        [1n, 4n],
     ]) {
         const bad = fixture();
         bad.writeBigUInt64BE(3n, 8);
@@ -2553,12 +2634,12 @@ console.log(
 // Word 247 frames the command schema; only operation 60 may carry those trailing bytes.
 const schemaResponse = (op, status = 0n, text = '{"commands":[]}') => {
     const payload = Buffer.from(text);
-    const b = Buffer.alloc(2008 + payload.length);
+    const b = Buffer.alloc(2040 + payload.length);
     b.writeBigUInt64BE(35n, 0);
     b.writeBigUInt64BE(BigInt(op), 8);
     b.writeBigUInt64BE(status, 5 * 8);
     b.writeBigUInt64BE(BigInt(payload.length), 243 * 8);
-    payload.copy(b, 2008);
+    payload.copy(b, 2040);
     return b;
 };
 assert.equal(

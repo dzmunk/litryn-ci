@@ -11,6 +11,7 @@ type ReuseStatistics = {
     keyBytes: number;
     comparisonBytes: number;
     probes: number;
+    restacked: number;
 } | null;
 
 export interface StageTiming {
@@ -51,13 +52,14 @@ export interface StageTiming {
 // Bounded diagnostics only. Timings never decide queue order or frame authority.
 export function reuseStatistics(p: NativePreview | undefined): ReuseStatistics {
     const values = p?.planReuse();
-    if (!values || values.length !== 6 || values[0] !== 2) return null;
+    if (!values || values.length !== 7 || values[0] !== 3) return null;
     return {
-        version: 2,
+        version: 3,
         hits: values[1],
         misses: values[2],
         keyBytes: values[3],
         comparisonBytes: values[4],
         probes: values[5],
+        restacked: values[6],
     };
 }

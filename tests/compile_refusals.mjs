@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import zlib from 'node:zlib';
 import { storySource } from './story_fixture.mjs';
-import { pdfText } from './pdf_streams.mjs';
+import { pdfGlyphs, pdfText } from './pdf_streams.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 const litryn = path.resolve(process.argv[2]);
 const fontDir = path.resolve('dependencies/fonts/tinos');
@@ -225,8 +225,8 @@ try {
         assert.match(set.stderr, /missing hyphenation packs: .* is not a directory/);
     }
 
-    // A tab stop's leader is painted (LANGUAGE §4): the same line with a dotted leader draws
-    // more glyphs into the PDF, every added one the same outline, and its text is unchanged.
+    // A tab stop's leader is painted (LANGUAGE §4): the same line with a dotted leader shows
+    // more glyphs in the PDF, every added one the same glyph, and its text is unchanged.
     const painted = async (name, stop) => {
         const input = await file(
             name + '.litryn',
@@ -238,10 +238,11 @@ try {
         const output = path.join(directory, name + '.pdf');
         const compiled = compile(input, '-o', output);
         assert.equal(compiled.status, 0, compiled.stderr);
-        const text = pdfText(await fs.readFile(output));
         const draws = {};
-        for (const [, form] of text.matchAll(/ cm \/(g[0-9]+) Do Q/g))
-            draws[form] = (draws[form] ?? 0) + 1;
+        for (const glyph of pdfGlyphs(await fs.readFile(output))) {
+            const key = glyph.font + ' ' + glyph.code;
+            draws[key] = (draws[key] ?? 0) + 1;
+        }
         return draws;
     };
     const plain = await painted('no-leader', '(at:end,align:end)');
@@ -251,11 +252,11 @@ try {
     assert(added > 20, `a leader draws its dots: ${added}`);
     assert(
         Object.values(dotted).some((n) => n >= added),
-        'every added glyph is one outline, the full stop',
+        'every added glyph is one glyph, the full stop',
     );
 
-    // A drop cap is painted (LANGUAGE §4): three lines deep, its letter's outline is drawn at
-    // more than three times the text's scale, below the first line's baseline.
+    // A drop cap is painted (LANGUAGE §4): three lines deep, its letter is shown at more than
+    // three times the text's size, below the first line's baseline.
     const scales = async (name, style) => {
         const input = await file(
             name + '.litryn',
@@ -264,10 +265,7 @@ try {
         const output = path.join(directory, name + '.pdf');
         const compiled = compile(input, '-o', output);
         assert.equal(compiled.status, 0, compiled.stderr);
-        const text = pdfText(await fs.readFile(output));
-        return [
-            ...text.matchAll(/q ([0-9.]+) 0 0 -[0-9.]+ ([0-9.]+) ([0-9.]+) cm \/g[0-9]+ Do Q/g),
-        ].map(([, scale, x, y]) => ({ scale: Number(scale), x: Number(x), y: Number(y) }));
+        return pdfGlyphs(await fs.readFile(output)).map((g) => ({ scale: g.size, y: g.y }));
     };
     const flat = await scales('no-cap', ', align: start');
     const capped = await scales('cap', ', align: start, drop-cap: 3');
@@ -670,7 +668,7 @@ try {
         const input = await file(
             'shared-text.litryn',
             '\\let(edition: "Third edition", year: 2026, card: (width: 30mm, height: 20mm))\n' +
-                '\\paginate(p){The \\edition{} of \\year, \\year{} copies.}\n' +
+                '\\paginate(p){The \\edition of \\year, \\year copies.}\n' +
                 '\\page(q, width: 4in, height: 4in){\\rectangle(x: 1in, y: 1in, width: card.width, ' +
                 'height: card.height / 2, fill: black)}\n',
         );
@@ -681,7 +679,7 @@ try {
     }
     await refuses(
         'length-as-text',
-        '\\let(gap: 2mm)\n\\paginate(p){A \\gap{} here.}\n',
+        '\\let(gap: 2mm)\n\\paginate(p){A \\gap here.}\n',
         3,
         located(2, 16, 'does not take this value'),
     );
@@ -720,7 +718,7 @@ try {
                 '\\page(p, width: 4in, height: 4in, bleed: 0.125in){',
                 '  \\frame(a, x: 0.5in, y: 0.5in, width: 3in, height: 1in)',
                 '  \\frame(b, x: 3in, y: 2in, width: 1.5in, height: 1in)',
-                '  \\rectangle(x: 1in, y: 3in, width: 1in, height: 0.5in)',
+                '  \\rectangle(x: 1in, y: 3in, width: 1in, height: 0.5in, fill: none, stroke: none)',
                 '  \\rectangle(x: 2in, y: 3in, width: 1in, height: 0.5in, fill: black)',
                 '}',
                 '',
@@ -861,8 +859,43 @@ try {
             'Text.',
         ),
         5,
-        /:4:1: missing font/,
+        /:4:1: missing font: the text needs a family or face this document does not provide: declare it with \\font, or name a family of the catalogue/,
     );
+    // Problems the catalogue names apart, each with its own words at the bytes it judges.
+    for (const [name, bytes, at, words] of [
+        [
+            'styles-conflict',
+            '\\style(for: \\heading, font-size: 20pt)\n\\style(for: \\heading, font-size: 30pt)\n\\paginate(a){\\heading{Hi} text}\n',
+            [3, 14],
+            'two for: styles, neither built on the other, set this property on this element',
+        ],
+        [
+            'command-declaration',
+            '\\command(x, inputs: (body: 1), value: body)\n\\paginate(a){y}\n',
+            [1, 22],
+            'this \\\\command cannot be declared as written',
+        ],
+        [
+            'page-place',
+            '\\paginate(a){\\list{\\item{x \\page{}}}}\n',
+            [1, 28],
+            'a page cannot stand here: write \\\\page or \\\\spread at the root',
+        ],
+        [
+            'row-columns',
+            '\\paginate(a){\\table{\\row{a | b}\\row{c}}}\n',
+            [1, 32],
+            "this row's cells, spans counted with the cells spanning into it, make another number of columns",
+        ],
+        [
+            'matrix-form',
+            '\\page(p, size: a5){\\group(matrix: 1){\\rectangle(width: 1in, height: 1in, fill: black)}}\n',
+            [1, 35],
+            'matrix: is a list of six numbers, \\[a, b, c, d, e, f\\]',
+        ],
+    ]) {
+        await refuses(name, bytes, 3, located(at[0], at[1], words));
+    }
     // An image's file is read from the project: missing, it is a problem at the image, which
     // stands in, written only with --allow-problems.
     const figure = await fs.readFile('examples/field-notes.litryn', 'utf8');
@@ -1024,7 +1057,7 @@ try {
             pdf,
         );
         assert.equal(hard.status, 0, `star hard shadow: ${hard.stderr}`);
-        const bytes = (await fs.readFile(pdf)).toString('latin1');
+        const bytes = pdfText(await fs.readFile(pdf));
         assert.equal(
             bytes.split('/S /Alpha /G').length - 1,
             1,
@@ -1876,7 +1909,8 @@ try {
         assert.equal(refused.status, 3, refused.stderr);
         assert.match(
             refused.stderr,
-            /book\/chapters\/two\.litryn:2:11: .*another element already has this id/,
+            // The input's directory as the system writes it, then the include's path as given.
+            /book[\\/]chapters\/two\.litryn:2:11: .*another element already has this id/,
         );
         assert.equal(JSON.parse(refused.stdout).diagnostics[0].file, 'chapters/two.litryn');
         await fs.writeFile(path.join(book, 'chapters', 'two.litryn'), '\\document(size: a5)\n');

@@ -2,11 +2,12 @@
 """The hosted CI's lanes (.github/workflows/ci.yml, docs/VALIDATION.md "CI mirror").
 
 ci_lanes.py scope [--lanes "LANE ..."] [--scope full|auto] [--base REV]
-    the lanes a run takes: those --lanes names, with the lanes they need (journeys:
-    assets; browser-journeys: assets and wasm); else every lane for `full`; for `auto`,
+    the lanes a run takes: those --lanes names, with the lanes they need (journeys and
+    windows: assets; browser-journeys: assets and wasm); else every lane for `full`; for `auto`,
     what the change from BASE (default HEAD^) to HEAD can affect: nothing for documents
     alone, the editor ctest when no C, header or build file changed, else the editor
-    ctest, the Clang build and both sanitizer lanes. Prints `lanes=[...]` (a JSON list) for GITHUB_OUTPUT.
+    ctest, the Clang build, the product build and both sanitizer lanes. Prints
+    `lanes=[...]` (a JSON list) for GITHUB_OUTPUT.
 ci_lanes.py ctest --build DIR --shards N --index I --costs FILE --log FILE
         [--select ARG]... [--run ARG]...
     one shard of a configured tree's CTest selection (`ctest --show-only` with the --select
@@ -51,9 +52,11 @@ LANES = [
     "portability",
     "arm64",
     "macos",
+    "windows",
     "sanitizer",
     "editor-gcc",
     "editor-clang",
+    "product",
     "editor-makefiles",
     "editor-sanitizer",
     "providers",
@@ -64,9 +67,9 @@ LANES = [
     "browser-journeys",
 ]
 # A selected lane brings the lanes its job needs (ci.yml `needs:`), so a selection never skips it.
-REQUIRES = {"journeys": ["assets"], "browser-journeys": ["assets", "wasm"]}
+REQUIRES = {"journeys": ["assets"], "browser-journeys": ["assets", "wasm"], "windows": ["assets"]}
 AUTO_CTEST = ["editor-gcc"]
-AUTO_FULL = ["editor-gcc", "editor-clang", "sanitizer", "editor-sanitizer"]
+AUTO_FULL = ["editor-gcc", "editor-clang", "product", "sanitizer", "editor-sanitizer"]
 DOCUMENT = re.compile(r"^docs/|\.md$")
 BUILD_INPUT = re.compile(
     r"\.(c|h|cmake|in)$|(^|/)CMakeLists\.txt$|^(src|cli|include|dependencies|wasm|cmake)/"
@@ -140,9 +143,23 @@ def balance(cost: dict[str, float], shards: int) -> list[list[str]]:
     return parts
 
 
+def release_only_excluded() -> list[str]:
+    """CTest's arguments leaving out the release_only tests where the run is not the full matrix
+    (the workflow's LITRYN_CI_EXCLUDE, set on an agent's push)."""
+    label = os.environ.get("LITRYN_CI_EXCLUDE", "")
+    return ["-LE", label] if label else []
+
+
 def ctest(args: argparse.Namespace) -> int:
     listing = subprocess.run(
-        ["ctest", "--test-dir", str(args.build), "--show-only=json-v1", *args.select],
+        [
+            "ctest",
+            "--test-dir",
+            str(args.build),
+            "--show-only=json-v1",
+            *args.select,
+            *release_only_excluded(),
+        ],
         check=True,
         text=True,
         stdout=subprocess.PIPE,

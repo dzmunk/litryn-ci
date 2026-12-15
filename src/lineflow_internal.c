@@ -218,8 +218,7 @@ static litryn_result measurements(builder *b)
         TRY(litryn_layout_from_length(run->key.size, &m.size));
         if (run->object && run->math)
         {
-            litryn_layout_unit origin;
-            TRY(litryn_layout_from_span(run->math_start, run->math_end, &origin, &m.object));
+            TRY(litryn_layout_from_span(run->math_start, run->math_end, &m.object));
             if (run->cluster_count != 1)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -439,10 +438,13 @@ static size_t cluster_lower(const builder *b, size_t boundary)
         low = buckets[bucket];
         high = buckets[bucket + 1];
     }
+    /* The range lies in a paragraph or a few: the reader seeks its piece once or a few times. */
+    litryn_typesetting_reader read = litryn_typesetting_read(&b->text, LITRYN_TYPESETTING_CLUSTERS);
     while (low < high)
     {
         size_t mid = low + (high - low) / 2;
-        if (litryn_typesetting_cluster_at(&b->text, mid).logical_start < boundary)
+        if (litryn_typesetting_cluster_in(litryn_typesetting_reader_piece(&read, mid), mid)
+                .logical_start < boundary)
         {
             low = mid + 1;
         }

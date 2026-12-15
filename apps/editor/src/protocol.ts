@@ -56,7 +56,9 @@ export type ProblemMark = {
     frame: number | null;
     box: [number, number, number, number];
 };
-export type Problem = { code: number; from: number; to: number; mark?: ProblemMark };
+// `note`: what follows the problem's text where the source before it decides it, as `litryn
+// compile` says it (for a value its option refuses, what the option takes); absent for none.
+export type Problem = { code: number; from: number; to: number; mark?: ProblemMark; note?: string };
 export type FormatInfo = { state: number; on: boolean; off: boolean; reason: number };
 export type CompositionState = {
     specified: number;
@@ -79,7 +81,8 @@ export type CompositionState = {
     scoring: number[];
     optimized: boolean;
     justify: boolean;
-    alignment: number; // 0 start, 1 justify, 2 center, 3 end, 4 center-justify, 5 full-justify.
+    // 0 start, 1 justify, 2 center, 3 end, 4 center-justify, 5 full-justify, 6 end-justify.
+    alignment: number;
     hyphenation: boolean;
     // Each justification range as exact source values: '75%', '99.9999%', '-0.4%'.
     wordSpacing: CompositionRange;
@@ -92,7 +95,13 @@ export type CompositionState = {
     outcome: number;
     revealable: number;
     origins: { from: number; to: number }[];
+    /** The `protrusion-amounts` list as Source writes it where it is written in this file, read
+     * at the revision of the reading; absent when nothing is written there. */
+    amountsText?: string;
 };
+/** One entry of a `protrusion-amounts` list (LANGUAGE §6): its characters and the Ratios they
+ * hang at a line's left and right edges, '50%' or '50.5%', one or both. */
+export type AmountEntry = { characters: string; left?: string; right?: string };
 type CompositionRange = { min: string; desired: string; max: string };
 export type ExactInches = { numerator: string; denominator: string };
 export type SignedInches = ExactInches & { negative: boolean };
@@ -156,6 +165,7 @@ export const COMPOSITION_FIELDS = [
     'scoring.auto-hyphen-penalty',
     'direction',
     'composer',
+    'protrusion-amounts',
 ] as const;
 export type CompositionField = Exclude<
     (typeof COMPOSITION_FIELDS)[number],
@@ -242,7 +252,9 @@ type ParagraphFieldChange = {
         | 'hyphenate-capitalized'
         | 'hyphenate-zone'
         | 'keep-together'
-        | 'indent-after';
+        | 'indent-after'
+        | 'balance-lines'
+        | 'hyphenate-across';
     inherit: boolean;
     /** A first-line style's name (LANGUAGE §4), a declared style. */
     name?: string;
@@ -289,7 +301,8 @@ export type PublishingChange =
           style: string;
           field: CompositionField;
           inherit: boolean;
-          value?: number | string;
+          /** `protrusion-amounts` takes its list's entries; 0 writes the empty list. */
+          value?: number | string | readonly AmountEntry[];
       }
     | ({ kind: 'style-property'; style: string } & PropertyChange)
     | { kind: 'text-style' | 'paragraph-style'; target: string[]; style: string }
@@ -322,6 +335,8 @@ export type PublishingChange =
           /** An option bound to a shared value: `field` written as `value`, an expression
            * reading a `\let` value. */
           bound?: { field: string; value: string };
+          /** Its `protrusion-amounts` list's entries, spelled natively. */
+          amounts?: readonly AmountEntry[];
           style?: string;
       }
     | { kind: 'story-style'; story: string; style: string }
@@ -339,11 +354,32 @@ export type PublishingChange =
     // A use of artwork `artwork` placed on page `pageId` (LANGUAGE §3), drawn where its artwork is
     // drawn, with the inputs it gives, each [name, expression].
     | { kind: 'use-place'; artwork: string; pageId: string; inputs: [string, string][] }
+    // An object standing free in a story's text (`anchor: free`), named by that story and its
+    // index among the story's figures, its box or a grip (`grip`, free_drag.ts dragWord) dragged
+    // (dx, dy) sixty-fourths of an inch.
+    | { kind: 'free-move'; story: string; figure: number; grip: number; dx: number; dy: number }
+    // An object in text that does not stand free carried to a text position, a collapsed visual
+    // target of the shown publication (the page's `dropAt`): its call moves there, its anchor kept.
+    | { kind: 'text-object-move'; story: string; figure: number; target: string[] }
+    // An object in text given options as spelled, '' removing one (EDITOR_APP "Objects in
+    // text"): one source edit, an anchor's change converting what it reads otherwise.
+    | { kind: 'text-object-set'; story: string; figure: number; options: [string, string][] }
     | { kind: 'font-add'; paths: string[] }
     | { kind: 'value-fix'; starts: number[] }
     /** The cells of the UTF-16 source range's first and last characters, and every cell between
      * them in the table's grid, joined as one. */
     | { kind: 'table-join'; from: number; to: number }
+    /** Every paragraph a format selection touches made a heading of `level` (1 to 6) each, or all
+     * of them one list, numbered list or quote (EDITING "Paragraph kinds"). */
+    | {
+          kind: 'paragraph-kind';
+          visual: boolean;
+          target: string[];
+          from: number;
+          to: number;
+          paragraph: 'heading' | 'list' | 'numbered-list' | 'quote';
+          level?: number;
+      }
     | {
           kind: 'frame-geometry';
           frame: string;
@@ -568,6 +604,9 @@ export type PublishingState = {
     documentLayers: { name: string; nonPrinting: boolean }[];
     // \document(baseline-grid:, baseline-grid-start:) (LANGUAGE §4): a zero increment is none.
     baselineGrid?: { increment: ExactInches; start: ExactInches };
+    // The size a paginate or page writing none takes (PUBLISHING "Paginate and page order"):
+    // \document's size, else A4.
+    pageSize?: { width: ExactInches; height: ExactInches };
     // \document(paper:) (LANGUAGE §5): the preview's paper colour, 0xRRGGBB, and its name
     // when it is one; absent without one (white).
     paper?: { rgb: number; name: string };
@@ -911,6 +950,9 @@ export type BoxField =
     | 'column-rule';
 export type GroupFit = 'contain' | 'cover' | 'stretch';
 /** A group's blend mode (LANGUAGE §5), normal aside: the modes PDF and CSS share. */
+// The names a refused visual edit gives (the host's EDIT_REFUSALS, past its null).
+const EDIT_REFUSALS: ReadonlySet<string> = new Set(['cell-boundary', 'profile', 'source']);
+
 const BLEND_MODES = [
     'multiply',
     'screen',
@@ -1000,7 +1042,8 @@ export type Snapshot = {
     flow: FlowState;
     fit?: { outcome: string; added: number; probes: number };
     treeRefusal?: string | null;
-    // A refused visual edit's named reason: 'cell-boundary', across a table cell's edge.
+    // A refused visual edit's named reason (EDIT_REFUSALS): 'cell-boundary', from a table's cell
+    // to text outside it, and the planners' 'profile' and 'source'.
     editRefusal?: string | null;
     // A refused Open with files: the path of the file the session refused.
     refusedFile?: string | null;
@@ -1011,6 +1054,8 @@ export type Snapshot = {
      * expression's UTF-16 range in the source; null where none. */
     given?: readonly (readonly [value: string, from: number, to: number] | null)[];
     outline?: string | null;
+    /** text-objects: the objects written in text, as JSON (EDITOR_APP "Objects in text"). */
+    objects?: string | null;
     explanation?: string | null;
     libraryGeneration?: number;
     // The book this document is one file of (LANGUAGE §7): its main file's project path and
@@ -1089,13 +1134,18 @@ export type Snapshot = {
     reveal: string[] | null;
     problems: Problem[];
     format: FormatInfo;
-    postSelection: null | { from: number; to: number };
+    /** The interval a reveal maps to, or Undo or Redo restored; `object` when that step changed an
+     * object (EDITOR_APP "Undo and Redo of an object"). */
+    postSelection: null | { from: number; to: number; object?: boolean };
     document: string;
     revision: string;
     content: string;
     ackRevision: string;
     projection: string;
     source: string;
+    /** Each atom of the projection (EDITOR_APP "Source projection"): its unit, shown as U+FFFD,
+     * the first of its exact source bytes and how many, three numbers each, in order. */
+    atoms: number[];
     // Changes whenever the project's files do; recovery reads them again then.
     filesGeneration?: number;
     recoveryFiles?: { path: string; bytes: string }[] | null;
@@ -1159,6 +1209,26 @@ function base64Text(value: string) {
           ? value.slice(0, -1)
           : value;
     return value.length % 4 === 0 && !/[^A-Za-z0-9+/]/.test(body);
+}
+
+/** Atoms in order, each on a unit of the projection and its U+FFFD, a run of at least one byte. */
+function validAtoms(atoms: unknown, units: number): atoms is number[] {
+    if (!Array.isArray(atoms) || atoms.length % 3) return false;
+    for (let i = 0; i < atoms.length; i += 3) {
+        const [unit, byte, length] = atoms.slice(i, i + 3) as number[];
+        if (
+            !Number.isSafeInteger(unit) ||
+            !Number.isSafeInteger(byte) ||
+            !Number.isSafeInteger(length) ||
+            unit < 0 ||
+            unit >= units ||
+            byte < 0 ||
+            length < 1 ||
+            (i && (unit <= atoms[i - 3] || byte < atoms[i - 2] + atoms[i - 1]))
+        )
+            return false;
+    }
+    return true;
 }
 
 export function parseSnapshot(value: unknown): Snapshot {
@@ -1227,6 +1297,8 @@ export function parseSnapshot(value: unknown): Snapshot {
     for (const key of ['projection', 'source', 'name', 'preview']) {
         if (typeof item[key] !== 'string') throw Error(`Invalid snapshot text: ${key}`);
     }
+    if (!validAtoms(item.atoms, (item.projection as string).length))
+        throw Error('Invalid snapshot atoms');
     if (
         item.clipboard !== undefined &&
         item.clipboard !== null &&
@@ -1241,7 +1313,7 @@ export function parseSnapshot(value: unknown): Snapshot {
     if (
         item.editRefusal !== undefined &&
         item.editRefusal !== null &&
-        item.editRefusal !== 'cell-boundary'
+        (typeof item.editRefusal !== 'string' || !EDIT_REFUSALS.has(item.editRefusal))
     )
         throw Error('Invalid edit refusal');
     if (

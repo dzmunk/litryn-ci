@@ -393,7 +393,7 @@ try {
     assert(done.output.indexOf('\\page(first') < done.output.indexOf('\\page(second'));
     // Deleting the head leaves the rest of the list and keeps the text.
     done = await run(threaded, [tree('delete', ['one'])]);
-    assert(done.output.includes('\\story(s,through:[two]){Thread.}'), done.output);
+    assert(done.output.includes('\\story(s,through:two){Thread.}'), done.output);
 
     // Generated pages with decorations and text, and a page written in that text, reopen with no
     // GUI.

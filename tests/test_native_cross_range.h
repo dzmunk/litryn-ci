@@ -46,6 +46,19 @@ static int cross_range_locality(void)
         CHECK(memory.attempts == before && work <= 16);
         printf("cross-range locality groups=%zu visits=%zu selected=2 allocations=0\n", groups[row],
                work);
+        if (groups[row] > 1)
+        {
+            /* A focus in another story clamps to the anchor's story's end toward it, its last
+             * stop when the focus comes after, its first when before; within it, the focus. */
+            litryn_native_edit_hit hit;
+            CHECK(litryn_native_edit_clamp(owner, id, 0, 7, &hit) == LITRYN_OK &&
+                  hit.outcome == LITRYN_NATIVE_EDIT_CARET && hit.stop.id == 3);
+            CHECK(litryn_native_edit_clamp(owner, id, 5, 0, &hit) == LITRYN_OK &&
+                  hit.outcome == LITRYN_NATIVE_EDIT_CARET && hit.stop.id == 4);
+            CHECK(litryn_native_edit_clamp(owner, id, 0, 2, &hit) == LITRYN_OK &&
+                  hit.outcome == LITRYN_NATIVE_EDIT_CARET && hit.stop.id == 2);
+            CHECK(memory.attempts == before);
+        }
         litryn_native_edit_destroy(owner);
         litryn_deallocate(allocator, cells, n * sizeof(*cells), _Alignof(litryn_native_edit_cell));
         CHECK(!memory.live_count && !memory.metadata_error);

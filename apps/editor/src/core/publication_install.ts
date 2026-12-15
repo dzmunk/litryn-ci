@@ -7,17 +7,19 @@ import {
     type PublicationSections,
     type PublicationTransfer,
     type SectionBytes,
+    type SectionUnits,
 } from '../publication';
 import { ConnectionLost, fault, say } from '../messages/say';
 import { observeInstallation, type InstallationObservation } from '../publication_observation';
 import {
     cancelInstallation,
     documentFocused,
+    installationEnded,
     frameTiming,
     markEditable,
-    placeNewDocumentCaret,
     type Publication,
 } from './publication_state';
+import { revealShell } from './shell_reveal';
 
 type Staged = NonNullable<
     Awaited<ReturnType<NonNullable<Window['litrynPreviewInstallation']>['stage']>>
@@ -86,6 +88,7 @@ async function install(p: Publication, attempt: Attempt) {
             p.state.installationUrl = '';
             p.deps.status();
         }
+        installationEnded(p);
     }
 }
 
@@ -192,10 +195,10 @@ function commit(
                       publication: association.publication,
                       sections: html.sections,
                       units: html.units,
-                      decoded: html.decoded,
                   };
         state.installation = null;
         state.installationUrl = '';
+        installationEnded(p);
         deps.applyZoom();
         win.scrollTo(x, y);
         win.litrynPreview?.adopted(
@@ -203,7 +206,7 @@ function commit(
             focused && !(deps.continuation.active && deps.continuation.pending),
             true,
         );
-        placeNewDocumentCaret(p, win);
+        p.deps.loadCaret.place(win);
     } finally {
         state.adoptingFrame = false;
     }
@@ -243,6 +246,7 @@ function failed(p: Publication, { controller, association, observation }: Attemp
     };
     fault(error);
     p.deps.message(say('editor.pages-unloaded'));
+    revealShell();
 }
 
 // Superseding retires authority at once but never aborts the finite transfer: aborting a
@@ -278,7 +282,7 @@ function admitTransfer<T>(
 
 function offerBase(
     { state }: Publication,
-    complete: { sections: SectionBytes; units: Map<number, Uint8Array> },
+    complete: { sections: SectionBytes; units: SectionUnits },
     association: { document: string; publication: string },
 ) {
     if (

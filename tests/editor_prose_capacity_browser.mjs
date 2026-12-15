@@ -83,7 +83,7 @@ for (const row of selected) {
             const ready = () =>
                 wait(() =>
                     b.evaluate(
-                        `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)};})()`,
+                        `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)};})()`,
                     ),
                 );
             const click = async (selector) => {
@@ -120,7 +120,7 @@ for (const row of selected) {
             }
             await ready();
             const coldMs = Date.now() - opened;
-            await awaitPublication(b, app);
+            await awaitPublication(b);
             const cold = structuredClone(app.snapshot().usage);
             check(cold.optimized && cold.overfull === 0, 'Cold native publication');
             const sourceUpdates = [];

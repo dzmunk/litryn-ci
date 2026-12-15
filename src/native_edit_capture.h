@@ -103,9 +103,10 @@ static inline litryn_result litryn_native_edit_source_read(litryn_native_edit_so
     return LITRYN_OK;
 }
 
-/* Whether two captures' stop sources are equal, stop by stop. */
+/* Whether two captures' first `count` stop sources are equal, stop by stop, each holding at least
+ * that many. */
 bool litryn_native_edit_sources_equal(const litryn_native_edit_capture *,
-                                      const litryn_native_edit_capture *);
+                                      const litryn_native_edit_capture *, size_t count);
 
 /* What a page's inspection regions and editing cells read beyond its display records: the items
  * and mappings over its bytes (with their components, forwards, targets, authorities and source
@@ -120,8 +121,13 @@ typedef struct litryn_page_semantics
     litryn_vector bases;       /* litryn_page_semantic_base per page. */
     litryn_vector items;       /* Per page: where its items part ends and what it read. */
     litryn_vector runs;        /* The item ranges the pages read, theirs in turn. */
-    size_t copied;             /* Pages whose items part was copied (diagnostic). */
-    size_t taken;              /* Of them, pages taken by a paragraph-local edit, unread. */
+    /* Each line's piece of its page's items part (its items signed apart, which a moved line's
+     * next signature takes unread), and per display line its piece (SIZE_MAX: none). */
+    litryn_vector pieces, line_pieces;
+    size_t copied; /* Pages whose items part was copied (diagnostic). */
+    size_t taken;  /* Of them, pages taken by a paragraph-local edit, unread. */
+    /* Line pieces taken from the last capture's (under verify, those that would be). */
+    size_t taken_pieces;
 } litryn_page_semantics;
 
 /* The last capture of the same story, for pages the display matched to its pages (matches: each
@@ -136,8 +142,11 @@ typedef struct litryn_page_semantics
  * moved, read nowhere: its items part is copied without comparing its items. */
 typedef struct litryn_page_semantics_local
 {
-    size_t paragraph, first_item, item_count;
-    size_t source;
+    /* Paragraphs [paragraph, paragraph + count), items [first_item, first_item + item_count) of
+     * this capture; past them every source byte moved by `source` and every target by `targets`
+     * (modular). */
+    size_t paragraph, count, first_item, item_count;
+    size_t source, targets;
 } litryn_page_semantics_local;
 
 typedef struct litryn_page_semantics_previous
@@ -148,6 +157,10 @@ typedef struct litryn_page_semantics_previous
     const size_t *matches;
     size_t match_count;
     const litryn_page_semantics_local *local; /* NULL for none. */
+    /* Per display line, its move from the last display (litryn_line_moves_create), proved over
+     * its own items: its piece takes that line's, its items either side proved too. */
+    const litryn_line_move *moves;
+    size_t move_count;
     bool verify;
 } litryn_page_semantics_previous;
 

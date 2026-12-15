@@ -107,7 +107,7 @@ Lua: it binds the call and reads its value from a results table the caller passe
 with no value is a miss; the build continues with a stand-in of the declared kind to find every
 other miss, and a graph with a miss is never ready.
 
-Every host builds through `litryn_preview_graph` (`cli/preview_policy.c`). Trusted, it runs each
+Every host builds through `litryn_preview_graph` (`app/preview_policy.c`). Trusted, it runs each
 miss once (`litryn_luajit_invoke`, in a fresh environment of the declaring file's root helpers and
 commands, under the preview policy's limits) and rebuilds until every reached call has a value. The
 editor session keeps the table, one entry per distinct bound call and unbounded, across builds and
@@ -635,7 +635,7 @@ VISUAL leaf of its spelling). Where Lua differs from source:
 | --- | --- |
 | `doc.heading` | `body`; `level` 1–6, default 1 ([heading](#native-heading-content)) |
 | `doc.list` | `body`, a dense sequence of `item`s; without `numbering`, a `for: \list(kind: numbered)` style's |
-| `doc.item`, `doc.caption`, `doc.link`, `doc.nobreak` | `body` (`doc.nobreak` also its list); a link's `to` is an address when it holds a colon, else an id |
+| `doc.item`, `doc.caption`, `doc.link`, `doc.nobreak` | `body` (`doc.nobreak` also its list); a link's `target` is an address when it holds a colon, else an id |
 | `doc.ref`, `doc.tab`, `doc.page_count`, `doc.page_number`, `doc.endnotes` | no body ([page number](#native-content-construction)) |
 | `doc.figure` | one picture (`doc.image`, a drawn shape, a `doc.group` holding one, or `doc.place{'name', alt = …}`) and at most one `caption`, above when first, as `body` or its list |
 | `doc.verb`, `doc.verbatim` | a string, alone, first or as `body`, never Content; every byte shown |
@@ -662,8 +662,8 @@ empty bare cell or `doc.cell` is one read-only no-break space line, where `\cell
 [`test_generated_tables`](../tests/test_generated_tables.c) compares each generated table with the
 source table.
 
-`id`, `to`, `show` and `style` are Lua Strings under the source Symbol's spelling rules; in a
-library `id`, `to` and `style` take the document's qualifier. A figure's image `file` is a project
+`id`, `target`, `show` and `style` are Lua Strings under the source Symbol's spelling rules; in a
+library `id`, `target` and `style` take the document's qualifier. A figure's image `file` is a project
 path, the same in a library, located once the call has run. An unknown field, a wrong value type or
 a form its source refuses fails at construction with its Content outcome; an unresolved declared
 name refuses at realization. A block's composition properties are flat keys, records as tables
@@ -737,7 +737,7 @@ child under 10pt and 20pt gives 20pt and 40pt without rerunning the callback.
 ### Generated semantics
 
 Numbering and references span every story, so
-[`litryn_publication_compile`](../cli/publication_compile.h) first runs
+[`litryn_publication_compile`](../app/publication_compile.h) first runs
 `litryn_document_semantics_collect` when a story holds an invocation that could reach a command: it
 assembles each such story, stops before realization and walks the assembly's events, in output
 order, into one evaluated index in the graph's shape, numbered in one pass. Stories with no call

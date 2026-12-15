@@ -237,7 +237,8 @@ static litryn_result inputs(builder *b, size_t pi, size_t start, const state *su
     {
         TRY(number(v, fields[i]));
     }
-    TRY(litryn_paragraph_resume_key(v, &x->spans, q->linebreak, pi, q->reuse_composition_defaults));
+    TRY(litryn_paragraph_resume_key(v, &x->spans, q->linebreak, pi, q->reuse_composition_defaults,
+                                    q->reuse_protrusion_tables));
     *eligible = true;
     return LITRYN_OK;
 }

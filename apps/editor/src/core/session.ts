@@ -11,7 +11,18 @@ import { adopt } from './session_adopt';
 import { command } from './session_command';
 import { changePublishing, queryProof, selectStory } from './session_publishing';
 import * as queries from './session_queries';
-import { inSlot, pump, queueSource, scheduleRender, sourceBarrier } from './session_queue';
+import {
+    type ReadAt,
+    completePages,
+    inSlot,
+    pump,
+    queueSource,
+    scheduleRender,
+    settled,
+    sourceBarrier,
+    untilFree,
+    untilSlot,
+} from './session_queue';
 import {
     type Intent,
     type Session,
@@ -19,7 +30,6 @@ import {
     type SessionState,
     createSessionState,
     disconnect,
-    waitQuery,
 } from './session_state';
 
 export type { Intent, SessionDeps, SessionSource } from './session_state';
@@ -50,15 +60,28 @@ export interface SessionService extends Fields {
     pump(): Promise<void>;
     command(kind: string, extra?: Record<string, unknown>): Promise<Snapshot | null>;
     sourceBarrier(): Promise<void>;
+    /** Completes the shown publication's pending pages, for what reads every page
+     * (PUBLISHING "Pending pages"); refuses when the page cannot show them. */
+    completePages(): Promise<void>;
+    /** Resolves once the session is idle with no publication on its way to the page: awaited on
+     * its transitions. Refuses as `sourceBarrier` does. */
+    settled(): Promise<void>;
+    /** What holds completion back while it is true: it is asked again once quiet. A completion
+     * answered while `gesture` is true is installed once it is false. */
+    holdCompletion(held: () => boolean, gesture: () => boolean): void;
     /** Resolves once no query holds the host slot. */
     waitSlot(): Promise<void>;
-    /** Holds the host slot for `run`, a read another owner makes at the acknowledged revision. */
-    ask<T>(run: () => Promise<T>): Promise<T>;
+    /** Resolves once no request is in flight: a query, a render or completion, a command. */
+    turn(): Promise<void>;
+    /** Holds the host slot for `run`, a read another owner makes at the acknowledged revision:
+     * a read of the revision `at` refuses, unsent, once an edit it waited behind replaced it. */
+    ask<T>(run: () => Promise<T>, at?: ReadAt): Promise<T>;
     /** Takes the writer lease (from another tab with `takeover`) and shows its document. */
     connect(takeover?: boolean): Promise<void>;
     queryPublishing(): Promise<Snapshot>;
     queryCommandSchema(): Promise<Snapshot>;
     queryOutline(document: string, revision: string): Promise<Snapshot>;
+    queryTextObjects(document: string, revision: string): Promise<Snapshot>;
     queryComposition(document: string, revision: string): Promise<Snapshot>;
     queryParagraph(
         document: string,
@@ -217,6 +240,10 @@ export function createSessionService(deps: SessionDeps): SessionService {
         renderSchedule: { value: state.renderSchedule, enumerable: true },
         queryWaiters: { value: state.queryWaiters, enumerable: true },
         barrierWaiters: { value: state.barrierWaiters, enumerable: true },
+        holdCompletion: {
+            value: (held: () => boolean, gesture: () => boolean) =>
+                void Object.assign(state.completion, { held, gesture }),
+        },
         ...methods(s),
     }) as SessionService;
 }
@@ -234,21 +261,21 @@ function methods(s: Session): PropertyDescriptorMap {
         pump: value(() => pump(s)),
         command: value((kind: string, extra?: Record<string, unknown>) => command(s, kind, extra)),
         sourceBarrier: value(() => sourceBarrier(s)),
-        waitSlot: value(async () => {
-            while (s.state.querying) await waitQuery(s);
-        }),
-        ask: value(<T>(run: () => Promise<T>) => inSlot(s, run)),
+        completePages: value(() => completePages(s)),
+        settled: value(() => settled(s)),
+        waitSlot: value(() => untilSlot(s)),
+        turn: value(() => untilFree(s)),
+        ask: value(<T>(run: () => Promise<T>, at?: ReadAt) => inSlot(s, run, at)),
         connect: value((takeover = false) => connect(s, takeover)),
         queryPublishing: value(() => queries.queryPublishing(s)),
         queryCommandSchema: value(() => queries.queryCommandSchema(s)),
         queryOutline: value((d: string, r: string) => queries.queryOutline(s, d, r)),
+        queryTextObjects: value((d: string, r: string) => queries.queryTextObjects(s, d, r)),
         queryComposition: value((d: string, r: string) => queries.queryComposition(s, d, r)),
         queryParagraph: value((d: string, r: string, t: readonly string[]) =>
             queries.queryParagraph(s, d, r, t),
         ),
-        queryStyle: value((d: string, r: string, style: string) =>
-            queries.queryStyle(s, d, r, style),
-        ),
+        queryStyle: value((d: string, r: string, n: string) => queries.queryStyle(s, d, r, n)),
         queryGiven: value((d: string, r: string, starts: readonly number[]) =>
             queries.queryGiven(s, d, r, starts),
         ),

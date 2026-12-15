@@ -1,14 +1,17 @@
 import { convertibleType, convertOnPlace } from './image_repair';
-import { trapFocus } from './ui/kit';
+import { trapFocus } from './ui/kit/dialog';
 import { pageRow, pageRowMenu } from './ui/pages/page_row';
 import { embeddingOffers } from './ui/dialogs/embedding_licence';
 import { EditorView } from '@codemirror/view';
-import { createLayersPanel } from './layers_panel';
+import type { createLayersPanel } from './layers_panel';
 import { createOutlinePanel } from './outline_panel';
+import { restoredTarget, type Restored } from './edits/history_object';
+import { showRestored, watchChoice } from './ui/canvas/show_object';
 import { objectByKey, objectChange, type CanvasObject } from './edits/object_change';
 import { createCanvasOverlay, type CanvasContext, type CanvasTool } from './ui/canvas/overlay';
 import { $ } from './dom';
-import { colorOf, paintOf } from './paint_values';
+import { whenShown } from './ui/kit/dom';
+import { colorOf, paintOf } from './edits/paint_values';
 import {
     carryDrafts,
     clearDrafts,
@@ -22,6 +25,7 @@ import type { EditorPorts } from './editor_ports';
 import { problemName } from './core/problem_names';
 import { problemItems } from './ui/dialogs/export_problems';
 import { objectSubject } from './core/selection';
+import { currentTextObjects } from './core/text_objects_reading';
 import type {
     PublishingState,
     PublishingChange,
@@ -40,6 +44,7 @@ import type {
 import { objectStyleChanges } from './edits/heading_source';
 import { nameableStyle } from './edits/styles';
 import { onChange } from './state/store';
+import { inTextCommands } from './edits/in_text_commands';
 import type { PageAction } from './state/events';
 import {
     add,
@@ -58,6 +63,7 @@ import { MOST_COLUMNS, producerName } from './edits/pages';
 import { refusal, say, shown } from './messages/say';
 import { keepOptions, writeDisabled } from './ui/kit/steady';
 import { base64Encode } from './edits/base64';
+import { loadPart } from './state/code_parts';
 
 const frameFields: FrameField[] = ['x', 'y', 'width', 'height', 'inset', 'gutter'];
 // Parse UI quantities exactly. Native schema/planning still owns geometry.
@@ -144,6 +150,14 @@ function paintChoices(
               : (paint.name ?? graph?.values[paint.value ?? -1]?.id ?? '');
 }
 
+/** Whether a field of the publishing controls is in use: work in flight disables their
+ * fieldsets (sync), and a disabled fieldset takes the focus from its field. */
+function fieldInUse(field: Element | null) {
+    return (
+        !!field?.closest('fieldset[id^="publishing-"]') && field.matches('select, input, textarea')
+    );
+}
+
 export function createPublishing(
     ports: Pick<
         EditorPorts,
@@ -172,6 +186,9 @@ export function createPublishing(
         | 'activePane'
         | 'view'
         | 'queryProof'
+        | 'completePages'
+        | 'settled'
+        | 'holdCompletion'
         | 'bytes'
         | 'download'
         | 'selectStory'
@@ -182,44 +199,61 @@ export function createPublishing(
         | 'licenseEmbedding'
     >,
 ): { refreshPublishing(): void; revealSubject(): boolean } {
-    const layers = createLayersPanel({
-        graph: () => graph,
-        page: () => selectedPage,
-        selectedObject: () => selectedObject,
-        selectObject(id) {
-            selectedObject = id;
-            ports.showObject(objectSubject(graph, id, readPublication), true);
-            if (graph?.images.some((image) => objectKey(image) === id)) {
-                imageChoice.value = id;
-                imageValues();
-            }
-        },
-        change: (change) => workspaceChange(change),
-        reveal(start, length) {
-            ports.showSource(true);
-            ports.view.dispatch({
-                selection: { anchor: start, head: start + length },
-                effects: EditorView.scrollIntoView(start, { y: 'center', x: 'start' }),
-            });
-            ports.activePane = 'source';
-            ports.view.focus();
-        },
-        root: () => ports.frame.contentDocument ?? null,
-        retireEditing(stories) {
-            const preview = ports.frame.contentWindow?.litrynPreview;
-            const story = preview?.selectionState().story;
-            if (story && stories.has(story)) preview?.clearSelection?.();
-        },
-        length(value) {
-            const trimmed = value.trim(),
-                negative = trimmed.startsWith('-'),
-                exact = inches(negative ? trimmed.slice(1) : trimmed);
-            return { ...exact, negative: negative && exact.numerator !== '0' };
-        },
-        exact: (q) => exactText(q),
-        source: (start, length) => ports.view.state.doc.sliceString(start, start + length),
-        events: ports.events,
+    // The Layers part loads when first shown, or when the Object menu first acts: until then no
+    // object is hidden or locked, and there is nothing to draw.
+    let layers: ReturnType<typeof createLayersPanel> | null = null;
+    let loadingLayers: Promise<void> | null = null;
+    const early = ports.events.on('object-action', (verb) => {
+        void loadLayers().then(() => ports.events.emit('object-action', verb));
     });
+    const layersPart = () => loadPart(() => import('./layers_panel'));
+    const loadLayers = () =>
+        (loadingLayers ??= layersPart().then(({ createLayersPanel }) => {
+            early();
+            layers = createLayersPanel({
+                graph: () => graph,
+                page: () => selectedPage,
+                selectedObject: () => selectedObject,
+                selectObject(id) {
+                    selectedObject = id;
+                    ports.showObject(objectSubject(graph, id, readPublication), true);
+                    if (graph?.images.some((image) => objectKey(image) === id)) {
+                        imageChoice.value = id;
+                        imageValues();
+                    }
+                },
+                change: (change) => workspaceChange(change),
+                reveal(start, length) {
+                    ports.showSource(true);
+                    ports.view.dispatch({
+                        selection: { anchor: start, head: start + length },
+                        effects: EditorView.scrollIntoView(start, { y: 'center', x: 'start' }),
+                    });
+                    ports.activePane = 'source';
+                    ports.view.focus();
+                },
+                root: () => ports.frame.contentDocument ?? null,
+                retireEditing(stories) {
+                    const preview = ports.frame.contentWindow?.litrynPreview;
+                    const story = preview?.selectionState().story;
+                    if (story && stories.has(story)) preview?.clearSelection?.();
+                },
+                length(value) {
+                    const trimmed = value.trim(),
+                        negative = trimmed.startsWith('-'),
+                        exact = inches(negative ? trimmed.slice(1) : trimmed);
+                    return { ...exact, negative: negative && exact.numerator !== '0' };
+                },
+                exact: (q) => exactText(q),
+                source: (start, length) => ports.view.state.doc.sliceString(start, start + length),
+                events: ports.events,
+            });
+            layers.render();
+            part.inert = false;
+        }));
+    // Inert until then, so no control in it takes a click with nothing to handle it.
+    const part = $('layers');
+    whenShown(part, () => void loadLayers());
     const outlinePanel = createOutlinePanel(ports);
     const panel = $('publishing-panel'),
         choice = $<HTMLSelectElement>('publishing-story'),
@@ -244,6 +278,8 @@ export function createPublishing(
         readPublication = '',
         attempt = 0,
         reading = false;
+    // The graph read in flight, which a proof waits for.
+    let readingGraph: Promise<void> | null = null;
     let graph: PublishingState | null = null;
     let frameMode = false;
     let tool: CanvasTool = 'select';
@@ -382,12 +418,12 @@ export function createPublishing(
         const key = ports.current?.document ?? '';
         if (!ports.current || key === shownFor) return;
         shownFor = key;
-        // Narrow layouts keep these as closed drawers so the canvas stays clear.
-        panel.hidden = false;
-        panel.dataset.open = 'false';
-        const pages = $('pages-panel');
-        pages.hidden = false;
-        pages.dataset.open = 'false';
+        // Narrow layouts keep these as closed drawers. The left panel's markup is hidden until
+        // here: unmounted, its forms have no handlers, so a click on one would submit the page.
+        for (const shown of [panel, $('pages-panel')]) {
+            shown.hidden = false;
+            shown.dataset.open = 'false';
+        }
     }
     function sync() {
         workflowPanels();
@@ -401,7 +437,7 @@ export function createPublishing(
             frameMode = false;
             tool = 'select';
             selectedObject = selectedPage = threadAfter = workspaceKey = '';
-            layers.reset();
+            layers?.reset();
             placing = null;
             attempt++;
             choice.replaceChildren();
@@ -422,7 +458,10 @@ export function createPublishing(
             text('publishing-proof-result', '');
             $('publishing-preflight-stories').replaceChildren();
         }
-        const available = idle() && key === sourceKey() && graph?.outcome === 0;
+        // The controls follow the graph of the current source: a read of it (a publication's, the
+        // selection's typography once typing rests) leaves them as they are, so a click then is
+        // not lost. What they ask waits the read out (workspaceChange, the source barrier).
+        const available = key === sourceKey() && graph?.outcome === 0;
         const hasStory = available && !!graph?.stories.length;
         // Steady while a key lands and the graph is read again (an action meanwhile is refused).
         if (idle() && key === sourceKey()) storyShown = hasStory;
@@ -495,9 +534,14 @@ export function createPublishing(
             text('publishing-proof-result', say('publishing.preflight-stale'));
             $('publishing-preflight-stories').replaceChildren();
         }
+        // Not disabled while a publication is on its way to the page or the session reads: the
+        // proof waits for both. A graph this source refused takes them away.
         writeDisabled(
             $<HTMLFieldSetElement>('publishing-proof-controls'),
-            !available || !full || !ports.current?.authorized || !ports.upToDate() || proofBusy,
+            (key === sourceKey() && !!graph && graph.outcome !== 0) ||
+                !full ||
+                !ports.current?.authorized ||
+                proofBusy,
         );
         // The question an export of a document with problems asks lasts while they do.
         if (!problemCount()) asked = null;
@@ -507,7 +551,7 @@ export function createPublishing(
         for (const name of ['frame', 'image', 'rectangle', 'ellipse', 'line', 'crop'])
             writeDisabled(
                 $<HTMLButtonElement>('tool-' + name),
-                !available || !full || !ports.upToDate() || pendingInput(),
+                !available || !full || pendingInput(),
             );
         for (const [id, on] of [
             ['publishing-frame-tool', frameMode && tool === 'select'],
@@ -516,14 +560,17 @@ export function createPublishing(
             if ($(id).getAttribute('aria-pressed') !== String(on))
                 $(id).setAttribute('aria-pressed', String(on));
         syncTextRefusals();
-        canvas.sync(canvasContext(), !!graph && key !== '' && !!ports.current?.authorized, {
-            tool,
-            guidesOnly: !frameMode,
-        });
+        syncCanvas();
         capacity();
         workspace();
         // The object is the subject only while the select tool holds it.
         ports.showObject(frameMode ? objectSubject(graph, selectedObject, readPublication) : null);
+    }
+    function syncCanvas() {
+        canvas.sync(canvasContext(), !!graph && key !== '' && !!ports.current?.authorized, {
+            tool,
+            guidesOnly: !frameMode,
+        });
     }
     function capacity() {
         // While a key lands the reports stand until the graph is read again; a page not yet
@@ -726,13 +773,36 @@ export function createPublishing(
         if (request) void proof({ ...request, problems: true });
     });
     async function proof(request: ProofRequest) {
-        const current = ports.current,
-            captured = sourceKey(),
-            activeGraph = graph;
         if (proofBusy) return;
         const mine = ++proofAttempt;
         text('publishing-proof-error', '');
-        const publication = current?.artifact?.publication;
+        try {
+            // Output reads every page: pages left pending are completed first (PUBLISHING), and
+            // the proof waits, on the session's own transitions, for that publication to be shown
+            // with the session idle and its graph read, the reads its showing starts included:
+            // it never refuses for the completion it asked for. A change it did not make refuses.
+            await ports.completePages();
+            const completed = sourceKey();
+            for (let reads = 0, turns = 0; ; ) {
+                await ports.settled();
+                if (sourceKey() !== completed) throw changed();
+                if (pendingInput() || ++turns > 64) throw busy();
+                if (readingGraph) await readingGraph;
+                else if (key !== completed || readPublication !== publicationKey()) {
+                    if (++reads > 3) throw busy();
+                    await read();
+                } else if (idle()) break;
+            }
+        } catch (error) {
+            if (mine === proofAttempt) text('publishing-proof-error', shown(error));
+            return;
+        }
+        // Nothing awaited since the loop's last check: the proof is asked in the same turn.
+        if (mine !== proofAttempt) return;
+        const current = ports.current,
+            captured = sourceKey(),
+            activeGraph = graph,
+            publication = current?.artifact?.publication;
         try {
             if (
                 !current ||
@@ -897,6 +967,8 @@ export function createPublishing(
     );
     // View › Baseline Grid: screen-only lines, redrawn with every publication while shown.
     onChange(ports.store, (s) => s.workspace.baselineGrid, sync);
+    // A reading of the objects in text draws their handles: the canvas alone takes it.
+    onChange(ports.store, (s) => s.model.textObjects, syncCanvas);
     $('publishing-preflight').addEventListener('click', () => void proof({ kind: 'preflight' }));
     $('publishing-proof-pdf').addEventListener('click', () => exportOrAsk({ kind: 'pdf' }));
     // PDF/X-4 for a press, dated now (OUTPUT "PDF/X-4"): a tool setting, not source.
@@ -1290,6 +1362,8 @@ export function createPublishing(
             capturedPublication = publicationKey();
         let leaveStory = false;
         reading = true;
+        let readDone = () => {};
+        readingGraph = new Promise<void>((resolve) => (readDone = resolve));
         try {
             const query = ports.readPublishing();
             readComposition();
@@ -1355,6 +1429,7 @@ export function createPublishing(
                 text('publishing-query-error', '');
                 frameChoices();
                 await storyComposer();
+                void followRestored();
             } else {
                 // Every nonzero outcome is a source-located refusal of the whole graph.
                 const reason =
@@ -1377,6 +1452,8 @@ export function createPublishing(
             text('publishing-query-error', shown(error));
         } finally {
             reading = false;
+            readingGraph = null;
+            readDone();
             sync();
             readComposition();
             if (leaveStory) show(null);
@@ -1387,33 +1464,44 @@ export function createPublishing(
                 queueMicrotask(() => void read());
         }
     }
-    function canvasContext(): CanvasContext | null {
+    /** The key of the publication and source the canvas stands on, idle or not: a read in
+     * flight changes neither, so a gesture on it goes on and its change waits the read out. */
+    function canvasKey() {
         const state = ports.current;
-        if (
-            !state ||
+        return !state ||
             key !== sourceKey() ||
             graph?.outcome !== 0 ||
-            !idle() ||
+            ports.pending.length ||
+            ports.disconnected ||
+            ports.sourceComposition ||
             pendingInput() ||
             !ports.upToDate() ||
             state.selectedStory ||
             state.compositionView !== 'Publication' ||
             !ports.frame.contentDocument
-        )
-            return null;
+            ? ''
+            : `${sourceKey()}:${state.artifact?.publication}`;
+    }
+    function canvasContext(): CanvasContext | null {
+        const state = ports.current,
+            held = canvasKey();
+        const root = ports.frame.contentDocument;
+        if (!state || !held || !idle() || !graph || !root) return null;
         return {
-            key: `${sourceKey()}:${state.artifact?.publication}`,
+            key: held,
             document: state.document,
             revision: state.revision,
             graph,
-            root: ports.frame.contentDocument,
+            root,
             tool,
             guidesOnly: !frameMode,
             gridLines: ports.store.get().workspace.baselineGrid,
             cropTarget: tool === 'crop' ? selectedObject : '',
             selected: selectedObject,
+            inText: commandsInText(ports.store.get().model.textObjects, state),
         };
     }
+    const commandsInText = inTextCommands();
     /* Each frame's reach for visual text: plain, mapped by a translation, or refused with a reason. */
     function textStates() {
         return graph && graph.outcome === 0 ? frameTextStates(graph) : [];
@@ -1433,58 +1521,89 @@ export function createPublishing(
             (id) => textRefused(graph?.frames.find((frame) => frame.id === id)),
         );
     }
-    const canvas = createCanvasOverlay({
-        context: canvasContext,
-        layerBlocked: (id) => layers.blocked(id),
-        select(frame) {
-            if (!graph) return;
+    // A click on an object selects it and opens Properties on it; Undo selects it (`open` false)
+    // and leaves the panels as they are.
+    function selectOnCanvas(frame: CanvasObject, open = true) {
+        if (!graph) return;
+        selectedObject = objectKey(frame);
+        ports.showObject(objectSubject(graph, selectedObject, readPublication), true);
+        selectedPage = graph.pages[frame.page].id;
+        if (open) {
             $<HTMLDetailsElement>('publication-advanced').open = false;
-            selectedObject = objectKey(frame);
-            ports.showObject(objectSubject(graph, selectedObject, readPublication), true);
-            selectedPage = graph.pages[frame.page].id;
             panel.hidden = false;
             panel.dataset.open = 'true';
-            if ('shape' in frame) {
-                graphicChoice.value = objectKey(frame);
-                graphicValues();
-                workspace();
-                return;
-            }
-            if ('digest' in frame) {
-                imageChoice.value = objectKey(frame);
-                imageValues();
-                workspace();
-                return;
-            }
-            const story = graph.stories[frame.story];
-            if (choice.value !== story.id) {
-                choice.value = story.id;
-                frameChoices();
-            }
-            frameChoice.value = frame.id;
-            frameValues();
+        }
+        if ('shape' in frame) {
+            graphicChoice.value = objectKey(frame);
+            graphicValues();
             workspace();
-        },
-        edit(frame) {
-            if (!graph || !('story' in frame) || !ports.upToDate() || pendingInput()) return;
-            const preview = ports.frame.contentWindow?.litrynPreview;
-            if (!preview) return;
-            frameMode = false;
-            tool = 'select';
-            canvas.sync(null);
-            const refused = textStates().find((s) => s.id === frame.id)?.state === 'refused';
-            if (
-                refused ||
-                !preview.focusStory(preview.publication, graph.stories[frame.story].id, frame.id)
-            ) {
-                if (refused) textRefused(frame);
-                else text('publishing-canvas-error', say('publishing.frame-no-text-place'));
-            }
-            sync();
-        },
-        create: (page, bounds, context) => {
-            void createObject(page, bounds, context);
-        },
+            return;
+        }
+        if ('digest' in frame) {
+            imageChoice.value = objectKey(frame);
+            imageValues();
+            workspace();
+            return;
+        }
+        const story = graph.stories[frame.story];
+        if (choice.value !== story.id) {
+            choice.value = story.id;
+            frameChoices();
+        }
+        frameChoice.value = frame.id;
+        frameValues();
+        workspace();
+    }
+    // Undo or Redo of an object's step selects the object it changed and shows it, once the
+    // publication of that revision is read (edits/history_object): at once when it already is,
+    // else after that reading, and never over a choice the person made since.
+    type Following = Restored & { document: string; choice: ReturnType<typeof watchChoice> };
+    // The step waiting for its publication; the one last taken, which a later step supersedes.
+    let restored: Following | null = null,
+        latest: Following | null = null;
+    ports.events.on('history-object', (r) => {
+        latest?.choice.stop();
+        const view = typeof window === 'undefined' ? null : window;
+        const choice = watchChoice([view, ports.frame.contentWindow]);
+        restored = latest = { ...r, document: ports.current?.document ?? '', choice };
+        if (!reading) void followRestored();
+    });
+    async function followRestored() {
+        const r = restored;
+        const read = (at: Following) =>
+            ports.current?.document === at.document && key === `${at.document}:${at.revision}`;
+        if (
+            r &&
+            (ports.current?.document !== r.document || ports.current.revision !== r.revision)
+        ) {
+            r.choice.stop();
+            restored = null;
+        }
+        if (!r || !graph || graph.outcome !== 0 || !read(r)) return;
+        restored = null;
+        await ports.commands.run('object.read-in-text');
+        r.choice.stop();
+        if (latest !== r || graph?.outcome !== 0 || !read(r) || r.choice.made) return;
+        const objects = currentTextObjects(ports.store.get(), ports.current);
+        const target = restoredTarget(graph, objects, r, selectedObject);
+        const object = target?.kind === 'object' ? objectByKey(graph, target.key) : undefined;
+        if (object) selectOnCanvas(object, false);
+        else if (target) await ports.commands.run('object.select-in-text', target.key);
+        const page =
+            object?.page ?? objects?.find((o) => `${o.story} ${o.figure}` === target?.key)?.page;
+        const doc = ports.frame.contentDocument;
+        if (target && doc) requestAnimationFrame(() => showRestored(doc, target, page ?? null));
+    }
+    const canvas = createCanvasOverlay({
+        context: canvasContext,
+        held: canvasKey,
+        layerBlocked: (id) => layers?.blocked(id) ?? false,
+        select: (frame) => selectOnCanvas(frame),
+        edit: (frame, context) => void editFrame(frame, `${context.document}:${context.revision}`),
+        create: (page, bounds, context) => void createObject(page, bounds, context),
+        readInText: (painted, wanted) =>
+            void ports.commands.run('object.read-in-text', wanted ? undefined : painted),
+        selectInText: (key) => void ports.commands.run('object.select-in-text', key),
         action: (action, object) => {
             selectedObject = objectKey(object);
             if (action === 'thread') beginThread(object);
@@ -1504,7 +1623,7 @@ export function createPublishing(
             const action = ++attempt;
             text('publishing-canvas-error', '');
             try {
-                if (canvasContext()?.key !== captured.key) throw refusal('publishing.select-again');
+                if (canvasKey() !== captured.key) throw refusal('publishing.select-again');
                 followWrap(intention);
                 await ports.changePublishing(intention, captured.document, captured.revision);
             } catch (error) {
@@ -1518,6 +1637,8 @@ export function createPublishing(
         },
     });
     gesturing = canvas.gesturing;
+    // Completion starts after a gesture, a waiting press or a field in use; installs after a drag.
+    ports.holdCompletion(() => gesturing() || fieldInUse(document.activeElement), canvas.moving);
     for (const [id, value] of [
         ['publishing-frame-tool', true],
         ['publishing-text-tool', false],
@@ -1561,16 +1682,12 @@ export function createPublishing(
         panel.dataset.open = 'true';
         refreshPublishing();
     });
-    // Window › Properties and Window › Pages show or hide their panels.
+    // Window › Properties shows or hides its panel.
     ports.events.on('toggle-panel', (name) => {
         if (name === 'properties') {
             panel.hidden = !panel.hidden;
             panel.dataset.open = String(!panel.hidden);
             refreshPublishing();
-        } else if (name === 'pages') {
-            const p = $('pages-panel');
-            p.hidden = false;
-            p.dataset.open = String(p.dataset.open !== 'true');
         }
     });
     $('publication-advanced').addEventListener('toggle', () => sync());
@@ -2000,8 +2117,10 @@ export function createPublishing(
                 q ? exactText(q) : i === 4 ? '1/72' : i < 2 ? '1' : '2',
             );
         });
+        // A chosen shape's colour: a new one is drawn as its defaults draw it.
         ['r', 'g', 'b'].forEach((field, i) => {
             writeField(input('graphic-' + field), owner, String(g?.rgb[i] ?? 0));
+            input('graphic-' + field).disabled = !g;
         });
         swatches(g ? objectKey(g) : null);
         strokeValues(g ?? null);
@@ -2135,7 +2254,9 @@ export function createPublishing(
                         pageId: graphicPage.value,
                         shape,
                         lengths,
-                        rgb: ['r', 'g', 'b'].map((f) => integer(f, 255)),
+                        rgb: ['r', 'g', 'b'].map((f) =>
+                            operation === 'create' ? 0 : integer(f, 255),
+                        ),
                     };
                 }
                 await ports.changePublishing(intention, captured.document, captured.revision);
@@ -2807,7 +2928,7 @@ export function createPublishing(
     function workspace() {
         relationshipsRender();
         outlinePanel.sync();
-        layers.render();
+        layers?.render();
         const root = ports.frame.contentDocument ?? null;
         if (root !== focusRoot) {
             focusLifetime?.abort();
@@ -2858,16 +2979,16 @@ export function createPublishing(
         if (ports.upToDate())
             displayedSelection = ports.frame.contentWindow?.litrynPreview?.selectionState() ?? null;
         const nativeSelection = frameMode ? null : displayedSelection;
-        // The story list follows the caret into another story; a story chosen from the list
-        // stays chosen while the caret stays where it is.
+        // The story list follows the caret into another story, and back into its own from an object
+        // selected; a story chosen from the list stays chosen while the caret stays where it is.
         const caret = nativeSelection?.story ?? '';
         const caretStory =
             caret && graph?.stories.some((s) => s.id === caret)
                 ? `${ports.current?.document ?? ''}:${caret}`
                 : '';
-        if (caretStory && caretStory !== followedStory) {
+        if (caretStory ? caretStory !== followedStory : frameMode) {
             followedStory = caretStory;
-            if (choice.value !== caret) {
+            if (caret && choice.value !== caret) {
                 choice.value = caret;
                 frameChoices();
             }
@@ -3012,21 +3133,64 @@ export function createPublishing(
             }
         }
     }
+    /** Enters a frame's text from its handle (Enter, a double click) on the source `captured`. A
+     * read or a publication on its way to the page is waited for, not lost to; a source changed
+     * since the handle stood is said. */
+    async function editFrame(frame: CanvasObject, captured: string) {
+        if (!('story' in frame)) return;
+        try {
+            for (let turns = 0; !idle() || !ports.upToDate() || pendingInput(); ) {
+                if (++turns > 64 || pendingInput()) throw busy();
+                await ports.settled();
+            }
+            if (sourceKey() !== captured) throw changed();
+            await graphOf(captured);
+        } catch (error) {
+            text('publishing-canvas-error', shown(error));
+            return;
+        }
+        const story = graph?.stories[frame.story]?.id;
+        if (story === undefined) return;
+        const preview = ports.frame.contentWindow?.litrynPreview;
+        if (!preview) return;
+        frameMode = false;
+        tool = 'select';
+        canvas.sync(null);
+        const refused = textStates().find((s) => s.id === frame.id)?.state === 'refused';
+        if (refused || !preview.focusStory(preview.publication, story, frame.id)) {
+            if (refused) textRefused(frame);
+            else text('publishing-canvas-error', say('publishing.frame-no-text-place'));
+        }
+        sync();
+    }
+    /** Waits, on the session's own transitions, until the graph is this source's: a change asked
+     * while that read is on its way is not refused for it. A source change meanwhile refuses. */
+    async function graphOf(captured: string) {
+        for (let turns = 0; key !== captured || readingGraph; ) {
+            if (++turns > 64) throw busy();
+            if (readingGraph) await readingGraph;
+            else if (!idle()) await ports.settled();
+            else await read();
+            if (sourceKey() !== captured) throw changed();
+        }
+    }
     async function workspaceChange(change: PublishingChange, context?: CanvasContext) {
         const current = ports.current,
             captured = sourceKey();
         try {
-            // changePublishing waits out a background query behind its source barrier.
+            // changePublishing waits out a background query behind its source barrier; a
+            // control's change waits for the graph of the source it was asked on.
             if (
                 !current ||
                 ports.disconnected ||
                 ports.sourceComposition ||
                 ports.pending.length ||
                 pendingInput() ||
-                key !== captured ||
-                graph?.outcome !== 0 ||
-                (context && canvasContext()?.key !== context.key)
+                (context && canvasKey() !== context.key)
             )
+                throw busy();
+            if (!context) await graphOf(captured);
+            if (key !== captured || graph?.outcome !== 0 || ports.pending.length || pendingInput())
                 throw busy();
             text('publishing-action-error', '');
             text('publishing-canvas-error', '');
@@ -3089,7 +3253,8 @@ export function createPublishing(
                 const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
                     .map((n) => n.toString(16).padStart(2, '0'))
                     .join('');
-                if (canvasContext()?.key !== context.key || tool !== activeTool || placing !== file)
+                // A background read in flight is no change: workspaceChange waits it out.
+                if (canvasKey() !== context.key || tool !== activeTool || placing !== file)
                     throw refusal('publishing.place-cancelled');
                 change = {
                     kind: 'image-edit',
@@ -3111,7 +3276,7 @@ export function createPublishing(
                 activeTool === 'ellipse' ||
                 activeTool === 'line'
             ) {
-                // `\rectangle` and `\ellipse` filled, a `\line` stroked 1pt (LANGUAGE §5).
+                // Unpainted, so each draws its default 1pt black line (LANGUAGE §5).
                 change = {
                     kind: 'graphic-edit',
                     operation: 'create',
@@ -3122,7 +3287,7 @@ export function createPublishing(
                         ...q.map((v) => ({ ...v, negative: false })),
                         { ...inches(activeTool === 'line' ? '1/72' : '0'), negative: false },
                     ],
-                    rgb: [49, 92, 199],
+                    rgb: [0, 0, 0],
                 };
             } else return;
             if (await workspaceChange(change, context)) {
@@ -3344,9 +3509,7 @@ export function createPublishing(
                 : Promise.resolve(say('editor.still-updating'));
         if (action === 'decorations') openDecorations();
         else {
-            const pages = $('pages-panel');
-            pages.hidden = false;
-            pages.dataset.open = 'true';
+            ports.events.emit('show-panel', 'pages');
             $('pages-master').focus();
         }
         return Promise.resolve('');
@@ -3396,11 +3559,6 @@ export function createPublishing(
         panel.dataset.open = 'true';
         workspace();
     }
-    $('pages-close').addEventListener('click', () => {
-        const p = $('pages-panel');
-        p.hidden = true;
-        p.dataset.open = 'false';
-    });
     {
         // Export is written in the kit's dialog markup and keeps Tab inside it as kit dialogs do.
         const dialog = $<HTMLDialogElement>('export-dialog');

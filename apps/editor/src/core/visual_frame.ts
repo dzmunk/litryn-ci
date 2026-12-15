@@ -4,10 +4,11 @@
 // publication. The page keeps the keyboard throughout (EDITOR_APP "One keyboard owner").
 import { createInspectionEngine, discardInspectionEngine } from '../inspection_reader';
 import { fault, refusal, say, shown as shownText } from '../messages/say';
-import { carried, continueVisual, visualCommand } from './visual_continue';
+import { carried, continueVisual, continueWhenSettled, visualCommand } from './visual_continue';
 import { refreshFormats } from './visual_formats';
-import { type PendingKind, pendingInput } from './visual_pending';
-import { type VisualInput, interrupt, preview, shown } from './visual_input_state';
+import { type PendingKind, awaitPages, pendingInput } from './visual_pending';
+import { inTurn } from './visual_turns';
+import { type VisualInput, interrupt, preview, settling, shown } from './visual_input_state';
 
 /** Whether a page target names the session's current document, revision and publication. */
 function currentTarget({ deps }: VisualInput, target: string[]) {
@@ -29,6 +30,7 @@ async function submit(
     action: number,
     text: string,
     typed = false,
+    word = false,
 ) {
     const { state, deps } = v;
     if (!shown(v, win) || !currentTarget(v, target)) {
@@ -44,12 +46,23 @@ async function submit(
     // panel refresh come after the request has left.
     if (deps.session.querying) await deps.session.waitSlot();
     if (!shown(v, win) || !deps.publication.upToDate()) {
+        // Other work on the text shown took the session as the reading ended (a file kept for
+        // recovery, pages completed): the edit waits for it, as a key typed during it does.
+        if (started && shown(v, win) && settling(v)) {
+            state.continuation.moved =
+                preview(v)?.selectionState().nativeSelection?.collapsed === false;
+            state.continuation.hold({ text, action, word, paste: !typed && !action });
+            void continueWhenSettled(v);
+            return { committed: false, continuing: true };
+        }
         if (started) interrupt(v, 'selection-changed', text);
+        // Text is kept for recovery; a key is asked for again.
+        if (!started || !text) deps.message(say('input.retype'));
         return { committed: false };
     }
     const result = await visualCommand(v, target, action, text, typed);
     if (started && !carried(v, result)) interrupt(v, 'edit-refused', text);
-    return { committed: !!result?.committed, continuing: state.continuation.active };
+    return { committed: !!result?.committed, continuing: state.continuation.open };
 }
 
 /** The page's selection still matches `target`, with no input waiting on it. */
@@ -78,11 +91,20 @@ async function extract(v: VisualInput, document: string | undefined, target: str
     return result.clipboard;
 }
 
-/** Copy or Cut of the page's selection: its text goes to the clipboard, and Cut then deletes
- * it as an edit of its own. */
-async function clipboard(v: VisualInput, win: Window, target: string[], cut: boolean) {
+/** Copy or Cut of the selection the page shows once what is typed before it has landed: its text
+ * goes to the clipboard, and Cut then deletes it as an edit of its own. */
+async function clipboard(v: VisualInput, cut: boolean) {
     const { state, deps } = v;
     const document = deps.session.current?.document;
+    try {
+        if (!deps.publication.upToDate()) await deps.session.settled();
+    } catch (error) {
+        return deps.message(shownText(error));
+    }
+    const p = preview(v);
+    const win = deps.publication.frame.contentWindow!,
+        target = p?.commandSelection(p.publication);
+    if (!target) return deps.message(say('input.select-to-copy'));
     const valid = () => stillSelected(v, win, target);
     if (state.clipboard?.document === document || !valid())
         return deps.message(say('editor.still-updating'));
@@ -117,7 +139,7 @@ async function clipboard(v: VisualInput, win: Window, target: string[], cut: boo
 /** A Backspace or Delete the current page cannot take before its frames are placed: the
  * continuation holds it, as it holds keys pressed while an edit lands, and applies it at the
  * page's exact caret once the page is ready. */
-function defer(v: VisualInput, win: Window, action: number) {
+function defer(v: VisualInput, win: Window, action: number, word = false) {
     const { state, deps } = v;
     const p = preview(v),
         current = deps.session.current;
@@ -132,8 +154,8 @@ function defer(v: VisualInput, win: Window, action: number) {
     deps.takePage();
     const { continuation } = state;
     if (
-        !(continuation.active || continuation.begin(current.document, current.revision)) ||
-        !continuation.appendAction(action)
+        !(continuation.open || continuation.begin(current.document, current.revision)) ||
+        !continuation.appendAction(action, word)
     ) {
         interrupt(v, 'limit');
         // Typing it kept says so itself (interrupt).
@@ -142,18 +164,28 @@ function defer(v: VisualInput, win: Window, action: number) {
     }
 }
 
-/** The page's selection moved: typing in flight ends, and the format states follow. */
+/** The page's selection moved: typing in flight ends, the page takes the keyboard unless the
+ * person is in a field of the shell, and the format states follow. */
 function selection(v: VisualInput, win: Window) {
     const { deps } = v;
-    if (!shown(v, win)) return;
+    if (!shown(v, win)) return true;
+    // A move the continuation carries ends the typing run, as the page's own key does, and
+    // the continuation goes on.
     if (!deps.publication.adoptingFrame) {
         deps.session.sourceBoundary++;
-        interrupt(v, 'selection-changed');
+        deps.moved();
     }
+    if (!deps.publication.adoptingFrame && !v.state.moving) interrupt(v, 'selection-changed');
     deps.takePage();
-    deps.publication.frame.focus({ preventScroll: true });
+    // A selection the page moves by itself (its caret settling after a click, a publication
+    // restoring it) never takes the keyboard from a field or list of the shell the person has
+    // gone to since: their keys go where they put them.
+    const active = document.activeElement,
+        keyboard = !(active instanceof HTMLElement && active.matches('input, select, textarea'));
+    if (keyboard) deps.publication.frame.focus({ preventScroll: true });
     deps.status();
     queueMicrotask(() => void refreshFormats(v));
+    return keyboard;
 }
 
 export function installFrameBridge(v: VisualInput) {
@@ -170,28 +202,38 @@ export function installFrameBridge(v: VisualInput) {
             // A press places the caret: typing rests at once, as a move of the caret does.
             deps.rest.typed('move');
             interrupt(v, 'pointer');
+            // The person went to the page: it holds the keyboard from here, a field of the shell
+            // they left included (the page's press takes no focus of its own).
+            deps.publication.frame.focus({ preventScroll: true });
         },
         typed: (win, kind) => {
             if (shown(v, win)) deps.rest.typed(kind);
         },
+        // What the shown page refused the person, said even while it is being replaced.
         report: (win, text) => {
-            if (shown(v, win) && deps.publication.upToDate())
-                deps.message(String(text).slice(0, 512));
+            if (shown(v, win)) deps.message(String(text).slice(0, 512));
         },
-        submit: (win, target, action, text, typed) => submit(v, win, target, action, text, typed),
-        clipboard: (win, target, cut) => clipboard(v, win, target, cut),
+        submit: (win, target, action, text, typed, word) =>
+            submit(v, win, target, action, text, typed, word),
+        clipboard: async (win, cut) => {
+            if (shown(v, win)) await inTurn(v, () => clipboard(v, cut));
+        },
         history: (win, redo) => {
-            if (shown(v, win) && deps.publication.upToDate()) deps.history(redo);
+            if (shown(v, win)) deps.history(redo);
         },
         selection: (win) => selection(v, win),
         keydown: (win, event) => shown(v, win) && deps.shortcut(event),
         problem: (win, invocation, x, y) => {
             if (shown(v, win) && deps.publication.upToDate()) deps.problem(invocation, x, y);
         },
-        defer: (win, action) => defer(v, win, action),
-        continuing: (win) => shown(v, win) && state.continuation.active,
+        defer: (win, action, word) => defer(v, win, action, word),
+        continuing: (win) => shown(v, win) && state.continuation.open,
+        settling: (win) => shown(v, win) && settling(v),
         pending: (win, kind, value) => {
             if (shown(v, win)) pendingInput(v, kind as PendingKind, value);
+        },
+        complete: (win, move) => {
+            if (shown(v, win)) awaitPages(v, move);
         },
         // The page's field left focus: input it held for the continuation ends there.
         blurred: (win) => {
@@ -201,7 +243,7 @@ export function installFrameBridge(v: VisualInput) {
         // goes on. While a command or render is in flight, the publication it brings resumes it.
         ready: (win) => {
             if (!shown(v, win) || deps.session.busy || !deps.publication.upToDate()) return;
-            if (state.continuation.active) void continueVisual(v);
+            if (state.continuation.open) void continueVisual(v);
         },
     };
 }

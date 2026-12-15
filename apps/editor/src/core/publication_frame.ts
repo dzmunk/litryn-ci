@@ -8,10 +8,11 @@ import {
     discardFrame,
     documentFocused,
     frameTiming,
+    installationEnded,
     markEditable,
-    placeNewDocumentCaret,
     type Publication,
 } from './publication_state';
+import { revealShell } from './shell_reveal';
 
 export function prepareFrame(p: Publication, url: string) {
     const { state } = p;
@@ -54,8 +55,10 @@ async function readerReady(p: Publication, candidate: HTMLIFrameElement, win: Wi
         if (candidate === p.state.preparedFrame) {
             discardFrame(candidate);
             p.state.preparedFrame = null;
+            installationEnded(p);
             fault(error);
             p.deps.message(say('editor.pages-unloaded'));
+            revealShell();
             p.deps.status();
         }
         return false;
@@ -84,6 +87,7 @@ async function loaded(p: Publication, candidate: HTMLIFrameElement, url: string,
     if (!stillCurrent(p, candidate, win)) {
         discardFrame(candidate);
         state.preparedFrame = null;
+        installationEnded(p);
         deps.status();
         return;
     }
@@ -126,6 +130,7 @@ function replaceFrame(
         discardFrame(state.frame);
         state.frame = candidate;
         state.preparedFrame = null;
+        installationEnded(p);
         state.installedUrl = url;
         state.installedBase = null;
         candidate.id = 'native-frame';
@@ -136,7 +141,7 @@ function replaceFrame(
         // The replaced frame took its input field with it: the new page's takes the keyboard in
         // this same task, typing meanwhile going on to the continuation through it.
         win.litrynPreview?.adopted(win.litrynPreview.publication, focused, true);
-        placeNewDocumentCaret(p, win);
+        p.deps.loadCaret.place(win);
     } finally {
         state.adoptingFrame = false;
     }

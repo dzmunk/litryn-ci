@@ -56,6 +56,8 @@ const PARAGRAPH_FIELDS = [
     'hyphenate-zone',
     'keep-together',
     'indent-after',
+    'balance-lines',
+    'hyphenate-across',
 ];
 const TEXT_PROPERTIES = [
     'font-family',
@@ -144,7 +146,7 @@ export function decodePublishing(bytes, sourceLength) {
                 layers * RECORD.publishing_layer +
                 shapes * 8 +
                 fonts * (RECORD.publishing_font + 8) +
-                values * (RECORD.publishing_value + 8) +
+                values * (RECORD.publishing_value + 16) +
                 bindings * (RECORD.publishing_binding + 8) +
                 (outcome === 0 ? 32 + 80 : 0) ||
         (outcome !== 0 &&
@@ -480,8 +482,8 @@ export function decodePublishing(bytes, sourceLength) {
         // Its names: its id and its `for:` selector's kind.
         const name = takeName(),
             kind = takeName();
-        // Bit k for each paragraph field the style writes, LITRYN_PUBLISHING_* order: 30.
-        const specified = bounded(at + 8, 2 ** 30 - 1);
+        // Bit k for each paragraph field the style writes, LITRYN_PUBLISHING_* order.
+        const specified = bounded(at + 8, 2 ** PARAGRAPH_FIELDS.length - 1);
         // A relative leading (LANGUAGE §6) is 0/1 with sign word 2: its em is written in Source.
         const lengths = Array.from({ length: 3 }, (_, field) =>
             field === 0 &&
@@ -1078,7 +1080,7 @@ export function decodePublishing(bytes, sourceLength) {
     const shown = (from, size) => {
         const raw = bytes.subarray(from, from + size),
             end = raw.indexOf(0);
-        return raw.subarray(0, end < 0 ? size : end).toString('latin1');
+        return raw.subarray(0, end < 0 ? size : end).toString('utf8');
     };
     for (let i = 0; i < fonts; ++i, at += RECORD.publishing_font) {
         const family = takeName();
@@ -1088,14 +1090,16 @@ export function decodePublishing(bytes, sourceLength) {
         });
     }
     for (let i = 0; i < values; ++i, at += RECORD.publishing_value) {
-        const name = takeName();
+        // Its name and what it spells, whole.
+        const name = takeName(),
+            spelled = takeName();
         result.values.push({
             id: id(name, false, true),
             start: bounded(at, sourceLength),
             length: bounded(at + 8, sourceLength),
             readers: bounded(at + 16, bytes.length),
-            spelled: shown(at + 24, 64),
-            expression: shown(at + 88, 128),
+            spelled,
+            expression: shown(at + 24, 128),
         });
     }
     for (let i = 0; i < bindings; ++i, at += RECORD.publishing_binding) {
@@ -1116,7 +1120,7 @@ export function decodePublishing(bytes, sourceLength) {
     // A ready graph ends with the document's identity, its CMYK profile's path and its
     // hyphenation exceptions: six lengths, then each value's bytes padded to eight; then its
     // layers, bottom first: their count, then each one's name and its word, 1 when it is
-    // non-printing; then its baseline grid.
+    // non-printing; then its baseline grid and the size a page writing none takes.
     result.documentLayers = [];
     if (outcome === 0) {
         const lengths = [0, 1, 2, 3, 4, 5].map((k) => bounded(at + k * 8, bytes.length));
@@ -1158,6 +1162,13 @@ export function decodePublishing(bytes, sourceLength) {
             return { numerator: numerator.toString(), denominator: denominator.toString() };
         };
         result.baselineGrid = { increment: exact(at), start: exact(at + 16) };
+        at += 32;
+        // The size a paginate or page writing none takes: its width and height in inches, exact
+        // and positive.
+        if (at + 32 > bytes.length) invalid();
+        result.pageSize = { width: exact(at), height: exact(at + 16) };
+        if (result.pageSize.width.numerator === '0' || result.pageSize.height.numerator === '0')
+            invalid();
         at += 32;
         // The paper's colour: its name when it is one, set, and 0xRRGGBB.
         const name = takeName();

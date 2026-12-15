@@ -126,10 +126,13 @@ typedef enum litryn_authored_core_form
     LITRYN_AUTHORED_CORE_ANCHORED,
     /* Displayed maths (LANGUAGE §3, §12): `\\equation(id, style){…}`, a block whose one
      * literal body is its notation, set centred with its number, if numbered, at the right. */
-    LITRYN_AUTHORED_CORE_EQUATION
+    LITRYN_AUTHORED_CORE_EQUATION,
+    /* `\\break(kind)` (LANGUAGE "\\break"): bodiless, between paragraphs; the next paragraph of
+     * its text starts in the next column, frame, page, left or right page, whatever its style. */
+    LITRYN_AUTHORED_CORE_BREAK
 } litryn_authored_core_form;
 
-#define LITRYN_AUTHORED_CORE_LAST LITRYN_AUTHORED_CORE_EQUATION
+#define LITRYN_AUTHORED_CORE_LAST LITRYN_AUTHORED_CORE_BREAK
 
 /* Native scopes whose single Content body holds directly authored text. */
 static inline bool litryn_authored_core_scope(litryn_authored_core_form core)
@@ -225,11 +228,13 @@ typedef enum litryn_authored_lowering_issue_code
      * or named twice (LANGUAGE §2). */
     LITRYN_AUTHORED_LOWERING_SUBJECT_TWICE,
     /* Maths that does not read (LANGUAGE §12 "Maths"), in a \\( … \\) or an \\equation, located
-     * where its reading stops: a name maths has not, a form that does not match, or & and \\\\
-     * outside an equation's top level or a matrix. */
+     * where its reading stops: a name maths has not, a form that does not match, & and \\\\
+     * outside an equation's top level or a matrix, or groups, scripts and arguments nested past
+     * the bound. */
     LITRYN_AUTHORED_LOWERING_MATH_NAME,
     LITRYN_AUTHORED_LOWERING_MATH_FORM,
-    LITRYN_AUTHORED_LOWERING_MATH_ALIGN
+    LITRYN_AUTHORED_LOWERING_MATH_ALIGN,
+    LITRYN_AUTHORED_LOWERING_MATH_DEPTH
 } litryn_authored_lowering_issue_code;
 
 typedef enum litryn_authored_missing_kind

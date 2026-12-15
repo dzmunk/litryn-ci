@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { withEditorBrowser } from './editor_browser_driver.mjs';
+import { clearDownloads, withEditorBrowser } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 
@@ -75,7 +75,7 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
                 ),
             );
         const until = async (expected) => {
@@ -119,13 +119,9 @@ try {
             await click(hook('edit.undo'));
             await until(expected);
         };
-        const clearDownloads = async () => {
-            for (const name of await fs.readdir(b.downloadDir))
-                await fs.rm(path.join(b.downloadDir, name));
-        };
         // The PDF proof downloaded from the Export dialog.
         const exportPdf = async () => {
-            await clearDownloads();
+            await clearDownloads(b.downloadDir);
             await click(hook('export.open'));
             await click(hook('export.pdf-proof'));
             let pdf = null;
@@ -276,7 +272,7 @@ try {
             (await said(hook('dependencies.list'))).includes('Licence forbids embedding'),
         );
         await closeDependencies();
-        await clearDownloads();
+        await clearDownloads(b.downloadDir);
         await click(hook('export.open'));
         await click(hook('export.pdf-proof'));
         const reason = hook('export.preflight-blockers') + ' li[data-code="3360"]';
@@ -323,7 +319,7 @@ try {
             (await said(hook('dependencies.list'))).includes('Licence forbids embedding'),
         );
         await closeDependencies();
-        await clearDownloads();
+        await clearDownloads(b.downloadDir);
         await click(hook('export.open'));
         await click(hook('export.pdf-proof'));
         await b.wait(() => b.evaluate(`!!document.querySelector(${JSON.stringify(reason)})`));
@@ -335,7 +331,7 @@ try {
         await addFiles([await licensed(4, 'Tinos-Preview.ttf')], preview);
         await closeDependencies();
         assert((await exportPdf()).subarray(0, 5).toString() === '%PDF-');
-        await clearDownloads();
+        await clearDownloads(b.downloadDir);
         await click(hook('menu.file'));
         await click(hook('file.save-project'));
         await b.wait(async () =>

@@ -1,0 +1,78 @@
+// Objects written in text (EDITOR_APP "Objects in text"): their options read for a publication
+// when first wanted, and again at each paint after; the commands on one load with the first one
+// chosen (text_object_choice.ts).
+import { say, shown } from '../messages/say';
+import type { EditorState, Outcome, TextObject } from '../state/slices';
+import { refused } from './property_commands';
+import type { CommandContext, CommandSpec } from './registry';
+import { loadPart } from '../state/code_parts';
+
+const choice = () => loadPart(() => import('./text_object_choice'));
+
+/** Reads the objects of the current publication when wanted (no argument); a page's paint reads
+ * them again once wanted (`painted`, false when its pages paint none). */
+async function readInText(context: CommandContext, arg?: unknown): Promise<Outcome> {
+    try {
+        await context.services.queries.textObjects(typeof arg === 'boolean' ? arg : undefined);
+        return { kind: 'ok' };
+    } catch (error) {
+        return refused(shown(error));
+    }
+}
+
+/** Shows the selected object's command in Source; false when no object in text is selected. */
+export function revealInText(context: CommandContext): boolean {
+    const subject = context.state().selection.subject;
+    if (subject.kind !== 'in-text') return false;
+    void choice().then((m) => m.revealInText(context, subject.key));
+    return true;
+}
+
+/** The object in text the selection holds, as read for the publication shown; null when none is
+ * selected or it is not read yet. */
+function chosenObject(state: EditorState): TextObject | null {
+    const subject = state.selection.subject;
+    const read = state.model.textObjects;
+    if (subject.kind !== 'in-text' || read?.key.publication !== subject.publication) return null;
+    return read.objects.find((o) => `${o.story} ${o.figure}` === subject.key) ?? null;
+}
+
+/** Float: an object in text stands free of its line where it is, or a free one goes back into its
+ * line, as Anchor sets it (one Undo step). */
+async function float(context: CommandContext): Promise<Outcome> {
+    const o = chosenObject(context.state());
+    if (!o) return refused(say('layers.choose-in-text'));
+    const value = o.free ? 'inline' : 'free';
+    const key = `${o.story} ${o.figure}`;
+    return (await choice()).setInText(context, { key, name: 'anchor', value });
+}
+
+export const textObjectSpecs: readonly CommandSpec[] = [
+    {
+        id: 'object.read-in-text',
+        label: 'Read Objects in Text',
+        scope: 'application',
+        run: readInText,
+    },
+    {
+        id: 'object.select-in-text',
+        label: 'Select Object in Text',
+        scope: 'application',
+        run: async (context, arg) => (await choice()).selectInText(context, arg),
+    },
+    {
+        id: 'object.set-in-text',
+        label: 'Set Object Option',
+        scope: 'application',
+        run: async (context, arg) => (await choice()).setInText(context, arg),
+    },
+    {
+        id: 'object.float-in-text',
+        label: 'Float',
+        scope: 'application',
+        hidden: (state) => state.selection.subject.kind !== 'in-text',
+        enabled: (state) => !!chosenObject(state) || say('layers.choose-in-text'),
+        checked: (state) => chosenObject(state)?.free,
+        run: float,
+    },
+];

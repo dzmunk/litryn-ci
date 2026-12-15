@@ -27,7 +27,7 @@ try {
     await withEditorBrowser(browser, async (b) => {
         await b.viewport(1280, 800);
         await b.navigate(app.url);
-        await awaitPublication(b, app);
+        await awaitPublication(b);
         const click = async (selector) => {
             await b.reveal(selector);
             await b.wait(() =>
@@ -44,7 +44,7 @@ try {
         await b.wait(
             () => app.snapshot().projection === original && app.snapshot().preview === 'current',
         );
-        await awaitPublication(b, app);
+        await awaitPublication(b);
         const before = structuredClone(app.snapshot().usage);
         assert.equal(before.automaticBreaks, 2);
         await openComposition(b);
@@ -59,7 +59,7 @@ try {
         await b.wait(
             () => app.snapshot().projection === changed && app.snapshot().preview === 'current',
         );
-        await awaitPublication(b, app);
+        await awaitPublication(b);
         assert.equal(app.snapshot().usage.automaticBreaks, 0);
         assert.equal(app.snapshot().usage.overfull, 0);
         assert.equal(app.snapshot().steps, 1);
@@ -78,7 +78,7 @@ try {
         await b.wait(
             () => app.snapshot().projection === original && app.snapshot().preview === 'current',
         );
-        await awaitPublication(b, app);
+        await awaitPublication(b);
         assert.equal(app.snapshot().usage.automaticBreaks, 2);
         assert.deepEqual(b.errors, []);
         console.log(

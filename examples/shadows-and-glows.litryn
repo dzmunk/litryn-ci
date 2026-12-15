@@ -10,7 +10,7 @@
        text-stroke: (paint: (r: 255, g: 80, b: 170), width: 0.5pt))
 \let(dusk: \linear-gradient([(r: 255, g: 150, b: 60), (r: 150, g: 70, b: 230)], angle: 90deg))
 
-\story(heading, through: [head], text-style: headline){Shadows, glows and feathers
+\story(heading, through: head, text-style: headline){Shadows, glows and feathers
 \group(width: 3mm, height: 3mm, alt: "A red dot"){\dot}}
 \artwork(dot){\ellipse(width: 3mm, height: 3mm, fill: (r: 220, g: 70, b: 50))}
 \artwork(halo){

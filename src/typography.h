@@ -117,6 +117,12 @@ typedef enum litryn_typography_outcome
     LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE,
     LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR,
     LITRYN_TYPOGRAPHY_AMBIGUOUS_CONTRIBUTION,
+    /* Two `for:` styles of one specificity and origin, neither built on the other, setting one
+     * property of one element (LANGUAGE §6 "Matching"). */
+    LITRYN_TYPOGRAPHY_STYLES_CONFLICT,
+    /* A table row whose cells, spans counted with the cells spanning into it, make another number
+     * of columns than the table's rows (LANGUAGE §8 "Tables"). */
+    LITRYN_TYPOGRAPHY_ROW_COLUMNS,
     LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE,
     LITRYN_TYPOGRAPHY_QUANTITY_CONTEXT_ERROR,
     LITRYN_TYPOGRAPHY_OVERFLOW,
@@ -625,6 +631,9 @@ typedef struct litryn_typography_context
      * ordinal of the cell among its row's cells, counted at the row's `|` separators. Packed
      * beside `nobreak`, as every context of a deep nesting holds them. */
     unsigned char table_kind;
+    /* A caption's paragraph scope (LANGUAGE §8), inherited by its text: 1 + where its paragraph's
+     * one line sits when it has one line, its figure's or table's `align`; zero for none. */
+    unsigned char lone_placement;
     uint32_t table_at, table_ordinal;
     /* How many prose scripts hold its text (LANGUAGE §12), inherited: a context deeper than
      * its parent is a script's own, whose values.position is that script's kind. */
@@ -681,6 +690,10 @@ const litryn_typography_context *litryn_typography_store_contexts(const litryn_t
 const unsigned char *litryn_typography_store_text(const litryn_typography_store *, size_t *length);
 /* The tab stop lists its paragraph records name by handle (litryn_publishing_tab_stops). */
 const litryn_tab_table *litryn_typography_tab_lists(const litryn_typography_result *);
+/* The `protrusion-amounts` tables its paragraph compositions name by digest
+ * (litryn_composition_spec.protrusion_amounts). */
+const litryn_protrusion_tables *
+litryn_typography_protrusion_tables(const litryn_typography_result *);
 /* The lists its lines' dashes and its gradients' stops name (litryn_typography_line.dash,
  * litryn_gradient.stops): its graph's, copied, so a handle names the same list in both, and those
  * it reads itself. */

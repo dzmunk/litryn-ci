@@ -41,6 +41,9 @@ struct litryn_typography_store
     /* The dash lists its lines name (litryn_typography_line.dash), its graph's copied the same
      * way, and those its paragraphs read. */
     litryn_stop_table stop_lists;
+    /* The `protrusion-amounts` tables its contexts' compositions name by digest, each held as
+     * its composition is resolved (litryn_composition_amounts_intern). */
+    litryn_protrusion_tables protrusion;
     /* The names its records hold (a paragraph's styles, a context's paragraph style, a picture's
      * artwork), each once, held again from the graph that named them: the store outlives it. */
     litryn_held_names names;
@@ -76,6 +79,10 @@ struct litryn_typography_result
 #define LITRYN_TYPOGRAPHY_OBJECT_OUTSIDE 32u
 #define LITRYN_TYPOGRAPHY_OBJECT_INSIDE 64u
 #define LITRYN_TYPOGRAPHY_OBJECT_MARGIN 96u
+/* Free beside its anchor line (`anchor: free`): equal to LITRYN_TEXT_OBJECT_FREE. */
+#define LITRYN_TYPOGRAPHY_OBJECT_FREE 128u
+/* Standing beside its anchor line, taking no room there: a margin note or a free object. */
+#define LITRYN_TYPOGRAPHY_OBJECT_BESIDE 224u
 
 /* A cell spanning rows below its own while its table is read: its columns and the row its span
  * ends before (rows counted from zero). */
@@ -131,7 +138,10 @@ typedef struct litryn_typography_shape
     litryn_authored_handle own_style;  /* The value of its `style:` option, or null. */
     litryn_typography_literal literal; /* \verb or \verbatim whitespace display. */
     bool nobreak;                      /* \nobreak: no line break inside its text. */
-    unsigned char position;            /* A prose script: LITRYN_TYPOGRAPHY_POSITION_*. */
+    /* \break(kind): the next paragraph's transition (litryn_publishing_paragraph.break_before,
+     * 1 column to 5 right); zero for any other. */
+    unsigned char break_kind;
+    unsigned char position; /* A prose script: LITRYN_TYPOGRAPHY_POSITION_*. */
     /* Generated text: a whole \ref/\page-number, or a heading/caption prefix, as many bytes as
      * it holds at generated_at in its builder's `generated`. */
     size_t generated_at, generated_length;
@@ -177,6 +187,9 @@ typedef struct litryn_typography_shape
      * over its own context's, zero for none: a heading's number, a caption's "Figure 3", an
      * equation's number, a numbered item's or a note's label. */
     const char *label_style;
+    /* Its own `label-style:` value as written on the element (a caption's on its figure), where an
+     * unknown style is reported; null when the style comes from a style chain or `for:` style. */
+    litryn_authored_handle label_value;
     size_t label_context;
     /* \contents: what it lists (LANGUAGE §8), zero for no contents, else a
      * litryn_typography_contents_of; for headings, the deepest level listed. */
@@ -187,7 +200,12 @@ typedef struct litryn_typography_shape
     bool figure;                /* \figure: emits its block object paragraph. */
     bool figure_keep;           /* Keep the object with the caption written after its picture. */
     bool figure_late;           /* The caption is written first: the object follows it. */
-    bool figure_visual;         /* A figure's \image or \group: where a late object is emitted. */
+    /* A caption (LANGUAGE §8): 1 + where its paragraph's only line sits, its figure's or table's
+     * `align` (start, center, end), zero for none; `align_written` where its own options or its
+     * styles set its `align`, which then places every line. */
+    unsigned char lone_placement;
+    bool align_written;
+    bool figure_visual; /* A figure's \image or \group: where a late object is emitted. */
     /* An anchored visual set in its line (`anchor: inline`, the default, LANGUAGE §5): one
      * object item of its paragraph's text, of the object's size and picture. */
     bool inline_object;
@@ -204,6 +222,10 @@ typedef struct litryn_typography_shape
     const char *object_resource;
     unsigned char object_digest[32];
     bool object_artwork; /* object_resource names an \\artwork. */
+    /* Its own options size the picture (LANGUAGE §5): a rectangle, ellipse or line, a bare
+     * image, an artwork's use (by one length) or a group (its box, which fit fills); not a path,
+     * whose points do, or a visual call, which takes no option. */
+    bool object_sized;
     /* An image picture's group: its fit (a litryn_publishing_image_fit), content-align position
      * (0 to 8, 4 the centre) and `clip: bounds`. */
     unsigned char object_fit, object_align;
@@ -262,6 +284,12 @@ typedef struct litryn_typography_builder
     unsigned chain_box_set, chain_box_library; /* As the shape's box_library, box_module, box_at. */
     const litryn_library_module *chain_box_module[LITRYN_PUBLISHING_BOX_PROPERTIES];
     litryn_authored_handle chain_box_at[LITRYN_PUBLISHING_BOX_PROPERTIES];
+    /* The styles of the element being collected, graph indices most specific first, and whether
+     * any of them sets a composition property (collect_matched): its composition's, per
+     * property. */
+    const size_t *styled;
+    size_t styled_count;
+    bool styled_composition;
     /* The table being built (LANGUAGE §8), in source order: its index, how many of its rows
      * have been reached, its `header-style:`, the row being built (1 + its part), that row's `|`
      * separators and the ordinal of the cell they have reached. Tables do not nest. */
@@ -307,6 +335,10 @@ typedef struct litryn_typography_builder
     /* A generated figure's picture is being read from its spelling (generated_figure): a shape
      * there has no drawn picture the graph knows. */
     bool generated_picture;
+    /* The caption of the last doc.figure made, which is made next or after its picture, and 1 +
+     * its figure's `align` (shape.lone_placement). */
+    litryn_content_handle figure_caption;
+    unsigned char figure_caption_placement;
     /* An artwork's use in text giving it inputs (used_artwork) is having its options read: the
      * graph's owner row + 1 of that artwork, whose inputs the graph reads; zero elsewhere. */
     size_t inputs_of;

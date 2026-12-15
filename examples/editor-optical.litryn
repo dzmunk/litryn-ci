@@ -9,4 +9,6 @@
 \blankline
 
 “Edit this quoted paragraph, turn optical alignment off, and Undo. The asymmetric margins belong to the page; optical offsets belong to each native line.”
+
+\block(drop-cap: 2){Wherever a drop cap stands, “Volume” or “Yes” beside it starts at its edge: a line there hangs nothing toward the cap, and below it lines hang as anywhere else.}
 }

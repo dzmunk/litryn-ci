@@ -6,6 +6,7 @@
 // deletes there, and at its start joins it to the heading, and Enter over a selection there
 // breaks that paragraph; Enter in a heading's text splits it and Enter in a list item splits the
 // item, an empty item ending its list, and Backspace joins each back and removes an empty item;
+// in the Headings example Enter splits a heading whose text follows on the next line;
 // arrows cross from one list item to the next; End and Home reach past an inline picture at a
 // line's end or start, typing there writes beside it; Enter over a selection holding a note's
 // mark breaks its paragraph there, and in an item splits the item; and Shift+End extends over a
@@ -51,10 +52,16 @@ try {
             b.evaluate(
                 `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview${expression}`,
             );
+        const previewOf = `document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview`;
+        // Where the keyboard and the page's caret are, and what the editor last said.
+        const standing = () =>
+            b.evaluate(
+                `(()=>{const p=${previewOf},o=p?.observe(),f=document.activeElement,s=o?.nativeSelection;return JSON.stringify({focus:f?.id||f?.className||f?.tagName,inner:f?.contentDocument?.activeElement?.getAttribute('aria-label'),active:p?.isActive(),revision:p?.identity.revision,publication:p?.identity.publication,selection:s&&[String(s.target),String(s.anchor),String(s.focus)],input:o?.input?.hasIntent,notice:document.querySelector(${jsHook('status.notice')})?.textContent})})()`,
+            );
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication})()`,
                 ),
             );
         const until = async (expected) => {
@@ -62,7 +69,7 @@ try {
                 await b.wait(async () => (await source()) === expected);
             } catch (error) {
                 throw Error(
-                    `${error.message}: expected ${JSON.stringify(expected)}, have ${JSON.stringify(await source())}`,
+                    `${error.message}: expected ${JSON.stringify(expected)}, have ${JSON.stringify(await source())}, ${await standing()}`,
                 );
             }
             await ready();
@@ -94,9 +101,16 @@ try {
             }
             await until(expected);
         };
+        // Another document, also where it holds the bytes shown already: the page is its own once
+        // the one shown before has left the frame.
         const open = async (name, bytes) => {
+            const { document } = await state();
+            await b.evaluate(`void(window.pageBefore=${previewOf})`);
             await b.files(hook('file.open-input'), [await file(name, bytes)]);
-            await b.wait(async () => (await source()) === bytes);
+            await b.wait(
+                async () => (await state()).document !== document && (await source()) === bytes,
+            );
+            await b.wait(() => b.evaluate(`!!${previewOf}&&${previewOf}!==window.pageBefore`));
         };
 
         await b.viewport(1400, 1000);
@@ -128,7 +142,7 @@ try {
 
         stage = 'Enter makes a real empty paragraph';
         await b.key('Enter');
-        await until(inStory('Hello world.\n\n\\blankline{}'));
+        await until(inStory('Hello world.\n\n\\blankline'));
         await b.type('Second');
         await until(inStory('Hello world.\n\nSecond'));
 
@@ -184,9 +198,9 @@ try {
         await clickPage(0, 2, 0.85);
         await b.wait(() => preview(`.selectionState().story==='text'`));
         await b.key('Enter');
-        await until(inStory('\\blankline{}\n\n\\blankline{}'));
+        await until(inStory('\\blankline\n\n\\blankline'));
         await b.type('Below');
-        await until(inStory('\\blankline{}\n\nBelow'));
+        await until(inStory('\\blankline\n\nBelow'));
         await undoTo(blank);
 
         stage = 'Enter on a split empty story keeps its closing brace on its line';
@@ -196,9 +210,9 @@ try {
         await clickPage(0, 2, 0.85);
         await b.wait(() => preview(`.selectionState().story==='text'`));
         await b.key('Enter');
-        await b.wait(async () => (await source()).includes('\\blankline{}'));
+        await b.wait(async () => (await source()).includes('\\blankline'));
         await ready();
-        assert((await source()).includes('\\blankline{}\n}'), await source());
+        assert((await source()).includes('\\blankline\n}'), await source());
         await undoTo(split);
 
         stage = 'Enter at the end of a story keeps the line ending before its brace';
@@ -208,7 +222,7 @@ try {
         await clickPage(0, 2, 0.85);
         await b.key('End');
         await b.key('Enter');
-        await until(inStory('\nHello.\n\n\\blankline{}\n'));
+        await until(inStory('\nHello.\n\n\\blankline\n'));
         await b.type('Next');
         await until(inStory('\nHello.\n\nNext\n'));
         await undoTo(lined);
@@ -320,18 +334,18 @@ try {
         await ready();
         await undoTo(blocked);
 
-        stage = "Enter in a heading's text splits it: the rest is the next ordinary paragraph";
-        // In "Notes", after "No": "tes" starts the paragraph after the heading, and a letter
-        // typed next lands at its start.
+        stage = "Enter in a heading's text splits it, as in Word: the rest is a heading of its own";
+        // In "Notes", after "No": "tes" is a second heading of the same level and style, and a
+        // letter typed next lands at its start.
         await clickPage(0, 2, 0.85);
         await b.key('Home');
         for (let i = 0; i < 2; i++) await b.key('ArrowRight');
         await b.key('Enter');
-        const headingSplit = blocked.replace('\\heading{Notes}', '\\heading{No}\n\ntes');
+        const headingSplit = blocked.replace('\\heading{Notes}', '\\heading{No}\n\n\\heading{tes}');
         await until(headingSplit);
         await ready();
         await b.type('Z');
-        await until(headingSplit.replace('\n\ntes', '\n\nZtes'));
+        await until(headingSplit.replace('{tes}', '{Ztes}'));
         await ready();
         await undoTo(blocked);
         await ready();
@@ -346,6 +360,39 @@ try {
         await b.key('Backspace');
         await until(blocked);
         await ready();
+
+        stage = 'Enter in the Headings example, a heading with its text on the next line';
+        // A heading ends the paragraph before it and starts the one after it, no blank line
+        // between: in its text the rest becomes a heading of its own, without the first's id, the
+        // text on the next line staying where it is; at that text's start an empty paragraph goes
+        // between. Undo restores each.
+        const headings = await fs.readFile('examples/headings.litryn', 'utf8');
+        const heading = '\\heading(intro){Recoverable writing}\nA native heading';
+        assert(headings.includes(heading));
+        await open('headings.litryn', headings);
+        await ready();
+        await clickPage(0, 2, 0.85);
+        for (let i = 0; i < 3; i++) await b.key('ArrowUp', ['Control']);
+        for (let i = 0; i < 4; i++) await b.key('ArrowRight');
+        await b.key('Enter');
+        const headingRest = headings.replace(
+            heading,
+            '\\heading(intro){Reco}\n\n\\heading{verable writing}\nA native heading',
+        );
+        await until(headingRest);
+        await b.type('Z');
+        await until(headingRest.replace('{verable', '{Zverable'));
+        await undoTo(headings);
+        await clickPage(0, 2, 0.85);
+        for (let i = 0; i < 3; i++) await b.key('ArrowUp', ['Control']);
+        await b.key('ArrowDown', ['Control']);
+        await b.key('Enter');
+        const textStart = headings.replace(
+            heading,
+            '\\heading(intro){Recoverable writing}\n\\blankline\n\nA native heading',
+        );
+        await until(textStart);
+        await undoTo(headings);
 
         stage = 'Enter in a list item splits it; Enter in an empty item ends the list';
         const listed = inStory('\\list{\\item{Oars}\n\\item{Rope}}\n\nThe end.');
@@ -363,7 +410,7 @@ try {
         await until(
             listed.replace(
                 '\\item{Oars}\n\\item{Rope}',
-                '\\item{Oars}}\n\n\\blankline{}\n\n\\list{\\item{Rope}',
+                '\\item{Oars}}\n\n\\blankline\n\n\\list{\\item{Rope}',
             ),
         );
         await ready();
@@ -381,21 +428,34 @@ try {
         await undoTo(listed);
         await ready();
 
-        stage = 'Backspace removes an empty item and joins a split item back';
+        stage = 'Backspace makes an item a paragraph, and a second joins it back, as in Word';
+        // At an item's start the first Backspace makes the item a paragraph between the list's two
+        // halves; the second joins it to the item before.
+        const parted = (before, text) =>
+            listed.replace(
+                '\\item{Oars}\n\\item{Rope}',
+                `\\item{${before}}}\n\n${text}\n\n\\list{\\item{Rope}`,
+            );
         await clickPage(0, 2, 0.85);
         await b.key('End');
         await b.key('Enter');
         await until(opened);
         await ready();
         await b.key('Backspace');
+        await until(parted('Oars', '\\blankline'));
+        await ready();
+        await b.key('Backspace');
         await until(listed);
         await ready();
         // Enter inside "Oars" splits the item, the caret at the new item's start; Backspace there
-        // joins it back.
+        // makes "rs" a paragraph, and a second joins it back.
         await b.key('ArrowLeft');
         await b.key('ArrowLeft');
         await b.key('Enter');
         await until(listed.replace('\\item{Oars}', '\\item{Oa}\n\\item{rs}'));
+        await ready();
+        await b.key('Backspace');
+        await until(parted('Oa', 'rs'));
         await ready();
         await b.key('Backspace');
         await until(listed);
@@ -404,11 +464,15 @@ try {
         await ready();
 
         stage = 'Arrows cross from one item to the next and back';
-        // Right at "Oars"'s end stands at "Rope"'s start (past the marker), where Backspace joins
-        // the items; Down from "Oars" reaches "Rope" and Up from "Rope" comes back to "Oars".
+        // Right at "Oars"'s end stands at "Rope"'s start (past the marker), where Backspace makes
+        // "Rope" a paragraph and a second joins it to "Oars", as in Word; Down from "Oars" reaches
+        // "Rope" and Up from "Rope" comes back to "Oars".
         await clickPage(0, 2, 0.85);
         await b.key('End');
         await b.key('ArrowRight');
+        await b.key('Backspace');
+        await until(listed.replace('\\item{Oars}\n\\item{Rope}}', '\\item{Oars}}\n\nRope'));
+        await ready();
         await b.key('Backspace');
         await until(listed.replace('\\item{Oars}\n\\item{Rope}', '\\item{OarsRope}'));
         await ready();
@@ -434,7 +498,7 @@ try {
         const pictured = blank.replace(
             '\\paginate(text){}',
             '\\artwork(dot){\\rectangle(x: 0in, y: 0in, width: 0.15in, height: 0.15in)}\n' +
-                `\\paginate(text){${picture} Lead ${picture}\\newline{}Next}`,
+                `\\paginate(text){${picture} Lead ${picture}\\newline()Next}`,
         );
         await open('picture.litryn', pictured);
         await ready();
@@ -507,14 +571,14 @@ try {
         await clickPage(0, 1.6, 0.85);
         await b.key('End');
         await b.type('Z');
-        await until(numbered.replace('\\page-number}', '\\page-number{}Z}'));
+        await until(numbered.replace('\\page-number}', '\\page-number()Z}'));
         await ready();
         await undoTo(numbered);
         await ready();
         await clickPage(0, 1.6, 0.85);
         await b.key('End');
         await b.key('Enter');
-        await until(numbered.replace('\\page-number}', '\\page-number\n\n\\blankline{}}'));
+        await until(numbered.replace('\\page-number}', '\\page-number\n\n\\blankline}'));
         await ready();
         await undoTo(numbered);
         await ready();
@@ -522,25 +586,26 @@ try {
         await b.key('End');
         await b.key('ArrowLeft');
         await b.key('Enter');
-        await until(numbered.replace('Page \\page-number', 'Page\n\n\\page-number'));
+        await until(numbered.replace('Page \\page-number', 'Page \n\n\\page-number'));
         await ready();
 
         stage = 'Backspace before a page number starting its paragraph joins it to the one before';
-        // A join from the object's edge, as from a Text's: the caret stays before the object.
+        // A join from the object's edge, as from a Text's, giving the bytes back: the caret stays
+        // before the object.
         await b.key('Backspace');
-        await until(numbered.replace('Page \\page-number', 'Page\\page-number'));
+        await until(numbered);
         await ready();
         await b.type('X');
-        await until(numbered.replace('Page \\page-number', 'PageX\\page-number'));
+        await until(numbered.replace('Page \\page-number', 'Page X\\page-number'));
         await ready();
 
         stage = "Enter at a paragraph's start keeps the caret at its text";
         await b.key('Home');
         await b.key('Enter');
-        await until(numbered.replace('Page \\page-number', '\\blankline{}\n\nPageX\\page-number'));
+        await until(numbered.replace('Page \\page-number', '\\blankline\n\nPage X\\page-number'));
         await ready();
         await b.type('Y');
-        await until(numbered.replace('Page \\page-number', '\\blankline{}\n\nYPageX\\page-number'));
+        await until(numbered.replace('Page \\page-number', '\\blankline\n\nYPage X\\page-number'));
         await ready();
         await undoTo(numbered);
         await ready();
@@ -562,7 +627,7 @@ try {
             ),
         );
         await b.key('Enter');
-        await until(noted.replace('Oars and\\footnote{Wet.} rope.', 'Oars\n\n\\blankline{}'));
+        await until(noted.replace('Oars and\\footnote{Wet.} rope.', 'Oars\n\n\\blankline'));
         await ready();
         await undoTo(noted);
         await ready();

@@ -61,6 +61,19 @@ Capacity improves through algorithms, locality and storage. Weakening a fixture,
 changing fonts or geometry, disabling advanced typography or selecting the line composer is not
 evidence of an optimization.
 
+One editor session holds at most about 500 KB a page idle, so 400 pages stay near 200 MB and a
+1,000-page book near 500 MB. An edit's peak above idle is bounded independently of the document's
+length, under 100 MB, and so are Open's and the completion's: they build pages a window at a time,
+so their high-water is bounded by the window, not by the document. Both routes meet it: on the
+browser-owned Wasm worker, whose heap only grows and is at most 4 GiB, a 1,000-page book opens and
+edits. The bound keeps every paragraph's shaping and itemization resident. Re-shaping unedited
+paragraphs on demand would save about 80 MB at 400 pages, but a style or width change would then
+shape the whole affected story again (about 300 ms at 400 pages, against about 100 ms to compose
+it again), and that is the worse product. A derived fact is held once and shared by reference between
+display, capture, inspection and sections; one cheap to recompute is recomputed when asked for,
+and a transient one is sized to the work at hand, not to the document. [Session
+memory](#session-memory) records the owners and the current measurement.
+
 ### Responsiveness
 
 The [endpoint definitions](#visual-first-endpoint-definitions) and the
@@ -151,8 +164,15 @@ Each passing visual sample is also partitioned into consecutive top-window inter
 equals its usable-caret latency: dispatch (start to command request), commit (command round trip),
 schedule (command response to render request), layout and capture (render round trip), handoff
 (render response to installation start), queue (installation start to entry), transfer, staging,
-commit (staged to committed), adopt (committed to adopted) and caret (adopted to the usable frame).
-Native CPU phases, host encoding, reader marks and secondary requests (every other POST route, with
+install-commit (staged to committed), adopt (committed to adopted) and caret (adopted to the usable
+frame). A run's last record (`summary`) holds its visual samples' caret median and p95 and each
+interval's median. The order `visual-only` measures the visual edit alone (the other orders pair
+each with a Source edit), and a warm-up count after the extras runs that many untimed samples
+first, each checked as a measured one. Each sample records its journey's own reads and checks
+around it by kind (`checks`), what a lane spends besides typing. Reflow is observed only where it
+is checked, in the editorial samples and the layout controls: the observation fetches and decodes
+the whole current artifact, on the 1,545-paragraph story about 4 s a read natively and 12 to 55 s
+on the browser engine. Native CPU phases, host encoding, reader marks and secondary requests (every other POST route, with
 start and end) are reported inside or beside those intervals without being added to them. The
 nested `phases` name an installation's milliseconds: the host's own account of the render and of
 the transfer (its `Server-Timing` header, below), the transfer's steps (until its headers, the
@@ -230,12 +250,13 @@ node tests/editor_responsiveness_browser.mjs native ASSETS WORKER INSPECTION goo
 with `LITRYN_MEASURE_VISUAL_EDIT=split` for the line-adding edit (Enter at a paragraph start),
 `LITRYN_MEASURE_CPU_PROFILE` and `LITRYN_MEASURE_TRACE` for Chrome CPU profiles (100 µs sampling)
 and performance traces of each keystroke's window, and `LITRYN_MEASURE_BROWSER_METRICS=1` for
-Chrome's cumulative metrics per sample. A Wasm Firefox lane can run out of the journey's 900 s
-before ten keystrokes: a keystroke takes about 0.2 s of a sample's 45, the rest is the journey's
-checks between keystrokes read through the Firefox driver.
+Chrome's cumulative metrics per sample. Timed one by one (`checks`), the reflow observation took
+55 to 110 s of a Wasm Firefox sample and every other check together 2 to 5 s; with reflow observed
+only where it is checked, that lane runs ten keystrokes in 72 s and Wasm Chrome in 61 s (from 720).
 
-**Clocks.** The worker's `usage.cpuUs` stages are its CPU time; the native worker runs one thread,
-so other processes' load moves them only through the caches. In the Emscripten build musl's
+**Clocks.** The worker's `usage.cpuUs` stages and its command's CPU are the worker thread's CPU
+time (`CLOCK_THREAD_CPUTIME_ID`), which other processes' load moves only through the caches and
+the clock frequency. In the Emscripten build musl's
 `clock()` reads `emscripten_get_now()`, so Wasm `cpuUs` values are monotonic elapsed
 microseconds. The native host's `Server-Timing` (`apps/editor/host/protocol_stream.mjs`) names a
 reply's milliseconds: `worker` until the worker's response begins, `stream` until it ends, `read`
@@ -266,6 +287,12 @@ optimization leaves every bundled example's PDF byte-identical:
   placement and line-adding edits, on stories, keeps, generated pages, images and headings; under
   `verify` the worker serializes cold within each publication, composes again cold any story whose
   pages were taken from its last display, and refuses any difference.
+- `LITRYN_RETAINED_BYTES=keep` keeps the retained packet units' bytes between outputs instead of
+  letting them go and making them again from the publication's records when an output writes them
+  literally ([PUBLISHING](PUBLISHING.md#proportionate-updates)); under
+  `LITRYN_PUBLICATION_REUSE=verify` each release first makes them again and refuses the next render
+  on any difference. `tests/editor_retained_bytes.mjs` and the session case
+  `released_units_restored` compare the three.
 - `LITRYN_NATIVE_PLAN_REUSE=off` is the cold composition route: `tests/editor_flow_plan_reuse.mjs`
   requires equal packet, SVG, layout facts and search admission with it.
 - Sizing builds one capacity graph a pass (`litryn_native_flow_report.graphs`, checked against
@@ -274,8 +301,19 @@ optimization leaves every bundled example's PDF byte-identical:
   (8.3 s when each paginate built a graph to count its pages too, with lengths summed through a
   128-bit bit division).
 - Sizing tries the last ready occurrence counts first ([PUBLISHING](PUBLISHING.md#continuation));
-  `report.flow_speculation` (none, exact, rejected or estimated) records which happened, and
-  `flow_counts_tried_first` in `tests/test_editor_session_publication.c` proves each case.
+  `report.flow_speculation` (none, exact, rejected or estimated) records which happened,
+  `report.flow_speculation_stops` the compositions stopped at placement, and
+  `flow_counts_tried_first` in `tests/test_editor_session_publication.c` proves each case. An Enter
+  that moves the last line onto a new page (numbered-prose-1545, 103 to 104 pages) spends 19 ms of
+  CPU on the stopped composition instead of 36 ms on a whole one.
+- A paragraph inserted writes only its own snapshot typography context units; the others are
+  referred to as written ([PUBLISHING](PUBLISHING.md)). An Enter in numbered prose spends 18.5,
+  46 and 108 ms of CPU serializing at 100, 200 and 400 pages, against 29.5, 69 and 154 ms
+  writing every context.
+- A page's SVG paints its lines' records where their displays keep them: the publication's view
+  of each page is pieces of the stories' own page records, their numbers moved, rather than a copy
+  of every record (`src/text_svg_publication.c`); a PDF, which keeps the text, and the editor's
+  cold oracle (`litryn_text_svg_limits.copy_records`) copy them.
 
 `tests/editor_typing_feel_browser.mjs` holds key-to-caret over bursts of keys to
 `apps/editor/typing-budget.json` ([EDITOR_APP](EDITOR_APP.md#the-caret)).
@@ -284,11 +322,31 @@ optimization leaves every bundled example's PDF byte-identical:
 
 `tests/editor_load_browser.mjs` loads the built app, a first visit in a fresh profile and a repeat
 visit in the same tab, and fails when a number exceeds `apps/editor/load-budget.json` (`--write`
-lowers the budgets to the measured numbers with headroom, never raising one). Bytes are the app's
+lowers the budgets to the measured numbers with headroom, never raising one). The gate runs it
+on both routes in both browsers: the native route in the acceptance lane, the browser-engine route
+in the browser-engine lane (`tests/journeys.json`). Bytes are the app's
 own assets fetched before the first publication is shown, the same on both routes and browsers:
 the page 117,497, scripts 816,172 (`app.js` and the chunks it imports), stylesheet 46,967 and the
 two preloaded faces 93,556, 1,074,192 in all. Times in ms from the navigation, one run per lane on
 the second machine, 4 December 2026:
+
+The native route's stylesheet budget, 52,224 bytes, carries the workspace rebuild's new controls
+while the controls they replace are still served: each surface rebuilt on the kit deletes the
+styles of the one it replaces, and when the rebuild ends the budget returns to 49,152 bytes or
+lower (the stylesheet measured 50,808 bytes with the kit's colour well, icon group and section
+switch). The browser-engine route's stylesheet budget, 8,704 bytes of Brotli, carries the same
+controls, is as temporary and returns with it to 8,192 bytes or lower.
+
+The browser-engine route's byte budgets went unrun until the gate's browser-engine lane took the
+load journey, which now keeps them honest: they follow the native route's approved raises (script
+892,928 to 960,512 bytes, +7.57 %; stylesheet 49,152 to 52,224, +6.25 %), to a script budget of
+254,448 bytes, a stylesheet of 8,704 and 370,672 in all. On 10 December 2026, with the project
+reader loading only when a project is opened, that route measured 244,993 bytes of script, 8,614 of
+stylesheet and 359,216 in all; the native route's scripts measured 886,766 bytes.
+
+The first load's scripts are two requests, `app.js` and the first view's one chunk, which the
+budget holds on both routes; on 9 December 2026 they were 923,713 bytes on the native route in
+Firefox, with Layers and the Outline's tree loading when their tabs first show.
 
 | Lane | First paint | First editable | Repeat paint | Repeat editable |
 | --- | --- | --- | --- | --- |
@@ -407,7 +465,7 @@ proves a plain one-paragraph edit and takes the other paragraphs' results by it.
 worker alone at 1,545 paragraphs, typing into the middle paragraph two passes of a sentence,
 deleting thirty characters and pressing Enter, the proof takes 93 of 94 letters (one adds a line),
 24 of 24 spaces (a space beside a space included), 30 of 30 deletions and none of the paragraph
-breaks. Its stage bounds, against the worker's `usage.cpuUs` stages in ms:
+breaks (each adds the space between paragraphs, moving every later line). Its stage bounds, against the worker's `usage.cpuUs` stages in ms:
 
 | Worker stage | Fast-path stages | Bound |
 | --- | --- | --- |
@@ -426,15 +484,41 @@ breaks. Its stage bounds, against the worker's `usage.cpuUs` stages in ms:
 54.5 and 64.1 ms in the control, and the renders 72.9 and 49.7 ms against 88.2 and 102.3 ms. The
 stage clocks start after the story's evaluation, so a render's CPU exceeds its stage sum.
 
+The compile builds one graph a keystroke, at the last counts, for the faces and the composition
+([PUBLISHING](PUBLISHING.md#the-paragraph-local-edit)). Its thread CPU per typed character, from
+`/proc` (the worker's one thread), paired and interleaved with the commit before it, four rounds of
+twenty characters at 1,545 paragraphs (laptop, loaded): renders 34.3 ms [32.5..36.4] before and
+31.8 [30.3..32.9] after, paired difference −1.9 ms [−5.4..−1.4]; `LITRYN_PARAGRAPH_EDITS=full`
+52.0. At 386 paragraphs 12.6 and 12.0 ms. Two rounds of twenty edits of each kind at 1,545
+paragraphs, loaded, took the fast path for every letter, space and deletion (renders 68, 67 and 75
+ms against 144, 140 and 145 under `LITRYN_PARAGRAPH_EDITS=full`) and for no paragraph break (38
+refused as `records`, 2 as `paragraphs`: 124 against 146 ms). From 386 to 1,545 paragraphs a
+keystroke's render grows by the optimizer 2.4 ms, serialization 1.5, scene 1.2, line geometry 0.9,
+glyph geometry 0.7 and shaping 0.6.
+
 What the worker still spends, by share of its samples with the proof (profiled with frame
 pointers, twenty characters at 1,545 paragraphs, laptop): the line optimizer 15 %, the rest of text
-layout 8 %, the presentation capture 8 %, the graph 6 %, serialization 5 %, the snapshot's HTML
-3 %, the face selection 5 % (its minimum graph and literal walk; the source scan for the release
-fallback's families is 0.03 %), the edit capture, glyph and line geometry, scene and display 4 to
+layout 8 %, the presentation capture 8 %, the graph 2.4 % (built once), serialization 5 %, the
+snapshot's HTML 3 %, the face selection's literal walk (the source scan for the release fallback's
+families is 0.03 %), the edit capture, glyph and line geometry, scene and display 4 to
 5 % each, and shaping 4 %. Each of those visits the whole story; the edited paragraph's own work is
-a small part. A typed character's publication directory is nine runs of the host's last units and
-nine literal units, against 8,042 entries
-([PUBLISHING](PUBLISHING.md#update-transport)).
+a small part. A typed character's publication directory refers to runs of the host's last units and
+holds thirteen literal units, against 8,142 entries
+([PUBLISHING](PUBLISHING.md#update-transport)). Its literal bytes at 1,545 paragraphs are about
+141 KB: the edited page's paint 107 KB, its packet lines 26 KB, its paragraph's chunk 5 KB and
+the snapshot's frame, one unit of edit targets and two of bindings 2.5 KB. With the snapshot's
+bindings and edit targets written whole (version 4) they were 221 KB, 82 KB of it those lists.
+
+A paragraph split or join is taken as a range of paragraphs replaced when its lines keep their
+places, which needs text with no space between paragraphs: a split adds one line wherever space
+separates them, moving every later line. Counted in instructions retired by the worker alone (load
+independent; two runs each differed by under 0.2 %), sixteen splits each joined again at 386
+plain paragraphs, all taken, cost 174.7 M instructions an edit against 223.7 M before the range was
+taken (−22 %); a letter typed and deleted at the same places 121.1 M against 122.2 M; and with
+6pt after each paragraph, every split refused as `lines`, 774.9 M against 782.2 M, so a refused
+range costs no more than the full build it falls back to. Paired, interleaved thread CPU (four
+pairs, laptop at load 5 to 11) agrees with no change for refused splits (−0.4, −0.1, −1.7 and
++38.8 ms, the last pair's control run faster in every kind).
 
 ### The page's part of a keystroke
 
@@ -452,8 +536,20 @@ native lanes, commit `c56261d8`, medians in ms:
 
 The update's verification walks all 8,042 directory entries and fills a digest map by unit start
 (2.7 ms Chrome, 6 Firefox); staging keys the units that arrived and loads the reader's changed lines
-(5.5 to 8.5 ms); the frame after it waits for the browser's next frame (7 to 13 ms). Verification
-and staging by the update's runs, as the host reads them, are not built. A kept page's section, svg
+(5.5 to 8.5 ms); the frame after it waits for the browser's next frame (7 to 13 ms).
+
+Verification and staging go by the update's runs and copies, as the host reads them
+([PUBLISHING](PUBLISHING.md#update-transport)): a unit the delta copies whole from a unit of the
+base takes the base's digest, key and decoded unit, one copy of digests for each run of such
+units, and only the units that arrived are hashed and decoded; staging keeps a kept page's section
+tag and its last attributes, and the reader finds its base lines in step
+([OUTPUT](OUTPUT.md#changed-page-loads)). The page's verification and decoding of each typed
+character's update on the 1,545-paragraph story, in one process over fourteen keystrokes (process
+CPU, median), fell from 22.5 ms to 13.9 ms, about 10 once warm; of the update's 8,042 units 12
+arrive, and the text decoded falls from 1.1 ms to 0.3 (the transfer's counters `units`,
+`arrivedUnits` and `arrivedBytes`). What remains is the units that arrive: 278 KB a keystroke, the
+snapshot's literal parts (its edit targets and story bindings, resent whole), whose hashing is the
+largest self time left in the installation (1.3 ms in Chrome's profile). A kept page's section, svg
 and overlays stay as they stand ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#owned-presentation-reuse));
 the caret is drawn in the task that installs its page; while typing on the page lands, the shell is
 rebuilt once after the frame that paints the caret
@@ -469,6 +565,13 @@ moves every later line, measured 5 December 2026 on the second machine shared wi
 journey: 337 / 1,038 ms native Chrome, 535 / 1,659 native Firefox and 482 / 1,707 Wasm Chrome,
 missing the 100 / 200 ms target. Staging (about 100 ms: every later page's units change and are
 decoded), inspection (50 ms) and capture (26 ms) dominate it. It has not been measured again since.
+
+Through the native worker alone on the same story, in one process over ten pairs of keystrokes in
+the middle paragraph (medians, a loaded machine, so the ratios are the evidence): a character that
+keeps its paragraph's lines costs the worker 90 ms of CPU and sends a 338 KB update; a word that
+adds a line costs 350 ms and sends 5.9 MB, because every later page is composed, captured and sent
+again. Leaving the pages past the viewport pending ([ROADMAP](ROADMAP.md#proportionate-publication))
+does the first case's work plus the edited pages' composition, and sends those pages alone.
 
 ### Typing beside a problem
 
@@ -504,6 +607,31 @@ The report's preview misses its 250 ms target on both native lanes. The Wasm rou
 heap cap (its 32-bit 4 GiB heap is the platform width); the report on that route has not been
 timed without one. Larger documents are in STATUS "Large documents".
 
+## Session memory
+
+`tests/editor_session_memory.mjs` opens numbered prose in one session on either route, shows it,
+types a burst at its middle paragraph (a paragraph broken, then five letters) and completes the
+publication, printing after each step the native worker's resident set and high-water mark, or
+the Wasm module's heap, which only grows, so its size is its high-water mark. A counting
+allocator by call site splits the session's live bytes by owner. Their last run (9 December
+2026, the second machine; Wasm high-water marks after the completion):
+
+| Pages | Allocator idle | Key's peak above idle | Live after a key, above idle | Completion's peak above the key | Wasm heap high-water | Native high-water RSS |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 102 | 441 MB (4.3 MB a page) | 43 MB | 28 MB | 162 MB | 512 MB | 493 MB |
+| 406 | 1,775 MB (4.4 MB a page) | 172 MB | 94 MB | 647 MB | 1,886 MB | 1,896 MB |
+
+Both routes miss the 500 KB a page and the length-independent edit peak
+[required](#capacity). Idle at 406 pages, by owner: retained section units 394 MB, edit capture
+303 MB (movement, points and chunks), the optimizer's build state 212 MB, display page chunks
+237 MB, inspection regions 178 MB, shape chunks 132 MB, margin protrusion 69 MB, flow boundary
+chunks 54 MB and the evaluated publication's html 52 MB. A key's peak at 406 pages is the
+evaluated html rebuilt (38 MB), line geometry (17 MB), the optimizer's restored state (15 MB),
+analysis (15 MB), shaping (13 MB), page semantics (13 MB) and evaluation (12 MB), each
+proportional to the document; the completion's peak holds every page's intermediate state at
+once. A key's glyph geometry and outline bounds hold only the lines it builds and the lines its
+capture reads (4 MB).
+
 ## Direct calls
 
 A page of N direct `\rectangle` calls, compiled to PDF by the CLI on the laptop (`--check` for
@@ -521,6 +649,63 @@ bytes), and builders writing into blocks. Lowering's peak is the process's at ev
 syntax cache (about 5 KB a call) and scratch vectors (about 4 KB) are live while it builds.
 Constructs nested `d` deep parse in about `d²/2` steps (16 nested groups in 0.03 s).
 
+## Native builds
+
+**Link-time optimization.** CPU of the CLI's cold compile of `numbered-prose-1545` and of a
+1,200-paragraph document (400 sections of a heading and three long paragraphs), and of the native
+worker typing 30 characters (20 on the laptop) into `numbered-prose-1545`, each arm alternated with the other over
+ten rounds (eight on the laptop) in one session, editor profile, commit `aa95137c4`; the paired
+difference of link-time optimization against none, median and range:
+
+| Build | Machine | 1,545 paragraphs | 1,200 paragraphs | Typing |
+| --- | --- | --- | --- | --- |
+| Clang 21 ThinLTO | aarch64 VM, CPU time | −4.2 % (−4.7 to −3.5) | −4.7 % (−5.4 to −3.9) | −4.1 % (−6.6 to −2.2) |
+| Clang 23 ThinLTO | laptop, user cycles | −4.4 % (−5.9 to −3.1) | −4.9 % (−5.7 to −4.5) | −5.7 % (−9.9 to −4.0) |
+| GCC 15 LTO | aarch64 VM, CPU time | +4.4 % (+3.6 to +5.6) | +4.9 % (+4.4 to +5.4) | +5.3 % (+3.7 to +7.6) |
+| GCC 16 LTO | laptop, user instructions | −1.1 % | −0.4 % | +22.0 % |
+| Clang 21 ThinLTO programs against GCC 15 | aarch64 VM, CPU time, commit `941b8fe42`, 60 keys | −7.8 % (−8.6 to −7.2) | −10.3 % (−10.7 to −9.9) | −2.7 % (−3.1 to −1.1) |
+
+Every Clang round was faster and every GCC round on the VM slower, so a native Clang Release
+build links with ThinLTO (`LITRYN_NATIVE_LTO`, on by default; off links as before) and a GCC build
+does not. The last row is the documented editor and product build against the GCC build with
+tests (3.48 to 3.21 s, 14.20 to 12.73 s, 2.61 to 2.55 s), every round faster. Every PDF is byte-identical. ThinLTO needs Clang for C++ too (`CXX=clang++`, for the
+vendored HarfBuzz) and `llvm-ar`; without them the build links as before and says so at configure.
+It applies only to a build of the programs alone: built with ThinLTO on the VM's four cores, the CLI
+and the worker took 188 s against 127 s and their code is 7 % smaller (8.05 to 7.52 MB for the
+CLI), but the editor profile's every target, tests included, took 1,811 s against 184 s, and a change
+to one source file 1,373 s against 5 s, each test program linking the whole engine again, so
+builds with tests or benchmarks link without it. The programs' link keeps a ThinLTO cache in the
+build tree (the linker's cache directory option, for the GNU linkers, LLD and Apple's): on the
+laptop a change to `src/linebreak.c` then relinks both programs in 7 s and one to `src/vector.c`,
+which the whole engine imports, in 32 s, against 38 s for any change without the cache.
+
+**Appends.** A vector's append checks its capacity before calling growth, and the hottest
+single-element appends (shaping's scalars, glyphs and clusters, line composition's runs, clusters,
+mappings and bidi records, line geometry, the composition signature) use `litryn_vector_push`,
+whose copy has the element's size where it is called. Profiled with call graphs on the VM, the
+appends' own work and copies fell from 4.5 to 1.8 % of the 1,200-paragraph compile and from 6.4 to
+2.1 % of `numbered-prose-1545`'s; paired as above (GCC 15, VM CPU time; laptop instructions):
+
+| Change | 1,545 paragraphs | 1,200 paragraphs | Typing |
+| --- | --- | --- | --- |
+| Capacity checked before growth | −1.4 % (−2.5 to −0.3) | −1.3 % (−2.5 to −0.5) | −1.9 % (−5.1 to 0) |
+| Inline single-element copies | −1.8 % (−2.5 to −1.1) | −1.0 % (−1.9 to −0.1) | none (−0.4 %, −2.3 to +3.8) |
+| Both, laptop user cycles | −1.7 % (−3.1 to −0.3) | −1.7 % (−2.7 to −0.6) | none (+0.1 %, −6.4 to +7.8) |
+| Both, laptop user instructions | −3.6 % | −2.7 % | −3.6 % |
+
+In the editor on the second machine (`numbered-prose-1545`, native route, four alternated rounds,
+GCC build of commit `b1c4d5b0e` against `aa95137c4`), the caret's paired difference was −1.2 ms
+(−4.5 to +0.8) in Chrome and +1.5 ms (−3.0 to +4.0) in Firefox, and the worker's render CPU −0.4
+and 0.0 ms: within the noise of a 55 to 63 ms caret.
+
+A keystroke's copies are a different matter: 9 % of the typing worker's samples are whole-array
+appends of the story's kept results (the paragraph optimizer's splice, kept line-break analyses,
+page semantics, realization splices, the publication's serialization), copies at memory speed
+whose size follows the story rather than the edit. Sorting is under 0.1 % of a compile. Of
+those, the page semantics size their signature bytes and runs from the last capture at once
+rather than growing to them by doubling, which saved 0.7 % (−1.4 to +0.9) of 200 keys' typing,
+faster in 11 of 12 alternated rounds (GCC 15, the VM).
+
 ## Artwork instances
 
 Each use of an artwork whose inputs differ from its defaults draws a hidden instance, one per
@@ -534,6 +719,31 @@ resident size:
 | --- | --- | --- |
 | 200 uses of one artwork, 20 distinct sets of a length, a colour and an angle (10 pages) | 101 ms | 21.0 MB |
 | 2,000 uses of the same 20 sets (100 pages) | 0.53 s | 103 MB |
+
+## PDF file size
+
+A PDF's objects that are not streams go into object streams indexed by a cross-reference stream
+([OUTPUT](OUTPUT.md#pdf-file-structure)), and a structure element names its first page once and
+holds that page's content as bare MCIDs ([OUTPUT](OUTPUT.md#tagged-pdf-profile)). On the aarch64
+VM, editor profile, GCC 15 Release, against the classic cross-reference table (commit `fd68dc7da`):
+the bytes `litryn compile` writes, and the CPU time of the writer alone (`litryn_native_scene_pdf`
+of a scene composed once, the median of five writes), eight rounds alternating the two builds:
+
+| Document | PDF bytes | Write CPU |
+| --- | --- | --- |
+| `numbered-prose-1545` (103 pages) | 530,338 to 157,281 (−70.3 %) | 189.8 to 192.8 ms (+1.6 %, +1.1 to +2.1) |
+| 1,200 paragraphs (160 pages) | 806,950 to 260,503 (−67.7 %) | 281.0 to 285.4 ms (+1.5 %, +0.7 to +1.8) |
+| The 99 bundled examples that write | 2,828,835 to 2,031,821 (−28.2 %; each −1 % to −73 %) | 255 ms summed over the 91 set in Tinos, +4.2 % (+3.9 to +4.4) |
+
+Every PDF is smaller and reads the same: `pdftotext` and Poppler's structure tree (`pdfinfo
+-struct-text`) give identical output for all 101 documents. The write's extra time is deflating the
+object streams' text, about 8 µs for every kilobyte the file loses on a long document (up to 25 on a
+short one), so it grows with the saving; the whole compile's CPU stays within its noise (−0.2 % to
++0.1 %, three rounds of the CLI on every document, measured with the object streams alone). Packing
+64 objects to a stream instead of 128 writes 0.6 % more over these documents and 256 only 0.2 %
+less. A compressor fills its distance codes by range rather than walking 32,768 distances, which
+halves a blank page's write (72 to 38 µs on the laptop) and keeps the small documents' added cost
+proportional to their structure.
 
 ## Measured limits
 

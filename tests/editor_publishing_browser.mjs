@@ -115,10 +115,12 @@ try {
                 'real keyboard selection before explicit submission',
             );
         };
-        const ready = () =>
+        // With whole, until the quiet session has completed the pages left pending (PUBLISHING
+        // "Pending pages"): a read of a page past the viewport waits for it.
+        const ready = (whole = false) =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&(${!whole}||!p.pendingPages())&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
                 ),
             );
         // A format reply counts as installed a task after its last (Strike) reply is read: the
@@ -219,9 +221,11 @@ try {
                     `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=await ${snapshotExpression('w')},v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),q=o=>Number(v.getBigInt64(o,true))/4294967296,base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if((n(at+80)&2)||n(at+32)+(${after}?n(at+40):0)!==${position})continue;const left=q(at+48),right=q(at+64),svg=w.document.querySelectorAll('svg.page')[n(at+8)],p=new w.DOMPoint(left+(right-left)*(${after}?.8:.2),(q(at+56)+q(at+72))/2).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};}throw Error('Missing native caption edge');})()`,
                 );
             stage = 'named-story-style';
+            // A character's cell on the caption's last line: a frame's first line stands by its
+            // ascent, without its extra leading (LANGUAGE "Frame alignment"); a later one keeps it.
             const nativeCellHeight = () =>
                 b.evaluate(
-                    `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,d=await ${snapshotExpression('w')},v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if((n(at+80)&2)||n(at+32)!==0)continue;return String(v.getBigInt64(at+72,true)-v.getBigInt64(at+56,true));}throw Error('Missing native first character');})()`,
+                    `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,d=await ${snapshotExpression('w')},v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;let last=-1;for(let i=0;i<n(120);i++){const at=base+i*96;if(!(n(at+80)&2)&&(last<0||v.getBigInt64(at+56,true)>v.getBigInt64(last+56,true)))last=at;}if(last<0)throw Error('Missing native character');return String(v.getBigInt64(last+72,true)-v.getBigInt64(last+56,true));})()`,
                 );
             const oldHeight = BigInt(await nativeCellHeight());
             await applyStyle(b, 'caption', 'story');
@@ -335,7 +339,7 @@ try {
             await b.wait(
                 async () =>
                     (await state()).projection ===
-                    composedSource.replace(String.raw`\newline{}Its`, String.raw`\newline{}ZIts`),
+                    composedSource.replace(String.raw`\newline()Its`, String.raw`\newline()ZIts`),
             );
             await ready();
             assert.equal((await state()).cursor, caption.cursor + 1);
@@ -357,7 +361,7 @@ try {
             await b.wait(
                 async () =>
                     (await state()).projection ===
-                    composedSource.replace(String.raw`\newline{}Its`, String.raw`\newline{}ts`),
+                    composedSource.replace(String.raw`\newline()Its`, String.raw`\newline()ts`),
             );
             await ready();
             assert.equal((await state()).cursor, caption.cursor + 1);
@@ -380,7 +384,7 @@ try {
             await b.wait(
                 async () =>
                     (await state()).projection ===
-                    composedSource.replace(String.raw`.\newline{}I`, ''),
+                    composedSource.replace(String.raw`.\newline()I`, ''),
             );
             await ready();
             assert.equal((await state()).cursor, caption.cursor + 1);
@@ -531,6 +535,7 @@ try {
             await closeSurface();
             await ready();
             assert.equal((await state()).cursor, complete.cursor + 1);
+            // Not a wait for the current page: the old page has no authority.
             assert.equal(
                 await b.evaluate('window.beforePageMove.isActive()'),
                 false,
@@ -872,6 +877,7 @@ try {
             await closeSurface();
             await ready();
             const blank = await state();
+            // Not a wait for the current page: its caret, after ready().
             await b.wait(() =>
                 b.evaluate(
                     `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),p=f.contentWindow.litrynPreview,c=f.contentDocument.querySelector('[data-native-edit="caret"]');return p.isActive()&&p.selectionState().nativeSelection&&p.commandSelection(p.publication)&&c?.getBoundingClientRect().height>0;})()`,
@@ -1091,11 +1097,14 @@ try {
             await ready();
             stage = 'paragraph-scopes';
 
+            // The first paragraph opens its frame: its line stands by its ascent, without the
+            // extra leading above it (LANGUAGE "Frame alignment"), so its cell is shorter than its
+            // leading; the later ones are their leading high.
             const paragraphHeights = () =>
                 b.evaluate(
                     `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=await ${snapshotExpression('w')},v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;return [0,15,32].map(position=>{for(let i=0;i<n(120);i++){const at=base+i*96;if(!(n(at+80)&2)&&n(at+32)===position)return String(v.getBigInt64(at+72,true)-v.getBigInt64(at+56,true));}throw Error('Missing scoped paragraph cell '+position);});})()`,
                 );
-            assert.deepEqual(await paragraphHeights(), ['954437177', '1550960412', '954437177']);
+            assert.deepEqual(await paragraphHeights(), ['881018932', '1550960412', '954437177']);
             await b.evaluate(
                 `(()=>{window.proofInputEvents=[];const f=document.querySelector(${jsHook('preview.frame')}),d=f.contentDocument;for(const type of ['pointerdown','pointerup','keydown','keyup','beforeinput','input','focusin','focusout'])d.addEventListener(type,e=>{if(proofInputEvents.length<32)proofInputEvents.push({type,key:e.key,inputType:e.inputType,data:e.data,trusted:e.isTrusted,x:e.clientX,y:e.clientY,target:e.target.id,active:d.activeElement?.id,focused:d.hasFocus()});},true);})()`,
             );
@@ -1161,7 +1170,7 @@ try {
             await click(hook('edit.undo'));
             await b.wait(async () => (await state()).source === paragraphOriginal.source);
             await ready();
-            assert.deepEqual(await paragraphHeights(), ['954437177', '1550960412', '954437177']);
+            assert.deepEqual(await paragraphHeights(), ['881018932', '1550960412', '954437177']);
 
             stage = 'native-paragraph-style';
             {
@@ -1182,11 +1191,11 @@ try {
             await b.wait(async () => (await state()).projection === paragraphApplied);
             await ready();
             assert.equal((await state()).cursor, paragraphOriginal.cursor + 1);
-            assert.deepEqual(await paragraphHeights(), ['1550960412', '1550960412', '954437177']);
+            assert.deepEqual(await paragraphHeights(), ['1314739541', '1550960412', '954437177']);
             await click(hook('edit.undo'));
             await b.wait(async () => (await state()).source === paragraphOriginal.source);
             await ready();
-            assert.deepEqual(await paragraphHeights(), ['954437177', '1550960412', '954437177']);
+            assert.deepEqual(await paragraphHeights(), ['881018932', '1550960412', '954437177']);
             stage = 'replace-paragraph-style';
             const paragraphBeforeReplace = await state();
             {
@@ -1228,11 +1237,11 @@ try {
             await b.wait(async () => (await state()).projection === paragraphReplaced);
             await ready();
             assert.equal((await state()).cursor, paragraphOriginal.cursor + 1);
-            assert.deepEqual(await paragraphHeights(), ['954437177', '954437177', '954437177']);
+            assert.deepEqual(await paragraphHeights(), ['881018932', '954437177', '954437177']);
             await click(hook('edit.undo'));
             await b.wait(async () => (await state()).source === paragraphOriginal.source);
             await ready();
-            assert.deepEqual(await paragraphHeights(), ['954437177', '1550960412', '954437177']);
+            assert.deepEqual(await paragraphHeights(), ['881018932', '1550960412', '954437177']);
             assert.deepEqual(b.errors, []);
             stage = 'edit-paragraph-declaration';
             await openEditStyle(b, 'caption');
@@ -1242,7 +1251,7 @@ try {
             await closeSurface();
             await ready();
             assert.equal((await state()).cursor, paragraphOriginal.cursor + 1);
-            assert.deepEqual(await paragraphHeights(), ['954437177', '1908874354', '954437177']);
+            assert.deepEqual(await paragraphHeights(), ['881018932', '1908874354', '954437177']);
             const declared = await state();
             // The same length typed again, as source writes it, changes nothing and makes no
             // history step.
@@ -1264,11 +1273,11 @@ try {
             await click(hook('edit.undo'));
             await b.wait(async () => (await state()).source === declared.source);
             await ready();
-            assert.deepEqual(await paragraphHeights(), ['954437177', '1908874354', '954437177']);
+            assert.deepEqual(await paragraphHeights(), ['881018932', '1908874354', '954437177']);
             await click(hook('edit.undo'));
             await b.wait(async () => (await state()).source === paragraphOriginal.source);
             await ready();
-            assert.deepEqual(await paragraphHeights(), ['954437177', '1550960412', '954437177']);
+            assert.deepEqual(await paragraphHeights(), ['881018932', '1550960412', '954437177']);
             stage = 'edit-text-declaration';
             const scopedWidth = () =>
                 b.evaluate(
@@ -1302,6 +1311,7 @@ try {
                 return s.projection === missingFont && s.renderStatus !== 0;
             });
             assert.equal((await state()).cursor, paragraphOriginal.cursor + 1);
+            // Not a wait for the current page: the retired page.
             assert.equal(
                 await b.evaluate(
                     `document.querySelector(${jsHook('preview.frame')}).contentWindow?.litrynPreview?.isActive()??false`,
@@ -1368,10 +1378,12 @@ try {
             assert.deepEqual(b.errors, []);
 
             stage = 'paragraph-break-declaration';
-            const paragraphCells = () =>
-                b.evaluate(
+            const paragraphCells = async () => {
+                await ready(true);
+                return b.evaluate(
                     `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,d=await ${snapshotExpression('w')},v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;return [0,15,32].map(position=>{for(let i=0;i<n(120);i++){const at=base+i*96;if(!(n(at+80)&2)&&n(at+32)===position)return{page:n(at+8),left:String(v.getBigInt64(at+48,true)),top:String(v.getBigInt64(at+56,true))};}throw Error('Missing current paragraph cell '+position);});})()`,
                 );
+            };
             const originalCells = await paragraphCells();
             for (const [value, page, left, minimumTop] of [
                 ['column', 0, 4, 1],
@@ -1445,16 +1457,23 @@ try {
             await b.wait(async () => (await state()).authorized);
             await ready();
             const keepOriginal = await state();
+            // The cell of the kept paragraph's first character: the split story's follows its
+            // one-line lead, `Lead.` (0-4), at 5; the chain story's starts it.
+            let kept = 0;
             const firstNativeCell = () =>
                 b.evaluate(
-                    `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,d=await ${snapshotExpression('w')},v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if(!(n(at+80)&2)&&n(at+32)===0)return {page:n(at+8),left:String(v.getBigInt64(at+48,true)),top:String(v.getBigInt64(at+56,true))};}throw Error('Missing current first cell');})()`,
+                    `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,d=await ${snapshotExpression('w')},v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if(!(n(at+80)&2)&&n(at+32)===${kept})return {page:n(at+8),left:String(v.getBigInt64(at+48,true)),top:String(v.getBigInt64(at+56,true))};}throw Error('Missing current first cell');})()`,
                 );
+            // Two lines before a split: the first frame holds the lead and one line of the split
+            // paragraph, so the paragraph moves on. A rule the frame could not hold (eight lines
+            // in a frame of two) would stand aside (LANGUAGE §6).
             for (const [field, story, storyIndex, value, y] of [
-                ['orphans', 'split', 0, 8, 2],
+                ['orphans', 'split', 0, 2, 2],
                 ['widows', 'split', 0, 8, 2],
                 ['keep-with-next', 'chain', 1, 1, 6],
             ]) {
                 stage = `paragraph-keep-${field}`;
+                kept = story === 'split' ? 5 : 0;
                 await openProperties();
                 await choose(hook('story.choice'), storyIndex, story);
                 await click(hook('story.show'));
@@ -1474,11 +1493,11 @@ try {
                 assert.equal(cell.page, 0);
                 assert.equal(cell.left, '8589934592');
                 assert.equal(cell.top, String(BigInt(y) * 4294967296n));
-                const beforeScroll = await captionEdge(0, false);
+                const beforeScroll = await captionEdge(kept, false);
                 await b.evaluate(
                     `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,r=f.getBoundingClientRect();w.scrollBy({top:${JSON.stringify(beforeScroll.y)}-r.y-w.innerHeight/2,behavior:'instant'});await new Promise(resolve=>w.requestAnimationFrame(resolve));})()`,
                 );
-                const point = await captionEdge(0, false);
+                const point = await captionEdge(kept, false);
                 assert(
                     await b.evaluate(
                         `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),r=f.getBoundingClientRect(),x=${JSON.stringify(point.x)},y=${JSON.stringify(point.y)};return document.elementFromPoint(x,y)===f&&!!f.contentWindow.document.elementFromPoint(x-r.x,y-r.y)?.closest('svg.page');})()`,
@@ -1513,7 +1532,11 @@ try {
                 await b.wait(async () => (await state()).projection === inherited);
                 await closeSurface();
                 await ready();
-                assert.deepEqual(await firstNativeCell(), originalCell);
+                // Unwritten, orphans are 2 (LANGUAGE §6): the paragraph stays moved.
+                assert.deepEqual(
+                    await firstNativeCell(),
+                    field === 'orphans' ? cell : originalCell,
+                );
                 await click(hook('edit.undo'));
                 await b.wait(async () => (await state()).source === changed.source);
                 await ready();
@@ -1561,7 +1584,7 @@ try {
             );
             await click(hook('decoration.add'));
             const continuationPage =
-                '\\page(continuation, width: 8in, height: 10in, decorations: [editorial])';
+                '\\page(continuation, width: 8in, height: 10in, decorations: editorial)';
             const banded = parentSource.replace(
                 continuationPage,
                 '\\page(continuation, width: 8in, height: 10in, decorations: [editorial, band])',
@@ -1570,6 +1593,7 @@ try {
             await closeSurface();
             await ready();
             assert.equal((await state()).cursor, parentOriginal.cursor + 1);
+            // Not a wait for the current page: the old reader is retired.
             assert(!(await b.evaluate('parentOldReader.isActive()')));
             facts = await parentFacts();
             // The band has no text: the same repeated texts, all read-only.
@@ -1610,7 +1634,7 @@ try {
             await choose(hook('page-order.choice'), 0, 'opening');
             await click(hook('page-order.later'));
             // A page moves with the body that orders its objects.
-            const p2 = '\\page(continuation, width: 8in, height: 10in, decorations: [editorial])',
+            const p2 = '\\page(continuation, width: 8in, height: 10in, decorations: editorial)',
                 p1 = parentSource.slice(
                     parentSource.indexOf('\\page(opening,'),
                     parentSource.indexOf('}\n' + p2) + 1,
@@ -1633,6 +1657,7 @@ try {
             );
             assert(facts.stories.slice(1).every((s) => !s.targets));
             stage = 'decorations-article-current-input';
+            await ready(true);
             const beforeParentScroll = await captionEdge(0, false);
             await b.evaluate(
                 `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,r=f.getBoundingClientRect();w.scrollBy({top:${JSON.stringify(beforeParentScroll.y)}-r.y-w.innerHeight/2,behavior:'instant'});await new Promise(resolve=>w.requestAnimationFrame(resolve));})()`,
@@ -2156,8 +2181,13 @@ try {
             await ready();
             // This test-only query does not queue behind the app's own: the host refuses it
             // with 409 while one of them holds its one slot, so it waits its turn.
+            // Facts are of whole stories: they wait for the pages left pending to complete.
             const canonicalFacts = async () => {
-                await b.wait(() => b.evaluate('!window.publishingPending?.size'));
+                await b.wait(() =>
+                    b.evaluate(
+                        `!window.publishingPending?.size&&!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.pendingPages()`,
+                    ),
+                );
                 return b.evaluate(
                     `(async()=>{const s=await(await fetch('state')).json(),owner=[...publishingRequests].reverse().find(r=>r.body?.writer&&r.body?.page)?.body;if(!owner||s.preview!=='current'||!s.artifact)throw Error('Current canonical query owner absent');let response;for(let i=0;i<400;i++){response=await fetch('layout-facts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({writer:owner.writer,page:owner.page,document:s.document,revision:s.revision,publication:s.artifact.publication})});if(response.status!==409)break;await new Promise(r=>setTimeout(r,25));}if(!response.ok)throw Error(await response.text());const q=await response.json();if(q.status||q.factsPublication!==s.artifact.publication||q.source!==s.source||q.steps!==s.steps||q.highWater!==s.highWater)throw Error('Canonical query changed source/history/association');return q.facts;})()`,
                 );
@@ -2240,7 +2270,7 @@ try {
             if (route === 'wasm') {
                 stage = 'resource-recovery-checkpoint';
                 const beforeRecoveryEnable = await state();
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
                 await click(hook('recovery.enabled'));
                 await b.wait(() =>
                     b.evaluate(
@@ -2259,7 +2289,7 @@ try {
                 await ready();
                 await installObservations();
                 await b.evaluate('window.confirm=()=>true');
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
                 await b.wait(() =>
                     b.evaluate(`!!document.querySelector('[data-recovery-id="${recoveryId}"]')`),
                 );
@@ -2272,7 +2302,7 @@ try {
                 assert(recovered.filesGeneration > 0, 'its image file came with it');
                 assert(!recovered.saved);
                 assert(!recovered.exported);
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
                 if (!(await state()).authorized) await click(hook('scripts.trust'));
                 await b.wait(async () => (await state()).authorized);
                 await ready();
@@ -2489,7 +2519,10 @@ try {
             await closeSurface();
             if (route === 'wasm') {
                 stage = 'editorial-recovery';
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
+                await b.wait(() =>
+                    b.evaluate(`!!document.querySelector(${jsHook('recovery.enabled')})`),
+                );
                 assert.equal(
                     await b.evaluate(
                         `document.querySelector(${jsHook('recovery.enabled')}).checked`,
@@ -2511,7 +2544,7 @@ try {
                 await ready();
                 await installObservations();
                 await b.evaluate('window.confirm=()=>true');
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
                 await b.wait(() =>
                     b.evaluate(`!!document.querySelector('[data-recovery-id="${id}"]')`),
                 );
@@ -2521,7 +2554,7 @@ try {
                 assert(!recovered.trusted);
                 assert.equal(recovered.steps, 0);
                 assert(recovered.filesGeneration > 0, 'its image file came with it');
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
                 if (!(await state()).authorized) await click(hook('scripts.trust'));
                 await b.wait(async () => (await state()).authorized);
                 await ready();
@@ -2612,7 +2645,7 @@ try {
                     state: await state().catch(() => null),
                     ui: await b
                         .evaluate(
-                            `({gestures:window.publishingGestures,frameEvents:window.frameEvents,objectEvents:window.objectEvents,installedFormats:window.installedFormats,composer:document.querySelector(${jsHook('composer.choice')})?.value,active:document.activeElement?.id,notice:document.querySelector(${jsHook('status.notice')})?.textContent,query:document.querySelector(${jsHook('properties.query-error')})?.textContent,recovery:document.querySelector(${jsHook('recovery.status')})?.textContent,canvas:document.querySelector(${jsHook('canvas.error')})?.textContent,action:document.querySelector(${jsHook('properties.action-error')})?.textContent,proofError:document.querySelector(${jsHook('export.error')})?.textContent,proofResult:document.querySelector(${jsHook('export.result')})?.textContent,panelHidden:document.querySelector(${jsHook('properties.panel')})?.hidden,graphicControl:(()=>{const e=document.querySelector(${jsHook('graphic.apply')});return{disabled:e?.disabled,matchesDisabled:e?.matches(':disabled'),height:e?.getBoundingClientRect().height,fieldset:document.querySelector(${jsHook('graphic.controls')})?.disabled,graph:document.querySelector(${jsHook('properties.summary')})?.textContent};})(),requests:window.publishingRequests,pending:[...window.publishingPending],diagnostics:document.querySelector(${jsHook('problems.diagnostics')})?.textContent?.slice(0,12000),preview:document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview?.observe()})`,
+                            `({gestures:window.publishingGestures,frameEvents:window.frameEvents,objectEvents:window.objectEvents,installedFormats:window.installedFormats,composer:document.querySelector(${jsHook('composer.choice')})?.value,active:document.activeElement?.id,notice:document.querySelector(${jsHook('status.notice')})?.textContent,query:document.querySelector(${jsHook('properties.query-error')})?.textContent,recovery:document.querySelector(${jsHook('recovery.status')})?.textContent,canvas:document.querySelector(${jsHook('canvas.error')})?.textContent,action:document.querySelector(${jsHook('properties.action-error')})?.textContent,proofError:document.querySelector(${jsHook('export.error')})?.textContent,proofResult:document.querySelector(${jsHook('export.result')})?.textContent,panelHidden:document.querySelector(${jsHook('properties.panel')})?.hidden,graphicControl:(()=>{const e=document.querySelector(${jsHook('graphic.apply')});return{disabled:e?.disabled,matchesDisabled:e?.matches(':disabled'),height:e?.getBoundingClientRect().height,fieldset:document.querySelector(${jsHook('graphic.controls')})?.disabled,graph:document.querySelector(${jsHook('properties.summary')})?.textContent};})(),requests:window.publishingRequests,pending:[...window.publishingPending],queue:(()=>{try{return JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent).queue}catch{return null}})(),preflight:(()=>{const e=document.querySelector(${jsHook('export.preflight')});return{disabled:e?.disabled,busy:e?.getAttribute('aria-busy'),pendingPages:document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview?.pendingPages?.()??null}})(),diagnostics:document.querySelector(${jsHook('problems.diagnostics')})?.textContent?.slice(0,12000),preview:document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview?.observe()})`,
                         )
                         .catch(() => null),
                 }),

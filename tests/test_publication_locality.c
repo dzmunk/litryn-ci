@@ -36,10 +36,6 @@ static size_t build_source(size_t unrelated_stories, size_t paragraphs, size_t *
     return n;
 }
 
-/* Allocation records: [0] and [1] a test's sessions (two side by side), [2] the cold session
- * equals_cold opens beside them, so clearing its records leaves theirs whole. */
-static test_allocation session_tracking[4][1 << 18];
-
 static double now_ms(void)
 {
     struct timespec t;
@@ -74,10 +70,7 @@ static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t rete
         CHECK(word && length < CAP);
         at = (size_t)(word - source);
     }
-    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
-    test_allocator_state memory = {.tracking = session_tracking[0],
-                                   .tracking_capacity = sizeof(session_tracking[0]) /
-                                                        sizeof(session_tracking[0][0])};
+    test_allocator_state memory = {0};
     litryn_editor_session *s = NULL;
     CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 8, &policy, source,
                                                   length, NULL, 0, NULL, &s) == LITRYN_OK);
@@ -234,10 +227,7 @@ static bool equals_cold(litryn_editor_session *s, const litryn_live_report *warm
 {
     size_t length = 0;
     const unsigned char *bytes = litryn_editor_session_bytes(s, &length);
-    memset(session_tracking[2], 0, sizeof(session_tracking[2]));
-    test_allocator_state memory = {.tracking = session_tracking[2],
-                                   .tracking_capacity = sizeof(session_tracking[2]) /
-                                                        sizeof(session_tracking[2][0])};
+    test_allocator_state memory = {0};
     litryn_live_policy policy = session_policy();
     litryn_editor_session *cold = NULL;
     litryn_live_report report;
@@ -259,8 +249,8 @@ static bool equals_cold(litryn_editor_session *s, const litryn_live_report *warm
     CHECK(prepared == LITRYN_OK && report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
     litryn_vector warm = {0}, expected = {0};
     CHECK(litryn_editor_session_facts(s, warm_report->revision, warm_report->publication,
-                                      16 * 1024 * 1024, &warm) == LITRYN_OK);
-    CHECK(litryn_editor_session_facts(cold, report.revision, report.publication, 16 * 1024 * 1024,
+                                      (size_t)1 << 30, &warm) == LITRYN_OK);
+    CHECK(litryn_editor_session_facts(cold, report.revision, report.publication, (size_t)1 << 30,
                                       &expected) == LITRYN_OK);
     CHECK(warm.length == expected.length && !memcmp(warm.data, expected.data, expected.length));
     litryn_vector_destroy(&warm);
@@ -339,9 +329,6 @@ typedef struct session
 static bool session_open(session *t, const char *text, size_t length, bool reuse, size_t retention)
 {
     *t = (session){0};
-    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
-    t->memory.tracking = session_tracking[0];
-    t->memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
     t->native = session_native;
     t->native.reuse_plans = reuse;
     t->native.story_retention_bytes = retention;
@@ -429,6 +416,54 @@ static bool unrelated_growth(void)
     return true;
 }
 
+/* Long editing keeps memory: once the edited paragraphs have each been edited, 200 more edits to
+ * them raise what the session holds by no more than their share of it. A holder of shaped records
+ * that pinned a superseded copy of the whole story would raise it by the story's records. */
+static bool long_editing_keeps_memory(void)
+{
+    enum
+    {
+        PARAGRAPHS = 48,
+        EDITED = 6,
+        EDITS = 200
+    };
+
+    size_t n = (size_t)snprintf(source, CAP, "\\paginate(long){");
+    for (size_t p = 0; p < PARAGRAPHS; ++p)
+    {
+        n += (size_t)snprintf(source + n, CAP - n,
+                              "Paragraph %02zu has enough words to wrap across several lines of "
+                              "its generated page body, and a few more words besides.\n\n",
+                              p);
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "}\n");
+    session t;
+    CHECK(session_open(&t, source, n, true, 0));
+    size_t before = 0;
+    for (size_t e = 0; e < 2 * EDITED + EDITS; ++e)
+    {
+        if (e == 2 * EDITED)
+        {
+            before = test_allocator_live_bytes(&t.memory);
+        }
+        /* Each edited paragraph takes a letter, then loses it. */
+        char name[32];
+        snprintf(name, sizeof name, "Paragraph %02zu", e / 2 % EDITED * (PARAGRAPHS / EDITED));
+        const size_t at = offset_of(t.s, name) + strlen(name);
+        CHECK(e % 2 ? session_edit(&t, at, at + 1, "") : session_edit(&t, at, at, "x"));
+    }
+    const size_t after = test_allocator_live_bytes(&t.memory);
+    const size_t share = before / PARAGRAPHS * EDITED;
+    if (after > before + share)
+        fprintf(stderr, "long editing: %zu bytes held, then %zu after %d edits (share %zu)\n",
+                before, after, EDITS, share);
+    CHECK(after <= before + share);
+    session_close(&t);
+    printf("PASS %d edits to %d of %d paragraphs hold %zu bytes, from %zu\n", EDITS, EDITED,
+           PARAGRAPHS, after, before);
+    return true;
+}
+
 static const char dependencies[] = "\\style(loud,font-size:14pt)\n"
                                    "\\paginate(a){Alpha words.}\n"
                                    "\\paginate(b){\\heading(bee,level:1){Bee title}\n"
@@ -485,7 +520,7 @@ static bool dependencies_invalidate(void)
 static bool repeated_text_and_transforms(void)
 {
     static const char text[] =
-        "\\artwork(p){\\frame(folio,x:1in,y:8in,width:2in,height:0.3in){\\page-number{}}}\n"
+        "\\artwork(p){\\frame(folio,x:1in,y:8in,width:2in,height:0.3in){\\page-number()}}\n"
         "\\story(a,through:[fa]){Alpha words.}\n"
         "\\story(b,through:[fb]){Beta words.}\n"
         "\\page(q,width:6in,height:9in,decorations:[p]){\n"
@@ -506,6 +541,43 @@ static bool repeated_text_and_transforms(void)
     return true;
 }
 
+/* The problem standing in a story is listed wherever the story's result is retained, at its
+ * place in the source as it now stands: a later edit elsewhere, and a completion of the same
+ * revision, neither of which evaluates its story again, keep it in Problems. */
+static bool retained_problem_listed(session *t, const char *place, const char *at)
+{
+    const size_t start = offset_of(t->s, place);
+    size_t listed = 0;
+    for (size_t i = 0; i < t->report.semantic_issue_count; ++i)
+    {
+        const litryn_semantic_issue *issue = &t->report.semantic_issues[i];
+        listed += litryn_semantic_issue_code(issue) == 3170 && issue->origin.start == start;
+    }
+    if (listed != 1)
+        fprintf(stderr, "%s: %zu listed of %zu\n", at, listed, t->report.semantic_issue_count);
+    CHECK(listed == 1);
+    return true;
+}
+
+static bool retained_problems(void)
+{
+    static const char text[] = "\\paginate(b){Beta words.}\n"
+                               "\\paginate(a){Alpha \\heading(level:1,style:nope){words}.}\n";
+    session t;
+    CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
+    CHECK(retained_problem_listed(&t, "nope", "opened"));
+    size_t at = offset_of(t.s, "Beta");
+    CHECK(session_edit(&t, at, at, "Busy "));
+    WORK(1, 1);
+    CHECK(retained_problem_listed(&t, "nope", "retained, moved"));
+    CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+          t.report.phase == LITRYN_LIVE_READY);
+    CHECK(retained_problem_listed(&t, "nope", "prepared again"));
+    session_close(&t);
+    puts("PASS a retained story's problem stays listed where its source now stands");
+    return true;
+}
+
 static const char shared_values[] =
     "\\let(gap:0.75in)\n"
     "\\let(quiet:1in)\n"
@@ -523,15 +595,16 @@ static const char shared_values[] =
 
 /* Change a shared definition and count who recomputes: its real readers, proved cold-equal. */
 static bool shared_value_invalidates(const char *name, const char *from, const char *to,
-                                     size_t evaluated, size_t retained, session *s)
+                                     size_t evaluated, size_t retained, session *t)
 {
-    session t = *s;
     char spelled[96];
     snprintf(spelled, sizeof(spelled), "\\let(%s:%s)", name, from);
-    const size_t at = offset_of(t.s, spelled) + strlen(spelled) - strlen(from) - 1;
-    CHECK(session_edit(&t, at, at + strlen(from), to));
-    WORK(evaluated, retained);
-    *s = t;
+    const size_t at = offset_of(t->s, spelled) + strlen(spelled) - strlen(from) - 1;
+    CHECK(session_edit(t, at, at + strlen(from), to));
+    if (t->report.stories_evaluated != evaluated || t->report.stories_retained != retained)
+        fprintf(stderr, "evaluated %zu retained %zu\n", t->report.stories_evaluated,
+                t->report.stories_retained);
+    CHECK(t->report.stories_evaluated == evaluated && t->report.stories_retained == retained);
     return true;
 }
 
@@ -607,9 +680,6 @@ static const char lua_arguments[] =
 static bool lua_arguments_read_values(void)
 {
     session t = {0};
-    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
-    t.memory.tracking = session_tracking[0];
-    t.memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
     t.native = session_native;
     t.native.reuse_plans = true;
     t.policy = session_policy();
@@ -696,9 +766,6 @@ static bool resources_invalidate(void)
         read_file("examples/resources/gradient.png", gradient, sizeof(gradient), &gradient_length));
     session t;
     t = (session){0};
-    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
-    t.memory.tracking = session_tracking[0];
-    t.memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
     t.native = session_native;
     t.native.reuse_plans = true;
     t.policy = session_policy();
@@ -806,10 +873,6 @@ static bool sections_refer_to_retained_units(void)
     n += (size_t)snprintf(source + n, CAP - n, "Middle of it.}\n");
     for (size_t i = 0; i < 2; ++i)
     {
-        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
-        t[i].memory.tracking = session_tracking[i];
-        t[i].memory.tracking_capacity =
-            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         t[i].native = session_native;
         t[i].native.reuse_plans = true;
         t[i].native.update_sections = true;
@@ -846,8 +909,12 @@ static bool sections_refer_to_retained_units(void)
             size_t external = 0;
             for (size_t k = 0; k < snap.piece_count; ++k)
             {
+                /* A retained piece is given its bytes as it is read. */
                 CHECK(
-                    snap.pieces[k].bytes && snap.pieces[k].length &&
+                    snap.pieces[k].length &&
+                    (snap.pieces[k].bytes ||
+                     litryn_live_snapshot_piece_bytes(&snap, k) == LITRYN_OK) &&
+                    snap.pieces[k].bytes &&
                     (!k || snap.pieces[k].at >= snap.pieces[k - 1].at + snap.pieces[k - 1].length));
                 external += snap.pieces[k].length;
             }
@@ -862,6 +929,604 @@ static bool sections_refer_to_retained_units(void)
     session_close(&t[0]);
     session_close(&t[1]);
     puts("PASS sections refer to retained packet units on every edit, equal to verify's");
+    return true;
+}
+
+/* The units of `kind` in a whole sections output, in directory order: [start, end) pairs. */
+static bool kind_units(const litryn_vector *whole, unsigned kind, litryn_vector *out)
+{
+    const unsigned char *b = whole->data;
+    CHECK(whole->length > 48 && !memcmp(b, "LITRYNU3", 8));
+    size_t directory = 0;
+    for (size_t j = 0; j < 8; ++j)
+    {
+        directory = directory * 256 + b[40 + j];
+    }
+    CHECK(directory % 16 == 0 && directory <= whole->length - 48);
+    CHECK(litryn_vector_init(out, litryn_allocator_system(), sizeof(size_t), _Alignof(size_t)) ==
+          LITRYN_OK);
+    size_t at = 48;
+    for (size_t e = whole->length - directory; e < whole->length; e += 16)
+    {
+        size_t length = 0;
+        for (size_t j = 0; j < 8; ++j)
+        {
+            length = length * 256 + b[e + 8 + j];
+        }
+        const size_t pair[2] = {at, at + length};
+        CHECK(b[e + 7] != kind || litryn_vector_append(out, pair, 2) == LITRYN_OK);
+        at += length;
+    }
+    CHECK(at == whole->length - directory);
+    return true;
+}
+
+static size_t reuse_tuple(litryn_editor_session *s, const char *name, size_t *out, size_t count);
+
+/* A paragraph inserted changes the snapshot's typography context units of its own contexts and no
+ * other: each other unit keeps its bytes as written before, a piece of the output rather than
+ * written again, and under verify the output equals a cold one. Its editing targets are the last
+ * ones moved. */
+static bool inserted_paragraph_keeps_other_context_units(void)
+{
+    for (int verify = 0; verify < 2; ++verify)
+    {
+        session t = {0};
+        size_t n = (size_t)snprintf(source, CAP, "\\paginate(body){");
+        for (size_t p = 0; p < 400; ++p)
+        {
+            n += (size_t)snprintf(source + n, CAP - n,
+                                  "Paragraph %zu has a \\strong{few} words.\n\n", p);
+        }
+        n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
+        t.native = session_native;
+        t.native.reuse_plans = true;
+        t.native.update_sections = true;
+        t.native.publication_reuse =
+            verify ? LITRYN_PUBLICATION_REUSE_VERIFY : LITRYN_PUBLICATION_REUSE_ON;
+        t.native.retention_allocator = litryn_allocator_system();
+        t.policy = session_policy();
+        t.policy.native = &t.native;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t.memory), 8, &t.policy,
+                                                      source, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+              t.report.phase == LITRYN_LIVE_READY);
+        CHECK(session_edit(&t, offset_of(t.s, "Paragraph 200 "), offset_of(t.s, "Paragraph 200 "),
+                           "A paragraph \\emph{inserted}.\n\n"));
+        litryn_live_snapshot snap;
+        litryn_vector now = {0};
+        litryn_vector units = {0};
+        CHECK(litryn_editor_session_snapshot(t.s, &snap) == LITRYN_OK &&
+              snapshot_whole(&snap, &now) && kind_units(&now, 3, &units));
+        const size_t *u = units.data;
+        size_t contexts = 0;
+        size_t written = 0;
+        static const char head[] = "[{\"family\":";
+        for (size_t k = 0; k < units.length / 2; ++k)
+        {
+            const size_t start = u[2 * k];
+            const size_t length = u[2 * k + 1] - start;
+            if (length < sizeof(head) - 1 ||
+                memcmp((const unsigned char *)now.data + start, head, sizeof(head) - 1))
+            {
+                continue;
+            }
+            ++contexts;
+            bool piece = false;
+            for (size_t i = 0; i < snap.piece_count && !piece; ++i)
+            {
+                piece = snap.pieces[i].at <= start &&
+                        start + length <= snap.pieces[i].at + snap.pieces[i].length;
+            }
+            written += !piece;
+        }
+        CHECK(contexts > 6 && written <= 2);
+        /* A paragraph split: the editing targets and semantic lists follow the records' proof,
+         * though every line after it moved, and every other paragraph's are taken (under verify,
+         * checked against the full capture). */
+        const size_t split = offset_of(t.s, "Paragraph 300 has") + 13;
+        CHECK(session_edit(&t, split, split, "\n\n"));
+        size_t edits[20] = {0};
+        CHECK(reuse_tuple(t.s, "paragraphEdits", edits, 20) == 20 &&
+              edits[13 + LITRYN_PARAGRAPH_STAGE_TARGETS] == 1 &&
+              edits[13 + LITRYN_PARAGRAPH_STAGE_SEMANTICS] == 1);
+        litryn_vector_destroy(&units);
+        litryn_vector_destroy(&now);
+        session_close(&t);
+    }
+    puts("PASS a paragraph inserted writes only its own typography context units");
+    return true;
+}
+
+/* A paragraph inserted moves every later line: each page's paint is cut at its lines (kind 5),
+ * and a moved line's unit, and the rest after it, are stated as the last publication's units
+ * holding those very bytes, so only what changed travels. Checked here against the last
+ * publication's own bytes, independently of the producer's proof. The display carries the moved
+ * lines, referencing their records unbuilt. */
+static bool moved_lines_keep_their_paint_units(void)
+{
+    session t = {0};
+    size_t n = (size_t)snprintf(source, CAP, "\\paginate(body){");
+    for (size_t p = 0; p < 40; ++p)
+    {
+        n += (size_t)snprintf(source + n, CAP - n,
+                              "Paragraph %zu of the body has enough words to wrap across several "
+                              "lines of its generated page, and then a few more words.\n\n",
+                              p);
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
+    t.native = session_native;
+    t.native.reuse_plans = true;
+    t.native.update_sections = true;
+    t.native.publication_reuse = LITRYN_PUBLICATION_REUSE_ON;
+    t.native.retention_allocator = litryn_allocator_system();
+    t.native.glyph_runs = true;        /* The editor's paint: lines of glyph run text. */
+    t.native.queries_elsewhere = true; /* The worker's indexes: the host answers queries. */
+    t.policy = session_policy();
+    t.policy.native = &t.native;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t.memory), 8, &t.policy,
+                                                  source, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+          t.report.phase == LITRYN_LIVE_READY);
+    litryn_live_snapshot snap;
+    litryn_vector was = {0};
+    CHECK(litryn_editor_session_snapshot(t.s, &snap) == LITRYN_OK && snapshot_whole(&snap, &was));
+    const litryn_u64 generation = snap.sections_generation;
+    CHECK(session_edit(&t, offset_of(t.s, "Paragraph 3 "), offset_of(t.s, "Paragraph 3 "),
+                       "A paragraph inserted.\n\n"));
+    litryn_vector now = {0};
+    CHECK(litryn_editor_session_snapshot(t.s, &snap) == LITRYN_OK && snapshot_whole(&snap, &now));
+    CHECK(snap.reuse_base == generation && snap.unit_reuse);
+    size_t moved = 0;
+    size_t lines = 0;
+    size_t sent[2] = {0, 0}; /* Bytes of kind 1 and of kind 5 not referred to. */
+    size_t paint[2] = {0, 0};
+    for (unsigned kind = 1; kind <= 5; kind += 4)
+    {
+        litryn_vector old_units = {0};
+        litryn_vector new_units = {0};
+        CHECK(kind_units(&was, kind, &old_units) && kind_units(&now, kind, &new_units));
+        const size_t *o = old_units.data;
+        const size_t *u = new_units.data;
+        /* Each unit's ordinal among its kind, then its entry's place in the directory. */
+        size_t ordinal = 0;
+        const unsigned char *b = now.data;
+        size_t directory = 0;
+        for (size_t j = 0; j < 8; ++j)
+        {
+            directory = directory * 256 + b[40 + j];
+        }
+        CHECK(snap.unit_reuse_count == directory / 16);
+        for (size_t i = 0; i < snap.unit_reuse_count; ++i)
+        {
+            if (b[now.length - directory + 16 * i + 7] != kind)
+            {
+                continue;
+            }
+            const size_t k = ordinal++;
+            const size_t length = u[2 * k + 1] - u[2 * k];
+            const size_t from = snap.unit_reuse[i];
+            lines += kind == 5;
+            paint[kind == 5] += length;
+            if (!from)
+            {
+                sent[kind == 5] += length;
+                continue;
+            }
+            CHECK(from <= old_units.length / 2);
+            CHECK(o[2 * from - 1] - o[2 * from - 2] == length &&
+                  !memcmp((const unsigned char *)was.data + o[2 * from - 2],
+                          (const unsigned char *)now.data + u[2 * k], length));
+            moved += kind == 5 && from != k + 1;
+        }
+        litryn_vector_destroy(&old_units);
+        litryn_vector_destroy(&new_units);
+    }
+    /* Most lines moved, each its last unit: of their text only the new paragraph's is sent, and
+     * besides it the moved pages' leads, which hold their lines' headers (their new places). */
+    CHECK(lines > 60 && moved * 2 > lines);
+    CHECK(sent[1] * 10 < paint[1] && (sent[0] + sent[1]) * 4 < paint[0] + paint[1]);
+    /* Pages, matched pages, pages whose records were taken, lines taken from the last display,
+     * those whose editing cells were, and those carried. */
+    size_t pages[6] = {0};
+    CHECK(reuse_tuple(t.s, "pageReuse", pages, 6) == 6);
+    CHECK(pages[3] * 2 > lines && pages[5] * 4 > pages[3] * 3);
+    /* The moved lines' inspection regions and editing cells are ranges of the last capture's,
+     * proved by their extents and line boxes: few are read one by one. */
+    litryn_inspection_view iv;
+    litryn_inspection_work iw;
+    litryn_native_edit_view ev;
+    CHECK(snap.inspection && litryn_native_inspection_get(snap.inspection, &iv, &iw) == LITRYN_OK &&
+          iv.checked_regions * 4 < iv.region_count);
+    CHECK(snap.interaction && litryn_native_edit_get(snap.interaction, &ev) == LITRYN_OK &&
+          ev.checked_cells * 4 < ev.count);
+    litryn_vector_destroy(&was);
+    litryn_vector_destroy(&now);
+    session_close(&t);
+    puts("PASS a paragraph inserted keeps every moved line's paint unit");
+    return true;
+}
+
+/* The first occurrence of text in bytes [from, end) of a whole output (which holds NULs), or
+ * NULL. */
+static const char *find(const litryn_vector *whole, const char *from, const char *text)
+{
+    const char *end = (const char *)whole->data + whole->length;
+    const size_t n = strlen(text);
+    for (const char *at = from; at && n <= (size_t)(end - at); ++at)
+    {
+        at = memchr(at, text[0], (size_t)(end - at) - n + 1);
+        if (!at || !memcmp(at, text, n))
+        {
+            return at;
+        }
+    }
+    return NULL;
+}
+
+/* Page p's paint in a whole output: its section's svg, or empty when the section paints none.
+ * Searched from `*from` (the output's start when NULL), left at page p's section, so a walk over
+ * ascending pages reads the output once. */
+static bool page_paint_from(const litryn_vector *whole, const char **from, size_t p,
+                            const unsigned char **at, size_t *n)
+{
+    char tag[48];
+    snprintf(tag, sizeof(tag), "<section data-page=\"%zu\"", p);
+    const char *section = find(whole, *from ? *from : (const char *)whole->data, tag);
+    CHECK(section);
+    *from = section;
+    const char *end = find(whole, section, "</section>");
+    const char *svg = find(whole, section, "<svg class=\"page\"");
+    CHECK(end);
+    *at = (const unsigned char *)(svg && svg < end ? svg : end);
+    *n = svg && svg < end ? (size_t)(find(whole, svg, "</svg>") - svg) : 0;
+    return true;
+}
+
+static bool page_paint(const litryn_vector *whole, size_t p, const unsigned char **at, size_t *n)
+{
+    const char *from = NULL;
+    return page_paint_from(whole, &from, p, at, n);
+}
+
+/* Each page's state word in a whole sections output's page table (PUBLISHING "Update
+ * transport"): 1 exact, 0 pending. */
+static bool page_states(const litryn_vector *whole, size_t pages, unsigned char *states)
+{
+    const unsigned char *b = whole->data;
+    size_t lengths[5] = {0};
+    CHECK(whole->length > 48);
+    for (size_t i = 0; i < 5; ++i)
+    {
+        for (size_t j = 0; j < 8; ++j)
+        {
+            lengths[i] = lengths[i] * 256 + b[8 + i * 8 + j];
+        }
+    }
+    const size_t at = 48 + lengths[0] + lengths[1] + lengths[2];
+    CHECK(at + 16 + 40 * pages + lengths[4] == whole->length);
+    for (size_t i = 0; i < pages; ++i)
+    {
+        for (size_t j = 0; j < 7; ++j)
+        {
+            CHECK(!b[at + 16 + 40 * i + j]);
+        }
+        states[i] = b[at + 16 + 40 * i + 7];
+    }
+    return true;
+}
+
+/* Pending pages (PUBLISHING "Pending pages"): a publication made exact up to a page paints those
+ * pages as the whole one does and leaves every later page with the paint it last had, marked
+ * pending, and made whole again it equals a cold open. The stopping session verifies every reused
+ * page and unit, and each stopped capture against a whole cold one. */
+static bool pending_pages_keep_their_paint(void)
+{
+    session t[2] = {0};
+    size_t n = (size_t)snprintf(source, CAP, "\\paginate(body){");
+    for (size_t p = 0; p < 120; ++p)
+    {
+        n += (size_t)snprintf(source + n, CAP - n,
+                              "Paragraph %zu of the body has enough words to wrap across several "
+                              "lines of its generated page, and then a few more words.\n\n",
+                              p);
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
+    for (size_t i = 0; i < 2; ++i)
+    {
+        t[i].native = session_native;
+        t[i].native.reuse_plans = true;
+        t[i].native.update_sections = true;
+        /* The always-whole session is the reference; the stopping one verifies. */
+        t[i].native.publication_reuse =
+            i ? LITRYN_PUBLICATION_REUSE_VERIFY : LITRYN_PUBLICATION_REUSE_ON;
+        t[i].native.retention_allocator = litryn_allocator_system();
+        t[i].policy = session_policy();
+        t[i].policy.native = &t[i].native;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t[i].memory), 8,
+                                                      &t[i].policy, source, n, NULL, 0, NULL,
+                                                      &t[i].s) == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(t[i].s, &t[i].report) == LITRYN_OK &&
+              t[i].report.phase == LITRYN_LIVE_READY);
+    }
+    litryn_vector last = {0};
+    litryn_live_snapshot snap;
+    CHECK(litryn_editor_session_snapshot(t[1].s, &snap) == LITRYN_OK &&
+          snapshot_whole(&snap, &last));
+    size_t pages = 0;
+    for (char tag[48]; snprintf(tag, sizeof(tag), "<section data-page=\"%zu\"", pages),
+                       find(&last, last.data, tag);
+         ++pages)
+    {
+    }
+    CHECK(pages >= 5);
+    const size_t exact = 2;
+    /* Each edit lengthens or shortens the first page, so every later page changes; a shortening
+     * one brings the text back to the last whole capture's, which it reads, so every page is
+     * taken whole from it and none is left pending. */
+    for (size_t e = 0; e < 5; ++e)
+    {
+        const bool whole_again = e == 4 || e % 2;
+        t[1].native.exact_pages = e < 4 ? exact : 0;
+        litryn_vector whole[2] = {0};
+        for (size_t i = 0; i < 2; ++i)
+        {
+            const size_t at = offset_of(t[i].s, "Paragraph 1 ");
+            static const char added[] =
+                "Added words that make the paragraph longer by more than two whole lines of "
+                "its page, so that every later line moves down and each later page changes. ";
+            const litryn_editor_source_change change =
+                e % 2 ? (litryn_editor_source_change){at - strlen(added), at, "", 0}
+                      : (litryn_editor_source_change){at, at, added, strlen(added)};
+            litryn_editor_command command = {.sequence = ++t[i].sequence,
+                                             .revision = t[i].report.revision,
+                                             .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                             .changes = &change,
+                                             .count = 1};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(t[i].s, &command, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+            CHECK(litryn_editor_session_prepare(t[i].s, &t[i].report) == LITRYN_OK &&
+                  t[i].report.phase == LITRYN_LIVE_READY && t[i].report.status == LITRYN_OK);
+            CHECK(litryn_editor_session_snapshot(t[i].s, &snap) == LITRYN_OK &&
+                  snapshot_whole(&snap, &whole[i]));
+        }
+        unsigned char states[64];
+        CHECK(pages <= sizeof(states) && page_states(&whole[1], pages, states));
+        size_t stale = 0; /* Pending pages whose last paint is not the whole one's. */
+        for (size_t p = 0; p < pages; ++p)
+        {
+            const unsigned char *a, *b, *was;
+            size_t an, bn, wasn;
+            CHECK(page_paint(&whole[0], p, &a, &an) && page_paint(&whole[1], p, &b, &bn) &&
+                  page_paint(&last, p, &was, &wasn));
+            CHECK(states[p] == (p < exact || whole_again));
+            if (p < exact || whole_again)
+            {
+                CHECK(an == bn && !memcmp(a, b, an));
+            }
+            else
+            {
+                CHECK(bn == wasn && !memcmp(b, was, bn));
+                stale += an != bn || memcmp(a, b, an);
+            }
+        }
+        CHECK(e || stale);
+        /* Made whole again: its facts equal a cold open's (its work counters are its own). */
+        CHECK(e < 4 || equals_cold(t[1].s, &t[1].report));
+        litryn_vector_destroy(&last);
+        last = whole[1];
+        litryn_vector_destroy(&whole[0]);
+    }
+    litryn_vector_destroy(&last);
+    session_close(&t[0]);
+    session_close(&t[1]);
+    puts("PASS pending pages keep their last paint; exact pages and the completed whole equal");
+    return true;
+}
+
+/* A pending page's exact lines (its decorations') are not the lines of the paint it keeps: here
+ * trust shortens its folio, so the running head is the page's first line where the kept paint
+ * has the folio's second. Completed with no edit, no line's text is copied from that paint. */
+static bool pending_pages_copy_no_line(void)
+{
+    static const char text[] =
+        "\\command(folio){ return doc.page_number() }\n"
+        "\\style(furniture, font-size: 12pt, composer: line)\n"
+        "\\artwork(editorial){\n"
+        " \\frame(folio, x: 1in, y: 8.5in, width: 3in, height: 0.5in, text-style: furniture){Page "
+        "\\folio}\n"
+        " \\frame(header, x: 1in, y: 0.5in, width: 5in, height: 0.5in, text-style: "
+        "furniture){Running head}\n"
+        "}\n"
+        "\\page(opening, width: 8in, height: 10in, decorations: [editorial]){\n"
+        "  \\frame(text, x: 1in, y: 2in, width: 6in, height: 4in)\n"
+        "}\n"
+        "\\page(continuation, width: 8in, height: 10in, decorations: [editorial])\n"
+        "\\story(article, through: [text]){The article's text.}\n";
+    session t[2] = {0};
+    for (size_t i = 0; i < 2; ++i)
+    {
+        t[i].native = session_native;
+        t[i].native.reuse_plans = true;
+        t[i].native.update_sections = true;
+        /* Glyph runs, as the editor paints, whose lines' text is copied where they moved. */
+        t[i].native.glyph_runs = true;
+        /* The always-whole session is the reference; the stopping one verifies every copy. */
+        t[i].native.publication_reuse =
+            i ? LITRYN_PUBLICATION_REUSE_VERIFY : LITRYN_PUBLICATION_REUSE_ON;
+        t[i].native.retention_allocator = litryn_allocator_system();
+        t[i].policy = session_policy();
+        t[i].policy.native = &t[i].native;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t[i].memory), 8,
+                                                      &t[i].policy, text, strlen(text), NULL, 0,
+                                                      NULL, &t[i].s) == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(t[i].s, &t[i].report) == LITRYN_OK &&
+              t[i].report.phase == LITRYN_LIVE_READY);
+    }
+    t[1].native.exact_pages = 1;
+    for (size_t i = 0; i < 2; ++i)
+    {
+        litryn_editor_command trust = {.sequence = ++t[i].sequence,
+                                       .revision = t[i].report.revision,
+                                       .kind = LITRYN_EDITOR_TRUST};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(t[i].s, &trust, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(t[i].s, &t[i].report) == LITRYN_OK &&
+              t[i].report.phase == LITRYN_LIVE_READY && t[i].report.status == LITRYN_OK);
+    }
+    litryn_live_snapshot snap;
+    litryn_vector whole[2] = {0};
+    unsigned char states[2];
+    CHECK(litryn_editor_session_snapshot(t[1].s, &snap) == LITRYN_OK &&
+          snapshot_whole(&snap, &whole[1]) && page_states(&whole[1], 2, states) && states[0] &&
+          !states[1]);
+    litryn_vector_destroy(&whole[1]);
+    t[1].native.exact_pages = 0;
+    CHECK(litryn_editor_session_prepare(t[1].s, &t[1].report) == LITRYN_OK &&
+          t[1].report.phase == LITRYN_LIVE_READY && t[1].report.status == LITRYN_OK);
+    for (size_t i = 0; i < 2; ++i)
+    {
+        CHECK(litryn_editor_session_snapshot(t[i].s, &snap) == LITRYN_OK &&
+              snapshot_whole(&snap, &whole[i]));
+    }
+    for (size_t p = 0; p < 2; ++p)
+    {
+        const unsigned char *a, *b;
+        size_t an, bn;
+        CHECK(page_paint(&whole[0], p, &a, &an) && page_paint(&whole[1], p, &b, &bn) && an == bn &&
+              !memcmp(a, b, an));
+    }
+    CHECK(page_states(&whole[1], 2, states) && states[0] && states[1]);
+    trust_sessions = true;
+    const bool cold = equals_cold(t[1].s, &t[1].report);
+    trust_sessions = false;
+    CHECK(cold);
+    litryn_vector_destroy(&whole[0]);
+    litryn_vector_destroy(&whole[1]);
+    session_close(&t[0]);
+    session_close(&t[1]);
+    puts("PASS a pending page's exact lines, trusted then completed, copy no line of its kept "
+         "paint");
+    return true;
+}
+
+/* Whether every picture each pending page's paint places (a <use> of its symbol) is defined in a
+ * whole sections output; `placed` counts the placements. */
+static bool pending_pictures_defined(const litryn_vector *whole, size_t pages, size_t exact,
+                                     size_t *placed)
+{
+    static const char use[] = " href=\"#litryn-image-";
+    for (size_t p = exact; p < pages; ++p)
+    {
+        char tag[48];
+        snprintf(tag, sizeof(tag), "<section data-page=\"%zu\"", p);
+        const char *at = find(whole, whole->data, tag);
+        CHECK(at);
+        const char *end = find(whole, at, "</section>");
+        CHECK(end);
+        while ((at = find(whole, at, use)) && at < end)
+        {
+            at += strlen(use) - strlen("litryn-image-");
+            char symbol[128] = "<symbol id=\"";
+            CHECK((size_t)(end - at) > 77 && at[77] == '"');
+            memcpy(symbol + strlen(symbol), at, 77);
+            CHECK(find(whole, whole->data, symbol));
+            ++*placed;
+        }
+    }
+    return true;
+}
+
+/* A pending page never paints less than it last did: a picture its kept paint places stays
+ * defined though no exact page places it any longer and its own line is pending, over several
+ * pending publications, until the publication is whole again (PUBLISHING "Pending pages"). */
+static bool pending_pages_keep_their_pictures(void)
+{
+    static unsigned char star[65536];
+    size_t star_length = 0;
+    CHECK(read_file("examples/resources/star.png", star, sizeof(star), &star_length));
+    static const char picture[] = "\\image(\"images/star.png\", width: 4mm)";
+    size_t n = (size_t)snprintf(source, CAP, "\\paginate(body){");
+    for (size_t p = 0; p < 120; ++p)
+    {
+        n += (size_t)snprintf(source + n, CAP - n,
+                              "Paragraph %zu of the body %s has enough words to wrap across "
+                              "several lines of its generated page, and then a few more words.\n\n",
+                              p, p == 0 || p == 100 ? picture : "");
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
+    session t = {0};
+    t.native = session_native;
+    t.native.reuse_plans = true;
+    t.native.update_sections = true;
+    t.native.publication_reuse = LITRYN_PUBLICATION_REUSE_VERIFY;
+    t.native.retention_allocator = litryn_allocator_system();
+    t.policy = session_policy();
+    t.policy.native = &t.native;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t.memory), 8, &t.policy,
+                                                  source, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
+    CHECK(litryn_editor_session_library_supply(t.s, "images/star.png", star, star_length) ==
+          LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+          t.report.phase == LITRYN_LIVE_READY && t.report.status == LITRYN_OK);
+    litryn_vector whole = {0};
+    litryn_live_snapshot snap;
+    CHECK(litryn_editor_session_snapshot(t.s, &snap) == LITRYN_OK && snapshot_whole(&snap, &whole));
+    size_t pages = 0;
+    for (char tag[48]; snprintf(tag, sizeof(tag), "<section data-page=\"%zu\"", pages),
+                       find(&whole, whole.data, tag);
+         ++pages)
+    {
+    }
+    const size_t exact = 2;
+    size_t placed = 0;
+    CHECK(pages >= 5 && pending_pictures_defined(&whole, pages, exact, &placed) && placed == 1);
+    litryn_vector_destroy(&whole);
+    /* Words added on the first page move every later line, leaving the later pages pending; then
+     * the first page's picture goes and more words come: every later page stays pending on the
+     * paint that places the second picture, whose line is pending too. */
+    for (size_t e = 0; e < 4; ++e)
+    {
+        t.native.exact_pages = e < 3 ? exact : 0;
+        const size_t at = offset_of(t.s, e == 1   ? picture
+                                         : e == 2 ? "Paragraph 2 "
+                                                  : "Paragraph 1 ");
+        static const char added[] = "Added words that make the paragraph longer by more than two "
+                                    "whole lines of its page, so that every later line moves. ";
+        const litryn_editor_source_change change =
+            e == 1 ? (litryn_editor_source_change){at, at + strlen(picture), "", 0}
+                   : (litryn_editor_source_change){at, at, added, strlen(added)};
+        litryn_editor_command command = {.sequence = ++t.sequence,
+                                         .revision = t.report.revision,
+                                         .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                         .changes = &change,
+                                         .count = 1};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(t.s, &command, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+              t.report.phase == LITRYN_LIVE_READY && t.report.status == LITRYN_OK);
+        CHECK(litryn_editor_session_snapshot(t.s, &snap) == LITRYN_OK &&
+              snapshot_whole(&snap, &whole));
+        unsigned char states[64];
+        CHECK(pages <= sizeof(states) && page_states(&whole, pages, states));
+        for (size_t p = 0; p < pages; ++p)
+        {
+            CHECK(states[p] == (p < exact || e == 3));
+        }
+        placed = 0;
+        CHECK(pending_pictures_defined(&whole, pages, e < 3 ? exact : pages, &placed));
+        CHECK(placed == (e < 3));
+        litryn_vector_destroy(&whole);
+    }
+    cold_files[0] = (cold_file){"images/star.png", star, star_length};
+    cold_file_count = 1;
+    CHECK(equals_cold(t.s, &t.report));
+    cold_file_count = 0;
+    session_close(&t);
+    puts("PASS a pending page's pictures stay defined while it keeps the paint placing them");
     return true;
 }
 
@@ -970,9 +1635,6 @@ static bool elsewhere_pages(void)
     }
     n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
     session t = {0};
-    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
-    t.memory.tracking = session_tracking[0];
-    t.memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
     t.native = session_native;
     t.native.reuse_plans = true;
     t.native.queries_elsewhere = true;
@@ -1034,6 +1696,118 @@ static bool elsewhere_pages(void)
     return true;
 }
 
+/* How the last publication took its edit (the snapshot's paragraphEdits): the count of stories
+ * that took it as their paragraph's, or SIZE_MAX when the snapshot says nothing. */
+static size_t paragraph_edits_taken(litryn_editor_session *s)
+{
+    litryn_live_snapshot snap;
+    litryn_vector whole = {0};
+    size_t taken = SIZE_MAX;
+    if (litryn_editor_session_snapshot(s, &snap) == LITRYN_OK && snap.html &&
+        snapshot_whole(&snap, &whole))
+    {
+        static const char key[] = "\"paragraphEdits\":[1,";
+        const char *html = whole.data;
+        for (size_t i = 0; i + sizeof(key) - 1 <= whole.length; ++i)
+        {
+            if (!memcmp(html + i, key, sizeof(key) - 1))
+            {
+                /* The outcome none, then taken. */
+                size_t j = i + sizeof(key) - 1;
+                while (j < whole.length && html[j] != ',')
+                    ++j;
+                taken = 0;
+                for (++j; j < whole.length && html[j] >= '0' && html[j] <= '9'; ++j)
+                    taken = taken * 10 + (size_t)(html[j] - '0');
+                break;
+            }
+        }
+    }
+    litryn_vector_destroy(&whole);
+    return taken;
+}
+
+/* The paragraph-local fast path's splices may fail at any allocation (LIVE_PUBLISHING "The
+ * paragraph-local fast path"): in a story set on a paginate's pages, a character typed into a
+ * paragraph is published with each allocation of that publication failing in turn. A failed
+ * publication leaks nothing and leaves what the next one starts from, which takes the next edit
+ * on the fast path again, equal to cold. */
+static bool splice_allocation_failures(void)
+{
+    static char text[8 * 1024];
+    size_t n = (size_t)snprintf(text, sizeof(text), "\\paginate(s){");
+    for (int p = 0; p < 12; ++p)
+    {
+        n += (size_t)snprintf(text + n, sizeof(text) - n,
+                              "Paragraph %d has enough words to wrap across several lines of the "
+                              "page, and then some more words so that it wraps again.\n\n",
+                              p);
+    }
+    n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
+    session t = {0};
+    t.native = session_native;
+    t.native.reuse_plans = true;
+    t.native.queries_elsewhere = true;
+    t.native.update_sections = true;
+    t.native.glyph_runs = true;
+    t.native.publication_reuse = LITRYN_PUBLICATION_REUSE_ON;
+    t.native.retention_allocator = litryn_allocator_system();
+    t.policy = session_policy();
+    t.policy.native = &t.native;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t.memory), 8, &t.policy,
+                                                  text, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+          t.report.phase == LITRYN_LIVE_READY);
+    /* The paragraph's first character, then its second: each a paragraph's edit. */
+    const size_t at = offset_of(t.s, "Paragraph 6 ") + 20;
+    CHECK(session_edit(&t, at, at, "x"));
+    CHECK(session_edit(&t, at + 1, at + 1, "y"));
+    CHECK(paragraph_edits_taken(t.s) == 1);
+    size_t sites = 0;
+    size_t fast = 0;
+    for (;; ++sites)
+    {
+        const litryn_editor_source_change typed = {at + 2, at + 2, "z", 1};
+        litryn_editor_command command = {.sequence = ++t.sequence,
+                                         .revision = t.report.revision,
+                                         .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                         .changes = &typed,
+                                         .count = 1};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(t.s, &command, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        t.memory.fail_on_attempt = t.memory.attempts + 1 + sites;
+        const size_t started = t.memory.attempts;
+        litryn_live_report report;
+        const litryn_result r = litryn_editor_session_prepare(t.s, &report);
+        const bool reached = t.memory.attempts >= started + 1 + sites;
+        t.memory.fail_on_attempt = 0;
+        CHECK(!t.memory.metadata_error);
+        if (!reached)
+        {
+            CHECK(r == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+            CHECK(paragraph_edits_taken(t.s) == 1);
+            break;
+        }
+        /* The publication after a failed one is exact. */
+        CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+              t.report.phase == LITRYN_LIVE_READY && t.report.status == LITRYN_OK);
+        CHECK(equals_cold(t.s, &t.report));
+        /* The character taken away is the paragraph's edit again: what the failed publication
+         * left is what the fast path starts from. */
+        CHECK(session_edit(&t, at + 2, at + 3, ""));
+        fast += paragraph_edits_taken(t.s) == 1;
+        CHECK(sites < 100000);
+    }
+    CHECK(sites > 100 && fast == sites);
+    session_close(&t);
+    CHECK(!t.memory.live_count && !t.memory.metadata_error);
+    printf("PASS a paragraph's edit: %zu allocation failures of its splices leave no leak, and the "
+           "next edit is the paragraph's, equal to cold\n",
+           sites);
+    return true;
+}
+
 /* Several stories with page reuse: a page is taken unchanged only when every story's records on
  * it are (pages_same). A cover carries two stories' frames, a body flows over several pages; each
  * story is edited in turn, then the cover's frames swap their paint order (no story's records
@@ -1059,9 +1833,6 @@ static bool several_stories_pages(void)
     }
     n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
     session t = {0};
-    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
-    t.memory.tracking = session_tracking[0];
-    t.memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
     t.native = session_native;
     t.native.reuse_plans = true;
     t.native.queries_elsewhere = true;
@@ -1776,7 +2547,7 @@ static bool running_heads_follow_edits(void)
         "\\style(for: \\heading(level: 1), numbering: \"Chapter {n}\", break-before: page)\n"
         "\\style(for: \\heading(level: 2), numbering: \"{1}.{n}\")\n"
         "\\artwork(head){\\frame(h,x:0.5in,y:0.1in,width:5in,height:0.4in){"
-        "\\page-number{}/\\page-count{}:\\ref(\\heading(level: 1), show: title)|"
+        "\\page-number()/\\page-count():\\ref(\\heading(level: 1), show: title)|"
         "\\ref(\\heading(level: 2), which: first, show: title)|\\ref(\\heading(level: 1))|"
         "\\ref(\\heading(level: 2), which: last, show: number)}}\n"
         "\\paginate(book){Opening words before any heading.\n\n"
@@ -1825,7 +2596,7 @@ static bool running_heads_by_owner(void)
     static const char text[] =
         "\\document(width:6in,height:5in)\n"
         "\\style(new-page, break-before: page)\n"
-        "\\artwork(head){\\frame(h,x:0.5in,y:0.1in,width:5in,height:0.4in){\\page-number{}:"
+        "\\artwork(head){\\frame(h,x:0.5in,y:0.1in,width:5in,height:0.4in){\\page-number():"
         "\\ref(\\heading(level: 1), show: title)|\\ref(\\heading, which: first, show: title)|"
         "\\ref(\\heading(level: 1), from: notes, show: title)}}\n"
         "\\artwork(title-head){\\frame(h,x:0.5in,y:0.1in,width:5in,height:0.4in){\\body}}\n"
@@ -1882,11 +2653,13 @@ static bool reference_shows(void)
     "Below the weir the river widens and slows, and the path keeps to the higher ground.\n\n"
 
 /* Page references' fixture (LANGUAGE §12): a paragraph of refs references to a heading after
- * paragraphs paragraphs, on A6 pages numbered in arabic or roman. */
+ * paragraphs paragraphs, on A6 pages numbered in arabic or roman; no keep moves a line, so the
+ * heading's page is the lines' count. */
 static size_t settle_text(char *out, size_t cap, unsigned refs, unsigned paragraphs, bool roman)
 {
-    size_t n = (size_t)snprintf(out, cap, "\\document(size: a6)\n\\paginate(body%s){\nSee",
-                                roman ? ", numbering: roman" : "");
+    size_t n = (size_t)snprintf(
+        out, cap, "\\document(size: a6, orphans: 0, widows: 0)\n\\paginate(body%s){\nSee",
+        roman ? ", numbering: roman" : "");
     for (unsigned i = 0; i < refs && n < cap; ++i)
     {
         n += (size_t)snprintf(out + n, cap - n, " \\ref(late, show: page)");
@@ -1908,7 +2681,7 @@ static size_t settle_text(char *out, size_t cap, unsigned refs, unsigned paragra
 static bool page_references_settle(void)
 {
     static char text[16384];
-    size_t n = settle_text(text, sizeof(text), 60, 62, false);
+    size_t n = settle_text(text, sizeof(text), 60, 60, false);
     CHECK(n);
     session t;
     CHECK(session_open(&t, text, n, true, 0));
@@ -1952,7 +2725,7 @@ static bool page_references_settle(void)
               facts_contain(&t, "Middle: page 4 of 4"));
         CHECK(proof_equals_cold(t.s, &t.report));
         session_close(&t);
-        n = settle_text(text, sizeof(text), 60, 62, false);
+        n = settle_text(text, sizeof(text), 60, 60, false);
     }
     /* Contents page numbers (LANGUAGE §12): each entry's page, after a tab, settles with the
      * rest; an edit that moves a heading renumbers its entry, as cold. */
@@ -1977,7 +2750,7 @@ static bool page_references_settle(void)
         CHECK(facts_contain(&t, "Weir\t2") && facts_contain(&t, "Ford\t4"));
         CHECK(proof_equals_cold(t.s, &t.report));
         session_close(&t);
-        n = settle_text(text, sizeof(text), 60, 62, false);
+        n = settle_text(text, sizeof(text), 60, 60, false);
     }
     /* A list of tables (LANGUAGE §8), in a story of its own: each table by its number and
      * caption, with the page of its first line (its caption above, or its first row), settled the
@@ -2007,7 +2780,7 @@ static bool page_references_settle(void)
         CHECK(facts_contain(&t, "Table 1 Weirs\t2") && facts_contain(&t, "Table 2\t4"));
         CHECK(proof_equals_cold(t.s, &t.report));
         session_close(&t);
-        n = settle_text(text, sizeof(text), 60, 62, false);
+        n = settle_text(text, sizeof(text), 60, 60, false);
     }
     static const char plain[] = "\\paginate(p){No page is named here.}\n";
     CHECK(session_open(&t, plain, sizeof(plain) - 1, true, 0));
@@ -2018,10 +2791,6 @@ static bool page_references_settle(void)
     session pair[2] = {0};
     for (size_t i = 0; i < 2; ++i)
     {
-        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
-        pair[i].memory.tracking = session_tracking[i];
-        pair[i].memory.tracking_capacity =
-            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         pair[i].native = session_native;
         pair[i].native.reuse_plans = true;
         pair[i].native.update_sections = true;
@@ -2092,7 +2861,7 @@ static bool page_references_settle(void)
     double medians[2] = {0};
     for (size_t v = 0; v < 2; ++v)
     {
-        n = settle_text(text, sizeof(text), 60, 62, false);
+        n = settle_text(text, sizeof(text), 60, 60, false);
         for (char *at_show = strstr(text, ", show: page"); v && at_show;
              at_show = strstr(at_show, ", show: page"))
         {
@@ -2135,7 +2904,7 @@ static bool page_references_settle(void)
            medians[0], medians[1]);
 
     /* Roman numbers: read as ix the references set the heading on page x, read as x on page ix. */
-    n = settle_text(text, sizeof(text), 76, 56, true);
+    n = settle_text(text, sizeof(text), 60, 55, true);
     CHECK(n);
     test_allocator_state memory = {0};
     litryn_live_policy policy = session_policy();
@@ -2168,10 +2937,6 @@ static bool pair_equal(const char *text, size_t n, const pair_edit *edits, size_
     session pair[2] = {0};
     for (size_t i = 0; i < 2; ++i)
     {
-        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
-        pair[i].memory.tracking = session_tracking[i];
-        pair[i].memory.tracking_capacity =
-            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         pair[i].native = session_native;
         pair[i].native.reuse_plans = true;
         pair[i].native.update_sections = true;
@@ -2403,10 +3168,6 @@ static bool paragraph_boxes_invalidate(void)
     session pair[2] = {0};
     for (size_t i = 0; i < 2; ++i)
     {
-        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
-        pair[i].memory.tracking = session_tracking[i];
-        pair[i].memory.tracking_capacity =
-            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         pair[i].native = session_native;
         pair[i].native.reuse_plans = true;
         pair[i].native.update_sections = true;
@@ -2669,7 +3430,7 @@ static bool paginate_opening_tops(void)
             snprintf(text, sizeof(text),
                      "\\style(base,leading:26pt,space-before:3pt,space-after:0pt,composer:line)\n"
                      "\\paginate(t,width:8in,height:2.5in,margin:0.5in,columns:%u,gutter:0.5in){"
-                     "\\block(base){A\\newline{}A\\newline{}A\\newline{}A}\n"
+                     "\\block(base){A\\newline()A\\newline()A\\newline()A}\n"
                      "\n"
                      "\\block(base){E}}\n",
                      columns);
@@ -2757,19 +3518,19 @@ static bool balanced_columns_follow_edits(void)
         "\\style(base,leading:18pt,space-before:0pt,space-after:0pt,composer:line)\n"
         "\\paginate(a,width:3in,height:2.1in,margin:0.25in,columns:2,gutter:0.2in,"
         "column-balance:true){"
-        "\\block(base){A\\newline{}B\\newline{}C\\newline{}D\\newline{}E\\newline{}F\\newline{}"
-        "G\\newline{}H\\newline{}I\\newline{}J\\newline{}K\\newline{}L\\newline{}"
-        "M\\newline{}N\\newline{}O\\newline{}P}}\n";
+        "\\block(base){A\\newline()B\\newline()C\\newline()D\\newline()E\\newline()F\\newline()"
+        "G\\newline()H\\newline()I\\newline()J\\newline()K\\newline()L\\newline()"
+        "M\\newline()N\\newline()O\\newline()P}}\n";
     session t;
     CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
     CHECK(equals_cold(t.s, &t.report));
     CHECK(proof_equals_cold(t.s, &t.report));
 
-    static const char twelve[] = "\\newline{}X\\newline{}X\\newline{}X\\newline{}X\\newline{}X"
-                                 "\\newline{}X\\newline{}X\\newline{}X\\newline{}X\\newline{}X"
-                                 "\\newline{}X\\newline{}X";
+    static const char twelve[] = "\\newline()X\\newline()X\\newline()X\\newline()X\\newline()X"
+                                 "\\newline()X\\newline()X\\newline()X\\newline()X\\newline()X"
+                                 "\\newline()X\\newline()X";
     char grown[256];
-    snprintf(grown, sizeof(grown), "\\newline{}Q%s", twelve);
+    snprintf(grown, sizeof(grown), "\\newline()Q%s", twelve);
 
     static const struct
     {
@@ -2778,9 +3539,9 @@ static bool balanced_columns_follow_edits(void)
     } steps[] = {{NULL, NULL, 2, 2, 2},
                  {"column-balance:true", "column-balance:false", 4, 0, 2},
                  {"column-balance:false", "column-balance:true", 2, 2, 2},
-                 {"\\newline{}P", "\\newline{}P\\newline{}Q", 3, 2, 2},
-                 {"\\newline{}Q", NULL, 3, 2, 3},
-                 {NULL, "\\newline{}Q", 3, 2, 2},
+                 {"\\newline()P", "\\newline()P\\newline()Q", 3, 2, 2},
+                 {"\\newline()Q", NULL, 3, 2, 3},
+                 {NULL, "\\newline()Q", 3, 2, 2},
                  {",column-balance:true", "", 5, 0, 2}};
 
     for (size_t k = 0; k < sizeof(steps) / sizeof(*steps); ++k)
@@ -2906,26 +3667,26 @@ static bool lane_points(session *t)
  * to, two rows, the last line split again on a second page; a line more makes 3 and 3; three lanes
  * fit two lines each, the first two lanes left of the body's middle; fifteen lines more fill the
  * first page's lanes to its end and continue, split again, on a second; taking them away and the
- * split off gives one column of lines over two pages. Points land on the lane holding them; every
- * publication equals a cold one, its proof included. */
+ * split off gives one column of lines over two pages, no keep moving a line. Points land on the
+ * lane holding them; every publication equals a cold one, its proof included. */
 static bool split_lanes_follow_edits(void)
 {
     static const char text[] =
         "\\style(base,leading:18pt,space-before:0pt,space-after:0pt,composer:line,split:2,"
-        "split-gutter:0.2in)\n"
+        "split-gutter:0.2in,orphans:0,widows:0)\n"
         "\\style(lead,leading:18pt,space-before:0pt,space-after:0pt,composer:line)\n"
         "\\paginate(a,width:3in,height:2.1in,margin:0.25in){\\block(lead){Lead}\n\n"
-        "\\block(base){A\\newline{}B\\newline{}C\\newline{}D\\newline{}E}}\n";
+        "\\block(base){A\\newline()B\\newline()C\\newline()D\\newline()E}}\n";
     session t;
     CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
     CHECK(equals_cold(t.s, &t.report));
     CHECK(proof_equals_cold(t.s, &t.report));
     CHECK(lane_points(&t));
-    static const char twelve[] = "\\newline{}X\\newline{}X\\newline{}X\\newline{}X\\newline{}X"
-                                 "\\newline{}X\\newline{}X\\newline{}X\\newline{}X\\newline{}X"
-                                 "\\newline{}X\\newline{}X";
+    static const char twelve[] = "\\newline()X\\newline()X\\newline()X\\newline()X\\newline()X"
+                                 "\\newline()X\\newline()X\\newline()X\\newline()X\\newline()X"
+                                 "\\newline()X\\newline()X";
     char grown[256];
-    snprintf(grown, sizeof(grown), "\\newline{}F%s\\newline{}X\\newline{}X\\newline{}X", twelve);
+    snprintf(grown, sizeof(grown), "\\newline()F%s\\newline()X\\newline()X\\newline()X", twelve);
 
     static const struct
     {
@@ -2933,16 +3694,16 @@ static bool split_lanes_follow_edits(void)
         size_t first, later, pages, page_first, page_later;
     } steps[] = {{NULL, NULL, 4, 2, 1, 0, 0},
                  /* The lead grows a line: the kept band moves down a line. */
-                 {"{Lead}", "{Lead\\newline{}More}", 5, 2, 1, 0, 0},
+                 {"{Lead}", "{Lead\\newline()More}", 5, 2, 1, 0, 0},
                  /* Two more: the band no longer fits and fills the page's foot, two rows. */
-                 {"More}", "More\\newline{}M\\newline{}M}", 1, 0, 2, 6, 2},
-                 {"{Lead\\newline{}More\\newline{}M\\newline{}M}", "{Lead}", 4, 2, 1, 0, 0},
-                 {"D\\newline{}E", "D\\newline{}DE\\newline{}F", 4, 3, 1, 0, 0},
+                 {"More}", "More\\newline()M\\newline()M}", 1, 0, 2, 6, 2},
+                 {"{Lead\\newline()More\\newline()M\\newline()M}", "{Lead}", 4, 2, 1, 0, 0},
+                 {"D\\newline()E", "D\\newline()DE\\newline()F", 4, 3, 1, 0, 0},
                  {"split:2", "split:3", 5, 2, 1, 0, 0},
-                 {"\\newline{}F", NULL, 4, 2, 2, 11, 5},
-                 {NULL, "\\newline{}F", 5, 2, 1, 0, 0},
+                 {"\\newline()F", NULL, 4, 2, 2, 11, 5},
+                 {NULL, "\\newline()F", 5, 2, 1, 0, 0},
                  {",split:3", "", 1, 0, 2, 6, 0},
-                 {"\\newline{}F", "\\newline{}F\\newline{}G", 2, 0, 2, 6, 0}};
+                 {"\\newline()F", "\\newline()F\\newline()G", 2, 0, 2, 6, 0}};
 
     for (size_t k = 0; k < sizeof(steps) / sizeof(*steps); ++k)
     {
@@ -3010,12 +3771,12 @@ static bool many_columns(void)
     static const char text[] =
         "\\style(base,leading:12pt,space-before:0pt,space-after:0pt,composer:line)\n"
         "\\paginate(a,width:44in,height:3in,margin:0.25in,columns:40,gutter:0.1in){"
-        "\\block(base,span:20){Wide}\n\n\\block(base){A\\newline{}B}}\n"
+        "\\block(base,span:20){Wide}\n\n\\block(base){A\\newline()B}}\n"
         "\\paginate(b,width:20in,height:3in,margin:0.25in){"
-        "\\block(base,split:20,split-gutter:0.05in){1\\newline{}2\\newline{}3\\newline{}"
-        "4\\newline{}5\\newline{}6\\newline{}7\\newline{}8\\newline{}9\\newline{}10\\newline{}"
-        "11\\newline{}12\\newline{}13\\newline{}14\\newline{}15\\newline{}16\\newline{}"
-        "17\\newline{}18\\newline{}19\\newline{}20}}\n";
+        "\\block(base,split:20,split-gutter:0.05in){1\\newline()2\\newline()3\\newline()"
+        "4\\newline()5\\newline()6\\newline()7\\newline()8\\newline()9\\newline()10\\newline()"
+        "11\\newline()12\\newline()13\\newline()14\\newline()15\\newline()16\\newline()"
+        "17\\newline()18\\newline()19\\newline()20}}\n";
     session t;
     CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
     CHECK(equals_cold(t.s, &t.report));
@@ -3087,16 +3848,17 @@ static bool span_points(session *t)
  * four more lines; the lead's band balances two and two above the span and the rest fill the band
  * below. A lead line more balances three and two; a second line in the span leaves the band below
  * one row and two lines go to a second page; taken away and the span made plain, the lines fill
- * the columns. Every publication equals a cold one, its proof included; points land on the
- * region holding them. */
+ * the columns, no keep moving a line. Every publication equals a cold one, its proof included;
+ * points land on the region holding them. */
 static bool span_bands_follow_edits(void)
 {
     static const char text[] =
-        "\\style(base,leading:18pt,space-before:0pt,space-after:0pt,composer:line)\n"
+        "\\style(base,leading:18pt,space-before:0pt,space-after:0pt,composer:line,orphans:0,"
+        "widows:0)\n"
         "\\style(wide,base:base,span:all)\n"
         "\\paginate(a,width:3in,height:2.1in,margin:0.25in,columns:2,gutter:0.2in){"
-        "\\block(base){L\\newline{}L\\newline{}L\\newline{}L}\n\n\\block(wide){Span}\n\n"
-        "\\block(base){M\\newline{}M\\newline{}M\\newline{}M}}\n";
+        "\\block(base){L\\newline()L\\newline()L\\newline()L}\n\n\\block(wide){Span}\n\n"
+        "\\block(base){M\\newline()M\\newline()M\\newline()M}}\n";
     session t;
     CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
     CHECK(equals_cold(t.s, &t.report));
@@ -3108,9 +3870,9 @@ static bool span_bands_follow_edits(void)
         const char *from, *to;
         size_t first, later, pages, page_first, page_later;
     } steps[] = {{NULL, NULL, 6, 3, 1, 0, 0},
-                 {"L}", "L\\newline{}L}", 6, 4, 1, 0, 0},
-                 {"{Span}", "{Span\\newline{}Two}", 2, 0, 2, 6, 3},
-                 {"{Span\\newline{}Two}", "{Span}", 6, 4, 1, 0, 0},
+                 {"L}", "L\\newline()L}", 6, 4, 1, 0, 0},
+                 {"{Span}", "{Span\\newline()Two}", 2, 0, 2, 6, 3},
+                 {"{Span\\newline()Two}", "{Span}", 6, 4, 1, 0, 0},
                  {"\\block(wide){Span}", "\\block(base){Span}", 6, 4, 1, 0, 0},
                  {"\\block(base){Span}", "\\block(wide){Span}", 6, 4, 1, 0, 0}};
 
@@ -3153,8 +3915,8 @@ static bool span_chapters_follow_edits(void)
         "\\style(chapter,base:base,span:all,break-before:page,leading:24pt,space-before:12pt,"
         "space-after:6pt)\n"
         "\\paginate(a,width:3in,height:2.1in,margin:0.25in,columns:2,gutter:0.2in){"
-        "\\block(chapter){One}\n\n\\block(base){L\\newline{}L\\newline{}L}\n\n"
-        "\\block(chapter){Two}\n\n\\block(base){M\\newline{}M\\newline{}M}}\n";
+        "\\block(chapter){One}\n\n\\block(base){L\\newline()L\\newline()L}\n\n"
+        "\\block(chapter){Two}\n\n\\block(base){M\\newline()M\\newline()M}}\n";
     session t;
     CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
     CHECK(equals_cold(t.s, &t.report));
@@ -3165,11 +3927,11 @@ static bool span_chapters_follow_edits(void)
         const char *from, *to;
         size_t first, later, pages; /* On the first page. */
     } steps[] = {{NULL, NULL, 3, 1, 2},
-                 {"L}", "L\\newline{}L\\newline{}L}", 4, 2, 2},
-                 {"{Two}", "{Two\\newline{}Again}", 4, 2, 2},
+                 {"L}", "L\\newline()L\\newline()L}", 4, 2, 2},
+                 {"{Two}", "{Two\\newline()Again}", 4, 2, 2},
                  {"break-before:page,", "", 4, 2, 2},
                  {"space-before:12pt,", "break-before:page,space-before:12pt,", 4, 2, 2},
-                 {"{Two\\newline{}Again}", "{Two}", 4, 2, 2}};
+                 {"{Two\\newline()Again}", "{Two}", 4, 2, 2}};
 
     for (size_t k = 0; k < sizeof(steps) / sizeof(*steps); ++k)
     {
@@ -3276,6 +4038,358 @@ static bool breaks_end_keeps(void)
     return true;
 }
 
+/* \\break under edits (LANGUAGE "\\break"): written between paragraphs or inside one, of each kind
+ * a two-column paginate takes, alone or beside a style's own break-before, and removed, each
+ * publication equal to a cold compile with its proof; the page and column counts say where the
+ * next paragraph starts. */
+static bool break_atoms_follow_edits(void)
+{
+    static const char text[] =
+        "\\style(base,leading:18pt,space-before:0pt,space-after:0pt,composer:line)\n"
+        "\\style(opener,base:base,break-before:page)\n"
+        "\\paginate(a,width:4in,height:2in,margin:0.25in,columns:2,gutter:0.25in){"
+        "\\block(base){One.}\n\n\\block(base){Two three.}\n\n\\block(base){Four.}}\n";
+    session t;
+    CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
+    CHECK(equals_cold(t.s, &t.report));
+
+    static const struct
+    {
+        const char *from, *to;
+        size_t first, later, pages; /* Lines in the first page's columns, and the page count. */
+    } steps[] = {
+        {NULL, NULL, 3, 0, 1},
+        {"\\block(base){Two", "\\break(column)\n\n\\block(base){Two", 1, 2, 1},
+        {"\\break(column)", "\\break(page)", 1, 0, 2},
+        {"\\break(page)", "\\break", 1, 0, 2},
+        {"\\break\n\n", "", 3, 0, 1},
+        {"{Two three.}", "{Two \\break(column) three.}", 2, 2, 1},
+        {"\\break(column) ", "\\break(frame) ", 2, 0, 2},
+        {"\\block(base){Four", "\\block(opener){Four", 2, 0, 3},
+        {"\\break(frame) ", "", 2, 0, 2},
+    };
+
+    for (size_t k = 0; k < sizeof(steps) / sizeof(*steps); ++k)
+    {
+        if (steps[k].from)
+        {
+            const size_t at = offset_of(t.s, steps[k].from);
+            CHECK(at != SIZE_MAX && session_edit(&t, at, at + strlen(steps[k].from), steps[k].to));
+            CHECK(proof_equals_cold(t.s, &t.report));
+        }
+        size_t first = 0, later = 0, pages = 0;
+        CHECK(page_columns(&t, 0, &first, &later, &pages));
+        if (first != steps[k].first || later != steps[k].later || pages != steps[k].pages)
+            fprintf(stderr, "break step %zu: %zu and %zu lines on the first of %zu\n", k, first,
+                    later, pages);
+        CHECK(first == steps[k].first && later == steps[k].later && pages == steps[k].pages);
+    }
+    session_close(&t);
+    puts("PASS \\break under edits: a column, page and frame break between paragraphs and inside "
+         "one, beside a style's break, and removed; equal to cold");
+    return true;
+}
+
+/* A page's lines in order: each one's left edge, its cells, and whether its last cell is generated
+ * (an automatic hyphen). */
+typedef struct
+{
+    litryn_i64 left;
+    size_t cells;
+    bool hyphen;
+} page_line;
+
+static bool page_lines(session *t, size_t page, page_line *lines, size_t capacity, size_t *count)
+{
+    litryn_live_snapshot snap;
+    litryn_inspection_view v;
+    litryn_inspection_work w;
+    CHECK(litryn_editor_session_snapshot(t->s, &snap) == LITRYN_OK && snap.inspection &&
+          litryn_native_inspection_get(snap.inspection, &v, &w) == LITRYN_OK);
+    size_t n = 0, line = SIZE_MAX;
+    for (size_t i = 0; i < v.region_count; ++i)
+    {
+        litryn_inspection_region r;
+        CHECK(litryn_native_inspection_region(snap.inspection, i, &r) == LITRYN_OK);
+        if (r.page != page || r.kind != LITRYN_INSPECTION_CELL)
+            continue;
+        if (r.line != line)
+        {
+            CHECK(n < capacity);
+            line = r.line;
+            lines[n++] = (page_line){.left = r.left};
+        }
+        ++lines[n - 1].cells;
+        lines[n - 1].hyphen = r.layout_generated;
+    }
+    *count = n;
+    return true;
+}
+
+/* `balance-lines` (LANGUAGE §6) under edits: a heading's built-in look balances its two lines, so
+ * its first stands short; written false, the first line fills and one word stands on the second.
+ * Balanced, a heading whose two lines unbalanced end at a hyphen moves the word whole; a one-line
+ * heading is unchanged. Each publication equal to cold, its proof included. */
+static bool balanced_lines_follow_edits(void)
+{
+    static const char text[] = "\\paginate(a,width:3in,height:3in,margin:0.25in){"
+                               "\\heading{Notes for Visiting Skippers}\n\nShort.}\n";
+    session t;
+    CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
+    CHECK(equals_cold(t.s, &t.report));
+
+    static const struct
+    {
+        const char *from, *to;
+        size_t lines, first; /* The heading's lines, and its first line's cells. */
+    } steps[] = {
+        {NULL, NULL, 2, 9},
+        {"\\heading{", "\\heading(balance-lines: false){", 2, 18},
+        {"(balance-lines: false)", "", 2, 9},
+        {"Visiting Skippers", "Skippers", 2, 9},
+        {"\\heading{", "\\heading(balance-lines: false){", 2, 15},
+        {"Skippers}", "Ships}", 1, 15},
+        {"(balance-lines: false)", "", 1, 15},
+    };
+
+    for (size_t k = 0; k < sizeof(steps) / sizeof(*steps); ++k)
+    {
+        if (steps[k].from)
+        {
+            const size_t at = offset_of(t.s, steps[k].from);
+            CHECK(at != SIZE_MAX && session_edit(&t, at, at + strlen(steps[k].from), steps[k].to));
+            CHECK(proof_equals_cold(t.s, &t.report));
+        }
+        page_line lines[16];
+        size_t n = 0;
+        CHECK(page_lines(&t, 0, lines, 16, &n));
+        if (n != steps[k].lines + 1 || lines[0].cells != steps[k].first)
+            fprintf(stderr, "balance step %zu: %zu lines, the first of %zu cells\n", k, n,
+                    lines[0].cells);
+        CHECK(n == steps[k].lines + 1 && lines[0].cells == steps[k].first);
+    }
+    session_close(&t);
+    puts("PASS balance-lines under edits: a heading's two lines balanced by its built-in look, "
+         "unbalanced written false, a one-line heading unchanged; equal to cold");
+    return true;
+}
+
+/* Orphans and widows are 2 unless written (LANGUAGE §6), under edits: a paragraph that would leave
+ * one line at a column's foot opens the next column; `orphans: 0` lets that line stay, `orphans: 2`
+ * written is the default. A three-line paragraph after one line would leave one line alone at the
+ * next column's top: it opens that column whole, and `widows: 0` lets the line go on alone. Each
+ * publication equal to cold, its proof included. */
+static bool orphans_and_widows_default(void)
+{
+    static const char text[] =
+        "\\style(base,leading:18pt,space-before:0pt,space-after:0pt)\n"
+        "\\paginate(a,width:4in,height:1.4in,margin:0.25in,columns:2,gutter:0.25in){"
+        "\\block(base){One.}\n\n\\block(base){Two.}\n\n\\block(base){Three three three three "
+        "three three three three three.}}\n";
+    session t;
+    CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
+    CHECK(equals_cold(t.s, &t.report));
+
+    static const struct
+    {
+        const char *from, *to;
+        size_t first, later;
+    } steps[] = {
+        {NULL, NULL, 2, 3},
+        {"space-after:0pt)", "space-after:0pt,orphans:0)", 3, 2},
+        {"orphans:0", "orphans:2", 2, 3},
+        {"\\block(base){Two.}\n\n", "", 1, 3},
+        {"orphans:2", "widows:0", 3, 1},
+        {",widows:0", "", 1, 3},
+    };
+
+    for (size_t k = 0; k < sizeof(steps) / sizeof(*steps); ++k)
+    {
+        if (steps[k].from)
+        {
+            const size_t at = offset_of(t.s, steps[k].from);
+            CHECK(at != SIZE_MAX && session_edit(&t, at, at + strlen(steps[k].from), steps[k].to));
+            CHECK(proof_equals_cold(t.s, &t.report));
+        }
+        size_t first = 0, later = 0, pages = 0;
+        CHECK(page_columns(&t, 0, &first, &later, &pages));
+        if (first != steps[k].first || later != steps[k].later)
+            fprintf(stderr, "orphans step %zu: %zu and %zu lines\n", k, first, later);
+        CHECK(first == steps[k].first && later == steps[k].later);
+    }
+    session_close(&t);
+    puts("PASS orphans and widows 2 unless written, 0 turning them off, under edits; equal to "
+         "cold");
+    return true;
+}
+
+#define TIDE_TEXT \
+    "The tide tables for the year are pinned beside the harbour office door, and every " \
+    "skipper is expected to consult them before sailing. The flood reaches the outer bar " \
+    "nearly an hour before it reaches the inner quay, so a vessel leaving on the ebb must " \
+    "allow for the difference. "
+
+/* A widow takes lines from the column before it (LANGUAGE §6), never moving its paragraph: two
+ * columns six lines high, a one-line paragraph and a long one. The long one starts beside the
+ * first, its last line alone on the third page's top until the second page's last column ends a
+ * line early, so it has two; `widows: 0` lets the line stand alone, and the default takes the
+ * line again. One-line frames and a path keep no orphans or widows: each holds its line, nothing
+ * overset. Each publication equal to cold, its proof included. */
+static bool widows_end_a_column_early(void)
+{
+    static const char text[] = "\\document(orphans:2)\n"
+                               "\\paginate(a,width:4in,height:1.6in,margin:0.2in,columns:2){Short "
+                               "one.\n\n" TIDE_TEXT TIDE_TEXT "}\n";
+    session t;
+    CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
+    CHECK(equals_cold(t.s, &t.report));
+    CHECK(proof_equals_cold(t.s, &t.report));
+
+    static const struct
+    {
+        const char *from, *to;
+        size_t pages, first[3], later[3];
+    } steps[] = {
+        {NULL, NULL, 3, {5, 6, 2}, {6, 5, 0}},
+        {"orphans:2)", "orphans:2,widows:0)", 3, {5, 6, 1}, {6, 6, 0}},
+        {",widows:0", "", 3, {5, 6, 2}, {6, 5, 0}},
+    };
+
+    for (size_t k = 0; k < sizeof(steps) / sizeof(*steps); ++k)
+    {
+        if (steps[k].from)
+        {
+            const size_t at = offset_of(t.s, steps[k].from);
+            CHECK(at != SIZE_MAX && session_edit(&t, at, at + strlen(steps[k].from), steps[k].to));
+            CHECK(proof_equals_cold(t.s, &t.report));
+        }
+        for (size_t page = 0; page < steps[k].pages; ++page)
+        {
+            size_t first = 0, later = 0, pages = 0;
+            CHECK(page_columns(&t, page, &first, &later, &pages));
+            if (pages != steps[k].pages || first != steps[k].first[page] ||
+                later != steps[k].later[page])
+                fprintf(stderr, "widows step %zu page %zu of %zu: %zu and %zu lines\n", k, page,
+                        pages, first, later);
+            CHECK(pages == steps[k].pages && first == steps[k].first[page] &&
+                  later == steps[k].later[page]);
+        }
+    }
+    session_close(&t);
+
+    /* Three frames a line high, a path and a frame, through which one story runs: placed as with no
+     * keeps at all, a line in each small frame and on the path. */
+#define SMALL(keeps) \
+    keeps "\\page(p,width:4in,height:6in){\\frame(a,x:0.5in,y:0.5in,width:3in,height:0.2in)" \
+          "\\frame(b,x:0.5in,y:1in,width:3in,height:0.2in)" \
+          "\\frame(c,x:0.5in,y:1.5in,width:3in,height:0.2in)" \
+          "\\frame(d,x:0.5in,y:2in,along:\\ellipse(width:3in,height:1.5in))" \
+          "\\frame(e,x:0.5in,y:4in,width:3in,height:1.5in)}\n" \
+          "\\story(s,through:[a,b,c,d,e]){" TIDE_TEXT "}\n"
+    static const char small[] = SMALL(""), none[] = SMALL("\\document(orphans:0,widows:0)\n");
+#undef SMALL
+    page_line kept[32], bare[32];
+    size_t n = 0, m = 0;
+    CHECK(session_open(&t, small, sizeof(small) - 1, true, 0));
+    CHECK(equals_cold(t.s, &t.report));
+    CHECK(page_lines(&t, 0, kept, 32, &n));
+    session_close(&t);
+    CHECK(session_open(&t, none, sizeof(none) - 1, true, 0));
+    CHECK(page_lines(&t, 0, bare, 32, &m));
+    session_close(&t);
+    if (n != m || n < 4)
+        fprintf(stderr, "small frames: %zu lines, %zu with no keeps\n", n, m);
+    CHECK(n == m && n >= 4);
+    for (size_t i = 0; i < n; ++i)
+    {
+        CHECK(kept[i].left == bare[i].left && kept[i].cells == bare[i].cells &&
+              kept[i].hyphen == bare[i].hyphen);
+    }
+    puts("PASS widows take a line from the column before, never moving the paragraph; frames and "
+         "paths too small for a keep each hold their line; equal to cold");
+    return true;
+}
+
+#undef TIDE_TEXT
+
+#define ACROSS_TEXT \
+    "Navigational considerations surrounding intertidal anchorages necessitate extraordinary " \
+    "circumspection; harbourmasters' recommendations, notwithstanding contemporary " \
+    "instrumentation, emphasise unquestionable responsibilities concerning approaching vessels, " \
+    "particularly throughout unpredictable meteorological circumstances, when established " \
+    "characteristically conservative procedures become indispensable."
+
+/* Whether page `page`'s first column ends at an automatic hyphen, and its lines there. */
+static bool first_column_hyphen(session *t, size_t page, bool *hyphen, size_t *count)
+{
+    page_line lines[64];
+    size_t n = 0;
+    CHECK(page_lines(t, page, lines, 64, &n) && n);
+    litryn_i64 least = INT64_MAX, most = INT64_MIN;
+    for (size_t i = 0; i < n; ++i)
+    {
+        least = lines[i].left < least ? lines[i].left : least;
+        most = lines[i].left > most ? lines[i].left : most;
+    }
+    *count = 0;
+    for (size_t i = 0; i < n && lines[i].left - least <= (most - least) / 2; ++i)
+    {
+        *hyphen = lines[i].hyphen;
+        ++*count;
+    }
+    return true;
+}
+
+/* `hyphenate-across` (LANGUAGE §6) under edits, in one paragraph over two pages of two columns:
+ * `true` lets automatic hyphens end the first column and the first page; `false` keeps them from
+ * both; `spread` from the page's end alone, a page turn without a binding. Each publication equal
+ * to cold, its proof included: the setting is in the paragraph's plan key. */
+static bool hyphens_across_follow_edits(void)
+{
+    static const char text[] =
+        "\\document(align:justify,hyphenate:true,hyphenate-across:true)\n"
+        "\\paginate(a,width:3in,height:2in,margin:0.2in,columns:2){" ACROSS_TEXT " " ACROSS_TEXT
+        "}\n";
+    session t;
+    CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
+    CHECK(equals_cold(t.s, &t.report));
+
+    static const struct
+    {
+        const char *from, *to;
+        bool column, page; /* An automatic hyphen ends the first column, the first page. */
+    } steps[] = {
+        {NULL, NULL, true, true},
+        {"across:true", "across:false", false, false},
+        {"across:false", "across:spread", true, false},
+        {"across:spread", "across:true", true, true},
+    };
+
+    for (size_t k = 0; k < sizeof(steps) / sizeof(*steps); ++k)
+    {
+        if (steps[k].from)
+        {
+            const size_t at = offset_of(t.s, steps[k].from);
+            CHECK(at != SIZE_MAX && session_edit(&t, at, at + strlen(steps[k].from), steps[k].to));
+            CHECK(proof_equals_cold(t.s, &t.report));
+        }
+        bool column = false;
+        size_t count = 0;
+        CHECK(first_column_hyphen(&t, 0, &column, &count));
+        page_line lines[64];
+        size_t n = 0;
+        CHECK(page_lines(&t, 0, lines, 64, &n) && n);
+        if (column != steps[k].column || lines[n - 1].hyphen != steps[k].page)
+            fprintf(stderr, "across step %zu: column %d, page %d\n", k, column,
+                    lines[n - 1].hyphen);
+        CHECK(column == steps[k].column && lines[n - 1].hyphen == steps[k].page);
+    }
+    session_close(&t);
+    puts("PASS hyphenate-across under edits: true, false and spread at a column's and a page's "
+         "end; equal to cold");
+    return true;
+}
+
 /* Endnotes under edits (LANGUAGE §8): editing a collected body, adding a note in the first
  * text (which renumbers the second's), moving \\endnotes, a page more and back, each publication
  * equal to a cold compile with its proof. */
@@ -3333,8 +4447,8 @@ static bool grid_follows_edits(void)
         "\\style(plain,leading:15pt,space-before:0pt,space-after:0pt,composer:line)\n"
         "\\document(baseline-grid: 18pt)\n"
         "\\paginate(a,width:3in,height:3in,margin:0.25in,columns:2,gutter:0.2in){"
-        "\\block(base){L\\newline{}L\\newline{}L}\n\n\\block(plain){P\\newline{}P}\n\n"
-        "\\block(base){M\\newline{}M\\newline{}M\\newline{}M}}\n";
+        "\\block(base){L\\newline()L\\newline()L}\n\n\\block(plain){P\\newline()P}\n\n"
+        "\\block(base){M\\newline()M\\newline()M\\newline()M}}\n";
     session t;
     CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
     CHECK(equals_cold(t.s, &t.report));
@@ -3343,7 +4457,7 @@ static bool grid_follows_edits(void)
     static const struct
     {
         const char *from, *to;
-    } steps[] = {{"L}", "L\\newline{}L}"},
+    } steps[] = {{"L}", "L\\newline()L}"},
                  {"\\style(plain,leading:15pt,space-before:0pt",
                   "\\style(plain,leading:15pt,space-before:5pt"},
                  {"\\block(plain){P", "\\block(base){P"},
@@ -3352,7 +4466,7 @@ static bool grid_follows_edits(void)
                  {"\\block(base){P", "\\block(plain){P"},
                  {"\\style(plain,leading:15pt,space-before:5pt",
                   "\\style(plain,leading:15pt,space-before:0pt"},
-                 {"L\\newline{}L}", "L}"}};
+                 {"L\\newline()L}", "L}"}};
 
     for (size_t k = 0; k < sizeof(steps) / sizeof(*steps); ++k)
     {
@@ -3404,7 +4518,7 @@ static bool repeated_rows_never_fit(void)
         "\\document(style:basic)\n"
         "\\paginate(s,width:4in,height:1.5in,margin:0.25in){"
         "\\table(cell-inset:0in,header-rows:1,footer-rows:1){\\row{H | h}\n\\row{A | B}\n"
-        "\\row{C\\newline{}c\\newline{}c | D}\n\\row{E | F}\n\\row{G | g}}\n\nAfter.}\n";
+        "\\row{C\\newline()c\\newline()c | D}\n\\row{E | F}\n\\row{G | g}}\n\nAfter.}\n";
     session t;
     CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
     CHECK(equals_cold(t.s, &t.report));
@@ -3437,10 +4551,6 @@ static bool repeated_rows_follow_edits(void)
     session t[2] = {0};
     for (size_t i = 0; i < 2; ++i)
     {
-        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
-        t[i].memory.tracking = session_tracking[i];
-        t[i].memory.tracking_capacity =
-            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         t[i].native = session_native;
         t[i].native.reuse_plans = true;
         t[i].native.update_sections = true;
@@ -3613,12 +4723,7 @@ static bool open_three(session *t, const char *text, size_t n)
 {
     for (size_t i = 0; i < 3; ++i)
     {
-        const size_t slot = i == 2 ? 3 : i; /* equals_cold's is 2. */
-        memset(session_tracking[slot], 0, sizeof(session_tracking[slot]));
         t[i] = (session){0};
-        t[i].memory.tracking = session_tracking[slot];
-        t[i].memory.tracking_capacity =
-            sizeof(session_tracking[slot]) / sizeof(session_tracking[slot][0]);
         t[i].native = session_native;
         t[i].native.reuse_plans = i != 2;
         t[i].native.update_sections = true;
@@ -3657,7 +4762,7 @@ static bool footnoted_pages_follow_edits(void)
     size_t n =
         (size_t)snprintf(text, sizeof(text),
                          "\\style(for: \\footnote, font-size: 8pt, leading: 10pt)\n"
-                         "\\paginate(a,footnote-space:0pt,width:3in,height:2.4in,margin:0.25in){");
+                         "\\paginate(a,footnote-space:0pt,width:3in,height:2.55in,margin:0.25in){");
     for (size_t k = 0; k < 16; ++k)
     {
         n += (size_t)snprintf(
@@ -3928,11 +5033,11 @@ static bool footnotes_follow_edits(void)
         "\\style(two, split: 2, split-gutter: 6pt)\n"
         "\\paginate(a,footnote-space:4pt,width:4in,height:2.6in,margin:0.25in,columns:2,gutter:0."
         "2in){Before the "
-        "list.\n\n\\block(two){one\\newline{}two\\footnote{On two.}\\newline{}three\\newline{}"
-        "four\\newline{}five\\newline{}six\\newline{}seven\\newline{}eight\\footnote{On "
-        "eight.}\\newline{}nine\\newline{}ten\\newline{}eleven\\newline{}twelve\\newline{}"
-        "thirteen\\newline{}fourteen\\newline{}fifteen\\newline{}sixteen\\newline{}seventeen"
-        "\\newline{}eighteen\\footnote{On eighteen.}}\n\nAfter.\n}\n";
+        "list.\n\n\\block(two){one\\newline()two\\footnote{On two.}\\newline()three\\newline()"
+        "four\\newline()five\\newline()six\\newline()seven\\newline()eight\\footnote{On "
+        "eight.}\\newline()nine\\newline()ten\\newline()eleven\\newline()twelve\\newline()"
+        "thirteen\\newline()fourteen\\newline()fifteen\\newline()sixteen\\newline()seventeen"
+        "\\newline()eighteen\\footnote{On eighteen.}}\n\nAfter.\n}\n";
     CHECK(session_open(&t, lanes, sizeof(lanes) - 1, true, 0));
     CHECK(equals_cold(t.s, &t.report));
 
@@ -4078,10 +5183,6 @@ static bool texts_compare(const char *a, const char *b, bool same, unsigned pass
     {
         /* Opened as session_open does, with the files the cold route reads. */
         t[i] = (session){0};
-        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
-        t[i].memory.tracking = session_tracking[i];
-        t[i].memory.tracking_capacity =
-            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         t[i].native = session_native;
         t[i].policy = session_policy();
         t[i].policy.native = &t[i].native;
@@ -4290,10 +5391,7 @@ static bool equals_reference_search(litryn_editor_session *s, const litryn_live_
 {
     size_t length = 0;
     const unsigned char *bytes = litryn_editor_session_bytes(s, &length);
-    memset(session_tracking[2], 0, sizeof(session_tracking[2]));
-    test_allocator_state memory = {.tracking = session_tracking[2],
-                                   .tracking_capacity = sizeof(session_tracking[2]) /
-                                                        sizeof(session_tracking[2][0])};
+    test_allocator_state memory = {0};
     litryn_live_native_policy native = session_native;
     native.reference_search = true;
     litryn_live_policy policy = session_policy();
@@ -4376,42 +5474,720 @@ static bool indent_after_recomposes_next(void)
     return true;
 }
 
+/* Moved lines carried (PUBLISHING "Proportionate updates"): lines of several styles each, whose
+ * numbering a carried line keeps by one difference, merged with the line before only at its first;
+ * and, where rules are drawn, the same lines built because the rules read them. A paragraph
+ * inserted, a paragraph broken in two and both taken back, each publication equal to cold, to
+ * verify's (which builds every carried line and compares) and to one without plan reuse. */
+static bool carried_lines_equal_built(void)
+{
+    for (unsigned ruled = 0; ruled < 2; ++ruled)
+    {
+        char text[16384];
+        size_t n = (size_t)snprintf(text, sizeof(text),
+                                    "\\paginate(a,width:3in,height:4in,margin:0.25in){");
+        for (size_t k = 0; k < 24; ++k)
+        {
+            n += (size_t)snprintf(
+                text + n, sizeof(text) - n,
+                "Paragraph %zu has \\color(#a03020){coloured words} and \\strong{strong ones} "
+                "%s across a line or two of its column, and then a few more.\n\n",
+                k, ruled ? "\\underline{underlined} as it wraps" : "as it wraps");
+        }
+        n += (size_t)snprintf(text + n, sizeof(text) - n, "The end.\n}\n");
+        CHECK(n < sizeof(text));
+        session t[3];
+        CHECK(open_three(t, text, n));
+
+        static const struct
+        {
+            const char *from, *to;
+        } edits[] = {{"Paragraph 2 ", "An inserted paragraph.\n\nParagraph 2 "},
+                     {"An inserted paragraph.\n\nParagraph 2 ", "Paragraph 2 "},
+                     {"strong ones} ", "strong ones}\n\n"},
+                     {"strong ones}\n\n", "strong ones} "}};
+
+        for (size_t e = 0; e < sizeof(edits) / sizeof(edits[0]); ++e)
+        {
+            CHECK(edit_all(t, 3, edits[e].from, edits[e].to, ruled ? "carried, ruled" : "carried"));
+            size_t pages[6] = {0};
+            CHECK(reuse_tuple(t[0].s, "pageReuse", pages, 6) == 6);
+            /* Lines moved after an insertion are carried unless rules read them. */
+            if (e == 0 && (ruled ? pages[5] != 0 : pages[5] * 2 < pages[3]))
+                fprintf(stderr, "carried%s: %zu of %zu moved lines carried\n",
+                        ruled ? ", ruled" : "", pages[5], pages[3]);
+            CHECK(e || (ruled ? pages[5] == 0 : pages[3] > 20 && pages[5] * 2 >= pages[3]));
+        }
+        CHECK(close_three(t));
+    }
+    puts("PASS carried lines: styles numbered by one difference and ruled lines built, equal to "
+         "cold, verify and no plan reuse");
+    return true;
+}
+
+/* Two sessions of `text` for pending pages (PUBLISHING "Pending pages"): t[0] always whole, the
+ * reference; t[1] verifying, asked to stop, its first publication at `exact` pages. */
+static bool open_stopping(session t[2], const char *text, size_t n, size_t exact)
+{
+    for (size_t i = 0; i < 2; ++i)
+    {
+        t[i] = (session){0};
+        t[i].native = session_native;
+        t[i].native.reuse_plans = true;
+        t[i].native.update_sections = true;
+        t[i].native.publication_reuse =
+            i ? LITRYN_PUBLICATION_REUSE_VERIFY : LITRYN_PUBLICATION_REUSE_ON;
+        t[i].native.retention_allocator = litryn_allocator_system();
+        t[i].native.exact_pages = i ? exact : 0;
+        t[i].policy = session_policy();
+        t[i].policy.native = &t[i].native;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t[i].memory), 8,
+                                                      &t[i].policy, text, n, NULL, 0, NULL,
+                                                      &t[i].s) == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(t[i].s, &t[i].report) == LITRYN_OK &&
+              t[i].report.phase == LITRYN_LIVE_READY && t[i].report.status == LITRYN_OK);
+        t[i].native.exact_pages = 0;
+    }
+    return true;
+}
+
+/* Replaces `from` by `to` in both sessions, t[1] asked to make `exact` pages exact, and gives each
+ * one's whole sections output. */
+static bool stopping_edit(session t[2], size_t exact, const char *from, const char *to,
+                          litryn_vector whole[2])
+{
+    t[1].native.exact_pages = exact;
+    for (size_t i = 0; i < 2; ++i)
+    {
+        const size_t at = offset_of(t[i].s, from);
+        CHECK(at != SIZE_MAX);
+        const litryn_editor_source_change change = {at, at + strlen(from), to, strlen(to)};
+        litryn_editor_command command = {.sequence = ++t[i].sequence,
+                                         .revision = t[i].report.revision,
+                                         .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                         .changes = &change,
+                                         .count = 1};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(t[i].s, &command, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(t[i].s, &t[i].report) == LITRYN_OK &&
+              t[i].report.phase == LITRYN_LIVE_READY && t[i].report.status == LITRYN_OK);
+        litryn_live_snapshot snap;
+        CHECK(litryn_editor_session_snapshot(t[i].s, &snap) == LITRYN_OK &&
+              snapshot_whole(&snap, &whole[i]));
+    }
+    t[1].native.exact_pages = 0;
+    return true;
+}
+
+static size_t sections_pages(const litryn_vector *whole)
+{
+    size_t pages = 0;
+    for (const char *at = (const char *)whole->data;; ++pages)
+    {
+        char tag[48];
+        snprintf(tag, sizeof(tag), "<section data-page=\"%zu\"", pages);
+        if (!(at = find(whole, at, tag)))
+        {
+            return pages;
+        }
+    }
+}
+
+/* The stopping session's first pending page (its page count when none is), its exact pages equal
+ * to the whole session's paint, and the first page whose paint the edit changed in the whole one
+ * (`was` its last output). */
+static bool stopped_at(const litryn_vector whole[2], const litryn_vector *was, size_t *stop,
+                       size_t *changed)
+{
+    const size_t pages = sections_pages(&whole[0]);
+    unsigned char states[512];
+    CHECK(pages && pages <= sizeof(states) && sections_pages(&whole[1]) == pages &&
+          page_states(&whole[1], pages, states));
+    *stop = 0;
+    while (*stop < pages && states[*stop])
+    {
+        ++*stop;
+    }
+    *changed = SIZE_MAX;
+    const char *from[3] = {0};
+    for (size_t p = 0; p < pages; ++p)
+    {
+        CHECK(states[p] == (p < *stop));
+        const unsigned char *a, *b, *c;
+        size_t an, bn, cn;
+        CHECK(page_paint_from(&whole[0], &from[0], p, &a, &an) &&
+              page_paint_from(&whole[1], &from[1], p, &b, &bn) &&
+              page_paint_from(was, &from[2], p, &c, &cn));
+        CHECK(p >= *stop || (an == bn && !memcmp(a, b, an)));
+        if (*changed == SIZE_MAX && (an != cn || memcmp(a, c, an)))
+        {
+            *changed = p;
+        }
+    }
+    return true;
+}
+
+/* Completes the stopping session (every page exact) and gives each session's whole sections output,
+ * every page painted alike; `continued`: its capture continued the stopped one's layout. */
+static bool completed_alike(session t[2], litryn_vector whole[2], bool continued)
+{
+    t[1].native.exact_pages = 0;
+    CHECK(litryn_editor_session_prepare(t[1].s, &t[1].report) == LITRYN_OK &&
+          t[1].report.phase == LITRYN_LIVE_READY && t[1].report.status == LITRYN_OK);
+    size_t reuse[8];
+    CHECK(reuse_tuple(t[1].s, "pageReuse", reuse, 8) == 8 && reuse[7] == continued);
+    for (size_t i = 0; i < 2; ++i)
+    {
+        litryn_live_snapshot snap;
+        CHECK(litryn_editor_session_snapshot(t[i].s, &snap) == LITRYN_OK &&
+              snapshot_whole(&snap, &whole[i]));
+    }
+    const size_t pages = sections_pages(&whole[0]);
+    unsigned char states[512];
+    CHECK(pages && pages <= sizeof(states) && sections_pages(&whole[1]) == pages &&
+          page_states(&whole[1], pages, states));
+    const char *from[2] = {0};
+    for (size_t p = 0; p < pages; ++p)
+    {
+        const unsigned char *a, *b;
+        size_t an, bn;
+        CHECK(states[p] && page_paint_from(&whole[0], &from[0], p, &a, &an) &&
+              page_paint_from(&whole[1], &from[1], p, &b, &bn) && an == bn && !memcmp(a, b, an));
+    }
+    return true;
+}
+
+/* A completion of a capture stopped after a whole one continues its layout: only the display past
+ * the stop is captured (PUBLISHING "Pending pages"), after one stopped edit or two, the second
+ * reading the whole one too. Every completion equals the whole session's. */
+static bool completions_continue_the_stopped_layout(void)
+{
+    size_t n = (size_t)snprintf(source, CAP, "\\paginate(body){");
+    for (size_t p = 0; p < 80; ++p)
+    {
+        n += (size_t)snprintf(source + n, CAP - n,
+                              "Paragraph %zu of the body has enough words to wrap across several "
+                              "lines of its generated page, and then a few more words.\n\n",
+                              p);
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
+    session t[2];
+    CHECK(open_stopping(t, source, n, 0));
+    static const char added[] = "Added words that make the paragraph longer by more than two whole "
+                                "lines of its page, so that every later line moves down. ";
+    for (size_t round = 0; round < 2; ++round)
+    {
+        /* One edit, or two, each stopped with later pages pending: words added, then taken
+         * away and fewer added further on, so that the later lines still stand elsewhere than in
+         * the last whole capture and no page is added past those painted. */
+        for (size_t k = 0; k <= round; ++k)
+        {
+            char at[32], longer[256];
+            snprintf(at, sizeof(at), "Paragraph %d ", k ? 5 : 3);
+            snprintf(longer, sizeof(longer), "%s%s", at, k ? "A few words more. " : added);
+            const bool shorten = round && !k;
+            litryn_vector whole[2] = {0};
+            CHECK(stopping_edit(t, 1, shorten ? longer : at, shorten ? at : longer, whole));
+            litryn_vector_destroy(&whole[0]);
+            litryn_vector_destroy(&whole[1]);
+            size_t stops[4] = {0};
+            CHECK(reuse_tuple(t[1].s, "pendingPages", stops, 4) == 4 && stops[0]);
+        }
+        litryn_vector whole[2] = {0};
+        CHECK(completed_alike(t, whole, true));
+        litryn_vector_destroy(&whole[0]);
+        litryn_vector_destroy(&whole[1]);
+    }
+    CHECK(equals_cold(t[1].s, &t[1].report));
+    session_close(&t[0]);
+    session_close(&t[1]);
+    puts("PASS a completion continues a layout stopped after a whole capture, and equals the "
+         "whole session's");
+    return true;
+}
+
+/* A burst of keys after one that left later pages pending (PUBLISHING "Pending pages"), at about
+ * `pages` pages: each key's capture reads the story's last whole one, so its lines past the stop
+ * are taken from there as the first key's are, not built again, and the completion continues the
+ * last key's layout, carrying the lines the burst moved by the patch composed across it. It equals
+ * the whole session's, and a cold build. */
+static bool burst_then_completion(size_t pages, size_t keys)
+{
+    size_t n = (size_t)snprintf(source, CAP, "\\paginate(body){");
+    for (size_t p = 0; p < pages * 21; ++p)
+    {
+        n += (size_t)snprintf(source + n, CAP - n,
+                              "Paragraph %zu of the body has enough words to wrap across several "
+                              "lines of its generated page, and then a few more words.\n\n",
+                              p);
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
+    session t[2];
+    CHECK(open_stopping(t, source, n, 0));
+    /* A paragraph broken in two moves every later line down; each key then types a letter in the
+     * new paragraph's first word. */
+    char from[64] = "Paragraph 10 of", to[64] = "Paragraph 10\n\nof";
+    size_t taken = 0;
+    for (size_t k = 0; k < keys; ++k)
+    {
+        litryn_vector whole[2] = {0};
+        CHECK(stopping_edit(t, 1, from, to, whole));
+        if (!k)
+        {
+            const size_t made = sections_pages(&whole[0]);
+            CHECK(made * 10 >= pages * 9 && made * 10 <= pages * 15);
+        }
+        litryn_vector_destroy(&whole[0]);
+        litryn_vector_destroy(&whole[1]);
+        size_t stops[5] = {0}, reuse[8] = {0};
+        CHECK(reuse_tuple(t[1].s, "pendingPages", stops, 5) == 5 && stops[0] > pages / 2);
+        CHECK(reuse_tuple(t[1].s, "pageReuse", reuse, 8) == 8 && !reuse[7]);
+        /* The pending pages' lines are taken from the whole capture, as many as the first key's. */
+        taken = k ? taken : stops[4];
+        CHECK(taken > 20 * pages && stops[4] + 2 * pages >= taken);
+        snprintf(from, sizeof(from), "%s", to);
+        const char *rest = strstr(from, "\n\n") + 2;
+        snprintf(to, sizeof(to), "%.*sZ%s", (int)(rest - from), from, rest);
+    }
+    litryn_vector whole[2] = {0};
+    CHECK(completed_alike(t, whole, true));
+    litryn_vector_destroy(&whole[0]);
+    litryn_vector_destroy(&whole[1]);
+    size_t reuse[8] = {0};
+    CHECK(reuse_tuple(t[1].s, "pageReuse", reuse, 8) == 8 && reuse[5] > 10 * pages);
+    CHECK(equals_cold(t[1].s, &t[1].report));
+    session_close(&t[0]);
+    session_close(&t[1]);
+    printf(
+        "PASS a burst of %zu keys, then a completion, at %zu pages: each key takes its lines past "
+        "the stop from the whole capture and the completion continues the last\n",
+        keys, pages);
+    return true;
+}
+
+/* The exact pages run to the furthest of the viewport's last page, the edit's end's and the caret's
+ * (PUBLISHING "Pending pages"): an edit far past the viewport makes its page exact and leaves the
+ * later ones pending; in two texts, the first stopped short of the stop the second's edit asked
+ * for composes again with it, counted. */
+static bool exact_pages_follow_the_edit(void)
+{
+    size_t n = (size_t)snprintf(source, CAP, "\\paginate(body){");
+    for (size_t p = 0; p < 120; ++p)
+    {
+        n += (size_t)snprintf(source + n, CAP - n,
+                              "Paragraph %zu of the body has enough words to wrap across several "
+                              "lines of its generated page, and then a few more words.\n\n",
+                              p);
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
+    session t[2];
+    CHECK(open_stopping(t, source, n, 0));
+    litryn_vector was = {0};
+    litryn_live_snapshot snap;
+    CHECK(litryn_editor_session_snapshot(t[0].s, &snap) == LITRYN_OK &&
+          snapshot_whole(&snap, &was));
+    const size_t pages = sections_pages(&was);
+    CHECK(pages >= 6);
+    static const char added[] = "Added words that make the paragraph longer by more than two whole "
+                                "lines of its page, so that every later line moves down. ";
+    char at[32];
+    snprintf(at, sizeof(at), "Paragraph %d ", 90);
+    litryn_vector whole[2] = {0};
+    char to[256];
+    snprintf(to, sizeof(to), "%s%s", at, added);
+    CHECK(stopping_edit(t, 1, at, to, whole));
+    size_t stop = 0, changed = 0;
+    CHECK(stopped_at(whole, &was, &stop, &changed));
+    /* The caret ends the added words: on the first page they changed, or the next. */
+    CHECK(changed > 1 && changed < pages && stop > changed && stop <= changed + 2 && stop < pages);
+    size_t stops[4] = {0};
+    CHECK(reuse_tuple(t[1].s, "pendingPages", stops, 4) == 4 && stops[0] == pages - stop &&
+          !stops[1] && !stops[2] && !stops[3]);
+    litryn_vector_destroy(&was);
+    litryn_vector_destroy(&whole[1]);
+    was = whole[0];
+    /* Within the viewport, the viewport decides. */
+    CHECK(stopping_edit(t, pages - 1, "Paragraph 1 ", "Paragraph one ", whole));
+    CHECK(stopped_at(whole, &was, &stop, &changed) && stop == pages - 1);
+    litryn_vector_destroy(&was);
+    litryn_vector_destroy(&whole[1]);
+    was = whole[0];
+    session_close(&t[0]);
+    session_close(&t[1]);
+    litryn_vector_destroy(&was);
+
+    /* Two texts, each on its own pages: the first is kept stopped where an edit in it left it,
+     * then an edit far into the second asks for more of the first's pages. */
+    n = (size_t)snprintf(source, CAP, "\\paginate(first){");
+    for (size_t p = 0; p < 50; ++p)
+    {
+        n += (size_t)snprintf(source + n, CAP - n,
+                              "First text, paragraph %zu, has enough words to wrap across several "
+                              "lines of its page, and then a few more words.\n\n",
+                              p);
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "End of the first.}\n\\paginate(second){");
+    for (size_t p = 0; p < 120; ++p)
+    {
+        n += (size_t)snprintf(source + n, CAP - n,
+                              "Second text, paragraph %zu, has enough words to wrap across "
+                              "several lines of its page, and then a few more words.\n\n",
+                              p);
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "End of the second.}\n");
+    CHECK(open_stopping(t, source, n, 0));
+    CHECK(litryn_editor_session_snapshot(t[0].s, &snap) == LITRYN_OK &&
+          snapshot_whole(&snap, &was));
+    /* Three lines added, so that every later line of the first text moves and its later pages
+     * are pending. */
+    static const char lengthened[] =
+        "paragraph 0, with words added that make it longer by three lines of its page, so that "
+        "every later line of the first text moves down and each of its later pages changes, "
+        "while the text still ends on the page it ended on before, with room to spare there,";
+    CHECK(stopping_edit(t, 1, "paragraph 0,", lengthened, whole));
+    CHECK(stopped_at(whole, &was, &stop, &changed) && stop == 1);
+    litryn_vector_destroy(&was);
+    litryn_vector_destroy(&whole[1]);
+    was = whole[0];
+    /* Five lines added: every later line of the second text moves down, past any room a page
+     * foot keeps. */
+    CHECK(stopping_edit(t, 1, "Second text, paragraph 60,",
+                        "Second text, paragraph 60, with words added that make it longer by five "
+                        "lines of its page, so that every later line of the second text moves "
+                        "down past whatever room the foot of its page keeps, and each later page "
+                        "changes, while the text still ends on its last page; these words go on "
+                        "for a while longer to fill the five lines that the edit adds to it, and "
+                        "then a few more words to be sure of it,",
+                        whole));
+    CHECK(stopped_at(whole, &was, &stop, &changed));
+    CHECK(changed > 2 && stop > changed && stop <= changed + 2 && stop < sections_pages(&was));
+    CHECK(reuse_tuple(t[1].s, "pendingPages", stops, 4) == 4 && stops[1] == 1 && !stops[2] &&
+          !stops[3]);
+    litryn_vector_destroy(&was);
+    litryn_vector_destroy(&whole[1]);
+    was = whole[0];
+    /* Made whole again, it equals a cold open. */
+    CHECK(stopping_edit(t, 0, lengthened, "paragraph 0,", whole));
+    CHECK(stopped_at(whole, &was, &stop, &changed) && stop == sections_pages(&was));
+    CHECK(equals_cold(t[1].s, &t[1].report));
+    litryn_vector_destroy(&was);
+    litryn_vector_destroy(&whole[0]);
+    litryn_vector_destroy(&whole[1]);
+    session_close(&t[0]);
+    session_close(&t[1]);
+    puts("PASS exact pages run to the edit's and the caret's page; a text stopped short composes "
+         "again");
+    return true;
+}
+
+/* A page past the stop that the capture takes whole from an exact page of the last one is exact too
+ * (PUBLISHING "Pending pages"): a character typed in place leaves no page pending; one typed while
+ * pages are pending leaves them so, and the completion that follows equals a cold open. */
+/* An edit far past the viewport whose changed lines come back in step before the text's end leaves
+ * no page pending (PUBLISHING "Pending pages"): in a paragraph that runs on to the next page, words
+ * its last line takes in change the edit's page and the next one, and every later page is taken
+ * whole. Each paragraph sets four lines, so that, two kept on each side of a split, one runs on at
+ * every other page. */
+static bool a_paragraph_over_two_pages_leaves_none_pending(void)
+{
+    size_t n = (size_t)snprintf(source, CAP, "\\paginate(body){");
+    for (size_t p = 0; p < 120; ++p)
+    {
+        n += (size_t)snprintf(source + n, CAP - n,
+                              "Paragraph %zu of the body has enough words to wrap across several "
+                              "lines of its generated page, and then it goes on with more words, "
+                              "so that it takes four or five lines of its page and now and then "
+                              "runs on from the foot of one page to the head of the next one. It "
+                              "ends with a few words more, as many as its last line takes.\n\n",
+                              p);
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
+    session t[2];
+    CHECK(open_stopping(t, source, n, 0));
+    litryn_vector was = {0};
+    litryn_live_snapshot snap;
+    CHECK(litryn_editor_session_snapshot(t[0].s, &snap) == LITRYN_OK &&
+          snapshot_whole(&snap, &was));
+    const size_t pages = sections_pages(&was);
+    CHECK(pages >= 6);
+    size_t over = 0;
+    for (int p = 99; p >= 60; --p)
+    {
+        char from[32], to[48];
+        snprintf(from, sizeof(from), "Paragraph %d of", p);
+        snprintf(to, sizeof(to), "Paragraph %d, then, of", p);
+        litryn_vector whole[2] = {0};
+        size_t stop = 0, changed = 0, stops[4] = {0};
+        CHECK(stopping_edit(t, 1, from, to, whole));
+        CHECK(stopped_at(whole, &was, &stop, &changed) && changed < pages && stop == pages);
+        CHECK(reuse_tuple(t[1].s, "pendingPages", stops, 4) == 4 && !stops[0]);
+        /* Counted when the next page changed too and a page after it is left as it was. */
+        const unsigned char *a, *b;
+        size_t an, bn;
+        if (changed + 2 < pages)
+        {
+            CHECK(page_paint(&whole[0], changed + 1, &a, &an) &&
+                  page_paint(&was, changed + 1, &b, &bn));
+            over += an != bn || memcmp(a, b, an);
+        }
+        litryn_vector_destroy(&was);
+        litryn_vector_destroy(&whole[1]);
+        was = whole[0];
+    }
+    CHECK(over > 0);
+    CHECK(equals_cold(t[1].s, &t[1].report));
+    litryn_vector_destroy(&was);
+    session_close(&t[0]);
+    session_close(&t[1]);
+    puts("PASS words a paragraph over two pages takes in leave no page pending");
+    return true;
+}
+
+/* A paragraph split moves every later one, and the ones a page boundary now falls inside, plans
+ * found elsewhere, have their kept lines placed without their search (PARAGRAPH_OPTIMIZATION
+ * "Plan reuse", `reuse_restacked`): equal to a cold open, the verifying session's too. */
+static bool plans_found_elsewhere_are_placed_without_their_search(void)
+{
+    size_t n = (size_t)snprintf(source, CAP, "\\paginate(body){");
+    for (size_t p = 0; p < 120; ++p)
+    {
+        n += (size_t)snprintf(source + n, CAP - n,
+                              "Paragraph %zu of the body has enough words to wrap across several "
+                              "lines of its generated page, and then it goes on with more words, "
+                              "so that it takes four or five lines of its page.\n\n",
+                              p);
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
+    session t[2];
+    CHECK(open_stopping(t, source, n, 0));
+    litryn_vector whole[2] = {0};
+    CHECK(stopping_edit(t, 0, "Paragraph 3 of the body has enough words",
+                        "Paragraph 3 of the body has\n\nenough words", whole));
+    size_t reuse[6] = {0};
+    for (size_t i = 0; i < 2; ++i)
+    {
+        CHECK(reuse_tuple(t[i].s, "planReuse", reuse, 6) == 6 && reuse[5] > 0);
+        CHECK(equals_cold(t[i].s, &t[i].report));
+    }
+    CHECK(whole[0].length == whole[1].length);
+    litryn_vector_destroy(&whole[0]);
+    litryn_vector_destroy(&whole[1]);
+    session_close(&t[0]);
+    session_close(&t[1]);
+    printf("PASS %zu plans found elsewhere placed without their search equal a cold open\n",
+           reuse[5]);
+    return true;
+}
+
+static bool taken_pages_stay_exact(void)
+{
+    size_t n = (size_t)snprintf(source, CAP, "\\paginate(body){");
+    for (size_t p = 0; p < 120; ++p)
+    {
+        n += (size_t)snprintf(source + n, CAP - n,
+                              "Paragraph %zu of the body has enough words to wrap across several "
+                              "lines of its generated page, and then a few more words.\n\n",
+                              p);
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
+    session t[2];
+    CHECK(open_stopping(t, source, n, 0));
+    litryn_vector was = {0};
+    litryn_live_snapshot snap;
+    CHECK(litryn_editor_session_snapshot(t[0].s, &snap) == LITRYN_OK &&
+          snapshot_whole(&snap, &was));
+    const size_t pages = sections_pages(&was);
+    CHECK(pages >= 6);
+    litryn_vector whole[2] = {0};
+    size_t stop = 0, changed = 0;
+    size_t stops[4] = {0};
+    /* A digit for a digit of the same advance: only the first page changes. */
+    CHECK(stopping_edit(t, 1, "Paragraph 1 ", "Paragraph 7 ", whole));
+    CHECK(stopped_at(whole, &was, &stop, &changed) && changed == 0 && stop == pages);
+    CHECK(reuse_tuple(t[1].s, "pendingPages", stops, 4) == 4 && !stops[0]);
+    litryn_vector_destroy(&was);
+    litryn_vector_destroy(&whole[1]);
+    was = whole[0];
+    /* Lines added: every later page moves and is pending. */
+    CHECK(stopping_edit(t, 1, "Paragraph 7 ",
+                        "Paragraph 7, with added words that make it longer by more than two "
+                        "whole lines of its page, so that every later line moves down, ",
+                        whole));
+    CHECK(stopped_at(whole, &was, &stop, &changed) && changed == 0 && stop < pages);
+    const size_t pending = pages - stop;
+    litryn_vector_destroy(&was);
+    litryn_vector_destroy(&whole[1]);
+    was = whole[0];
+    /* A digit typed while they are pending: nothing past the stop is taken from a pending page. */
+    CHECK(stopping_edit(t, 1, "Paragraph 2 ", "Paragraph 8 ", whole));
+    CHECK(stopped_at(whole, &was, &stop, &changed) && pages - stop == pending);
+    CHECK(reuse_tuple(t[1].s, "pendingPages", stops, 4) == 4 && stops[0] == pending);
+    const size_t stopped_units = t[1].report.kept_units;
+    litryn_vector_destroy(&was);
+    litryn_vector_destroy(&whole[1]);
+    was = whole[0];
+    /* Completed from the last whole capture, it equals a cold open, and keeps the packet units
+     * that capture's publication wrote for the lines it moves, the pending pages' among them. */
+    t[1].native.exact_pages = 0;
+    CHECK(litryn_editor_session_prepare(t[1].s, &t[1].report) == LITRYN_OK &&
+          t[1].report.phase == LITRYN_LIVE_READY && t[1].report.status == LITRYN_OK);
+    CHECK(reuse_tuple(t[1].s, "pendingPages", stops, 4) == 4 && !stops[0]);
+    CHECK(t[1].report.kept_units > stopped_units);
+    CHECK(equals_cold(t[1].s, &t[1].report));
+    litryn_vector_destroy(&was);
+    session_close(&t[0]);
+    session_close(&t[1]);
+    puts("PASS pages taken whole past the stop stay exact; pending ones complete from the last "
+         "whole capture");
+    return true;
+}
+
+/* A capture asked to stop is made whole where an exact page would read past the stop, each case
+ * counted by cause in the publication's pendingPages (PUBLISHING "Pending pages"); a note read
+ * after its paragraph is not one. */
+static bool stops_refused_by_cause(void)
+{
+    /* A table's footer row, repeated at the foot of the first page, stands on the last. */
+    char text[4096];
+    size_t n = (size_t)snprintf(
+        text, sizeof(text),
+        "\\style(basic,font-size:12pt,leading:18pt,space-before:0pt,space-after:0pt)\n"
+        "\\document(style:basic)\n"
+        "\\paginate(a,width:3in,height:2.5in,margin:0.25in){\\table(cell-inset:0in,"
+        "header-rows:1,footer-rows:1,stroke:black){\\row{Head | Note}\n");
+    for (size_t k = 0; k < 18; ++k)
+    {
+        n += (size_t)snprintf(text + n, sizeof(text) - n, "\\row{Row %zu | %zu}\n", k, k);
+    }
+    n += (size_t)snprintf(text + n, sizeof(text) - n, "\\row{Foot | End}}}\n");
+    session t[2];
+    CHECK(open_stopping(t, text, n, 0));
+    litryn_vector whole[2] = {0};
+    /* The first row taken out, so that every later row moves up. */
+    CHECK(stopping_edit(t, 1, "\\row{Row 0 | 0}\n", "", whole));
+    const size_t pages = sections_pages(&whole[0]);
+    size_t stops[4] = {0};
+    CHECK(pages >= 3 && reuse_tuple(t[1].s, "pendingPages", stops, 4) == 4 && !stops[0] &&
+          !stops[1] && stops[2] == 1 && !stops[3]);
+    size_t stop = 0, changed = 0;
+    CHECK(stopped_at(whole, &whole[0], &stop, &changed) && stop == sections_pages(&whole[0]));
+    litryn_vector_destroy(&whole[0]);
+    litryn_vector_destroy(&whole[1]);
+    session_close(&t[0]);
+    session_close(&t[1]);
+
+    /* A note set at the first page's foot is read after its paragraph, which runs on: the exact
+     * page's lines are ranked in reading order and the stop stands, checked under verify against
+     * the text captured whole. */
+    n = (size_t)snprintf(text, sizeof(text),
+                         "\\style(for: \\footnote, font-size: 8pt, leading: 10pt)\n"
+                         "\\paginate(a,width:3in,height:2.4in,margin:0.25in){Opening "
+                         "words\\footnote{A note at the foot.} of a paragraph");
+    for (size_t k = 0; k < 40; ++k)
+    {
+        n += (size_t)snprintf(text + n, sizeof(text) - n, " that runs on and on");
+    }
+    n += (size_t)snprintf(text + n, sizeof(text) - n, ".}\n");
+    CHECK(n < sizeof(text));
+    CHECK(open_stopping(t, text, n, 0));
+    /* Words added at its opening, so that every later line moves. */
+    CHECK(stopping_edit(t, 1, "Opening words",
+                        "Opening words, and more words than these at the opening of it,", whole));
+    CHECK(sections_pages(&whole[0]) >= 3 && reuse_tuple(t[1].s, "pendingPages", stops, 4) == 4 &&
+          stops[0] == sections_pages(&whole[0]) - 1 && !stops[1] && !stops[2] && !stops[3]);
+    CHECK(stopped_at(whole, &whole[0], &stop, &changed) && stop == 1);
+    litryn_vector_destroy(&whole[0]);
+    litryn_vector_destroy(&whole[1]);
+    session_close(&t[0]);
+    session_close(&t[1]);
+    /* No page is shown yet, so none has a last paint to keep; then the text runs to one page more
+     * than it last did. */
+    n = (size_t)snprintf(text, sizeof(text), "\\paginate(a,width:3in,height:2.4in,margin:0.25in){");
+    for (size_t k = 0; k < 12; ++k)
+    {
+        n +=
+            (size_t)snprintf(text + n, sizeof(text) - n,
+                             "Paragraph %zu has words enough to wrap across a line or two.\n\n", k);
+    }
+    n += (size_t)snprintf(text + n, sizeof(text) - n, "The end.}\n");
+    CHECK(n < sizeof(text));
+    CHECK(open_stopping(t, text, n, 1));
+    CHECK(reuse_tuple(t[1].s, "pendingPages", stops, 4) == 4 && !stops[0] && !stops[1] &&
+          !stops[2] && stops[3] == 1);
+    char added[2048];
+    size_t a = (size_t)snprintf(added, sizeof(added), "The end.");
+    for (size_t k = 0; k < 12; ++k)
+    {
+        a +=
+            (size_t)snprintf(added + a, sizeof(added) - a, "\n\nAdded paragraph %zu has words.", k);
+    }
+    CHECK(a < sizeof(added));
+    CHECK(stopping_edit(t, 1, "The end.", added, whole));
+    CHECK(stopped_at(whole, &whole[0], &stop, &changed) && stop == sections_pages(&whole[0]));
+    CHECK(stop >= 3 && reuse_tuple(t[1].s, "pendingPages", stops, 4) == 4 && !stops[0] &&
+          stops[3] == 1);
+    litryn_vector_destroy(&whole[0]);
+    litryn_vector_destroy(&whole[1]);
+    session_close(&t[0]);
+    session_close(&t[1]);
+    puts("PASS a stop refused where an exact page reads past it: counted by cause");
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     test_allocator_state fonts = {0};
     if (!session_fonts(&fonts))
         return 1;
     int result = 0;
-    if (argc == 4 || argc == 5)
+    if (argc == 2 && !strcmp(argv[1], "--burst-capacity"))
+    {
+        /* A sanitizer tree's reduced size: the main suite's 100 pages reach the same code. */
+        result = burst_then_completion(test_size_reduced() ? 100 : 400, 8) ? 0 : 1;
+    }
+    else if (argc == 4 || argc == 5)
         result = profile((size_t)atoi(argv[1]), (size_t)atoi(argv[2]), (size_t)atoi(argv[3]),
                          argc == 5 ? (size_t)atoi(argv[4]) : 0)
                      ? 0
                      : 1;
     else
-        result = unrelated_growth() && dependencies_invalidate() &&
-                         repeated_text_and_transforms() && retained_blank_keeps_marker() &&
-                         shared_values_invalidate() && value_functions_invalidate() &&
-                         lua_arguments_read_values() && resources_invalidate() && cache_off() &&
-                         retained_story_edits() && sections_refer_to_retained_units() &&
-                         allocation_failures() && elsewhere_pages() && several_stories_pages() &&
-                         paragraph_boxes_invalidate() && box_width_follows_direction() &&
-                         scripts_follow_edits() && long_page_labels() &&
-                         running_heads_follow_edits() && artwork_paint_inputs_follow_edits() &&
-                         use_inputs_follow_the_inspector() && uses_placed_from_the_page() &&
-                         lua_valued_options_follow_edits() && lua_text_stroke_follows_edits() &&
-                         named_lists_follow_edits() && running_heads_by_owner() &&
-                         reference_shows() && page_references_settle() &&
-                         page_references_across_stories() && region_tops_follow_edits() &&
-                         paginate_opening_tops() && balanced_columns_follow_edits() &&
-                         balanced_columns_mixed() && split_lanes_follow_edits() && many_columns() &&
-                         span_bands_follow_edits() && span_chapters_follow_edits() &&
-                         breaks_end_keeps() && endnotes_follow_edits() && grid_follows_edits() &&
-                         tabs_follow_direction() && repeated_rows_follow_edits() &&
-                         repeated_rows_never_fit() && footnotes_follow_edits() &&
-                         footnoted_pages_follow_edits() && drop_caps_follow_direction() &&
-                         anchored_wraps() && indent_after_recomposes_next()
-                     ? 0
-                     : 1;
+        result =
+            unrelated_growth() && long_editing_keeps_memory() && dependencies_invalidate() &&
+                    repeated_text_and_transforms() && retained_problems() &&
+                    retained_blank_keeps_marker() && shared_values_invalidate() &&
+                    value_functions_invalidate() && lua_arguments_read_values() &&
+                    resources_invalidate() && cache_off() && retained_story_edits() &&
+                    sections_refer_to_retained_units() && moved_lines_keep_their_paint_units() &&
+                    inserted_paragraph_keeps_other_context_units() &&
+                    pending_pages_keep_their_paint() && pending_pages_copy_no_line() &&
+                    pending_pages_keep_their_pictures() &&
+                    completions_continue_the_stopped_layout() && burst_then_completion(100, 6) &&
+                    exact_pages_follow_the_edit() && taken_pages_stay_exact() &&
+                    plans_found_elsewhere_are_placed_without_their_search() &&
+                    a_paragraph_over_two_pages_leaves_none_pending() && stops_refused_by_cause() &&
+                    allocation_failures() && elsewhere_pages() && splice_allocation_failures() &&
+                    several_stories_pages() && paragraph_boxes_invalidate() &&
+                    box_width_follows_direction() && scripts_follow_edits() && long_page_labels() &&
+                    running_heads_follow_edits() && artwork_paint_inputs_follow_edits() &&
+                    use_inputs_follow_the_inspector() && uses_placed_from_the_page() &&
+                    lua_valued_options_follow_edits() && lua_text_stroke_follows_edits() &&
+                    named_lists_follow_edits() && running_heads_by_owner() && reference_shows() &&
+                    page_references_settle() && page_references_across_stories() &&
+                    region_tops_follow_edits() && paginate_opening_tops() &&
+                    balanced_columns_follow_edits() && balanced_columns_mixed() &&
+                    split_lanes_follow_edits() && many_columns() && span_bands_follow_edits() &&
+                    span_chapters_follow_edits() && breaks_end_keeps() &&
+                    break_atoms_follow_edits() && balanced_lines_follow_edits() &&
+                    orphans_and_widows_default() && widows_end_a_column_early() &&
+                    hyphens_across_follow_edits() && endnotes_follow_edits() &&
+                    grid_follows_edits() && tabs_follow_direction() &&
+                    repeated_rows_follow_edits() && repeated_rows_never_fit() &&
+                    footnotes_follow_edits() && footnoted_pages_follow_edits() &&
+                    drop_caps_follow_direction() && anchored_wraps() &&
+                    indent_after_recomposes_next() && carried_lines_equal_built()
+                ? 0
+                : 1;
     litryn_font_opentype_destroy(session_native.fonts);
     return result;
 }

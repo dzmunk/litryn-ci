@@ -8,17 +8,17 @@ static bool blank_navigation_frames(void)
         const char *body, *output;
         bool readonly, pair;
     } cases[] = {
-        {"A\n\n\\blankline{}\n\nB", "doc.forward(body)", false, false},
-        {"A\n\n\\blankline{}\n\n\\blankline{}\n\nB", "doc.forward(body)", false, false},
-        {"\\blankline{}\n\nA", "doc.forward(body)", false, false},
-        {"A\n\n\\blankline{}", "doc.forward(body)", false, false},
-        {"A \\strong{B} \\emph{C}\n\n\\blankline{}\n\nB", "doc.forward(body)", false, false},
+        {"A\n\n\\blankline()\n\nB", "doc.forward(body)", false, false},
+        {"A\n\n\\blankline()\n\n\\blankline()\n\nB", "doc.forward(body)", false, false},
+        {"\\blankline()\n\nA", "doc.forward(body)", false, false},
+        {"A\n\n\\blankline()", "doc.forward(body)", false, false},
+        {"A \\strong{B} \\emph{C}\n\n\\blankline()\n\nB", "doc.forward(body)", false, false},
         /* Two forwarded bodies: a second call, since a call takes one body. */
-        {"A\n\n\\blankline{}\n\nB", "doc.forward(body)", false, true},
-        {"A\n\n\\blankline{}\n\nB", "doc.content({doc.forward(body),doc.forward(body)})", true,
+        {"A\n\n\\blankline()\n\nB", "doc.forward(body)", false, true},
+        {"A\n\n\\blankline()\n\nB", "doc.content({doc.forward(body),doc.forward(body)})", true,
          false},
-        {"A\n\n\\blankline{}\n\nB", "body", true, false},
-        {"A\n\n\\blankline{}\n\nB", "doc.content({doc.forward(body),body})", true, false}};
+        {"A\n\n\\blankline()\n\nB", "body", true, false},
+        {"A\n\n\\blankline()\n\nB", "doc.content({doc.forward(body),body})", true, false}};
 
     size_t moves = 0;
     size_t crossings = 0;
@@ -39,7 +39,7 @@ static bool blank_navigation_frames(void)
                  "\\command(x, takes: blocks){ return %s }\n"
                  "\\x{%s}%s",
                  cases[k].output, cases[k].body,
-                 cases[k].pair ? "\n\\x{C\n\n\\blankline{}\n\nD}" : "");
+                 cases[k].pair ? "\n\\x{C\n\n\\blankline()\n\nD}" : "");
         fixture f;
         CHECK(create(&f, source, 0));
         litryn_document_report document;

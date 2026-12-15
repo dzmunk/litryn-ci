@@ -153,6 +153,9 @@ typedef struct builder
     litryn_typesetting_reader scalars; /* Of text. */
     litryn_vector parts;
     litryn_justification_chunk *chunk; /* A kept result's: one reference while building. */
+    /* The last line built's number in its paragraph: a paragraph's lines are built in order, or
+     * all kept. */
+    size_t line_in_paragraph;
 } builder;
 
 static litryn_result add(int64_t a, int64_t b, int64_t *out)
@@ -681,10 +684,13 @@ static litryn_result fitting(builder *b, litryn_justification_line *line)
     const litryn_optical_fitting_request q = {.composition = &b->input,
                                               .line = line->input_line,
                                               .first_suppressed = first,
-                                              .after_suppressed = after};
+                                              .after_suppressed = after,
+                                              .line_in_paragraph = b->line_in_paragraph};
     litryn_optical_fitting_allowance allowance = {0};
     TRY(b->request->fitting(b->request->fitting_user, &q, &allowance));
-    if (allowance.left < 0 || allowance.right < 0)
+    if (allowance.left < 0 || allowance.right < 0 ||
+        allowance.placement > LITRYN_OPTICAL_FITTING_END ||
+        allowance.left > INT64_MAX - allowance.right)
     {
         b->report.outcome = LITRYN_JUSTIFICATION_INVALID_POLICY;
         b->report.line = line->input_line;
@@ -706,8 +712,8 @@ static litryn_result fitting(builder *b, litryn_justification_line *line)
     }
     else
     {
-        extra =
-            b->text.paragraphs[input->paragraph].base_level & 1u ? allowance.right : allowance.left;
+        extra = litryn_optical_fitting_unjustified(
+            &allowance, b->text.paragraphs[input->paragraph].base_level & 1u);
     }
     TRY(add(line->target_advance, extra, &line->target_advance));
     return LITRYN_OK;
@@ -867,6 +873,9 @@ static litryn_result line_body(builder *b, size_t li)
 {
     {
         const litryn_line_compose_line *input = &b->input.lines[li];
+        b->line_in_paragraph = !li ? b->request->first_line_in_paragraph
+                               : input[-1].paragraph == input->paragraph ? b->line_in_paragraph + 1
+                                                                         : 0;
         litryn_justification_line line = {.input_line = li,
                                           .natural_advance = input->natural_advance,
                                           .effective_natural_advance = input->natural_advance,

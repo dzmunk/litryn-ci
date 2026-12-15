@@ -190,7 +190,7 @@ static litryn_result build(const litryn_text_display_view *d, const litryn_evalu
         TRY(litryn_vector_append(lv, &e, 1));
     }
     size_t cluster_page = 0;
-    for (size_t i = 0; i < d->cluster_count; ++i)
+    for (size_t i = 0; i < d->exact_clusters; ++i) /* A pending page's have no records. */
     {
         TRY(visit(v, l));
         const litryn_text_display_page_records *shown =

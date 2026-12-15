@@ -58,10 +58,10 @@ export function bindObject(h: Handles, o: ObjectHandle) {
         o.layer.addEventListener(
             'dblclick',
             (event) => {
-                if (!event.isTrusted || !inst.current()) return;
+                if (!event.isTrusted) return;
                 event.preventDefault();
                 event.stopImmediatePropagation();
-                inst.ports.edit?.(o.object);
+                inst.ports.edit?.(o.object, inst.context);
             },
             { signal },
         );
@@ -158,7 +158,7 @@ function move(h: Handles, o: ObjectHandle, event: PointerEvent) {
     event.stopImmediatePropagation();
     const graph = h.inst.context.graph;
     try {
-        if (!h.inst.current()) throw refusal('editor.changed-meanwhile');
+        if (!h.inst.kept()) throw refusal('editor.changed-meanwhile');
         // The pointer maps back through the object's matrix: an exact delta in the coordinates
         // its source values use.
         const at = pagePoint(o.page, event);
@@ -208,10 +208,12 @@ function keyed(h: Handles, o: ObjectHandle, event: KeyboardEvent) {
     const { inst, gestures } = h;
     const object = o.object;
     if (!event.isTrusted) return;
-    if (event.key === 'Enter' && 'story' in object && inst.current()) {
+    // Neither a read nor a publication on its way takes Enter into the frame's text away: the
+    // entry waits for the page, and refuses if the handle's source has changed.
+    if (event.key === 'Enter' && 'story' in object) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        inst.ports.edit?.(object);
+        inst.ports.edit?.(object, inst.context);
         return;
     }
     if (event.key === 'Escape') {

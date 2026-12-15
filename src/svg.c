@@ -1,10 +1,7 @@
 /* Determinism: IEEE double addition, subtraction, multiplication and division are correctly
  * rounded on every target this builds for, and no libm function is called (the square root is
- * iterated here). Contracting a * b + c into a fused multiply-add would round differently, so it
- * is off: ISO C mode (C17, no extensions) already turns it off in GCC, and Clang follows this. */
-#if defined(__clang__)
-#pragma STDC FP_CONTRACT OFF
-#endif
+ * iterated here). Contracting a * b + c into a fused multiply-add would round differently, so the
+ * build turns it off for every compiler (-ffp-contract=off). */
 
 #include "svg.h"
 
@@ -12,7 +9,9 @@
 
 /* ---- Bounds --------------------------------------------------------------------------------- */
 
-#define SVG_DEPTH 64u       /* XML elements inside one another. */
+/* XML elements inside one another: a drawing this deep places in under 200 KiB of stack (test
+ * litryn.stack_svg-62; docs/VALIDATION.md "Stack"). */
+#define SVG_DEPTH 64u
 #define SVG_SCOPES 24u      /* Scopes a drawing opens inside one another. */
 #define SVG_NAMESPACES 16u  /* Namespace declarations one element makes. */
 #define SVG_REFERENCES 8u   /* Gradients referring to gradients. */

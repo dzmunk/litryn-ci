@@ -66,7 +66,7 @@ try {
         const current = (s) =>
             s.preview === 'current' &&
             b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()===true`,
+                `(()=>{const p=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview;return p?.isActive()===true&&p.identity.publication===${JSON.stringify(s.artifact?.publication)}})()`,
             );
         const measureEdits = async (workload, text) => {
             for (let i = 0; i < samples; i++) {

@@ -58,7 +58,7 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
                 ),
             );
         const until = async (expected) => {
@@ -272,15 +272,16 @@ try {
                     return { one: by([...p[1], ...p[2]]), two: by([...p[4], ...p[5]]) };
                 };
                 const at = (xLine, yLine) => ({ x: xLine.first.at.x, y: yLine.first.at.y });
-                // From a span over its columns into the first column, as the text reads, the
-                // nearest x on its first line; from a column's top up to the column before it.
+                // From a span over its columns into the first column, as the text reads: right of
+                // all of its first line, so that line's end, after the space it wraps at, as End
+                // and a click there give; from a column's top up to the column before it.
                 assert.equal(
                     await landing((p) => at(bands(p).one[2][0], p[0][0]), ['ArrowDown']),
-                    after('before the town', 6),
+                    after('before the town', 7),
                 );
                 assert.equal(
                     await landing((p) => bands(p).one[2][0].first.at, ['ArrowUp']),
-                    after('written by hand', 7),
+                    after('written by hand', 8),
                 );
                 // A column's end and the next column's top, each way.
                 assert.equal(
@@ -289,7 +290,7 @@ try {
                 );
                 assert.equal(
                     await landing((p) => bands(p).one[1][0].first.at, ['ArrowUp']),
-                    after('quay the ice plant', 12),
+                    after('quay the ice plant', 13),
                 );
                 // The last column's end goes on to the quote spanning below; from the quote's
                 // last line into the next band's first column; and from there up into the quote.

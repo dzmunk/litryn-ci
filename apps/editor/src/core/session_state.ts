@@ -6,10 +6,12 @@ import type { Exchange } from '../transport';
 import type { Events } from '../state/events';
 import type { SourceFormat } from '../state/slices';
 import type { PublicationService } from './publication';
+import type { SourceAtoms } from './source_atoms';
 import { RenderSchedule } from './render_schedule';
 import { type SessionPhase, sessionPhase } from './session_phase';
 import type { StageTiming } from './stage_timing';
 import type { MessageKind } from '../messages/say';
+import { revealShell } from './shell_reveal';
 
 /** A source intention, queued until the worker acknowledges it. */
 export type Intent = {
@@ -42,6 +44,8 @@ export interface SessionSource {
     /** The main selection's range. */
     selection(): { from: number; to: number };
     showProblems(problems: Problem[]): void;
+    /** Draws the acknowledged source's atoms, the text now being that source's projection. */
+    showAtoms(atoms: SourceAtoms): void;
     /** Scrolls the source to `from`. */
     reveal(from: number): void;
     focus(): void;
@@ -58,6 +62,8 @@ export interface SessionDeps {
         PublicationService,
         | 'frame'
         | 'preparedFrame'
+        | 'installation'
+        | 'installed'
         | 'installedUrl'
         | 'installationUrl'
         | 'base'
@@ -65,6 +71,7 @@ export interface SessionDeps {
         | 'carry'
         | 'retire'
         | 'upToDate'
+        | 'pendingPages'
     >;
     /** Typing on the page that waits for its caret (VisualContinuation). */
     readonly input: {
@@ -111,6 +118,18 @@ export interface SessionState {
     trustWaiting: number;
     // The work in flight is a render or a history step, which Undo and Redo wait out.
     busyYields: boolean;
+    // Completing pages left pending once the session has been quiet a while (session_queue.ts):
+    // the timer, how many more times it looks again while a publication installs, and the
+    // publication whose completion failed, not asked again, what holds it back (a canvas gesture
+    // under way, which a new publication would end, or a field in use), and the gesture whose end
+    // an answered completion waits for before it is installed.
+    completion: {
+        timer: number;
+        looks: number;
+        failed: string | null;
+        held: () => boolean;
+        gesture: () => boolean;
+    };
     readonly barrierWaiters: (() => void)[];
     // A refused command retired the preview it ran over and changed nothing: its publication,
     // still current, is installed again, so the pages and their tools come back.
@@ -155,6 +174,13 @@ export function createSessionState(deps: SessionDeps, eligible: (s: Session) => 
             historyWaiting: 0,
             trustWaiting: 0,
             busyYields: false,
+            completion: {
+                timer: 0,
+                looks: 0,
+                failed: null,
+                held: () => false,
+                gesture: () => false,
+            },
             barrierWaiters: [],
             reinstall: false,
             initialView: true,
@@ -224,6 +250,8 @@ export function disconnect(s: Session, text: string, retire = true) {
     state.disconnected = true;
     if (retire) deps.publication.retire();
     deps.message(text);
+    // A session that could not open, or was lost, shows the shell saying so.
+    revealShell();
     releaseWaits(s);
     deps.status();
 }

@@ -10,6 +10,7 @@ import { EditorWorker } from '../apps/editor/host/worker.mjs';
 import { OP } from '../apps/editor/host/protocol_constants.mjs';
 import { createNativePublishing, nextCommand } from '../apps/publishing/native.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
+import { pdfText } from './pdf_streams.mjs';
 
 const [litryn, executable] = process.argv.slice(2).map((p) => path.resolve(p));
 const fontDir = path.resolve('dependencies/fonts/tinos');
@@ -73,7 +74,7 @@ const refusals = [
     { source: '{Hello}\n', code: 3006, at: 0, where: '1:1', text: hint },
     { source: '\\registered{x}\n', code: 3007, at: 0, where: '1:1', text: 'did not run' },
     { source: '\\heading(level:1){T}\n', code: 3007, at: 0, where: '1:1', text: hint },
-    { source: '\\blankline{}\n', code: 3007, at: 0, where: '1:1', text: hint },
+    { source: '\\blankline\n', code: 3007, at: 0, where: '1:1', text: hint },
     { source: '\\strong{T}\n', code: 3007, at: 0, where: '1:1', text: hint },
     {
         source: '\\page(a,width:1in,height:1in)\n\nProse\n',
@@ -222,7 +223,7 @@ const receivers = {
         '\n' +
         'A \\strong{b} \\format(font-weight:700){c}.}\n' +
         '\n' +
-        '\\artwork(folio){\\frame(n,x:0in,y:3in,width:1in,height:1in){\\page-number{}}}\n' +
+        '\\artwork(folio){\\frame(n,x:0in,y:3in,width:1in,height:1in){\\page-number}}\n' +
         '\\page(q,width:4in,height:4in,decorations:[folio])\n',
     lazy:
         "\\command(skip, takes: inline){ return doc.text('kept') }\n" +
@@ -292,7 +293,7 @@ const para = (n) =>
         { length: n },
         (_, i) => `Paragraph ${i} grows a story across generated pages.`,
     ).join('\n\n');
-const pdfPages = (pdf) => (pdf.toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length;
+const pdfPages = (pdf) => (pdfText(pdf).match(/\/Type\s*\/Page\b/g) ?? []).length;
 const composed = async (source) => {
     const pdf = outputFile('placement.pdf');
     const done = await compile(source, '-o', pdf);

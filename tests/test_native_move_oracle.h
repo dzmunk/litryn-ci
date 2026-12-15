@@ -94,6 +94,10 @@ static bool blank_step(const litryn_native_edit_cell *c, size_t n, size_t id, bo
     if (!b.after && (next || br != 0) && blank_at_rank(c, n, id, next ? br + 1 : br - 1, &p) &&
         oracle_co_located(b, p))
         b = p;
+    /* Right onto a soft line end stands at the next line's start (downstream). */
+    else if (next && b.after && blank_at_rank(c, n, id, br + 1, &p) && oracle_same_boundary(b, p) &&
+             p.line != b.line)
+        b = p;
     *out = b;
     return true;
 }
@@ -169,6 +173,28 @@ static litryn_native_edit_hit blank_cross_step(const litryn_native_edit_cell *c,
     return h;
 }
 
+/* Whether a stop is the line's end after the space a soft wrap hangs there: the right side of a
+ * left-to-right text cell of no width that ends its line after another cell. */
+static bool hung_end(const litryn_native_edit_cell *c, size_t n, litryn_native_edit_stop s)
+{
+    const size_t i = s.id / 2;
+    return s.after && c[i].kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && !c[i].suppressed &&
+           !c[i].rtl && !c[i].bent && c[i].left == c[i].right && i && c[i - 1].line == s.line &&
+           (i + 1 == n || c[i + 1].line != s.line);
+}
+
+/* Of two places of one line equally near a vertical step's column: the left one; at one x the
+ * line's hung end, then the first in the text, its side after the letter before it. */
+static bool tie_first(const litryn_native_edit_cell *c, size_t n, litryn_native_edit_stop a,
+                      litryn_native_edit_stop b)
+{
+    if (a.line != b.line || a.x != b.x)
+        return a.line == b.line && a.x < b.x;
+    if (hung_end(c, n, a) || hung_end(c, n, b))
+        return !hung_end(c, n, b);
+    return a.logical < b.logical || (a.logical == b.logical && a.after && !b.after);
+}
+
 /* A Text caret first takes the nearest placement on the adjacent group line,
  * from any Text or blank target of its group. */
 static litryn_native_edit_hit blank_group_vertical(const litryn_native_edit_cell *c, size_t n,
@@ -196,18 +222,9 @@ static litryn_native_edit_hit blank_group_vertical(const litryn_native_edit_cell
             h.outcome = LITRYN_NATIVE_EDIT_CARET;
             h.stop = b;
         }
-        else if (delta == best && b.logical == h.stop.logical && b.after != h.stop.after &&
-                 b.line == h.stop.line && b.x == h.stop.x)
-        {
-            if (b.after)
-                h.stop = b;
-        }
-        else if (delta == best && (b.target != h.stop.target || b.logical != h.stop.logical ||
-                                   b.after != h.stop.after || b.x != h.stop.x))
-            h.outcome = LITRYN_NATIVE_EDIT_AMBIGUOUS;
+        else if (delta == best && tie_first(c, n, b, h.stop))
+            h.stop = b;
     }
-    if (h.outcome == LITRYN_NATIVE_EDIT_AMBIGUOUS)
-        h.stop = (litryn_native_edit_stop){0};
     return h;
 }
 
@@ -282,18 +299,9 @@ static litryn_native_edit_hit blank_oracle(const litryn_native_edit_cell *c, siz
                 h.outcome = LITRYN_NATIVE_EDIT_CARET;
                 h.stop = b;
             }
-            else if (delta == best && b.logical == h.stop.logical && b.after != h.stop.after &&
-                     b.line == h.stop.line && b.x == h.stop.x)
-            {
-                if (b.after)
-                    h.stop = b;
-            }
-            else if (delta == best && (b.target != h.stop.target || b.logical != h.stop.logical ||
-                                       b.after != h.stop.after || b.x != h.stop.x))
-                h.outcome = LITRYN_NATIVE_EDIT_AMBIGUOUS;
+            else if (delta == best && tie_first(c, n, b, h.stop))
+                h.stop = b;
         }
-        if (h.outcome == LITRYN_NATIVE_EDIT_AMBIGUOUS)
-            h.stop = (litryn_native_edit_stop){0};
         if (h.outcome != LITRYN_NATIVE_EDIT_NONE)
             return h;
     }

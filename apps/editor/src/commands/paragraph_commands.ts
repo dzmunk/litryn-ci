@@ -10,6 +10,7 @@ import type { CompositionField, CompositionState, PublishingChange } from '../pr
 import type { Outcome } from '../state/slices';
 import { say, shown } from '../messages/say';
 import { compositionValue } from '../edits/typography_units';
+import { paragraphAmounts } from '../edits/protrusion_amounts';
 import { LIST_FIELDS, type ListField, listSpelling } from '../edits/list_change';
 import { paragraphReset, paragraphSet } from '../edits/paragraph_change';
 import { styleField } from '../edits/style_change';
@@ -38,6 +39,7 @@ const FIELDS = new Set([
     'glyph-scaling.min',
     'glyph-scaling.max',
     'protrusion',
+    'protrusion-amounts',
     'scoring.line-penalty',
     'scoring.auto-hyphen-penalty',
 ]);
@@ -47,6 +49,7 @@ const FIELDS = new Set([
 async function caretParagraph(
     context: CommandContext,
     document: string,
+    many: boolean,
 ): Promise<{ target: string[]; state: CompositionState } | string> {
     const blocked = await settled(context, document);
     if (blocked) return blocked;
@@ -57,7 +60,7 @@ async function caretParagraph(
     // Source's caret writes the page's target its reading mapped it to.
     const place = selection.visual ? selection.target : services.queries.paragraphPlace();
     if (!state || !place) return say('paragraph.unread');
-    if (state.paragraphs !== 1) return say('paragraph.select-one');
+    if (state.paragraphs !== 1 && !many) return say('paragraph.select-one');
     return { target: [...place], state };
 }
 
@@ -69,9 +72,10 @@ async function write(
     make: (target: string[]) => PublishingChange,
     check: (state: CompositionState) => string | null = () => null,
     reason?: string,
+    many = false,
 ): Promise<Outcome> {
     try {
-        const at = await caretParagraph(context, document);
+        const at = await caretParagraph(context, document, many);
         if (typeof at === 'string') return refused(at);
         const reason = check(at.state);
         if (reason) return refused(reason);
@@ -85,6 +89,14 @@ async function write(
     }
 }
 
+/** As write, on every paragraph the selection touches (EDITING "Properties over a selection"). */
+const writeEach = (
+    context: CommandContext,
+    document: string,
+    make: (target: string[]) => PublishingChange,
+    check?: (state: CompositionState) => string | null,
+) => write(context, document, make, check, undefined, true);
+
 /** A text property, paragraph field or box option set or removed on the caret's paragraph. */
 function ownField(context: CommandContext, arg: unknown, reset: boolean) {
     const { field, value, document } = arg as ParagraphSetting;
@@ -97,7 +109,8 @@ function ownField(context: CommandContext, arg: unknown, reset: boolean) {
     );
     const set = reset ? paragraphReset(spec) : paragraphSet(spec, value, values);
     if (typeof set === 'string') return refused(set);
-    return write(context, document, (target) => ({
+    // A text property on selected text is its \format.
+    return writeEach(context, document, (target) => ({
         kind: 'paragraph-fields',
         target,
         action: 'set',
@@ -191,11 +204,15 @@ function setParagraph(context: CommandContext, arg: unknown): Promise<Outcome> |
     if (field.startsWith('counted.')) return countedOption(context, arg, false);
     const list = listField(field);
     if (list) return listOption(context, arg, list, false);
+    if (field === 'protrusion-amounts') {
+        const make = paragraphAmounts(typed);
+        return typeof make === 'string' ? refused(make) : writeEach(context, document, make);
+    }
     if (!FIELDS.has(field)) return ownField(context, arg, false);
     const checked = compositionValue(field, typed);
     if (typeof checked === 'string') return refused(checked);
     const { value } = checked;
-    return write(
+    return writeEach(
         context,
         document,
         (target) => ({
@@ -215,7 +232,7 @@ function resetParagraph(context: CommandContext, arg: unknown): Promise<Outcome>
     const list = listField(field);
     if (list) return listOption(context, arg, list, true);
     if (!FIELDS.has(field)) return ownField(context, arg, true);
-    return write(context, document, (target) => ({
+    return writeEach(context, document, (target) => ({
         kind: 'paragraph-composition',
         target,
         field: field as CompositionField,

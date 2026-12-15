@@ -30,8 +30,12 @@ export const LIMITS = { lines: 400, function: 60 };
 export const WIRE = new Set([
     'protocol.ts',
     'transport.ts',
+    'source_delta.ts',
     'publication.ts',
     'section_bytes.ts',
+    'section_head.ts',
+    'section_units.ts',
+    'sha256.ts',
     'exchange.ts',
     'publication_observation.ts',
     'native_bridge.ts',
@@ -44,8 +48,6 @@ export const SIZE_EXEMPT = {
         'the example catalogue: imports and one literal array, no functions',
     'messages/catalogue.ts':
         'the message catalogue, generated from apps/editor/messages by tools/catalogue.py',
-    'edits/option_takes.ts':
-        'what each option takes, generated from the value matrix by tools/catalogue.py',
 };
 // The icon sprite is the one module that writes markup.
 export const MARKUP = new Set(['icons.ts', 'ui/kit/icons.ts']);
@@ -75,7 +77,15 @@ const LOOKUPS = new Set([
 ]);
 // Files the bundle imports as data (build.mjs loads them as text or base64, JSON as its value).
 const DATA = /\.(litryn|png|jpg|tif|pdf|svg|icc|ttf|ttc|json)$/;
-const HOOK_KEYS = new Set(['test', 'closeTest', 'rowTest', 'resetTest', 'menuTest', 'detailTest']);
+const HOOK_KEYS = new Set([
+    'test',
+    'closeTest',
+    'rowTest',
+    'resetTest',
+    'menuTest',
+    'detailTest',
+    'enabledTest',
+]);
 const FORWARDS = new Set(['test', 'menuTest']);
 
 // The layer of a module path relative to src/.

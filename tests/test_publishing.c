@@ -492,6 +492,59 @@ static litryn_publishing_frame_create create_request(void)
     return request;
 }
 
+/* A frame added to a story whose one frame is named alone, after it or first: the list gains its
+ * brackets around both (LANGUAGE "Values"), and removing the frame again leaves the one alone. */
+static bool create_frame_beside_one_alone(void)
+{
+    static const char *const after[] = {"f1", ""};
+    static const char *const joined[] = {"through: [f1, new-frame]", "through: [new-frame, f1]"};
+    for (size_t k = 0; k < 2; ++k)
+    {
+        const char alone[] = "\\page(p1, width: 8in, height: 10in){\n"
+                             "  \\frame(f1, width: 2in, height: 2in)\n"
+                             "}\n"
+                             "\\story(lede, through: f1){Text.}\n";
+        fixture f = {0};
+        CHECK(prepare(&f, alone));
+        litryn_publishing_report report;
+        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source,
+                                                (litryn_source_id){91}, f.authored, NULL, NULL,
+                                                &report) == LITRYN_OK &&
+              report.result);
+        litryn_publishing_frame_create request = create_request();
+        request.after = after[k];
+        litryn_publishing_frame_plan plan;
+        char bytes[1152], changed[2048];
+        CHECK(litryn_publishing_create_frame(report.result, f.source, (litryn_source_id){91}, 1,
+                                             &request, bytes, sizeof(bytes), &plan,
+                                             true) == LITRYN_OK);
+        CHECK(litryn_source_apply(f.source, 1, plan.edits, plan.count) == LITRYN_OK);
+        size_t length = litryn_source_length(f.source);
+        CHECK(length < sizeof(changed));
+        CHECK(litryn_source_copy(f.source, 2, 0, length, changed) == LITRYN_OK);
+        changed[length] = 0;
+        CHECK(strstr(changed, joined[k]));
+        CHECK(outcome(changed, LITRYN_PUBLISHING_READY));
+        litryn_publishing_report_destroy(&report);
+        destroy(&f);
+        f = (fixture){0};
+        CHECK(prepare(&f, changed));
+        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source,
+                                                (litryn_source_id){91}, f.authored, NULL, NULL,
+                                                &report) == LITRYN_OK &&
+              report.result);
+        CHECK(tree_apply(report.result, f.source, 1, LITRYN_PUBLISHING_TREE_DELETE, "new-frame"));
+        length = litryn_source_length(f.source);
+        CHECK(length < sizeof(changed));
+        CHECK(litryn_source_copy(f.source, 2, 0, length, changed) == LITRYN_OK);
+        changed[length] = 0;
+        CHECK(strstr(changed, "\\story(lede, through: f1){Text.}"));
+        litryn_publishing_report_destroy(&report);
+        destroy(&f);
+    }
+    return true;
+}
+
 static bool frame_records(void)
 {
     fixture f = {0};
@@ -531,9 +584,10 @@ static bool frame_records(void)
     request = create_request();
     CHECK(litryn_publishing_create_frame(report.result, f.source, (litryn_source_id){91}, 1,
                                          &request, bytes, sizeof(bytes), &plan, true) == LITRYN_OK);
-    /* Zero inset, zero gutter and one column are defaults and stay absent. The record is the
-     * last child of its page's body, on its own line above the closing brace. */
-    const char record[] = "  \\frame(new-frame,x:0pt,y:0pt,width:144pt,height:216pt)\r\n";
+    /* Zero x and y, zero inset, zero gutter and one column are what a frame takes without them
+     * and stay absent. The record is the last child of its page's body, on its own line above the
+     * closing brace. */
+    const char record[] = "  \\frame(new-frame,width:144pt,height:216pt)\r\n";
     /* The record goes into the page; the story's list names it after f1, as asked. */
     CHECK(plan.count == 2 && !plan.edits[0].delete_length &&
           plan.edits[0].start == (size_t)(strstr(document, "}\r\n") - document) &&
@@ -578,7 +632,7 @@ static bool create_empty_frame(void)
     CHECK(litryn_publishing_create_frame(report.result, f.source, (litryn_source_id){91}, 1,
                                          &request, bytes, sizeof(bytes), &plan, true) == LITRYN_OK);
     /* A page written without a body gains braces holding the record, directly after it; the
-     * story's list names the frame. */
+     * story's empty list becomes the frame's name alone. */
     CHECK(plan.count == 2 && plan.edits[1].insert_length == strlen("new-frame") &&
           !memcmp(plan.edits[1].insert, "new-frame", strlen("new-frame")) &&
           !plan.edits[0].delete_length &&
@@ -589,6 +643,7 @@ static bool create_empty_frame(void)
     CHECK(length < sizeof(changed));
     CHECK(litryn_source_copy(f.source, 2, 0, length, changed) == LITRYN_OK);
     changed[length] = 0;
+    CHECK(strstr(changed, "\\story(lede,through:new-frame,){"));
     litryn_publishing_report_destroy(&report);
     destroy(&f);
     f = (fixture){0};
@@ -619,15 +674,15 @@ static bool create_empty_frame(void)
 
 static bool delete_records(void)
 {
-    /* The story's list is filled in: both frames, then what each deletion leaves. */
+    /* The story's list is filled in: both frames, then the one each deletion leaves, alone. */
     const char *heads[] = {
-        "\\story(s,through:[",
+        "\\story(s,through:",
         "\\artwork(base){\\frame(header,x:0in,y:0in,width:1in,height:1in){Repeated}}\r\n"
-        "\\story(s,through:["};
-    const char *rests[] = {"]){Exact -- comment\r\n"
+        "\\story(s,through:"};
+    const char *rests[] = {"){Exact -- comment\r\n"
                            "text.}\r\n"
                            "\\page(p,width:8in,height:10in){\r\n",
-                           "]){Exact -- comment\r\n"
+                           "){Exact -- comment\r\n"
                            "text.}\r\n"
                            "\\page(p,width:8in,height:10in,decorations:[base]){\r\n"};
     /* The body's close follows on its own line, on the declaration's own line, and, as the
@@ -642,10 +697,10 @@ static bool delete_records(void)
     for (size_t variant = 0; variant < 2; ++variant)
     {
         char prefix[512], left_a[512], left_b[512], none[512];
-        CHECK(snprintf(prefix, sizeof(prefix), "%sa,b%s", heads[variant], rests[variant]) > 0 &&
+        CHECK(snprintf(prefix, sizeof(prefix), "%s[a,b]%s", heads[variant], rests[variant]) > 0 &&
               snprintf(left_a, sizeof(left_a), "%sa%s", heads[variant], rests[variant]) > 0 &&
               snprintf(left_b, sizeof(left_b), "%sb%s", heads[variant], rests[variant]) > 0 &&
-              snprintf(none, sizeof(none), "%s%s", heads[variant], rests[variant]) > 0);
+              snprintf(none, sizeof(none), "%s[]%s", heads[variant], rests[variant]) > 0);
         for (unsigned trailing = 0; trailing < 5; ++trailing)
         {
             const char *tail = tails[trailing];
@@ -816,7 +871,8 @@ static bool suite(void)
     CHECK(replacement("[f1,f2]", "[f1]", LITRYN_PUBLISHING_UNSUPPORTED));
     CHECK(replacement("\\frame(f1,", "\\frame(f1,next:f2,", LITRYN_PUBLISHING_UNSUPPORTED));
     CHECK(replacement("\\frame(f1,", "\\frame(f1,story:lede,", LITRYN_PUBLISHING_UNSUPPORTED));
-    CHECK(replacement("through:[f1,f2]", "through:f1", LITRYN_PUBLISHING_STRUCTURE));
+    /* One frame named alone is the list of it, refused as `[f1]` is. */
+    CHECK(replacement("through:[f1,f2]", "through:f1", LITRYN_PUBLISHING_UNSUPPORTED));
     CHECK(replacement("columns:1", "columns:0", LITRYN_PUBLISHING_GEOMETRY));
     CHECK(replacement("inset:0in", "inset:2in", LITRYN_PUBLISHING_GEOMETRY));
     /* Any count of columns that fits the frame's width; more than a count holds is refused. */
@@ -1751,12 +1807,12 @@ static bool decoration_mutations(void)
     } cases[] = {
         /* Appended last, so a positional subject stays first. */
         {"\\page(p,width:8in,height:10in)",
-         "\\page(p,width:8in,height:10in, decorations: [base])",
+         "\\page(p,width:8in,height:10in, decorations: base)",
          {"base"},
          1,
          LITRYN_OK},
         {"\\page(p,width:8in,height:10in,)",
-         "\\page(p,width:8in,height:10in,decorations: [base])",
+         "\\page(p,width:8in,height:10in,decorations: base)",
          {"base"},
          1,
          LITRYN_OK},
@@ -1770,11 +1826,27 @@ static bool decoration_mutations(void)
          {NULL},
          0,
          LITRYN_OK},
-        /* Nothing to write: no edit. */
+        /* Nothing to write: no edit, whether the one is written alone or in brackets. */
         {"\\page(p,width:8in,height:10in,decorations:[base])",
          "\\page(p,width:8in,height:10in,decorations:[base])",
          {"base"},
          1,
+         LITRYN_OK},
+        {"\\page(p,width:8in,height:10in,decorations:base)",
+         "\\page(p,width:8in,height:10in,decorations:base)",
+         {"base"},
+         1,
+         LITRYN_OK},
+        /* One left of two is written alone; one added to one alone gains brackets. */
+        {"\\page(p,width:8in,height:10in,decorations:[base, other])",
+         "\\page(p,width:8in,height:10in,decorations:base)",
+         {"base"},
+         1,
+         LITRYN_OK},
+        {"\\page(p,width:8in,height:10in,decorations:base)",
+         "\\page(p,width:8in,height:10in,decorations:[base, other])",
+         {"base", "other"},
+         2,
          LITRYN_OK},
         {"\\page(p,width:8in,height:10in)",
          "\\page(p,width:8in,height:10in)",
@@ -2161,8 +2233,7 @@ static bool graphic_declarations(void)
 
 static litryn_publishing_graphic graphic_request(void)
 {
-    litryn_publishing_graphic g = {
-        .page_id = "p1", .kind = LITRYN_PUBLISHING_LINE, .rgb = {20, 40, 60}};
+    litryn_publishing_graphic g = {.page_id = "p1", .kind = LITRYN_PUBLISHING_LINE};
     for (size_t i = 0; i < 5; ++i)
     {
         g.lengths[i] = (litryn_quantity_length){.absolute = {1, 1, false}, .em = {0, 1, false}};
@@ -2291,7 +2362,7 @@ static bool graphic_mutations(void)
         CHECK(outcome(changed, LITRYN_PUBLISHING_READY));
         CHECK(holds(changed, "\\page(p2,width:8in,height:10in,bleed:0in){\r\n  "
                              "\\line(x:144pt,y:72pt,to:(x:-72pt,y:72pt),") &&
-              holds(changed, "stroke:(paint:(r:20,g:200,b:60),width:72pt)"));
+              holds(changed, "stroke:(paint:(r:0,g:200,b:0),width:72pt)"));
         CHECK(!memcmp(changed, original, 3) && holds(changed, "-- preserved\r\n"));
         if (variant == 3)
         {
@@ -3244,18 +3315,152 @@ static bool readable_creation(void)
                                                           bytes, sizeof(bytes), &plan, format != 0);
             CHECK(status == LITRYN_OK);
             CHECK(readable_apply(&f, plan.edits, plan.count,
-                                 operation == 2 ? (format ? "\\page(width:576pt,height:720pt)"
-                                                          : "\\page(width: 576pt, height: 720pt)")
-                                 : operation == 0
-                                     ? (format ? "\\story(story1,through:[frame1]){}"
-                                               : "\\story(story1, through: [frame1]){}")
-                                     : "through:[f1,frame1,f2]",
+                                 operation == 2   ? (format ? "\\page(width:576pt,height:720pt)"
+                                                            : "\\page(width: 576pt, height: 720pt)")
+                                 : operation == 0 ? (format ? "\\story(story1,through:frame1){}"
+                                                            : "\\story(story1, through: frame1){}")
+                                                  : "through:[f1,frame1,f2]",
                                  NULL));
             litryn_publishing_report_destroy(&r);
             destroy(&f);
         }
     puts("PASS native automatic frame/story/page creation, capacity refusal leaves bytes and plans "
          "exact");
+    return true;
+}
+
+/* A new page writes its paper where it is not the document's, and each edge of its bleed where
+ * the document gives that edge another: a page on the document's paper and bleed has no options. */
+static bool page_creation_restates_nothing(void)
+{
+    static const struct
+    {
+        const char *reference, *expected;
+    } cases[] = {
+        {"plain", "\n\\page"},
+        {"narrow", "\n\\page(width:432pt)"},
+        {"inner", "\n\\page(bleed:(left:0pt))"},
+        {"wide", "\n\\page(bleed:36pt)"},
+        {"framed", "\n\\page(decorations:[mark])"},
+    };
+
+    const char text[] = "\\document(size:letter,bleed:0.25in)\n"
+                        "\\artwork(mark){}\n"
+                        "\\page(plain)\n"
+                        "\\page(narrow,width:6in)\n"
+                        "\\page(inner,bleed:(left:0in))\n"
+                        "\\page(wide,bleed:0.5in)\n"
+                        "\\page(framed,decorations:[mark])\n";
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i)
+    {
+        fixture f = {0};
+        litryn_publishing_report r = {0};
+        CHECK(prepare(&f, text));
+        CHECK(build_named_files(&f, text, &r) && r.result);
+        char bytes[512];
+        litryn_publishing_frame_plan plan = {0};
+        CHECK(litryn_publishing_create_page(r.result, f.source, (litryn_source_id){91}, 1,
+                                            cases[i].reference, bytes, sizeof(bytes), &plan,
+                                            true) == LITRYN_OK &&
+              plan.count == 1);
+        char added[sizeof(bytes) + 1] = {0};
+        memcpy(added, plan.edits[0].insert, plan.edits[0].insert_length);
+        if (strcmp(added, cases[i].expected))
+        {
+            fprintf(stderr, "page from %s wrote [%s], expected [%s]\n", cases[i].reference, added,
+                    cases[i].expected);
+        }
+        CHECK(!strcmp(added, cases[i].expected));
+        CHECK(readable_apply(&f, plan.edits, plan.count, NULL, NULL));
+        litryn_publishing_destroy(r.result);
+        destroy(&f);
+    }
+    /* Without the document's paper a page takes A4: other paper is named. */
+    const char unsized[] = "\\page(p,size:letter)\n\\page(q)\n";
+    fixture f = {0};
+    litryn_publishing_report r = {0};
+    CHECK(prepare(&f, unsized));
+    CHECK(build_named_files(&f, unsized, &r) && r.result);
+    char bytes[512];
+    litryn_publishing_frame_plan plan = {0};
+    CHECK(litryn_publishing_create_page(r.result, f.source, (litryn_source_id){91}, 1, "p", bytes,
+                                        sizeof(bytes), &plan, true) == LITRYN_OK &&
+          plan.count == 1 && plan.edits[0].insert_length < sizeof(bytes));
+    char added[sizeof(bytes) + 1] = {0};
+    memcpy(added, plan.edits[0].insert, plan.edits[0].insert_length);
+    CHECK(holds(added, "\\page(width:612pt,height:792pt)"));
+    CHECK(litryn_publishing_create_page(r.result, f.source, (litryn_source_id){91}, 1, "q", bytes,
+                                        sizeof(bytes), &plan, true) == LITRYN_OK &&
+          plan.count == 1 && plan.edits[0].insert_length == 6 &&
+          !memcmp(plan.edits[0].insert, "\n\\page", 6));
+    litryn_publishing_destroy(r.result);
+    destroy(&f);
+    puts("PASS a new page restates neither the document's paper nor its bleed");
+    return true;
+}
+
+/* Extend's frame copies the tail's box, x and y where not zero, and only the inset, gutter,
+ * columns and balance the tail writes itself: what its style gives, the copied style gives. */
+static bool extend_restates_nothing(void)
+{
+    const char text[] = "\\style(boxed,inset:6pt)\n"
+                        "\\page(p,width:4in,height:4in){\n"
+                        "  \\frame(f,x:0in,y:0in,width:2in,height:1in,gutter:0.25in,columns:2,"
+                        "column-balance:true,style:boxed)\n"
+                        "}\n"
+                        "\\story(s,through:[f]){Words.}\n";
+    fixture f = {0};
+    CHECK(prepare(&f, text));
+    litryn_publishing_report r = {0};
+    CHECK(build_named_files(&f, text, &r) && r.result);
+    litryn_publishing_extend_plan plan = {0};
+    CHECK(litryn_publishing_extend_thread(litryn_allocator_system(), r.result, f.source,
+                                          (litryn_source_id){91}, 1, "f", 1, true,
+                                          &plan) == LITRYN_OK);
+    char added[1024] = {0};
+    size_t used = 0;
+    const litryn_source_edit *edits = plan.edits.data;
+    for (size_t i = 0; i < plan.edits.length; ++i)
+    {
+        CHECK(used + edits[i].insert_length + 1 < sizeof(added));
+        memcpy(added + used, edits[i].insert, edits[i].insert_length);
+        used += edits[i].insert_length;
+        added[used++] = '|';
+    }
+    CHECK(holds(added, "\\page(width:288pt,height:288pt){\n"
+                       "  \\frame(frame1,width:144pt,height:72pt,gutter:18pt,columns:2,"
+                       "column-balance:true,style:boxed)\n"
+                       "}"));
+    CHECK(!strstr(added, "inset") && !strstr(added, "x:"));
+    CHECK(readable_apply(&f, plan.edits.data, plan.edits.length, NULL, NULL));
+    litryn_publishing_extend_plan_destroy(&plan);
+    litryn_publishing_destroy(r.result);
+    destroy(&f);
+    /* Where a `for: \\frame` style may give a frame its own inset, gutter or columns, a new
+     * frame writes the ones asked for, the language's defaults too. */
+    const char styled[] = "\\style(for:\\frame,inset:6pt)\n"
+                          "\\page(p1,width:8in,height:10in){\n"
+                          "  \\frame(f1,x:1in,y:1in,width:2in,height:1in)\n"
+                          "}\n"
+                          "\\story(lede,through:[f1]){Words.}\n";
+    CHECK(prepare(&f, styled));
+    r = (litryn_publishing_report){0};
+    CHECK(build_named_files(&f, styled, &r) && r.result);
+    const litryn_publishing_frame_create request = create_request();
+    char bytes[1024];
+    litryn_publishing_frame_plan created = {0};
+    CHECK(litryn_publishing_create_frame(r.result, f.source, (litryn_source_id){91}, 1, &request,
+                                         bytes, sizeof(bytes), &created, true) == LITRYN_OK);
+    CHECK(created.count == 2 && created.edits[0].insert_length < sizeof(added));
+    memset(added, 0, sizeof(added));
+    memcpy(added, created.edits[0].insert, created.edits[0].insert_length);
+    CHECK(holds(added, "\\frame(new-frame,width:144pt,height:216pt,inset:0pt,gutter:0pt,"
+                       "columns:1)"));
+    CHECK(readable_apply(&f, created.edits, created.count, NULL, NULL));
+    litryn_publishing_destroy(r.result);
+    destroy(&f);
+    puts("PASS Extend's frame restates neither zero places nor what its style gives; a new frame "
+         "writes what a for: frame style may change");
     return true;
 }
 
@@ -3318,7 +3523,7 @@ static bool readable_mutations(void)
                                 &removed));
                 CHECK(readable_apply(
                     &f, removed.edits.data, removed.edits.length,
-                    "\\story(lede,through:[f1]){\\block(composer:line){A \\strong{story}.}}",
+                    "\\story(lede,through:f1){\\block(composer:line){A \\strong{story}.}}",
                     "\\frame(f2"));
                 litryn_publishing_arrange_plan_destroy(&removed);
             }
@@ -3366,7 +3571,7 @@ static bool readable_mutations(void)
                                                       bytes, sizeof(bytes), &plan) == LITRYN_OK);
             CHECK(readable_apply(&f, plan.edits, plan.count,
                                  operation == 0   ? "decorations:[]){"
-                                 : operation == 1 ? "height:10in, decorations: [journal]){}"
+                                 : operation == 1 ? "height:10in, decorations: journal){}"
                                                   : "decorations:[journal, journal]){",
                                  NULL));
         }
@@ -3403,6 +3608,7 @@ static bool readable_mutations(void)
             if (operation == 5)
             {
                 request.id = "";
+                memset(request.rgb, 0, sizeof(request.rgb));
             }
             litryn_publishing_graphic_plan plan;
             CHECK(litryn_publishing_graphic_edit(r.result, f.source, (litryn_source_id){91}, 1,
@@ -3411,12 +3617,11 @@ static bool readable_mutations(void)
                                                  &request, bytes, sizeof(bytes), &plan,
                                                  true) == LITRYN_OK);
             /* Every geometry field is required, so an update only replaces values: the changed
-             * value's bytes alone. A new rectangle is written whole and filled. */
+             * value's bytes alone. A new rectangle is written whole, unpainted. */
             CHECK(operation != 4 || plan.count == 1);
             CHECK(readable_apply(&f, plan.edits, plan.count,
                                  operation == 5
-                                     ? "\\rectangle(x:144pt,y:0pt,width:72pt,height:72pt,"
-                                       "fill:(r:1,g:2,b:3))"
+                                     ? "\\rectangle(x:144pt,y:0pt,width:72pt,height:72pt)"
                                      : "\\rectangle(x:144pt,y:0in,width:1in,height:1in,"
                                        "fill:(r:1,g:2,b:3))",
                                  operation == 4 ? "\\rectangle(x:0in" : NULL));
@@ -4511,11 +4716,11 @@ static bool idless_producer_edits(void)
          "\\artwork(folio){}\n\\paginate{A}\n\\paginate(width:4in){B}\n"
          "\\page(numbering:roman,width:4in,height:6in){}\n"},
         {2, "@paginate1", 0,
-         "\\artwork(folio){}\n\\paginate(decorations: [folio]){A}\n\\paginate(width:4in){B}\n"
+         "\\artwork(folio){}\n\\paginate(decorations: folio){A}\n\\paginate(width:4in){B}\n"
          "\\page(width:4in,height:6in){}\n"},
         {2, "@page1", 0,
          "\\artwork(folio){}\n\\paginate{A}\n\\paginate(width:4in){B}\n"
-         "\\page(width:4in,height:6in, decorations: [folio]){}\n"},
+         "\\page(width:4in,height:6in, decorations: folio){}\n"},
     };
 
     const litryn_quantity_length five = {.absolute = {5, 1, false}, .em = {0, 1, false}};
@@ -6275,15 +6480,24 @@ static bool edge_edit_plans(void)
         "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust,stroke:(left:fine-rule))\n"
         "\\frame(g,x:1in,y:1in,width:2in,height:1in,stroke:(top:(width:2pt))){G}\n"
         "\\frame(h,x:1in,y:1in,width:2in,height:1in,stroke:fine-rule){H}\n"
+        "\\rectangle(x:1in,y:1in,width:1in,height:1in)\n"
+        "\\rectangle(x:1in,y:1in,width:1in,height:1in,stroke:(left:rust))\n"
+        "\\rectangle(x:1in,y:1in,width:1in,height:1in,stroke:rust)\n"
+        "\\ellipse(x:1in,y:1in,width:1in,height:1in)\n"
+        "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust,stroke:rust)\n"
         "}\n";
     fixture f = {0};
     litryn_publishing_report r = {0};
     CHECK(prepare(&f, text));
     CHECK(build_named_files(&f, text, &r) && r.result);
     litryn_publishing_view v;
-    CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK && v.graphic_count == 1);
-    char key[24]; /* `#N`. */
-    snprintf(key, sizeof(key), "%s", graphic_key(&v, 0));
+    CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK && v.graphic_count == 6);
+    char keys[6][24]; /* Each shape's `#N`, the first named `#` below and the others `1` to `5`. */
+    for (size_t i = 0; i < 6; ++i)
+    {
+        snprintf(keys[i], sizeof(keys[i]), "%s", graphic_key(&v, i));
+    }
+    const char *const key = keys[0];
     char bytes[512] = "untouched";
     litryn_publishing_graphic_plan plan = {0};
 
@@ -6299,7 +6513,6 @@ static bool edge_edit_plans(void)
                    /* A width needs the edge painted; a paint is a colour or none. */
                    {"b", 9, "2", LITRYN_ERROR_INVALID_ARGUMENT},
                    {"a", 8, "2", LITRYN_ERROR_INVALID_ARGUMENT},
-                   {"g", 8, "3", LITRYN_ERROR_INVALID_ARGUMENT},
                    {"a", 4, "ochre", LITRYN_ERROR_INVALID_ARGUMENT},
                    {"a", 4, "w", LITRYN_ERROR_INVALID_ARGUMENT},
                    {"a", 8, "2pt", LITRYN_ERROR_INVALID_ARGUMENT},
@@ -6334,14 +6547,22 @@ static bool edge_edit_plans(void)
         const char *box;
         unsigned field;
         const char *value;
-    } same[] = {{"b", 4, "black"}, {"b", 5, "none"}, {"a", 4, "none"},
-                {"c", 8, "1"},     {"c", 4, "rust"}, {"b", 10, "2"}};
+    } same[] = {{"b", 4, "black"},
+                {"b", 5, "none"},
+                {"a", 4, "none"},
+                {"c", 8, "1"},
+                {"c", 4, "rust"},
+                {"b", 10, "2"},
+                /* A shape's default outline is the 1pt black line. */
+                {"1", 4, "black"},
+                {"1", 9, "1"}};
 
     for (size_t i = 0; i < sizeof(same) / sizeof(same[0]); ++i)
     {
         plan.count = 99;
         const litryn_result got = litryn_publishing_box_edit(
-            r.result, f.source, (litryn_source_id){91}, 1, same[i].box, same[i].field,
+            r.result, f.source, (litryn_source_id){91}, 1,
+            same[i].box[0] < 'a' ? keys[same[i].box[0] - '0'] : same[i].box, same[i].field,
             same[i].value, bytes, sizeof(bytes), &plan, false);
         if (got != LITRYN_OK || plan.count)
         {
@@ -6379,8 +6600,11 @@ static bool edge_edit_plans(void)
         {"b", 1, 8, "2", false,
          "\\frame(b,x:1in,y:1in,width:2in,height:1in,stroke:(top:(paint: black, width: 2pt),"
          "bottom:(paint:rust,width:2pt))){B}\n"},
+        /* An edge whose record writes no paint is black: its paint written, or its width. */
         {"g", 6, 4, "black", false,
          "\\frame(g,x:1in,y:1in,width:2in,height:1in,stroke:(top:(paint: black, width:2pt))){G}\n"},
+        {"g", 6, 8, "3", false,
+         "\\frame(g,x:1in,y:1in,width:2in,height:1in,stroke:(top:(width:3pt))){G}\n"},
         /* One line becomes its four edges, the chosen one changed or left out. */
         {"c", 2, 6, "black", false,
          "\\frame(c,x:1in,y:1in,width:2in,height:1in,stroke:(top: rust, right: rust, bottom: "
@@ -6410,7 +6634,23 @@ static bool edge_edit_plans(void)
         {"#", 5, 4, "black", false,
          "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust,stroke:(left:fine-rule, top: "
          "black))\n"},
-        {"#", 5, 7, "none", false, "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust)\n"}};
+        {"#", 5, 7, "none", false, "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust)\n"},
+        /* A shape's default outline (LANGUAGE §5) is a black line, written out by edge as one. */
+        {"1", 8, 4, "rust", false,
+         "\\rectangle(stroke: (top: rust, right: black, bottom: black, left: black), x:1in,y:1in,"
+         "width:1in,height:1in)\n"},
+        {"1", 8, 9, "2", true,
+         "\\rectangle(stroke:(top:black,right:(paint:black,width:2pt),bottom:black,left:black),"
+         "x:1in,y:1in,width:1in,height:1in)\n"},
+        {"1", 8, 7, "none", false,
+         "\\rectangle(stroke: (top: black, right: black, bottom: black), x:1in,y:1in,width:1in,"
+         "height:1in)\n"},
+        /* Without a fill, no stroke is written `none`: left out, the outline would be drawn. */
+        {"1", 8, 1, "none", false, "\\rectangle(stroke: none, x:1in,y:1in,width:1in,height:1in)\n"},
+        {"2", 9, 7, "none", false, "\\rectangle(x:1in,y:1in,width:1in,height:1in,stroke:none)\n"},
+        {"3", 10, 1, "none", false, "\\rectangle(x:1in,y:1in,width:1in,height:1in,stroke:none)\n"},
+        {"4", 11, 1, "none", true, "\\ellipse(stroke:none,x:1in,y:1in,width:1in,height:1in)\n"},
+        {"5", 12, 1, "none", false, "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust)\n"}};
 
     for (size_t i = 0; i < sizeof(planned) / sizeof(planned[0]); ++i)
     {
@@ -6420,8 +6660,10 @@ static bool edge_edit_plans(void)
         CHECK(build_named_files(&g, text, &built) && built.result);
         const litryn_result got = litryn_publishing_box_edit(
             built.result, g.source, (litryn_source_id){91}, 1,
-            planned[i].box[0] == '#' ? key : planned[i].box, planned[i].field, planned[i].value,
-            bytes, sizeof(bytes), &plan, planned[i].compact);
+            planned[i].box[0] == '#'  ? key
+            : planned[i].box[0] < 'a' ? keys[planned[i].box[0] - '0']
+                                      : planned[i].box,
+            planned[i].field, planned[i].value, bytes, sizeof(bytes), &plan, planned[i].compact);
         if (got != LITRYN_OK || !plan.count)
         {
             fprintf(stderr, "edge planned %zu: %d, %zu edits\n", i, (int)got, plan.count);
@@ -6519,8 +6761,24 @@ static bool counter_style_plans(void)
          "Chapter {n}",
          "\\style(for:\\heading(level:1),numbering:\"Chapter {n}\",font-size:14pt)\n"
          "\\paginate(t){A}\n"},
+        /* What the kind takes without it, here its own `none`, removes the option, and the
+         * declaration left with its selector alone. */
         {"\\style(for:\\heading(level:1),numbering:arabic)\n\\paginate(t){A}\n", 1, 1, "", 0,
-         "none", "\\style(for:\\heading(level:1),numbering:none)\n\\paginate(t){A}\n"},
+         "none", "\\paginate(t){A}\n"},
+        {"\\style(for:\\heading(level:1),numbering:arabic,font-size:14pt)\n\\paginate(t){A}\n", 1,
+         1, "", 0, "none", "\\style(for:\\heading(level:1),font-size:14pt)\n\\paginate(t){A}\n"},
+        /* The general selector's value is what an exact one's elements take without their own. */
+        {"\\style(for:\\heading,numbering:roman)\n\\style(for:\\heading(level:2),numbering:alpha,"
+         "font-size:9pt)\n\\paginate(t){A}\n",
+         1, 2, "", 0, "roman",
+         "\\style(for:\\heading,numbering:roman)\n\\style(for:\\heading(level:2),font-size:9pt)\n"
+         "\\paginate(t){A}\n"},
+        {"\\style(label)\n\\style(other)\n\\style(for:\\figure,label-style:label)\n"
+         "\\style(for:\\figure(kind:plate),label-style:other,numbering:roman)\n\\paginate(t){A}\n",
+         2, 0, "plate", 3, "label",
+         "\\style(label)\n\\style(other)\n\\style(for:\\figure,label-style:label)\n\\style(for:"
+         "\\figure(kind:plate)"
+         ",numbering:roman)\n\\paginate(t){A}\n"},
         {"\\style(for:\\equation,numbering:arabic,reset-at:none)\n\\paginate(t){A}\n", 7, 0, "", 1,
          "2",
          "\\style(for:\\equation,numbering:arabic,reset-at:\\heading(level: 2))\n"
@@ -6566,7 +6824,14 @@ static bool counter_style_plans(void)
         const char *value;
         litryn_result expected;
     } others[] = {
-        {2, 0, "", 0, "Fig. {n}", LITRYN_OK},       /* Unchanged: no edit. */
+        {2, 0, "", 0, "Fig. {n}", LITRYN_OK}, /* Unchanged: no edit. */
+        /* What the elements take already: the kind's own numbering, another style's value. */
+        {4, 0, "", 0, "arabic", LITRYN_OK},
+        {1, 3, "", 0, "none", LITRYN_OK},
+        {7, 0, "", 0, "none", LITRYN_OK},
+        {5, 0, "", 0, "arabic", LITRYN_OK},
+        {8, 0, "", 4, ". ", LITRYN_OK}, /* A caption's own separator. */
+        {2, 0, "plate", 0, "Fig. {n}", LITRYN_OK},
         {2, 0, "figure", 0, "Fig. {n}", LITRYN_OK}, /* The default kind is every figure's. */
         {4, 0, "", 1, "", LITRYN_OK},               /* Nothing to remove: no edit. */
         {2, 0, "", 0, "{x}", LITRYN_ERROR_INVALID_ARGUMENT},
@@ -6600,6 +6865,32 @@ static bool counter_style_plans(void)
     }
     litryn_publishing_report_destroy(&r);
     destroy(&f);
+    /* The label style a plate takes already from the general `for:` style, behind twenty later
+     * figure styles that match first: as many as match are read, and none is written. */
+    char many[2048];
+    size_t used = (size_t)snprintf(many, sizeof(many),
+                                   "\\style(label)\n\\style(for:\\figure,label-style:label)\n");
+    for (unsigned k = 0; k < 20; ++k)
+    {
+        used += (size_t)snprintf(many + used, sizeof(many) - used,
+                                 "\\style(for:\\figure,numbering:\"{n}.%u\")\n", k);
+    }
+    snprintf(many + used, sizeof(many) - used, "\\paginate(t){A}\n");
+    CHECK(prepare(&f, many));
+    CHECK(build_named_files(&f, many, &r));
+    if (!r.result)
+        fprintf(stderr, "many: outcome %u at %zu\n", (unsigned)r.outcome, r.origin.start);
+    CHECK(r.result);
+    {
+        char bytes[64] = "untouched";
+        litryn_source_edit edit = {.insert_length = 9};
+        CHECK(litryn_publishing_counter_style(r.result, f.source, (litryn_source_id){91}, 1, 2, 0,
+                                              "plate", 3, "label", 5, bytes, sizeof(bytes),
+                                              &edit) == LITRYN_OK &&
+              !edit.insert_length && !edit.delete_length && !strcmp(bytes, "untouched"));
+    }
+    litryn_publishing_report_destroy(&r);
+    destroy(&f);
     CHECK(outcome("\\style(for:\\figure,numbering:\"{q}\")\n", LITRYN_PUBLISHING_UNSUPPORTED));
     puts("PASS counter style plans: every numbered kind's numbering, reset-at, mark-style and "
          "label-style, and a caption's label-separator, added to a for: style or declared, "
@@ -6615,13 +6906,14 @@ static bool empty_body_warnings(void)
     static const char text[] =
         "\\style(x, italic: true)\n"
         "\\paginate(t){A \\emph{}B \\strong{} \\strike{} \\underline{}C "
-        "\\color((r: 200, g: 0, b: 0)){}D \\format(x){} \\nobreak{} \\link(to: "
+        "\\color((r: 200, g: 0, b: 0)){}D \\format(x){} \\nobreak{} \\link(target: "
         "\"https://a.org\"){} "
-        "\\nobreak{ }E \\emph{ } \\strong{F} \\color((r: 9, g: 9, b: 9)){G} \\tab{}H\n\n"
+        "\\nobreak{ }E \\emph{ } \\strong{F} \\color((r: 9, g: 9, b: 9)){G} \\tab()H\n\n"
         "\\footnote{\\emph{}}}\n";
-    static const char *const warned[] = {"\\emph{}B",     "\\strong{} ",        "\\strike{}",
-                                         "\\underline{}", "\\color((r: 200",    "\\format(x)",
-                                         "\\nobreak{} ",  "\\link(to: \"https", "\\emph{}}}"};
+    static const char *const warned[] = {
+        "\\emph{}B",       "\\strong{} ", "\\strike{}",   "\\underline{}",
+        "\\color((r: 200", "\\format(x)", "\\nobreak{} ", "\\link(target: \"https",
+        "\\emph{}}}"};
     fixture f = {0};
     litryn_publishing_report r = {0};
     CHECK(prepare(&f, text));
@@ -6644,6 +6936,73 @@ static bool empty_body_warnings(void)
     litryn_publishing_destroy(r.result);
     destroy(&f);
     puts("PASS an inline format with nothing in its braces is warned of at the whole command");
+    return true;
+}
+
+/* What stands wholly past the bleed and slug of a page it is on is warned of once (4005), at the
+ * object: a page's own, an object in a group by its map, a use by its artwork, and each object of
+ * a decoration that one of its papers leaves off the page. One touching the page, one whose box
+ * its page gives, a spread's own and anything on a non-printing layer are not. */
+static bool off_page_warnings(void)
+{
+    static const struct
+    {
+        const char *text;
+        const char *warned[4];
+    } cases[] = {
+        {"\\page(p,width:4in,height:4in,bleed:1in/"
+         "8){\\rectangle(x:5in,y:0in,width:1in,height:1in,fill:black)"
+         "\\line(x:0in,y:-1in,to:(x:1in,y:0in))\\ellipse(x:4in,y:1in,width:1in,height:1in,fill:"
+         "black)"
+         "\\frame(f,x:0in,y:5in,width:1in,height:1in){A}}\n",
+         {"(x:5in", "(x:0in,y:-1in", "(f,"}},
+        /* Its group's map counts: turned or moved onto the page, or off it. */
+        {"\\page(p,width:4in,height:4in){\\group(x:-6in){\\rectangle(x:7in,y:0in,width:1in,"
+         "height:1in,fill:black)}\\group(x:6in){\\rectangle(width:1in,height:1in,fill:black)}}\n",
+         {"(x:6in"}},
+        /* A use, by what its artwork shows; with part of it on the page, none. */
+        {"\\artwork(mark){\\rectangle(x:1in,y:0in,width:1in,height:1in,fill:black)}\n"
+         "\\page(p,width:4in,height:4in){\\mark(x:2in)\\mark(x:4in,y:0in)}\n",
+         {"(x:4in"}},
+        /* A decoration written for one paper, on a smaller one: its foot, not its head. */
+        {"\\artwork(deck){\\line(x:0in,y:1in,to:(x:1in,y:0in))\\frame(x:1in,y:9in,width:1in,"
+         "height:1in){\\page-number}}\n\\document(decorations:deck)\n"
+         "\\page(a,width:8in,height:11in)\n\\page(b,width:4in,height:4in)\n",
+         {"(x:1in,y:9in"}},
+        {"\\page(p,width:4in,height:4in){\\frame(f,area:page){A}}\n", {NULL}},
+        {"\\spread{\\page(a,width:4in,height:4in)\\page(b,width:4in,height:4in)"
+         "\\rectangle(x:5in,y:1in,width:1in,height:1in,fill:black)}\n",
+         {NULL}},
+        {"\\document(layers:[art,notes],default-layer:art,non-printing:[notes])\n"
+         "\\page(p,width:4in,height:4in){\\rectangle(x:5in,y:0in,width:1in,height:1in,layer:notes,"
+         "fill:black)"
+         "}\n",
+         {NULL}},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i)
+    {
+        const char *const text = cases[i].text;
+        fixture f = {0};
+        litryn_publishing_report r = {0};
+        CHECK(prepare(&f, text));
+        CHECK(build_named_files(&f, text, &r) && r.result && r.outcome == LITRYN_PUBLISHING_READY);
+        litryn_publishing_view v;
+        CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK);
+        size_t found = 0;
+        for (size_t k = 0; k < v.warning_count; ++k)
+        {
+            CHECK(v.warnings[k].kind == LITRYN_PUBLISHING_WARNING_OFF_PAGE);
+            const char *const want = found < 4 ? cases[i].warned[found] : NULL;
+            const char *const at = strchr(text + v.warnings[k].origin.start, '(');
+            CHECK(want && at && !strncmp(at, want, strlen(want)));
+            ++found;
+        }
+        CHECK(found == 4 || !cases[i].warned[found]);
+        litryn_publishing_destroy(r.result);
+        destroy(&f);
+    }
+    puts("PASS an object wholly off a page it is on is warned of once, decorations' too");
     return true;
 }
 
@@ -7080,11 +7439,13 @@ static bool document_identity(void)
          "\\document(title:\"A \\\"new\\\" one\")\n\\paginate(t){A}\n"},
         {"\\document(title:\"Old\")\n\\paginate(t){A}\n", 3, "river,  survey ,",
          "\\document(keywords:[\"river\", \"survey\"],title:\"Old\")\n\\paginate(t){A}\n"},
-        /* Clearing writes the field empty; it reads back as no value. */
+        /* Clearing removes the field, as an empty one reads as no value; the last one its list. */
         {"\\document(title:\"Old\",keywords:[\"k\"])\n\\paginate(t){A}\n", 0, "",
-         "\\document(title:\"\",keywords:[\"k\"])\n\\paginate(t){A}\n"},
+         "\\document(keywords:[\"k\"])\n\\paginate(t){A}\n"},
         {"\\document(title:\"Old\",keywords:[\"k\"])\n\\paginate(t){A}\n", 3, " , ",
-         "\\document(title:\"Old\",keywords:[])\n\\paginate(t){A}\n"},
+         "\\document(title:\"Old\")\n\\paginate(t){A}\n"},
+        {"\\document(author: \"Ann\")\n\\paginate(t){A}\n", 1, "",
+         "\\document\n\\paginate(t){A}\n"},
         /* A \document without options takes its first in a new list after its name. */
         {"\\document\n\\paginate(t){A}\n", 1, "Ann",
          "\\document(author: \"Ann\")\n\\paginate(t){A}\n"},
@@ -7555,7 +7916,8 @@ static bool same_dash(const litryn_stop_table *stops, size_t handle,
 
 /* A line's `dash` names a list (LANGUAGE §12 "Names"): a `\\let` list, or a field of a record or
  * line holding one, read as the list written there, on a shape and in a `\\let` line alike; a name
- * holding no list, or no such field, is refused as a wrong dash is. */
+ * holding a length is one dash alone, as `[gap]` is (LANGUAGE "Values"); a name holding neither,
+ * or no such field, is refused as a wrong dash is. */
 static bool named_dash(void)
 {
     static const char lets[] = "\\let(pattern: [2pt, 1pt], kit: (dash: [2pt, 1pt], gap: 1pt), "
@@ -7600,7 +7962,22 @@ static bool named_dash(void)
         litryn_publishing_report_destroy(&r);
         destroy(&f);
     }
-    static const char *const refused[] = {"gap", "kit.gap", "kit.none", "nothing", "loop.dash"};
+    static const char *const lengths[] = {"gap", "kit.gap", "[gap]"};
+    for (size_t i = 0; i < sizeof(lengths) / sizeof(*lengths); ++i)
+    {
+        char text[1024];
+        CHECK(snprintf(text, sizeof(text),
+                       "%s\\page(p, width: 3in, height: 3in){\\line(x: 0in, y: 1in, to: (x: 2in, "
+                       "y: 0in), stroke: (paint: black, width: 1pt, dash: %s))}\n",
+                       lets, lengths[i]) > 0);
+        fixture f = {0};
+        CHECK(prepare(&f, text));
+        litryn_publishing_report r = {0};
+        CHECK(build_named_files(&f, text, &r) && r.outcome == LITRYN_PUBLISHING_READY && r.result);
+        litryn_publishing_report_destroy(&r);
+        destroy(&f);
+    }
+    static const char *const refused[] = {"kit.none", "nothing", "loop.dash"};
     for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i)
     {
         char text[1024];
@@ -7612,8 +7989,14 @@ static bool named_dash(void)
         CHECK(prepare(&f, text));
         litryn_publishing_report r = {0};
         CHECK(build_named_files(&f, text, &r) && r.outcome != LITRYN_PUBLISHING_READY && !r.result);
-        /* Located at the dash's line, where a written wrong dash is. */
-        CHECK(r.origin.start > strlen(lets));
+        /* Located at the dash's line, where a written wrong dash is; a field naming itself at the
+         * \\let that loops. */
+        if (r.origin.start <= strlen(lets))
+        {
+            fprintf(stderr, "dash %s refused at %zu\n", refused[i], r.origin.start);
+        }
+        CHECK(i == 2 || r.origin.start > strlen(lets));
+        litryn_publishing_report_destroy(&r);
         destroy(&f);
     }
     puts("PASS a line's dash names a list, a record's field or a line's");
@@ -7738,7 +8121,7 @@ static bool unnamed_leaves(void)
     memcpy(created, graphics.edits[0].insert, graphics.edits[0].insert_length);
     created[graphics.edits[0].insert_length] = 0;
     CHECK(holds(created, "\\line(\n    x: 72pt, y: 72pt, to: (x: -72pt, y: 72pt),\n    stroke: "
-                         "(paint: (r: 20, g: 40, b: 60), width: 72pt)\n") &&
+                         "(width: 72pt)\n") &&
           !strstr(created, "id:"));
     CHECK(litryn_publishing_graphic_edit(r.result, f.source, (litryn_source_id){91}, 1,
                                          LITRYN_PUBLISHING_GRAPHIC_CREATE, &graphic, graphic_bytes,
@@ -7746,9 +8129,7 @@ static bool unnamed_leaves(void)
           graphics.count == 1 && graphics.edits[0].insert_length < 512);
     memcpy(created, graphics.edits[0].insert, graphics.edits[0].insert_length);
     created[graphics.edits[0].insert_length] = 0;
-    CHECK(holds(
-        created,
-        "\\line(x:72pt,y:72pt,to:(x:-72pt,y:72pt),stroke:(paint:(r:20,g:40,b:60),width:72pt))"));
+    CHECK(holds(created, "\\line(x:72pt,y:72pt,to:(x:-72pt,y:72pt),stroke:(width:72pt))"));
     litryn_publishing_report_destroy(&r);
     destroy(&f);
     /* A field reading a shared value belongs to its object by `#N` when it has no id. */
@@ -7777,14 +8158,15 @@ int main(void)
         !math_font_style_plans() || !graphic_paint_plans() || !graphic_line_plans() ||
         !box_edit_plans() || !edge_edit_plans() || !corner_and_styled_plans() ||
         !style_box_plans() || !counter_style_plans() || !empty_body_warnings() ||
-        !semantic_bounds() || !page_numbering_plans() || !numbering_formats_whole() ||
-        !document_identity() || !many_non_printing_layers() || !print_colour_plans() ||
-        !paper_and_margins() || !page_box_by_edge() || !written_pages() || !frame_own_text() ||
-        !generated_formatting() || !readable_declarations() ||
+        !off_page_warnings() || !semantic_bounds() || !page_numbering_plans() ||
+        !numbering_formats_whole() || !document_identity() || !many_non_printing_layers() ||
+        !print_colour_plans() || !paper_and_margins() || !page_box_by_edge() || !written_pages() ||
+        !frame_own_text() || !generated_formatting() || !readable_declarations() ||
         !readable_furniture_and_resources() || !readable_mutations() || !readable_creation() ||
-        !sibling_order() || !language_admission() || !subjects_first() || !flow_geometry() ||
-        !generated_rows() || !flow_edits() || !idless_producer_edits() || !grown_frames() ||
-        !generated_page_objects() || !composer_cascade())
+        !page_creation_restates_nothing() || !extend_restates_nothing() || !sibling_order() ||
+        !language_admission() || !subjects_first() || !flow_geometry() || !generated_rows() ||
+        !flow_edits() || !idless_producer_edits() || !grown_frames() || !generated_page_objects() ||
+        !composer_cascade())
     {
         return 1;
     }
@@ -7800,8 +8182,9 @@ int main(void)
         !style_selectors() || !text_style_changes() || !paragraph_style_comment_refusal() ||
         !paragraph_style_changes() || !paragraph_styles() || !named_style_limits() ||
         !story_style_edits() || !named_styles() || !mutation_large_source() ||
-        !create_empty_frame() || !frame_records() || !delete_records() || !threading() ||
-        !thread_many_frames() || !combined_geometry() || !suite())
+        !create_empty_frame() || !create_frame_beside_one_alone() || !frame_records() ||
+        !delete_records() || !threading() || !thread_many_frames() || !combined_geometry() ||
+        !suite())
     {
         return 1;
     }

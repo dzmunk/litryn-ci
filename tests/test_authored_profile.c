@@ -1015,7 +1015,7 @@ static bool failure_atomicity(void)
 
 static bool association_and_compaction(void)
 {
-    const char source[] = "\\blankline{}\n";
+    const char source[] = "\\blankline()\n";
     profile_fixture fixture;
     CHECK(fixture_build(&fixture, source, sizeof(source) - 1, false));
     litryn_authored_handle root;

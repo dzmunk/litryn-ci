@@ -129,6 +129,58 @@ static bool ratio(void)
                 CHECK(litryn_integer_product_ratio(a, b, d, &q, &r) == LITRYN_OK);
                 CHECK(q == a * b / d && r == a * b % d);
             }
+    /* Wide products of every magnitude: the result is Euclidean, q * d + r == a * b with r < d,
+     * compared in 32-bit digits, and only a quotient past 64 bits (the product's high half at
+     * least d) is refused. */
+    uint64_t seed = UINT64_C(0x9E3779B97F4A7C15);
+    for (unsigned i = 0; i < 200000; ++i)
+    {
+        uint64_t f[3];
+        for (unsigned k = 0; k < 3; ++k)
+        {
+            seed = seed * UINT64_C(6364136223846793005) + UINT64_C(1442695040888963407);
+            f[k] = seed >> (seed >> 58); /* Any width from 6 bits to 64. */
+        }
+        const uint64_t d = f[2] ? f[2] : 1;
+        uint64_t want[4] = {0}; /* a * b, 32-bit digits, least first. */
+        uint64_t got[4] = {0};  /* q * d + r likewise. */
+        const litryn_result s = litryn_integer_product_ratio(f[0], f[1], d, &q, &r);
+        for (unsigned side = 0; side < 2; ++side)
+        {
+            const uint64_t x = side ? q : f[0];
+            const uint64_t y = side ? d : f[1];
+            uint64_t *out = side ? got : want;
+            for (unsigned m = 0; m < 2; ++m)
+            {
+                uint64_t carry = 0;
+                for (unsigned n = 0; n < 2; ++n)
+                {
+                    const uint64_t t =
+                        ((x >> (32 * m)) & UINT32_MAX) * ((y >> (32 * n)) & UINT32_MAX) +
+                        out[m + n] + carry;
+                    out[m + n] = t & UINT32_MAX;
+                    carry = t >> 32;
+                }
+                out[m + 2] += carry;
+            }
+        }
+        const uint64_t high = want[3] << 32 | want[2]; /* The product's high 64 bits. */
+        if (s == LITRYN_OK)
+        {
+            uint64_t carry = r;
+            for (unsigned k = 0; k < 4; ++k)
+            {
+                const uint64_t t = got[k] + (carry & UINT32_MAX);
+                got[k] = t & UINT32_MAX;
+                carry = (carry >> 32) + (t >> 32);
+            }
+            CHECK(r < d && !memcmp(got, want, sizeof(want)));
+        }
+        else
+        {
+            CHECK(s == LITRYN_ERROR_LIMIT && high >= d);
+        }
+    }
     return true;
 }
 
@@ -266,7 +318,7 @@ static bool transformed(void)
     cleanup(&s);
     /* Unsafe same-text reconstruction is consumed through the same final cluster API. */
     b = (backend){.unsafe_spaces = true, .concat = true, .patch_advance = 12};
-    CHECK(prepare(&s, "a\\space{}b c", 0, &b, LITRYN_TYPESETTING_LTR));
+    CHECK(prepare(&s, "a\\space()b c", 0, &b, LITRYN_TYPESETTING_LTR));
     CHECK(compose(&s, &b, 15, &c, &cv));
     CHECK(c.work.reconstructions > 0);
     CHECK(justify(c.result, &p, &r, &v));
@@ -301,7 +353,7 @@ static bool suppression(void)
     litryn_line_compose_destroy(c.result);
     cleanup(&s);
     b = (backend){0};
-    CHECK(prepare(&s, "a\\space{}longword", 0, &b, LITRYN_TYPESETTING_LTR));
+    CHECK(prepare(&s, "a\\space()longword", 0, &b, LITRYN_TYPESETTING_LTR));
     CHECK(compose(&s, &b, 25, &c, &cv));
     spacing p = {.stretch = 5, .shrink = 5};
     CHECK(justify(c.result, &p, &r, &v));
@@ -319,10 +371,10 @@ static bool controls(void)
 {
     const char *texts[] = {"",
                            "\\strong{ }",
-                           "\\newline{}",
+                           "\\newline()",
                            "a\n\nb",
                            "a b c",
-                           "a b\\newline{}c d",
+                           "a b\\newline()c d",
                            ("a b\xe2\x80\xa8"
                             "c d"),
                            "אב גד הו longlong",
@@ -345,13 +397,14 @@ static bool controls(void)
             CHECK(justify(c.result, &p, &r, &v));
             if (strcmp(texts[i], "\\strong{ }") == 0)
                 CHECK(v.line_count == 0);
-            if (strcmp(texts[i], "\\newline{}") == 0)
+            if (strcmp(texts[i], "\\newline()") == 0)
                 CHECK(v.line_count == 2 && v.lines[0].final_advance == 0 &&
                       v.lines[1].final_advance == 0);
             for (size_t o = 0; o < v.opportunity_count; ++o)
             {
                 CHECK(v.opportunities[o].design_advance == (mode == 2 ? -10 : 10));
-                CHECK(cv.clusters[v.opportunities[o].cluster].glyph_count == (mode == 1 ? 2U : 1U));
+                CHECK(litryn_line_compose_cluster_at(&cv, v.opportunities[o].cluster).glyph_count ==
+                      (mode == 1 ? 2U : 1U));
             }
             for (size_t l = 0; l < v.line_count; ++l)
             {
@@ -382,7 +435,7 @@ static bool controls(void)
     cleanup(&s);
     /* Empty backend output still has an explicit one-space zero-glyph cluster. */
     b = (backend){.empty = true};
-    CHECK(prepare(&s, "\\space{}", 0, &b, LITRYN_TYPESETTING_LTR));
+    CHECK(prepare(&s, "\\space()", 0, &b, LITRYN_TYPESETTING_LTR));
     CHECK(compose(&s, &b, 10, &c, &cv));
     CHECK(justify(c.result, NULL, &r, &v));
     CHECK(v.opportunity_count == 1 && v.opportunities[0].design_advance == 0);
@@ -416,7 +469,8 @@ static bool bidi_fragments(void)
         for (size_t j = 0; j < v.opportunity_count; ++j)
         {
             const litryn_spacing_opportunity *o = &v.opportunities[j];
-            CHECK(cv.display_utf8[cv.clusters[o->cluster].display_start] == ' ');
+            CHECK(cv.display_utf8[litryn_line_compose_cluster_at(&cv, o->cluster).display_start] ==
+                  ' ');
             if (j > 0)
                 CHECK(v.opportunities[j - 1].cluster < o->cluster);
         }
@@ -463,7 +517,8 @@ static bool varied_runs(void)
     for (size_t i = 0; i < v.lines[0].opportunity_count; ++i)
     {
         const litryn_spacing_opportunity *o = &v.opportunities[i];
-        const litryn_line_compose_run *run = &cv.runs[cv.clusters[o->cluster].run];
+        const litryn_line_compose_run *run =
+            &cv.runs[litryn_line_compose_cluster_at(&cv, o->cluster).run];
         litryn_layout_unit size;
         CHECK(litryn_layout_from_length(run->key.size, &size) == LITRYN_OK);
         if (run->face.value == 2)
@@ -589,8 +644,16 @@ static uint64_t snapshot(const litryn_line_compose_view *v)
     h = bytes_hash(h, v->lines, v->line_count * sizeof(*v->lines));
     h = bytes_hash(h, v->mappings, v->mapping_count * sizeof(*v->mappings));
     h = bytes_hash(h, v->runs, v->run_count * sizeof(*v->runs));
-    h = bytes_hash(h, v->glyphs, v->glyph_count * sizeof(*v->glyphs));
-    h = bytes_hash(h, v->clusters, v->cluster_count * sizeof(*v->clusters));
+    for (size_t i = 0; i < v->glyph_count; ++i)
+    {
+        const litryn_typesetting_glyph g = litryn_line_compose_glyph_at(v, i);
+        h = bytes_hash(h, &g, sizeof g);
+    }
+    for (size_t i = 0; i < v->cluster_count; ++i)
+    {
+        const litryn_line_compose_cluster c = litryn_line_compose_cluster_at(v, i);
+        h = bytes_hash(h, &c, sizeof c);
+    }
     h = bytes_hash(h, v->bidi_runs, v->bidi_run_count * sizeof(*v->bidi_runs));
     h = bytes_hash(h, v->visual_clusters, v->visual_cluster_count * sizeof(*v->visual_clusters));
     return h;
@@ -682,7 +745,7 @@ static bool locality(void)
             memcpy(text + used, "other\n\n", 7);
             used += 7;
         }
-        const char *target = "a b c longlong\\newline{}אב גד הו longlong";
+        const char *target = "a b c longlong\\newline()אב גד הו longlong";
         memcpy(text + used, target, strlen(target));
         used += strlen(target);
         for (size_t i = 0; i < unrelated[n]; ++i)

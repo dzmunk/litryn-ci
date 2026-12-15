@@ -408,7 +408,8 @@ static bool queries(const char *packet_path)
     litryn_inspection_view owned;
     litryn_inspection_work work;
     CHECK(litryn_native_inspection_get(v, &owned, &work) == LITRYN_OK);
-    /* 6 topology + 10 component + 7 region + 12 contributor/index + 8 internal tree records. */
+    /* 6 topology + 10 component + 7 region + 12 contributor/index + 2 tree records (one leaf of up
+     * to 16 regions). */
     for (size_t axis = 0; axis < 3; ++axis)
     {
         for (size_t delta = 0; delta < 3; ++delta)
@@ -416,7 +417,7 @@ static bool queries(const char *packet_path)
             litryn_inspection_limits cap = limits;
             if (axis == 0)
             {
-                cap.records = 44 + delta;
+                cap.records = 38 + delta;
             }
             if (axis == 1)
                 cap.storage_bytes = work.storage_bytes - 1 + delta;
@@ -527,10 +528,7 @@ static bool locality(void)
     for (size_t sample = 0; sample < 4; ++sample)
     {
         size_t n = sizes[sample];
-        /* One chunk per page: more live allocations than the default bookkeeping. */
-        static test_allocation tracking[8192];
-        memset(tracking, 0, sizeof(tracking));
-        test_allocator_state a = {.tracking = tracking, .tracking_capacity = 8192};
+        test_allocator_state a = {0};
         litryn_allocator allocator = test_allocator_make(&a);
         litryn_vector regions = {0};
         CHECK(litryn_vector_init(&regions, allocator, sizeof(litryn_inspection_region),
@@ -567,8 +565,10 @@ static bool locality(void)
         litryn_inspection_hit hit;
         CHECK(litryn_native_inspection_hit(v, d.identity, 0, 0, 0, (litryn_inspection_scratch){0},
                                            NULL, 0, &hit) == LITRYN_OK);
+        /* A path down the tree (two children a level, eight levels over 4096 regions) and the 16
+         * regions of the one leaf it reaches. */
         CHECK(hit.outcome == LITRYN_INSPECTION_ORDINARY && hit.region_count == 1 &&
-              hit.first_region == 0 && hit.visits <= 25);
+              hit.first_region == 0 && hit.visits <= 33);
         litryn_inspection_work work;
         litryn_inspection_view copy;
         CHECK(litryn_native_inspection_get(v, &copy, &work) == LITRYN_OK);
@@ -709,7 +709,7 @@ static bool trusted_segments(void)
         if (fault == 2)
             bare.clusters = LINES - 1; /* The last region's cluster is past the count. */
         if (fault == 3)
-            moved[4].right -= 1; /* Same line, other geometry: checked region by region. */
+            moved[4].right -= 1; /* Same line, other width: its cells still within its height. */
         litryn_native_inspection *b = NULL;
         const litryn_result made = litryn_native_inspection_assemble(
             litryn_allocator_system(), &bare, segments, sources, from, PAGES, limits, &b);
@@ -740,9 +740,47 @@ static bool trusted_segments(void)
         }
         litryn_native_inspection_destroy(b);
     }
+    /* A range of a segment, one line moved up onto a page of its own whose line box is a column:
+     * proved, no region read, while the column holds its cells' height, else read and refused. */
+    for (unsigned fault = 0; fault < 2; ++fault)
+    {
+        litryn_inspection_segment one = litryn_inspection_segment_range(&segments[1], 1, 2);
+        one.page = 0;
+        one.first_region = 0;
+        one.first_contributor = 0;
+        one.line -= 3; /* Unsigned: the moved region's line and cluster are 0. */
+        one.cluster -= 3;
+        one.y = -20;
+        litryn_line_box column = {0, fault ? 15 : 0, 100, 100, 0, 0, 0};
+        const litryn_inspection_descriptors c = {.identity = {1, 2, 3, 4, 5, 6},
+                                                 .pages = 1,
+                                                 .lines = 1,
+                                                 .clusters = 1,
+                                                 .region_count = 1,
+                                                 .page_boxes = &pages[1],
+                                                 .framed = true,
+                                                 .line_boxes = &column};
+        const size_t one_from = 1;
+        const litryn_native_inspection *one_source = a;
+        litryn_native_inspection *b = NULL;
+        const litryn_result made = litryn_native_inspection_assemble(
+            litryn_allocator_system(), &c, &one, &one_source, &one_from, 1, limits, &b);
+        if (fault)
+        {
+            CHECK(made == LITRYN_ERROR_INVALID_ARGUMENT && !b);
+            continue;
+        }
+        litryn_inspection_view v;
+        litryn_inspection_work w;
+        litryn_inspection_region r;
+        CHECK(made == LITRYN_OK && litryn_native_inspection_get(b, &v, &w) == LITRYN_OK &&
+              !v.checked_regions && litryn_native_inspection_region(b, 0, &r) == LITRYN_OK &&
+              r.page == 0 && r.line == 0 && r.cluster == 0 && r.top == 10 && r.bottom == 30);
+        litryn_native_inspection_destroy(b);
+    }
     litryn_native_inspection_destroy(a);
     puts("PASS segments of another inspection: equal records outliving it, moved line boxes and "
-         "short counts still refused");
+         "short counts still refused, a moved line's range proved within its column");
     return true;
 }
 
@@ -969,11 +1007,7 @@ static bool compact_regions(void)
         CHECK(litryn_inspection_chunk_build(a, &one, 1, NULL, one.first_contributor, &g) ==
                   LITRYN_OK &&
               state.live_count == 1);
-        size_t bytes = 0;
-        for (size_t k = 0; k < sizeof state.live / sizeof state.live[0]; ++k)
-        {
-            bytes = state.live[k].memory == (const void *)g.chunk ? state.live[k].size : bytes;
-        }
+        const size_t bytes = test_allocator_size(&state, g.chunk);
         narrow_bytes = i ? narrow_bytes : bytes;
         const litryn_i64 w = boxes[i][2];
         const litryn_i64 h = boxes[i][3];

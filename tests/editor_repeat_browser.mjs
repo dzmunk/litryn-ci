@@ -9,6 +9,7 @@ import {
     pause,
     openSourcePane,
     closeSourcePane,
+    awaitPublication,
 } from './editor_browser_driver.mjs';
 import { atStoryEnd, caretToStoryEnd, storySource } from './story_fixture.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
@@ -111,12 +112,7 @@ try {
             await b.key('a', ['Control']);
             await b.type(source);
         }
-        const ready = () =>
-            b.wait(() =>
-                b.evaluate(
-                    `!!document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview?.isActive()`,
-                ),
-            );
+        const ready = () => awaitPublication(b);
         try {
             await b.wait(
                 () => app.snapshot().projection === source && app.snapshot().preview === 'current',
@@ -148,6 +144,7 @@ try {
                 `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection`,
             ),
         );
+        // Not a wait for the current page: what the page shows, recorded.
         await b.evaluate(
             `(()=>{window.__inputWork=[];window.litrynExchangeObservations=window.__inputWork;window.__adoptions=[];let last=null;const sample=()=>{const f=document.querySelector(${jsHook('preview.frame')});if(f!==last&&f?.contentWindow?.litrynPreview?.isActive()){last=f;window.__adoptions.push({at:performance.now(),marks:f.contentWindow.performance.getEntriesByType('mark').map(m=>({name:m.name,at:m.startTime})),navigation:f.contentWindow.performance.getEntriesByType('navigation').map(n=>({responseEnd:n.responseEnd,domInteractive:n.domInteractive}))});}requestAnimationFrame(sample);};sample();})()`,
         );

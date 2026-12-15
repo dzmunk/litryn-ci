@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { withEditorBrowser, openSourcePane } from './editor_browser_driver.mjs';
+import { withEditorBrowser, openSourcePane, queriesQuiet } from './editor_browser_driver.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
@@ -69,7 +69,7 @@ try {
             );
         // Page paint without the canvas chrome layer: the bytes the document draws. A glyph
         // canvas's backing store is as many device pixels as its laid-out size takes at the
-        // view's zoom and pixel ratio (cli/native_glyph_canvas.js): a property of the view, not
+        // view's zoom and pixel ratio (app/native_glyph_canvas.js): a property of the view, not
         // of the output, so its width and height attributes are left out; its laid-out size,
         // in its style, is compared.
         const paint = () =>
@@ -99,6 +99,8 @@ try {
         for (const [id, file, extra, prose] of [
             ['report', 'examples/starters/report.litryn', [], 'Say what should happen next'],
             ['fixed-page', 'examples/starters/fixed-page.litryn', [], 'Add the one further'],
+            ['book', 'examples/starters/book.litryn', [], 'Begin the first chapter'],
+            // Last, so that the document open after the loop is the one with an image.
             ['editorial', 'examples/starters/editorial.litryn', [], 'Add sections with headings'],
         ]) {
             const expected = await fs.readFile(file, 'utf8');
@@ -237,6 +239,9 @@ try {
             const s = await state();
             return [s.source, s.revision, s.artifact?.publication, s.steps].join('|');
         };
+        // The Undo's pages past the viewport complete once the session is quiet (PUBLISHING
+        // "Pending pages"), as a new publication of the revision: the views are compared after it.
+        await queriesQuiet(b);
         const held = await identity(),
             painted = await paint();
         assert(painted.length > 0);
@@ -273,10 +278,32 @@ try {
             'none',
             'Writing has no tools rail',
         );
+        // Write opens Outline on the left; Window › Layers shows Layers, and again closes it.
+        const leftTab = () =>
+            b.evaluate(
+                `(()=>{const p=document.querySelector(${jsHook('pages.panel')});if(p.hidden||!p.getClientRects().length)return 'closed';return [['pages',${jsHook('left.pages')}],['layers',${jsHook('left.layers')}],['outline',${jsHook('left.outline')}]].find(([,t])=>document.querySelector(t).getAttribute('aria-selected')==='true')[0]})()`,
+            );
+        await b.wait(async () => (await leftTab()) === 'outline');
+        assert(
+            await b.evaluate(
+                `!!document.querySelector(${jsHook('outline.panel')}).getClientRects().length`,
+            ),
+        );
+        await click(hook('menu.window'));
+        await click(hook('layers.toggle'));
+        await b.wait(async () => (await leftTab()) === 'layers');
+        await click(hook('menu.window'));
+        await click(hook('layers.toggle'));
+        await b.wait(async () => (await leftTab()) === 'closed');
+        await click(hook('menu.window'));
+        await click(hook('outline.toggle'));
+        await b.wait(async () => (await leftTab()) === 'outline');
         stage = 'writing-persists';
-        assert.equal(
-            await b.evaluate('JSON.parse(localStorage.getItem("litryn-workspace")).workspace'),
-            'write',
+        assert.deepEqual(
+            await b.evaluate(
+                '(({workspace,leftTab})=>({workspace,leftTab}))(JSON.parse(localStorage.getItem("litryn-workspace")))',
+            ),
+            { workspace: 'write', leftTab: 'outline' },
         );
         stage = 'design-view';
         await click(hook('view.workspace-design'));

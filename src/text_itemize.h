@@ -2,6 +2,7 @@
 #define LITRYN_TEXT_ITEMIZE_H
 
 #include "typography.h"
+#include <limits.h>
 
 typedef enum litryn_text_item_kind
 {
@@ -12,7 +13,10 @@ typedef enum litryn_text_item_kind
     LITRYN_TEXT_ITEM_SUPPRESSED_ORDINARY,
     /* An inline object (LANGUAGE §5): one U+FFFC standing for an anchored visual set in its
      * line, of the size and picture its litryn_text_object holds. Never text a font sets. */
-    LITRYN_TEXT_ITEM_OBJECT
+    LITRYN_TEXT_ITEM_OBJECT,
+    /* A mapping's role only, its item TEXT: a run of authored bytes no UTF-8 holds, standing as
+     * one U+FFFD mapped to the whole run (LANGUAGE "Problems and their stand-ins", 3380). */
+    LITRYN_TEXT_ITEM_MALFORMED
 } litryn_text_item_kind;
 
 typedef enum litryn_text_suppression
@@ -62,6 +66,9 @@ typedef enum litryn_text_paragraph_kind
  * towards it, beside its anchor line. */
 #define LITRYN_TEXT_OBJECT_OUTSIDE 32u
 #define LITRYN_TEXT_OBJECT_INSIDE 64u
+/* A free object (`anchor: free`, LANGUAGE §5), in object_place: at its anchor line's column's
+ * left edge and its anchor line's top, taking no room, placed as a margin note is. */
+#define LITRYN_TEXT_OBJECT_FREE 128u
 
 /* Where a paragraph of an object at its column's top or bottom stands (litryn_text_paragraph
  * .edge): its object's and its caption's paragraphs move there together. */
@@ -72,8 +79,19 @@ enum
     LITRYN_TEXT_EDGE_BOTTOM = 2,
     /* A margin note: its paragraph takes no extent in its column, its object stands in a margin. */
     LITRYN_TEXT_EDGE_OUTSIDE = 3,
-    LITRYN_TEXT_EDGE_INSIDE = 4
+    LITRYN_TEXT_EDGE_INSIDE = 4,
+    /* A free object: its paragraph takes no extent, as a margin note's, its object stands at its
+     * anchor line's column's left edge and top. */
+    LITRYN_TEXT_EDGE_FREE = 5
 };
+
+/* Whether a paragraph's or an in-line object's edge stands its object beside its anchor line,
+ * taking no room there: a margin note or a free object. */
+static inline bool litryn_text_edge_beside(unsigned char edge)
+{
+    return edge == LITRYN_TEXT_EDGE_OUTSIDE || edge == LITRYN_TEXT_EDGE_INSIDE ||
+           edge == LITRYN_TEXT_EDGE_FREE;
+}
 
 typedef struct litryn_text_paragraph
 {
@@ -92,11 +110,20 @@ typedef struct litryn_text_paragraph
      * (litryn_typography_paragraph_intern), or litryn_typography_no_paragraph; never NULL. A
      * writer interns a changed copy and releases the record it had. */
     const litryn_publishing_paragraph *paragraph_defaults;
+    /* Its break before is a `\\break`'s (litryn_text_flow_break) where its own `break-before:`
+     * starts no page: a page it opens takes no `first:` decorations (LANGUAGE §7). */
+    bool written_break;
     litryn_composition_spec paragraph_composition; /* Explicit block-style contribution. */
+    /* A caption's (LANGUAGE §8): 1 + where its one line sits when it has one line (start,
+     * center, end), its figure's or table's `align`; zero for none. */
+    unsigned char lone_placement;
     unsigned heading_level;               /* Zero for prose; native semantic block levels 1–6. */
     litryn_authored_origin marker_origin; /* PERSISTENT_EMPTY only; never a Text mapping. */
     bool list_marker; /* Generated marker hanging in the next paragraph's indent; no extent. */
     bool object;      /* Block object: a PERSISTENT_EMPTY record with no caret or text. */
+    /* Its text holds a run of bytes no UTF-8 holds (a mapping of role LITRYN_TEXT_ITEM_MALFORMED),
+     * which the page lists as a problem. */
+    bool malformed;
     /* The text after a block written inside its paragraph (LANGUAGE §12): the paragraph goes
      * on, so this part takes no first indent and no space before. */
     bool continues;
@@ -118,15 +145,19 @@ typedef struct litryn_text_paragraph
      * the path. */
     const char *object_resource;
     unsigned char object_digest[32];
-    bool object_artwork;                    /* object_resource names an \\artwork. */
+    bool object_artwork; /* object_resource names an \\artwork. */
+    /* Its own options size it (LANGUAGE §5): a rectangle, ellipse or line, a bare image, an
+     * artwork's use or a group; not a path, whose points do, or a call, which takes none. */
+    bool object_sized;
     unsigned char object_fit, object_align; /* An image picture's group fit and content-align. */
     bool object_clip;                       /* Its `clip: bounds`. */
     /* Its `align` in its column (0 start, 1 center, 2 end), with LITRYN_TEXT_OBJECT_ANCHORED when
      * it is an anchored visual, no \figure (no figure number, tag or editor figure), and
-     * LITRYN_TEXT_OBJECT_TOP or _BOTTOM at its column's top or bottom. */
+     * LITRYN_TEXT_OBJECT_TOP or _BOTTOM at its column's top or bottom, LITRYN_TEXT_OBJECT_OUTSIDE
+     * or _INSIDE in a margin, LITRYN_TEXT_OBJECT_FREE beside its anchor line. */
     unsigned char object_place;
-    /* A LITRYN_TEXT_EDGE_*: the paragraph is an object's at its column's top or bottom, or its
-     * caption's; zero for every other paragraph. */
+    /* A LITRYN_TEXT_EDGE_*: the paragraph is an object's at its column's top or bottom, in a
+     * margin or free, or its caption's; zero for every other paragraph. */
     unsigned char edge;
     /* An object's `span` (LANGUAGE §5): 0 none, 2 or more columns, or
      * LITRYN_PUBLISHING_SPAN_ALL. Its paragraph and its caption's take it as their paragraph
@@ -152,15 +183,17 @@ typedef struct litryn_text_object
     const char *resource;     /* As litryn_text_paragraph.object_resource. */
     unsigned char digest[32]; /* As litryn_text_paragraph.object_digest. */
     bool artwork;
+    bool sized; /* As litryn_text_paragraph.object_sized. */
     unsigned char fit, align;
     /* Its `x` and `y` nudge, as litryn_text_paragraph.object_nudge: painted from its cluster's
      * place by them, its cell and line as without them. */
     bool nudged;
     litryn_quantity_length nudge[2];
     bool clip;
-    /* A margin note in its line (LANGUAGE §5): LITRYN_TEXT_EDGE_OUTSIDE or _INSIDE, else 0. Its
-     * cell and box in the line are empty, so it moves no text; it paints in the page margin
-     * beside the line holding it, its width and height its picture's. `margin_origin` is the
+    /* A margin note or a free object in its line (LANGUAGE §5): LITRYN_TEXT_EDGE_OUTSIDE, _INSIDE
+     * or _FREE, else 0. Its cell and box in the line are empty, so it moves no text; it paints in
+     * the page margin beside the line holding it, or a free object at that line's column's left
+     * edge and top, its width and height its picture's. `margin_origin` is the
      * construct it is written as, where a note that does not fit is refused; no equality or key
      * reads it, as no other origin of the itemization is. */
     unsigned char margin;
@@ -210,10 +243,6 @@ typedef struct litryn_text_itemize_report
     litryn_text_itemize_outcome outcome;
     litryn_text_itemization *result; /* NULL on semantic refusal. */
     litryn_text_itemize_work work;
-    /* INVALID_UTF8 in authored text: the malformed bytes, from the byte its sequence starts at
-     * to the last one read into it; has_malformed false for a scalar no bytes spell. */
-    bool has_malformed;
-    litryn_authored_origin malformed;
 } litryn_text_itemize_report;
 
 typedef struct litryn_text_boundary
@@ -257,6 +286,73 @@ typedef struct litryn_text_mapping_record
     size_t logical_start, logical_length;
     litryn_text_item_kind role;
 } litryn_text_mapping_record;
+
+/* The same records as a chunk holds them when every number fits 32 bits (a mapping's origin start
+ * as a signed offset from its supplier's base): half the bytes. A chunk holding a number that does
+ * not fit holds the records above instead. */
+typedef struct litryn_text_item_packed
+{
+    litryn_u32 logical_start, logical_length, first_mapping, mapping_count;
+    unsigned char kind, suppression;
+} litryn_text_item_packed;
+
+typedef struct litryn_text_mapping_packed
+{
+    litryn_u32 supplier, generated_start, generated_length, fragment_index, source_entry,
+        origin_occurrence;
+    int32_t origin_start;
+    litryn_u32 origin_length, logical_start, logical_length;
+    unsigned char origin_role, role;
+} litryn_text_mapping_packed;
+
+/* r packed into *out, or false when a number does not fit (*out then partly written). */
+static inline bool litryn_text_item_pack(const litryn_text_item_record *r,
+                                         litryn_text_item_packed *out)
+{
+    if (r->logical_start > UINT32_MAX || r->logical_length > UINT32_MAX ||
+        r->first_mapping > UINT32_MAX || r->mapping_count > UINT32_MAX ||
+        (unsigned)r->kind > UCHAR_MAX || (unsigned)r->suppression > UCHAR_MAX)
+    {
+        return false;
+    }
+    *out = (litryn_text_item_packed){.logical_start = (litryn_u32)r->logical_start,
+                                     .logical_length = (litryn_u32)r->logical_length,
+                                     .first_mapping = (litryn_u32)r->first_mapping,
+                                     .mapping_count = (litryn_u32)r->mapping_count,
+                                     .kind = (unsigned char)r->kind,
+                                     .suppression = (unsigned char)r->suppression};
+    return true;
+}
+
+static inline bool litryn_text_mapping_pack(const litryn_text_mapping_record *r,
+                                            litryn_text_mapping_packed *out)
+{
+    /* The origin start is modular: one at most 2^31 below the base wraps to near SIZE_MAX. */
+    const size_t o = r->origin_start;
+    const bool below = o > (size_t)INT32_MAX;
+    if (r->supplier > UINT32_MAX || r->generated_start > UINT32_MAX ||
+        r->generated_length > UINT32_MAX || r->fragment_index > UINT32_MAX ||
+        (below && SIZE_MAX - o > (size_t)INT32_MAX) || r->origin_length > UINT32_MAX ||
+        r->logical_start > UINT32_MAX || r->logical_length > UINT32_MAX ||
+        (unsigned)r->origin_role > UCHAR_MAX || (unsigned)r->role > UCHAR_MAX)
+    {
+        return false;
+    }
+    *out = (litryn_text_mapping_packed){
+        .supplier = (litryn_u32)r->supplier,
+        .generated_start = (litryn_u32)r->generated_start,
+        .generated_length = (litryn_u32)r->generated_length,
+        .fragment_index = (litryn_u32)r->fragment_index,
+        .source_entry = r->source_entry,
+        .origin_occurrence = r->origin_occurrence,
+        .origin_start = below ? (int32_t)(-(int64_t)(SIZE_MAX - o) - 1) : (int32_t)o,
+        .origin_length = (litryn_u32)r->origin_length,
+        .logical_start = (litryn_u32)r->logical_start,
+        .logical_length = (litryn_u32)r->logical_length,
+        .origin_role = (unsigned char)r->origin_role,
+        .role = (unsigned char)r->role};
+    return true;
+}
 
 /* A fragment a kept chunk was built from, as nothing that changes between evaluations names it:
  * its supplier by ordinal (SIZE_MAX: it made no record), its origin from the supplier's base. */
@@ -305,8 +401,12 @@ struct litryn_text_chunk
     litryn_allocator allocator;
     size_t references, bytes_held;
     size_t item_count, mapping_count, byte_count, supplier_count, fragment_count;
-    const litryn_text_item_record *items;
-    const litryn_text_mapping_record *mappings;
+    /* Its records, packed or else wide (the other pair NULL): read through
+     * litryn_text_chunk_item and litryn_text_chunk_mapping. */
+    const litryn_text_item_packed *packed_items;
+    const litryn_text_mapping_packed *packed_mappings;
+    const litryn_text_item_record *wide_items;
+    const litryn_text_mapping_record *wide_mappings;
     const unsigned char *bytes;
     bool keepable;
     const litryn_text_fragment_record *fragments;
@@ -317,6 +417,50 @@ struct litryn_text_chunk
     const litryn_text_chunk_reach *reaches;
     bool unmapped_item; /* Some item has no mapping. */
 };
+
+/* A chunk's item i and mapping i, as their records, and mapping i's supplier. */
+static inline litryn_text_item_record litryn_text_chunk_item(const litryn_text_chunk *c, size_t i)
+{
+    if (c->wide_items)
+    {
+        return c->wide_items[i];
+    }
+    const litryn_text_item_packed *p = &c->packed_items[i];
+    return (litryn_text_item_record){.kind = (litryn_text_item_kind)p->kind,
+                                     .suppression = (litryn_text_suppression)p->suppression,
+                                     .logical_start = p->logical_start,
+                                     .logical_length = p->logical_length,
+                                     .first_mapping = p->first_mapping,
+                                     .mapping_count = p->mapping_count};
+}
+
+static inline litryn_text_mapping_record litryn_text_chunk_mapping(const litryn_text_chunk *c,
+                                                                   size_t i)
+{
+    if (c->wide_mappings)
+    {
+        return c->wide_mappings[i];
+    }
+    const litryn_text_mapping_packed *p = &c->packed_mappings[i];
+    return (litryn_text_mapping_record){
+        .supplier = p->supplier,
+        .generated_start = p->generated_start,
+        .generated_length = p->generated_length,
+        .fragment_index = p->fragment_index,
+        .source_entry = p->source_entry,
+        .origin_occurrence = p->origin_occurrence,
+        .origin_role = (litryn_authored_origin_role)p->origin_role,
+        .origin_start = (size_t)(int64_t)p->origin_start, /* Modular, as a wide one is. */
+        .origin_length = p->origin_length,
+        .logical_start = p->logical_start,
+        .logical_length = p->logical_length,
+        .role = (litryn_text_item_kind)p->role};
+}
+
+static inline size_t litryn_text_chunk_supplier(const litryn_text_chunk *c, size_t i)
+{
+    return c->wide_mappings ? c->wide_mappings[i].supplier : c->packed_mappings[i].supplier;
+}
 
 /* Where a chunk stands in its itemization: the first of each kind of record it holds. */
 typedef struct litryn_text_chunk_place
@@ -450,7 +594,8 @@ static inline litryn_text_mapping litryn_text_mapping_at(const litryn_text_itemi
                                                          size_t *at, size_t i)
 {
     const litryn_text_chunk_place *c = &v->chunks[litryn_text_chunk_of_mapping(v, at, i)];
-    const litryn_text_mapping_record *r = &c->chunk->mappings[i - c->mapping];
+    const litryn_text_mapping_record record = litryn_text_chunk_mapping(c->chunk, i - c->mapping);
+    const litryn_text_mapping_record *r = &record;
     const litryn_text_supplier *s = &v->suppliers[c->supplier + r->supplier];
     return (litryn_text_mapping){
         .owner = s->owner,
@@ -474,17 +619,20 @@ static inline litryn_text_item litryn_text_item_at(const litryn_text_itemization
                                                    size_t *at, size_t i)
 {
     const litryn_text_chunk_place *c = &v->chunks[litryn_text_chunk_of_item(v, at, i)];
-    const litryn_text_item_record *r = &c->chunk->items[i - c->item];
-    const litryn_text_mapping_record *first =
-        r->mapping_count ? &c->chunk->mappings[r->first_mapping] : NULL;
-    return (litryn_text_item){.kind = r->kind,
-                              .suppression = r->suppression,
-                              .logical_start = c->logical + r->logical_start,
-                              .logical_length = r->logical_length,
-                              .context =
-                                  first ? v->suppliers[c->supplier + first->supplier].context : 0,
-                              .first_mapping = c->mapping + r->first_mapping,
-                              .mapping_count = r->mapping_count};
+    const litryn_text_item_record record = litryn_text_chunk_item(c->chunk, i - c->item);
+    const litryn_text_item_record *r = &record;
+    return (litryn_text_item){
+        .kind = r->kind,
+        .suppression = r->suppression,
+        .logical_start = c->logical + r->logical_start,
+        .logical_length = r->logical_length,
+        .context =
+            r->mapping_count
+                ? v->suppliers[c->supplier + litryn_text_chunk_supplier(c->chunk, r->first_mapping)]
+                      .context
+                : 0,
+        .first_mapping = c->mapping + r->first_mapping,
+        .mapping_count = r->mapping_count};
 }
 
 /* What an item search finds: the first item whose end is past x, whose end reaches x, or whose
