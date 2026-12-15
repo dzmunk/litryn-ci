@@ -121,9 +121,6 @@ litryn_result litryn_editor_session_non_printing_command(litryn_editor_session *
 litryn_result litryn_editor_session_page_numbering_command(litryn_editor_session *s,
                                                            const litryn_editor_command *c,
                                                            litryn_live_update *out);
-litryn_result litryn_editor_session_margin_text_command(litryn_editor_session *s,
-                                                        const litryn_editor_command *c,
-                                                        litryn_live_update *out);
 
 litryn_result litryn_editor_session_decoration_field_command(litryn_editor_session *s,
                                                              const litryn_editor_command *c,

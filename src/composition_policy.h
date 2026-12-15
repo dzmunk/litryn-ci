@@ -73,7 +73,6 @@ typedef struct litryn_prose_margins
     size_t face_count;
     const litryn_protrusion_amount *amounts;
     size_t amount_count;
-    bool right_to_left; /* The paragraph's direction: which edge `spec`'s lines stand at. */
 } litryn_prose_margins;
 
 /* User is a litryn_prose_margins, or NULL for microtype's amounts alone. */

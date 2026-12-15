@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { temporaryDirectory } from './temporary_directory.mjs';
-import { pdfGlyphs, pdfText } from './pdf_streams.mjs';
+import { pdfText } from './pdf_streams.mjs';
 
 const litryn = path.resolve(process.argv[2]);
 const directory = temporaryDirectory('litryn-cli-');
@@ -321,7 +321,7 @@ const exists = (at) =>
     await write('takers.litryn', '\\paginate(font-weight: 700){x}\n');
     assert.match(
         run(['compile', 'takers.litryn', '--check']).stderr,
-        /; `font-weight` is an option of `\\author`, `\\block`, `\\caption` and others\n/,
+        /; `font-weight` is an option of `\\block`, `\\caption`, `\\cell` and others\n/,
     );
     // A value its option refuses says what the option takes, from its value matrix row.
     await write('takes.litryn', '\\style(s, space-before: -1pt)\n\\paginate{\\block(s){x}}\n');
@@ -544,87 +544,4 @@ const exists = (at) =>
     assert.equal(result.status, 2);
     result = run(['compile', 'watched/main.litryn', '--watch', '-o', '-', '--format', 'pdf']);
     assert.equal(result.status, 2);
-}
-
-// A title block gives the PDF its title and author: the first \title's plain text and every
-// \author joined with ", ", unless \document writes them; `title` and `author` are built-in
-// commands, so no artwork takes either name.
-{
-    const hex = (text) =>
-        `<FEFF${[...text].map((c) => c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')).join('')}>`;
-    const body =
-        '\\paginate(r, header: {\\ref(\\title)}){\\title{The \\emph{Lower} Reach}\n\n' +
-        '\\author{A. Writer}\n\n\\author{B. Other}\n\nText.}\n';
-    await write('titled.litryn', body);
-    let result = run(['compile', 'titled.litryn', '-o', 'titled.pdf']);
-    assert.equal(result.status, 0, result.stderr);
-    let pdf = pdfText(await fs.readFile(path.join(directory, 'titled.pdf')));
-    assert(pdf.includes(`/Title ${hex('The Lower Reach')}`), 'the title as plain text');
-    assert(pdf.includes(`/Author ${hex('A. Writer, B. Other')}`), 'the authors joined');
-    await write('written.litryn', '\\document(title: "Survey")\n' + body);
-    result = run(['compile', 'written.litryn', '-o', 'written.pdf']);
-    assert.equal(result.status, 0, result.stderr);
-    pdf = pdfText(await fs.readFile(path.join(directory, 'written.pdf')));
-    assert(pdf.includes(`/Title ${hex('Survey')}`), "\\document's title wins");
-    await write('named.litryn', '\\artwork(title){\\rectangle(width: 1in, height: 1in)}\n');
-    result = run(['compile', 'named.litryn', '--check']);
-    assert.notEqual(result.status, 0, 'an artwork takes no built-in name');
-    console.log('PASS a title block gives the PDF its title and author');
-}
-
-// \today prints the document's date:, else the date given to the composition: --date, else
-// SOURCE_DATE_EPOCH's day, in its text's language; a document without one is the same whatever
-// the date (LANGUAGE "\today", P10).
-{
-    const glyphs = async (name, text, args = [], env = {}) => {
-        await write(`${name}.litryn`, text);
-        const result = run(['compile', `${name}.litryn`, '-o', `${name}.pdf`, '--json', ...args], {
-            env: { ...process.env, ...env },
-        });
-        assert.equal(result.status, 0, result.stderr);
-        const pdf = await fs.readFile(path.join(directory, `${name}.pdf`));
-        return { glyphs: pdfGlyphs(pdf), json: JSON.parse(result.stdout), pdf };
-    };
-    const same = async (name, dated, written, args, env) =>
-        assert.deepEqual(
-            (await glyphs(name, dated, args, env)).glyphs,
-            (await glyphs(`${name}-written`, written)).glyphs,
-            name,
-        );
-    const page = (text) => `\\paginate(r){${text}}\n`;
-    await same('today', page('\\today'), page('December 14, 2026'), ['--date', '2026-12-14']);
-    await same(
-        'today-da',
-        page('\\format(language: da){\\today}'),
-        page('\\format(language: da){14. december 2026}'),
-        ['--date', '2026-12-14'],
-    );
-    await same(
-        'today-format',
-        page(
-            '\\format(language: cs){\\today(format: "{month} {year}") \\today(format: "{day:nn}. {month}")}',
-        ),
-        page('\\format(language: cs){prosinec 2026 04. prosince}'),
-        ['--date', '2026-12-04'],
-    );
-    await same(
-        'today-written',
-        '\\document(date: "2024-02-29")\n' + page('\\today'),
-        page('February 29, 2024'),
-        ['--date', '2026-12-14'],
-    );
-    const epoch = await glyphs('today-epoch', page('\\today'), [], {
-        SOURCE_DATE_EPOCH: '1765670400',
-    });
-    assert.equal(epoch.json.profile.date, '2025-12-14');
-    assert.deepEqual(
-        epoch.glyphs,
-        (await glyphs('epoch-written', page('December 14, 2025'))).glyphs,
-    );
-    const a = await glyphs('undated-a', page('Undated.'), ['--date', '2026-12-14']);
-    const b = await glyphs('undated-b', page('Undated.'), ['--date', '2027-01-01']);
-    assert(a.pdf.equals(b.pdf), 'a document without \\today is the same whatever the date');
-    await write('today-bad.litryn', page('\\today'));
-    assert.equal(run(['compile', 'today-bad.litryn', '--check', '--date', '2026-02-30']).status, 2);
-    console.log("PASS \\today prints the document's date, or the date given, in its language");
 }

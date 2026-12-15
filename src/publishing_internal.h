@@ -123,7 +123,6 @@ struct litryn_publishing
     /* The last `field_count` values are records' fields (the view's `fields`). */
     size_t field_count;
     size_t identity_at[4], identity_length[4];
-    litryn_u32 date; /* \\document(date:), zero when not written. */
     /* \\document(hyphenate-exceptions:), canonical (hyphenate_exceptions), and where it is. */
     litryn_vector hyphenate_exceptions;
     litryn_authored_origin hyphenate_exceptions_origin;
@@ -135,8 +134,6 @@ struct litryn_publishing
     /* \\document's option list and each identity field's value, for the planner; the whole
      * declaration, for PDF/X-4's refusals. */
     litryn_authored_origin document_record, identity_origin[4], document_whole;
-    /* \document's `header:` and `footer:` as an editor shows them. */
-    litryn_publishing_margin_written document_margins[2];
     /* \document(baseline-grid:, baseline-grid-start:) and their values' origins, for the
      * planner (LANGUAGE §4). */
     litryn_quantity_length baseline_grid, baseline_grid_start;
@@ -217,18 +214,6 @@ typedef struct left_out_place
     size_t owner, parent; /* Its page's tree owner; the node holding it, SIZE_MAX for none. */
 } left_out_place;
 
-/* One header or footer a tree owner shows: its text's value, the placement waiting for its
- * artwork, and which it is. */
-typedef struct margin_text_use
-{
-    litryn_authored_handle value;
-    size_t placement;
-    bool footer;
-} margin_text_use;
-
-/* The levels a page's header and footer inherit by: the document's, its paginate's, its own. */
-#define LITRYN_MARGIN_TEXT_LEVELS 3u
-
 typedef struct collector
 {
     /* Every figure's picture, found by the one walk of all nodes (collect_names) and located once
@@ -269,10 +254,6 @@ typedef struct collector
      * §4 rule 6), its decorations, and whether it named the paper. */
     litryn_publishing_sequence producer_defaults;
     litryn_authored_handle document_decorations;
-    /* `header:` and `footer:`, in that order: `\\document`'s, and those of the next tree owner's
-     * levels, the document's, its paginate's and its own (null where unwritten), then cleared. */
-    litryn_authored_handle document_margin_texts[2], margin_texts[LITRYN_MARGIN_TEXT_LEVELS][2];
-    litryn_vector margin_text_uses;               /* litryn_publish_margin_texts. */
     litryn_authored_handle inherited_decorations; /* For the next tree owner, then cleared. */
     /* The next tree owner paints its paginate's decorations as its own: a page written in a
      * paginate's text on other paper, whose decorations' `area:` boxes are its own (`first:`
@@ -818,13 +799,6 @@ bool litryn_publish_difference(litryn_quantity_length a, litryn_quantity_length 
 
 bool litryn_publish_geometry(const litryn_publishing_frame *f);
 
-/* Whether a page's left and right margins decide the box `kind`: its side then does, where they are
- * written by inside and outside. */
-static inline bool litryn_publish_area_in_margins(unsigned char kind)
-{
-    return kind >= LITRYN_PUBLISHING_AREA_MARGINS;
-}
-
 bool litryn_publish_area_rect(unsigned char kind, litryn_quantity_length width,
                               litryn_quantity_length height, const litryn_quantity_length bleed[4],
                               const litryn_quantity_length margins[4],
@@ -850,8 +824,6 @@ void litryn_publish_outline_of(const litryn_publishing_frame *f,
 void litryn_publish_outline_to(const litryn_publishing_outline_fields *o,
                                litryn_publishing_frame *f);
 
-litryn_result litryn_publish_vertical_align(collector *c, litryn_authored_handle value, bool shaped,
-                                            unsigned char *out, litryn_authored_origin *spelled);
 litryn_result litryn_publish_furniture_record(collector *c, litryn_authored_handle h,
                                               litryn_publishing_furniture *out);
 
@@ -1027,7 +999,8 @@ litryn_result litryn_publish_wrap_kind(collector *c, litryn_authored_handle wrap
                                        unsigned char *out);
 
 litryn_result litryn_publish_wrap_parts(collector *c, litryn_authored_handle gap,
-                                        litryn_authored_handle side, litryn_publishing_wrap *out);
+                                        litryn_authored_handle side, bool spine,
+                                        litryn_publishing_wrap *out);
 
 litryn_result litryn_publish_styled_wrap_options(collector *c, litryn_authored_handle h,
                                                  litryn_authored_handle wrap,
@@ -1192,12 +1165,6 @@ litryn_result litryn_publish_draw_use(collector *c, litryn_authored_handle h, bo
 litryn_result litryn_publish_text_uses(collector *c);
 
 litryn_result litryn_publish_inline_masks(collector *c);
-/* Draws each header and footer the tree owners read (collector `margin_text_uses`) as an unnamed
- * artwork, one for each text however many pages show it. */
-litryn_result litryn_publish_margin_texts(collector *c);
-/* A `header:` or `footer:` value as written (null for none), for an editor. */
-litryn_result litryn_publish_margin_written(collector *c, litryn_authored_handle value,
-                                            litryn_publishing_margin_written *out);
 
 size_t litryn_publish_owner_scope(const collector *c, size_t owner);
 

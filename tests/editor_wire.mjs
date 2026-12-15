@@ -355,13 +355,12 @@ const graphFixture = () => {
 // start each a numerator and a denominator (zero over one: none); then the size a page writing
 // none takes, width and height the same (A4 by default).
 // Then the paper's colour: unset, 0, no name (80 bytes). Then the
-// counts of artworks' inputs and of the values uses give them, zero, and their records. Then the
-// headers and footers written: a zero count for none.
+// counts of artworks' inputs and of the values uses give them, zero, and their records.
 const A4 = [1050n, 127n, 1485n, 127n];
 const gridTail = (increment = [0n, 1n], start = [0n, 1n], inputs = Buffer.alloc(16), size = A4) => {
     const tail = Buffer.alloc(32 + 32 + 80);
     [...increment, ...start, ...size].forEach((word, k) => tail.writeBigUInt64BE(word, k * 8));
-    return Buffer.concat([tail, inputs, Buffer.alloc(8)]);
+    return Buffer.concat([tail, inputs]);
 };
 const graphResponse = (old, placed = false, grid = gridTail()) => {
     const graph = old.length

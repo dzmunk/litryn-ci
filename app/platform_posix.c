@@ -389,16 +389,3 @@ bool litryn_platform_memory_available(uint64_t *out)
     return known;
 #endif
 }
-
-uint32_t litryn_platform_today(void)
-{
-    const time_t now = time(NULL);
-    struct tm local;
-    if (now == (time_t)-1 || !localtime_r(&now, &local) || local.tm_year < -1899 ||
-        local.tm_year > 8099)
-    {
-        return 0;
-    }
-    return (uint32_t)(local.tm_year + 1900) * 10000u + (uint32_t)(local.tm_mon + 1) * 100u +
-           (uint32_t)local.tm_mday;
-}

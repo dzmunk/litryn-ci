@@ -1,33 +1,20 @@
 // The bytes Save writes when the session cannot answer (EDITOR_APP "Application and files"),
 // against the session's own: over files with a byte order mark, NUL, bytes that are no UTF-8 and
-// mixed line endings, the page's bytes after edits not yet acknowledged are the very ones the real
-// host and worker then hold once they have taken them, and open as the text shown.
+// mixed line endings, the page's bytes after changes not yet acknowledged are the very ones the
+// real host and worker then hold once they have taken them, and open as the text shown. It runs on
+// Node alone, as every host test does on every platform: the edits as Source makes them, joined
+// into those changes, are core/kept_source.test.ts's.
 // argv: worker.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { ChangeSet, Text } from '../apps/editor/node_modules/@codemirror/state/dist/index.js';
-import { build } from '../apps/editor/node_modules/esbuild/lib/main.js';
+import { keptBytes } from '../apps/editor/src/core/kept_bytes.ts';
 import { EditorWorker } from '../apps/editor/host/worker.mjs';
 import { createEditorHost } from '../apps/editor/host/session.mjs';
 import { VERSION } from '../apps/editor/host/protocol_constants.mjs';
 
-const bundle = await build({
-    entryPoints: ['apps/editor/src/core/kept_source.ts'],
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    write: false,
-    // The test's change sets and the module's are one library's.
-    external: ['@codemirror/state'],
-});
-const exported = { exports: {} };
-new Function('module', 'exports', 'require', bundle.outputFiles[0].text)(
-    exported,
-    exported.exports,
-    () => ({ ChangeSet, Text }),
-);
-const { keptSource } = exported.exports;
+/** What Save writes of `held`, the session's snapshot, with `changes` made to its text. */
+const kept = (held, changes) => keptBytes(held, Buffer.from(held.source, 'base64'), changes);
 
 const worker = new EditorWorker(path.resolve(process.argv[2]), [
     'Tinos',
@@ -76,19 +63,27 @@ const whole = (text, at) => {
     const low = text.charCodeAt(at);
     return low >= 0xdc00 && low < 0xe000 ? at - 1 : at;
 };
-/** An edit of one to three places, as Source makes them. */
+/** Changes at one to six places of `text`, in order and apart, as Source's edits join into. */
 const edit = (text) => {
-    const places = Array.from({ length: 2 * (1 + random(3)) }, () =>
+    const places = Array.from({ length: 2 * (1 + random(6)) }, () =>
         whole(text, random(text.length + 1)),
     ).sort((a, b) => a - b);
     const changes = [];
+    let end = -1;
     for (let i = 0; i < places.length; i += 2) {
-        if (i && places[i] <= changes.at(-1).to) continue;
-        const to = random(2) ? places[i] : places[i + 1];
-        changes.push({ from: places[i], to, insert: TYPED[random(TYPED.length)] });
+        if (places[i] <= end) continue;
+        end = random(2) ? places[i] : places[i + 1];
+        const insert = TYPED[random(TYPED.length)];
+        if (end > places[i] || insert) changes.push({ from: places[i], to: end, insert });
     }
-    return ChangeSet.of(changes, text.length);
+    return changes;
 };
+/** `text` with `changes` made. */
+const applied = (text, changes) =>
+    changes.reduceRight(
+        (made, { from, to, insert }) => made.slice(0, from) + insert + made.slice(to),
+        text,
+    );
 /** Runs of bytes that are no text are one once nothing is between them. */
 const shown = (text) => text.replace(/\ufffd+/g, '\ufffd');
 const same = (actual, expected, what) =>
@@ -103,63 +98,28 @@ try {
         await open(bytes);
         const held = current;
         atoms += held.atoms.length / 3;
-        same(keptSource({ current: held, edits: [], text: held.projection }), bytes, 'unedited');
-        const edits = [];
-        let text = held.projection;
-        for (let i = 1 + random(4); i; i--) {
-            const set = edit(text);
-            if (set.empty) continue;
-            edits.push(set);
-            text = set.apply(Text.of(text.split('\n'))).toString();
-        }
-        const kept = keptSource({ current: held, edits, text });
-        const made = edits.reduce(
-            (all, set) => all.compose(set),
-            ChangeSet.empty(held.projection.length),
-        );
-        const changes = [];
-        made.iterChanges((from, to, _from, _to, inserted) =>
-            changes.push({ from, to, text: inserted.toString() }),
-        );
+        same(kept(held, []), bytes, 'unedited');
+        const changes = edit(held.projection),
+            text = applied(held.projection, changes),
+            written = kept(held, changes);
         if (changes.length) {
-            await post('command', { kind: 'source', changes });
+            await post('command', {
+                kind: 'source',
+                changes: changes.map(({ from, to, insert }) => ({ from, to, text: insert })),
+            });
             assert.equal(current.status, 0, `round ${round}`);
-            edited += edits.length;
+            edited += changes.length;
             // Two line endings that met as CR and LF are one to the session; here they stay two.
             if (shown(current.projection) === shown(text))
-                same(kept, Buffer.from(current.source, 'base64'), `round ${round}`);
+                same(written, Buffer.from(current.source, 'base64'), `round ${round}`);
             else met++;
         }
-        await open(kept);
+        await open(written);
         assert.equal(shown(current.projection), shown(text), `round ${round}: the file opens so`);
-        // A letter typed that the page did not list is in them too.
-        const at = whole(held.projection, random(held.projection.length + 1));
-        const typed = ChangeSet.of({ from: at, insert: 'x' }, held.projection.length);
-        text = typed.apply(Text.of(held.projection.split('\n'))).toString();
-        same(
-            keptSource({ current: held, edits: [], text }),
-            keptSource({ current: held, edits: [typed], text }),
-            `round ${round}: unlisted`,
-        );
     }
-    // A command's change and the person's, met where neither could be joined to the other: both
-    // are in the file, beside the untouched bytes.
-    await open(Buffer.from('one\r\ntwo \xff three\n', 'latin1'));
-    const shownFrom = current,
-        typed = ChangeSet.of({ from: 4, to: 7, insert: 'TWO' }, shownFrom.projection.length);
-    await post('command', { kind: 'source', changes: [{ from: 5, to: 7, text: 'wenty' }] });
-    const both = Buffer.from(
-        keptSource({
-            current,
-            shown: shownFrom,
-            edits: [typed],
-            text: typed.apply(Text.of(shownFrom.projection.split('\n'))).toString(),
-        }),
-    ).toString('latin1');
-    assert.equal(both, 'one\r\nTWOenty \xff three\n');
     assert(atoms > 500 && edited > 500 && met > 0 && met < 40, `${atoms} ${edited} ${met}`);
     console.log(
-        `PASS the bytes kept without the session are the session's own: 400 files with ${atoms} runs of bytes that are no text, ${edited} edits`,
+        `PASS the bytes kept without the session are the session's own: 400 files with ${atoms} runs of bytes that are no text, ${edited} changes`,
     );
 } finally {
     worker.close();

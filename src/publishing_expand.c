@@ -561,7 +561,6 @@ static litryn_result references(collector *c)
         TRY(litryn_publish_page_reference(c, images[i].page_id, &images[i].page,
                                           &images[i].sequence));
     }
-    TRY(litryn_publish_margin_texts(c));
     TRY(litryn_publish_inline_masks(c));
     TRY(litryn_publish_drawn_pictures(c));
     TRY(litryn_publish_text_uses(c));
@@ -1628,8 +1627,7 @@ static litryn_result paint_parts(const litryn_publishing *m, size_t page_index, 
         const bool instance = n->kind == LITRYN_PUBLISHING_NODE_INSTANCE && n->object != SIZE_MAX;
         const bool decoration = instance && !placements[n->object].use && n->depth == 0 &&
                                 row->kind != LITRYN_PUBLISHING_OWNER_ARTWORK && !n->id[0];
-        if (decoration != decorations ||
-            (decoration && (!litryn_publish_decoration_on(n, page) || (!pass && n->margin_text))))
+        if (decoration != decorations || (decoration && !litryn_publish_decoration_on(n, page)))
         {
             continue;
         }
@@ -2201,8 +2199,6 @@ static const struct
     {"block", BLOCK_CLASSES, true, NULL},
     {"heading", BLOCK_CLASSES, false, NULL},
     {"quote", BLOCK_CLASSES, false, NULL},
-    {"title", BLOCK_CLASSES, false, NULL},
-    {"author", BLOCK_CLASSES, false, NULL},
     {"list", BLOCK_CLASSES, false, NULL},
     {"item", BLOCK_CLASSES, false, NULL},
     {"caption", BLOCK_CLASSES, false, NULL},
@@ -2225,12 +2221,6 @@ static const struct
     {"group", OBJECT_CLASSES, false, NULL},
     {"image", OBJECT_CLASSES, false, NULL},
 };
-
-/* A page's header and footer are options (LANGUAGE §7), named by `for:` alone, not elements. */
-static bool margin_text_target(const char *command)
-{
-    return !strcmp(command, "header") || !strcmp(command, "footer");
-}
 
 /* The first object entry, `\\frame`'s: an object's own style is read where its options are
  * (litryn_publish_object_style). */
@@ -2444,19 +2434,17 @@ static litryn_result for_style_uses(collector *c)
         {
             ++which;
         }
-        const bool margin_text = margin_text_target(t->for_command);
         if (t->library || !litryn_authored_handle_is_valid(t->call) ||
-            (which == sizeof(styled_elements) / sizeof(*styled_elements) && !margin_text))
+            which == sizeof(styled_elements) / sizeof(*styled_elements))
         {
             continue;
         }
         static const char *const shape_overprint[] = {"overprint"};
         const litryn_authored_origin selector = t->for_origin;
         bool any = false, overprint = false;
-        TRY(litryn_publish_style_applies(
-            c, i, margin_text ? ROW_CLASSES : styled_elements[which].classes,
-            margin_text ? NULL : styled_elements[which].only, NULL, 0, &any));
-        if (!margin_text && which >= OBJECT_ELEMENTS)
+        TRY(litryn_publish_style_applies(c, i, styled_elements[which].classes,
+                                         styled_elements[which].only, NULL, 0, &any));
+        if (which >= OBJECT_ELEMENTS)
         {
             TRY(litryn_publish_style_applies(c, i, 0, NULL, shape_overprint, 1, &overprint));
         }

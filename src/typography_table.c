@@ -30,8 +30,8 @@ litryn_result litryn_typography_table_integer(builder *b, litryn_authored_handle
 }
 
 /* A word among `words` (NULL-terminated): its index. */
-static litryn_result table_word(builder *b, litryn_authored_handle value, const char *const *words,
-                                unsigned char *out)
+litryn_result litryn_typography_table_word(builder *b, litryn_authored_handle value,
+                                           const char *const *words, unsigned char *out)
 {
     char word[WORD_BYTES];
     TRY(litryn_typography_value_word(b, value, word));
@@ -47,22 +47,6 @@ static litryn_result table_word(builder *b, litryn_authored_handle value, const 
                   LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
 }
 
-static const char *const object_aligns[] = {"start", "center", "end", "outside", "inside", NULL};
-
-litryn_result litryn_typography_align_word(builder *b, litryn_authored_handle value,
-                                           unsigned char *align)
-{
-    TRY(table_word(b, value, object_aligns, align));
-    return litryn_typography_spine_align(b, value, align);
-}
-
-litryn_result litryn_typography_native_align(builder *b, const litryn_content_setting *s,
-                                             unsigned char *align)
-{
-    TRY(litryn_typography_native_choice(b, s, object_aligns, align));
-    return litryn_typography_spine_align(b, litryn_authored_handle_null(), align);
-}
-
 /* An anchored object's `anchor:` (LANGUAGE §5), one of the words below in that order: those
  * `admits` holds (bit k for word k) are set; the others, among them `inline` and `free` on a
  * figure or table and `top`, `bottom`, `outside` and `inside` on a table, are refused where
@@ -73,7 +57,7 @@ litryn_result litryn_typography_anchor_word(builder *b, litryn_authored_handle v
     static const char *const anchors[] = {"above",   "inline", "top",  "bottom",
                                           "outside", "inside", "free", NULL};
     *anchor = 0;
-    TRY(table_word(b, value, anchors, anchor));
+    TRY(litryn_typography_table_word(b, value, anchors, anchor));
     if (b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED && !(admits & (1u << *anchor)))
     {
         return refuse(b, LITRYN_TYPOGRAPHY_ANCHOR_UNPLACED, value,
@@ -859,7 +843,8 @@ litryn_result litryn_typography_collect_table(builder *b, litryn_authored_handle
     }
     if (litryn_authored_handle_is_valid(values[ALIGN]))
     {
-        TRY(litryn_typography_align_word(b, values[ALIGN], &table.align));
+        static const char *const aligns[] = {"start", "center", "end", NULL};
+        TRY(litryn_typography_table_word(b, values[ALIGN], aligns, &table.align));
     }
     if (litryn_authored_handle_is_valid(values[SPAN]))
     {
@@ -1315,7 +1300,7 @@ litryn_result litryn_typography_collect_cell(builder *b, litryn_authored_handle 
     if (litryn_authored_handle_is_valid(values[5]))
     {
         static const char *const aligns[] = {"top", "center", "bottom", NULL};
-        TRY(table_word(b, values[5], aligns, &cell.vertical_align));
+        TRY(litryn_typography_table_word(b, values[5], aligns, &cell.vertical_align));
     }
     out->own_style = values[6];
     TRY(litryn_typography_collect_for(b, "cell", 0, "", node, out->own_style,
@@ -1596,7 +1581,8 @@ litryn_result litryn_typography_native_table(builder *b, const litryn_content_va
     }
     if (litryn_typography_native_find(&o, "align", &s))
     {
-        TRY(litryn_typography_native_align(b, &s, &table.align));
+        static const char *const aligns[] = {"start", "center", "end", NULL};
+        TRY(litryn_typography_native_choice(b, &s, aligns, &table.align));
     }
     if (litryn_typography_native_find(&o, "span", &s))
     {
