@@ -1,0 +1,28 @@
+# Every file is checked out as the bytes it was committed as, on every system: no line-ending
+# conversion, whatever core.autocrlf says (examples, fixtures and pinned sources are exact bytes).
+* -text
+# Keep whitespace validation strict while recognizing CRLF as a line ending.
+* whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+# Retain audited upstream bytes, including their whitespace. Hashes are checked.
+dependencies/luajit/** -whitespace
+dependencies/luajit/LITRYN* whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+# The pinned upstream font license is retained byte-for-byte, including trailing spaces.
+# tools/validate.py modules verifies its manifest hash.
+dependencies/fonts/tinos/OFL.txt -whitespace
+dependencies/fonts/stix-two-math/OFL.txt -whitespace
+examples/resources/Tinos-OFL.txt -whitespace
+# Unicode/font conformance fixtures retain audited upstream bytes as well.
+tests/unicode/data/WordBreakTest.txt -whitespace
+tests/fonts/droid-japanese/NOTICE -whitespace
+tests/fonts/droid-japanese/README.txt -whitespace
+# Author-supplied archive bytes include four trailing spaces; the fixture test pins SHA256.
+examples/editor-archive.litryn -text whitespace=-blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+# Hyphenation sources and licence texts keep their upstream bytes (compile_hyphenation.py --audit
+# checks the sources' hashes); packs are binary.
+dependencies/hyphenation/*/upstream/** -whitespace
+dependencies/hyphenation/licences/** -whitespace
+dependencies/hyphenation/packs/*.hyph binary
+# The line-breaking word lists keep ICU's bytes (compile_line_dictionary.py --audit checks
+# their hashes); their packs are binary.
+dependencies/line-dictionaries/** -whitespace
+dependencies/hyphenation/packs/*.words binary
