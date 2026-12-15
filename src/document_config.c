@@ -691,9 +691,7 @@ static bool alignment(const char *word, litryn_composition_spec *s)
                  {"end", false, LITRYN_COMPOSITION_PLACE_END},
                  {"center-justify", true, LITRYN_COMPOSITION_PLACE_CENTER},
                  {"full-justify", true, LITRYN_COMPOSITION_PLACE_JUSTIFIED},
-                 {"end-justify", true, LITRYN_COMPOSITION_PLACE_END},
-                 {"outside", false, LITRYN_COMPOSITION_PLACE_OUTSIDE},
-                 {"inside", false, LITRYN_COMPOSITION_PLACE_INSIDE}};
+                 {"end-justify", true, LITRYN_COMPOSITION_PLACE_END}};
 
     for (size_t i = 0; i < sizeof(words) / sizeof(*words); ++i)
     {
@@ -2322,14 +2320,14 @@ litryn_result litryn_composition_value_text(litryn_composition_field key, long v
     switch (key)
     {
         case LITRYN_COMPOSITION_ALIGNMENT:
-            if (value < 0 || value > 8)
+            if (value < 0 || value > 6)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
             {
-                static const char *const names[] = {"start",       "justify",        "center",
-                                                    "end",         "center-justify", "full-justify",
-                                                    "end-justify", "outside",        "inside"};
+                static const char *const names[] = {"start",      "justify",        "center",
+                                                    "end",        "center-justify", "full-justify",
+                                                    "end-justify"};
                 snprintf(out, 64, "%s", names[value]);
             }
             return LITRYN_OK;
@@ -2374,15 +2372,12 @@ long litryn_composition_value(const litryn_composition_spec *s, litryn_compositi
     switch (key)
     {
         case LITRYN_COMPOSITION_ALIGNMENT:
-            return s->justify ? (s->placement == LITRYN_COMPOSITION_PLACE_CENTER      ? 4
-                                 : s->placement == LITRYN_COMPOSITION_PLACE_JUSTIFIED ? 5
-                                 : s->placement == LITRYN_COMPOSITION_PLACE_END       ? 6
-                                                                                      : 1)
-                   : s->placement == LITRYN_COMPOSITION_PLACE_OUTSIDE ? 7
-                   : s->placement == LITRYN_COMPOSITION_PLACE_INSIDE  ? 8
-                   : s->placement == LITRYN_COMPOSITION_PLACE_PARTS   ? 2
-                   : s->placement                                     ? (long)s->placement + 1
-                                                                      : 0;
+            return s->justify     ? (s->placement == LITRYN_COMPOSITION_PLACE_CENTER      ? 4
+                                     : s->placement == LITRYN_COMPOSITION_PLACE_JUSTIFIED ? 5
+                                     : s->placement == LITRYN_COMPOSITION_PLACE_END       ? 6
+                                                                                          : 1)
+                   : s->placement ? (long)s->placement + 1
+                                  : 0;
         case LITRYN_COMPOSITION_HYPHENATION:
             return s->hyphenation;
         case LITRYN_COMPOSITION_PROTRUSION:
@@ -2412,10 +2407,8 @@ litryn_document_config_outcome litryn_composition_set(litryn_composition_spec *s
     switch (key)
     {
         case LITRYN_COMPOSITION_ALIGNMENT:
-            s->justify = value == 1 || (value >= 4 && value <= 6);
+            s->justify = value == 1 || value >= 4;
             s->placement = value == 5   ? LITRYN_COMPOSITION_PLACE_JUSTIFIED
-                           : value == 7 ? LITRYN_COMPOSITION_PLACE_OUTSIDE
-                           : value == 8 ? LITRYN_COMPOSITION_PLACE_INSIDE
                            : value == 4 ? LITRYN_COMPOSITION_PLACE_CENTER
                            : value == 6 ? LITRYN_COMPOSITION_PLACE_END
                            : value > 1  ? (litryn_composition_placement)(value - 1)

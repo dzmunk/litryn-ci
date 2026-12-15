@@ -156,7 +156,6 @@ static litryn_result join_inline(const litryn_authored_result *result, litryn_au
         case LITRYN_AUTHORED_CORE_REF:
         case LITRYN_AUTHORED_CORE_PAGE_NUMBER:
         case LITRYN_AUTHORED_CORE_PAGE_COUNT:
-        case LITRYN_AUTHORED_CORE_TODAY:
         case LITRYN_AUTHORED_CORE_NOTE:
         case LITRYN_AUTHORED_CORE_ANCHORED:
             *ok = !info.issue_count;

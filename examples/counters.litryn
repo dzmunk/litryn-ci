@@ -26,9 +26,9 @@
   fill: (r: 200, g: 150, b: 90))}
 
 \paginate(text){
-\contents(\figure(kind: plate))
+\contents(\figure(kind: plate), page-numbers: true)
 
-\contents(\figure)
+\contents(\figure, page-numbers: true)
 
 \heading{The river}
 

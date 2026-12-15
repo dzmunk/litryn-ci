@@ -64,7 +64,6 @@ import { refusal, say, shown } from './messages/say';
 import { keepOptions, writeDisabled } from './ui/kit/steady';
 import { base64Encode } from './edits/base64';
 import { loadPart } from './state/code_parts';
-import { marginOverset } from './ui/properties/header_footer_facts';
 
 const frameFields: FrameField[] = ['x', 'y', 'width', 'height', 'inset', 'gutter'];
 // Parse UI quantities exactly. Native schema/planning still owns geometry.
@@ -644,16 +643,14 @@ export function createPublishing(
                     story,
                 ) + ' ';
             if (report.readonly) {
-                label.textContent =
-                    marginOverset(report) ??
-                    say(
-                        report.overset === true
-                            ? 'publishing.repeat-overset'
-                            : report.overset === false
-                              ? 'publishing.repeat-fits'
-                              : 'publishing.repeat-composing',
-                        story,
-                    );
+                label.textContent = say(
+                    report.overset === true
+                        ? 'publishing.repeat-overset'
+                        : report.overset === false
+                          ? 'publishing.repeat-fits'
+                          : 'publishing.repeat-composing',
+                    story,
+                );
                 li.append(label);
                 list.append(li);
                 continue;

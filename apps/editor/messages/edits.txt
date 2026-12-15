@@ -80,4 +80,3 @@ edits.paragraph-style-only This is set in the paragraph's style: choose Edit Sty
 edits.start-number Start at a whole number from 1, or leave the field empty to continue the count.
 edits.style-name A mark style is a declared style's name: a letter, then letters, digits and hyphens.
 edits.element-style A style is chosen from the document's styles, or None.
-edits.title-outside Put the caret in the text of a paginate, a story or a frame to give it a title.

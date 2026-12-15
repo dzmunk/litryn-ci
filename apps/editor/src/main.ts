@@ -38,7 +38,6 @@ import { problemTexts } from './problem_text';
 import { createCompositionProperties } from './ui/properties/composition_properties';
 import { createDocumentProperties } from './ui/properties/document_properties';
 import { createLayerProperties } from './ui/properties/layer_properties';
-import { createHeaderFooterProperties } from './ui/properties/header_footer_properties';
 import { createPageProperties } from './ui/properties/page_properties';
 import { prepareInspectionReader } from './inspection_reader';
 import { createPropertiesFrame, lazyComponent } from './ui/properties/properties_frame';
@@ -123,7 +122,6 @@ function mountShell(mounted: Shell, source: ReturnType<typeof createSourcePane>)
 function mountProperties(ui: UiContext) {
     const frame = createPropertiesFrame(ui, [
         { scopes: ['page'], component: createPageProperties(ui) },
-        { scopes: ['page'], component: createHeaderFooterProperties(ui) },
         { scopes: ['page'], component: createDocumentProperties(ui) },
         { scopes: ['page'], component: createCompositionProperties(ui) },
         { scopes: ['page'], component: createLayerProperties(ui) },

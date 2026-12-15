@@ -1449,7 +1449,7 @@ static bool quantity_work(void)
             CHECK(v.kind == LITRYN_LUAJIT_QUANTITY &&
                   rational_is(v.quantity.as.length.absolute, 1, 1, false));
             CHECK(v.work.native_operations == 11 && v.work.inputs_marshaled == 1 &&
-                  v.work.native_bindings == 63 && v.work.namespace_lookups == 0);
+                  v.work.native_bindings == 62 && v.work.namespace_lookups == 0);
             if (i == 0)
                 control = v.work;
             CHECK(v.work.source_bytes == control.source_bytes &&

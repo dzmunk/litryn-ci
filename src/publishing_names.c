@@ -4,7 +4,6 @@
 #include "authored_value.h"
 #include "color_value.h"
 #include "command_value.h"
-#include "date_names.h"
 #include "jpeg.h"
 #include "library.h"
 #include "litryn/vector.h"
@@ -2936,30 +2935,6 @@ static litryn_result identity_field(collector *c, const char *field, litryn_auth
     return LITRYN_OK;
 }
 
-/* \\document(date: "2026-12-14") (LANGUAGE "\\today"): what \\today prints. */
-static litryn_result document_date(collector *c, litryn_authored_handle value)
-{
-    litryn_publishing *m = c->model;
-    if (m->date)
-    {
-        return refuse(c, LITRYN_PUBLISHING_DUPLICATE, LITRYN_PUBLISHING_HINT_OPTION_TWICE);
-    }
-    litryn_authored_node_info info;
-    TRY(litryn_publish_kind(c, value, LITRYN_AUTHORED_STRING_LITERAL, &info));
-    litryn_vector spelled;
-    TRY(litryn_vector_init(&spelled, m->allocator, 1, 1));
-    bool valid = false;
-    size_t copied = 0;
-    const litryn_result decoded = litryn_authored_decode_string(
-        m->source, m->id, c->authored, value, &c->budget, &spelled, &copied, &valid);
-    m->date = decoded == LITRYN_OK && valid ? litryn_date_read(spelled.data, spelled.length) : 0;
-    litryn_vector_destroy(&spelled);
-    TRY(decoded);
-    return m->date ? LITRYN_OK
-                   : litryn_publish_refuse_at(c, LITRYN_PUBLISHING_UNSUPPORTED, value,
-                                              LITRYN_PUBLISHING_HINT_DATE_FORM);
-}
-
 static litryn_result cmyk_profile(collector *c, litryn_authored_handle value);
 
 /* `\\document(hyphenate-exceptions: (en-gb: ["tide-way", "harbour-master"]))` (LANGUAGE §6):
@@ -3217,8 +3192,8 @@ litryn_result litryn_publish_root_configuration(collector *c)
         }
     }
     m->configuration = ref.target;
-    litryn_authored_handle handles[10];
-    for (size_t i = 0; i < 10; ++i)
+    litryn_authored_handle handles[8];
+    for (size_t i = 0; i < 8; ++i)
     {
         handles[i] = litryn_authored_handle_null();
     }
@@ -3299,10 +3274,6 @@ litryn_result litryn_publish_root_configuration(collector *c)
         {
             TRY(cmyk_profile(c, value));
         }
-        else if (!strcmp(field_name, "date"))
-        {
-            TRY(document_date(c, value));
-        }
         else if (!strcmp(field_name, "hyphenate-exceptions"))
         {
             TRY(hyphenate_exceptions(c, value));
@@ -3380,15 +3351,14 @@ litryn_result litryn_publish_root_configuration(collector *c)
             {
                 continue; /* The document style's (litryn_publish_style_row). */
             }
-            static const char *const producer[] = {"size",   "width",   "height", "margin",
-                                                   "bleed",  "columns", "gutter", "decorations",
-                                                   "header", "footer"};
+            static const char *const producer[] = {"size",  "width",   "height", "margin",
+                                                   "bleed", "columns", "gutter", "decorations"};
             size_t k = 0;
-            while (k < 10 && strcmp(field_name, producer[k]))
+            while (k < 8 && strcmp(field_name, producer[k]))
             {
                 ++k;
             }
-            if (k == 10)
+            if (k == 8)
             {
                 return hinted(c, c->report.origin, LITRYN_PUBLISHING_HINT_UNKNOWN_OPTION);
             }
@@ -3501,10 +3471,6 @@ litryn_result litryn_publish_root_configuration(collector *c)
         TRY(litryn_publish_length(c, handles[6], &d->lengths[LITRYN_PUBLISHING_SEQUENCE_GUTTER]));
     }
     c->document_decorations = handles[7];
-    c->document_margin_texts[0] = handles[8];
-    c->document_margin_texts[1] = handles[9];
-    TRY(litryn_publish_margin_written(c, handles[8], &c->model->document_margins[0]));
-    TRY(litryn_publish_margin_written(c, handles[9], &c->model->document_margins[1]));
     return LITRYN_OK;
 }
 

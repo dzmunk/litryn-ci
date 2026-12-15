@@ -707,8 +707,6 @@ static const setting_spec equation_settings[] = {
 /* `\\space(kind)`: thin, hair, em, en or figure (LANGUAGE §4). */
 static const setting_spec space_settings[] = {{"kind", LITRYN_CONTENT_SETTING_SYMBOL},
                                               {NULL, LITRYN_CONTENT_SETTING_SYMBOL}};
-static const setting_spec today_settings[] = {{"format", LITRYN_CONTENT_SETTING_STRING},
-                                              {NULL, LITRYN_CONTENT_SETTING_SYMBOL}};
 static const setting_spec quote_settings[] = {{"style", LITRYN_CONTENT_SETTING_SYMBOL},
                                               {NULL, LITRYN_CONTENT_SETTING_SYMBOL}};
 /* The document's own (LITRYN_CONTENT_STAND_IN); no Lua constructor gives a verb a setting. */
@@ -1012,7 +1010,6 @@ native_outcome(const litryn_content_builder *b, litryn_content_kind kind,
         : kind == LITRYN_CONTENT_REF                                        ? ref_settings
         : kind == LITRYN_CONTENT_FIGURE                                     ? figure_settings
         : kind == LITRYN_CONTENT_SPACE                                      ? space_settings
-        : kind == LITRYN_CONTENT_TODAY                                      ? today_settings
         : kind == LITRYN_CONTENT_EQUATION                                   ? equation_settings
         : kind == LITRYN_CONTENT_QUOTE                                      ? quote_settings
         : kind == LITRYN_CONTENT_CONTENTS                                   ? contents_settings
@@ -1175,7 +1172,6 @@ native_outcome(const litryn_content_builder *b, litryn_content_kind kind,
         case LITRYN_CONTENT_TAB:
         case LITRYN_CONTENT_PAGE_COUNT:
         case LITRYN_CONTENT_PAGE_NUMBER:
-        case LITRYN_CONTENT_TODAY:
         case LITRYN_CONTENT_ENDNOTES:
             if (child_count != 0)
             {

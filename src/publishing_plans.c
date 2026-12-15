@@ -128,13 +128,11 @@ litryn_result litryn_publishing_story_style(const litryn_publishing *p, const li
     return LITRYN_OK;
 }
 
-/* The generated options `bytes` spells, formatted, appended to `out` however long. Text in braces
- * among them, a header's, a footer's or a use's body, keeps its bytes. */
+/* The generated options `bytes` spells, formatted, appended to `out` however long. */
 litryn_result litryn_publish_format_options(const char *bytes, size_t length, const char *eol,
                                             bool compact, litryn_spelling *out)
 {
     size_t depth = 0;
-    size_t text = 0; /* Open braces. */
     bool quoted = false;
     bool escaped = false;
     const size_t newline = strlen(eol);
@@ -142,16 +140,6 @@ litryn_result litryn_publish_format_options(const char *bytes, size_t length, co
     for (size_t i = 0; i < length; ++i)
     {
         const char c = bytes[i];
-        if (text || (!quoted && c == '{'))
-        {
-            TRY(litryn_spelling_append(out, &c, 1));
-            if (!escaped && (c == '{' || c == '}'))
-            {
-                text = c == '{' ? text + 1 : text - 1;
-            }
-            escaped = !escaped && c == '\\';
-            continue;
-        }
         const bool syntax = !quoted;
         if (compact && syntax && depth && (c == ' ' || c == '\r' || c == '\n' || c == '\t'))
         {
@@ -218,7 +206,7 @@ litryn_result litryn_publish_format_options(const char *bytes, size_t length, co
             TRY(litryn_spelling_append(out, " ", 1));
         }
     }
-    return depth || text || quoted ? LITRYN_ERROR_LIMIT : LITRYN_OK;
+    return depth || quoted ? LITRYN_ERROR_LIMIT : LITRYN_OK;
 }
 
 /* Only fresh declarations emitted by this module enter this printer. Retained
