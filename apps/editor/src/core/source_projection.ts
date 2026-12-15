@@ -6,10 +6,19 @@ import type { HighlightStyle } from '@codemirror/language';
 import { Annotation, type ChangeSet, type EditorState, type Extension } from '@codemirror/state';
 import type { EditorView, Panel } from '@codemirror/view';
 import type { SessionService } from './session';
+import type { Places } from './source_queue';
 import type { MessageKind } from '../messages/say';
 
 /** Marks a change the worker made, never queued as the person's input. */
 export const remote = Annotation.define<boolean>();
+/** Marks a command's edit made at Source's selection, also while the person works on the page. */
+export const atCaret = Annotation.define<boolean>();
+
+/** Where Source's caret or selection stood before an edit and after it. */
+export function placesOf(before: EditorState, after: EditorState): Places {
+    const at = ({ selection: { main } }: EditorState) => ({ anchor: main.anchor, head: main.head });
+    return { before: at(before), after: at(after) };
+}
 
 /** The CodeMirror extensions that render the source pane's own views (`ui/source/`). */
 export interface SourceViews {

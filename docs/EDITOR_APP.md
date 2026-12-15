@@ -201,7 +201,7 @@ comment inside a span an edit would change refuses. JSON intentions name fields
 
 | Session and text                                                       |                                                                                                                                                                                                                                                                                                                                                                                             |
 | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 `open`; 2 `source_edit`; 3 `visual_edit`                             | Validated bytes with an explicit discard and trust decision; ordered UTF-16 changes against a projection; a plan against the current publication's opaque stops, committed with exact relocation.                                                                                                                                                                                           |
+| 1 `open`; 2 `source_edit`; 3 `visual_edit`                             | Validated bytes with an explicit discard and trust decision; ordered UTF-16 changes against a projection, then optionally the Source pane's caret or selection before and after them (anchor and head of each, 32 bytes; [Undo and Redo](EDITING.md#undo-and-redo)); a plan against the current publication's opaque stops, committed with exact relocation.                                |
 | 4 `undo`, 5 `redo`; 11 `export_snapshot`, 12 `mark_snapshot`           | [History and checkpoints](#history-and-checkpoints).                                                                                                                                                                                                                                                                                                                                        |
 | 6 `prepare`, 19 `prepare_sections`, 101 `complete`; 23 `prepare_story` | A publication ([PUBLISHING](PUBLISHING.md#update-transport)), 101 the shown one's [pending pages](PUBLISHING.md#pending-pages) made exact through the pages its 8-byte payload states, 0 for every page (route `render` with `complete`); one selected story's, changing publication authority only (an unknown one fails with no fallback; the host keeps the choice until replacement).   |
 | 7 `status`; 8 `trust`; 9 `format_state`, 10 `set_format`               | Status; evaluation trust; [format](#gestures-and-commitment).                                                                                                                                                                                                                                                                                                                               |
@@ -465,7 +465,8 @@ completion of pages an edit left pending (PUBLISHING "Pending pages"), which sta
 a paste, Enter, Backspace and Delete, over a selection too, wait for the page that work brings and
 land at its caret, while caret keys move the caret shown meanwhile. An edit made while a panel reads
 the page waits for that reading, and for other work on the same text that takes the session as it
-ends (files read for recovery, that completion). A command pressed on the page
+ends (files read for recovery, that completion); so do Copy and Cut, at each of their steps
+(`core/visual_gap.test.ts` presses every key there). A command pressed on the page
 that edits at the selection or steps history (a format, an insert, a paragraph kind, Undo and Redo,
 as keys or as the phone's own input events, Copy and Cut; `turn` in `commands/registry.ts`) and
 Ctrl+A take their turn among the keys (`core/visual_turns.ts`): a command runs once what was typed
@@ -487,7 +488,8 @@ placed, already in the source, so a phone's keyboard can read, correct and delet
 a real edit, once: added text typed at the caret, removed text Backspace per grapheme, a correction
 Backspace for what differs and the rest typed, in the field's order. The field empties when the
 caret moves other than by this keyboard, on losing focus and after a word deletion; an update out of
-step refuses visibly and empties it. A composition the page gives up writes nothing. The Firefox
+step refuses visibly and empties it. A composition the page gives up writes nothing,
+and says so unless Escape ended it. The Firefox
 textarea empties after each commit (`tests/editor_phone_keyboard_browser.mjs`).
 
 ### Composition and platform input
@@ -828,8 +830,10 @@ dispatching only through the fresh, uniquely relocated caret of the uninterrupte
 coalesce into replacements of about 64 KiB (a larger paste is its own); deletion keys may join
 same-target adjacency edges into one range deletion; no source offsets or future stops are kept.
 Selection, pane, source, history or document changes, or a missing relocation, break the chain,
-keeping unsent intentions for recovery apart from acknowledged bytes. Composition and navigation
-during a continuation refuse. At most 256 events await dispatch.
+keeping unsent intentions for recovery apart from acknowledged bytes: Problems shows their text
+first, to copy, until the person dismisses it or opens another document, and no continuation begins
+before then. Composition and navigation during a continuation refuse. At most 256 events await
+dispatch.
 
 A page with transformed frames is ready once its revision's graph gives their matrices; until then a
 deletion waits for the exact caret, while typing and Enter need no frame. A key nothing can take, a
@@ -903,7 +907,20 @@ request and changes no source, history, publication, saved identity or file; New
 reconnect keeps it, Save As adopts the chosen file's name unless the person renamed meanwhile. Open
 validates bytes before replacement and runs no imported Lua without consent. Save As writes an exact
 revision-bound snapshot and says Saved only after a successful close; Download records an export,
-never a save. The local host serves only bounded capability routes with Host, Origin and CSP
+never a save.
+
+Save and Download of the source need no engine. With the session well the file holds the session's
+own export. When the connection is lost, or the export does not answer in ten seconds, the page
+writes the text it holds (`apps/editor/src/core/kept_source.ts`): the bytes the session last
+acknowledged with every edit Source shows since, so a byte no edit touched is the file's own. The
+message says so, and quotes or names what that text lacks: letters typed on the page that no reply
+confirmed, deletions and line breaks made there, a command whose answer was lost. Problems keeps
+those letters to copy, as it keeps typing that reached no place: while the engine may still answer
+they are marked not yet in the document and go by themselves once they land; if the session is lost
+first they stay, as for an engine that ended. The document stays unsaved, so leaving it asks first.
+A project is packed by the engine: it is refused then, naming the source's Save.
+
+The local host serves only bounded capability routes with Host, Origin and CSP
 protections and no browser-supplied paths. Rich visual paste, collapsed formatting state,
 cross-authority navigation and colour-managed commercial print are outside the editor; PDF/X-4 is
 its press format.

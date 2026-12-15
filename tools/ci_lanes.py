@@ -21,13 +21,14 @@ ci_lanes.py journeys --lane LANE... [--route R] --shards N --index I --worker W
     fails runs once more: a pass then is a FLAKE, a second failure fails the shard. Writes
     journeys.json (every run's outcome) in DIR.
 ci_lanes.py result --lane NAME --outcome O --started EPOCH --logs DIR
-    the job's record for the summary (DIR/result.json): outcome, wall time, and the test
-    counts its logs report.
+    the job's record for the summary (DIR/result.json): outcome, wall time, the test counts
+    and the CTests its logs report, and the CTests its configured trees (below $B) register.
 ci_lanes.py costs --out FILE FILE...
     merges CTest cost data, a later file's figure for a test replacing an earlier one's.
 ci_lanes.py summary --results DIR --needs JSON --out FILE
     the run's per-lane table (markdown) from every job's record and the needs context;
-    each journey FLAKE named; exits 1 when a lane failed or a sharded lane lost a test.
+    each journey FLAKE named; exits 1 when a lane failed, a sharded lane lost a test, or,
+    with every lane run, a CTest some lane's tree registers ran in none.
 """
 
 import argparse
@@ -316,16 +317,43 @@ def journeys(args: argparse.Namespace) -> int:
 
 # CTest's count, which leaves out the failed tests when there are none.
 COUNT = re.compile(r"(\d+)% tests passed(?:, (\d+) tests? failed)? out of (\d+)")
+# A test CTest ran to an end: one it could not start (`***Not Run`) or that skipped itself did not.
+RAN = re.compile(r"Test +#\d+: (\S+) [.]*(?: +Passed|\*\*\*(?!Not Run|Skipped))")
+
+
+def registered_tests(root: Path, whole: bool = True) -> set[str]:
+    """Every CTest the configured trees below `root` register, run there or not; a tree that
+    cannot be read is an error, unless the lane failed (not `whole`) and may have left it half
+    configured."""
+    names = set()
+    for tree in sorted(p.parent for p in root.glob("*/CMakeCache.txt")):
+        if not (tree / "CTestTestfile.cmake").is_file():
+            continue
+        listing = subprocess.run(
+            ["ctest", "--test-dir", str(tree), "--show-only=json-v1"],
+            check=whole,
+            text=True,
+            stdout=subprocess.PIPE,
+        )
+        if listing.returncode:
+            continue
+        names |= {t["name"] for t in json.loads(listing.stdout)["tests"]}
+    return names
 
 
 def result(args: argparse.Namespace) -> int:
     logs = Path(args.logs)
     logs.mkdir(parents=True, exist_ok=True)
     passed = failed = 0
+    ran = set()
     for log in sorted(logs.rglob("*.log")):
-        for match in COUNT.finditer(log.read_text(errors="replace")):
+        text = log.read_text(errors="replace")
+        ran |= set(RAN.findall(text))
+        for match in COUNT.finditer(text):
             total, bad = int(match[3]), int(match[2] or 0)
             passed, failed = passed + total - bad, failed + bad
+    trees = os.environ.get("B")
+    registered = registered_tests(Path(trees), args.outcome == "success") if trees else set()
     record = dict(
         lane=args.lane,
         shard=args.shard,
@@ -334,6 +362,8 @@ def result(args: argparse.Namespace) -> int:
         seconds=round(time.time() - args.started),
         ctest_passed=passed,
         ctest_failed=failed,
+        ran=sorted(ran),
+        registered=sorted(registered),
     )
     journeys_file = logs / "journeys.json"
     if journeys_file.is_file():
@@ -354,7 +384,8 @@ def result(args: argparse.Namespace) -> int:
             if line.endswith(": FAIL")
         ]
     (logs / "result.json").write_text(json.dumps(record, indent=1) + "\n")
-    print(json.dumps(record))
+    shown = {k: len(v) if k in ("ran", "registered") else v for k, v in record.items()}
+    print(json.dumps(shown))
     return 0
 
 
@@ -447,7 +478,16 @@ def summary(args: argparse.Namespace) -> int:
                 f"{seconds // 60} min "
                 f"{seconds % 60:02d} s | {'; '.join(tests)} | {'; '.join(notes)} |"
             )
-    started = [r["started"] for records in lanes.values() for r in records]
+    # A test only some configuration registers is easily run by none: every lane's tree is held
+    # to every lane's run. A run of some lanes says nothing about the others.
+    records = [r for found in lanes.values() for r in found]
+    if all(need.get("result") != "skipped" for need in needs.values()):
+        ran = {n for r in records for n in r.get("ran", [])}
+        idle = sorted({n for r in records for n in r.get("registered", [])} - ran)
+        if idle:
+            failed = True
+            rows.append(f"| | FAIL | | | no lane runs {', '.join(idle)} |")
+    started = [r["started"] for r in records]
     wall = round(time.time() - min(started)) if started else 0
     text = (
         f"## {title + ': ' if title else ''}lanes {'FAILED' if failed else 'passed'}\n\n"

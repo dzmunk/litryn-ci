@@ -17,7 +17,7 @@ import {
 import { say } from '../messages/say';
 import { sourceAtoms } from './source_atoms';
 import { sourceProblems } from './source_problems';
-import { remote, type Projection } from './source_projection';
+import { atCaret, placesOf, remote, type Projection } from './source_projection';
 import { litrynSyntax } from './source_syntax';
 
 /** Only the queue's depth backs input off; its bytes and the source's length have no ceiling
@@ -94,7 +94,15 @@ function edited(p: Projection, transaction: Transaction) {
         ? `${session.sourceBoundary}:${event}`
         : '';
     // Typed text and typed deletions name their typing run: their Undo steps are the session's.
-    session.queueSource(transaction.changes, group, group ? session.sourceBoundary + 1 : 0);
+    // An edit a command makes elsewhere than Source's caret, the person working on the page, has no
+    // place here.
+    const placed = p.view?.hasFocus || transaction.annotation(atCaret);
+    session.queueSource(
+        transaction.changes,
+        group,
+        group ? session.sourceBoundary + 1 : 0,
+        placed ? placesOf(transaction.startState, transaction.state) : undefined,
+    );
 }
 
 /** A key typed in Source, or a move of its caret, for the editor's typing rest. */
