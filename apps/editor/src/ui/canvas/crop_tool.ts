@@ -16,7 +16,7 @@ import { refusal, say, shown } from '../../messages/say';
 import type { PublishingChange, PublishingState } from '../../protocol';
 import { cropView, type CropPart, type CropView } from './crop_view';
 import type { Gestures, Installation, Press } from './installation';
-import { waitPress, waitingEnded } from './waiting_press';
+import { captured, carryPress, waitPress, waitingEnded } from './waiting_press';
 import { pagePoint } from './svg';
 
 type Image = PublishingState['images'][number];
@@ -112,14 +112,18 @@ function begin(
     part: CropPart,
     pointer: number,
     at: { clientX: number; clientY: number },
+    carry?: () => void,
 ) {
     try {
         const p = pagePoint(c.page, at);
         c.gestures.crop = { pointer, x: p.x, y: p.y };
         c.active = part;
-        c.view.layer.setPointerCapture(pointer);
-        // A pointer released while the press waited takes no gesture here.
-        if (!c.view.layer.hasPointerCapture(pointer)) settle(c);
+        // A press taken still down that the layer cannot capture is carried; any other uncaptured
+        // pointer was released.
+        if (!captured(c.view.layer, pointer)) {
+            if (carry) carry();
+            else settle(c);
+        }
     } catch (error) {
         settle(c);
         c.inst.report(shown(error));
@@ -130,7 +134,21 @@ function begin(
 // released meanwhile, the drag it made is committed here.
 function taken(c: Cropping, part: CropPart, press: Press) {
     if (c.gestures.crop) return c.inst.report(say('canvas.finish-gesture'));
-    if (press.down) return begin(c, part, press.pointer, { clientX: press.x, clientY: press.y });
+    if (press.down) {
+        // Where the pointer cannot be captured, it is followed (waiting_press.ts `carryPress`).
+        const carry = () =>
+            carryPress(
+                c.inst,
+                c.view.layer.ownerDocument,
+                press,
+                () => !!c.gestures.crop,
+                (e) => move(c, e),
+                (e) => finish(c, e),
+                (e) => lost(c, e),
+            );
+        const at = { clientX: press.x, clientY: press.y };
+        return begin(c, part, press.pointer, at, carry);
+    }
     if (!press.to) return;
     try {
         const from = pagePoint(c.page, { clientX: press.x, clientY: press.y });

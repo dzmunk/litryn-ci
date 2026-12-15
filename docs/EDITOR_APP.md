@@ -438,6 +438,41 @@ nothing, and a write accepted before the selection changed is reported as copied
 shows the wrapper on and refuses removing it, as a scope's own `font-weight` or `italic` does for
 Strong and Emphasis. Collapsed carets issue no format queries per keystroke.
 
+### A press that meets pending work
+
+One rule holds for a press on the page while earlier work is pending: an object's or a Crop
+handle, a drawing tool's press, and a press in a story's text.
+
+- **Order.** A press takes effect after everything the person did before it (typed keys still
+  landing, a command in its turn) and before everything after it. Keys typed after a press never
+  drop it: they wait for it and act where it put the caret or selection.
+- **What starts at once.** The busy mark and what the pointer does. While the canvas stands on the
+  current graph, which a read in flight leaves as it is, the gesture starts too: capture, its drag
+  feedback, and its transaction queued behind the read. Otherwise (a publication on its way, typed
+  input still waiting, composition) nothing is drawn: the press only keeps the pointer's path, or
+  its place in the text.
+- **What waits.** The press's effect on the document: the caret placed, the selection made, the
+  object's transaction. It waits for earlier input to land, for a read to end and for a publication
+  on its way. A read alone never ends a press.
+- **Identity.** A press in text is a place in the text, followed through each edit; an object's is
+  its key, an `#N` object only in a graph of the same tree shape. A new graph or publication is what
+  takes a waiting press: still down, the gesture goes on from where it was pressed; released, it is
+  committed once, there.
+- **A pointer the new handle cannot take.** A press still down whose new handle cannot capture its
+  pointer (on a page frame that replaced the one it was pressed on, and in Firefox on a handle drawn
+  anew on the same page) follows the pointer's next event on that page or around it: a move with the
+  button down goes on, its release commits there, and a move with no button or another press
+  commits it where the pointer last went. One commit or none, never two.
+- **Ending.** Escape gives a waiting press up silently, and so does another tool the person chooses;
+  replacing the source or the document ends it. One whose object or text is gone, or that nothing
+  takes within ten seconds, is said on the canvas line, never dropped silently; what was typed after
+  a press in text that ended so is kept for recovery, never written elsewhere.
+
+The page's presses on objects, Crop handles and drawing tools follow this rule
+([PUBLISHING](PUBLISHING.md), `apps/editor/src/ui/canvas/waiting_press.ts`,
+`tests/editor_publishing_browser.mjs` `canvas-drag-held-*`). A press in a story's text is not yet
+held to it: that is the next change to text presses.
+
 ### One keyboard owner
 
 The page has one input field for its window's life, owning the keyboard while the person types: it
@@ -747,8 +782,11 @@ size it, Fill and Stroke for a drawn shape and Wrap off its line, each as it wri
 committed field writes that one option (`text_object_set`), one Undo step. A new Anchor converts the
 object: free or in its line drops `align` and `span`, leaving free drops `x` and `y`, in its line
 drops `wrap`, and above, top or bottom parts it from its text with a blank line on either side, so
-that the change is one step and Undo restores every byte. A field the language refuses says its
-problem under that field, writing nothing. **Float**, on the action bar and the Object menu while an
+that the change is one step and Undo restores every byte. Freed from lines of its own, it takes the
+one blank line after it away again (before it, last in its text), which parted it from its text;
+any more blank lines stay, and so does one beside an object that stood in its line. A field the language refuses says its
+problem under that field, writing nothing: a drawn shape needs its width and height, while an image
+or a use emptied of its size takes its natural one. **Float**, on the action bar and the Object menu while an
 object in text is the subject (pressed for a free one), converts it as Anchor does: a free one into
 its line, any other free, one Undo step. Freed with no X or Y given, by Float or Anchor, an object
 stays where it is painted: its call goes to the start of the line nearest its top left, with the
