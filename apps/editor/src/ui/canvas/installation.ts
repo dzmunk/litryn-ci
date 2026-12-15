@@ -1,0 +1,172 @@
+// What every part of the canvas works from: the publication it is installed on, the ports to the
+// session, and the gesture state the parts share. The native graph is read-only; the session's
+// checked command owns all source and history work.
+import type { CanvasFrame, CanvasObject } from '../../edits/object_change';
+import type { PublishingChange, PublishingState } from '../../protocol';
+import type { SvgFactory } from './svg';
+import type { PagePress, TextEnd } from '../../core/visual_text_press';
+
+export type CanvasTool = 'select' | 'frame' | 'image' | 'rectangle' | 'ellipse' | 'line' | 'crop';
+export type CanvasContext = {
+    key: string;
+    document: string;
+    revision: string;
+    graph: PublishingState;
+    root: Document;
+    tool?: CanvasTool;
+    guidesOnly?: boolean;
+    /** View → Baseline grid lines: the document's grid drawn down every frame, screen-only. */
+    gridLines?: boolean;
+    /** The image the Crop tool holds. */
+    cropTarget?: string;
+    /** The workspace's selected object, by its key. */
+    selected?: string;
+    /** Each object in text read on this publication, its command by its `story figure` (EDITOR_APP
+     * "Objects in text"); none while unread. */
+    inText?: ReadonlyMap<string, string>;
+};
+
+export interface CanvasPorts {
+    context: () => CanvasContext | null;
+    /** The key of the publication and source the controls stand on while a read alone holds the
+     * session (no context then), else ''. A gesture under way on that key goes on. */
+    held?: () => string;
+    select: (object: CanvasObject) => void;
+    layerBlocked?: (id: string) => boolean;
+    /** Enters a frame's text from its handle, standing on `context` (perhaps no longer current). */
+    edit?: (object: CanvasObject, context: CanvasContext) => void;
+    change: (intention: PublishingChange, context: CanvasContext) => Promise<void>;
+    /** A gesture that would overwrite these fields: nothing is sent until the author chooses. */
+    relationship?: (
+        bound: PublishingState['bindings'],
+        intention: PublishingChange,
+        context: CanvasContext,
+    ) => void;
+    report: (text: string, context: CanvasContext) => void;
+    /** A click where a frame refused visual text paints: its text is edited in Source. */
+    refusedText?: (frame: CanvasFrame, context: CanvasContext) => void;
+    create?: (page: number, bounds: number[], context: CanvasContext) => void;
+    /** Whether the pages installed on paint an object written in text (EDITOR_APP "Objects in
+     * text"): only then are their options read; `wanted` reads them whether or not they were wanted
+     * before, as the handles of free ones are drawn by their commands. */
+    readInText?: (painted: boolean, wanted?: boolean) => void;
+    /** Selects the object in text `story figure`, '' none. */
+    selectInText?: (key: string) => void;
+    action?: (
+        action: 'delete' | 'duplicate' | 'thread',
+        object: CanvasObject,
+        context: CanvasContext,
+    ) => void;
+}
+
+/** One installation on the current publication's pages; its listeners end with `signal`. */
+export interface Installation {
+    readonly context: CanvasContext;
+    readonly pages: SVGSVGElement[];
+    readonly signal: AbortSignal;
+    readonly svg: SvgFactory;
+    readonly ports: CanvasPorts;
+    /** Says `message` on the canvas line of this installation's publication. */
+    report(message: string): void;
+    /** Whether this installation's publication, tool and view are still the session's. */
+    current(): boolean;
+    /** Whether a gesture begun on it may go on: it is current, or its publication and source
+     * still are while a read holds the session a moment. */
+    kept(): boolean;
+    /** Keeps a layer to remove when the installation ends. */
+    add(layer: SVGGElement): void;
+}
+
+/** An object gesture under way: where the press started and the steps it has moved. */
+type Drag = {
+    pointer: number;
+    frame: CanvasObject;
+    resize: boolean;
+    x: number;
+    y: number;
+    dx: number;
+    dy: number;
+};
+
+/** A press made while earlier work is pending (EDITOR_APP "A press that meets pending work"),
+ * held as the canvas's one waiting press: what is common to a press on an object and one in text.
+ * It is shown busy at once and never dropped silently: one that cannot be taken says why. */
+type PressLife = {
+    pointer: number;
+    x: number;
+    y: number;
+    down: boolean;
+    /** No focus moved outside the page while the press waited: taken, it takes the keyboard. */
+    keyboard: boolean;
+    /** Where the pointer went while the press waited: the drag made then, if it was released. */
+    to?: { x: number; y: number };
+    timer: ReturnType<typeof setTimeout>;
+    restore: () => void;
+    /** The press's own lifetime: what hears its pointer ends when it is released, cancelled or
+     * given up, or its document is replaced, never with an installation (waiting_press.ts). */
+    ended: AbortController;
+    /** The page it was last followed onto, and every document that hears its pointer. */
+    page: Document;
+    heard: Set<Document>;
+    /** What a press taken still down moves, commits or gives up; null while it waits. */
+    carrier: Carrier | null;
+};
+
+/** A press on an object while the canvas has no current graph (an edit's graph not yet read, or
+ * another query in flight, while the handles drawn from the last graph still stand) waits for it,
+ * shown as busy on what was pressed: the next installation selects the object of the same key, and
+ * takes up the gesture if the pointer is still down. An object without an id is `#N` of its
+ * revision, so it is found only in a graph of the same tree shape, and an id-less frame's
+ * `@frameN` only in a graph of the same ordinal shape. One that cannot be taken says why on the
+ * canvas line. */
+export type ObjectPress = PressLife & {
+    kind: 'object';
+    document: string;
+    key: string;
+    shape: string;
+    ordinals: string;
+    context: CanvasContext;
+    layer: SVGGraphicsElement;
+    resize: boolean;
+};
+
+/** A press in the page's text while what was typed before it lands (text_press.ts): the typing's
+ * continuation takes it in its turn, never an installation. */
+export type TextPress = PressLife & {
+    kind: 'text';
+    /** The page's account of it, which the continuation carries. */
+    described: PagePress;
+    /** The tool it was made with: another chosen gives it up. */
+    tool: string;
+    /** The pages that show it busy. */
+    busy: Set<Document>;
+    released(page: Document, x: number, y: number): void;
+    ends(why: TextEnd): void;
+};
+
+export type Press = ObjectPress | TextPress;
+
+/** The gesture a press taken still down carries on. */
+export type Carrier = {
+    /** Whether the gesture still runs. */
+    live(): boolean;
+    move(event: PointerEvent): void;
+    end(event: PointerEvent): void;
+    cancel(event: PointerEvent): void;
+};
+
+/** The gesture state the canvas's parts share across installations. */
+export interface Gestures {
+    drag: Drag | null;
+    crop: { pointer: number; x: number; y: number } | null;
+    waiting: Press | null;
+    /** A press taken still down, carried by the current installation, which a new one adopts. */
+    carried: Press | null;
+    /** The selected object's key, and the one to focus again after the next installation. */
+    selected: string;
+    focusFrame: string;
+    /** The current installation's objects by key, each taking a press that waited. */
+    starts: Map<string, (press: ObjectPress) => void>;
+    /** Ends a waiting press, saying `message` if there is one; Escape gives it up (`escaped`). */
+    release(message?: string, escaped?: boolean): void;
+}
