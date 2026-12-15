@@ -152,8 +152,7 @@ const facade = (s: ReturnType<typeof createSessionState>, command: unknown) => (
     settled: () => settled(s),
     waitSlot: () => untilSlot(s),
     turn: () => untilFree(s),
-    // As the session's own: a read takes the host slot in its turn.
-    ask: (run: () => Promise<unknown>) => inSlot(s, run),
+    ask: (run: () => unknown) => run(),
     command,
 });
 
@@ -196,18 +195,6 @@ async function reading(s: Session, revision: number) {
     await Promise.all([panel, queryRecoveryFiles(s, 'd', String(revision))]);
     await pause(60);
 }
-
-/** Reads of the page `shown`: a panel's, and one that holds the session, once it has its turn,
- * until the function it gives lets go. */
-const reads = (s: Session, shown: { revision: number }) => ({
-    read: () => reading(s, shown.revision),
-    holding() {
-        let go = () => {};
-        const gone = new Promise<void>((resolve) => (go = resolve));
-        void inSlot(s, () => gone);
-        return go;
-    },
-});
 
 /** Edits as the page sends them. */
 const sending = ({ win, target }: Page) => ({
@@ -296,7 +283,7 @@ export async function completing(commandsOver = noCommands, quiet = false) {
         target,
         bridge: window.litrynEditorFrame!,
         ...sending(page),
-        ...reads(s, shown),
+        read: () => reading(s, shown.revision),
         // Nothing typed waits any longer.
         async rest() {
             for (let i = 0; i < 40 && (i < 4 || input.continuation.open); ++i) await pause(20);

@@ -4,7 +4,6 @@
 // letters drop, turning it on writes three lines and off removes what the paragraph writes.
 import type { KitField } from '../kit/field';
 import type { KitSection } from '../kit/section';
-import { writeDisabled } from '../kit/steady';
 import { type Bound, type FieldActions, binder } from './paragraph_fields';
 import type { ParagraphFacts } from './paragraph_facts';
 
@@ -30,7 +29,7 @@ function switchField(section: KitSection, commit: (value: string) => void) {
             value = next;
             control.checked = next !== '0' && next !== 'false';
         },
-        setDisabled: (disabled: boolean) => writeDisabled(control, disabled),
+        setDisabled: (disabled: boolean) => void (control.disabled = disabled),
         setMixed: (mixed: boolean) => void (mixed && (control.checked = 'mixed')),
         setError: () => {},
         setLoading: () => {},
@@ -53,7 +52,7 @@ export function dropCapSwitch(section: KitSection, actions: FieldActions, bound:
         else actions.reset('drop-cap', field);
     });
     return (facts: ParagraphFacts | null) => {
-        writeDisabled(control, !facts || !!facts.blocked);
+        control.disabled = !facts || !!facts.blocked;
         control.checked = facts?.mixed.has('drop-cap' as never)
             ? 'mixed'
             : !!facts?.values['drop-cap'];

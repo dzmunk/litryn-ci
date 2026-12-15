@@ -8,7 +8,7 @@
 // frame's text stands in one column. Delete held at the start or the end of the first page's last
 // line, sampled every frame, draws the caret only where the page's current publication places it:
 // on the first page, or on the page the letter before the caret went to as its paragraph was broken
-// anew. With the caret in the text, Justification's Composer Line writes the line composer round
+// anew. With the caret in the text, Story composer's Line-oriented writes the line composer round
 // it, one Undo step. Every step checks the exact
 // source bytes; read-only geometry from the installed packet counts each page's lines by column.
 // argv: worker, browser, route (native or wasm).
@@ -17,9 +17,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import { chooseValue, clickExample, withEditorBrowser } from './editor_browser_driver.mjs';
+import { clickExample, withEditorBrowser } from './editor_browser_driver.mjs';
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
-import { fieldControl, hook, jsFieldControl, jsHook } from './editor_hooks.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -74,9 +74,8 @@ try {
             );
             await b.clickElement(selector);
         };
-        // Null until the control is there: a frame's Properties load when one is first selected.
         const checked = (selector) =>
-            b.evaluate(`document.querySelector(${JSON.stringify(selector)})?.checked ?? null`);
+            b.evaluate(`document.querySelector(${JSON.stringify(selector)}).checked`);
         // A checkbox clicked until it shows `value`.
         const tick = async (selector, value) => {
             if ((await checked(selector)) !== value) await click(selector);
@@ -208,7 +207,7 @@ try {
             assert.equal((await state()).cursor, opened);
             console.log(`PASS ${stage}`);
 
-            stage = 'Balance columns, switched off on the summary frame, is one edit';
+            stage = 'Apply columns clears Balance columns on the summary frame';
             await click(hook('tool.select'));
             await b.wait(() =>
                 b.evaluate(
@@ -221,13 +220,12 @@ try {
             await b.click(at.x, at.y);
             await b.wait(async () => (await checked(hook('frame.column-balance'))) === true);
             assert.equal(
-                await b.evaluate(
-                    `document.querySelector(${jsFieldControl('frame.columns')}).value`,
-                ),
+                await b.evaluate(`document.querySelector(${jsHook('frame.columns')}).value`),
                 '3',
             );
-            const step = (await state()).cursor;
             await tick(hook('frame.column-balance'), false);
+            const step = (await state()).cursor;
+            await click(hook('frame.columns-apply'));
             const single = example.replace(framed, 'gutter: 5mm, stroke:');
             await until(single);
             assert.equal((await state()).cursor, step + 1, 'one history step');
@@ -245,12 +243,12 @@ try {
             assert.equal(await ruled(true), 2, "the frame's two dashed rules");
             await b.wait(() =>
                 b.evaluate(
-                    `(()=>{const e=document.querySelector(${jsFieldControl('frame.column-rule')});return !!e&&!e.disabled&&e.choices.some(o=>o.value==='black')})()`,
+                    `(()=>{const e=document.querySelector(${jsHook('frame.column-rule')});return !!e&&!e.disabled&&[...e.options].some(o=>o.value==='black')})()`,
                 ),
             );
             const ruleStep = (await state()).cursor;
             await b.evaluate(
-                `(()=>{const e=document.querySelector(${jsFieldControl('frame.column-rule')});e.value='black';e.dispatchEvent(new Event('change',{bubbles:true}))})()`,
+                `(()=>{const e=document.querySelector(${jsHook('frame.column-rule')});e.value='black';e.dispatchEvent(new Event('change',{bubbles:true}))})()`,
             );
             const black = example.replace(
                 'column-rule: (width: 0.5pt, dash: [2pt, 2pt])',
@@ -262,18 +260,18 @@ try {
             await click(hook('edit.undo'));
             await until(example);
 
-            stage = "a click in the text and Justification's Composer Line break it line by line";
+            stage = "a click in the text and Story composer's Line-oriented break it line by line";
             const inText = await b.evaluate(
                 `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,svg=w.document.querySelectorAll('svg.page')[0];svg.scrollIntoView({block:'start'});const g=w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication).filter((g)=>g.page===0&&g.ink)[60],p=new w.DOMPoint(g.ink[0]+(g.ink[2]-g.ink[0])/4,(g.ink[1]+g.ink[3])/2).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};})()`,
             );
-            // The caret's story takes the composer in Properties, under Justification.
+            // The caret was in this text before the frame was selected: the list of stories comes
+            // back to it with the caret.
             await click(hook('tool.text'));
             await b.click(inText.x, inText.y);
-            const field = fieldControl('paragraph.composer');
-            await b.reveal(field);
+            await b.reveal(hook('composer.choice'));
             const composer = () =>
                 b.evaluate(
-                    `(()=>{const e=document.querySelector(${jsFieldControl('paragraph.composer')});return{value:e?.value,disabled:e?.disabled,shown:!!e&&e.getBoundingClientRect().height>0};})()`,
+                    `(()=>{const e=document.querySelector(${jsHook('composer.choice')});return{value:e?.value,disabled:e?.disabled,shown:!!e&&e.getBoundingClientRect().height>0,story:document.querySelector(${jsHook('story.choice')})?.value};})()`,
                 );
             await b
                 .wait(async () => {
@@ -284,7 +282,9 @@ try {
                     throw Error(`${error.message}: ${JSON.stringify(await composer())}`);
                 });
             const composerStep = (await state()).cursor;
-            await chooseValue(b, field, 'line');
+            await b.evaluate(
+                `(()=>{const e=document.querySelector(${jsHook('composer.choice')});e.value='line';e.dispatchEvent(new Event('change',{bubbles:true}))})()`,
+            );
             const opening = 'column-rule: hairline){';
             assert(example.includes(`${opening}\n`));
             await b
@@ -479,8 +479,8 @@ try {
             }
             assert.deepEqual(b.errors, []);
             console.log(
-                "PASS balanced columns: the example opens balanced; Properties' Balance columns " +
-                    'clears and sets column-balance, one Undo step each',
+                'PASS balanced columns: the example opens balanced; Properties and Apply columns ' +
+                    'clear and set column-balance, one Undo step each',
             );
         }
     });

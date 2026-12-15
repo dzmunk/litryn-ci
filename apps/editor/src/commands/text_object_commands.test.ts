@@ -12,7 +12,6 @@ const group: TextObject = {
     free: true,
     inLine: false,
     sized: true,
-    outlined: false,
     source: [10, 52],
     options: [
         ['anchor', 'free', 17],
