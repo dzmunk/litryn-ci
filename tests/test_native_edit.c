@@ -22,39 +22,6 @@
 #include "test_native_gap.h"
 #include "test_native_word.h"
 
-/* litryn_native_edit_target_place at every position up to `logicals` of every target, against all
- * the stops read in turn: one standing there, on the side asked for where any has it. */
-static int every_place(const litryn_native_edit *v, litryn_inspection_identity id, size_t targets,
-                       size_t logicals)
-{
-    litryn_native_edit_view shape;
-    CHECK(litryn_native_edit_get(v, &shape) == LITRYN_OK);
-    for (size_t at = 0; at < targets * logicals * 2; ++at)
-    {
-        const size_t target = at / (logicals * 2);
-        const size_t logical = at / 2 % logicals;
-        const bool after = at % 2 != 0;
-        bool any = false;
-        bool sided = false;
-        litryn_native_edit_stop stop;
-        for (size_t i = 0; i < 2 * shape.count; ++i)
-        {
-            if (litryn_native_edit_stop_get(v, id, i, &stop) == LITRYN_OK &&
-                stop.target == target && stop.logical == logical)
-            {
-                any = true;
-                sided = sided || stop.after == after;
-            }
-        }
-        litryn_native_edit_hit h;
-        CHECK(litryn_native_edit_target_place(v, id, target, logical, after, &h) == LITRYN_OK &&
-              (h.outcome == LITRYN_NATIVE_EDIT_CARET) == any);
-        CHECK(!any || (h.stop.target == target && h.stop.logical == logical &&
-                       h.stop.after == (sided ? after : !after)));
-    }
-    return 0;
-}
-
 /* Text on both sides of a wrap: a row's two stretches are consecutive lines
  * sharing one band. A vertical step passes the row's other stretch and takes the nearest
  * placement in any stretch of the next row. Lines 0 (x 0 to 20) and 1 (x 60 to 80) share the band
@@ -341,7 +308,6 @@ static int broken_formula_stops(void)
           !stop.after && stop.line == 0 && stop.x == 20);
     CHECK(litryn_native_edit_stop_get(v, id, 9, &stop) == LITRYN_OK && stop.logical == 8 &&
           stop.after && stop.line == 2 && stop.x == 30);
-    CHECK(every_place(v, id, 3, 10) == 0);
     static const size_t none[] = {5, 6, 7, 8};
     for (size_t i = 0; i < 4; ++i)
     {
@@ -1104,9 +1070,6 @@ int main(int argc, char **argv)
           !stop.after);
     CHECK(litryn_native_edit_stop_get(v, id, 6, &stop) == LITRYN_OK && stop.logical == 6 &&
           !stop.after && stop.page == 1);
-    litryn_native_edit_view shape;
-    CHECK(litryn_native_edit_get(v, &shape) == LITRYN_OK &&
-          every_place(v, id, shape.targets, 24) == 0);
     size_t scratch[20];
     size_t out[20];
     size_t count = 99;

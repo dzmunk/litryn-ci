@@ -1872,7 +1872,9 @@ litryn_result litryn_publishing_box_spelling(const litryn_publishing *, unsigned
  * record of that edge. A width needs the edge painted. A stroke by edge refuses fields 1 and 2;
  * corners and edges go together (an edge's line runs along a rounded corner's arc). A comment in
  * what changes refuses;
- * an unchanged value is no edit. */
+ * an unchanged value is no edit. A shape without a fill draws the default line where no stroke is
+ * written (LANGUAGE §5): its edges are written from that line as `black`, and a change that leaves
+ * no stroke writes `stroke: none`. */
 litryn_result litryn_publishing_box_edit(const litryn_publishing *, const litryn_source *,
                                          litryn_source_id, litryn_u64 revision, const char *box,
                                          unsigned field, const char *value, char *bytes,

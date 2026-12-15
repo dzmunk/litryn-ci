@@ -8,7 +8,7 @@ import { inTurn } from './visual_turns';
 
 // Caret keys that reach a page still pending (PUBLISHING "Pending pages"), with what
 // is typed after them, over a page that answers whether any is.
-Object.assign(globalThis, { window: globalThis, document: {} });
+Object.assign(globalThis, { window: globalThis });
 
 /** Work the session answers: `end` ends it, letting every wait for it go on. */
 function work() {
@@ -57,8 +57,6 @@ function setup() {
             },
             querying: false,
             pending: [],
-            following: [],
-            follow() {},
             sourceBoundary: 0,
             settled: w.ended,
             waitSlot: async () => {},
@@ -108,11 +106,11 @@ test('a carried move that reaches a pending page waits there in its turn, comman
     assert.deepEqual([log, messages], [['a', 'a', 'command', 'y'], []]);
 });
 
-test('Escape while a move waits for its page drops the move and what follows it is kept', async () => {
+test('a press while a move waits for its page drops the move and what follows it is kept', async () => {
     const { v, log, messages, end } = setup();
     awaitPages(v, { key: 'End', shift: false, unit: true });
     pendingInput(v, 'text', 'x');
-    interrupt(v, 'cancelled');
+    interrupt(v, 'pointer');
     await end();
     assert.deepEqual(log, []);
     assert.equal(v.state.continuation.recovery, 'x');

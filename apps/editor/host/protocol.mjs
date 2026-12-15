@@ -478,26 +478,11 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         throw Error('Invalid edit refusal');
     for (let i = FIELD.composition_reserved_8; i < FIELD.tree_refusal; i++)
         if (fields[i] !== 0n) throw Error('Invalid composition origin');
-    // Only a refused change names its problem: an image tool's file, a
-    // supply or Open with files, a fill naming no paint (a box edit, a paragraph's own fields), a
-    // paper refused on a paginate, a language's hyphenation exceptions (a document field) or a
-    // use placed without an input it needs.
-    if (
-        fields[FIELD.refusal_problem] &&
-        (fields[FIELD.status] === 0n ||
-            fields[FIELD.refusal_problem] < 3000n ||
-            fields[FIELD.refusal_problem] >= 4000n ||
-            ![
-                OP.image_edit,
-                OP.open_with_files,
-                OP.library_supply,
-                OP.box_edit,
-                OP.paragraph_fields,
-                OP.flow_set,
-                OP.document_identity,
-                OP.use_place,
-            ].includes(op))
-    )
+    // Any refused command may name its problem, one of the document's (protocol/problems.txt, 3001
+    // to 3999), so no list here says which do: a list one of them were missing from would make its
+    // refusal malformed, which ends the session.
+    const problem = fields[FIELD.refusal_problem];
+    if (problem && (fields[FIELD.status] === 0n || problem <= 3000n || problem >= 4000n))
         throw Error('Invalid refusal problem');
     // 0 from its text, 1 ltr, 2 rtl (LANGUAGE §6).
     if (fields[FIELD.composition_direction] > 2n) throw Error('Invalid composition direction');
@@ -785,9 +770,7 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
     return reply;
 }
 
-/** The changes, then the Source pane's caret before and after them when given: the anchor and the
- * head of each. */
-export function encodeChanges(changes, places) {
+export function encodeChanges(changes) {
     if (!Array.isArray(changes)) throw Error('Invalid source change batch');
     let length = 0;
     const chunks = [];
@@ -808,15 +791,6 @@ export function encodeChanges(changes, places) {
         );
         length += 24 + bytes.length;
         chunks.push(head, bytes);
-    }
-    if (places) {
-        const ends = [places.before, places.after].flatMap((at) => [at?.anchor, at?.head]);
-        if (!ends.every((v) => Number.isSafeInteger(v) && v >= 0))
-            throw Error('Invalid source caret');
-        const tail = Buffer.alloc(32);
-        ends.forEach((v, i) => tail.writeBigUInt64BE(BigInt(v), i * 8));
-        length += 32;
-        chunks.push(tail);
     }
     return Buffer.concat(chunks, length);
 }
