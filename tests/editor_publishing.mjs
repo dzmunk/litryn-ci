@@ -1174,6 +1174,13 @@ await control('a read keeps a gesture on its publication; a change of it ends th
         ],
         'no Enter into the text is lost',
     );
+    // A whole drag, pressed, moved and released while one read runs, moves the frame.
+    layer.event('pointerdown', { pointerId: 4 });
+    layer.event('pointermove', { pointerId: 4, clientX: 1.25 });
+    layer.event('pointerup', { pointerId: 4, clientX: 1.25 });
+    assert.equal(changes.length, 2, 'a drag made during a read is sent');
+    assert.deepEqual(changes[1].intention, changes[0].intention);
+    changes.length = 1;
     live = c;
     owner.sync(c);
     // The publication or source changes under a moved drag: it ends, and says so.
@@ -1271,10 +1278,18 @@ await control('a crop pressed while its publication is on its way waits for it',
 });
 await control('a press on a handle standing without a current graph waits for it', async () => {
     const page = new SvgElement('svg'),
+        keys = new Set(),
+        keyEvent = { preventDefault() {}, stopImmediatePropagation() {} },
         doc = {
-            addEventListener() {},
+            addEventListener(type, fn, options) {
+                if (type !== 'keydown' || !options?.capture) return;
+                keys.add(fn);
+                options.signal.addEventListener('abort', () => keys.delete(fn));
+            },
+            removeEventListener() {},
             querySelectorAll: () => [page],
-            createElementNS: (_, name) => new SvgElement(name),
+            createElementNS: (_, name) =>
+                Object.assign(new SvgElement(name), { ownerDocument: doc }),
         };
     // An object of no id is `#0`, node 0 of its revision; `shape` names that node's tree.
     const graph = (shape = 'f') => ({
@@ -1355,6 +1370,61 @@ await control('a press on a handle standing without a current graph waits for it
     assert.equal(changes.length, 1);
     assert.deepEqual(changes[0].i.values, { x: exact(11, 24), y: exact(1) });
     assert.equal(changes[0].c, live, 'committed against the graph it was taken in');
+    // Moved before the graph lands, and then only released: the way it went is kept.
+    live = null;
+    owner.sync(null, true);
+    layer.event('pointerdown', { pointerId: 10 });
+    layer.event('pointermove', { pointerId: 10, clientX: 1.125 });
+    live = at('3b');
+    owner.sync(live);
+    await settled();
+    layer = page.children[0];
+    layer.event('pointerup', { pointerId: 10, clientX: 1.125 });
+    assert.equal(changes.length, 2, 'a move made while the press waited is not lost');
+    assert.deepEqual(changes[1].i, changes[0].i);
+    // Dragged and released before the graph lands: committed once, on that graph.
+    live = null;
+    owner.sync(null, true);
+    layer.event('pointerdown', { pointerId: 11 });
+    layer.event('pointermove', { pointerId: 11, clientX: 1.0625 });
+    layer.event('pointerup', { pointerId: 11, clientX: 1.125 });
+    assert.equal(changes.length, 2, 'nothing is sent from a graph that is not current');
+    live = at('3c');
+    owner.sync(live);
+    await settled();
+    assert.equal(changes.length, 3, 'a drag released while the press waited is not lost');
+    assert.deepEqual(changes[2].i, changes[0].i);
+    assert.equal(changes[2].c, live);
+    layer = page.children[0];
+    // One the browser takes over (pointercancel) moves nothing.
+    live = null;
+    owner.sync(null, true);
+    layer.event('pointerdown', { pointerId: 12 });
+    layer.event('pointermove', { pointerId: 12, clientX: 1.125 });
+    layer.event('pointercancel', { pointerId: 12 });
+    live = at('3d');
+    owner.sync(live);
+    await settled();
+    assert.equal(changes.length, 3, 'a cancelled drag is not made');
+    assert.deepEqual(reports.filter(Boolean), []);
+    // Escape while the press waits gives it up: nothing is moved, and nothing said.
+    live = null;
+    owner.sync(null, true);
+    selected.length = 0;
+    layer = page.children[0];
+    layer.event('pointerdown', { pointerId: 13 });
+    layer.event('pointermove', { pointerId: 13, clientX: 1.125 });
+    for (const heard of [...keys]) heard({ ...keyEvent, key: 'a' });
+    assert.equal(layer.attrs['aria-busy'], 'true', 'another key leaves it waiting');
+    for (const heard of [...keys]) heard({ ...keyEvent, key: 'Escape' });
+    assert.equal(layer.attrs['aria-busy'], undefined);
+    assert.equal(keys.size, 0, 'nothing listens once the press is given up');
+    layer.event('pointerup', { pointerId: 13, clientX: 1.125 });
+    live = at('3e');
+    owner.sync(live);
+    await settled();
+    assert.deepEqual([changes.length, selected], [3, []], 'a drag given up is not made');
+    assert.deepEqual(reports.filter(Boolean), []);
     // An object of no id is found again only in a tree of the same shape.
     const unnamed = { ...canvasFrame, id: '', node: 0 };
     live = { ...at('4'), graph: { ...graph(), frames: [unnamed] } };

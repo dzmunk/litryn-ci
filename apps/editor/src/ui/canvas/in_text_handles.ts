@@ -131,7 +131,7 @@ function start(inst: Installation, page: SVGSVGElement, layer: SVGGElement, even
     if (!event.isTrusted || event.button !== 0) return null;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (!inst.current()) {
+    if (!inst.kept()) {
         inst.report(say('editor.still-updating'));
         return null;
     }

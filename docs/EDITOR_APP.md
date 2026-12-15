@@ -747,8 +747,11 @@ size it, Fill and Stroke for a drawn shape and Wrap off its line, each as it wri
 committed field writes that one option (`text_object_set`), one Undo step. A new Anchor converts the
 object: free or in its line drops `align` and `span`, leaving free drops `x` and `y`, in its line
 drops `wrap`, and above, top or bottom parts it from its text with a blank line on either side, so
-that the change is one step and Undo restores every byte. A field the language refuses says its
-problem under that field, writing nothing. **Float**, on the action bar and the Object menu while an
+that the change is one step and Undo restores every byte. Freed from lines of its own, it takes the
+one blank line after it away again (before it, last in its text), which parted it from its text;
+any more blank lines stay, and so does one beside an object that stood in its line. A field the language refuses says its
+problem under that field, writing nothing: a drawn shape needs its width and height, while an image
+or a use emptied of its size takes its natural one. **Float**, on the action bar and the Object menu while an
 object in text is the subject (pressed for a free one), converts it as Anchor does: a free one into
 its line, any other free, one Undo step. Freed with no X or Y given, by Float or Anchor, an object
 stays where it is painted: its call goes to the start of the line nearest its top left, with the

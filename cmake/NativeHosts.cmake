@@ -182,6 +182,11 @@ if(LITRYN_BUILD_EDITOR)
             "$<TARGET_FILE:litryn_editor_worker>")
         set_tests_properties(litryn.editor_publishing_host PROPERTIES LABELS "editor;runtime;integration"
             TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+        add_test(NAME litryn.editor_object_edits COMMAND "${LITRYN_NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor_object_edits.mjs"
+            "$<TARGET_FILE:litryn_editor_worker>")
+        set_tests_properties(litryn.editor_object_edits PROPERTIES LABELS "editor;runtime;integration"
+            TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
         add_test(NAME litryn.editor_reuse_oracle COMMAND "${LITRYN_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor_reuse_oracle.mjs"
             "$<TARGET_FILE:litryn_editor_worker>")

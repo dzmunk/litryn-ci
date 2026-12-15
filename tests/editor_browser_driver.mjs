@@ -367,7 +367,9 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                 });
                 const hold = (at) => pointer(heldMove(at), { type: 'pointerDown', button: 0 });
                 const holdMove = (at) => pointer(heldMove(at));
-                const release = (at) => pointer(heldMove(at), { type: 'pointerUp', button: 0 });
+                // Lets go where the pointer stands, as release() above; `move` moves to `at` first.
+                const release = (at, move = false) =>
+                    pointer(...(move ? [heldMove(at)] : []), { type: 'pointerUp', button: 0 });
                 const drag = (a, b) =>
                     call('input.performActions', {
                         context,
@@ -900,9 +902,12 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                       button: 'left',
                       buttons: 1,
                   });
-        const release = async (at) => {
-            if (firefox) return pointer(heldStep(at), { type: 'pointerUp', button: 0 });
-            await holdMove(at);
+        // A hand lets go where the pointer stands, with no move first: a gesture is not helped by a
+        // last move it did not make. `move` moves to `at` first, for a journey that says why.
+        const release = async (at, move = false) => {
+            if (firefox)
+                return pointer(...(move ? [heldStep(at)] : []), { type: 'pointerUp', button: 0 });
+            if (move) await holdMove(at);
             await call('Input.dispatchMouseEvent', {
                 type: 'mouseReleased',
                 ...at,
