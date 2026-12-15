@@ -187,15 +187,10 @@ static litryn_result last_stop(const litryn_native_presentation *p,
     return s;
 }
 
-litryn_result litryn_native_presentation_relocation(const litryn_native_presentation *p,
-                                                    const litryn_authored_edit_post_selection *post,
-                                                    bool initial_marker,
-                                                    litryn_native_html_parts *out)
+static litryn_result relocate(const litryn_native_presentation *p,
+                              const litryn_authored_edit_post_selection *post, bool initial_marker,
+                              litryn_native_html_parts *out)
 {
-    if (!p || !p->frame || !out)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
     litryn_evaluated_snapshot view;
     litryn_result s = litryn_evaluated_get(litryn_render_frame_semantics(p->frame), &view);
     if (s != LITRYN_OK)
@@ -287,14 +282,18 @@ litryn_result litryn_native_presentation_relocation(const litryn_native_presenta
                         source.position != SIZE_MAX &&
                         ((const litryn_forward_target *)p->edits.targets.data)[cell.target].kind ==
                             LITRYN_FORWARD_TARGET_EMPTY_STORY;
-                    /* A restored caret, which may stand anywhere, takes no side without a stop
-                     * (an inline formula's inside). */
+                    /* Undo's and Redo's place, which may stand anywhere, takes no side without a
+                     * stop (an inline formula's inside). */
                     if (source.position == SIZE_MAX ||
-                        (restored && !litryn_native_edit_has_stop(&cell, i % 2 != 0)) ||
+                        ((restored || post->selected) &&
+                         !litryn_native_edit_has_stop(&cell, i % 2 != 0)) ||
                         (post->kind == LITRYN_AUTHORED_EDIT_POST_BLANKLINE) !=
                             (!empty_story && cell.kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH) ||
-                        (post->kind == LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START) !=
-                            (empty_story || cell.kind == LITRYN_NATIVE_EDIT_VACANT_GAP) ||
+                        /* A caret left in a body by its last text's deletion is that body's. */
+                        ((post->kind == LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START) !=
+                             (empty_story || cell.kind == LITRYN_NATIVE_EDIT_VACANT_GAP) &&
+                         !(empty_story && post->kind == LITRYN_AUTHORED_EDIT_POST_TEXT &&
+                           !post->length)) ||
                         cell.suppressed)
                     {
                         continue;
@@ -339,7 +338,7 @@ litryn_result litryn_native_presentation_relocation(const litryn_native_presenta
                               post->start - post->space_before, &stops[0], &found);
                 matches[0] = s == LITRYN_OK && found;
                 /* Before or after every distance below. */
-                parts.relocation_rank = turn ? SIZE_MAX - 1 : tries;
+                parts.relocation_rank = turn ? SIZE_MAX - 2 : tries;
                 continue;
             }
             size_t nearest = 0;
@@ -365,9 +364,15 @@ litryn_result litryn_native_presentation_relocation(const litryn_native_presenta
             s = soft_wrap_stop(p->interaction.geometry, post->upstream, &stops[0]);
         }
         parts.relocated = s == LITRYN_OK && matches[0] == 1 && (sides == 1 || matches[1] == 1);
-        parts.relocation_reveal = restored;
+        parts.relocation_reveal = restored || post->selected;
         if (parts.relocated)
         {
+            if (sides == 2 && post->backward)
+            {
+                const size_t first_stop = stops[0];
+                stops[0] = stops[1];
+                stops[1] = first_stop;
+            }
             parts.relocation_stop = stops[0];
             litryn_native_edit_cell first = {0};
             s = litryn_native_edit_read(&cells, stops[0] / 2, &first);
@@ -424,6 +429,35 @@ litryn_result litryn_native_presentation_relocation(const litryn_native_presenta
     if (s == LITRYN_OK)
     {
         *out = parts;
+    }
+    return s;
+}
+
+litryn_result litryn_native_presentation_relocation(const litryn_native_presentation *p,
+                                                    const litryn_authored_edit_post_selection *post,
+                                                    bool initial_marker,
+                                                    litryn_native_html_parts *out)
+{
+    if (!p || !p->frame || !out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_result s = relocate(p, post, initial_marker, out);
+    if (s != LITRYN_OK || out->relocated || !post || !post->selected)
+    {
+        return s;
+    }
+    /* No stop at the place beside the step: the restored text's caret, after every story's. */
+    litryn_authored_edit_post_selection text = *post;
+    text.kind = LITRYN_AUTHORED_EDIT_POST_RESTORED;
+    text.start = post->restored_start;
+    text.length = post->restored_length;
+    text.start_affinity = text.end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
+    text.selected = text.backward = text.upstream = false;
+    s = relocate(p, &text, initial_marker, out);
+    if (s == LITRYN_OK && out->relocated)
+    {
+        ++out->relocation_rank;
     }
     return s;
 }
@@ -2783,7 +2817,7 @@ static litryn_result add_tag(litryn_native_presentation *p, litryn_text_svg_role
  * read the plain characters), appended to semantic_bytes: its paragraph's logical text, its number
  * too, with each maths object as the TeX it is written in, any other object and a note's mark left
  * out, soft hyphens and invisible joiners dropped, and each run of white space one space, trimmed.
- */
+ * An empty heading, its number alone, has none (LANGUAGE "Empty blocks"). */
 static litryn_result heading_title(litryn_native_presentation *p,
                                    const litryn_text_itemization_view *items,
                                    const litryn_authored_result *authored, size_t paragraph,
@@ -2791,6 +2825,11 @@ static litryn_result heading_title(litryn_native_presentation *p,
 {
     const litryn_text_paragraph *q = &items->paragraphs[paragraph];
     *offset = p->semantic_bytes.length;
+    *length = 0;
+    if (q->transient)
+    {
+        return LITRYN_OK;
+    }
     bool space = true; /* White space before any text is dropped. */
     size_t mapping_at = paragraph;
     for (size_t j = q->first_mapping; j < q->first_mapping + q->mapping_count; ++j)
@@ -3988,6 +4027,7 @@ walk:
                                     .open = depth != 0,
                                     .carried = carried};
         STEP(litryn_vector_append(&p->semantic_marks, &mark, 1));
+        ++p->semantic_paragraphs;
     }
 #undef CONTAINER
     if (splicing)
@@ -4774,6 +4814,19 @@ static litryn_result edit_records(litryn_allocator a, const litryn_native_presen
     else
     {
         TRY(litryn_snapshot_chunks_range(last, now, edit->chunks, count, verify, &p, &m, &n));
+        /* Paragraphs added whole replaced none, and none replaced ones taken away whole: a plain
+         * one beside them, unchanged, then stands on both sides. */
+        if (!m != !n && p && plain_paragraph(&y, p - 1))
+        {
+            --p;
+            ++m;
+            ++n;
+        }
+        else if (!m != !n && p + n < y.paragraph_count)
+        {
+            ++m;
+            ++n;
+        }
     }
     if (p >= y.paragraph_count || !m || !n || p + m > x.paragraph_count ||
         p + n > y.paragraph_count)
@@ -6297,7 +6350,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             {
                 litryn_layout_unit height = 0;
                 s = litryn_layout_from_length(iv.paragraphs[i].object_height, &height);
-                strut = (litryn_line_geometry_strut){height, 0};
+                strut = (litryn_line_geometry_strut){.above_baseline = height};
             }
             /* At a column's top its line stands by the body text's leading above the baseline,
              * or its content's ascent where that is more, never lower than by its own height
@@ -7198,6 +7251,12 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             }
         }
         p.reused_records = s == LITRYN_OK ? same : 0;
+        if (s == LITRYN_OK && same_pages && moves.length &&
+            was->edits.view == litryn_render_frame_semantics(was->frame))
+        {
+            s = litryn_line_moves_add_pages(p.frame, &p.edits, &gaps, was->frame, &was->edits,
+                                            same_pages, &moves);
+        }
         if (s == LITRYN_OK && moves.length && (p.table_bands.length || was->table_bands.length))
         {
             s = unband_moves(a, &shown, litryn_render_frame_display(was->frame), &p.table_bands,

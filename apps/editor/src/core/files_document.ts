@@ -22,6 +22,11 @@ export interface FilesDeps {
         /** Resolves once no request is in flight: a query, a render or completion, a command. */
         turn(): Promise<void>;
         pending(): readonly Intent[];
+        /** Nothing more is sent: the connection is lost, or the session's answers do not agree. */
+        lost(): boolean;
+        /** As in SessionState. */
+        unjoined(): Snapshot | null;
+        unanswered(): { readonly text: string } | null;
         composing(): boolean;
         /** Drops queued source input that a replaced document makes meaningless. */
         discardPending(): void;
@@ -37,6 +42,10 @@ export interface FilesDeps {
     readonly continuation: {
         recovery: string;
         recoveryActions: { text: string; action: number }[];
+        readonly unsent: { text: string; keys: boolean };
+        readonly kept: { text: string; keys: boolean } | null;
+        forgetKept(): void;
+        leftOut(lacked: { text: string; keys: boolean }, document: string): void;
     };
     /** The source as the person sees it, a composition's draft included. */
     draft(): string;
@@ -98,9 +107,7 @@ function mayReplace({ deps }: Files, current: Snapshot | null): current is Snaps
         return false;
     }
     return !(
-        (continuation.recovery ||
-            continuation.recoveryActions.length ||
-            (!current.saved && !current.exported)) &&
+        (continuation.kept || (!current.saved && !current.exported)) &&
         !confirm(say('files.discard-changes'))
     );
 }
@@ -141,8 +148,7 @@ export async function replaceDocument(
         }
         deps.retire();
         session.discardPending();
-        deps.continuation.recovery = '';
-        deps.continuation.recoveryActions = [];
+        deps.continuation.forgetKept();
         session.adopt(next, true);
         session.scheduleRender();
     } catch (error) {

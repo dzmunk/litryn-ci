@@ -40,8 +40,8 @@ struct litryn_native_publication
     /* The output's packet layout while it lives (litryn_native_publication_restore_units). */
     litryn_vector piece_layout;
     /* The pieces litryn_native_publication_piece_bytes last gave bytes, which its next call lets
-     * go. */
-    size_t window_from, window_end;
+     * go; how many pages they are, and the page after them. */
+    size_t window_from, window_end, window_pages, window_next;
     bool keep_retained;
     litryn_document_semantics *semantics;
     litryn_native_scene *scene;

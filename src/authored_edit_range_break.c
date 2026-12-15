@@ -1034,10 +1034,10 @@ litryn_result litryn_authored_container_delete_plan(
             LITRYN_AUTHORED_SELECTION_TEXT, work, out_plan, out_disposition, out_capability,
             out_measurement);
     }
-    else if (container == LITRYN_AUTHORED_CORE_ITEM)
+    else if (container != LITRYN_AUTHORED_CORE_CELL)
     {
-        /* An item emptied stays an item, `\item{}`, as Word keeps its bullet; its caret line takes
-         * the caret. */
+        /* A heading, an item or a caption emptied stays one (LANGUAGE "Empty blocks"), as Word
+         * keeps its style and bullet; its caret line takes the caret. */
         const litryn_authored_plan_edit edit = {start, end - start, NULL, 0};
         status = litryn_authored_plan_batch(
             allocator,
@@ -1052,12 +1052,6 @@ litryn_result litryn_authored_container_delete_plan(
             litryn_authored_plan_draft_get(*out_plan)->post_selection.kind =
                 LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START;
         }
-    }
-    else if (container != LITRYN_AUTHORED_CORE_CELL)
-    {
-        /* The language has no empty heading or caption (3301). */
-        return litryn_edit_unsupported(LITRYN_AUTHORED_EDIT_UNSUPPORTED_EMPTY_BLOCK, work, out_plan,
-                                       out_disposition, out_capability, out_measurement);
     }
     else
     {
@@ -1940,7 +1934,7 @@ container_break(litryn_allocator allocator, const litryn_authored_text_edit_requ
         return status;
     }
     *out_applies = true;
-    /* A heading or an item left with no text has no caret (LANGUAGE "\heading", "Lists"). */
+    /* Enter over all of a heading's or an item's text: neither side of the break holds any. */
     if (!marker && !before && !after)
     {
         return litryn_edit_unsupported(LITRYN_AUTHORED_EDIT_UNSUPPORTED_EMPTY_BLOCK, work, out_plan,
@@ -2013,13 +2007,11 @@ container_break(litryn_allocator allocator, const litryn_authored_text_edit_requ
      * ordinary paragraph after the list, the items after it a list of their own. */
     bool last_item = false, first_item = false;
     size_t next_start = box_end;
-    if (marker)
+    /* An empty heading stands whole before the paragraph that follows it. */
+    const bool ends_list = marker && !heading;
+    before = before || (marker && heading);
+    if (ends_list)
     {
-        if (heading)
-        {
-            *out_applies = false;
-            return LITRYN_OK;
-        }
         first_item = gap_start == outer->interior_start;
         for (; status == LITRYN_OK && next_start < outer->interior_end; ++next_start)
         {
@@ -2120,7 +2112,7 @@ container_break(litryn_allocator allocator, const litryn_authored_text_edit_requ
     litryn_authored_plan_edit edits[3];
     size_t edit_count = 0, post = 0;
     bool post_blank = false, post_gap = false, edge = false;
-    if (marker)
+    if (ends_list)
     {
         const size_t list_end = outer->whole.start + outer->whole.length;
         if (first_item && last_item)
@@ -2407,20 +2399,30 @@ static litryn_result caption_break(litryn_allocator allocator,
     litryn_result status = litryn_edit_node_whole(r->result, r->target, &a);
     ++work.authored_records_inspected;
     const size_t from = r->selection.start, to = from + r->selection.length;
-    if (status != LITRYN_OK || a.source_entry ||
-        r->target_kind == LITRYN_AUTHORED_EDIT_PARAGRAPH_START || from < a.start ||
-        to > a.start + a.length)
+    if (status != LITRYN_OK || a.source_entry || from < a.start || to > a.start + a.length)
     {
         return status;
     }
     /* The path down to the Text: through a figure, then its caption. */
     break_step figure = {.core = LITRYN_AUTHORED_CORE_NONE}, caption = figure;
     litryn_authored_handle owner = scope.content, caption_body = litryn_authored_handle_null();
-    for (size_t steps = 0;; ++steps)
+    /* An empty caption's caret line is its empty Content, a gap: the path is the file's. */
+    const bool gap = r->target_kind == LITRYN_AUTHORED_EDIT_PARAGRAPH_START;
+    if (gap)
     {
+        status = litryn_authored_result_root_content(r->result, &owner);
+        ++work.authored_records_inspected;
+    }
+    for (size_t steps = 0; status == LITRYN_OK; ++steps)
+    {
+        if (gap && litryn_authored_handle_equal(owner, r->target))
+        {
+            break;
+        }
         litryn_authored_handle child;
         size_t index = 0;
-        status = litryn_edit_range_flow_child(r->result, owner, a.start, &child, &index, &work);
+        status = litryn_edit_range_flow_child(r->result, owner, gap ? from : a.start, &child,
+                                              &index, &work);
         if (status != LITRYN_OK || !litryn_authored_handle_is_valid(child) ||
             steps == 4 * BREAK_DEPTH)
         {
@@ -2471,7 +2473,9 @@ static litryn_result caption_break(litryn_allocator allocator,
         {
             figure = step;
         }
-        else if (step.core != LITRYN_AUTHORED_CORE_BLOCK && step.core != LITRYN_AUTHORED_CORE_STYLE)
+        else if (step.core != LITRYN_AUTHORED_CORE_BLOCK &&
+                 step.core != LITRYN_AUTHORED_CORE_STYLE &&
+                 (!gap || figure.core != LITRYN_AUTHORED_CORE_NONE))
         {
             return LITRYN_OK;
         }

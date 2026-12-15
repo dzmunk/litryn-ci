@@ -680,7 +680,7 @@ static litryn_result associate(const litryn_inspection_region *r, size_t region_
             {
                 break;
             }
-            /* An empty turned line's hard-line cell, bent as the line before it: its line's blank
+            /* An empty hard line's cell on a turned line: its line's blank
              * region stands one unit high at the line's unturned top and takes no edit target
              * (an upright cell where it lies keeps its own); its bend places its caret. */
             if (k->bent && k->kind == LITRYN_NATIVE_EDIT_HARDLINE)

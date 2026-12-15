@@ -78,7 +78,8 @@ struct litryn_paragraph_reuse
      * paragraph count, when known (`shaped`). A later search whose shaping was patched from it
      * (litryn_typesetting_report) takes the plans of the paragraphs that patch kept at its front
      * and back by place, without keying them again: the shaping signed and compared them, and
-     * its signature holds every plan input but the composition defaults (held below). */
+     * its signature holds every plan input but the composition defaults (held below) and the
+     * automatic candidates, which the caller compares (litryn_hyphenation_work.front). */
     litryn_u64 generation;
     size_t paragraphs;
     bool shaped;
@@ -155,6 +156,11 @@ litryn_u64 litryn_paragraph_reuse_first_generation(const litryn_paragraph_reuse 
 litryn_u64 litryn_paragraph_reuse_generation(const litryn_paragraph_reuse *r)
 {
     return r && r->entries.length && r->generation != UINT64_MAX ? r->generation + 1 : 0;
+}
+
+bool litryn_paragraph_reuse_holds(const litryn_paragraph_reuse *r)
+{
+    return r && (r->entries.length || (r->partner && r->partner->entries.length));
 }
 
 litryn_u64 litryn_paragraph_reuse_stamp(const litryn_paragraph_reuse *r)
@@ -675,8 +681,8 @@ static litryn_result key(litryn_optimizer_builder *b, size_t pi, const reuse_ent
     e->input_at = v->length - e->key;
     if (kept)
     {
-        /* Kept by the shaping, which signs every plan input: the same bytes, the inputs and the
-         * candidate lines made of them (line breaks and hyphenation read nothing else). */
+        /* Kept by the shaping, which signs every plan input, with the same automatic candidates:
+         * the same bytes, the inputs and the candidate lines made of them. */
         const unsigned char *was = (const unsigned char *)b->request->reuse->keys.data + kept->key;
         TRY(bytes(v, b->reuse_staging->key_cap, was + kept->input_at,
                   kept->length - kept->input_at));

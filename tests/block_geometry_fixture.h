@@ -32,8 +32,9 @@ static litryn_result strut(void *user, const litryn_line_geometry_strut_request 
 {
     chain *c = user;
     ++c->struts;
-    *out = q->paragraph % 2 ? (litryn_line_geometry_strut){18, 12}
-                            : (litryn_line_geometry_strut){12, 8};
+    *out = q->paragraph % 2
+               ? (litryn_line_geometry_strut){.above_baseline = 18, .below_baseline = 12}
+               : (litryn_line_geometry_strut){.above_baseline = 12, .below_baseline = 8};
     return LITRYN_OK;
 }
 
