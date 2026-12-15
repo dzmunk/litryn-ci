@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- An original Litryn test drawing: every shape, path command and transform this reads. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="120mm" height="80mm" viewBox="0 0 120 80">
+  <rect width="120" height="80" fill="#f4efe4"/>
+  <path d="M0 0 L22 0 L0 22 Z" fill="rgb(200, 30, 30)"/>
+  <rect x="6" y="56" width="30" height="18" rx="4" fill="#26b" stroke="navy" stroke-width="1.5"/>
+  <circle cx="50" cy="20" r="12" fill="gold" stroke="#000" stroke-width="2" stroke-dasharray="3 2"/>
+  <ellipse cx="85" cy="20" rx="16" ry="8" style="fill: seagreen; fill-opacity: 0.6"/>
+  <line x1="40" y1="45" x2="70" y2="70" stroke="black" stroke-width="3" stroke-linecap="round"/>
+  <polyline points="75,70 85,50 95,70 105,50" fill="none" stroke="purple" stroke-width="2"
+    stroke-linejoin="bevel"/>
+  <polygon points="100,30 115,40 108,58 92,58 85,40" fill="orange" fill-rule="evenodd"/>
+  <path d="m45 50 c5-8 15-8 20 0 s10 8 15 0 q5-6 10 0 t10 0 h5 v10 a8 5 30 0 1 -12 4 A6 6 0 1 0 60 66 z"
+    fill="none" stroke="#c06" stroke-width="1" stroke-miterlimit="10"/>
+  <g transform="translate(14 40) rotate(-20 5 5) scale(1.2 0.8)" opacity="0.8">
+    <rect width="10" height="10" fill="teal"/>
+    <rect x="12" width="6" height="10" fill="teal" transform="skewX(15)"/>
+  </g>
+  <g color="#7a4" transform="matrix(1 0 0 1 100 70)">
+    <circle r="4" fill="currentColor"/>
+  </g>
+</svg>
