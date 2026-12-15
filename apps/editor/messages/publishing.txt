@@ -17,6 +17,7 @@ publishing.story-overset {story}: overset; add or enlarge its frames.
 publishing.story-fits {story}: fits its frames.
 publishing.story-composing {story}: still composing.
 publishing.repeat-overset {story}: overset; enlarge its text in the artwork. Repeated text, read-only.
+publishing.margin-overset {story} is taller than its page's margin and blocks output; shorten it, or enlarge the margin.
 publishing.repeat-fits {story}: fits its frame. Repeated text, read-only.
 publishing.repeat-composing {story}: still composing. Repeated text, read-only.
 
@@ -74,7 +75,7 @@ publishing.cmyk-values Enter each of C, M, Y and K as a percentage from 0 to 100
 publishing.cmyk-refused A shape drawn from an artwork takes its colour there, and a stroke named by \let is changed at its \let.
 publishing.overprint-refused A line overprints its stroke only, and a shape drawn from an artwork is changed in its artwork.
 publishing.wrap-refused A shape drawn from an artwork cannot wrap text.
-publishing.wrap-side-refused Set a wrap around its box first; towards and away from the spine need a binding.
+publishing.wrap-side-refused Set a wrap around its box first.
 publishing.wrap-gap-value Enter the wrap gap in points, such as 6 or 4.5.
 publishing.wrap-gap-refused Set a wrap first, then its gap in points.
 publishing.stroke-refused Write a width in points, up to four decimals, or choose a part this shape draws. A stroke named by \let is changed at its \let.

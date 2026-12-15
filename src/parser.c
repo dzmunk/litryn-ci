@@ -35,6 +35,16 @@ typedef enum command_flow
     COMMAND_FLOW_PRESENTATION
 } command_flow;
 
+/* Where a `{` opens text as a value: in `header:` and `footer:` of a page's owner (LANGUAGE
+ * "Headers and footers"), written there or at a key of their record. */
+typedef enum text_value
+{
+    TEXT_VALUE_NONE,
+    TEXT_VALUE_OPTIONS, /* The next arguments are such an owner's. */
+    TEXT_VALUE_OPTION,  /* The next value is the option's: text, or a record of it by key. */
+    TEXT_VALUE_KEY      /* The next value is that record's key's. */
+} text_value;
+
 /* Recursive activations retain owning node/open offset and Content boundary;
  * this bounded delimiter stack identifies ancestor closers. Binding context is
  * restored on return, so sibling recovery never searches previous nodes. */
@@ -56,7 +66,8 @@ typedef struct parser
     bool inline_text;      /* The innermost open body is inline text. */
     bool neutral_disabled; /* Private matched full-scanner benchmark control. */
     bool value_call;       /* The next construct is a call written as an option value. */
-    bool unremembered;     /* Private comparison control: look ahead without the memo. */
+    text_value text;
+    bool unremembered; /* Private comparison control: look ahead without the memo. */
 } parser;
 
 /* Whether `\\space`'s argument at [start, start + length) names a kind, around trivia. */
@@ -467,7 +478,7 @@ static bool bodiless_at(litryn_parser_cursor cursor)
 {
     static const char *const names[] = {"space", "tab",      "newline",     "blankline",
                                         "break", "document", "page-number", "page-count",
-                                        "ref",   "contents", "endnotes"};
+                                        "ref",   "contents", "endnotes",    "today"};
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
     {
         if (exact_unqualified_command(cursor, names[i], NULL))
@@ -774,6 +785,24 @@ static litryn_syntax_kind literal_name_kind(litryn_parser_cursor cursor)
     return LITRYN_SYNTAX_SYMBOL;
 }
 
+/* Whether `\\document`, `\\paginate` or `\\page` stands at the cursor: a page's owner. */
+static bool page_owner_at(litryn_parser_cursor cursor)
+{
+    return exact_unqualified_command(cursor, "document", NULL) ||
+           exact_unqualified_command(cursor, "paginate", NULL) ||
+           exact_unqualified_command(cursor, "page", NULL);
+}
+
+/* Whether the name at the cursor is `header` or `footer`. */
+static bool text_option_at(litryn_parser_cursor cursor)
+{
+    const size_t start = cursor.position;
+    scan_name(&cursor);
+    const size_t length = cursor.position - start;
+    return litryn_parser_cursor_seek(&cursor, start) == LITRYN_OK && length == 6 &&
+           (litryn_parser_matches(cursor, "header") || litryn_parser_matches(cursor, "footer"));
+}
+
 static size_t parse_binding(parser *p)
 {
     const binding_context previous = p->binding;
@@ -827,6 +856,7 @@ static size_t parse_arguments(parser *p)
 {
     size_t id;
     bool need_separator = false;
+    const bool texts = p->text == TEXT_VALUE_OPTIONS;
     if (!enter(p, &id))
     {
         return id;
@@ -875,8 +905,10 @@ static size_t parse_arguments(parser *p)
             }
         }
         before = p->cursor.position;
+        p->text = TEXT_VALUE_NONE;
         if (named_ahead(p->cursor))
         {
+            p->text = texts && text_option_at(p->cursor) ? TEXT_VALUE_OPTION : TEXT_VALUE_NONE;
             attach(p, id, parse_binding(p));
         }
         else
@@ -908,6 +940,8 @@ static size_t parse_aggregate(parser *p)
     size_t elements = 0;
     size_t first_value = LITRYN_SYNTAX_NONE;
     bool had_comma = false;
+    const text_value text = p->text;
+    const text_value key = text == TEXT_VALUE_OPTION ? TEXT_VALUE_KEY : TEXT_VALUE_NONE;
     if (!enter(p, &id))
     {
         return id;
@@ -961,8 +995,10 @@ static size_t parse_aggregate(parser *p)
             }
         }
         before = p->cursor.position;
+        p->text = TEXT_VALUE_NONE;
         if (named_ahead(p->cursor))
         {
+            p->text = key;
             const size_t field = parse_binding(p);
             attach(p, id, field);
             if (!record)
@@ -990,6 +1026,7 @@ static size_t parse_aggregate(parser *p)
             recover_unit(p, id);
         }
     }
+    p->text = text;
     /* After a failed allocation `id` may name no node: nothing more is decided. */
     if (!list && !record && p->result == LITRYN_OK)
     {
@@ -1028,10 +1065,15 @@ static size_t parse_value_atom(parser *p)
     }
     else if (c == '{')
     {
-        /* Text in braces is no value (LANGUAGE §12): retained and located for recovery. */
+        /* Text in braces is no value but a header's or footer's (LANGUAGE §12): elsewhere retained
+         * and located for recovery. */
         const size_t start = p->cursor.position;
+        const bool text = p->text == TEXT_VALUE_OPTION || p->text == TEXT_VALUE_KEY;
         id = parse_content(p, false);
-        diagnose(p, id, LITRYN_SYNTAX_DIAG_CONTENT_VALUE, start, p->cursor.position - start);
+        if (!text)
+        {
+            diagnose(p, id, LITRYN_SYNTAX_DIAG_CONTENT_VALUE, start, p->cursor.position - start);
+        }
     }
     else if (c == '[' && literal_ahead(p, p->cursor))
     {
@@ -1608,6 +1650,8 @@ static size_t parse_construct(parser *p)
                        exact_unqualified_command(p->cursor, "color", NULL) ||
                        exact_unqualified_command(p->cursor, "nobreak", NULL);
     const content_flow body_flow = command_body_flow(p->cursor);
+    const text_value text = p->text;
+    const text_value options = page_owner_at(p->cursor) ? TEXT_VALUE_OPTIONS : TEXT_VALUE_NONE;
     const bool code_body = code_body_at(p->cursor);
     /* A `|` directly in a \\row's body ends a cell (LANGUAGE §8): by the built-in name only. */
     const bool row_body = exact_unqualified_command(p->cursor, "row", NULL);
@@ -1646,7 +1690,9 @@ static size_t parse_construct(parser *p)
     if (litryn_parser_peek(&look, 0) == '(')
     {
         trivia(p, id, false);
+        p->text = options;
         const size_t args = parse_arguments(p);
+        p->text = text;
         attach(p, id, args);
         space_arguments = args;
         if (lua && p->result == LITRYN_OK)
@@ -2594,6 +2640,8 @@ static size_t parse_content_flow(parser *p, bool root, content_flow flow)
     p->cursor.row = !root && p->body_row;
     const bool inline_text = !root && p->body_inline;
     const bool outer_inline = p->inline_text;
+    const text_value outer_text = p->text;
+    p->text = TEXT_VALUE_NONE;
     p->inline_text = inline_text;
     p->body_code = false;
     p->body_row = false;
@@ -2618,6 +2666,7 @@ static size_t parse_content_flow(parser *p, bool root, content_flow flow)
         content_child(p, id, root, start, flow, flow != CONTENT_FLOW_PRESENTATION);
     }
     p->inline_text = outer_inline;
+    p->text = outer_text;
     if (!root)
     {
         close_frame(p, id);

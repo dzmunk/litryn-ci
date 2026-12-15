@@ -201,14 +201,14 @@ try {
         await b.clickElement(hook('file.new'));
         await b.wait(() => b.evaluate(`document.querySelector(${jsHook('new.dialog')}).open`));
         await b.clickElement('[data-starter=report]');
-        await b.wait(async () => (await bytes()).includes('\\heading{Report title}'));
+        await b.wait(async () => (await bytes()).includes('\\title{Report title}'));
         await ready();
         const report = await bytes();
         await typed(
-            'at its heading',
+            'at its title',
             'Q',
             report,
-            report.replace('\\heading{Report title}', '\\heading{QReport title}'),
+            report.replace('\\title{Report title}', '\\title{QReport title}'),
         );
         console.log(`PASS ${stage}`);
         console.log(

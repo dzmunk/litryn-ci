@@ -601,25 +601,9 @@ static litryn_result collect_placements(litryn_allocator a, litryn_native_presen
     return LITRYN_OK;
 }
 
-/* The box row of input paragraph i (LANGUAGE §6): its own, or for a list's marker its item's,
- * in whose run it hangs; zero for none. */
-/* The context of the story's text as a whole, the document's style and the story's text style
- * over the defaults: the outermost below the root around its first paragraph, else the root. */
-static const litryn_typography_context *body_context(const litryn_text_itemization_view *iv)
-{
-    size_t at = iv->paragraph_count ? iv->paragraphs[0].context : 0;
-    const litryn_typography_context *context = litryn_typography_context_at(iv->typography, at);
-    while (context && at && context->parent && context->parent < at)
-    {
-        at = context->parent;
-        context = litryn_typography_context_at(iv->typography, at);
-    }
-    return context;
-}
-
 /* A paragraph length as layout units (LANGUAGE §6): an em part resolves against the font size
  * of the paragraph's own context (relative values inherit as written), the magnitude only; zero
- * is zero. SIZE_MAX: the body text's (body_context). */
+ * is zero. SIZE_MAX: the body text's (litryn_typography_body_context). */
 static litryn_result paragraph_length(const litryn_text_itemization_view *iv, size_t paragraph,
                                       litryn_quantity_length q, litryn_layout_unit *out)
 {
@@ -629,7 +613,8 @@ static litryn_result paragraph_length(const litryn_text_itemization_view *iv, si
         const litryn_typography_context *context =
             paragraph < iv->paragraph_count
                 ? litryn_typography_context_at(iv->typography, iv->paragraphs[paragraph].context)
-                : body_context(iv);
+                : litryn_typography_body_context(
+                      iv->typography, iv->paragraph_count ? iv->paragraphs[0].context : 0);
         if (!context)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -684,6 +669,8 @@ static litryn_typography_table_place context_table(const litryn_text_itemization
                                                 : NULL);
 }
 
+/* The box row of input paragraph i (LANGUAGE §6): its own, or for a list's marker its item's,
+ * in whose run it hangs; zero for none. */
 static size_t box_row(const litryn_text_itemization_view *iv, size_t i)
 {
     if (i < iv->paragraph_count && apart(iv, i))
@@ -5814,6 +5801,17 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             if (local->specified & (1u << LITRYN_PUBLISHING_SPACE_AFTER))
             {
                 spacing.after = local_lengths[LITRYN_PUBLISHING_SPACE_AFTER];
+            }
+            /* 24pt after the last paragraph of a title block (litryn_typography_title_end). */
+            if (s == LITRYN_OK &&
+                litryn_typography_title_end(
+                    iv.typography, iv.paragraphs[i].context,
+                    i + 1 < iv.paragraph_count ? iv.paragraphs[i + 1].context : 0))
+            {
+                s = paragraph_length(
+                    &iv, i,
+                    (litryn_quantity_length){.absolute = {1, 3, false}, .em = {0, 1, false}},
+                    &spacing.after);
             }
             /* The text after a block inside its paragraph goes on from it (LANGUAGE §12): no
              * space before, and no first indent below. */

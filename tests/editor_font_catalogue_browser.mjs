@@ -77,6 +77,7 @@ try {
         const started = await state();
         const code = path.join(b.downloadDir, 'code.litryn');
         fs.writeFileSync(code, '\\paginate(t){Run \\verb{make}.}\n');
+        const tCode = Date.now();
         await b.files(hook('file.open-input'), [code]);
         const coded = await settled(
             (s) => s.document !== started.document && s.preview === 'current' && s.phase === 0,
@@ -88,11 +89,13 @@ try {
 
         await b.clickElement(hook('menu.file'));
         await b.clickElement(hook('file.examples'));
+        const tExample = Date.now();
         await clickExample(b, 'Font catalogue');
         // The code document's state is current too: the example's is a document of its own.
         const opened = await settled(
             (s) => s.document !== coded.document && s.preview === 'current' && s.phase === 0,
         );
+        console.log(`TIMING cold code ${tExample - tCode} ms, example current ${Date.now() - tExample} ms`);
         const named = [
             'EB Garamond',
             'Literata',
@@ -210,6 +213,28 @@ try {
         );
         project = fs.readFileSync(projectFile);
         timings.written = Math.round(performance.now() - saving);
+        // TEMP: Open's time from clicking the example to its document current, five times.
+        for (let k = 0; k < 5; ++k) {
+            const before = await state();
+            const again = path.join(b.downloadDir, `code${k}.litryn`);
+            fs.writeFileSync(again, '\\paginate(t){Run \\verb{make}.}\n');
+            await b.files(hook('file.open-input'), [again]);
+            const back = await settled(
+                (s) => s.document !== before.document && s.preview === 'current' && s.phase === 0,
+            );
+            await b.clickElement(hook('menu.file'));
+            await b.clickElement(hook('file.examples'));
+            const t0 = Date.now();
+            await clickExample(b, 'Font catalogue');
+            const clicked = Date.now() - t0;
+            let left = 0;
+            await b.wait(async () => {
+                const s = await state();
+                if (!left && s.document !== back.document) left = Date.now() - t0;
+                return s.document !== back.document && s.preview === 'current' && s.phase === 0;
+            });
+            console.log(`TIMING warm ${k} click ${clicked} ms, new document ${left} ms, current ${Date.now() - t0} ms`);
+        }
     });
     // Another computer that never fetched them, offline for catalogue faces: the project's own
     // faces compose it, nothing fetched.
