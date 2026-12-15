@@ -2242,37 +2242,6 @@ export async function createEditorHost({
                     head,
                     Buffer.from(body.value, 'utf8'),
                 ]);
-            } else if (body.kind === 'margin-text' && route === 'command') {
-                // A header or footer (LANGUAGE "Headers and footers") of a page, a paginate or,
-                // with no owner, the document: by slot (the value, then first, left, right and
-                // rest), each null, 'none' or its text.
-                const field = ['header', 'footer'].indexOf(body.field);
-                const slots = body.slots;
-                if (
-                    field < 0 ||
-                    !Array.isArray(slots) ||
-                    slots.length !== 5 ||
-                    slots.some((s) => !(s === null || s === 'none' || typeof s?.text === 'string'))
-                )
-                    throw Error('Invalid header or footer');
-                let kinds = 0;
-                const texts = [];
-                slots.forEach((slot, k) => {
-                    const kind = slot === null ? 0 : slot === 'none' ? 1 : 2;
-                    const text = kind === 2 ? String(slot.text) : '';
-                    if (text.includes('\0')) throw Error('Invalid header or footer');
-                    kinds |= kind << (2 * k);
-                    texts.push(text);
-                });
-                const head = Buffer.alloc(16);
-                head.writeBigUInt64BE(BigInt(field));
-                head.writeBigUInt64BE(BigInt(kinds), 8);
-                op = OP.margin_text;
-                payload = Buffer.concat([
-                    body.owner ? producerId(body.owner) : wireName(''),
-                    head,
-                    Buffer.from(texts.join('\0'), 'utf8'),
-                ]);
             } else if (body.kind === 'decoration-field' && route === 'command') {
                 // A running head or the page count at the end of an artwork frame's text
                 // (LANGUAGE §8): its heading level (0 any), which and what it shows.
@@ -2423,14 +2392,20 @@ export async function createEditorHost({
                     body.action < 0 ||
                     body.action > 3 ||
                     typeof body.text !== 'string' ||
-                    !body.text.isWellFormed()
+                    !body.text.isWellFormed() ||
+                    (body.formats !== undefined &&
+                        (!Number.isInteger(body.formats) ||
+                            body.formats < 0 ||
+                            body.formats > 63 ||
+                            body.action !== 0))
                 )
                     throw Error('Invalid visual intention');
                 const bytes = Buffer.from(body.text, 'utf8');
                 payload = Buffer.alloc(88 + bytes.length);
-                [...body.target, String(body.action)].forEach((v, i) =>
-                    payload.writeBigUInt64BE(id(v), i * 8),
-                );
+                // The formats toggled at the caret the text is typed at, a bit for each wrapper, in
+                // the action's word above it.
+                const action = String(body.action + 256 * (body.formats ?? 0));
+                [...body.target, action].forEach((v, i) => payload.writeBigUInt64BE(id(v), i * 8));
                 bytes.copy(payload, 88);
             } else throw Error('Unknown application command');
             if (
@@ -2441,12 +2416,17 @@ export async function createEditorHost({
                 throw Error('Invalid generated source format');
             // A typed source edit, inserted text or a deletion names its typing run, whose
             // insertions, and whose deletions, share Undo steps (EDITOR_APP "Typing and
-            // Undo"); nothing else is typed (Enter is action 1).
+            // Undo"); a format query the run text typed at its caret would have. Nothing else is
+            // typed (Enter is action 1).
             if (
                 body.typing !== undefined &&
                 (!Number.isSafeInteger(body.typing) ||
                     body.typing < 1 ||
-                    !(body.kind === 'source' || (body.kind === 'visual' && body.action !== 1)))
+                    !(
+                        body.kind === 'source' ||
+                        (body.kind === 'visual' && body.action !== 1) ||
+                        route === 'format-state'
+                    ))
             )
                 throw Error('Invalid typing run');
             const reply = await worker.request(

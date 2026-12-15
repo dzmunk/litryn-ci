@@ -1,6 +1,6 @@
 // Properties' frame (the workspace design's Properties): its header names the subject's kind and
 // where it is, Find a property filters the sections and their rows by label, and its sections
-// are those of the entries that apply to the subject, in the order properties_sections lists them.
+// are those of the entries that apply to the subject, in the order the root registers them.
 // A section's open state is remembered per kind of subject (the workspace's `collapsed`).
 import './properties_frame.css';
 import { make } from '../kit/dom';

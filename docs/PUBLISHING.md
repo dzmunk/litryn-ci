@@ -121,8 +121,8 @@ source spans and editing tokens.
 - **Paper.** `size:` is exact (a millimetre is 5/127 inch); with `width:` or `height:` it is 3051.
   **Paper** writes or replaces `size:` in one step (None removes it), replacing a written `width:` and
   `height:` in the same edit, and a comment inside them refuses (3326).
-- **Insets.** An edge record naming an unknown edge or one edge twice, or `inside` or `outside` beside
-  `left` or `right`, is 3052. Properties writes one edge, adding the record
+- **Insets.** An edge record naming an unknown edge or one edge twice, `inside` or `outside` without a
+  binding, or both those and `left` or `right`, is 3052. Properties writes one edge, adding the record
   or splitting a single length into four edges. Document defaults reach each producer nearest first, records merging by edge and
   decorations by key, a decorations list replacing every key; an inherited `first:` does not apply to
   a designed page, and one written there is 3050.
@@ -378,16 +378,15 @@ copies it to the frames it adds.
   starts on a left page, a blank page `@blankN` inserted where needed; in text it waits for a generated
   page ending on a right page, one blank page inserted only when the text ends on the wrong side. Pages
   marks a spread's first page *spread* and the others *beside*.
-- **Sides.** With a binding every page has a side from its place in page order. `area: margins`,
-  `header`, `footer` and `bleed` follow the side; a group, one transform for every page it reaches,
-  may not take a box that depends on the side (3053). Side breaks need a binding (3175); the blank
-  page one inserts belongs to the paginate, counts in numbering, paints nothing (no decorations or
-  column rule), is never source and warns of nothing. A page that a `break-before:` of `page`,
-  `left` or `right` opens takes the paginate's `first:` decorations; one a `\break` alone opens
-  takes `left`, `right` or `rest`, since the itemizer marks a paragraph whose break is a `\break`'s
-  (`litryn_text_paragraph.written_break`). Composition marks the occurrences a `break-before` opens
-  and the blank ones (`litryn_publishing_occurrences.marks`) through the flow report, speculation
-  and the live session.
+- **Sides.** With a binding every page has a side from its place in page order. `area: margins` and
+  `bleed` follow the side; a group, one transform for every page it reaches, may not take a box that
+  depends on the side (3053). Side breaks need a binding (3175); the blank page one inserts belongs to
+  the paginate, counts in numbering, paints nothing (no decorations or column rule), is never source and
+  warns of nothing. A page that a `break-before:` of `page`, `left` or `right` opens takes the
+  paginate's `first:` decorations; one a `\break` alone opens takes `left`, `right` or `rest`, since the
+  itemizer marks a paragraph whose break is a `\break`'s (`litryn_text_paragraph.written_break`).
+  Composition marks the occurrences a `break-before` opens and the blank ones
+  (`litryn_publishing_occurrences.marks`) through the flow report, speculation and the live session.
 - **Numbering** (LANGUAGE §7): every page counts in page order, printed or not; letters and symbols
   repeat past their alphabet as a PDF page label does (27 is `aa`), and every PDF carries `/PageLabels`
   when any page is not numbered 1, 2, 3, …; misuse is 3056. Pages → Page numbering writes `numbering:`

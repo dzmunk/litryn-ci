@@ -286,7 +286,7 @@ test('an option no close one renames says which commands take it', () => {
     };
     assert.equal(
         note('\\paginate(font-weight: 700){x}', 'font-weight'),
-        '`font-weight` is an option of `\\author`, `\\block`, `\\caption` and others',
+        '`font-weight` is an option of `\\block`, `\\caption`, `\\cell` and others',
     );
     assert.equal(note('\\frame(tone: 2)', 'tone'), '`tone` is an option of `\\shout`');
     assert.equal(note('\\frame(zzzzz: 2)', 'zzzzz'), '');

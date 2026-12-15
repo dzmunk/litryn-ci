@@ -222,6 +222,18 @@ try {
     assert.equal(current.steps, 1);
     await assert.rejects(command('undo', { typing: 5 }), /Invalid typing run/);
     await assert.rejects(command('source', { changes: [], typing: 0 }), /Invalid typing run/);
+    // Formats turned at a caret go with typed text alone, a bit for each of the six wrappers.
+    const target = Array(10).fill('1');
+    for (const extra of [
+        { action: 2, formats: 1 },
+        { action: 0, formats: 64 },
+        { action: 0, formats: -1 },
+        { action: 0, formats: 0.5 },
+    ])
+        await assert.rejects(
+            command('visual', { target, text: 'x', ...extra }),
+            /Invalid visual intention/,
+        );
     await command('undo');
     current = await post('render', { sections: true });
     assert.equal(current.preview, 'current');
@@ -579,15 +591,6 @@ try {
                 '(decorations: folio)',
             ],
             ['story-style', { story: '@@paginate1', style: 'body' }, '(text-style: body)'],
-            [
-                'margin-text',
-                {
-                    owner: '@paginate1',
-                    field: 'footer',
-                    slots: [{ text: 'Page \\page-number' }, null, null, null, null],
-                },
-                '(footer: {Page \\page-number})',
-            ],
         ];
         for (const [kind, body, written] of steps) {
             await command(kind, body);
@@ -599,46 +602,6 @@ try {
             assert.equal(current.projection, expected, kind);
             await command('undo');
             assert.equal(current.projection, idless, kind);
-        }
-        // The document's header and footer: written by slot, read back as written.
-        await command('margin-text', {
-            owner: '',
-            field: 'header',
-            slots: [null, 'none', null, null, { text: 'Draft' }],
-        });
-        assert.equal(current.status, 0);
-        const margins = (await post('publishing-state')).publishing.margins;
-        assert.equal(margins.length, 1);
-        const [header] = margins;
-        assert.deepEqual([header.owner, header.field], ['document', 'header']);
-        assert.equal(
-            current.projection.slice(header.start, header.start + header.length),
-            '(first: none, rest: {Draft})',
-        );
-        assert.deepEqual(
-            header.slots.map((slot) => slot.kind),
-            ['unset', 'none', 'unset', 'unset', 'text'],
-        );
-        const rest = header.slots[4];
-        assert.equal(current.projection.slice(rest.start, rest.start + rest.length), 'Draft');
-        assert.deepEqual(
-            header.slots.map((slot) => slot.text),
-            ['', '', '', '', 'Draft'],
-        );
-        await command('undo');
-        assert.equal(current.projection, idless);
-        for (const slots of [[null], [{ text: 1 }, null, null, null, null], 'none']) {
-            const previous = host.snapshot();
-            await assert.rejects(
-                post('command', {
-                    kind: 'margin-text',
-                    owner: '',
-                    field: 'footer',
-                    slots,
-                    sequence: String(BigInt(current.highWater) + 1n),
-                }),
-            );
-            assert.equal(host.snapshot().source, previous.source);
         }
         current = await post('open', {
             sequence: String(BigInt(current.highWater) + 1n),

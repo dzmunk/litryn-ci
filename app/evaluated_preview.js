@@ -197,10 +197,18 @@ window.litrynView = (() => {
         left = 0,
         wheel = 0, // the wheel whose scrolling goes on, which an act may follow
         turned = 0, // when it last turned or scrolled, in milliseconds
-        own = null; // where the editor itself last put the view
+        own = null, // where the editor itself last put the view
+        // A scroll is heard at the next frame, after a key pressed meanwhile: one heard then was
+        // made before the act, or by it, never a step away from what it asked.
+        asking = false;
     const passive = { capture: true, passive: true };
     const act = () => {
         acted = ++order;
+        if (asking) return;
+        asking = true;
+        requestAnimationFrame(() => {
+            asking = false;
+        });
     };
     addEventListener('keydown', (event) => litrynCaretKey(event) && act(), passive);
     for (const type of ['beforeinput', 'paste', 'drop']) addEventListener(type, act, passive);
@@ -220,7 +228,7 @@ window.litrynView = (() => {
             // A wheel's scrolling runs on after it, past a key pressed meanwhile.
             const now = performance.now();
             if (wheel && now - turned < 500) turned = now;
-            else {
+            else if (!asking) {
                 wheel = 0;
                 left = ++order;
             }
@@ -237,10 +245,12 @@ window.litrynView = (() => {
         placed: () => {
             own = [window.scrollX, window.scrollY];
         },
-        // The window that takes another's place takes its order.
+        // The window that takes another's place takes its order, and stands where the editor put
+        // it: where the other stood.
         state: () => [order, acted, left],
         follow: (state) => {
             [order, acted, left] = state;
+            own = [window.scrollX, window.scrollY];
         },
     });
 })();

@@ -71,11 +71,6 @@ typedef enum litryn_editor_command_kind
                                       * hyphenation exceptions, text its tag, NUL, its words. */
     LITRYN_EDITOR_PAGE_NUMBERING,    /* style: the page or paginate; furniture_field 0 numbering,
                                       * 1 start; text the value. */
-    LITRYN_EDITOR_MARGIN_TEXT,       /* style: the page or paginate, empty for the document;
-                                      * furniture_field 0 header, 1 footer; composition_value each
-                                      * slot's litryn_publishing_margin_kind in two bits, slot 0
-                                      * lowest; text the slots' texts, a NUL after each but the
-                                      * last. */
     LITRYN_EDITOR_COUNTER_STYLE,     /* furniture_field 1 heading, 2 figure, 3 numbered list;
                                       * frame_columns the level; text the numbering. */
     LITRYN_EDITOR_GRAPHIC_PAINT,     /* style: the graphic; text the colour's name. */
@@ -135,10 +130,10 @@ typedef struct litryn_editor_command
     litryn_u64 sequence;
     litryn_u64 revision;
     litryn_editor_command_kind kind;
-    /* SOURCE_EDIT and a VISUAL_EDIT inserting text: nonzero when it is typed, the client's name
-     * for the typing run it belongs to (a caret or selection move, a focus change, a paste or a
-     * composition starts another); 0 for anything else. Typed insertions of one run share Undo
-     * steps (EDITOR_APP "Typing and Undo"). */
+    /* SOURCE_EDIT, a VISUAL_EDIT inserting text and a format query, for text typed at its caret:
+     * nonzero when it is typed, the client's name for the typing run it belongs to (a caret or
+     * selection move, a focus change, a paste or a composition starts another); 0 for anything
+     * else. Typed insertions of one run share Undo steps (EDITOR_APP "Typing and Undo"). */
     litryn_u64 typing;
     const litryn_editor_source_change *changes;
     size_t count;
@@ -151,6 +146,9 @@ typedef struct litryn_editor_command
     litryn_live_edit_action action;
     const void *text;
     size_t length;
+    /* A VISUAL_EDIT's text at a caret: the marks turned on or off from those it would have there, a
+     * set of `1u << litryn_authored_wrapper_kind` (litryn_live_typing_style). */
+    unsigned formats;
     bool format_visual;
     bool compact_source; /* Spelling of newly generated declarations only. */
     bool reveal_component;

@@ -187,6 +187,8 @@ A first document:
    and press Ctrl+B: it is strong. Open Source (Ctrl+`) to see `\heading{…}` and
    `\strong{…}`. Drag from `notes` into the sentence and press Ctrl+I: the selected words of both
    take `\emph{…}`, the heading's inside its braces; press Ctrl+I again to take it away.
+   Click at the sentence's end, press Ctrl+B and type: the words are strong. Press Ctrl+B again and
+   type on: they are plain.
 3. Choose **Type → Edit Style…**: its first style is **Document**. Type `12pt` in **Character ›
    Size** and press Enter: Source gains `\document(font-size: 12pt)`, and all the text grows.
 4. Press Ctrl+Z: each press takes back one change, in turn, the source byte for byte.
@@ -295,7 +297,8 @@ Open **Balanced columns**.
    text goes into the first cell.
 4. Open **Counters**, click in the caption `Depths at the weir.` after `Depths ` and press Enter:
    the figure ends there and `at the weir.` follows it as a paragraph. Undo and press Shift+Enter
-   instead: the caption keeps one paragraph, `\newline` breaking its line.
+   instead: the caption keeps one paragraph, `\newline` breaking its line. Undo, select all of the
+   caption and press Enter: its text goes and an empty paragraph after the figure takes the caret.
 5. Open **Text in a frame**, click in the headline and Shift+click in the article: the selection
    stays in the headline, reaching its end toward the article, as a selection never spans two
    stories, and nothing is refused.
@@ -470,6 +473,10 @@ Open **Tables**. A `\table` holds `\row`s, a row's cells separated by `|`.
    the text.
 7. Click in “High water at the outer wall” and choose **Center** for **Properties › Paragraph ›
    Alignment**: Source writes `\cell(align:center){…}`, the cell's own option.
+8. Click after `outer wall.` in Table 1's caption, below its rows, and press Enter: an empty
+   paragraph follows the table, as after a figure. Undo. In Table 2's caption, `Boats at the
+   quay.`, above its rows, press Enter: nothing changes, and the status bar says why: no paragraph
+   can stand between a caption and its table. Shift+Enter breaks the caption's line.
 
 Rules: [\table, \row, \cell](LANGUAGE.md#tables), [cells](EDITING.md#containers-and-cells).
 
@@ -529,7 +536,7 @@ Open **Counters**.
 
 1. Figures read `Figure 1.1`, restarting at each chapter (`reset-at: \heading(level: 1)`);
    plates, `\figure(kind: plate)`, count apart as `Plate I`, `Plate II`. The two lists at the top
-   are `\contents(\figure(kind: plate))` and `\contents(\figure)`.
+   are `\contents(\figure(kind: plate), …)` and `\contents(\figure, …)`.
 2. Click in the item **Compare it with last week's.**: **Properties** shows **List**. Type `roman`
    in **Numbering** and press Enter: Source writes `numbering: roman` in the `\list` header and
    the items read i., ii., iii.
@@ -1154,9 +1161,8 @@ Open **Facing pages**: `\document(binding: left)` gives every page a side, page 
    marked **opens** and, as `first: []` asks, has no folio.
 3. In Source delete the line `\heading{Spreads}`: the second chapter runs on from page 1
    and the blank page goes. Undo.
-4. In Source delete `binding: left,`: Problems locates the side decorations and the break to a
-   right page, since without a binding pages have no sides. The margins stay: every page is read as
-   a right page of a left-bound document, `inside` at its left. Undo.
+4. In Source delete `binding: left,`: Problems locates `inside`, `outside` and the side
+   decorations, since without a binding pages have no sides. Undo.
 
 Rules: [binding](LANGUAGE.md#document), [breaks and sides](LANGUAGE.md#breaks-and-sides).
 
@@ -1165,73 +1171,18 @@ Rules: [binding](LANGUAGE.md#document), [breaks and sides](LANGUAGE.md#breaks-an
 Open **Page numbers**: every page counts in page order. The cover is page 1 and shows no number
 (`numbering: none`), the preface counts in roman numerals and the chapter starts again at 1.
 
-1. The chapter's footer, `Page \page-number of \page-count`, reads Page 1 of 2, then Page 2 of 2.
+1. The chapter's folio, `Page \page-number of \page-count`, reads Page 1 of 2, then Page 2 of 2.
    **Pages** marks each page whose label is not its place: *no number*, *ii*.
 2. Click the preface page: **Properties › Page** names its numbering's owner, `front`. Choose
-   **I, II, III** in **Numbering**: Source writes `numbering:upper-roman` there and the footer
+   **I, II, III** in **Numbering**: Source writes `numbering:upper-roman` there and the folio
    reads II. **As before it** removes the option. Undo.
 3. Click a chapter page, choose **Format…** in **Numbering**, type `x-{n}` and press Enter: the
-   footers read Page x-1 of x-2. Type `5` in **Start at**: the chapter counts from x-5. Undo both.
-4. Type at the end of the chapter until it needs a third page: every footer counts 3.
+   folios read Page x-1 of x-2. Type `5` in **Start at**: the chapter counts from x-5. Undo both.
+4. Type at the end of the chapter until it needs a third page: every folio counts 3.
 5. **File → Export…**, **Download PDF proof**: the PDF reader shows the same page labels.
 
 Rules: [\page-number, \page-count](LANGUAGE.md#page-number-page-count),
 [numbering](LANGUAGE.md#numbering-logical-order-and-the-outline).
-
-#### Headers and footers
-
-Open **Page numbers** again. A header and a footer are text in the page's margins
-([LANGUAGE](LANGUAGE.md#headers-and-footers)), written on the document, a paginate or a page.
-
-1. Click a chapter page with nothing selected: **Properties › Header and footer** shows the
-   document's (**For**: Document), empty. Choose `chapter` in **For**: its Footer reads
-   `Page \page-number of \page-count`.
-2. Choose Document, type `The Lower Reach` in **Header** and press Enter: Source writes
-   `header:{The Lower Reach}` into `\document`, and every page shows it centred at the top, the
-   cover too, one Undo step. Choose `chapter`: its Header shows the text greyed, inherited.
-3. Turn on **Different first page**: the chapter's own header splits into **Header, first page**,
-   empty, and **Header, other pages**, which keeps the document's text. Source writes
-   `header:(first: none, rest: {The Lower Reach})` on the paginate, and the chapter's opening page
-   has no header. Undo twice.
-4. On a new **Blank** document choose **Insert → Page Number**: Source writes
-   `\document(footer: {\page-number})` and the page shows 1 at its foot. **Insert → Header**
-   writes an empty header and puts the keyboard in its field. Undo.
-5. In Source write `\style(for: \footer, align: end)`: the numbers move to the right edge. In a
-   document with a `binding`, `align: outside` puts them at each page's outer edge.
-
-A cover leaves out what the document writes with `\page(cover, header: none, footer: none)` in
-Source. Text is changed in Properties' fields or in Source; it takes no caret on the page. A header
-too tall for its margin is a problem and moves nothing.
-
-#### Title and author
-
-Choose **File → New…** and **Report**: the text opens with `\title{Report title}` and
-`\author{Your name}`, centred, the title twice the size of the text, and 24pt below them the first
-paragraph, not indented ([LANGUAGE](LANGUAGE.md#title-author)).
-
-1. Click in "Report title" and type: the title changes as any text does, one Undo step. It is no
-   heading: the **Outline** lists Background, Findings and Recommendation at level 1.
-2. **File → Export…**, **Download PDF proof**: the PDF reader's document properties give Report title
-   and Your name as its title and author.
-3. Click in "Background" and choose **Insert → Title**: Source writes `\title{}` at the start of the
-   text with the caret in it; type a second title and Undo. In a page's own frame text it opens that
-   frame's text.
-4. Open **Book** from **File → New…**: its first page has the title and author, and every left page
-   after a chapter's first prints the title, `\ref(\title)`, at its head.
-
-#### Dates
-
-Open **Dates** from **File → Examples…**: the letter's dates are today's, the long date in each
-text's language, English, Danish and French, and the minutes' month and the gauge readings' ISO
-date in the formats `\today(format: …)` names ([LANGUAGE](LANGUAGE.md#today)).
-
-1. In Source add `date: "2026-12-14"` to `\document`: every date becomes 14 December 2026, in its
-   language. Undo.
-2. Click after "Dear Ms Ward," and choose **Insert → Date…**: the dialog shows today in each
-   format. **Insert** writes the long date as text, which never changes; Undo.
-3. Choose **Insert → Date…** again, tick **Update when the document opens** and pick the month and
-   year: Source writes `\today(format: "{month} {year}")`, which prints the month the document is
-   opened in.
 
 #### Running heads
 
@@ -1970,8 +1921,8 @@ column is overset. Not implemented: an object at the top or bottom beside footno
 footer rows, split or spanning paragraphs, the baseline grid or balanced columns (refused at the
 object), or written in a footnote or a table's cell (refused at its `anchor`); a table anchored
 at the top or bottom. A margin note moves no text (text yields to it only through its wrap,
-where its box meets a frame's columns); [inside and
-outside](LANGUAGE.md#inside-outside) follow the page's side, without a `binding` a right page's. A margin note takes no caption and no `align`; one
+where its box meets a frame's columns); with no `binding` outside is the right margin and inside
+the left, with one they follow the page's side. A margin note takes no caption and no `align`; one
 written last in its text, which has no line to stand beside, takes its own line and is listed
 (3107).
 
@@ -2361,16 +2312,18 @@ stand in where they are, their own bytes boxed in red, and the rest of the page 
 2. Choose **File → Export…**, **Download PDF proof**: it says "This document has 2 problems.",
    each with **Show in Source**. **Show problems** opens the list; **Export anyway** writes the
    PDF as the page composes, with no mark.
-3. In Source delete `\hilight{` and its `}`, and type `}` after "inland markets": the problems
+3. Triple-click "The harbour opens at six", press Delete, then Enter on the empty line: the status
+   bar says the text next to it has a problem, the `\emph` left open, and nothing changes. Undo.
+4. In Source delete `\hilight{` and its `}`, and type `}` after "inland markets": the problems
    go, and Export no longer asks.
-4. Change `size: a6` in the paginate to `size: a9`: Problems locates the name, and the pages take
+5. Change `size: a6` in the paginate to `size: a9`: Problems locates the name, and the pages take
    the default size. Undo.
-5. After the paginate write `\page(width: 4in, height: 3in){\ellipse(x: 1in, y: 1in, width: 2in,
+6. After the paginate write `\page(width: 4in, height: 3in){\ellipse(x: 1in, y: 1in, width: 2in,
    fill: black)}`: the ellipse has no height, so a small red square stands in at its place. Add
    `height: 1in` and the ellipse is drawn. Write `\image("images/gull.png", x: 1in, y: 1in,
    width: 1in)` in that page instead: no such file is in the project, so it stands in the same
    way, and **File → Dependencies…** lists it as missing with **Supply file…**.
-6. Give the heading an id, `\heading(log-title)`, and type `See \ref(log-title).` at a
+7. Give the heading an id, `\heading(log-title)`, and type `See \ref(log-title).` at a
    paragraph's end: the heading has no number, so the reference reads `?`, and its mark offers
    **Number this one**, **Number all level 1 headings** and **Show its title instead**.
 

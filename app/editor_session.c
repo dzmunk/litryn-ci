@@ -456,7 +456,7 @@ static litryn_result typed_prepare(litryn_editor_session *s, const litryn_source
         return r;
     }
     /* Formatting a deletion took away, written again around the typed text
-     * (litryn_live_keep_style): the text stands between its headers and closers, and the run goes
+     * (litryn_live_typing_style): the text stands between its headers and closers, and the run goes
      * on inside them. */
     size_t open = 0, close = 0;
     litryn_live_kept_spelling(s->live, &open, &close);
@@ -1439,7 +1439,6 @@ static bool book_admits(litryn_editor_command_kind kind)
         case LITRYN_EDITOR_STORY_COMPOSITION:
         case LITRYN_EDITOR_STORY_STYLE:
         case LITRYN_EDITOR_PAGE_NUMBERING:
-        case LITRYN_EDITOR_MARGIN_TEXT:
         case LITRYN_EDITOR_COUNTER_STYLE:
         case LITRYN_EDITOR_FRAME_GEOMETRY:
         case LITRYN_EDITOR_FRAME_PROPERTIES:
@@ -1605,7 +1604,6 @@ static bool book_target_elsewhere(litryn_editor_session *s, const litryn_editor_
             by_text = BOOK_FRAMES;
             break;
         case LITRYN_EDITOR_PAGE_NUMBERING:
-        case LITRYN_EDITOR_MARGIN_TEXT:
             by_key = BOOK_PAGES | BOOK_SEQUENCES;
             break;
         case LITRYN_EDITOR_FLOW_SET:
@@ -1659,14 +1657,12 @@ static bool book_target_elsewhere(litryn_editor_session *s, const litryn_editor_
             }
         }
     }
-    /* A new page copies its reference page's decorations, header and footer as written: another
-     * file's refuse. */
+    /* A new page copies its reference page's decorations as written: another file's refuse. */
     for (size_t i = 0; c->kind == LITRYN_EDITOR_PAGE_CREATE && i < v.page_count; ++i)
     {
         elsewhere |= named(v.pages[i].id, text, text_length) &&
-                     (v.pages[i].decorations_origin.source_entry ||
-                      v.pages[i].margin_text_origins[0].source_entry ||
-                      v.pages[i].margin_text_origins[1].source_entry);
+                     v.pages[i].decorations_origin.length &&
+                     v.pages[i].decorations_origin.source_entry;
     }
     /* A label by its declaration: its references in any file follow it (a book transaction). */
     if (c->kind == LITRYN_EDITOR_LABEL_RENAME && key_length)
@@ -1991,9 +1987,11 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
         /* Typing straight after a typed deletion took formatting away, the caret unmoved (the
          * same run, nothing else since), writes that formatting around the text (EDITING
          * "Inside fixed formatting"). */
-        litryn_live_keep_style(
-            s->live, s->typed && s->typing == s->typing_run && s->typing_deleted &&
-                         litryn_source_history_get(s->history).content == s->typing_content);
+        litryn_live_typing_style(s->live,
+                                 s->typed && s->typing == s->typing_run && s->typing_deleted &&
+                                     litryn_source_history_get(s->history).content ==
+                                         s->typing_content,
+                                 c->formats);
         receipt.status = litryn_live_edit(s->live, c->target, c->action, c->text, c->length,
                                           &receipt.update, &work);
         size_t start = 0, length = 0, from = 0, to = 0;
@@ -2078,10 +2076,6 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
     else if (c->kind == LITRYN_EDITOR_PAGE_NUMBERING)
     {
         receipt.status = litryn_editor_session_page_numbering_command(s, c, &receipt.update);
-    }
-    else if (c->kind == LITRYN_EDITOR_MARGIN_TEXT)
-    {
-        receipt.status = litryn_editor_session_margin_text_command(s, c, &receipt.update);
     }
     else if (c->kind == LITRYN_EDITOR_COUNTER_STYLE)
     {

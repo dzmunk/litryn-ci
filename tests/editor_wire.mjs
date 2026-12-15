@@ -355,13 +355,12 @@ const graphFixture = () => {
 // start each a numerator and a denominator (zero over one: none); then the size a page writing
 // none takes, width and height the same (A4 by default).
 // Then the paper's colour: unset, 0, no name (80 bytes). Then the
-// counts of artworks' inputs and of the values uses give them, zero, and their records. Then the
-// headers and footers written: a zero count for none.
+// counts of artworks' inputs and of the values uses give them, zero, and their records.
 const A4 = [1050n, 127n, 1485n, 127n];
 const gridTail = (increment = [0n, 1n], start = [0n, 1n], inputs = Buffer.alloc(16), size = A4) => {
     const tail = Buffer.alloc(32 + 32 + 80);
     [...increment, ...start, ...size].forEach((word, k) => tail.writeBigUInt64BE(word, k * 8));
-    return Buffer.concat([tail, inputs, Buffer.alloc(8)]);
+    return Buffer.concat([tail, inputs]);
 };
 const graphResponse = (old, placed = false, grid = gridTail()) => {
     const graph = old.length
@@ -2656,7 +2655,7 @@ for (const [at, v] of [
     const refused = fixture();
     refused.writeBigUInt64BE(3n, 8);
     refused.writeBigUInt64BE(1n, 5 * 8);
-    const names = ['cell-boundary', 'profile', 'source'];
+    const names = ['cell-boundary', 'profile', 'source', 'caption', 'problem'];
     for (const [index, name] of names.entries()) {
         refused.writeBigUInt64BE(BigInt(index + 1), 205 * 8);
         assert.equal(decodeResponse(refused, { protocol: 35, op: 3 }).editRefusal, name);
@@ -2665,7 +2664,7 @@ for (const [at, v] of [
     assert.equal(decodeResponse(refused, { protocol: 35, op: 3 }).editRefusal, null);
     for (const [status, value] of [
         [0n, 1n],
-        [1n, 4n],
+        [1n, 6n],
     ]) {
         const bad = fixture();
         bad.writeBigUInt64BE(3n, 8);

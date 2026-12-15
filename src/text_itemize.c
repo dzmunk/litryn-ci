@@ -1415,15 +1415,6 @@ static litryn_result end_paragraph(builder *b)
         b->pending_break = b->taken_break ? b->taken_break : b->pending_break;
         return LITRYN_OK;
     }
-    if (p->paragraph_composition.placement == LITRYN_COMPOSITION_PLACE_PARTS)
-    {
-        /* Left, centre and right parts between tabs start at the start (LANGUAGE "Headers and
-         * footers"). */
-        const unsigned char *text = (const unsigned char *)r->bytes.data + p->logical_start;
-        p->paragraph_composition.placement = memchr(text, '\t', p->logical_length)
-                                                 ? LITRYN_COMPOSITION_PLACE_START
-                                                 : LITRYN_COMPOSITION_PLACE_CENTER;
-    }
     return chunk_close(b);
 }
 

@@ -193,10 +193,7 @@ typedef enum litryn_typography_outcome
     LITRYN_TYPOGRAPHY_NOTE_BOX,
     /* An object at the top or bottom of its column written in a table's cell, which is not
      * implemented: it stands at its anchor line (LANGUAGE "Where blocks stand"). */
-    LITRYN_TYPOGRAPHY_ANCHOR_CELL_SITE,
-    /* `align: outside` or `inside` in running text, which is not implemented: it stands at the
-     * start (LANGUAGE "Inside and outside"). At the value. */
-    LITRYN_TYPOGRAPHY_ALIGN_SPINE
+    LITRYN_TYPOGRAPHY_ANCHOR_CELL_SITE
 } litryn_typography_outcome;
 
 typedef struct litryn_typography_baseline
@@ -206,9 +203,6 @@ typedef struct litryn_typography_baseline
     litryn_quantity_length font_size; /* Positive absolute Length, em == 0. */
     const char *language;
     size_t language_length;
-    /* The date given to the composition, which \\today prints where the document's `date:` is
-     * not written (LANGUAGE "\\today"): year * 10000 + month * 100 + day, zero for none. */
-    litryn_u32 date;
     litryn_typography_weight weight;
     litryn_typography_style style;
     litryn_u32 decoration;
@@ -471,9 +465,6 @@ typedef enum litryn_typography_semantic
     LITRYN_TYPOGRAPHY_SEMANTIC_CAPTION,
     LITRYN_TYPOGRAPHY_SEMANTIC_LINK,
     LITRYN_TYPOGRAPHY_SEMANTIC_QUOTE,
-    LITRYN_TYPOGRAPHY_SEMANTIC_TITLE, /* A \\title, never a heading (LANGUAGE "\\title, \\author").
-                                       */
-    LITRYN_TYPOGRAPHY_SEMANTIC_AUTHOR,
     /* A footnote's body, set at the foot of its reference's column, and its mark in the text:
      * layout pairs them by the \\footnote both contexts own. */
     LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE,
@@ -637,9 +628,6 @@ typedef struct litryn_typography_context
     bool unindent_next;
     /* A figure or a footnote's body: what follows it follows what came before it (LANGUAGE §4). */
     bool passed_over;
-    /* A \\title's or \\author's scope whose space after is its built-in look's: the last of a
-     * title block, which the paragraph after it does not continue, has 24pt after it (layout). */
-    bool title_after;
     /* A paragraph scope whose own options or styles set its first indent, which is then its
      * paragraphs' own even directly after such an element. */
     bool first_indent_own;
@@ -812,15 +800,6 @@ typedef struct litryn_typography_table_place
 
 litryn_typography_table_place litryn_typography_context_table(const litryn_typography_result *,
                                                               const litryn_typography_context *);
-/* The context of a story's text as a whole, the document's style and the story's text style over
- * the defaults: the outermost below the root around context `first`, its first paragraph's, else
- * the root. */
-const litryn_typography_context *litryn_typography_body_context(const litryn_typography_result *,
-                                                                size_t first);
-/* Whether a paragraph in context `at` ends a title block whose look gives its space after, 24pt
- * (LANGUAGE "Built-in looks"): its paragraph scope a \\title or \\author with `title_after`, and
- * the next paragraph's, in context `next` (zero for none), neither. */
-bool litryn_typography_title_end(const litryn_typography_result *, size_t at, size_t next);
 litryn_result litryn_typography_get_fragment(const litryn_typography_result *result, size_t index,
                                              litryn_typography_fragment *out);
 litryn_result litryn_typography_get_text(const litryn_typography_result *result,

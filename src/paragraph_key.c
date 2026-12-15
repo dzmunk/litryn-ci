@@ -280,7 +280,7 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
     {
         N(composition->optimized);
         N(composition->justify);
-        N((litryn_u64)composition->placement | (composition->left_page ? 8u : 0u));
+        N(composition->placement);
         N(composition->hyphenation);
         N(composition->direction);
         /* Its `protrusion-amounts` table, whole, where it has one; a key without one is as it

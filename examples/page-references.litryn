@@ -19,7 +19,7 @@ This guide walks the river from the weir to the sea. The weir is described on pa
 The guide has \page-count pages, from page \ref(guide) to \link(map){the map} on page \ref(map), whose
 key is on page \ref(key-text).
 
-\contents(depth: 1)
+\contents(depth: 1, page-numbers: true)
 
 \heading(weir){The weir}
 

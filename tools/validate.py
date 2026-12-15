@@ -682,7 +682,6 @@ FORMAT_GENERATED = {
     "src/problem_text.h",
     "app/command_options.h",
     "cli/starter_catalogue.h",
-    "src/date_names.c",
 }
 
 
@@ -783,6 +782,7 @@ DISPLAY_CONSUMERS = {
     "font_catalogue.h",
     "live_session.c",
     "live_session_format.c",
+    "live_session_typing.c",
     "live_session_internal.h",
     "editor_worker.c",
     "forward_targets.c",
@@ -1080,8 +1080,6 @@ def module_check() -> None:
         ROOT / "src/space_kind.h",
         # Integer trigonometry, a leaf: a slant's exact tangent, resolved once with its angle.
         ROOT / "src/affine.h",
-        # Dates, a leaf: \\today's text in its context's language.
-        ROOT / "src/date_names.h",
         ROOT / "include/litryn/vector.h",
         # The builder's parts share its private state and their calls into each other.
         ROOT / "src/typography_internal.h",
@@ -2353,8 +2351,6 @@ def module_check() -> None:
             "pdf.h",
             # A placed SVG: its natural size and refusals, read whole, as a PDF's page is.
             "svg.h",
-            # The document's `date:`, read as \\today reads it.
-            "date_names.h",
         },
         "publishing_plans.c": {
             "publishing_internal.h",
@@ -2456,11 +2452,6 @@ def module_check() -> None:
         "held_text.c": {"held_text.h"},
         "counter_format.h": set(),
         "counter_format.c": {"counter_format.h"},
-        # Dates as \\today prints them (LANGUAGE "\\today"), a leaf: the graph reads `date:`, typography
-        # writes a date, the hosts give one; its names are generated (tools/date_names.mjs).
-        "date_names.h": set(),
-        "date_text.c": {"date_names.h"},
-        "date_names.c": {"date_names.h"},
         # Maths notation (LANGUAGE §12), a leaf on the caller's allocator: the graph refuses
         # where maths stands and shaping lays its atoms out.
         "math_parse.h": {"litryn/allocator.h", "litryn/types.h"},
