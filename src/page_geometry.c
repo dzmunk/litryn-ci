@@ -814,7 +814,8 @@ static bool node_placed(const litryn_publishing_view *m, size_t node, size_t pag
         !m->placements[t->object].use)
     {
         const unsigned class_bit = (p->occurrence == 1 ? 0u : 3u) + p->side;
-        return ((t->on >> class_bit) & 1u) && (t->owner == p->owner || t->owner == p->decorated);
+        return ((t->on >> class_bit) & 1u) &&
+               (t->owner == p->owner || (t->owner == p->decorated && !t->margin_text));
     }
     return m->owners[t->owner].kind == LITRYN_PUBLISHING_OWNER_PAGE &&
            !strcmp(m->owners[t->owner].id, p->id);
@@ -951,10 +952,10 @@ static litryn_result wrap_block(wrap_reader *w, const litryn_publishing_wrap *wr
         if (keep == LITRYN_PUBLISHING_WRAP_TOWARDS_SPINE ||
             keep == LITRYN_PUBLISHING_WRAP_AWAY_FROM_SPINE)
         {
-            /* A right page's spine is on its left. */
+            /* A right page's spine is on its left, and a page without a side is read as one. */
             const bool towards = keep == LITRYN_PUBLISHING_WRAP_TOWARDS_SPINE;
-            keep = (side == LITRYN_PUBLISHING_SIDE_RIGHT) == towards ? LITRYN_PUBLISHING_WRAP_LEFT
-                                                                     : LITRYN_PUBLISHING_WRAP_RIGHT;
+            keep = (side != LITRYN_PUBLISHING_SIDE_LEFT) == towards ? LITRYN_PUBLISHING_WRAP_LEFT
+                                                                    : LITRYN_PUBLISHING_WRAP_RIGHT;
         }
         if (keep == LITRYN_PUBLISHING_WRAP_BOTH)
         {
@@ -1537,8 +1538,8 @@ litryn_result litryn_publishing_wrap_outlines(const litryn_publishing *p, size_t
             keep == LITRYN_PUBLISHING_WRAP_AWAY_FROM_SPINE)
         {
             const bool towards = keep == LITRYN_PUBLISHING_WRAP_TOWARDS_SPINE;
-            keep = (side == LITRYN_PUBLISHING_SIDE_RIGHT) == towards ? LITRYN_PUBLISHING_WRAP_LEFT
-                                                                     : LITRYN_PUBLISHING_WRAP_RIGHT;
+            keep = (side != LITRYN_PUBLISHING_SIDE_LEFT) == towards ? LITRYN_PUBLISHING_WRAP_LEFT
+                                                                    : LITRYN_PUBLISHING_WRAP_RIGHT;
         }
         else if (keep == LITRYN_PUBLISHING_WRAP_LARGEST)
         {

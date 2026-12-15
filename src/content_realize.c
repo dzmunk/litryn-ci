@@ -391,6 +391,20 @@ static litryn_result generated_shape_text(builder *b, const frame *f,
     return status;
 }
 
+/* Whether a contents of shape `f` lists `e`, and something of it to list. */
+static bool contents_lists(const litryn_typography_shape *f, const litryn_semantic_entry *e)
+{
+    const bool tables = f->contents_of == LITRYN_TYPOGRAPHY_CONTENTS_TABLES;
+    const bool figures = f->contents_of == LITRYN_TYPOGRAPHY_CONTENTS_FIGURES;
+    const litryn_semantic_kind listed = tables    ? LITRYN_SEMANTIC_TABLE
+                                        : figures ? LITRYN_SEMANTIC_FIGURE
+                                                  : LITRYN_SEMANTIC_HEADING;
+    return e->kind == listed && e->reading && e->listed && (e->number[0] || e->title[0]) &&
+           (!figures ||
+            (e->numbered && !strcmp(e->figure_kind, f->contents_kind ? f->contents_kind : ""))) &&
+           (tables || figures || e->level <= f->contents_depth);
+}
+
 /* One generated paragraph per reading-order heading, or table, in logical order. Non-reading
  * stories take no contents entry; the bytes are copied index text, never markup. */
 static litryn_result generated_contents(builder *b, const frame *f,
@@ -400,32 +414,47 @@ static litryn_result generated_contents(builder *b, const frame *f,
         b->type_request.semantics ? b->type_request.semantics
                                   : litryn_publishing_semantics(b->type_request.publishing);
     const litryn_semantic_entry *entries = index->entries.data;
-    const litryn_typography_fragment fragment = {.owner = generated_owner(occurrence),
-                                                 .text = litryn_authored_handle_null(),
-                                                 .context = f->context};
+    const litryn_typography_fragment whole = {.owner = generated_owner(occurrence),
+                                              .text = litryn_authored_handle_null(),
+                                              .context = f->context};
+    /* Headings' entries indent from the first level listed. */
+    const bool levels = f->shape.contents_of == LITRYN_TYPOGRAPHY_CONTENTS_HEADINGS;
+    unsigned first = 0;
+    TRY(charge(b, LITRYN_FLOW_LIMIT_VISITS, levels ? index->entries.length : 0));
+    for (size_t i = 0; levels && i < index->entries.length; ++i)
+    {
+        if (contents_lists(&f->shape, &entries[i]) && (!first || entries[i].level < first))
+        {
+            first = entries[i].level;
+        }
+    }
+    size_t contexts[7] = {0}; /* Each level's, made where first listed; zero, the root's, none. */
     for (size_t i = 0; i < index->entries.length; ++i)
     {
         TRY(charge(b, LITRYN_FLOW_LIMIT_VISITS, 1));
         const litryn_semantic_entry *e = &entries[i];
-        const bool tables = f->shape.contents_of == LITRYN_TYPOGRAPHY_CONTENTS_TABLES;
-        const bool figures = f->shape.contents_of == LITRYN_TYPOGRAPHY_CONTENTS_FIGURES;
-        const litryn_semantic_kind listed = tables    ? LITRYN_SEMANTIC_TABLE
-                                            : figures ? LITRYN_SEMANTIC_FIGURE
-                                                      : LITRYN_SEMANTIC_HEADING;
-        if (e->kind != listed || !e->reading || !e->listed ||
-            (figures &&
-             (!e->numbered ||
-              strcmp(e->figure_kind, f->shape.contents_kind ? f->shape.contents_kind : ""))) ||
-            (!tables && !figures && e->level > f->shape.contents_depth))
+        if (!contents_lists(&f->shape, e))
         {
             continue;
         }
+        litryn_typography_fragment fragment = whole;
+        if (levels && e->level < sizeof(contexts) / sizeof(*contexts))
+        {
+            if (!contexts[e->level])
+            {
+                TRY(litryn_typography_contents_entry(
+                    &b->typography, f->authored ? f->node : litryn_authored_handle_null(),
+                    f->context, &f->shape, e->level, e->level - first, &contexts[e->level]));
+                if (b->typography.resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
+                {
+                    return LITRYN_OK;
+                }
+            }
+            fragment.context = contexts[e->level];
+            TRY(litryn_text_flow_context(&b->flow, fragment.context));
+        }
         const size_t title = strlen(e->number) + (e->number[0] ? 1 : 0);
         const size_t n = title + strlen(e->title);
-        if (!n)
-        {
-            continue; /* An empty title has nothing to list. */
-        }
         /* The line, its number then its title, after the builder's generated text, which it
          * leaves as it found it. */
         litryn_vector *text = &b->typography.generated;
@@ -480,8 +509,9 @@ static litryn_result set_paragraph(builder *b, litryn_text_paragraph *p,
     return LITRYN_OK;
 }
 
-/* The paragraph `back` from the last keeps with the one after it, if it is at `first` or later. */
-static litryn_result keep_with_next(builder *b, size_t back, size_t first)
+/* The paragraph `back` from the last keeps with the one after it, if it is at `first` or later,
+ * with its own space after when `spaced`. */
+static litryn_result keep_with_next(builder *b, size_t back, size_t first, bool spaced)
 {
     if (b->flow.result->paragraphs.length >= back + first)
     {
@@ -491,6 +521,12 @@ static litryn_result keep_with_next(builder *b, size_t back, size_t first)
         litryn_publishing_paragraph kept = *p->paragraph_defaults;
         kept.keep_with_next = 1;
         kept.specified |= 1u << LITRYN_PUBLISHING_KEEP_WITH_NEXT;
+        if (!spaced)
+        {
+            kept.lengths[LITRYN_PUBLISHING_SPACE_AFTER] =
+                (litryn_quantity_length){.absolute = {0, 1, false}, .em = {0, 1, false}};
+            kept.specified |= 1u << LITRYN_PUBLISHING_SPACE_AFTER;
+        }
         return set_paragraph(b, p, &kept);
     }
     return LITRYN_OK;
@@ -988,7 +1024,7 @@ static litryn_result enter(builder *b, frame *f)
         object_spans(b, f->shape.object_span);
         if (f->shape.figure_keep)
         {
-            TRY(keep_with_next(b, 1, 0));
+            TRY(keep_with_next(b, 1, 0, false));
         }
     }
     else if (f->shape.figure_visual && b->late.pending)
@@ -1005,7 +1041,7 @@ static litryn_result enter(builder *b, frame *f)
             late->object_clip, late->object_place, late->object_nudged ? late->object_nudge : NULL,
             &late->object_wrap));
         object_spans(b, late->object_span);
-        TRY(keep_with_next(b, 2, b->late.first));
+        TRY(keep_with_next(b, 2, b->late.first, true));
     }
     else if (f->shape.contents_of)
     {

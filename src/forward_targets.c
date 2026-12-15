@@ -449,11 +449,13 @@ static bool holds(litryn_authored_origin outer, litryn_authored_origin inner)
            inner.start - outer.start + inner.length <= outer.length;
 }
 
-/* A transparent scope whose body holds paragraphs of its text owner's flow: a \block or a \quote
- * (an inline body holds no blank line, LANGUAGE §12). */
+/* A transparent scope whose body holds paragraphs of its text owner's flow: a \block, a \quote,
+ * a \title or an \author (an inline body holds no blank line, LANGUAGE §12). */
 static bool flow_scope_name(const char *name, size_t length)
 {
-    return length == 5 && (!memcmp(name, "block", 5) || !memcmp(name, "quote", 5));
+    return (length == 5 && (!memcmp(name, "block", 5) || !memcmp(name, "quote", 5) ||
+                            !memcmp(name, "title", 5))) ||
+           (length == 6 && !memcmp(name, "author", 6));
 }
 
 /* The Content that owns `marker` among `content` and the bodies of \block calls standing in its

@@ -1202,8 +1202,8 @@ litryn_result litryn_publish_collector_color(void *user, litryn_authored_handle 
     {
         TRY(litryn_publish_paper_paint(c->model->paper_set, c->model->paper_rgb, spelled, rgb, ink,
                                        found));
-        /* An input given a built-in colour reads as that colour's name. */
-        *found = *found || litryn_color_builtin(spelled, rgb, ink);
+        /* The release's, below every declaration; an input given one reads as its name. */
+        *found = *found || litryn_color_release(spelled, rgb, ink);
         return LITRYN_OK;
     }
     TRY(litryn_publish_value_resolve(c, at));
@@ -2115,7 +2115,7 @@ bool litryn_publish_geometry(const litryn_publishing_frame *f)
                                f->lengths[LITRYN_PUBLISHING_INSET], zero, 1);
 }
 
-/* `area:` (LANGUAGE §5): `page`, `bleed` or `margins`, a box of the page the leaf is on. */
+/* `area:` (LANGUAGE §5): a box of the page the leaf is on, by name. */
 static litryn_result area_kind(collector *c, litryn_authored_handle h, unsigned char *kind)
 {
     litryn_authored_origin spelled;
@@ -2130,12 +2130,32 @@ static litryn_result area_kind(collector *c, litryn_authored_handle h, unsigned 
     *kind = !strcmp(named, "page")      ? LITRYN_PUBLISHING_AREA_PAGE
             : !strcmp(named, "bleed")   ? LITRYN_PUBLISHING_AREA_BLEED
             : !strcmp(named, "margins") ? LITRYN_PUBLISHING_AREA_MARGINS
+            : !strcmp(named, "header")  ? LITRYN_PUBLISHING_AREA_HEADER
+            : !strcmp(named, "footer")  ? LITRYN_PUBLISHING_AREA_FOOTER
                                         : LITRYN_PUBLISHING_AREA_NONE;
     return *kind ? LITRYN_OK : hinted(c, spelled, LITRYN_PUBLISHING_HINT_AREA);
 }
 
+/* Two thirds of a margin, exactly. */
+static bool two_thirds(litryn_quantity_length margin, litryn_quantity_length *out)
+{
+    const litryn_quantity whole = {.kind = LITRYN_QUANTITY_LENGTH, .as.length = margin};
+    litryn_quantity share, part;
+    litryn_quantity_outcome outcome;
+    if (litryn_quantity_scalar(2, 3, false, &outcome, &share) != LITRYN_OK ||
+        litryn_quantity_binary(whole, share, LITRYN_AUTHORED_OPERATOR_MULTIPLY, &outcome, &part) !=
+            LITRYN_OK ||
+        outcome != LITRYN_QUANTITY_EVALUATED)
+    {
+        return false;
+    }
+    *out = part.as.length;
+    return true;
+}
+
 /* x, y, width and height of that box, exactly: the page's trim, the trim grown by its bleed on
- * each edge (top, right, bottom, left), or the trim less its margins. */
+ * each edge (top, right, bottom, left), the trim less its margins, or the part of its top or
+ * bottom margin a header or footer stands in. */
 bool litryn_publish_area_rect(unsigned char kind, litryn_quantity_length width,
                               litryn_quantity_length height, const litryn_quantity_length bleed[4],
                               const litryn_quantity_length margins[4],
@@ -2163,13 +2183,25 @@ bool litryn_publish_area_rect(unsigned char kind, litryn_quantity_length width,
                litryn_publish_difference(height, out_edge[0], &out[3]) &&
                litryn_publish_difference(out[3], out_edge[2], &out[3]);
     }
-    if (kind == LITRYN_PUBLISHING_AREA_MARGINS)
+    if (litryn_publish_area_in_margins(kind))
     {
         out[0] = margins[3];
+        if (!litryn_publish_difference(width, margins[3], &out[2]) ||
+            !litryn_publish_difference(out[2], margins[1], &out[2]))
+        {
+            return false;
+        }
+        if (kind == LITRYN_PUBLISHING_AREA_HEADER)
+        {
+            return two_thirds(margins[0], &out[3]);
+        }
+        if (kind == LITRYN_PUBLISHING_AREA_FOOTER)
+        {
+            return two_thirds(margins[2], &out[3]) &&
+                   litryn_publish_difference(height, out[3], &out[1]);
+        }
         out[1] = margins[0];
-        return litryn_publish_difference(width, margins[3], &out[2]) &&
-               litryn_publish_difference(out[2], margins[1], &out[2]) &&
-               litryn_publish_difference(height, margins[0], &out[3]) &&
+        return litryn_publish_difference(height, margins[0], &out[3]) &&
                litryn_publish_difference(out[3], margins[2], &out[3]);
     }
     return kind == LITRYN_PUBLISHING_AREA_PAGE;
@@ -2194,7 +2226,7 @@ litryn_result litryn_publish_area_geometry(collector *c, litryn_authored_handle 
     /* Where the side decides the box, a page's top-level leaf takes it once page order gives the
      * side (expand); in a group it would move the group's bounds, so there it refuses. */
     if (c->box.valid && c->tree_depth &&
-        ((*kind == LITRYN_PUBLISHING_AREA_MARGINS && c->box.sided) ||
+        ((litryn_publish_area_in_margins(*kind) && c->box.sided) ||
          (*kind == LITRYN_PUBLISHING_AREA_BLEED && c->box.sided_bleed)))
     {
         return hinted(c, spelled, LITRYN_PUBLISHING_HINT_AREA);
@@ -2374,19 +2406,48 @@ void litryn_publish_outline_to(const litryn_publishing_outline_fields *o,
     memcpy(f->path_origins, o->path_origins, sizeof(f->path_origins));
 }
 
+/* A frame's `vertical-align:`, where its composed text stands in its box: a word, its bytes at
+ * `spelled`. A shape's room changes with height, so its lines stay where composition set them. */
+litryn_result litryn_publish_vertical_align(collector *c, litryn_authored_handle value, bool shaped,
+                                            unsigned char *out, litryn_authored_origin *spelled)
+{
+    static const char *const aligns[] = {"top", "center", "bottom", "justify"};
+    TRY(litryn_publish_whole(c, value, spelled));
+    litryn_authored_node_info n;
+    TRY(node(c, value, &n));
+    const char *word = "";
+    if (n.kind == LITRYN_AUTHORED_SYMBOL)
+    {
+        TRY(litryn_publish_name(c, value, &word));
+    }
+    size_t chosen = 4;
+    for (size_t j = 0; j < 4 && chosen == 4; ++j)
+    {
+        chosen = !strcmp(word, aligns[j]) ? j : chosen;
+    }
+    if (chosen == 4 || (chosen && shaped))
+    {
+        return hinted(c, *spelled, LITRYN_PUBLISHING_HINT_FRAME_ALIGN);
+    }
+    *out = (unsigned char)chosen;
+    return LITRYN_OK;
+}
+
 litryn_result litryn_publish_furniture_record(collector *c, litryn_authored_handle h,
                                               litryn_publishing_furniture *out)
 {
-    const char *const names[] = {
-        "*id",        "x",           "y",          "width",    "height", "body",      "style",
-        "area",       "fill",        "stroke",     "corner",   "shape",  "along",     "path-side",
-        "path-align", "path-effect", "path-start", "path-end", "grow",   "text-style"};
-    litryn_authored_handle v[20];
+    const char *const names[] = {"*id",           "x",         "y",          "width",
+                                 "height",        "body",      "style",      "area",
+                                 "fill",          "stroke",    "corner",     "shape",
+                                 "along",         "path-side", "path-align", "path-effect",
+                                 "path-start",    "path-end",  "grow",       "text-style",
+                                 "vertical-align"};
+    litryn_authored_handle v[21];
     const litryn_authored_origin spelled = c->report.origin;
-    TRY(litryn_publish_fields(c, h, names, 20, 0, v));
+    TRY(litryn_publish_fields(c, h, names, 21, 0, v));
     litryn_u64 styled = 0;
-    size_t library[3], objects[20];
-    TRY(litryn_publish_object_style(c, h, "frame", names, 20, 6, v, &styled, library, objects));
+    size_t library[3], objects[21];
+    TRY(litryn_publish_object_style(c, h, "frame", names, 21, 6, v, &styled, library, objects));
     /* An artwork's frame is composed afresh for each place it is used: it is not auto-sized, so
      * `grow` and an omitted width or height refuse. */
     if (litryn_authored_handle_is_valid(v[18]))
@@ -2414,6 +2475,12 @@ litryn_result litryn_publish_furniture_record(collector *c, litryn_authored_hand
                                               : LITRYN_PUBLISHING_HINT_FRAME_SHAPE);
             }
         }
+    }
+    if (along && litryn_authored_handle_is_valid(v[20]))
+    {
+        litryn_authored_origin at;
+        TRY(litryn_publish_field_binding(c, h, names[20], &at, &at));
+        return hinted(c, at, LITRYN_PUBLISHING_HINT_FRAME_ALONG);
     }
     /* x and y default to 0 (LANGUAGE §12); a rectangle's size is required. */
     for (size_t i = 3; !shaped && i < 5 && !litryn_authored_handle_is_valid(v[7]); ++i)
@@ -2459,6 +2526,11 @@ litryn_result litryn_publish_furniture_record(collector *c, litryn_authored_hand
             .id = "", .text_style = "", .wrapper_style = "", .body = v[5]};
         TRY(litryn_publish_text_wrapper(c, &wrapped));
         item.text_body = wrapped.text_body;
+    }
+    if (litryn_authored_handle_is_valid(v[20]))
+    {
+        TRY(litryn_publish_vertical_align(c, v[20], shaped, &item.vertical_align,
+                                          &item.align_value));
     }
     item.text_style = v[19];
     if (litryn_authored_handle_is_valid(v[19]))
@@ -2893,6 +2965,11 @@ litryn_result litryn_publish_bound_kind(collector *c, const char *as, litryn_aut
     }
     size_t named;
     TRY(litryn_publish_value_named(c, as, &named));
+    if (named == SIZE_MAX && litryn_color_release(as, NULL, NULL))
+    {
+        *kind = LITRYN_PUBLISHING_INPUT_COLOR;
+        return LITRYN_OK;
+    }
     if (named == SIZE_MAX && (words || !strcmp(as, "none")) && as[0] != '#' && !strchr(as, '.'))
     {
         *kind = LITRYN_PUBLISHING_INPUT_CHOICE;
@@ -3607,10 +3684,11 @@ static bool same_paper(const litryn_publishing_page *p, const litryn_publishing_
 litryn_result litryn_publish_page_record(collector *c, litryn_authored_handle h,
                                          const litryn_publishing_sequence *flow, size_t index)
 {
-    const char *const names[] = {"*id",         "size", "width", "height",    "margin", "bleed",
-                                 "decorations", "x",    "y",     "numbering", "start"};
-    litryn_authored_handle v[11];
-    TRY(litryn_publish_fields(c, h, names, 11, 0, v));
+    const char *const names[] = {"*id",   "size",        "width", "height", "margin",
+                                 "bleed", "decorations", "x",     "y",      "numbering",
+                                 "start", "header",      "footer"};
+    litryn_authored_handle v[13];
+    TRY(litryn_publish_fields(c, h, names, 13, 0, v));
     /* Where a page stands is a free spread's to say (LANGUAGE §7). */
     for (size_t i = 7; i < 9 && !c->spread_free; ++i)
     {
@@ -3625,6 +3703,13 @@ litryn_result litryn_publish_page_record(collector *c, litryn_authored_handle h,
     /* A designed page merges over the document's; a page written in a paginate paints the
      * paginate's when it names none (`decorated`), and its own list replaces them. */
     c->inherited_decorations = flow ? litryn_authored_handle_null() : c->document_decorations;
+    /* Its header and footer are its own levels', on any paper (LANGUAGE §7). */
+    for (size_t k = 0; k < 2; ++k)
+    {
+        c->margin_texts[0][k] = c->document_margin_texts[k];
+        c->margin_texts[1][k] = flow ? flow->margin_texts[k] : litryn_authored_handle_null();
+        c->margin_texts[2][k] = v[11 + k];
+    }
     litryn_publishing_page p = {.id = "", .sequence = SIZE_MAX, .decorated = SIZE_MAX};
     const litryn_quantity_length zero = {.absolute = {0, 1, false}, .em = {0, 1, false}};
     const litryn_publishing_sequence defaults = c->producer_defaults;
@@ -3649,6 +3734,14 @@ litryn_result litryn_publish_page_record(collector *c, litryn_authored_handle h,
     {
         TRY(litryn_publish_whole(c, v[6], &p.decorations_origin));
     }
+    for (size_t k = 0; k < 2; ++k)
+    {
+        if (litryn_authored_handle_is_valid(v[11 + k]))
+        {
+            TRY(litryn_publish_whole(c, v[11 + k], &p.margin_text_origins[k]));
+        }
+        TRY(litryn_publish_margin_written(c, v[11 + k], &p.margin_written[k]));
+    }
     TRY(optional_id(c, v[0], "page", &c->unnamed_pages, &p.id));
     if (litryn_authored_handle_is_valid(v[9]))
     {
@@ -3672,7 +3765,7 @@ litryn_result litryn_publish_page_record(collector *c, litryn_authored_handle h,
                                                flow ? &flow->margin_edges : NULL, &p.margin_edges};
     litryn_publish_margins_for(
         levels, 3, c->model->binding ? LITRYN_PUBLISHING_SIDE_RIGHT : LITRYN_PUBLISHING_SIDE_NONE,
-        p.margins);
+        p.width, p.height, p.margins);
     if (litryn_authored_handle_is_valid(v[5]))
     {
         litryn_authored_origin edges[4] = {{0}};
@@ -3895,7 +3988,7 @@ litryn_result litryn_publish_paper(collector *c, litryn_authored_handle size,
 }
 
 /* `margin:` as Insets: one length for every edge, or a record of `top`, `right`, `bottom` and
- * `left`, or with a binding `inside` and `outside` in place of `left` and `right` (LANGUAGE §7).
+ * `left`, or `inside` and `outside` in place of `left` and `right` (LANGUAGE "Binding").
  * `out` holds the edges as written; litryn_publish_margins_for resolves them on a page's side.
  * `origins` are the physical edges' entries, for the planners. */
 litryn_result litryn_publish_insets(collector *c, litryn_authored_handle h,
@@ -3945,7 +4038,7 @@ litryn_result litryn_publish_insets(collector *c, litryn_authored_handle h,
         {
             ++k;
         }
-        if (k == 6 || (out->set >> k) & 1u || (k >= 4 && !c->model->binding))
+        if (k == 6 || (out->set >> k) & 1u)
         {
             return hinted(c, spelled, LITRYN_PUBLISHING_HINT_INSETS);
         }
@@ -3966,19 +4059,46 @@ litryn_result litryn_publish_insets(collector *c, litryn_authored_handle h,
     return LITRYN_OK;
 }
 
-/* The margins (top, right, bottom, left) of a page on `side`: the language defaults, then each
- * record as written, nearest last, an edge it names replacing the one it maps to there
- * (LANGUAGE §7). */
-void litryn_publish_margins_for(const litryn_publishing_edges *const *levels, size_t count,
-                                unsigned side, litryn_quantity_length out[4])
+/* A page's margin where none is written (LANGUAGE §7): 1in, or an eighth of its shorter side when
+ * that is less. */
+static litryn_quantity_length default_margin(litryn_quantity_length width,
+                                             litryn_quantity_length height)
 {
-    litryn_publish_edges_for(
-        levels, count, side,
-        (litryn_quantity_length){.absolute = {3, 4, false}, .em = {0, 1, false}}, out);
+    const litryn_quantity_length inch = {.absolute = {1, 1, false}, .em = {0, 1, false}};
+    int64_t w, h;
+    if (litryn_publish_signed_units(width, &w) != LITRYN_OK ||
+        litryn_publish_signed_units(height, &h) != LITRYN_OK)
+    {
+        return inch;
+    }
+    const litryn_quantity shorter = {.kind = LITRYN_QUANTITY_LENGTH,
+                                     .as.length = w < h ? width : height};
+    const litryn_quantity_rational side = shorter.as.length.absolute;
+    litryn_quantity eight, eighth;
+    litryn_quantity_outcome outcome;
+    if (side.negative || side.numerator / 8 >= side.denominator ||
+        litryn_quantity_scalar(8, 1, false, &outcome, &eight) != LITRYN_OK ||
+        litryn_quantity_binary(shorter, eight, LITRYN_AUTHORED_OPERATOR_DIVIDE, &outcome,
+                               &eighth) != LITRYN_OK ||
+        outcome != LITRYN_QUANTITY_EVALUATED)
+    {
+        return inch;
+    }
+    return eighth.as.length;
+}
+
+/* The margins (top, right, bottom, left) of a page of `width` by `height` on `side`: the language
+ * default, then each record as written, nearest last, an edge it names replacing the one it maps to
+ * there (LANGUAGE §7). */
+void litryn_publish_margins_for(const litryn_publishing_edges *const *levels, size_t count,
+                                unsigned side, litryn_quantity_length width,
+                                litryn_quantity_length height, litryn_quantity_length out[4])
+{
+    litryn_publish_edges_for(levels, count, side, default_margin(width, height), out);
 }
 
 /* Any Insets option's edges on a page of `side`, `fallback` where no record names one: a margin's
- * 0.75in, a bleed's or slug's zero. */
+ * default, a bleed's or slug's zero. */
 void litryn_publish_edges_for(const litryn_publishing_edges *const *levels, size_t count,
                               unsigned side, litryn_quantity_length fallback,
                               litryn_quantity_length out[4])
@@ -4029,12 +4149,13 @@ static litryn_result sequence_fields(collector *c, litryn_authored_handle h,
                                      litryn_authored_handle *text_style,
                                      litryn_publishing_note_area *notes)
 {
-    const char *const names[] = {
-        "*id",    "size",           "width",       "height",     "margin",        "bleed",
-        "gutter", "columns",        "decorations", "body",       "layer",         "numbering",
-        "start",  "column-balance", "column-rule", "text-style", "footnote-rule", "footnote-space"};
-    litryn_authored_handle v[18];
-    TRY(litryn_publish_fields(c, h, names, 18, 0, v));
+    const char *const names[] = {"*id",           "size",           "width",       "height",
+                                 "margin",        "bleed",          "gutter",      "columns",
+                                 "decorations",   "body",           "layer",       "numbering",
+                                 "start",         "column-balance", "column-rule", "text-style",
+                                 "footnote-rule", "footnote-space", "header",      "footer"};
+    litryn_authored_handle v[20];
+    TRY(litryn_publish_fields(c, h, names, 20, 0, v));
     *text_style = v[15];
     TRY(litryn_publish_note_area_field(c, v[16], v[17], notes));
     TRY(litryn_publish_column_rule(c, v[14], SIZE_MAX, &t->rule_box));
@@ -4069,6 +4190,13 @@ static litryn_result sequence_fields(collector *c, litryn_authored_handle h,
     }
     c->decorations = v[8];
     t->decorations = v[8];
+    for (size_t k = 0; k < 2; ++k)
+    {
+        t->margin_texts[k] = v[18 + k];
+        TRY(litryn_publish_margin_written(c, v[18 + k], &t->margin_written[k]));
+        c->margin_texts[0][k] = c->document_margin_texts[k];
+        c->margin_texts[2][k] = v[18 + k];
+    }
     c->inherited_decorations = c->document_decorations;
     if (litryn_authored_handle_is_valid(v[8]))
     {
@@ -4110,11 +4238,14 @@ static litryn_result sequence_fields(collector *c, litryn_authored_handle h,
     }
     {
         const litryn_publishing_edges *levels[] = {&c->model->document_margin, &t->margin_edges};
+        const litryn_quantity_length width = t->lengths[LITRYN_PUBLISHING_SEQUENCE_WIDTH];
+        const litryn_quantity_length height = t->lengths[LITRYN_PUBLISHING_SEQUENCE_HEIGHT];
         litryn_publish_margins_for(levels, 2,
                                    c->model->binding ? LITRYN_PUBLISHING_SIDE_RIGHT
                                                      : LITRYN_PUBLISHING_SIDE_NONE,
-                                   t->lengths + LITRYN_PUBLISHING_MARGIN_TOP);
-        litryn_publish_margins_for(levels, 2, LITRYN_PUBLISHING_SIDE_LEFT, t->margins_left);
+                                   width, height, t->lengths + LITRYN_PUBLISHING_MARGIN_TOP);
+        litryn_publish_margins_for(levels, 2, LITRYN_PUBLISHING_SIDE_LEFT, width, height,
+                                   t->margins_left);
     }
     if (litryn_authored_handle_is_valid(v[5]))
     {
@@ -4162,7 +4293,7 @@ bool litryn_publish_sequence_body(const litryn_publishing_sequence *t,
            litryn_publish_fits(*height, zero, zero, 1);
 }
 
-/* The language defaults: A4 (210mm x 297mm, in inches 1050/127 x 1485/127) with 0.75in margins,
+/* The language defaults: A4 (210mm x 297mm, in inches 1050/127 x 1485/127) with 1in margins,
  * one column, a 4mm (20/127in) gutter. */
 litryn_publishing_sequence litryn_publish_sequence_defaults(void)
 {
@@ -4184,8 +4315,7 @@ litryn_publishing_sequence litryn_publish_sequence_defaults(void)
         (litryn_quantity_rational){20, 127, false};
     for (size_t i = LITRYN_PUBLISHING_MARGIN_TOP; i <= LITRYN_PUBLISHING_MARGIN_LEFT; ++i)
     {
-        t.lengths[i].absolute.numerator = 3;
-        t.lengths[i].absolute.denominator = 4;
+        t.lengths[i].absolute.numerator = 1;
     }
     for (size_t k = 0; k < 4; ++k)
     {

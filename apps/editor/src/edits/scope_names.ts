@@ -43,6 +43,8 @@ export const builtInCommands: readonly string[] = Object.freeze([
     "format",
     "block",
     "quote",
+    "title",
+    "author",
     "list",
     "item",
     "link",
@@ -71,6 +73,7 @@ export const builtInCommands: readonly string[] = Object.freeze([
 
 export const commandOptions: Readonly<Record<string, readonly string[]>> = Object.freeze({
     "artwork": ["name"],
+    "author": ["align", "balance-lines", "baseline-grid-align", "baseline-shift", "box-width", "break-before", "caps", "color", "composer", "corner", "direction", "discretionary-ligatures", "drop-cap", "drop-cap-letters", "drop-cap-style", "end-indent", "figure-spacing", "figures", "fill", "first-indent", "first-line-style", "font-family", "font-size", "font-weight", "font-width", "fractions", "glyph-scaling", "horizontal-scale", "hyphenate", "hyphenate-across", "hyphenate-after", "hyphenate-before", "hyphenate-capitalized", "hyphenate-limit", "hyphenate-min-word", "hyphenate-zone", "indent-after", "inset", "italic", "keep-together", "keep-with-next", "kerning", "language", "leading", "letter-spacing", "ligatures", "marker", "marker-gap", "math-font", "ordinals", "orphans", "overline", "overprint", "protrusion", "protrusion-amounts", "scoring", "slant", "space-after", "space-before", "span", "split", "split-gutter", "start-indent", "strike", "stroke", "swash", "tab-size", "tab-stops", "text-stroke", "tracking", "underline", "vertical-scale", "widows", "word-spacing"],
     "block": ["align", "balance-lines", "baseline-grid-align", "baseline-shift", "box-width", "break-before", "caps", "color", "composer", "corner", "direction", "discretionary-ligatures", "drop-cap", "drop-cap-letters", "drop-cap-style", "end-indent", "figure-spacing", "figures", "fill", "first-indent", "first-line-style", "font-family", "font-size", "font-weight", "font-width", "fractions", "glyph-scaling", "horizontal-scale", "hyphenate", "hyphenate-across", "hyphenate-after", "hyphenate-before", "hyphenate-capitalized", "hyphenate-limit", "hyphenate-min-word", "hyphenate-zone", "indent-after", "inset", "italic", "keep-together", "keep-with-next", "kerning", "language", "leading", "letter-spacing", "ligatures", "marker", "marker-gap", "math-font", "ordinals", "orphans", "overline", "overprint", "protrusion", "protrusion-amounts", "scoring", "slant", "space-after", "space-before", "span", "split", "split-gutter", "start-indent", "strike", "stroke", "style", "swash", "tab-size", "tab-stops", "text-stroke", "tracking", "underline", "vertical-scale", "widows", "word-spacing"],
     "break": ["kind"],
     "caption": ["align", "balance-lines", "baseline-grid-align", "baseline-shift", "box-width", "break-before", "caps", "color", "composer", "corner", "direction", "discretionary-ligatures", "drop-cap", "drop-cap-letters", "drop-cap-style", "end-indent", "figure-spacing", "figures", "fill", "first-indent", "first-line-style", "font-family", "font-size", "font-weight", "font-width", "fractions", "glyph-scaling", "horizontal-scale", "hyphenate", "hyphenate-across", "hyphenate-after", "hyphenate-before", "hyphenate-capitalized", "hyphenate-limit", "hyphenate-min-word", "hyphenate-zone", "inset", "italic", "keep-together", "keep-with-next", "kerning", "label-separator", "language", "leading", "letter-spacing", "ligatures", "marker", "marker-gap", "math-font", "ordinals", "orphans", "overline", "overprint", "protrusion", "protrusion-amounts", "scoring", "slant", "space-after", "space-before", "span", "split", "split-gutter", "start-indent", "strike", "stroke", "swash", "tab-size", "tab-stops", "text-stroke", "tracking", "underline", "vertical-scale", "widows", "word-spacing"],
@@ -114,6 +117,7 @@ export const commandOptions: Readonly<Record<string, readonly string[]>> = Objec
     "subtract": ["fill", "overprint", "stroke", "wrap", "x", "y"],
     "table": ["align", "alternate-fill", "anchor", "cell-inset", "column-rule", "header-rows", "id", "indent-after", "label-style", "numbering", "row-rule", "span", "start", "width", "x", "y"],
     "tint": ["color"],
+    "title": ["align", "balance-lines", "baseline-grid-align", "baseline-shift", "box-width", "break-before", "caps", "color", "composer", "corner", "direction", "discretionary-ligatures", "drop-cap", "drop-cap-letters", "drop-cap-style", "end-indent", "figure-spacing", "figures", "fill", "first-indent", "first-line-style", "font-family", "font-size", "font-weight", "font-width", "fractions", "glyph-scaling", "horizontal-scale", "hyphenate", "hyphenate-across", "hyphenate-after", "hyphenate-before", "hyphenate-capitalized", "hyphenate-limit", "hyphenate-min-word", "hyphenate-zone", "indent-after", "inset", "italic", "keep-together", "keep-with-next", "kerning", "language", "leading", "letter-spacing", "ligatures", "marker", "marker-gap", "math-font", "ordinals", "orphans", "overline", "overprint", "protrusion", "protrusion-amounts", "scoring", "slant", "space-after", "space-before", "span", "split", "split-gutter", "start-indent", "strike", "stroke", "swash", "tab-size", "tab-stops", "text-stroke", "tracking", "underline", "vertical-scale", "widows", "word-spacing"],
     "to": ["via", "x", "y"],
     "union": ["fill", "overprint", "stroke", "wrap", "x", "y"],
     "use": ["library"],
@@ -121,4 +125,4 @@ export const commandOptions: Readonly<Record<string, readonly string[]>> = Objec
     "verbatim": ["baseline-shift", "caps", "color", "discretionary-ligatures", "figure-spacing", "figures", "font-family", "font-size", "font-weight", "font-width", "fractions", "horizontal-scale", "indent-after", "italic", "kerning", "language", "ligatures", "math-font", "ordinals", "overline", "overprint", "slant", "strike", "swash", "text-stroke", "tracking", "underline", "vertical-scale"],
 });
 
-export const builtInColours: readonly string[] = Object.freeze(["black", "white", "paper", "registration"]);
+export const builtInColours: readonly string[] = Object.freeze(["black", "white", "paper", "registration", "red", "green", "blue", "cyan", "magenta", "yellow", "gray"]);

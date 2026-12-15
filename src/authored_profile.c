@@ -629,11 +629,15 @@ static litryn_result read_profile_shape(litryn_authored_profile_projection *proj
     const bool block = construct_info.core_form == LITRYN_AUTHORED_CORE_BLOCK;
     status = name_relation(projection, request, construct, block ? "block" : "format", &exact,
                            &qualified, &name_origin);
-    /* A \quote is a block too (LANGUAGE "\quote"), its only option `style:`. */
+    /* A \quote, a \title and an \author are blocks too (LANGUAGE "\quote", "\title, \author"),
+     * their only option `style:`. */
     bool quote = false;
-    if (status == LITRYN_OK && block && !exact && !qualified)
+    static const char *const quotes[] = {"quote", "title", "author"};
+    for (size_t i = 0; i < sizeof(quotes) / sizeof(*quotes) && status == LITRYN_OK && block &&
+                       !exact && !qualified;
+         ++i)
     {
-        status = name_relation(projection, request, construct, "quote", &quote, &qualified,
+        status = name_relation(projection, request, construct, quotes[i], &quote, &qualified,
                                &name_origin);
         exact = quote;
     }

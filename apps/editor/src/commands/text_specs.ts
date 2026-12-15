@@ -203,6 +203,7 @@ export const textSpecs: readonly CommandSpec[] = [
         menuTest: 'menu.frame-break',
     }),
     insert('insert.contents', 'contents', 'Contents'),
+    insert('insert.title', 'title', 'Title', { menuTest: 'menu.title' }),
     insert('insert.figure-contents', 'figure-contents', 'List of Figures', {
         menuTest: 'menu.figure-contents',
     }),

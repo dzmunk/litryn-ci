@@ -16,6 +16,8 @@
     X("format", PRESENTATION, SOURCE, STYLE) \
     X("block", PRESENTATION, SOURCE, BLOCK) \
     X("quote", PRESENTATION, SOURCE, BLOCK) \
+    X("title", PRESENTATION, SOURCE, BLOCK) \
+    X("author", PRESENTATION, SOURCE, BLOCK) \
     X("heading", PRESENTATION, SOURCE, HEADING) \
     X("verb", PRESENTATION, SOURCE, CODE) \
     X("verbatim", PRESENTATION, SOURCE, LISTING) \
@@ -88,6 +90,8 @@
     X("format", "style") \
     X("block", "style") \
     X("quote", "") \
+    X("title", "") \
+    X("author", "") \
     X("list", "") \
     X("item", "id") \
     X("link", "target") \

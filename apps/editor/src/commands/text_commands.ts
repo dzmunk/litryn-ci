@@ -69,6 +69,7 @@ const STRUCTURES: Record<string, Maker> = {
     math: v.mathChanges,
     equation: v.equationChanges,
     endnotes: plain(v.endnotesChanges),
+    title: v.titleChanges,
     contents: contents('headings'),
     'table-contents': contents('tables'),
     'figure-contents': contents('figures'),

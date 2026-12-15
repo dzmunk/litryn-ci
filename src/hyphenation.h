@@ -65,6 +65,9 @@ typedef struct litryn_hyphenation_work
     size_t provider_calls, unavailable_spans, emissions, candidates, base_duplicates;
     size_t validation_failures, peak_emissions, egc_lookup_steps, base_breaks_advanced;
     size_t kept_paragraphs; /* Copied from `previous` (counted in paragraphs only). */
+    /* Of `shaped`'s front and back, how many from each end are among them: their candidates are the
+     * last ones too. */
+    size_t front, back;
 } litryn_hyphenation_work;
 
 typedef enum litryn_hyphenation_outcome

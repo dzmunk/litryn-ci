@@ -58,12 +58,14 @@ size_t litryn_font_catalogue_find(const unsigned char *name, size_t length);
 
 /* Marks named[f] (one entry a family, cleared first) for each catalogue family the document
  * names in a literal `font-family` or `math-font` (litryn_document_literals) that none of its
- * `\font`s declares (`declared` may be NULL: none). *any is whether one was marked. */
+ * `\font`s declares (`declared` may be NULL: none), and the code family (`code`, NULL: none) where
+ * the document has code: a `\verb` or `\verbatim`, its own or a library's, or Lua that writes
+ * `verb`. *any is whether one was marked. */
 litryn_result litryn_font_catalogue_named(litryn_allocator, const litryn_authored_result *,
                                           const litryn_source *document,
                                           const litryn_library_bank *,
-                                          const litryn_publishing_view *declared, bool *named,
-                                          bool *any);
+                                          const litryn_publishing_view *declared, const char *code,
+                                          bool *named, bool *any);
 
 /* The characters a release fallback family sets (LANGUAGE "Selection"): how many distinct ones,
  * and the first of them in code point order. */

@@ -36,7 +36,7 @@ export function documentSource(
     { auto = true, tracking = false, language = 'en-us', optical = true, expansion = true } = {},
 ) {
     return `\\style(basic, font-family:"Tinos",font-size:12pt,language:"${language}", align:justify,hyphenate:${auto ? 'true' : 'false'},${expansion ? 'glyph-scaling:(min:99%,max:101%),' : ''}${tracking ? 'letter-spacing:(min:-0.4%,max:0.8%),' : ''}protrusion:${optical ? 'true' : 'false'})
-\\document(style: basic)\n\\paginate(text,margin:(right:1in,left:1in)){\n\n${body}\n\n}\n`;
+\\document(style: basic)\n\\paginate(text,margin:(top:0.75in,right:1in,bottom:0.75in,left:1in)){\n\n${body}\n\n}\n`;
 }
 export function fixtures() {
     const rows = [];

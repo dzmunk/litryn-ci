@@ -57,6 +57,9 @@ struct litryn_paragraph_reuse
     litryn_u64 identities, identity_end;
     /* Consulted on a miss, never written: see litryn_paragraph_reuse_partner. */
     litryn_paragraph_reuse *partner;
+    /* The next of the stores joined to it, round to itself; NULL when alone: a miss consults each
+     * of them (litryn_paragraph_reuse_join). Partners are joined. */
+    litryn_paragraph_reuse *next;
     /* The composition of this generation's search and each of its paragraphs' plan identity
      * (zero none), held by reference; one per story: the partner's is released when this one is
      * set. Read through its arrays only, after its render (litryn_line_compose_reuse). */
@@ -78,7 +81,8 @@ struct litryn_paragraph_reuse
      * paragraph count, when known (`shaped`). A later search whose shaping was patched from it
      * (litryn_typesetting_report) takes the plans of the paragraphs that patch kept at its front
      * and back by place, without keying them again: the shaping signed and compared them, and
-     * its signature holds every plan input but the composition defaults (held below). */
+     * its signature holds every plan input but the composition defaults (held below) and the
+     * automatic candidates, which the caller compares (litryn_hyphenation_work.front). */
     litryn_u64 generation;
     size_t paragraphs;
     bool shaped;
@@ -122,12 +126,29 @@ static void touch(litryn_paragraph_reuse *r)
     }
 }
 
+void litryn_paragraph_reuse_join(litryn_paragraph_reuse *x, litryn_paragraph_reuse *y)
+{
+    if (x && y && x != y && !y->next)
+    {
+        y->next = x->next ? x->next : x;
+        x->next = y;
+    }
+}
+
+/* The store joined after `at`, NULL once every one after `r` has been given. */
+static const litryn_paragraph_reuse *joined(const litryn_paragraph_reuse *r,
+                                            const litryn_paragraph_reuse *at)
+{
+    return at->next && at->next != r ? at->next : NULL;
+}
+
 void litryn_paragraph_reuse_partner(litryn_paragraph_reuse *x, litryn_paragraph_reuse *y)
 {
     if (x && y && x != y && !x->partner && !y->partner)
     {
         x->partner = y;
         y->partner = x;
+        litryn_paragraph_reuse_join(x, y);
         touch(x);
     }
 }
@@ -135,15 +156,10 @@ void litryn_paragraph_reuse_partner(litryn_paragraph_reuse *x, litryn_paragraph_
 litryn_u64 litryn_paragraph_reuse_first_generation(const litryn_paragraph_reuse *r)
 {
     litryn_u64 most = 0;
-    const litryn_paragraph_reuse *both[2] = {r, r ? r->partner : NULL};
-    for (size_t i = 0; i < 2; ++i)
+    for (const litryn_paragraph_reuse *at = r; at; at = joined(r, at))
     {
-        if (!both[i])
-        {
-            continue;
-        }
-        const litryn_u64 seen[2] = {both[i]->generation,
-                                    litryn_typesetting_generation(both[i]->shaping.shaping)};
+        const litryn_u64 seen[2] = {at->generation,
+                                    litryn_typesetting_generation(at->shaping.shaping)};
         for (size_t k = 0; k < 2; ++k)
         {
             most = seen[k] > most ? seen[k] : most;
@@ -349,6 +365,15 @@ void litryn_paragraph_reuse_destroy(litryn_paragraph_reuse *r)
         ++r->partner->stamp;
         r->partner->partner = NULL;
     }
+    if (r->next)
+    {
+        litryn_paragraph_reuse *before = r->next;
+        while (before->next != r)
+        {
+            before = before->next;
+        }
+        before->next = r->next != before ? r->next : NULL;
+    }
     if (r->lines_kept.destroy)
     {
         r->lines_kept.destroy(r->lines_kept.state);
@@ -509,6 +534,44 @@ static bool litryn_optimizer_position_free(const litryn_optimizer_builder *b, si
            !(f->cell_measures && pi < f->cell_count && f->cell_measures[pi]) &&
            !(pi < f->span_count && f->span_columns[pi] > 1) &&
            !(pi < f->first_line_count && f->first_line_ends[pi] != SIZE_MAX);
+}
+
+bool litryn_optimizer_lines_held(const litryn_optimizer_builder *b)
+{
+    const litryn_paragraph_reuse *was = b->request->reuse;
+    const litryn_paragraph_reuse *made = b->reuse_staging;
+    const size_t p = b->request->hold_paragraph;
+    const size_t now = b->breaks.paragraph_count;
+    /* Every paragraph but this one kept its signature, or this one too (its bytes changed and its
+     * plan inputs did not). */
+    if (!was || !made || !b->reuse_keep || p >= now || b->reuse_was != now ||
+        was->entries.length != now || made->entries.length != now ||
+        !(b->reuse_front + b->reuse_back >= now ||
+          (b->reuse_front == p && p + 1 + b->reuse_back == now)) ||
+        !b->uniform_flow || b->request->flow->regions[0].measure != b->request->hold_measure)
+    {
+        return false;
+    }
+    const reuse_entry *x = (const reuse_entry *)was->entries.data + p;
+    const reuse_entry *y = (const reuse_entry *)made->entries.data + p;
+    /* Only a position-free plan keys its placement apart. */
+    if (!x->ready || !y->ready || !x->placement_length || !y->placement_length ||
+        x->line_count != y->line_count)
+    {
+        return false;
+    }
+    const reuse_line *xs = (const reuse_line *)was->lines.data + x->first_line;
+    const reuse_line *ys = (const reuse_line *)made->lines.data + y->first_line;
+    for (size_t i = 0; i < x->line_count; ++i)
+    {
+        const litryn_paragraph_flow_line *m = &xs[i].value.flow, *n = &ys[i].value.flow;
+        if (m->above != n->above || m->below != n->below || m->ascent != n->ascent ||
+            m->lane != n->lane)
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 static litryn_result key_candidates(litryn_optimizer_builder *b, size_t start);
@@ -675,8 +738,8 @@ static litryn_result key(litryn_optimizer_builder *b, size_t pi, const reuse_ent
     e->input_at = v->length - e->key;
     if (kept)
     {
-        /* Kept by the shaping, which signs every plan input: the same bytes, the inputs and the
-         * candidate lines made of them (line breaks and hyphenation read nothing else). */
+        /* Kept by the shaping, which signs every plan input, with the same automatic candidates:
+         * the same bytes, the inputs and the candidate lines made of them. */
         const unsigned char *was = (const unsigned char *)b->request->reuse->keys.data + kept->key;
         TRY(bytes(v, b->reuse_staging->key_cap, was + kept->input_at,
                   kept->length - kept->input_at));
@@ -1262,22 +1325,22 @@ litryn_result litryn_optimizer_reuse_load(litryn_optimizer_builder *b, size_t pi
         *hit = true;
         return LITRYN_OK;
     }
-    /* The store's last generation, then its partner's: keys are exact inputs, so an equal key in
-     * either is the same plan. */
-    const litryn_paragraph_reuse *stores[2] = {b->request->reuse, b->request->reuse->partner};
+    /* The store's last generation, then those of the stores joined to it: keys are exact inputs,
+     * so an equal key in any is the same plan. */
     const litryn_paragraph_reuse *equal_in = NULL;
     size_t equal = SIZE_MAX;
-    for (size_t at = 0; at < 2 && stores[at]; ++at)
+    for (const litryn_paragraph_reuse *at = b->request->reuse; at;
+         at = joined(b->request->reuse, at))
     {
         size_t found = equal_in ? equal : SIZE_MAX; /* One equal key is enough. */
-        TRY(probe(b, pi, stores[at], made, free, hit, &found));
+        TRY(probe(b, pi, at, made, free, hit, &found));
         if (*hit)
         {
             return LITRYN_OK;
         }
         if (!equal_in && found != SIZE_MAX)
         {
-            equal_in = stores[at];
+            equal_in = at;
             equal = found;
         }
     }

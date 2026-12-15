@@ -362,7 +362,8 @@
     "text_object_set": 116,
     "text_objects": 117,
     "text_object_move": 118,
-    "paragraph_kind": 119
+    "paragraph_kind": 119,
+    "margin_text": 120
   },
   "limits": {
     "problems": 4294967295,
@@ -390,7 +391,8 @@
     "publishing_binding": 120,
     "publishing_font": 8,
     "publishing_input": 144,
-    "publishing_argument": 160
+    "publishing_argument": 160,
+    "publishing_margin": 160
   },
   "compositionFields": [
     "align",

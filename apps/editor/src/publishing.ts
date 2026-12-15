@@ -11,7 +11,7 @@ import { objectByKey, objectChange, type CanvasObject } from './edits/object_cha
 import { createCanvasOverlay, type CanvasContext, type CanvasTool } from './ui/canvas/overlay';
 import { $ } from './dom';
 import { whenShown } from './ui/kit/dom';
-import { colorOf, paintOf } from './edits/paint_values';
+import { colorOf, paintOf, releaseColours } from './edits/paint_values';
 import {
     carryDrafts,
     clearDrafts,
@@ -64,6 +64,7 @@ import { refusal, say, shown } from './messages/say';
 import { keepOptions, writeDisabled } from './ui/kit/steady';
 import { base64Encode } from './edits/base64';
 import { loadPart } from './state/code_parts';
+import { marginOverset } from './ui/properties/header_footer_facts';
 
 const frameFields: FrameField[] = ['x', 'y', 'width', 'height', 'inset', 'gutter'];
 // Parse UI quantities exactly. Native schema/planning still owns geometry.
@@ -139,8 +140,8 @@ function paintChoices(
     if (lead) option('', lead);
     option('none', 'None');
     if (paint?.kind === 'written') option('', 'As written in Source');
-    const builtin = ['black', 'white', 'paper', 'registration'];
-    for (const name of builtin) option(name);
+    for (const name of ['black', 'white', 'paper', 'registration']) option(name);
+    for (const { id } of releaseColours(graph?.values ?? [])) option(id);
     for (const v of graph?.values ?? []) if (colorOf(v.spelled) || paintOf(v.spelled)) option(v.id);
     select.value =
         !paint || paint.kind === 'none'
@@ -643,14 +644,16 @@ export function createPublishing(
                     story,
                 ) + ' ';
             if (report.readonly) {
-                label.textContent = say(
-                    report.overset === true
-                        ? 'publishing.repeat-overset'
-                        : report.overset === false
-                          ? 'publishing.repeat-fits'
-                          : 'publishing.repeat-composing',
-                    story,
-                );
+                label.textContent =
+                    marginOverset(report) ??
+                    say(
+                        report.overset === true
+                            ? 'publishing.repeat-overset'
+                            : report.overset === false
+                              ? 'publishing.repeat-fits'
+                              : 'publishing.repeat-composing',
+                        story,
+                    );
                 li.append(label);
                 list.append(li);
                 continue;
@@ -2151,6 +2154,7 @@ export function createPublishing(
             ...named,
             { id: 'black', paint: 'rgb(0 0 0)' },
             { id: 'white', paint: 'rgb(255 255 255)' },
+            ...releaseColours(graph?.values ?? []),
         ];
         $('publishing-graphic-swatches').replaceChildren(
             ...all.map(({ id, paint }) => {

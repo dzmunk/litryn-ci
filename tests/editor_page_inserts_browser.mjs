@@ -63,6 +63,8 @@ const INSERTS = [
     ['equation', { item: hook('menu.equation') }, /words\.Q\n\n\\equation\{\}/],
     ['tab', { item: hook('menu.tab') }, /words\.Q\\tab\n/],
     ['code', { item: hook('insert.code'), select: true }, /words\.\\verb\{Q\}/],
+    // A title opens the text, the caret in it.
+    ['title', { item: hook('menu.title') }, /\{\n\\title\{\}\n\nFirst paragraph has words\.Q/],
 ];
 let stage = 'start';
 try {

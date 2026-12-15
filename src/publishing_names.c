@@ -1106,7 +1106,7 @@ static litryn_result post_color(void *user, litryn_authored_handle symbol_node, 
     *found = v && v->kind == LITRYN_PUBLISHING_VALUE_COLOR;
     *rgb = *found ? v->rgb : 0;
     *ink = *found ? v->ink : (litryn_ink){0};
-    if (!v && scope->graph->paper_set)
+    if (!v)
     {
         litryn_authored_name n;
         size_t segments;
@@ -1116,14 +1116,15 @@ static litryn_result post_color(void *user, litryn_authored_handle symbol_node, 
         if (segments == 1)
         {
             TRY(litryn_authored_result_name_segment(scope->authored, n, 0, &o));
-            char spelled[8] = {0};
-            if (o.length == 5)
+            char spelled[16] = {0};
+            if (o.length < sizeof(spelled))
             {
                 TRY(litryn_authored_result_copy_origin(scope->authored, &o, scope->id,
                                                        scope->source, spelled));
             }
-            TRY(litryn_publish_paper_paint(true, scope->graph->paper_rgb, spelled, rgb, ink,
-                                           found));
+            TRY(litryn_publish_paper_paint(scope->graph->paper_set, scope->graph->paper_rgb,
+                                           spelled, rgb, ink, found));
+            *found = *found || litryn_color_release(spelled, rgb, ink);
         }
     }
     return LITRYN_OK;
@@ -3191,8 +3192,8 @@ litryn_result litryn_publish_root_configuration(collector *c)
         }
     }
     m->configuration = ref.target;
-    litryn_authored_handle handles[8];
-    for (size_t i = 0; i < 8; ++i)
+    litryn_authored_handle handles[10];
+    for (size_t i = 0; i < 10; ++i)
     {
         handles[i] = litryn_authored_handle_null();
     }
@@ -3350,14 +3351,15 @@ litryn_result litryn_publish_root_configuration(collector *c)
             {
                 continue; /* The document style's (litryn_publish_style_row). */
             }
-            static const char *const producer[] = {"size",  "width",   "height", "margin",
-                                                   "bleed", "columns", "gutter", "decorations"};
+            static const char *const producer[] = {"size",   "width",   "height", "margin",
+                                                   "bleed",  "columns", "gutter", "decorations",
+                                                   "header", "footer"};
             size_t k = 0;
-            while (k < 8 && strcmp(field_name, producer[k]))
+            while (k < 10 && strcmp(field_name, producer[k]))
             {
                 ++k;
             }
-            if (k == 8)
+            if (k == 10)
             {
                 return hinted(c, c->report.origin, LITRYN_PUBLISHING_HINT_UNKNOWN_OPTION);
             }
@@ -3470,6 +3472,10 @@ litryn_result litryn_publish_root_configuration(collector *c)
         TRY(litryn_publish_length(c, handles[6], &d->lengths[LITRYN_PUBLISHING_SEQUENCE_GUTTER]));
     }
     c->document_decorations = handles[7];
+    c->document_margin_texts[0] = handles[8];
+    c->document_margin_texts[1] = handles[9];
+    TRY(litryn_publish_margin_written(c, handles[8], &c->model->document_margins[0]));
+    TRY(litryn_publish_margin_written(c, handles[9], &c->model->document_margins[1]));
     return LITRYN_OK;
 }
 

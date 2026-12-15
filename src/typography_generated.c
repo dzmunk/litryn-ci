@@ -358,6 +358,28 @@ litryn_result litryn_typography_reference_shape(builder *b, litryn_authored_hand
     }
     litryn_authored_node_info target;
     TRY(litryn_authored_result_node(b->request->authored, values[0], &target));
+    char command[8] = {0};
+    bool fits = false;
+    if (target.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION && !own_issue(target) &&
+        !target.entry_count)
+    {
+        TRY(litryn_typography_name(b, values[0], command, sizeof(command), &fits));
+    }
+    if (fits && !strcmp(command, "title"))
+    {
+        /* \\ref(\\title): the plain text of the document's first \\title, nothing without one
+         * (LANGUAGE "\\title, \\author"); it has no page, label or number. */
+        for (size_t i = 1; i < 4; ++i)
+        {
+            if (litryn_authored_handle_is_valid(values[i]) && (i > 1 || show != SHOW_TITLE))
+            {
+                return refuse(b, LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE, values[i],
+                              LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
+            }
+        }
+        out->leaf = true;
+        return litryn_typography_generated_text(b, out, "", index_of(b)->title);
+    }
     if (target.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
     {
         if (show == SHOW_PAGE)
@@ -501,6 +523,7 @@ litryn_result litryn_typography_collect_contents(builder *b, litryn_authored_han
         }
         out->contents_depth = (unsigned)q.value.as.scalar.numerator;
     }
+    out->contents_page_numbers = true;
     if (litryn_authored_handle_is_valid(values[3]))
     {
         litryn_authored_node_info v;
@@ -514,24 +537,27 @@ litryn_result litryn_typography_collect_contents(builder *b, litryn_authored_han
         TRY(litryn_authored_result_scalar(b->request->authored, values[3], &truth));
         out->contents_page_numbers = truth != 0;
     }
-    return litryn_typography_contents_paragraph(b, node, NULL, out);
+    return litryn_typography_contents_paragraph(b, node, 0, out);
 }
 
-/* A \contents' paragraph (LANGUAGE §8): its `for: \contents` styles and own style, an authored
- * `style:` (shape.own_style) or a generated one's (own_id), and a tab stop at the line's end for
- * page numbers unless a style places them. */
+/* The paragraph of a \\contents' entries (LANGUAGE §8), of headings of `level` or zero for any: its
+ * `for: \\contents` styles and its own, an authored `style:` (own_style) or a generated one's
+ * (contents_style), over its look: page numbers at the line's end after dots, and 2pt between
+ * entries. */
 litryn_result litryn_typography_contents_paragraph(builder *b, litryn_authored_handle node,
-                                                   const char *own_id, shape *out)
+                                                   unsigned level, shape *out)
 {
     out->leaf = out->paragraph = true;
-    TRY(litryn_typography_collect_for_id(b, "contents", 0, "", node, out->own_style, own_id,
-                                         &out->paragraph_defaults, &out->paragraph_style, NULL));
-    TRY(litryn_typography_indent_after_of(b, node, "contents", 0, "", out->own_style, own_id, out));
+    TRY(litryn_typography_collect_for_id(b, "contents", level, "", node, out->own_style,
+                                         out->contents_style, &out->paragraph_defaults,
+                                         &out->paragraph_style, NULL));
+    TRY(litryn_typography_indent_after_of(b, node, "contents", 0, "", out->own_style,
+                                          out->contents_style, out));
+    litryn_typography_space_look(&out->paragraph_defaults, 0, 36);
     const unsigned stops = 1u << LITRYN_PUBLISHING_TAB_STOPS;
     if (out->contents_page_numbers && !(out->paragraph_defaults.specified & stops))
     {
-        /* Each entry's page number ends at the line's end, unless a style places it. */
-        out->paragraph_defaults.tab_stops = LITRYN_TAB_LIST_LINE_END;
+        out->paragraph_defaults.tab_stops = LITRYN_TAB_LIST_LINE_END_DOTS;
         out->paragraph_defaults.specified |= stops;
     }
     return LITRYN_OK;
@@ -687,9 +713,10 @@ litryn_result litryn_typography_collect_note(builder *b, litryn_authored_handle 
         {
             return LITRYN_OK;
         }
+        out->look = (litryn_typography_look){.size = {17, 20}};
         return litryn_typography_collect_for(b, footnote ? "footnote" : "endnote", 0, "", node,
                                              out->own_style, &out->paragraph_defaults,
-                                             &out->paragraph_style, NULL);
+                                             &out->paragraph_style, out->look_set);
     }
     if (litryn_authored_handle_is_valid(values[5]))
     {

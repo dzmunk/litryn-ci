@@ -443,7 +443,7 @@ place has no stop, stands at the first stop after it.
 | START `\quote{…}⏎\|Hello` | `\quote{…}⏎\blankline⏎⏎Hello` | the text's start |
 | END of a heading or a caption | an empty plain paragraph after it, in the body style ([below](#enter-in-a-heading-or-a-list-item)) | the new marker |
 | END of a list item | a new empty item; on an empty item the list ends there | the new item |
-| END in a `\block` (a named block style) or a `\quote` | an empty paragraph in the block, its style continued | the new marker |
+| END in a `\block` (a named block style), a `\quote`, a `\title` or an `\author` | an empty paragraph in the block, its style continued | the new marker |
 | a marker | one following marker | the new marker |
 | an empty supplied Content's GAP | `\blankline` | the new marker |
 
