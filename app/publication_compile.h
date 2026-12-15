@@ -89,9 +89,12 @@ typedef struct litryn_publication_compile_request
     litryn_effect_cache *effects;
     litryn_publication_reuse pages; /* See litryn_native_publication_request.pages. */
     size_t exact_pages;             /* See litryn_native_publication_request.exact_pages. */
+    bool exact_set;                 /* See litryn_native_publication_request.exact_set. */
+    size_t exact_from;              /* See litryn_native_publication_request.exact_from. */
+    size_t exact_prefix;            /* See litryn_native_publication_request.exact_prefix. */
     const size_t *exact_sources;    /* See litryn_native_publication_request.exact_sources. */
     size_t exact_source_count;
-    size_t painted_pages;             /* See litryn_native_publication_request.painted_pages. */
+    size_t exact_spans;               /* See litryn_text_display_request.exact_spans. */
     size_t stop_passes;               /* See litryn_native_publication_request.stop_passes. */
     bool paragraph_edits_full;        /* See litryn_live_native_policy.paragraph_edits_full. */
     litryn_u64 authored_lineage;      /* See litryn_live_native_policy.authored_lineage. */

@@ -1,6 +1,6 @@
 /** A caret key (an arrow, Home, End, PageUp or PageDown): an arrow by word or paragraph with
  * `unit`, Home and End to the story's edge with it, `a` with it the whole story; extending the
- * selection with `shift`. */
+ * selection with `shift`. `press`: the press waiting on a page still pending. */
 export type CaretMove = { key: string; shift: boolean; unit: boolean };
 /** A command that takes its turn among the keys typed (core/visual_turns.ts): run in its turn, or
  * told it was dropped; one that `joins` runs with others that do straight after it. */
@@ -111,6 +111,10 @@ export class VisualContinuation {
             move: { key: move.key, shift: !!move.shift, unit: !!move.unit },
         });
         return true;
+    }
+    /** Whether the press on a page still pending is what comes next. */
+    get pressed() {
+        return this.held?.move?.key === 'press';
     }
     /** Puts `intention` before everything that waits; false when one is held there already. */
     hold(intention: Intention) {
