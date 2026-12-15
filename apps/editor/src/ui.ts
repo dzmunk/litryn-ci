@@ -189,7 +189,11 @@ export function createUi(
                     : '',
         );
         if (!ports.current) return;
-        if (ports.continuation.kept && $('notice').hidden) message(say('input.text-kept'));
+        if (
+            (ports.continuation.recovery || ports.continuation.recoveryActions.length) &&
+            $('notice').hidden
+        )
+            message(say('input.text-kept'));
         writeField(ports.hosts.name, 'document', ports.current.name);
         const title = `${ports.current.name} — Litryn Editor`;
         if (document.title !== title) document.title = title;
