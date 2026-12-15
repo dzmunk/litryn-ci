@@ -159,7 +159,6 @@ export function interrupt(v: VisualInput, reason: string, uncertain = '') {
     // A command having its turn moves the selection and edits the source itself.
     if (!continuation.open || (continuation.commanding && OWN.includes(reason))) return;
     v.state.reason = reason;
-    ((globalThis as any).__trail ??= []).push(['interrupt', performance.now() | 0, reason]);
     const dropped = continuation.interrupt(uncertain);
     // Retired paint may keep its caret while the continuation owns input.
     // Once that ownership ends, remove it without cancelling the replacement.
