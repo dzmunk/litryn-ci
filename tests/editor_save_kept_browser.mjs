@@ -115,7 +115,12 @@ let stage = 'startup';
 try {
     const opened = path.join(directory, 'Kept.litryn');
     await fs.writeFile(opened, file());
-    for (const [way, lose] of Object.entries(WAYS)) {
+    const failures = [];
+    const rounds = [
+        ...Object.entries(WAYS),
+        ...Array.from({ length: 10 }, () => ['silent, then lost', WAYS['silent, then lost']]),
+    ];
+    for (const [round, [way, lose]] of rounds.entries()) {
         const app = await launch();
         try {
             await withEditorBrowser(browser, async (b) => {
@@ -132,7 +137,10 @@ try {
                     const closed = () => b.evaluate('!!window.__file?.closed');
                     for (let i = 0; i < 3 && !(await closed()); i++)
                         await b.wait(closed).catch(() => {});
-                    assert(await closed(), `${stage}: nothing was saved`);
+                    if (!(await closed()))
+                        assert.fail(
+                            `${stage}: nothing was saved; said ${JSON.stringify(await notice())}, keyboard in ${await b.evaluate('document.activeElement?.className||document.activeElement?.tagName')}`,
+                        );
                     return Buffer.from(await b.evaluate('window.__file.bytes'), 'base64');
                 };
                 const same = (bytes, expected) =>
@@ -163,6 +171,7 @@ try {
                 await b.wait(async () => (await state()).saved);
 
                 stage = `${way}: a letter on the page`;
+                await b.evaluate('globalThis.__trail = [["lose", performance.now() | 0]]');
                 await lose(app, b);
                 await b.type('Q');
                 stage = `${way}: an edit in Source`;
@@ -178,6 +187,7 @@ try {
                     ),
                 );
                 stage = `${way}: Save`;
+                await b.evaluate('globalThis.__trail.push(["save", performance.now() | 0])');
                 same(await save(), file('!', '-- kept \u00e9'));
                 await b
                     .wait(async () => (await notice()).startsWith('Saved from this page'))
@@ -195,11 +205,17 @@ try {
                 // A worker ended from outside sends nothing more, as a silent one: the page cannot
                 // tell them apart, and nothing it asked has failed.
                 const unknown = silent || way === 'ended';
-                assert.deepEqual(
-                    await problems(),
-                    { shown: true, text: 'Q', notYet: unknown },
-                    stage,
-                );
+                const at = await problems();
+                if (at.shown !== true || at.text !== 'Q' || at.notYet !== unknown) {
+                    const trail = await b.evaluate('JSON.stringify(globalThis.__trail ?? null)');
+                    const now = await b.evaluate('performance.now() | 0');
+                    console.error('ROUND-FAILED', round, way, JSON.stringify(at), now, trail);
+                    await new Promise((resolve) => setTimeout(resolve, 500));
+                    console.error('LATER', JSON.stringify(await problems()), JSON.stringify(await notice()));
+                    failures.push(round);
+                    return;
+                }
+                if (round === 0 || round === 4) console.error('TRAIL-PASS', round, way, await b.evaluate('JSON.stringify(globalThis.__trail ?? null)'));
                 // Again, at once: the file is not marked, and nothing is held by the first Save.
                 same(await save(), file('!', '-- kept \u00e9'));
                 if (!silent) return;
@@ -231,6 +247,8 @@ try {
         }
         console.log(`PASS ${route} ${browser}: Save with the engine ${way}`);
     }
+    console.error('ROUNDS-FAILED', JSON.stringify(failures));
+    assert.deepEqual(failures, [], 'every round');
 } catch (error) {
     console.error(`FAIL ${route} ${browser} at ${stage}`);
     throw error;
