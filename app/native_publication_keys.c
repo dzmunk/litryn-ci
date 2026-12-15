@@ -458,6 +458,7 @@ static litryn_result shared_key_holes(const litryn_native_publication_request *q
     const litryn_typography_baseline *b = &q->document.baseline;
     TRY(key_bytes(key, b->font_family, b->font_family_length));
     TRY(key_bytes(key, b->language, b->language_length));
+    TRY(key_bytes(key, b->code_family, b->code_family ? strlen(b->code_family) : 0));
     TRY(key_length(key, b->font_size));
     TRY(key_word(key, b->weight));
     TRY(key_word(key, b->style));

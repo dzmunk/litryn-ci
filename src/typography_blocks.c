@@ -696,25 +696,34 @@ litryn_result litryn_typography_collect_literal_command(builder *b, litryn_autho
     {
         return structure_error(b, out->body_entry == LITRYN_TYPOGRAPHY_NONE ? node : out->body);
     }
-    return litryn_typography_literal_scope(b, node, listing, out);
+    return litryn_typography_literal_scope(b, node, listing, true, out);
 }
 
 /* Verb's or verbatim's shape, for its source form (`node`) or doc.verb and doc.verbatim (a null
- * `node`, no own style): the `verb` text style, or the `verbatim` paragraph scope. */
+ * `node`, no own style): the `verb` text style, or the `verbatim` paragraph scope. Without `code`
+ * its bytes stand literal in the text's own style: no code's look, and no style for code. */
 litryn_result litryn_typography_literal_scope(builder *b, litryn_authored_handle node, bool listing,
-                                              shape *out)
+                                              bool code, shape *out)
 {
     out->style = true;
     out->literal = listing ? LITRYN_TYPOGRAPHY_LITERAL_LISTING : LITRYN_TYPOGRAPHY_LITERAL_CODE;
+    out->paragraph = listing;
+    if (code)
+    {
+        out->look = (litryn_typography_look){.size = {17, 20}, .code = true};
+        TRY(litryn_typography_collect_for(b, listing ? "verbatim" : "verb", 0, "", node,
+                                          out->own_style, listing ? &out->paragraph_defaults : NULL,
+                                          listing ? &out->paragraph_style : NULL, out->look_set));
+    }
     if (!listing)
     {
-        return litryn_typography_collect_for(b, "verb", 0, "", node, out->own_style, NULL, NULL,
-                                             NULL);
+        return LITRYN_OK;
     }
-    out->paragraph = true;
-    TRY(litryn_typography_collect_for(b, "verbatim", 0, "", node, out->own_style,
-                                      &out->paragraph_defaults, &out->paragraph_style, NULL));
-    TRY(litryn_typography_indent_after_of(b, node, "verbatim", 0, "", out->own_style, NULL, out));
+    if (code)
+    {
+        TRY(litryn_typography_indent_after_of(b, node, "verbatim", 0, "", out->own_style, NULL,
+                                              out));
+    }
     const bool declared = out->paragraph_style && out->paragraph_style[0];
     const char *id = out->paragraph_style;
     if (b->request->publishing)
@@ -872,6 +881,7 @@ litryn_result litryn_typography_equation_paragraph(builder *b, litryn_authored_h
                                          &out->paragraph_defaults, &out->paragraph_style, NULL));
     TRY(litryn_typography_indent_after_of(b, node, "equation", 0, "", out->own_style, own_id, out));
     litryn_publishing_paragraph *p = &out->paragraph_defaults;
+    litryn_typography_space_look(p, 12, 6);
     p->specified |= 1u << LITRYN_PUBLISHING_TAB_STOPS | 1u << LITRYN_PUBLISHING_FIRST_INDENT;
     p->first_indent = (litryn_quantity_length){.absolute = {0, 1, false}, .em = {0, 1, false}};
     /* An end stop's length is a share of the measure: half of it for the maths (tab_stop.h). */

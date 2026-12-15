@@ -878,8 +878,9 @@ static bool write_publishing(const litryn_publishing_report *graph,
                        wrap_gap_word(&wrap->gap) << 32);
         }
         /* A frame's own paint and a frame's or rectangle's corner (LANGUAGE §5), for their
-         * inspectors: each paint 0 none, 1 written but not as a name, 2 to 5 black, white,
-         * paper and registration, 6 + k shared value k; the stroke's form (0 not written, 1 a
+         * inspectors: each paint 0 none, 1 written but not as a name, 2 to 12 black, white,
+         * paper, registration, red, green, blue, cyan, magenta, yellow and gray, 13 + k shared
+         * value k; the stroke's form (0 not written, 1 a
          * paint, 2 a record, 3 a line's name, 4 by edge) and width; the corner's form (0 not
          * written, 1 one length, 2 a record) and that length. */
         const litryn_publishing_graphic *box = NULL;

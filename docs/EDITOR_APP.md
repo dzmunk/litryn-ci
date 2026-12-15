@@ -179,15 +179,15 @@ value its option refuses, what the option takes, from its value matrix row. Othe
 wrapping; the body equals the header plus their sizes, and operation and status agree with each
 section returned.
 
-| Word                                       | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `files_generation`                         | Changes whenever project files change.                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `flow_outcome`                             | 0 ready; 1 unplaceable (a line fits no text area of a paginate's pages); 2 limit (more pages than a 32-bit page number counts); with `flow_failed` (UINT64_MAX when ready), `flow_passes`, `flow_unplaced`. A refused evaluation reports INVALID_ARGUMENT or LIMIT with the outcome.                                                                                                                                                                                       |
-| `edit_refusal`                             | Why a visual edit refused (EDITING "Planners and admission"): 1 `cell-boundary`, a range from a table's cell to text outside the table whose cells the general edit does not clear (part of a block in a cell); 2 `profile`, 3 `source`, the planner's refusal. Zero with an error status is the general edit's check failing, an internal error (EDITING "The general edit"). The selection words hold the source range Source then selects (a caret's byte for a caret). |
-| `tree_refusal`                             | A page tree or image reason, in `litryn_publishing_tree_refusal` order, named as `apps/editor/host/protocol.mjs` names it.                                                                                                                                                                                                                                                                                                                                                 |
-| `refused_file`                             | One more than the index of the file an Open with files refused.                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `refusal_problem`                          | The problem a change was refused with (such as 3325, 3326, 3260 and 3196 below), or a file's when read (`litryn_live_file_problem`: 3064, 3092, 3093, 3215 to 3223, 3028, 3250).                                                                                                                                                                                                                                                                                           |
-| `cpu_us_0` to `cpu_us_9`, `command_cpu_us` | Host CPU microseconds per phase and for the source command (zero may mean unavailable); core layout reads no clock.                                                                                                                                                                                                                                                                                                                                                        |
+| Word                                       | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `files_generation`                         | Changes whenever project files change.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `flow_outcome`                             | 0 ready; 1 unplaceable (a line fits no text area of a paginate's pages); 2 limit (more pages than a 32-bit page number counts); with `flow_failed` (UINT64_MAX when ready), `flow_passes`, `flow_unplaced`. A refused evaluation reports INVALID_ARGUMENT or LIMIT with the outcome.                                                                                                                                                                                                                                                                                                                                                                                        |
+| `edit_refusal`                             | Why a visual edit refused (EDITING "Planners and admission"): 1 `cell-boundary`, a range from a table's cell to text outside the table whose cells the general edit does not clear (part of a block in a cell); 2 `profile`, 3 `source`, the planner's refusal; 4 `caption`, Enter that would put a paragraph between a caption and its picture or table; 5 `problem`, an edit beside text holding a problem (an unfinished form, an error), which Source mends. Zero with an error status is the general edit's check failing, an internal error (EDITING "The general edit"). The selection words hold the source range Source then selects (a caret's byte for a caret). |
+| `tree_refusal`                             | A page tree or image reason, in `litryn_publishing_tree_refusal` order, named as `apps/editor/host/protocol.mjs` names it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `refused_file`                             | One more than the index of the file an Open with files refused.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `refusal_problem`                          | The problem a change was refused with (such as 3325, 3326, 3260 and 3196 below), or a file's when read (`litryn_live_file_problem`: 3064, 3092, 3093, 3215 to 3223, 3028, 3250).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `cpu_us_0` to `cpu_us_9`, `command_cpu_us` | Host CPU microseconds per phase and for the source command (zero may mean unavailable); core layout reads no clock.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 ### Operations
 
@@ -199,17 +199,17 @@ spells them, lengths as [PUBLISHING](PUBLISHING.md#source-ownership-and-editing)
 comment inside a span an edit would change refuses. JSON intentions name fields
 (`auto-hyphen-penalty`), never numbers. A host route is named where it differs from the operation.
 
-| Session and text                                                       |                                                                                                                                                                                                                                                                                                                                                                                             |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 `open`; 2 `source_edit`; 3 `visual_edit`                             | Validated bytes with an explicit discard and trust decision; ordered UTF-16 changes against a projection; a plan against the current publication's opaque stops, committed with exact relocation.                                                                                                                                                                                           |
-| 4 `undo`, 5 `redo`; 11 `export_snapshot`, 12 `mark_snapshot`           | [History and checkpoints](#history-and-checkpoints).                                                                                                                                                                                                                                                                                                                                        |
-| 6 `prepare`, 19 `prepare_sections`, 101 `complete`; 23 `prepare_story` | A publication ([PUBLISHING](PUBLISHING.md#update-transport)), 101 the shown one's [pending pages](PUBLISHING.md#pending-pages) made exact through the pages its 8-byte payload states, 0 for every page (route `render` with `complete`); one selected story's, changing publication authority only (an unknown one fails with no fallback; the host keeps the choice until replacement).   |
-| 7 `status`; 8 `trust`; 9 `format_state`, 10 `set_format`               | Status; evaluation trust; [format](#gestures-and-commitment).                                                                                                                                                                                                                                                                                                                               |
-| 13, 14; 24 `publishing_state`; 100                                     | [Reveal](#exact-source-reveal); the [graph](#publishing-graph); [replacements](#source-replacements).                                                                                                                                                                                                                                                                                       |
-| 30 `extract_text`                                                      | A current selection's semantic UTF-8 (LF for hard breaks and paragraph ends) under editing's range proof; cross-story, generated and stale selections refuse.                                                                                                                                                                                                                               |
-| 60 `command_schema`; 70 `outline`                                      | The [declared commands](SCRIPTING.md#declarations) as JSON; headings, figures, references and every reference target in logical order. Neither needs trust or evaluates.                                                                                                                                                                                                                    |
-| 71 `label_rename`; 72 `figure_set`; 73 `explain`                       | A label with its references; a figure's width, height, alt, label, `anchor`, `align` or `span`; [layout explanations](TEXT_COMPOSITION.md#layout-explanations).                                                                                                                                                                                                                             |
-| 113 `table_join`                                                       | Merges the cells of a range's rectangle into its top-left one (`\cell(…, span: w, row-span: h){…}`, contents a blank line apart); refuses a range within one cell or beyond one table, a row left with no cell, a row part neither text nor one `\cell`, a span not a whole number, a comment among moved bytes, another file's bytes, a table with issues (route `command`, `table-join`). |
+| Session and text                                                       |                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 `open`; 2 `source_edit`; 3 `visual_edit`                             | Validated bytes with an explicit discard and trust decision; ordered UTF-16 changes against a projection, then optionally the Source pane's caret or selection before and after them (anchor and head of each, 32 bytes; [Undo and Redo](EDITING.md#undo-and-redo)); a plan against the current publication's opaque stops, committed with exact relocation (inserted text with the formats turned at its caret, `formats`, a bit for each wrapper). |
+| 4 `undo`, 5 `redo`; 11 `export_snapshot`, 12 `mark_snapshot`           | [History and checkpoints](#history-and-checkpoints).                                                                                                                                                                                                                                                                                                                                                                                                 |
+| 6 `prepare`, 19 `prepare_sections`, 101 `complete`; 23 `prepare_story` | A publication ([PUBLISHING](PUBLISHING.md#update-transport)), 101 the shown one's [pending pages](PUBLISHING.md#pending-pages) made exact through the pages its 8-byte payload states, 0 for every page (route `render` with `complete`); one selected story's, changing publication authority only (an unknown one fails with no fallback; the host keeps the choice until replacement).                                                            |
+| 7 `status`; 8 `trust`; 9 `format_state`, 10 `set_format`               | Status; evaluation trust; [format](#gestures-and-commitment), at a caret that of the text typed there (`typing` its run).                                                                                                                                                                                                                                                                                                                            |
+| 13, 14; 24 `publishing_state`; 100                                     | [Reveal](#exact-source-reveal); the [graph](#publishing-graph); [replacements](#source-replacements).                                                                                                                                                                                                                                                                                                                                                |
+| 30 `extract_text`                                                      | A current selection's semantic UTF-8 (LF for hard breaks and paragraph ends) under editing's range proof; cross-story, generated and stale selections refuse.                                                                                                                                                                                                                                                                                        |
+| 60 `command_schema`; 70 `outline`                                      | The [declared commands](SCRIPTING.md#declarations) as JSON; headings, figures, references and every reference target in logical order. Neither needs trust or evaluates.                                                                                                                                                                                                                                                                             |
+| 71 `label_rename`; 72 `figure_set`; 73 `explain`                       | A label with its references; a figure's width, height, alt, label, `anchor`, `align` or `span`; [layout explanations](TEXT_COMPOSITION.md#layout-explanations).                                                                                                                                                                                                                                                                                      |
+| 113 `table_join`                                                       | Merges the cells of a range's rectangle into its top-left one (`\cell(…, span: w, row-span: h){…}`, contents a blank line apart); refuses a range within one cell or beyond one table, a row left with no cell, a row part neither text nor one `\cell`, a span not a whole number, a comment among moved bytes, another file's bytes, a table with issues (route `command`, `table-join`).                                                          |
 
 | Document                                          |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -465,7 +465,8 @@ completion of pages an edit left pending (PUBLISHING "Pending pages"), which sta
 a paste, Enter, Backspace and Delete, over a selection too, wait for the page that work brings and
 land at its caret, while caret keys move the caret shown meanwhile. An edit made while a panel reads
 the page waits for that reading, and for other work on the same text that takes the session as it
-ends (files read for recovery, that completion). A command pressed on the page
+ends (files read for recovery, that completion); so do Copy and Cut, at each of their steps
+(`core/visual_gap.test.ts` presses every key there). A command pressed on the page
 that edits at the selection or steps history (a format, an insert, a paragraph kind, Undo and Redo,
 as keys or as the phone's own input events, Copy and Cut; `turn` in `commands/registry.ts`) and
 Ctrl+A take their turn among the keys (`core/visual_turns.ts`): a command runs once what was typed
@@ -487,7 +488,8 @@ placed, already in the source, so a phone's keyboard can read, correct and delet
 a real edit, once: added text typed at the caret, removed text Backspace per grapheme, a correction
 Backspace for what differs and the rest typed, in the field's order. The field empties when the
 caret moves other than by this keyboard, on losing focus and after a word deletion; an update out of
-step refuses visibly and empties it. A composition the page gives up writes nothing. The Firefox
+step refuses visibly and empties it. A composition the page gives up writes nothing,
+and says so unless Escape ended it. The Firefox
 textarea empties after each commit (`tests/editor_phone_keyboard_browser.mjs`).
 
 ### Composition and platform input
@@ -566,12 +568,25 @@ Ctrl+Home, Ctrl+End or Ctrl+A whose story's edge may stand on one, or PageUp and
 view's worth of lines goes on to one, is handed to the editor, which completes every page and then
 makes it, so the caret is placed only on an exact page; what is typed after it lands after it, and
 a press of the pointer drops it.
-Nothing else scrolls: after a wheel or scrollbar scroll the view stays where
-it was put until the caret next moves, and an edit made in Source leaves the page's view be
-(`tests/editor_caret_view_browser.mjs`). `tests/native_caret.mjs` and
-`tests/editor_selection_delete_browser.mjs` (a selection by click, keys or drag deleted by
-Backspace, Delete or Cut, in ragged and justified text, on both routes) prove it. The one
-typing-rest signal (`apps/editor/src/core/typing_rest.ts`) rests 400 ms after the last typed key (at
+A page that lands late undoes nothing the person did since. What puts in, takes out, joins or moves
+content (typing, Paste, Cut, Delete, inserting an object, a note, a page or a break, Merge Table
+Cells, Undo and Redo), moves the caret or shows a place (Find, an outline entry, Show on Page)
+brings the view to it wherever it is pressed; what turns the paragraph or text already there into
+something else (a heading, a list, code), sets how it looks or a setting does only by a key pressed
+on the page, so Ctrl+B brings a scrolled view back and the toolbar's Bold leaves it. Each asks once,
+as it is pressed, however late its page lands, and a wheel, scrollbar or touch scroll or a zoom
+after it ends the asking (`litrynView` in `app/evaluated_preview.js`, `shows` in
+`commands/registry.ts`). A scroll the browser reports in the frame the asking began was made before
+it or by it, and a page frame that takes another's place stands where the editor put it: neither
+ends the asking; a caret taken away (Escape, a press on no text, Document Settings) stays
+away. Add Page shows the new page and Undo of an object the object, by the same rule; an object
+drawn or dropped on the page stands where the person looks and asks for nothing. Nothing else
+scrolls: the view stays where it was put until the person next asks, through the landing of what
+they typed before and the completion of pending pages (`tests/editor_completion_keys_browser.mjs`),
+and an edit made in Source leaves the page's view be (`tests/editor_caret_view_browser.mjs`).
+`tests/native_caret.mjs` and `tests/editor_selection_delete_browser.mjs` (a selection by click, keys
+or drag deleted by Backspace, Delete or Cut, in ragged and justified text, on both routes) prove it.
+The one typing-rest signal (`apps/editor/src/core/typing_rest.ts`) rests 400 ms after the last typed key (at
 once for a caret-only key or a press); blink, Properties' reading and Source's problem marks settle
 on it. `tests/editor_typing_feel_browser.mjs` holds keys against `apps/editor/typing-budget.json`,
 whose `--write` only lowers ([EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md#typing-latency)).
@@ -673,6 +688,21 @@ written over its selected text, as Word clears it. The selection stays, so the s
 the format away; each change is one Undo step. `tests/editor_select_apply_browser.mjs` drags from a
 heading into a paragraph and uses Shift+Down across three paragraphs, with Ctrl+I, Ctrl+B, Undo and
 Redo, on both routes.
+
+### Formats at a caret
+
+With the caret on the page and nothing selected, Strong, Emphasis, Strike, Underline and the scripts
+are turned on or off for the next text inserted there, as in Word
+([EDITING](EDITING.md#formats-at-a-caret)): the button shows it at once, and Source changes only
+when text comes. Typed and composed text takes it, and pasted text of one line. Typing goes on in
+it; the same key again ends it. A caret move, a deletion, Enter or any other change before the text
+drops it (`apps/editor/src/core/caret_formats.ts`). Pressed while a letter is still landing, it goes
+with the letters typed after it.
+
+The buttons show the marks text typed at the caret would have, read once the caret has stood 120 ms
+and typing rests, so a held caret key and typing ask nothing; while an object is chosen none is
+read. In Source, a format needs a selection.
+`tests/editor_caret_formats_browser.mjs` proves it on both routes.
 
 ### Drawing on a paginate's page
 
@@ -831,8 +861,10 @@ dispatching only through the fresh, uniquely relocated caret of the uninterrupte
 coalesce into replacements of about 64 KiB (a larger paste is its own); deletion keys may join
 same-target adjacency edges into one range deletion; no source offsets or future stops are kept.
 Selection, pane, source, history or document changes, or a missing relocation, break the chain,
-keeping unsent intentions for recovery apart from acknowledged bytes. Composition and navigation
-during a continuation refuse. At most 256 events await dispatch.
+keeping unsent intentions for recovery apart from acknowledged bytes: Problems shows their text
+first, to copy, until the person dismisses it or opens another document, and no continuation begins
+before then. Composition and navigation during a continuation refuse. At most 256 events await
+dispatch.
 
 A page with transformed frames is ready once its revision's graph gives their matrices; until then a
 deletion waits for the exact caret, while typing and Enter need no frame. A key nothing can take, a
@@ -906,7 +938,22 @@ request and changes no source, history, publication, saved identity or file; New
 reconnect keeps it, Save As adopts the chosen file's name unless the person renamed meanwhile. Open
 validates bytes before replacement and runs no imported Lua without consent. Save As writes an exact
 revision-bound snapshot and says Saved only after a successful close; Download records an export,
-never a save. The local host serves only bounded capability routes with Host, Origin and CSP
+never a save.
+
+Save and Download of the source need no engine, and wait for nothing before they begin: the press
+is refused only while a character is being composed (`commands/document_commands.ts`). With the
+session well the file holds the session's own export, made once the keys typed on the page have
+been sent. When the connection is lost, or that and the export do not answer in ten seconds, the
+page writes the text it holds (`apps/editor/src/core/kept_source.ts`): the bytes the session last
+acknowledged with every edit Source shows since, so a byte no edit touched is the file's own. The
+message says so, and quotes or names what that text lacks: letters typed on the page that no reply
+confirmed, deletions and line breaks made there, a command whose answer was lost. Problems keeps
+those letters to copy, as it keeps typing that reached no place: while the engine may still answer
+they are marked not yet in the document and go by themselves once they land; if the session is lost
+first they stay, as for an engine that ended. The document stays unsaved, so leaving it asks first.
+A project is packed by the engine: it is refused then, naming the source's Save.
+
+The local host serves only bounded capability routes with Host, Origin and CSP
 protections and no browser-supplied paths. Rich visual paste, collapsed formatting state,
 cross-authority navigation and colour-managed commercial print are outside the editor; PDF/X-4 is
 its press format.

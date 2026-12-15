@@ -7,6 +7,7 @@
 
 #include "authored_edit.h"
 #include "litryn/syntax.h"
+#include "litryn/vector.h"
 
 typedef struct litryn_general_edit litryn_general_edit;
 
@@ -55,7 +56,6 @@ litryn_result litryn_general_edit_lone_call(const litryn_source *source, litryn_
 /* The block whose empty body holds `at` (LANGUAGE "Empty blocks"). */
 typedef struct litryn_general_empty_block
 {
-    bool one_paragraph; /* A heading or a caption: no second paragraph goes in it. */
     /* A heading, `\block` or `\quote`, a paragraph of its text: Backspace or Delete takes it away
      * as [start, end), with the empty blocks it alone stands in and the spacing the text either
      * side does not need; `separate` when a blank line takes its place. */
@@ -70,6 +70,7 @@ litryn_result litryn_general_edit_empty_block(const litryn_source *source, litry
 /* Enter over the selected text [start, end). */
 typedef struct litryn_general_enter_over
 {
+    bool caption; /* It stands in a caption, or the caret does. */
     /* It is all the text of a heading, a caption or an item: [start, end), with the wrappers
      * holding it alone, goes, and Enter is the one at that text's end. */
     bool whole;
@@ -98,6 +99,33 @@ litryn_result litryn_general_edit_among(const litryn_source *source, litryn_u64 
 litryn_result litryn_general_edit_held_call(const litryn_source *source, litryn_u64 revision,
                                             const litryn_syntax_tree *syntax, size_t from,
                                             size_t to, bool *found);
+
+/* Typed text at a caret in other formats than the text it stands in (EDITING "Formats at a
+ * caret"), each a set of `1u << litryn_authored_wrapper_kind`. */
+typedef struct litryn_general_edit_formats
+{
+    unsigned leave; /* Wrappers around the caret it is written outside. */
+    unsigned enter; /* Wrappers written round it, or extended where one stands beside it. */
+    unsigned clear; /* Properties cleared round it, where no wrapper alone sets the mark. */
+} litryn_general_edit_formats;
+
+/* Plans `text` typed at the byte `at` in those formats: the wrappers it leaves end before it and
+ * open again after it, round what they keep; the inline scopes inside them are written round it
+ * too. *out is NULL where it is not written so (in literal text, or in a \link's text inside a
+ * wrapper to leave, which would be cut in two). */
+litryn_result litryn_general_edit_format_plan(litryn_allocator, const litryn_source *source,
+                                              litryn_u64 revision, const litryn_syntax_tree *syntax,
+                                              size_t at, const void *text, size_t length,
+                                              const litryn_general_edit_formats *formats,
+                                              litryn_general_edit **out);
+
+/* A format plan's one insert: the bytes before its typed text and after it. */
+void litryn_general_edit_typed(const litryn_general_edit *, size_t *open, size_t *close);
+
+/* Appends the openings of the wrappers `formats` enters and the properties it clears, outermost
+ * first, adding how many `}` close them to *closers. */
+litryn_result litryn_general_edit_format_open(const litryn_general_edit_formats *formats,
+                                              litryn_vector *out, size_t *closers);
 
 size_t litryn_general_edit_count(const litryn_general_edit *);
 const litryn_source_edit *litryn_general_edit_edits(const litryn_general_edit *);

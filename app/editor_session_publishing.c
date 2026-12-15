@@ -45,7 +45,7 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
     {
         return LITRYN_ERROR_LIMIT;
     }
-    if ((c->kind != LITRYN_EDITOR_SOURCE_EDIT && c->count) ||
+    if ((c->kind != LITRYN_EDITOR_SOURCE_EDIT && (c->count || c->source_places)) ||
         (c->kind != LITRYN_EDITOR_VISUAL_EDIT && c->kind != LITRYN_EDITOR_REPLACE_DOCUMENT &&
          c->kind != LITRYN_EDITOR_SET_LANGUAGE && c->kind != LITRYN_EDITOR_FRAME_GEOMETRY &&
          c->kind != LITRYN_EDITOR_FRAME_THREAD && c->kind != LITRYN_EDITOR_STORY_COMPOSITION &&
@@ -211,7 +211,7 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     size_t size =
-        216 +
+        256 +
         (c->kind == LITRYN_EDITOR_FRAME_GEOMETRY ? 8 + 48 * LITRYN_PUBLISHING_FRAME_LENGTHS : 0);
     if (fielded)
     {
@@ -369,7 +369,13 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
                                  c->composition_value,
                                  (litryn_u64)c->composition_amount,
                                  c->compact_source,
-                                 c->typing};
+                                 c->typing,
+                                 c->formats,
+                                 c->source_places,
+                                 c->places[0][0],
+                                 c->places[0][1],
+                                 c->places[1][0],
+                                 c->places[1][1]};
     for (size_t i = 0; r == LITRYN_OK && i < sizeof(fields) / sizeof(fields[0]); ++i)
     {
         r = number(&v, fields[i]);

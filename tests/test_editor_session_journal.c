@@ -2666,7 +2666,8 @@ static bool free_move_journal(unsigned operation)
     "\\artwork(can){\\rectangle(width: 3mm, height: 3mm, fill: red)}\n" \
     "\\artwork(mooring){\\ellipse(width: 18mm, height: 18mm, fill: blue)}\n" \
     "\\document(font-size: 10pt, leading: 13pt, space-after: 5pt, size: a5, margin: 18mm)\n" \
-    "\\paginate(quay, columns: 2, gutter: 6mm){\n\\heading(level: 2){The quay}\n\n" \
+    "\\paginate(quay, columns: 2, gutter: 6mm){\n\\heading(level: 2, font-size: 15pt){The " \
+    "quay}\n\n" \
     "\\mooring(anchor: top, align: end, wrap: bounds, wrap-gap: 2mm)\n\n" \
     "The quay runs north from the harbour office to the old crane, and the fishing boats lie " \
     "along it\ntwo and three deep in winter. The mooring buoy off its head is written in this " \

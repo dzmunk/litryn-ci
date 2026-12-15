@@ -883,7 +883,8 @@ litryn_result litryn_publish_insets(collector *c, litryn_authored_handle h,
                                     bool *record);
 
 void litryn_publish_margins_for(const litryn_publishing_edges *const *levels, size_t count,
-                                unsigned side, litryn_quantity_length out[4]);
+                                unsigned side, litryn_quantity_length width,
+                                litryn_quantity_length height, litryn_quantity_length out[4]);
 
 void litryn_publish_edges_for(const litryn_publishing_edges *const *levels, size_t count,
                               unsigned side, litryn_quantity_length fallback,

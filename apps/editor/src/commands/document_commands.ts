@@ -12,13 +12,18 @@ type Run = (context: CommandContext) => unknown;
  * changes layout or settings (`settled`) also waits for the session to answer, and for the page
  * to show the result when the page has the keyboard: its caret is the place it acts on. */
 export async function admit(services: CommandServices, settled = false) {
-    const { source, publication } = services;
-    if (
-        source.composing ||
+    return (
+        composing(services) ??
+        settle(services, !settled ? 'input' : services.onPage() ? 'page' : 'queue')
+    );
+}
+
+/** Why nothing may act on the document now: a character is being composed. */
+function composing({ source, publication }: CommandServices) {
+    return source.composing ||
         publication.frame.contentWindow?.litrynPreview?.observe().input?.hasIntent
-    )
-        return say('editor.composing');
-    return settle(services, !settled ? 'input' : services.onPage() ? 'page' : 'queue');
+        ? say('editor.composing')
+        : null;
 }
 
 /** `run` once `admit` lets it. */
@@ -30,13 +35,30 @@ export const guarded =
         await run(context);
     };
 
+/** Save and Download: refused only while a character is being composed, never waiting for what
+ * is typed or queued. They wait for that themselves, as long as the session answers, and else
+ * write what the page holds (core/files_save.ts). */
+const saving = (run: Run) => async (context: CommandContext) => {
+    const refused = composing(context.services);
+    if (refused) return void context.notify(refused);
+    await run(context);
+};
+
 /** A document command of the application scope. */
 export const documentCommand = (
     id: string,
     label: string,
     run: Run,
-    options: Partial<CommandSpec> = {},
+    options: Partial<CommandSpec> & Pick<CommandSpec, 'shows'>,
 ): CommandSpec => ({ id, label, scope: 'application', run: guarded(run), ...options });
+
+/** Save or Download, of the application scope (`saving`). */
+export const savingCommand = (
+    id: string,
+    label: string,
+    run: Run,
+    options: Partial<CommandSpec> & Pick<CommandSpec, 'shows'>,
+): CommandSpec => ({ id, label, scope: 'application', run: saving(run), ...options });
 
 /** Retry Connection, or take the session over from another tab. */
 export async function reconnect(context: CommandContext, takeover: boolean) {

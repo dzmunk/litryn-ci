@@ -53,6 +53,8 @@ const EDIT = {
     'cell-boundary': 'refusals.edit-cell-boundary',
     profile: 'refusals.edit-profile',
     source: 'refusals.edit-source',
+    caption: 'refusals.edit-caption',
+    problem: 'refusals.edit-problem',
 } as const satisfies Record<string, MessageKey>;
 
 const keyOf = <T extends Record<string, MessageKey>>(

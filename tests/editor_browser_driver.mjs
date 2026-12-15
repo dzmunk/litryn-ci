@@ -1238,6 +1238,18 @@ export const examplesShown = (browser) =>
         browser.evaluate(`document.querySelector(${jsHook('examples.dialog')})?.open===true`),
     );
 
+/** The scroll `read` gives once it has settled: two reads 100 ms apart the same. */
+export async function stillScroll(read) {
+    let at = await read();
+    for (let i = 0; i < 20; ++i) {
+        await pause(100);
+        const now = await read();
+        if (now === at) break;
+        at = now;
+    }
+    return at;
+}
+
 // Gallery order is presentation, not fixture identity. Deliver a real gesture to
 // the one visible named example; never call its handler or bypass Open/trust.
 export async function clickExample(browser, name) {
