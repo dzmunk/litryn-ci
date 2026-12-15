@@ -1,0 +1,39 @@
+\use(house, file: "styles/house.litryn")
+
+\style(heading-1, for: \heading(level: 1), base: house.lead, font-weight: 700,
+  color: house.masthead.ink, space-after: house.masthead.gap)
+
+-- The library's artwork page-mark stands on every page of the text: its seal, rule, stamp and
+-- tab, all the library's own.
+\paginate(main-text, decorations: house.page-mark, text-style: house.body){
+\format(house.kicker){\house.edition}
+
+\heading{Quarterly report}
+
+This report and the letter beside it share one house style. Change a value in
+styles/house.litryn and both documents follow, with no copy of the style in either
+source.
+
+\house.note(kind: "Finding"){Authored text inside a library command stays this
+document's own text, and it edits here as usual.}
+
+Both documents name the library through a qualifier of their own, so a name in the
+library can never collide with a name here.
+
+\format(house.banner){From sea to rust:} the library's banner style colours its words with
+the gradient tide, and its command \house.flag{flag} does the same from Lua. Its command
+\house.outline{outline} strokes its words with the library's line pen, and its list
+beat dashes \format(underline: (paint: house.sea, width: 0.5pt, offset: 2pt, dash: house.beat)){the
+line under these words}, and the dash of its line stitch dots
+\format(underline: (paint: house.rust, width: 0.5pt, offset: 2pt, dash: house.stitch.dash)){this
+one}.
+
+\house.signoff(who: "Editorial desk", copies: 2), of a print run of
+\house.tally(counts: house.circulation).
+
+\block(house.callout){The library's callout boxes this paragraph: its fill, its inset and its
+left edge are the library's own values.}
+
+\house.passage{The library's passage sets this closing text as a block of its own, as a block
+written here would.}
+}

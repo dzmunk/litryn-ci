@@ -1,0 +1,9 @@
+Hyphenation patterns for Armenian (hy), version May 2010.
+Copyright (C) 2010 Sahak Petrosyan
+Authors: Sahak Petrosyan.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-hy.tex is the original source, and upstream/hyph-hy.pat.txt its plain patterns, copied unchanged.
+Litryn's packs/hy.hyph is generated from hyph-hy.pat.txt by tools/compile_hyphenation.py.
+
+Licence: LGPL-3.0-only; see LICENSE.
