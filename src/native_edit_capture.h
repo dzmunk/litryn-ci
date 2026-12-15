@@ -34,6 +34,9 @@ typedef struct litryn_native_edit_capture
     size_t sources_kept; /* Segments placed from the last capture's chunks (diagnostic). */
     size_t lines_passed; /* Moved lines whose cells were the last capture's (diagnostic). */
     size_t word_bytes, word_boundaries, word_visits;
+    /* Targets whose word and sentence edges were read: with reuse, those the cells hold and the
+     * other targets of their paragraphs; from nothing, every target, for each of the two. */
+    size_t edge_targets;
     /* Every text target with cells had its word edges classified: only then may a later capture
      * keep the edges of cells it copies from this one. */
     bool words_complete;
