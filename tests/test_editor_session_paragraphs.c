@@ -5987,7 +5987,7 @@ static bool undo_returns_selections_and_runs(void)
 /* Delete and Backspace beside an object anchored off its line written before text (`anchor:
  * free`): it stands apart, the text after it a paragraph of its own (LANGUAGE "Anchored objects"),
  * so an empty paragraph beside that text goes as beside any other, and two paragraphs join keeping
- * the object, never taking it. */
+ * the object, never taking it. A join from an object in its line takes the whole blank line. */
 static bool deletions_beside_objects_apart(void)
 {
 #define FREE "\\ellipse(anchor: free, x: 117pt, y: 54pt, width: 118.125pt, height: 118.125pt)"
@@ -6016,6 +6016,10 @@ static bool deletions_beside_objects_apart(void)
          "\\paginate(text){A" FREE "B\n\nC}"},
         {"\\paginate(text){A\n\n" FREE "B\n\nC}", 2, 1, false, true,
          "\\paginate(text){A" FREE "B\n\nC}"},
+        /* Delete after an object in its line ending its paragraph takes the whole blank line
+         * after it, as Backspace before the next paragraph's text would. */
+        {"\\paginate(text){A\n\n\\rectangle(width: 9pt, height: 9pt)\n\nB}", 1, 4, true, false,
+         "\\paginate(text){A\n\n\\rectangle(width: 9pt, height: 9pt)B}"},
     };
 
 #undef FREE
@@ -6070,7 +6074,8 @@ static bool deletions_beside_objects_apart(void)
         CHECK(!memory.live_count);
     }
     puts("PASS Delete and Backspace beside an object anchored off its line take the empty "
-         "paragraph beside and join paragraphs, keeping the object");
+         "paragraph beside and join paragraphs, keeping the object; a join from an object in its "
+         "line takes the whole blank line");
     return true;
 }
 

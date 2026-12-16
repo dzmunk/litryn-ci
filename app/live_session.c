@@ -7267,15 +7267,67 @@ static bool stop_beside(const story_stops *in, const litryn_native_edit_stop *fr
     return found;
 }
 
+/* A join's reach between two paragraphs holding only blank bytes, widened on each side to the
+ * separator's outermost line endings: an object's edge stop stands inside the blank line beside
+ * it, and the join takes all of it. Spaces and tabs at either text's edge stay (EDITING "Joins").
+ */
+static litryn_result separator_reach(litryn_live_session *s, size_t *start, size_t *end)
+{
+    const size_t length = litryn_source_length(s->source);
+    unsigned char b = 0;
+    bool ended = false;
+    for (size_t i = *start; i < *end; ++i)
+    {
+        const litryn_result r = litryn_source_copy(s->source, s->state.revision, i, 1, &b);
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
+        if (b != ' ' && b != '\t' && b != '\n' && b != '\r')
+        {
+            return LITRYN_OK;
+        }
+        ended = ended || b == '\n' || b == '\r';
+    }
+    if (!ended)
+    {
+        return LITRYN_OK;
+    }
+    for (int side = 0; side < 2; ++side)
+    {
+        const bool forward = side == 1;
+        for (size_t at = forward ? *end : *start; forward ? at < length : at > 0;)
+        {
+            const litryn_result r =
+                litryn_source_copy(s->source, s->state.revision, forward ? at : at - 1, 1, &b);
+            if (r != LITRYN_OK)
+            {
+                return r;
+            }
+            if (b != ' ' && b != '\t' && b != '\n' && b != '\r')
+            {
+                break;
+            }
+            at = forward ? at + 1 : at - 1;
+            if (b == '\n' || b == '\r')
+            {
+                *(forward ? end : start) = at;
+            }
+        }
+    }
+    return LITRYN_OK;
+}
+
 /* Backspace or Delete at a caret whose text has no stop beside it (beside an inline object, a
  * field, a note's mark, a paragraph's edge): the range from the caret to the nearest stop before
  * it (after it) in its story's reading order whose range holds source bytes, in whatever text or
  * object that stands. *found is false where there is none. */
 static litryn_result adjacent_target(litryn_live_session *s, litryn_live_edit_target id,
                                      bool forward, litryn_live_edit_target *out,
-                                     native_selection *ranged, bool *found)
+                                     native_selection *ranged, bool *found, bool *widened)
 {
     *found = false;
+    *widened = false;
     story_stops stops;
     litryn_result r = stops_at(s, id, &stops);
     if (r != LITRYN_OK)
@@ -7309,6 +7361,15 @@ static litryn_result adjacent_target(litryn_live_session *s, litryn_live_edit_ta
                 r = litryn_general_edit_same_paragraph(s->source, s->state.revision, s->syntax,
                                                        forward ? start : end, forward ? end : start,
                                                        found);
+            }
+            else if (chosen.target != here.target)
+            {
+                size_t start = ranged->source.start;
+                size_t end = start + ranged->source.length;
+                r = separator_reach(s, &start, &end);
+                *widened = start != ranged->source.start || end - start != ranged->source.length;
+                ranged->source.start = start;
+                ranged->source.length = end - start;
             }
             return r;
         }
@@ -8215,8 +8276,9 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
              * holding text of its own between (a spread, a figure, a table), never taken away. */
             litryn_live_edit_target reach;
             native_selection ranged;
+            bool widened = false;
             r = adjacent_target(s, id, action == LITRYN_LIVE_EDIT_DELETE_FORWARD, &reach, &ranged,
-                                &taken);
+                                &taken, &widened);
             litryn_authored_handle root;
             bool crosses = false;
             if (r == LITRYN_OK && taken)
@@ -8234,6 +8296,23 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
             if (r != LITRYN_OK)
             {
                 return r;
+            }
+            if (taken && !crosses && widened)
+            {
+                /* The whole blank line between the paragraphs, which no stop bounds: the general
+                 * edit's, as a range. */
+                taken = false;
+                r = general_edit(s, id, LITRYN_LIVE_EDIT_REPLACE_RANGE, &ranged, "", 0, out,
+                                 &taken);
+                if (r != LITRYN_OK || taken)
+                {
+                    if (r == LITRYN_OK)
+                    {
+                        ++s->state.edit_operations;
+                        *work = (litryn_authored_edit_measurement){0};
+                    }
+                    return r != LITRYN_OK && s->limited ? LITRYN_ERROR_LIMIT : r;
+                }
             }
             if (taken && !crosses)
             {
@@ -8363,8 +8442,9 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
         {
             /* A key that took its Text's last character: the range it deleted. */
             litryn_live_edit_target reach;
+            bool widened = false;
             r = adjacent_target(s, id, action == LITRYN_LIVE_EDIT_DELETE_FORWARD, &reach, &taken,
-                                &whole);
+                                &whole, &widened);
         }
         if (r == LITRYN_OK && whole)
         {
