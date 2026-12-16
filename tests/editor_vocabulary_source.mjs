@@ -206,6 +206,15 @@ assert.match(
     figure,
     /^Text\n\n\\figure\(fig-river\)\{\\group\(width: 3in, height: 2in, fit: contain, alt: ""\)\{\\image\("images\/river\.png"\)\}\\caption\{Caption\}\}\n$/,
 );
+const draft = '\\figure(river){\\caption{Caption}}';
+const emptyStory = '\\paginate(text){}';
+const at = emptyStory.length - 1;
+assert.equal(
+    apply(emptyStory, figureChanges(emptyStory, at, at, null, 'river')),
+    `\\paginate(text){${draft}\n}`,
+);
+assert.equal(apply('\r\n', figureChanges('\r\n', 0, 0, null, 'river')), draft + '\r\n');
+assert.throws(() => figureChanges('', 0, 0, null, 'not an id'));
 assert.throws(() => figureChanges('', 0, 0, '', 'x'));
 assert.throws(() => figureChanges('', 0, 0, '../river.png', 'x'));
 assert.throws(() => figureChanges('', 0, 0, 'river', 'x'));

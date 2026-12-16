@@ -4,6 +4,7 @@ import { createStore } from '../../state/store';
 import { assert, test } from '../../testing/browser_harness';
 import type { UiContext } from '../shell/context';
 import { createEditStyle } from './edit_style';
+import type { KitChoice } from '../kit/dropdown';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const composition = {
@@ -102,7 +103,7 @@ test('Edit Style shows the style’s own values, its base’s and where each com
     assert.equal(origin(dialog.root, 'align').dataset.origin, 'overridden', 'composition own');
     assert.equal(origin(dialog.root, 'hyphenate').dataset.tooltip, 'From the document', 'document');
     assert.equal(
-        control<HTMLSelectElement>(dialog.root, 'align', 'select').value,
+        control<KitChoice>(dialog.root, 'align', '.kit-dropdown__trigger').value,
         '1',
         'justified',
     );
@@ -110,11 +111,11 @@ test('Edit Style shows the style’s own values, its base’s and where each com
     assert.equal(control<HTMLInputElement>(dialog.root, 'rule-top-width').value, '1.5pt', 'width');
     assert.equal(origin(dialog.root, 'rule-top').dataset.origin, 'overridden', 'in its stroke');
     assert.equal(control<HTMLInputElement>(dialog.root, 'stroke-width').value, '', 'no line');
-    const chooser = dialog.root.querySelector<HTMLSelectElement>(
-        '[data-test="edit-style.style"] select',
+    const chooser = dialog.root.querySelector<KitChoice>(
+        '[data-test="edit-style.style"] .kit-dropdown__trigger',
     )!;
     assert.equal(
-        [...chooser.options].map((o) => o.value).join(','),
+        chooser.choices.map((o) => o.value).join(','),
         '#document,Body,Quote,house.body',
         'the document, then every style',
     );
@@ -137,7 +138,7 @@ test('a field and Reset run their commands; a refusal shows under the field', as
     const leading = control<HTMLInputElement>(dialog.root, 'leading');
     leading.value = '12';
     leading.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-    const align = control<HTMLSelectElement>(dialog.root, 'align', 'select');
+    const align = control<KitChoice>(dialog.root, 'align', '.kit-dropdown__trigger');
     align.value = '0';
     align.dispatchEvent(new Event('change'));
     origin(dialog.root, 'start-indent').click();
@@ -268,8 +269,8 @@ test('reopened on another style before the last one’s reading arrives, it show
     root.append(dialog.root);
     read();
     await settle();
-    const chooser = dialog.root.querySelector<HTMLSelectElement>(
-        '[data-test="edit-style.style"] select',
+    const chooser = dialog.root.querySelector<KitChoice>(
+        '[data-test="edit-style.style"] .kit-dropdown__trigger',
     )!;
     assert.equal(chooser.value, 'Quote', 'the style shown');
     // An edit lands: the style is read again at its revision, and the dialog closes first.
@@ -281,5 +282,46 @@ test('reopened on another style before the last one’s reading arrives, it show
     assert.ok(dialog.root.open, 'open');
     assert.equal(chooser.value, 'Body', 'the style chosen, before its reading');
     assert.equal((dialog.root as HTMLElement).dataset.revision, '', 'nothing read for it yet');
+    dialog.destroy();
+});
+
+test('the inset shows by side: each side from its nearest writer, written alone', async (root) => {
+    const { ui, ran, read } = setup();
+    const dialog = createEditStyle(ui);
+    root.append(dialog.root);
+    read({ written: { Quote: { inset: '(top: 2pt)' }, Body: { inset: '6pt' } } });
+    await settle();
+    const field = (name: string) =>
+        dialog.root.querySelector<HTMLElement>(
+            `[data-test="edit-style.field"][data-test-key="${name}"]`,
+        )!;
+    const side = dialog.root.querySelector<HTMLButtonElement>(
+        '[data-test="edit-style.inset-side"]',
+    )!;
+    assert.ok(!field('inset').hidden && field('inset-top').hidden, 'All shows the inset whole');
+    assert.ok(field('inset').contains(side), 'the choice beside it');
+    side.value = 'inset-top';
+    side.dispatchEvent(new Event('change'));
+    assert.ok(field('inset').hidden && !field('inset-top').hidden, 'Top shows the top side');
+    assert.ok(field('inset-top').contains(side), 'the choice moves with it');
+    assert.equal(control<HTMLInputElement>(dialog.root, 'inset-top').value, '2pt', 'its own side');
+    assert.equal(origin(dialog.root, 'inset-top').dataset.origin, 'overridden', 'this style');
+    assert.equal(control<HTMLInputElement>(dialog.root, 'inset-left').value, '6pt', 'its base’s');
+    assert.equal(origin(dialog.root, 'inset-left').dataset.tooltip, 'From the style Body', 'Body');
+    // A reading again keeps the side chosen.
+    read({ written: { Quote: { inset: '(top: 3pt)' }, Body: { inset: '6pt' } } });
+    await settle();
+    assert.ok(field('inset').hidden && !field('inset-top').hidden, 'Top stays chosen');
+    side.value = 'inset-left';
+    side.dispatchEvent(new Event('change'));
+    const left = control<HTMLInputElement>(dialog.root, 'inset-left');
+    left.value = '1';
+    left.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    for (let i = 0; i < 3; i++) await settle();
+    assert.equal(
+        JSON.stringify(ran.map((r) => [r.id, r.arg.field, r.arg.value])),
+        JSON.stringify([['style.set', 'inset-left', '1']]),
+        'the side written alone',
+    );
     dialog.destroy();
 });

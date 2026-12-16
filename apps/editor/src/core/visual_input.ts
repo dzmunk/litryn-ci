@@ -16,6 +16,7 @@ import {
 import { type VisualInputDeps, createVisualInputState, interrupt } from './visual_input_state';
 import { watchInput } from './visual_pending';
 import { inTurn } from './visual_turns';
+import type { TextPresses } from './visual_text_press';
 
 export type { VisualInputDeps };
 
@@ -51,6 +52,8 @@ export interface VisualInputService {
     /** Turns a wrapper, whose state was read, on or off for the text typed next at the page's
      * caret; false when the selection is no caret on the page. */
     turnAtCaret(wrapper: number, shown: FormatInfo): boolean;
+    /** The canvas's waiting press, which holds a press in text until its turn. */
+    holdPresses(presses: TextPresses): void;
 }
 
 export function createVisualInputService(deps: VisualInputDeps): VisualInputService {
@@ -85,5 +88,6 @@ export function createVisualInputService(deps: VisualInputDeps): VisualInputServ
         refreshFormats: (now) => refreshFormats(v, now),
         readFormat: (wrapper) => readFormat(v, wrapper),
         turnAtCaret: (wrapper, shown) => turnAtCaret(v, wrapper, shown),
+        holdPresses: (presses) => void (state.presses = presses),
     };
 }

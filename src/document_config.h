@@ -521,6 +521,21 @@ litryn_result litryn_options_plan(litryn_allocator, const litryn_source *, litry
                                   const litryn_option_change *, size_t count, litryn_vector *bytes,
                                   litryn_source_edit *out);
 
+/* Side k (top, right, bottom, left) of the edges option `name` that `call` writes (an `inset`,
+ * LANGUAGE §6) as one change for litryn_options_plan, in *out: `spelled` its length, or NULL to
+ * take that side away. In a record written here the side's part is written, added or removed (the
+ * record with its last part); one length becomes the record of the four sides, the others that
+ * length as written (of the other three, taking one away); with the option not written, the record
+ * of that side. Taking away a side not written here, a left or right side of a record naming
+ * inside and outside, and a value written as neither a length nor a record refuse; a value read
+ * from \\let is its relationship's (LITRYN_ERROR_RELATIONSHIP). A side already written as
+ * `spelled` is no edit: out->name is NULL. A spelling *out holds is in *record. */
+litryn_result litryn_options_edge_side(const litryn_source *, litryn_source_id, litryn_u64 revision,
+                                       const litryn_authored_result *, litryn_authored_handle call,
+                                       const char *name, unsigned side, const char *spelled,
+                                       bool compact, litryn_vector *record,
+                                       litryn_option_change *out);
+
 /* A `protrusion-amounts` list (LANGUAGE §6) spelled from the editor's entries, appended to `out`:
  * each entry is a u64 left and a u64 right amount, thousandths from 0 to 1000 or
  * LITRYN_PROTRUSION_UNSET (one at least set), a u64 byte length and that many bytes of its

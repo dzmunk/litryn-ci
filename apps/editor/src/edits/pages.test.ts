@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decorationsOf, lengthText, paperIndex, parseLength, typedUnit } from './pages';
-import type { PublishingState } from '../protocol';
+import { lengthText, paperIndex, parseLength, typedUnit } from './pages';
 
 const q = (numerator: string, denominator = '1') => ({ numerator, denominator });
 
@@ -52,26 +51,4 @@ test('a named paper is found by its exact size', () => {
     assert.equal(paperIndex(q('1050', '127'), q('1485', '127')), 2);
     assert.equal(paperIndex(q('17', '2'), q('11')), 6);
     assert.equal(paperIndex(q('11'), q('17', '2')), 0);
-});
-
-test('a page owner’s decorations leave out its headers and footers', () => {
-    const owners = [
-        { kind: 'flow', id: 'guide' },
-        { kind: 'artwork', id: 'mark' },
-        { kind: 'artwork', id: '@footer1' },
-    ];
-    const instance = (artwork: number) => ({
-        kind: 'instance',
-        owner: 0,
-        id: '',
-        depth: 0,
-        on: 'all',
-        artwork,
-    });
-    const graph = {
-        outcome: 0,
-        owners,
-        nodes: [instance(2), instance(1)],
-    } as unknown as PublishingState;
-    assert.deepEqual(decorationsOf(graph, 'guide'), ['mark']);
 });

@@ -101,6 +101,8 @@ export function adopt(s: Session, next: Snapshot, replaceSource = false, acknowl
     const previous = state.current,
         switched = previous?.document !== next.document;
     state.current = next;
+    // The request this answers stated the view it had; the page tells again once it is shown.
+    state.completion.inView = false;
     deps.checkpoint(next);
     if (switched) forget(s);
     if (

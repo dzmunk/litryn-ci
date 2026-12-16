@@ -933,6 +933,38 @@ static bool counted_value(unsigned option, const char *text, size_t length)
     return true;
 }
 
+/* The options a paragraph change names by number (editor_session_internal.h), which the host
+ * names from these lists (tools/editor_protocol.py): a list's, a numbered element's, and the parts
+ * of its box's stroke after the box's own options, each with its litryn_publishing_scope_box_edit
+ * field. */
+static const char *const paragraph_list_options[] = {"marker", "marker-gap", "numbering",
+                                                     "label-style"};
+static const char *const paragraph_counted_options[] = {"numbering", "start", "style",
+                                                        "label-style"};
+
+static const struct
+{
+    const char *name;
+    unsigned part;
+} paragraph_box_strokes[] = {{"stroke", 1},         {"stroke-width", 2}, {"rule-top", 4},
+                             {"rule-top-width", 8}, {"rule-bottom", 6},  {"rule-bottom-width", 10}};
+
+#define COUNT(array) (sizeof(array) / sizeof(*(array)))
+
+#define FIRST_INSET_SIDE (LITRYN_PUBLISHING_BOX_OPTIONS + (unsigned)COUNT(paragraph_box_strokes))
+
+unsigned litryn_editor_session_paragraph_options(unsigned what)
+{
+    const char *const paragraph_inset_sides[] = {"inset-top", "inset-right", "inset-bottom",
+                                                 "inset-left"};
+
+    return what == 3   ? FIRST_INSET_SIDE + (unsigned)COUNT(paragraph_inset_sides)
+           : what == 4 ? (unsigned)COUNT(paragraph_list_options)
+           : what == 5 ? (unsigned)COUNT(paragraph_counted_options)
+           : what == 6 ? LITRYN_PUBLISHING_COUNTER_FIELDS
+                       : 0;
+}
+
 /* An option of the kind of the numbered element round the paragraph, in the kind's `for:` style
  * or a new one (litryn_publishing_counter_style): planned into `room`, which the caller
  * initialized, however long the value and the kind. */
@@ -1016,8 +1048,6 @@ static litryn_result style_declared(litryn_editor_session *s, litryn_u64 revisio
 static litryn_result owner_field_command(litryn_editor_session *s, const litryn_editor_command *c,
                                          litryn_editor_receipt *receipt)
 {
-    static const char *const lists[] = {"marker", "marker-gap", "numbering", "label-style"};
-    static const char *const counted[] = {"numbering", "start", "style", "label-style"};
     const bool list = c->frame_fields == 4;
     litryn_source_id id = {0};
     litryn_authored_handle owner = litryn_authored_handle_null();
@@ -1027,7 +1057,7 @@ static litryn_result owner_field_command(litryn_editor_session *s, const litryn_
     litryn_source_edit edit = {0};
     litryn_result r =
         c->frame_fields == 6 ? counted_kind_edit(s, c, &kind_room, &edit)
-        : c->frame_columns >= 4u ||
+        : c->frame_columns >= litryn_editor_session_paragraph_options(c->frame_fields) ||
                 (!list && !counted_value(c->frame_columns, c->text, c->length)) ||
                 (list && c->frame_columns == 3 && !counted_value(3, c->text, c->length))
             ? LITRYN_ERROR_INVALID_ARGUMENT
@@ -1049,7 +1079,8 @@ static litryn_result owner_field_command(litryn_editor_session *s, const litryn_
     if (r == LITRYN_OK && c->frame_fields != 6)
     {
         const litryn_option_change change = {
-            .name = list ? lists[c->frame_columns] : counted[c->frame_columns],
+            .name = list ? paragraph_list_options[c->frame_columns]
+                         : paragraph_counted_options[c->frame_columns],
             .spelling = c->length ? (const unsigned char *)c->text : NULL,
             .length = c->length};
         r = litryn_options_plan(s->allocator, litryn_live_source(s->live), id, c->revision,
@@ -1290,13 +1321,22 @@ paragraph_fields_command(litryn_editor_session *s, const litryn_editor_command *
                     ? LITRYN_PUBLISHING_HINT_PROBLEM_BASE + LITRYN_PUBLISHING_HINT_FIRST_LINE_STYLE
                     : 0;
         }
-        else if (r == LITRYN_OK && c->frame_columns >= 4)
+        else if (r == LITRYN_OK && c->frame_columns >= FIRST_INSET_SIDE)
         {
-            /* A part of its box's stroke: 4 the stroke's paint, 5 its width, 6 and 7 the top
-             * edge's, 8 and 9 the bottom edge's (litryn_publishing_scope_box_edit's fields 1, 2,
-             * 4, 8, 6 and 10); a paint by name or `none`, a width in points. */
-            static const unsigned parts[] = {1, 2, 4, 8, 6, 10};
-            fields.box = parts[c->frame_columns - 4];
+            /* A side of its inset: a length in points or `0`, written `0pt`; empty, the
+             * paragraph's own side taken away. */
+            r = litryn_editor_session_text_name(&value, c);
+            r = r == LITRYN_OK ? litryn_publishing_box_spelling(report.result, 2, value.bytes,
+                                                                &fields.name, &box)
+                               : r;
+            fields.side = c->frame_columns - FIRST_INSET_SIDE + 1;
+        }
+        else if (r == LITRYN_OK && c->frame_columns >= LITRYN_PUBLISHING_BOX_OPTIONS)
+        {
+            /* A part of its box's stroke; a paint by name or `none`, a width in points. Empty
+             * removes the paragraph's own part. */
+            fields.box =
+                paragraph_box_strokes[c->frame_columns - LITRYN_PUBLISHING_BOX_OPTIONS].part;
             fields.name = "stroke";
             /* The paint's name or the width, written as typed, whole; a paint is checked as a
              * fill's would be. */
@@ -1312,7 +1352,7 @@ paragraph_fields_command(litryn_editor_session *s, const litryn_editor_command *
             const char *named = NULL;
             if (r == LITRYN_OK)
             {
-                r = !c->length ? LITRYN_ERROR_INVALID_ARGUMENT
+                r = !c->length ? LITRYN_OK
                     : width
                         ? (digits ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT)
                         : litryn_publishing_box_spelling(report.result, 0, typed, &named, &value);

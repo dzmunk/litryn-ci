@@ -237,6 +237,8 @@ try {
         );
         return Buffer.concat([b, nameBytes(name), Buffer.from(text)]);
     };
+    // Compact declarations are asked only of an operation that writes them: Undo (4) refuses.
+    assert.notEqual((await request(4, Buffer.alloc(0), true, 1)).status, 0);
     const fields = async (...args) => {
         const r = await request(95, fieldsPayload(await target(), ...args), true, 1);
         assert.equal(r.status, 0, JSON.stringify(r));

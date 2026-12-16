@@ -10,7 +10,7 @@ import {
     clickExample,
     queriesQuiet,
     sourceTextPoint,
-    commitChoice,
+    chooseValue,
 } from './editor_browser_driver.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
@@ -44,6 +44,13 @@ try {
         const text = (selector) =>
             b.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent??''`);
         const current = () => b.wait(() => app.snapshot().preview === 'current');
+        // Why here? ends Properties' Justification, which is opened first when closed.
+        const whyHere = async () => {
+            await b.evaluate(
+                `(()=>{const w=document.querySelector(${jsHook('structure.why')}),body=w.parentElement.parentElement,head=body.previousElementSibling;if(head&&body.id&&head.getAttribute('aria-controls')===body.id&&head.getAttribute('aria-expanded')==='false')head.click()})()`,
+            );
+            await click(hook('structure.why'));
+        };
         const outline = (label) =>
             b.evaluate(
                 `(()=>{const e=[...document.querySelectorAll(${jsHook('outline.entry')})].find((x)=>x.textContent.includes(${JSON.stringify(label)}));if(!e)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};})()`,
@@ -99,7 +106,7 @@ try {
         await current();
 
         // Why here? answers from composition; with nothing moving it says so.
-        await click(hook('structure.why'));
+        await whyHere();
         await b.wait(async () => (await text(hook('structure.why-result'))).length > 0);
 
         // Rename id: declaration and references in one transaction, one Undo step.
@@ -173,7 +180,7 @@ try {
             ),
         );
         await b.wait(async () => {
-            await click(hook('structure.why'));
+            await whyHere();
             return (await text(hook('structure.subject'))).includes('Link to');
         });
         await click(hook('structure.goto'));
@@ -271,6 +278,7 @@ try {
             'A selected figure offers its fields',
         );
         const figurePage = (at) => at.findIndex((p) => p.some((x) => x !== art));
+        await queriesQuiet(b);
         const initial = await pages();
         check(last(initial).includes(art), 'The artwork starts on its page');
         const firstFigure = figurePage(initial);
@@ -283,6 +291,8 @@ try {
         await b.wait(() => app.snapshot().projection.length === withFigure.length + 280);
         await current();
         await b.wait(async () => figurePage(await pages()) > firstFigure);
+        // Later pages, including the final designed page, can still be pending.
+        await queriesQuiet(b);
         check(last(await pages()).includes(art), 'The artwork stayed on its designed page');
         // At most one Undo step a typed key: Firefox types each key on its own, 280 of them.
         const typed = 'Aa\n\n'.length * 70;
@@ -311,6 +321,7 @@ try {
         const images = (text) => text.split('\\image(').length - 1;
         await b.wait(() => images(app.snapshot().projection) === images(withFigure) - 1);
         await current();
+        await queriesQuiet(b);
         await b.wait(async () => !(await pages()).flat().includes(art));
         await click(hook('edit.undo'));
         await b.wait(() => app.snapshot().projection === withFigure);
@@ -368,15 +379,14 @@ try {
                     `(()=>{const r=[...document.querySelectorAll(${jsHook('reference.target')})];return r.length===1&&r[0].textContent.includes('Harbour notes')&&r[0].getAttribute('aria-selected')==='true'})()`,
                 ),
             );
-            const shows = hook('reference.shows') + ' select';
+            const shows = hook('reference.shows') + ' .kit-dropdown__trigger';
             check(
                 (await b.evaluate(
-                    `[...document.querySelector(${JSON.stringify(shows)}).options].map((o)=>o.value).join(' ')`,
+                    `document.querySelector(${JSON.stringify(shows)}).choices.map((o)=>o.value).join(' ')`,
                 )) === 'label number title label-title page',
                 'A titled heading may show its label, number, title, both, or page',
             );
-            await b.evaluate(`document.querySelector(${JSON.stringify(shows)}).value='title'`);
-            await commitChoice(b, shows);
+            await chooseValue(b, shows, 'title');
             await click(hook('reference.insert'));
             await b.wait(() =>
                 app.snapshot().projection.includes('\\ref(harbour-notes, show: title)'),
@@ -413,6 +423,20 @@ try {
         await b.wait(async () =>
             (await text(hook('structure.subject'))).includes('Water level at the jetty'),
         );
+        // With no image file in the document, Insert still makes an editable caption.
+        const drafts = app.snapshot().projection;
+        await openSourcePane(b);
+        await b.clickAt(sourceTextPoint('We marked', 2));
+        await b.evaluate("window.prompt=()=>'walk'");
+        await click(hook('insert.figure'));
+        await b.wait(() =>
+            app.snapshot().projection.includes('\\figure(walk){\\caption{Caption}}'),
+        );
+        await current();
+        await b.wait(async () => !!(await outline('Figure 1 · Caption · No picture')));
+        await click(hook('edit.undo'));
+        await b.wait(() => app.snapshot().projection === drafts);
+        await current();
         check(!b.errors.length, JSON.stringify(b.errors));
         if (shot) await b.screenshot(shot);
         console.log(JSON.stringify({ browser: b.version, outlineNavigation: true }));

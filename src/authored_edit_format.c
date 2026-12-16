@@ -239,12 +239,8 @@ litryn_edit_format_projection_scopes(const litryn_authored_paragraph_text_reques
                     ? construct.core_form
                     : LITRYN_AUTHORED_CORE_NONE;
             ++work->authored_records_inspected;
-            scopes[i] = (litryn_edit_format_scope){
-                .container =
-                    core == LITRYN_AUTHORED_CORE_HEADING || core == LITRYN_AUTHORED_CORE_LIST ||
-                    core == LITRYN_AUTHORED_CORE_ITEM || core == LITRYN_AUTHORED_CORE_FIGURE ||
-                    core == LITRYN_AUTHORED_CORE_CAPTION || core == LITRYN_AUTHORED_CORE_TABLE ||
-                    core == LITRYN_AUTHORED_CORE_ROW || core == LITRYN_AUTHORED_CORE_CELL};
+            scopes[i] =
+                (litryn_edit_format_scope){.container = litryn_authored_text_container(core)};
             continue;
         }
         const unsigned char *opening;

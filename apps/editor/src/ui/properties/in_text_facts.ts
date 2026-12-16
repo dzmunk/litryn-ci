@@ -3,10 +3,10 @@
 // one standing free, a size for one its own options size (a shape drawn directly, an image, a
 // group's image), paints for a shape, a wrap for one standing off its line. A document's colours
 // are its paints' swatches.
-import { shownTextObjects, textObjectKey } from '../../commands/text_object_choice';
-import { paintOf, releaseColours } from '../../edits/paint_values';
+import { generatedList, shownTextObjects, textObjectKey } from '../../commands/text_object_choice';
 import type { EditorState } from '../../state/slices';
 import type { Swatch } from '../kit/colour_well';
+import { swatchesOf } from './swatches';
 
 export interface InTextFacts {
     /** `story figure`. */
@@ -15,10 +15,13 @@ export interface InTextFacts {
     anchor: string;
     /** Each option it writes, as written; one written otherwise than as text is absent. */
     written: Readonly<Record<string, string>>;
+    figure: boolean;
     place: boolean;
     size: boolean;
     fill: boolean;
     stroke: boolean;
+    /** The default outline's paint, in force while it writes no stroke (LANGUAGE §5). */
+    outline: string | null;
     wrap: boolean;
     swatches: readonly Swatch[];
 }
@@ -26,45 +29,42 @@ export interface InTextFacts {
 const FILLED = new Set(['rectangle', 'ellipse', 'polygon', 'path']);
 const STROKED = new Set([...FILLED, 'line']);
 
-/** The built-in colours, then the document's own colours and gradients by name. */
-function swatchesOf(state: EditorState): Swatch[] {
-    const graph = state.model.publishing?.graph;
-    const paper = graph?.paper ? `#${graph.paper.rgb.toString(16).padStart(6, '0')}` : '#fff';
-    const own = (graph?.values ?? []).flatMap((v) => {
-        const colour = paintOf(v.spelled);
-        return colour ? [{ name: v.id, colour }] : [];
-    });
-    return [
-        { name: 'black', colour: '#000' },
-        { name: 'white', colour: '#fff' },
-        { name: 'paper', colour: paper },
-        ...releaseColours(graph?.values ?? []).map(({ id, paint }) => ({
-            name: id,
-            colour: paint,
-        })),
-        ...own,
-    ];
-}
-
 /** The subject's facts, when it is an object in text read for the revision shown. */
 export function inTextFacts(state: EditorState): InTextFacts | null {
     const subject = state.selection.subject;
     if (subject.kind !== 'in-text') return null;
     const o = shownTextObjects(state)?.find((each) => textObjectKey(each) === subject.key);
-    if (!o) return null;
+    if (!o || generatedList(o)) return null;
     const written = Object.fromEntries(
         o.options.flatMap(([name, value]) => (value === null ? [] : [[name, value]])),
     );
-    const anchor = written.anchor ?? 'inline';
+    const figure = o.figureFields;
+    if (o.command === 'figure' && !figure) return null;
+    if (figure) {
+        const { ordinal: _ordinal, alt, ...fields } = figure;
+        Object.assign(written, fields);
+        if (alt) {
+            // The authored spelling may be an expression. Show a literal as its text.
+            try {
+                const value: unknown = JSON.parse(alt);
+                written.alt = typeof value === 'string' ? value : alt;
+            } catch {
+                written.alt = alt;
+            }
+        }
+    }
+    const anchor = written.anchor ?? (figure ? 'above' : 'inline');
     return {
         key: subject.key,
         anchor,
         written,
+        figure: !!figure,
         place: o.free,
-        size: o.sized,
+        size: !!figure || o.sized,
         fill: FILLED.has(o.command),
         stroke: STROKED.has(o.command),
-        wrap: anchor !== 'inline',
+        outline: o.outlined ? 'black' : null,
+        wrap: !figure && anchor !== 'inline',
         swatches: swatchesOf(state),
     };
 }

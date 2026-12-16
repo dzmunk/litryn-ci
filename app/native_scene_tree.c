@@ -1135,7 +1135,10 @@ static litryn_result paint_paragraph_boxes(paint_stream *t, size_t page, unsigne
              * an empty line's is its baseline, as it has no face to move it by. */
             litryn_layout_unit anchor = d->lines[ref.local].baseline;
             const litryn_glyph_geometry_line *on = &d->lines[ref.local];
-            for (size_t q = on->first_cluster; q < on->first_cluster + on->cluster_count; ++q)
+            /* A pending page's line has no records, and the page keeps its last paint. */
+            const size_t held =
+                litryn_text_display_line_exact(d, ref.local) ? on->cluster_count : 0;
+            for (size_t q = on->first_cluster; q < on->first_cluster + held; ++q)
             {
                 TRY(charge(s, 1));
                 const litryn_text_display_page_records *pr = litryn_text_display_page_of(d, q, 0);
@@ -1946,7 +1949,7 @@ static litryn_result figure_paint(paint_stream *t, const litryn_native_figure *f
          * where its own options size it (litryn_text_paragraph.object_sized): not a path, which
          * its points do, or a call, which takes no option. */
         const bool sized = figure->sized;
-        scope.object = figure->anchored && own != SIZE_MAX ? own + 1 : 0;
+        scope.object = own != SIZE_MAX ? own + 1 : 0;
         scope.free = !scope.object || !figure->free ? LITRYN_TEXT_SVG_FREE_NONE
                      : sized                        ? LITRYN_TEXT_SVG_FREE_SIZE
                                                     : LITRYN_TEXT_SVG_FREE_MOVE;
@@ -1998,8 +2001,8 @@ static litryn_result figure_paint(paint_stream *t, const litryn_native_figure *f
                                     .opacity = LITRYN_AFFINE_ONE,
                                     .figure_story = story,
                                     .figure = index == SIZE_MAX ? 0 : index + 1};
-    /* A bare \\image in text, named for the editor; a free one Select moves and sizes. */
-    tagged.object = figure->anchored && own != SIZE_MAX ? own + 1 : 0;
+    /* A figure or bare image in text, named for the editor. Only a free image moves and sizes. */
+    tagged.object = own != SIZE_MAX ? own + 1 : 0;
     tagged.free =
         tagged.object && figure->free ? LITRYN_TEXT_SVG_FREE_SIZE : LITRYN_TEXT_SVG_FREE_NONE;
     figure_story_named(&tagged, model->stories[story].id);

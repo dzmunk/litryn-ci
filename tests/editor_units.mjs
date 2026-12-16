@@ -47,7 +47,14 @@ try {
         target: 'node22',
         sourcemap: 'inline',
         logLevel: 'warning',
-        loader: { '.litryn': 'text', '.png': 'base64', '.svg': 'text', '.css': 'empty' },
+        loader: {
+            '.litryn': 'text',
+            '.png': 'base64',
+            '.svg': 'text',
+            '.css': 'empty',
+            // The native tests' fixtures a unit test compares with.
+            '.inc': 'text',
+        },
     });
     const bundles = files.map((file) =>
         path.join(out, path.relative(path.join(app, 'src'), file).replace(/\.ts$/, '.mjs')),

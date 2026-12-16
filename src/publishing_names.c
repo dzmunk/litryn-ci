@@ -877,7 +877,8 @@ litryn_result litryn_publish_element_paragraphs(collector *c)
         element_paragraph record = {.node = sites[s], .paragraph = read.paragraph};
         /* Its box's paint as a style's is read (style_box), what the editor's box controls
          * rewrite on the paragraph. */
-        TRY(litryn_publish_frame_paint(c, sites[s], box, NULL, SIZE_MAX, &record.paint_box));
+        TRY(litryn_publish_frame_paint(c, sites[s], box, NULL, NULL, SIZE_MAX, SIZE_MAX,
+                                       &record.paint_box, NULL));
         TRY(litryn_flow_charge(&c->budget, LITRYN_FLOW_LIMIT_RECORDS, 1));
         TRY(litryn_vector_append(&c->model->element_paragraphs, &record, 1));
     }

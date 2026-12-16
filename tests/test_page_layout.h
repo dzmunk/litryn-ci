@@ -88,6 +88,9 @@ static bool page_layout_case(litryn_font_opentype *fonts, const char *body, unsi
     q.measure = width;
     q.page_extent = height;
     litryn_text_layout_report lower;
+    CHECK(litryn_text_layout(litryn_allocator_system(), NULL, &lower) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_text_layout(litryn_allocator_system(), &q, NULL) == LITRYN_ERROR_INVALID_ARGUMENT);
     litryn_result status = litryn_text_layout(litryn_allocator_system(), &q, &lower);
     if (status != LITRYN_OK || !lower.display)
     {

@@ -2630,8 +2630,9 @@ litryn_result litryn_publish_use_inputs(collector *c, size_t p)
     litryn_u64 styled = 0;
     size_t objects[8];
     c->use_in_text = in_text;
-    const litryn_result read = litryn_publish_object_style(c, row->call, row->artwork_id, names, 8,
-                                                           7, values, &styled, NULL, objects);
+    litryn_publish_object_stack stack;
+    const litryn_result read = litryn_publish_object_style(
+        c, row->call, row->artwork_id, names, 8, 7, values, &styled, NULL, objects, &stack);
     c->use_in_text = false;
     TRY(read);
     if (row->use)
@@ -2645,7 +2646,7 @@ litryn_result litryn_publish_use_inputs(collector *c, size_t p)
             row->node < m->nodes.length &&
                 (owners[nodes[row->node].owner].kind == LITRYN_PUBLISHING_OWNER_PAGE ||
                  owners[nodes[row->node].owner].kind == LITRYN_PUBLISHING_OWNER_ARTWORK),
-            &again));
+            &stack, 5, &again));
     }
     /* A decoration stands where its artwork's leaves do: it takes no x or y, nor a size. Its wrap
      * (LANGUAGE §12 "Decorations' wraps apply to their pages") is read here, its call's only
@@ -2666,7 +2667,7 @@ litryn_result litryn_publish_use_inputs(collector *c, size_t p)
     {
         litryn_publishing_wrap wrapped;
         TRY(litryn_publish_styled_wrap_options(c, row->call, values[4], values[5], values[6],
-                                               objects + 4, true, &wrapped));
+                                               objects + 4, true, &stack, 5, &wrapped));
         TRY(litryn_publish_wrap_store(m, row->node, &wrapped));
     }
     row->refused = false;

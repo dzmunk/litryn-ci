@@ -484,6 +484,146 @@ try {
         const ragged = await mathsCell();
         check(justified !== ragged, `justified ${justified}, ragged ${ragged}`);
         console.log(`PASS ${stage}`);
+        stage = 'select a displayed equation before removing it, then Undo';
+        const displayed = inStory('One.\n\n\\equation(e){x}\n\nTwo.');
+        await b.clickAt(sourceTextPoint('Then'));
+        await b.key('a', ['Control']);
+        await b.type(displayed);
+        await until(displayed);
+        for (const backward of [false, true]) {
+            const first = await edge(4, true);
+            await b.click(first.x, first.y);
+            if (backward) {
+                await b.key('End', ['Control']);
+                await b.key('Home');
+            }
+            cursor = app.snapshot().cursor;
+            await b.key(backward ? 'Backspace' : 'Delete');
+            await b.wait(() =>
+                b.evaluate(
+                    `!!document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-native-edit=range]')`,
+                ),
+            );
+            check(
+                app.snapshot().projection === displayed && app.snapshot().cursor === cursor,
+                'the first key only selects',
+            );
+            await b.key(backward ? 'Delete' : 'Backspace');
+            await until(inStory('One.\n\nTwo.'));
+            check(app.snapshot().cursor === cursor + 1, 'one deletion');
+            await click(hook('edit.undo'));
+            await until(displayed);
+        }
+        console.log(`PASS ${stage}`);
+        stage = 'choose a figure beside text, cancel or delete it, then Undo';
+        const withFigure = inStory(
+            'One.\n\n\\figure{\\rectangle(width: 1in, height: 0.5in, fill: red)}\n\nTwo.',
+        );
+        await b.clickAt(sourceTextPoint('One.'));
+        await b.key('a', ['Control']);
+        await b.type(withFigure);
+        await until(withFigure);
+        const outlined = () =>
+            b.evaluate(
+                `!!document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-chosen-in-text]')`,
+            );
+        const beforeFigure = await edge(4, true);
+        await b.click(beforeFigure.x, beforeFigure.y);
+        cursor = app.snapshot().cursor;
+        await b.key('Delete');
+        await b.wait(outlined);
+        check(
+            app.snapshot().projection === withFigure && app.snapshot().cursor === cursor,
+            'only a selection',
+        );
+        await b.key('Escape');
+        await b.wait(async () => !(await outlined()));
+        await b.key('Delete');
+        await b.wait(outlined);
+        await b.key('Backspace');
+        await until(inStory('One.\n\nTwo.'));
+        check(app.snapshot().cursor === cursor + 1, 'one figure deletion');
+        await click(hook('edit.undo'));
+        await until(withFigure);
+        console.log(`PASS ${stage}`);
+        await click(hook('left.layers'));
+        const row = hook('layers.in-text-select');
+        stage =
+            'choose Contents or Endnotes by the command, leaving headings and note bodies intact';
+        for (const [name, first, call, tail] of [
+            ['Contents', '\\heading(level: 1){Title}\n\nOne.', '\\contents(depth: 1)', ''],
+            ['Endnotes', 'One.\\endnote{Keep this note.}', '\\endnotes', '\n\n\\endnotes'],
+        ]) {
+            const list = inStory(first + '\n\n' + call + '\n\nTwo.' + tail);
+            await b.clickAt(sourceTextPoint('One.'));
+            await b.key('a', ['Control']);
+            await b.type(list);
+            await until(list);
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${JSON.stringify(row)})?.textContent===${JSON.stringify(name)}`,
+                ),
+            );
+            await click(row);
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${JSON.stringify(row)})?.getAttribute('aria-pressed')==='true'`,
+                ),
+            );
+            await b.key('Delete');
+            await until(inStory(first + '\n\n\\blankline\n\nTwo.' + tail));
+            await click(hook('edit.undo'));
+            await until(list);
+            const final = await edge(0, false);
+            await b.click(final.x, final.y);
+            await b.key('End', ['Control']);
+            await b.key('Home');
+            cursor = app.snapshot().cursor;
+            await b.key('Backspace');
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${jsHook('selection.subject')})?.textContent.includes(${JSON.stringify(name)})`,
+                ),
+            );
+            check(
+                app.snapshot().projection === list && app.snapshot().cursor === cursor,
+                'select the list',
+            );
+            await b.key('Delete');
+            await until(inStory(first + '\n\nTwo.' + tail));
+            await click(hook('edit.undo'));
+            await until(list);
+        }
+        await b.clickAt(sourceTextPoint('One.'));
+        await b.key('a', ['Control']);
+        await b.type(withFigure);
+        await until(withFigure);
+        console.log(`PASS ${stage}`);
+        stage = 'deleting from Layers or the figure box leaves a blank paragraph';
+        const blank = inStory('One.\n\n\\blankline\n\nTwo.');
+        await b.wait(() =>
+            b.evaluate(
+                `document.querySelector(${JSON.stringify(row)})?.textContent.includes('Figure')`,
+            ),
+        );
+        await click(row);
+        await b.wait(outlined);
+        await b.key('Delete');
+        await until(blank);
+        await click(hook('edit.undo'));
+        await until(withFigure);
+        await click(hook('tool.select'));
+        const handle = `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-in-text] rect')`;
+        await b.wait(() => b.evaluate(`!!${handle}`));
+        await b.clickAt(
+            `(()=>{const o=document.querySelector(${jsHook('preview.frame')}).getBoundingClientRect(),r=${handle}.getBoundingClientRect();return {within:document.querySelector(${jsHook('preview.frame')}),x:o.left+r.x+r.width/2,y:o.top+r.y+r.height/2};})`,
+        );
+        await b.wait(outlined);
+        await b.key('Backspace');
+        await until(blank);
+        await click(hook('edit.undo'));
+        await until(withFigure);
+        console.log(`PASS ${stage}`);
         check(!b.errors.length, JSON.stringify(b.errors));
         await b.screenshot(
             '/tmp/litryn-editor-maths-' + (b.firefox ? 'firefox' : 'chrome') + '.png',

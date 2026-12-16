@@ -162,8 +162,8 @@ static bool retained_output_outlives(litryn_font_opentype *fonts)
     litryn_native_publication_retain(a.publication, retention, LITRYN_PUBLICATION_REUSE_ON);
     for (unsigned again = 0; again < 2; ++again)
     {
-        CHECK(litryn_native_publication_serialize(a.publication, true, 16000000, NULL, &report,
-                                                  NULL) == LITRYN_OK);
+        CHECK(litryn_native_publication_serialize(a.publication, true, 16000000, NULL, SIZE_MAX,
+                                                  &report, NULL) == LITRYN_OK);
     }
     size_t paint = 0;
     size_t packet = 0;
@@ -174,8 +174,8 @@ static bool retained_output_outlives(litryn_font_opentype *fonts)
     litryn_vector after;
     CHECK(publication_whole(a.publication, &before));
     litryn_native_publication_retain(b.publication, retention, LITRYN_PUBLICATION_REUSE_ON);
-    CHECK(litryn_native_publication_serialize(b.publication, true, 16000000, NULL, &report, NULL) ==
-          LITRYN_OK);
+    CHECK(litryn_native_publication_serialize(b.publication, true, 16000000, NULL, SIZE_MAX,
+                                              &report, NULL) == LITRYN_OK);
     litryn_publication_retention_reused(retention, &paint, &packet);
     CHECK(!paint);
     CHECK(publication_whole(a.publication, &after));

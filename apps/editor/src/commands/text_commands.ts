@@ -2,21 +2,21 @@
 // in Source as one edit each, and formats made or removed at the selection by the native
 // planner.
 import type { ChangeSpec } from '@codemirror/state';
+import { WRAPPERS } from '../../host/protocol_constants.mjs';
 import { codeChanges } from '../edits/code_source';
 import { headingStepChanges } from '../edits/heading_source';
-import * as p from '../edits/picture_source';
 import * as v from '../edits/vocabulary_source';
 import { breakChanges } from '../edits/break_source';
 import type { CommandContext } from './registry';
 import { loadPart } from '../state/code_parts';
 import { formatRefusal } from '../core/visual_formats';
 import { ChangeRefused } from '../core/session_publishing';
-import { refusal, say, shown } from '../messages/say';
+import { say, shown } from '../messages/say';
 import { settle } from './settle';
 import { caretBack, editAt, textPlace } from './text_place';
 
-type Made = { changes: ChangeSpec; caret?: number } | null;
-type Maker = (source: string, from: number, to: number) => Made;
+export type Made = { changes: ChangeSpec; caret?: number } | null;
+export type Maker = (source: string, from: number, to: number) => Made;
 
 const plain =
     (make: (source: string, from: number, to: number) => ChangeSpec): Maker =>
@@ -24,34 +24,6 @@ const plain =
 
 /** Asks the person for a value; null when they cancel. */
 const asked = (question: string, value?: string) => window.prompt(question, value);
-
-function figure(source: string, from: number, to: number): Made {
-    const files = p.imageFiles(source);
-    if (!files.length) throw refusal('text.figure-needs-image');
-    const label = asked('Label for this figure', 'figure-1');
-    return label === null ? null : { changes: p.figureChanges(source, from, to, files[0], label) };
-}
-
-function artworkFigure(source: string, from: number, to: number): Made {
-    const artworks = p.artworkNames(source);
-    if (!artworks.length) throw refusal('text.no-artwork');
-    const label = asked('Label for this figure', 'figure-1');
-    return label === null
-        ? null
-        : { changes: p.artworkFigureChanges(source, from, to, artworks[0], label) };
-}
-
-function inlineArtwork(source: string, from: number, to: number): Made {
-    const artworks = p.artworkNames(source);
-    if (!artworks.length) throw refusal('text.no-artwork');
-    return { changes: p.inlineArtworkChanges(source, from, to, artworks[0]) };
-}
-
-function inlineImage(source: string, from: number, to: number): Made {
-    const files = p.imageFiles(source);
-    if (!files.length) throw refusal('text.inline-needs-image');
-    return { changes: p.inlineImageChanges(source, from, to, files[0]) };
-}
 
 const prompted =
     (question: string, value: string | undefined, make: typeof v.tableChanges): Maker =>
@@ -89,11 +61,6 @@ const STRUCTURES: Record<string, Maker> = {
     'page-break': (source, from, to) => breakChanges(source, from, to, 'page'),
     'column-break': (source, from, to) => breakChanges(source, from, to, 'column'),
     'frame-break': (source, from, to) => breakChanges(source, from, to, 'frame'),
-    'artwork-figure': artworkFigure,
-    'inline-artwork': inlineArtwork,
-    'inline-shape': plain(p.inlineShapeChanges),
-    'inline-image': inlineImage,
-    figure,
 };
 
 /** One edit at the caret the person works at, on the page or in Source, made by `make` from
@@ -127,15 +94,20 @@ export async function mergeCells(context: CommandContext) {
 }
 
 /** Inserts a structure (a note, a table…) at the caret; a list or a quote is a paragraph kind. */
-export function insertStructure(context: CommandContext, name: string) {
+export async function insertStructure(context: CommandContext, name: string) {
     if (name === 'list' || name === 'numbered-list' || name === 'quote')
         return paragraphKind(context, name);
-    // A title is its own part: the first view draws only Insert's label.
-    if (name === 'title')
-        return loadPart(() => import('../edits/title_source')).then((m) =>
-            editHere(context, m.titleChanges, 'input.vocabulary'),
-        );
-    return editHere(context, STRUCTURES[name]!, 'input.vocabulary');
+    const make = STRUCTURES[name];
+    if (make) return editHere(context, make, 'input.vocabulary');
+    const { session } = context.services;
+    const document = session.current?.document;
+    const insert =
+        name === 'title'
+            ? (await loadPart(() => import('../edits/title_source'))).titleChanges
+            : (await loadPart(() => import('./picture_commands'))).pictures[name]!;
+    if (session.current?.document !== document)
+        return context.notify(say('editor.changed-meanwhile'));
+    return editHere(context, insert, 'input.vocabulary');
 }
 
 /** Marks the selected text as code: inline \verb, or a \verbatim of whole lines. */
@@ -211,7 +183,7 @@ async function formatSelection({ services }: CommandContext) {
     return selection;
 }
 
-/** Strong, Emphasis, Strike or Underline (wrappers 0 to 2 and 5) made or removed at the
+/** Strong, Emphasis, Strike or Underline (the engine's wrapper numbers) made or removed at the
  * selection, from the format states read for it; at the page's caret, for the text typed next. */
 export async function toggleFormat(context: CommandContext, wrapper: number) {
     const { services, notify } = context;
@@ -235,7 +207,7 @@ export async function toggleScript(context: CommandContext, superscript: boolean
     const blocked = await settle(services, services.onPage() ? 'page' : 'queue');
     if (blocked) return notify(blocked);
     const selection = input.selectionCommand(),
-        wrapper = superscript ? 3 : 4,
+        wrapper = WRAPPERS.indexOf(superscript ? 'superscript' : 'subscript'),
         key = input.selectionKey(),
         current = session.current;
     if (!selection || !current || !key)

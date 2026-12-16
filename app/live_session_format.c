@@ -861,7 +861,8 @@ static litryn_result box_scope_edits(litryn_live_session *s, litryn_source_id id
     /* The list's own spacing is followed; a list with no separator takes the document's. */
     bool compact = f->compact;
     r = list_compact(s, list, &compact);
-    if (!f->length || f->length > SIZE_MAX / 8 || memchr(f->spelling, 0, f->length))
+    /* Empty takes the scope's own part away (litryn_publishing_scope_box_edit). */
+    if (f->length > SIZE_MAX / 8 || (f->length && memchr(f->spelling, 0, f->length)))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -871,7 +872,7 @@ static litryn_result box_scope_edits(litryn_live_session *s, litryn_source_id id
     litryn_spelling_init(&planned, s->allocator);
     char *room = NULL;
     const size_t capacity = 4 * f->length + 2048;
-    r = litryn_spelling_append(&value, f->spelling, f->length);
+    r = f->length ? litryn_spelling_append(&value, f->spelling, f->length) : LITRYN_OK;
     r = r == LITRYN_OK ? litryn_spelling_extend(&planned, capacity, &room) : r;
     litryn_publishing_report graph = {0};
     r = r == LITRYN_OK ? litryn_live_graph_build(s, id, &graph) : r;
@@ -882,9 +883,9 @@ static litryn_result box_scope_edits(litryn_live_session *s, litryn_source_id id
     litryn_publishing_graphic_plan plan = {0};
     if (r == LITRYN_OK)
     {
-        r = litryn_publishing_scope_box_edit(graph.result, s->source, id, s->state.revision, scope,
-                                             style && *style ? style : NULL, f->box, value.bytes,
-                                             room, capacity, &plan, compact);
+        r = litryn_publishing_scope_box_edit(
+            graph.result, s->source, id, s->state.revision, scope, style && *style ? style : NULL,
+            f->box, value.length ? value.bytes : "", room, capacity, &plan, compact);
     }
     /* The plan's edits, in order, as one: what lies between them kept. */
     const size_t start = plan.count ? plan.edits[0].start : 0;
@@ -1022,10 +1023,42 @@ static litryn_result paragraph_fields_plan(
         r = box_scope_edits(s, source_id, scoped ? scope : litryn_authored_handle_null(),
                             scope_style, f, &header_bytes, &header, &boxed);
     }
+    /* One side of its inset: a part of the record the scope writes, or a scope round it written
+     * with the record of that side. */
+    litryn_vector sided = {0};
+    if (r == LITRYN_OK && f->action == LITRYN_LIVE_PARAGRAPH_SET && f->side)
+    {
+        r = litryn_vector_init(&sided, s->allocator, 1, 1);
+        r = r == LITRYN_OK && (f->side > 4 || f->box || strcmp(f->name, "inset") ||
+                               (f->length && memchr(f->spelling, 0, f->length)))
+                ? LITRYN_ERROR_INVALID_ARGUMENT
+                : r;
+        r = r == LITRYN_OK ? litryn_spelling_append(&fresh, f->spelling, f->length) : r;
+        if (r == LITRYN_OK && scoped)
+        {
+            r = litryn_options_edge_side(s->source, source_id, s->state.revision,
+                                         document_authored(s), scope, "inset", f->side - 1,
+                                         f->length ? fresh.bytes : NULL, f->compact, &sided, &set);
+        }
+        else if (r == LITRYN_OK)
+        {
+            static const char *const sides[] = {"top", "right", "bottom", "left"};
+            const char *const pieces[] = {"(", sides[f->side - 1], f->compact ? ":" : ": "};
+            for (size_t i = 0; r == LITRYN_OK && i < 3; ++i)
+            {
+                r = litryn_vector_append(&sided, pieces[i], strlen(pieces[i]));
+            }
+            r = r == LITRYN_OK && !f->length ? LITRYN_ERROR_INVALID_ARGUMENT : r;
+            r = r == LITRYN_OK ? litryn_vector_append(&sided, f->spelling, f->length) : r;
+            r = r == LITRYN_OK ? litryn_vector_append(&sided, ")", 1) : r;
+            set = (litryn_option_change){"inset", NULL, sided.data, sided.length};
+        }
+    }
     if (r == LITRYN_OK && f->action == LITRYN_LIVE_PARAGRAPH_SET && f->box && !boxed)
     {
         static const char *const edges[] = {"top", "right", "bottom", "left"};
-        /* A width needs its line painted; `none` removes nothing written. */
+        /* A width needs its line painted; `none` hides nothing drawn, and empty takes away
+         * nothing written. */
         const bool edge = f->box >= 4 && f->box < 8;
         const char *name = edge ? edges[f->box - 4] : "";
         const size_t named = strlen(name);
@@ -1058,7 +1091,7 @@ static litryn_result paragraph_fields_plan(
     {
         r = LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if (r == LITRYN_OK && f->action == LITRYN_LIVE_PARAGRAPH_SET && !boxed)
+    if (r == LITRYN_OK && f->action == LITRYN_LIVE_PARAGRAPH_SET && !boxed && set.name)
     {
         r = litryn_vector_append(&removed, &set, 1);
     }
@@ -1140,7 +1173,7 @@ static litryn_result paragraph_fields_plan(
         r = litryn_authored_paragraph_header_range_plan(s->allocator, range, &header, out,
                                                         disposition, capability, work);
     }
-    litryn_vector *owned[] = {&options, &parts, &values, &removed, &styled, &header_bytes};
+    litryn_vector *owned[] = {&options, &parts, &values, &removed, &styled, &header_bytes, &sided};
     for (size_t i = 0; i < sizeof(owned) / sizeof(*owned); ++i)
     {
         litryn_vector_destroy(owned[i]);

@@ -6,10 +6,11 @@ import { say } from '../messages/say';
 import type { CaretMove } from './visual_continuation';
 import { afterCompletion, continueVisual, continueWhenSettled } from './visual_continue';
 import { type VisualInput, interrupt, preview } from './visual_input_state';
+import { takeText, waitText } from './visual_text_press';
 
 /** What the page hands over: committed text, a paste, a line break (Shift+Enter), an action (Enter
  * 1, Backspace 2, Delete 3), a deletion by word (2 or 3), a caret key (an arrow, Home, End, PageUp
- * or PageDown) or a cancel (Escape). */
+ * or PageDown) or a press, or a cancel (Escape). */
 export type PendingKind = 'text' | 'paste' | 'break' | 'action' | 'word' | 'move' | 'cancel';
 
 /** Begins a continuation at the current revision; one that ended holding unsent input lets none
@@ -18,6 +19,8 @@ export function beginHere(v: VisualInput) {
     const { continuation } = v.state,
         current = v.deps.session.current;
     if (!current || !continuation.begin(current.document, current.revision)) return false;
+    // What lands now is not this input's own.
+    v.state.anywhere = true;
     // Begun at a range (an edit made while its page settles), it acts on that range.
     continuation.moved = preview(v)?.selectionState().nativeSelection?.collapsed === false;
     return true;
@@ -37,31 +40,51 @@ function settledWithoutCaret(v: VisualInput) {
     return v.deps.publication.upToDate() && !preview(v)?.selectionState().nativeSelection;
 }
 
+/** A press made as the page came, with nothing typed waiting: taken at once, where its text is,
+ * and still down it drags on. */
+function pressHere(v: VisualInput, move: CaretMove, win?: Window) {
+    const p = preview(v);
+    p?.carryPresses?.(p.publication, [move.press!], true);
+    if (!p?.moveCaret?.(p.publication, move)) return;
+    // On a page still pending it waits for every page, as a press carried would.
+    waitText(v, move, win);
+    if (!v.state.completing) takeText(v, move);
+}
+
 /** A continuation a key began goes on once nothing else is in flight. */
 function dispatch(v: VisualInput) {
     if (!v.deps.session.busy && v.deps.publication.upToDate()) void continueVisual(v);
     else void continueWhenSettled(v);
 }
 
-/** Takes a caret key whose place may stand on a page still pending: it moves once every page is
- * exact, what is typed after it following. */
-export function awaitPages(v: VisualInput, move: CaretMove) {
-    if (!v.state.continuation.open && !beginHere(v)) return v.deps.message(say('input.move-again'));
-    void afterCompletion(v, { text: '', action: 0, move });
+/** Takes a caret key or a deletion whose place may stand on a page still pending (`kind` 'move',
+ * 'action' or 'word'): it is made once every page is exact, what is typed after it following. */
+export function awaitPages(v: VisualInput, kind: PendingKind, value: unknown) {
+    const { state, deps } = v;
+    const intention =
+        kind === 'move'
+            ? { text: '', action: 0, move: value as CaretMove }
+            : { text: '', action: value as number, ...(kind === 'word' ? { word: true } : {}) };
+    if (!state.continuation.open && !beginHere(v)) return deps.message(say('input.move-again'));
+    void afterCompletion(v, intention);
 }
 
-/** Takes what the page handed over while an edit lands. */
-export function pendingInput(v: VisualInput, kind: PendingKind, value: unknown) {
+/** What to do again when no continuation takes the input: retype it, unless this says. */
+const AGAIN = { paste: 'input.paste-again', move: 'input.move-again' } as const;
+
+/** Takes what the page in `win` handed over while an edit lands. */
+export function pendingInput(v: VisualInput, kind: PendingKind, value: unknown, win?: Window) {
     const { state, deps } = v;
     if (kind === 'cancel') return interrupt(v, 'cancelled');
-    // A page that is shown and settled with no caret has nowhere to carry the key to.
-    if (!state.continuation.open && settledWithoutCaret(v))
+    // A page that is shown and settled with no caret has nowhere to carry the key to; a press
+    // places it.
+    if (!state.continuation.open && settledWithoutCaret(v)) {
+        if (kind === 'move' && (value as CaretMove).press)
+            return pressHere(v, value as CaretMove, win);
         return deps.message(say('input.place-caret'));
-    const took = taking(v);
-    if (!took) {
-        deps.message(say(kind === 'paste' ? 'input.paste-again' : 'input.retype'));
-        return;
     }
+    const took = taking(v);
+    if (!took) return deps.message(say(AGAIN[kind as keyof typeof AGAIN] ?? 'input.retype'));
     const { continuation } = state;
     if (kind === 'text') {
         if (typeof value !== 'string' || !continuation.append(value)) {
@@ -96,6 +119,8 @@ export function pendingInput(v: VisualInput, kind: PendingKind, value: unknown) 
             deps.message(say('input.move-again'));
             return;
         }
+        // A press waits its turn, held to the rule of presses that meet pending work.
+        waitText(v, value as CaretMove, win);
     } else return;
     if (took.began) dispatch(v);
 }

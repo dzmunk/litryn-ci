@@ -33,6 +33,13 @@ def frozen(value, depth=1):
     if depth and isinstance(value, list):
         inner = ",".join(frozen(v, depth - 1) for v in value)
         return f"/* @__PURE__ */ Object.freeze([{inner}])"
+    if (
+        depth
+        and isinstance(value, dict)
+        and any(isinstance(v, (list, dict)) for v in value.values())
+    ):
+        inner = ",".join(f"{json.dumps(k)}:{frozen(v, depth - 1)}" for k, v in value.items())
+        return f"/* @__PURE__ */ Object.freeze({{{inner}}})"
     text = json.dumps(value, separators=(",", ":"))
     return f"/* @__PURE__ */ Object.freeze({text})" if isinstance(value, (list, dict)) else text
 
@@ -41,7 +48,7 @@ def outputs():
     c = json.loads(CONTRACT.read_text())
     assert c["wordBytes"] == 8 and c["prefixBytes"] == 4 and c["byteOrder"] == "big-endian"
     assert len(c["response"]) == len(set(c["response"])) == 255
-    assert len(c["request"]) == 9 and "version" not in c
+    assert len(c["request"]) == 10 and "version" not in c
     assert re.fullmatch(r"[0-9a-f]{16}", c["payloadLayouts"])
     version = wire_version(c)
     assert len(c["compositionFields"]) == len(set(c["compositionFields"])) == 21
@@ -96,6 +103,55 @@ def outputs():
         names = property_names(array)
         js.append(f"export const {key} = {frozen(names, 0)};")
         dts.append(f"export const {key}: readonly {json.dumps(names, separators=(',', ':'))};")
+    for key, (path, array) in TABLE_NAMES.items():
+        names = c_names(path, array)
+        js.append(f"export const {key} = {frozen(names, 0)};")
+        dts.append(f"export const {key}: readonly {json.dumps(names, separators=(',', ':'))};")
+    spans = ranges()
+    js.append(f"export const RANGES = {frozen(spans)};")
+    dts.append(
+        "export const RANGES: { readonly ["
+        + "K in "
+        + "|".join(json.dumps(name) for name in spans)
+        + "]: { readonly unit: number; readonly desired: number; readonly lowest: number;"
+        + " readonly highest: number } };"
+    )
+    named = papers()
+    js.append(f"export const PAPERS = {frozen(named, 1)};")
+    dts.append(
+        "export const PAPERS: readonly (readonly ["
+        + "|".join(json.dumps(p[0]) for p in named)
+        + ", string, string])[];"
+    )
+    # A paragraph change's options, named for the host and counted for the worker's bounds.
+    options = paragraph_options()
+    js.append(f"export const PARAGRAPH_OPTIONS = {frozen(options)};")
+    kinds = ";".join(
+        f"readonly {kind}:readonly {json.dumps(names, separators=(',', ':'))}"
+        for kind, names in options.items()
+    )
+    dts.append(f"export const PARAGRAPH_OPTIONS: {{{kinds}}};")
+    h.extend(
+        f"#define LITRYN_APP_PARAGRAPH_OPTIONS_{kind.upper()} {len(names)}u"
+        for kind, names in options.items()
+    )
+    # The operations whose request may ask for compact declarations (`source_format` 1).
+    formatted = sorted(c["operations"][op] for op in c["formatted"])
+    js.append(f"export const FORMATTED = {frozen(formatted, 0)};")
+    h += [
+        "",
+        "/* Whether operation `operation`'s request may ask for compact declarations. */",
+        "static inline int litryn_app_op_formatted(unsigned operation)",
+        "{",
+        "    switch (operation)",
+        "    {",
+        *(f"        case {op}u:" for op in formatted),
+        "            return 1;",
+        "        default:",
+        "            return 0;",
+        "    }",
+        "}",
+    ]
     carriers = carrier_ranges(c)
     js.append(f"export const CARRIERS = {frozen(carriers, 2)};")
     h += carrier_functions(carriers)
@@ -182,6 +238,26 @@ ENGINE_NAMES = {
         "LITRYN_PUBLISHING_LAYER_",
         None,
     ),
+    "DIRECTIONS": (
+        "src/document_config.h",
+        "litryn_composition_direction",
+        "LITRYN_COMPOSITION_",
+        "FROM_TEXT",
+    ),
+    "COMPOSERS": ("src/document_config.h", "litryn_composer", "LITRYN_COMPOSER_", None),
+    "WRAPPERS": (
+        "src/authored_plan.h",
+        "litryn_authored_wrapper_kind",
+        "LITRYN_AUTHORED_WRAPPER_",
+        None,
+    ),
+}
+
+# Names numbered by their order in a C table of the code that reads the number.
+TABLE_NAMES = {
+    "ALIGNMENTS": ("src/document_config.c", "alignments"),
+    "BREAKS": ("src/publishing_internal.h", "paragraph_break_names"),
+    "HYPHENATE_ACROSS": ("src/publishing_internal.h", "hyphenate_across_names"),
 }
 
 
@@ -192,6 +268,73 @@ PROPERTY_NAMES = {
     "PARAGRAPH_FIELDS": "paragraph_names",
     "BOX_PROPERTIES": "box_names",
 }
+
+
+def c_names(path, array):
+    """The strings of `path`'s static array `array`, in order; of a table, each entry's first."""
+    text = (ROOT / path).read_text()
+    match = re.search(r"\b" + array + r"\[\] = \{(.*?)\};", text, re.DOTALL)
+    if not match:
+        raise SystemExit(f"{path} has no {array}")
+    entries = re.findall(r'\{\s*"([^"]*)"', match.group(1)) or re.findall(
+        r'"([^"]*)"', match.group(1)
+    )
+    return entries
+
+
+def papers():
+    """The named papers (src/publishing_internal.h named_papers), numbered from 1, each with its
+    exact width and height in inches as the page spells a fraction ("17/2", "11")."""
+    text = (ROOT / "src/publishing_internal.h").read_text()
+    table = re.search(r"\bnamed_papers\[\] = \{(.*?)\};", text, re.DOTALL)
+    if not table:
+        raise SystemExit("src/publishing_internal.h has no named_papers")
+    entry = r'\{"([a-z0-9]+)", (\d+), (\d+), (\d+), (\d+)\}'
+    spell = lambda n, d: n if d == "1" else f"{n}/{d}"
+    return [
+        [name, spell(w, wd), spell(h, hd)]
+        for name, w, wd, h, hd in re.findall(entry, re.sub(r"\s+", " ", table.group(1)))
+    ]
+
+
+def ranges():
+    """Each justification range's absolute unit per one (src/document_config.c ranges: 100 whole
+    percents, 1000000 parts per million, 10000 hundredths of a percent), its default desired
+    part and its bounds, in that unit."""
+    text = (ROOT / "src/document_config.c").read_text()
+    table = re.search(r"\branges\[\] = \{(.*?)\};", text, re.DOTALL)
+    if not table:
+        raise SystemExit("src/document_config.c has no ranges")
+    number = r"\s*(-?\d+)\s*"
+    entry = r'\{"([a-z-]+)",\s*\w+,\s*\{' + ",".join([number] * 4) + r"\}\}"
+    entries = re.findall(entry, table.group(1))
+    if len(entries) != 3:
+        raise SystemExit("src/document_config.c's ranges are not three")
+    keys = ("unit", "desired", "lowest", "highest")
+    return {name: dict(zip(keys, map(int, values))) for name, *values in entries}
+
+
+# The options a paragraph change names by number, from the code that reads the number: the box's
+# own (litryn_publishing_box_spelling) then its stroke's parts, a list's and a numbered element's
+# (app/editor_session_styles.c), and a counter's (litryn_publishing_counter_style).
+def paragraph_options():
+    styles = "app/editor_session_styles.c"
+    header = (ROOT / "src/publishing.h").read_text()
+    for array, path, macro in (
+        ("box_options", "src/publishing_box_plans.c", "BOX_OPTIONS"),
+        ("counter_fields", "src/publishing_page_plans.c", "COUNTER_FIELDS"),
+    ):
+        counted = re.search(rf"#define LITRYN_PUBLISHING_{macro} (\d+)u", header)
+        if not counted or int(counted.group(1)) != len(c_names(path, array)):
+            raise SystemExit(f"{path}'s {array} is not LITRYN_PUBLISHING_{macro} names")
+    return {
+        "box": c_names("src/publishing_box_plans.c", "box_options")
+        + c_names(styles, "paragraph_box_strokes")
+        + c_names(styles, "paragraph_inset_sides"),
+        "list": c_names(styles, "paragraph_list_options"),
+        "counted": c_names(styles, "paragraph_counted_options"),
+        "counter": c_names("src/publishing_page_plans.c", "counter_fields"),
+    }
 
 
 def property_names(array):

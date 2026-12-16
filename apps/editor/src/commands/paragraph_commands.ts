@@ -6,14 +6,18 @@
 // its style or into a new style it then takes, or removes them all. Each is one checked edit and
 // one Undo step. The paragraph is the one the page holds when the command runs, once typed input
 // has landed, and its settings are read there first.
-import type { CompositionField, CompositionState, PublishingChange } from '../protocol';
+import type {
+    CompositionField,
+    CompositionState,
+    CounterField,
+    PublishingChange,
+} from '../protocol';
 import type { Outcome } from '../state/slices';
 import { say, shown } from '../messages/say';
 import { compositionValue } from '../edits/typography_units';
 import { paragraphAmounts } from '../edits/protrusion_amounts';
 import { LIST_FIELDS, type ListField, listSpelling } from '../edits/list_change';
-import { paragraphReset, paragraphSet } from '../edits/paragraph_change';
-import { styleField } from '../edits/style_change';
+import { loadPart } from '../state/code_parts';
 import { rangeOrder, settled } from './composition_commands';
 import { refused } from './property_commands';
 import { ChangeRefused } from '../core/session_publishing';
@@ -98,16 +102,16 @@ const writeEach = (
 ) => write(context, document, make, check, undefined, true);
 
 /** A text property, paragraph field or box option set or removed on the caret's paragraph. */
-function ownField(context: CommandContext, arg: unknown, reset: boolean) {
+async function ownField(context: CommandContext, arg: unknown, reset: boolean) {
     const { field, value, document } = arg as ParagraphSetting;
-    const spec = styleField(field);
-    if (!spec) return refused(say('paragraph.not-a-setting', { field }));
+    // The text properties panel already uses these checks. Keep them out of the first view.
+    const { paragraphSetting } = await loadPart(() => import('../edits/paragraph_change'));
     // The shared values the document declares: a field typed as one's name reads it.
     const read = context.state().model.publishing;
     const values = new Set(
         read?.key.document === document ? read.graph.values.map((v) => v.id) : [],
     );
-    const set = reset ? paragraphReset(spec) : paragraphSet(spec, value, values);
+    const set = paragraphSetting(field, reset, value, values);
     if (typeof set === 'string') return refused(set);
     // A text property on selected text is its \format.
     return writeEach(context, document, (target) => ({
@@ -188,12 +192,7 @@ function countedOption(context: CommandContext, arg: unknown, reset: boolean) {
         target,
         action: 'set',
         countedKind: {
-            field: name as
-                | 'numbering'
-                | 'reset-at'
-                | 'mark-style'
-                | 'label-style'
-                | 'label-separator',
+            field: name as CounterField,
             value: name === 'label-separator' ? separator : typed,
         },
     }));

@@ -1,5 +1,5 @@
 /* The live session's state and the calls its files make into each other: live_session.c owns the
- * session, live_session_format.c applies formatting and paragraph styles to a selection. */
+ * session. Its other files apply styles, set typing formats and read objects in text. */
 #ifndef LITRYN_LIVE_SESSION_INTERNAL_H
 #define LITRYN_LIVE_SESSION_INTERNAL_H
 
@@ -97,10 +97,22 @@ struct litryn_live_session
     /* What the edits since the last publication's revision did, stated to the next one
      * (litryn_document_local_edit). */
     litryn_document_local_edit local;
+    /* Where the last edit of the Source ended, at the revision it made: the end `local` leaves
+     * unstated when an edit splits or joins paragraphs. */
+    size_t edit_end;
+    litryn_u64 edit_revision;
     bool limited;
     /* The last visual edit's named refusal and its source bytes (litryn_live_edit_refused). */
     litryn_live_edit_refusal refusal;
     size_t refusal_start, refusal_length;
+    /* What the last visual key selected instead of taking it (litryn_live_edit_selected): the
+     * page's selection over a call standing apart and its source bytes. No length for none.
+     * The next key over exactly that selection in the same publication takes
+     * [taken_start, taken_end), the call with the spacing between it and the caret's text. */
+    litryn_live_edit_target selected;
+    size_t selected_start, selected_length, taken_start, taken_end;
+    /* The next visual edit takes what the last one selected (litryn_live_take_selected). */
+    bool taking;
     /* The formatting the last visual deletion took away with all of its text (EDITING "Inside
      * fixed formatting"): its headers then its closers, `kept_open` bytes of them headers, which
      * stood at byte `kept_at` of revision `kept_revision` (0: none), where its caret stays. The
@@ -192,6 +204,9 @@ struct litryn_live_session
     bool growing;
 #endif
     litryn_authored_edit_post_selection post;
+    /* The page of the repeated text last typed in, whose copy keeps the caret (EDITING "Headers
+     * and footers on the page"); SIZE_MAX for none. */
+    size_t typed_page;
     /* The running command's (litryn_live_before). */
     litryn_authored_edit_post_selection before;
     litryn_library_bank *libraries; /* Project library files, each with its own source. */
@@ -258,6 +273,41 @@ typedef struct native_selection
     size_t paragraph_start;
     size_t paragraph_end;
 } native_selection;
+
+/* The source byte logical byte `logical` of paragraph `q` is written at, for an object written
+ * before it: the start of the first text or object at or after it in its paragraph, else false. A
+ * byte inside a text is its own when the text is spelled byte for byte. */
+static inline bool free_source(const litryn_evaluated_snapshot *v, const litryn_text_paragraph *q,
+                               size_t logical, size_t source_length, size_t *out)
+{
+    size_t chunk = 0;
+    for (size_t i = q->first_mapping; i < q->first_mapping + q->mapping_count; ++i)
+    {
+        const litryn_text_mapping m = litryn_text_mapping_at(&v->records, &chunk, i);
+        if ((m.role != LITRYN_TEXT_ITEM_TEXT && m.role != LITRYN_TEXT_ITEM_OBJECT) ||
+            !m.logical_length || m.logical_start + m.logical_length <= logical)
+        {
+            continue;
+        }
+        if (!litryn_authored_handle_is_valid(m.text) || m.origin.source_entry ||
+            m.origin.start > source_length || m.origin.length > source_length - m.origin.start)
+        {
+            return false; /* Generated, or another file's. */
+        }
+        if (logical <= m.logical_start)
+        {
+            *out = m.origin.start;
+            return true;
+        }
+        if (m.role != LITRYN_TEXT_ITEM_TEXT || m.logical_length != m.origin.length)
+        {
+            return false;
+        }
+        *out = m.origin.start + (logical - m.logical_start);
+        return true;
+    }
+    return false;
+}
 
 static inline const litryn_authored_result *document_authored(const litryn_live_session *s)
 {

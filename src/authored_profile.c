@@ -582,11 +582,7 @@ static litryn_result read_profile_shape(litryn_authored_profile_projection *proj
      * plans that text in place: the scope is its container, its options untouched, and a range
      * never leaves it (litryn_edit_format_projection_scopes). */
     const litryn_authored_core_form core = construct_info.core_form;
-    if (projection->windowed &&
-        (core == LITRYN_AUTHORED_CORE_HEADING || core == LITRYN_AUTHORED_CORE_LIST ||
-         core == LITRYN_AUTHORED_CORE_ITEM || core == LITRYN_AUTHORED_CORE_FIGURE ||
-         core == LITRYN_AUTHORED_CORE_CAPTION || core == LITRYN_AUTHORED_CORE_TABLE ||
-         core == LITRYN_AUTHORED_CORE_ROW || core == LITRYN_AUTHORED_CORE_CELL))
+    if (projection->windowed && litryn_authored_text_container(core))
     {
         if (!construct_info.complete || node_has_profile_issue(&info))
         {
@@ -911,9 +907,9 @@ static litryn_result push_task(litryn_authored_profile_projection *projection, l
     return append_measured(projection, tasks, &task);
 }
 
-/* Block structure a range beside it never enters: a heading, list, figure, table, listing, note,
- * the endnotes, a nested block or an empty paragraph's marker. Their text is not this paragraph's
- * to plan. */
+/* What a range beside it never enters: a construct standing apart
+ * (litryn_authored_block_neighbour) or an empty paragraph's marker. Its text is not this
+ * paragraph's to plan. */
 static litryn_result opaque_neighbour(litryn_authored_profile_projection *projection,
                                       litryn_authored_handle child, bool *out)
 {
@@ -930,11 +926,8 @@ static litryn_result opaque_neighbour(litryn_authored_profile_projection *projec
     ++projection->measurement.authored_records_inspected;
     const litryn_authored_core_form core = construct.core_form;
     *out = status == LITRYN_OK && construct.complete &&
-           (core == LITRYN_AUTHORED_CORE_HEADING || core == LITRYN_AUTHORED_CORE_LIST ||
-            core == LITRYN_AUTHORED_CORE_FIGURE || core == LITRYN_AUTHORED_CORE_TABLE ||
-            core == LITRYN_AUTHORED_CORE_LISTING || core == LITRYN_AUTHORED_CORE_NOTE ||
-            core == LITRYN_AUTHORED_CORE_ENDNOTES || core == LITRYN_AUTHORED_CORE_BLOCK ||
-            core == LITRYN_AUTHORED_CORE_BLANKLINE || core == LITRYN_AUTHORED_CORE_ANCHORED);
+           (litryn_authored_block_neighbour(core, LITRYN_AUTHORED_STANDS_APART) ||
+            core == LITRYN_AUTHORED_CORE_BLANKLINE);
     return status;
 }
 

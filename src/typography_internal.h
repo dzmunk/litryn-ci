@@ -221,7 +221,14 @@ litryn_result litryn_typography_native_parts(builder *b, const native_option *o,
                                              const char *const parts[4],
                                              litryn_quantity_length out[4]);
 
+/* The shape's box property k is the last style chain's, over everything that chain set of it. */
 void litryn_typography_chain_box_take(builder *b, unsigned k);
+/* The last style chain's values of box property k under everything the shape has of it: a less
+ * specific style's (LANGUAGE §6), which the record it is under merges with by name. */
+void litryn_typography_chain_box_under(builder *b, unsigned k);
+/* The shape's own `value` of box property k, written on the element over what its styles set. */
+litryn_result litryn_typography_box_own(builder *b, shape *s, unsigned k,
+                                        litryn_authored_handle value);
 
 litryn_result litryn_typography_collect_named_id(builder *b, const char *id,
                                                  litryn_authored_handle subject,

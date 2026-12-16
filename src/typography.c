@@ -1589,9 +1589,7 @@ static litryn_result collect(builder *b, litryn_authored_handle node, shape *out
                     return structure_error(b, entry.target);
                 }
                 own_box |= 1u << k;
-                out->box[k] = value.target;
-                out->box_set |= 1u << k;
-                out->box_library &= ~(1u << k);
+                TRY(litryn_typography_box_own(b, out, (unsigned)k, value.target));
                 continue;
             }
             if (kind == LITRYN_PROPERTY_COUNTER || kind == LITRYN_PROPERTY_BOX ||
@@ -4010,6 +4008,7 @@ litryn_result litryn_typography_build_authored(builder *b, litryn_authored_handl
     b->shape = out_shape;
     b->parent = parent;
     b->note_key = 0;
+    litryn_vector_clear(&b->box_layers); /* No shape before this one reads its box again. */
     TRY(collect(b, node, out_shape));
     b->shape = NULL;
     if (litryn_authored_handle_equal(node, b->root_content))
@@ -4661,6 +4660,15 @@ litryn_result litryn_typography_resolve(litryn_allocator allocator,
     }
     if (status == LITRYN_OK)
     {
+        status = litryn_vector_init(&b.box_layers, allocator, sizeof(litryn_typography_box_layer),
+                                    _Alignof(litryn_typography_box_layer));
+    }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_vector_init(&b.box_order, allocator, sizeof(size_t), _Alignof(size_t));
+    }
+    if (status == LITRYN_OK)
+    {
         status = litryn_vector_init(&b.separators, allocator, sizeof(litryn_authored_handle),
                                     _Alignof(litryn_authored_handle));
     }
@@ -4680,6 +4688,8 @@ litryn_result litryn_typography_resolve(litryn_allocator allocator,
     litryn_vector_destroy(&stack);
     litryn_vector_destroy(&b.candidates);
     litryn_vector_destroy(&b.matching);
+    litryn_vector_destroy(&b.box_layers);
+    litryn_vector_destroy(&b.box_order);
     litryn_vector_destroy(&b.separators);
     litryn_vector_destroy(&b.spanned[0]);
     litryn_vector_destroy(&b.spanned[1]);
@@ -4861,6 +4871,9 @@ litryn_result litryn_typography_build_init(builder *b, litryn_allocator allocato
                            _Alignof(litryn_gradient)));
     TRY(litryn_vector_init(&b->candidates, allocator, sizeof(candidate), _Alignof(candidate)));
     TRY(litryn_vector_init(&b->matching, allocator, sizeof(size_t), _Alignof(size_t)));
+    TRY(litryn_vector_init(&b->box_layers, allocator, sizeof(litryn_typography_box_layer),
+                           _Alignof(litryn_typography_box_layer)));
+    TRY(litryn_vector_init(&b->box_order, allocator, sizeof(size_t), _Alignof(size_t)));
     TRY(litryn_vector_init(&b->separators, allocator, sizeof(litryn_authored_handle),
                            _Alignof(litryn_authored_handle)));
     for (size_t k = 0; k < 2; ++k)

@@ -436,7 +436,12 @@ static void packet_text(writer *w, const litryn_native_html_parts *native, bool 
         }
         else if (kept && w->pieces && kept->external && !w->skip)
         {
-            if (count > w->cap - at(w) - w->skipped)
+            /* An empty unit, a pending page's packet head, is no piece: one would stand where the
+             * next unit starts. */
+            if (!count)
+            {
+            }
+            else if (count > w->cap - at(w) - w->skipped)
             {
                 w->status = LITRYN_ERROR_LIMIT;
             }
@@ -2109,6 +2114,11 @@ static void target_entry(writer *w, const litryn_evaluated_snapshot *v,
         raw(w, "null,");
         hex(w, (const unsigned char *)"story", 5);
     }
+    else if (authority.kind == LITRYN_VISUAL_MARGIN_TEXT)
+    {
+        raw(w, "null,");
+        hex(w, (const unsigned char *)(authority.footer ? "footer" : "header"), 6);
+    }
     else
     {
         const litryn_evaluated_forward f = v->forwards[authority.scope.forward];
@@ -2410,7 +2420,8 @@ static void svg_write(writer *w, const litryn_native_html_parts *native)
     {
         const size_t page = i / 2;
         const unsigned char *paint = native->external_paint[page];
-        if (!paint)
+        /* An empty paint, a blank page's, is no piece: one would stand where a unit starts. */
+        if (!paint || !native->external_paint_lengths[page])
         {
             continue;
         }
@@ -2538,7 +2549,8 @@ static void directory_write(writer *w, const litryn_native_html_parts *native, s
 /* The page table (PUBLISHING "Update transport"): big-endian u64 page count and
  * base generation (0: the publication completes no partial one), then per page a u64 state word
  * and the 32-byte digest of its mark unit (zero: no marks). A page is exact (bit 0) unless it is
- * one of the last pending_pages. */
+ * pending, and blank (bit 2: pending with no paint, an empty page of its size)
+ * (litryn_native_html_parts.page_states). */
 static size_t page_table_write(writer *w, const litryn_native_html_parts *native)
 {
     const size_t pages = native->page_spans ? native->page_span_count / 2 : native->pages;
@@ -2553,7 +2565,9 @@ static size_t page_table_write(writer *w, const litryn_native_html_parts *native
     unsigned char page[40] = {0};
     for (size_t i = 0; i < pages; ++i)
     {
-        page[7] = pages - i > native->pending_pages;
+        const unsigned state =
+            native->pending_pages && native->page_states ? native->page_states[i] : 0u;
+        page[7] = (unsigned char)((state & 1u ? 0u : 1u) | (state & 2u ? 4u : 0u));
         append(w, page, sizeof(page));
     }
     return sizeof(head) + pages * sizeof(page);
@@ -2845,7 +2859,8 @@ static litryn_result target_check(const litryn_evaluated_view *v,
                     return LITRYN_ERROR_INVALID_ARGUMENT;
                 }
             }
-            else if (authority.kind == LITRYN_VISUAL_DIRECT_STORY)
+            else if (authority.kind == LITRYN_VISUAL_DIRECT_STORY ||
+                     authority.kind == LITRYN_VISUAL_MARGIN_TEXT)
             {
                 if (!story_id || !snapshot.story_source)
                 {

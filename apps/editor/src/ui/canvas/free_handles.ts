@@ -212,7 +212,25 @@ function addGrips(inst: Installation, layer: SVGGElement, key: string, box: Box,
     return placed;
 }
 
+export function objectKeys(inst: Installation, layer: SVGGElement, key: string) {
+    layer.addEventListener(
+        'keydown',
+        (event) => {
+            if (!inst.current()) return;
+            const remove = event.key === 'Delete' || event.key === 'Backspace';
+            if (!remove && event.key !== 'Enter' && event.key !== ' ') return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.repeat) return;
+            if (remove) inst.ports.deleteInText?.(key);
+            else inst.ports.selectInText?.(key);
+        },
+        { signal: inst.signal },
+    );
+}
+
 function bind(h: Handle) {
+    objectKeys(h.inst, h.layer, `${h.story} ${h.figure}`);
     const signal = h.inst.signal;
     h.layer.addEventListener('pointerdown', (event) => press(h, event), { capture: true, signal });
     h.layer.addEventListener('pointermove', (event) => move(h, event), { signal });
