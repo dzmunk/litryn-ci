@@ -838,8 +838,14 @@ that story's figures (`data-object`), and a free one with what Select may do wit
 spelled alike, or written one after another where no text stands between them, are each the one
 asked for. With Select, a click on an object in text selects it and opens Properties on it, as a click
 on a page's object does. Each object standing free in text takes a box over its paint, on any page (a
-repeated row's copies of one take none): a drag moves it, its `x` and `y` displaced exactly by the
-drag on the 1/64-inch grid, one Undo step, nothing else in its command changing. Where its own
+repeated row's copies of one take none). A press selects the object and opens its controls.
+During the drag the paint and handles follow the pointer. Properties previews literal offsets
+in points from the original anchor, including negative positions, and leaves unreadable
+expressions as written. A rectangle or ellipse drawn directly also previews changes in size.
+Escape or lost capture cancels the gesture and restores the original values and paint.
+Release sends one command on the 1/64-inch grid, one Undo step. The new publication supplies
+the exact values, including any change of anchor. During the read, retained handles and
+Properties for that selection are inert. Where its own
 options size what it draws, its box has eight grips, at its corners and the middles of its sides, as
 InDesign's have (a side shorter than three grips takes none at its middle): a rectangle or ellipse
 drawn directly and a group (its width and height, and `fit: stretch` where it fits nothing, so what

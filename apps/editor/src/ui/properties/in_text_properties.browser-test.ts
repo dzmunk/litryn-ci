@@ -80,13 +80,51 @@ function setup(answer: Outcome) {
                 publication: 'p',
             },
         });
-    return { ui, ran, select };
+    return { ui, ran, select, writers };
 }
 
 const field = (root: HTMLElement, test: string) =>
     root.querySelector<HTMLElement>(`[data-test="${test}"]`)!;
 const control = (root: HTMLElement, test: string) =>
     field(root, test).querySelector<HTMLInputElement | KitChoice>('input, .kit-dropdown__trigger')!;
+
+test('a free drag previews signed offsets without editing and holds its panel across a read', async (root) => {
+    const { ui, ran, select, writers } = setup({ kind: 'ok' });
+    const properties = createInTextProperties(ui);
+    root.append(properties.root);
+    select(rect);
+    await settle();
+    const pos = (name: string) => control(properties.root, 'in-text.' + name).value;
+    const event = {
+        key: 'body 0',
+        document: '1',
+        revision: '4',
+        delta: { x: -0.25, y: 0.125, width: 0.5, height: 0 },
+    };
+    ui.events.emit('free-preview', { ...event, revision: '3' });
+    assert.equal(pos('x'), '9pt', 'another revision is ignored');
+    ui.events.emit('free-preview', event);
+    assert.equal(pos('x'), '-9pt', 'negative offset');
+    assert.equal(pos('y'), '9pt', 'unwritten offset starts at zero');
+    assert.equal(pos('width'), '108pt', 'width from inches');
+    ui.events.emit('free-preview', { ...event, delta: null });
+    assert.equal(pos('x'), '9pt', 'the original spelling');
+    assert.equal(pos('y'), '', 'still unwritten');
+    assert.equal(pos('width'), '1in', 'the original unit');
+    ui.events.emit('free-preview', event);
+    writers.session.set({ revision: '5' });
+    await settle();
+    assert.ok(properties.root.inert && !properties.root.hidden, 'same panel while waiting');
+    assert.equal(pos('x'), '-9pt', 'the value holds');
+    writers.model.set({
+        textObjects: { key: { document: '1', revision: '5', publication: 'p' }, objects: [rect] },
+    });
+    await settle();
+    assert.ok(!properties.root.inert, 'ready again');
+    assert.equal(pos('x'), '9pt', 'the new reading is authoritative');
+    assert.equal(ran.length, 0, 'no option commands');
+    properties.destroy();
+});
 
 test('a free shape shows its options as written, and a field writes its one option', async (root) => {
     const { ui, ran, select } = setup({ kind: 'ok' });

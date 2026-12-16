@@ -442,6 +442,12 @@ glyph and requires the same). Run bases, page keys and the shade list are read p
 ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#owned-presentation-reuse)); `tests/native_paint_reuse.mjs`
 and `tests/native_svg_oracle.mjs` decode exactly this grammar.
 
+For the outline dictionary a page assembled from several stories can read the first-use list of
+each complete flat chunk in draw order. A piece has to cover the chunk's entire draw array.
+A partial piece or a variable face without a list still supplies individual draws. The table
+size bound and the writer use the same ranges. Verification walks individual draws and checks
+every face and glyph against the assigned first-use order, after any retained definitions.
+
 ### Strike rules
 
 Layout passes struck pieces as sorted, disjoint logical byte intervals; capture reads no typography.

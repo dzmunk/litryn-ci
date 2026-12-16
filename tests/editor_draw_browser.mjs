@@ -3,8 +3,7 @@
 // free (`anchor: free`), one Undo step each; Select moves one by its x and y, another step, and
 // resizes each by its bottom right grip (a rectangle and an ellipse have eight, a line its two
 // ends), one step, its paint its own throughout (no focus ring drawn in the page's inches); dragged
-// past the opposite side its box is drawn turned over, which the session refuses on release,
-// writing nothing. On both routes. Layers lists each,
+// past the opposite side a box turns over, a reversed line refuses. On both routes. Layers lists each,
 // named; chosen there, Properties shows its options and Width writes its one, a step; Anchor: Above
 // converts it, its x and y gone, one step Undo takes back; its row's Show in Source selects its
 // whole command. A Frame there says why it draws nothing, naming Page › Add Page. On a designed
@@ -127,6 +126,28 @@ try {
             'no trust notice shows for a new document',
         );
         await click(hook('view.workspace-design'));
+        stage = 'typing and Undo with only a free ellipse';
+        await choose(hook('tool.ellipse'));
+        await drag(0, 3, 3);
+        await b.wait(async () => (await source()).includes('\\ellipse('));
+        await ready();
+        const alone = await source();
+        await click(hook('tool.text'));
+        await queriesQuiet(b);
+        const here = await point(0, 1.3, 1.1);
+        await b.click(here.x, here.y);
+        const caret = () => b.evaluate(`!!${frame}.querySelector('[data-native-edit=caret]')`);
+        await b.wait(caret);
+        await b.type('Q');
+        await b.wait(async () => (await source()) === alone.replace(')}', ')Q}'));
+        await ready();
+        await click(hook('edit.undo'));
+        await b.wait(async () => (await source()) === alone);
+        await ready();
+        await b.wait(caret);
+        await click(hook('edit.undo'));
+        await b.wait(async () => (await source()) === blank);
+        await ready();
         // On the paginate's page each shape goes into its text, free, one step each.
         for (const [k, [name, tool, pattern]] of SHAPES.entries()) {
             stage = `${name} on the paginate's page`;
@@ -154,13 +175,41 @@ try {
         const left = handles.reduce((a, h) => (h.x < a.x ? h : a));
         await queriesQuiet(b);
         const inch = (await point(0, 1, 0)).x - (await point(0, 0, 0)).x;
-        await b.drag({ x: left.x, y: left.y }, { x: left.x + inch / 2, y: left.y });
+        const moveTo = { x: left.x + inch / 2, y: left.y };
+        const selection = () =>
+            b.evaluate(
+                `(()=>{const ink=[...${frame}.querySelectorAll('g[data-free]')].map(e=>e.getBoundingClientRect().x);return {x:Math.min(...ink),field:document.querySelector(${JSON.stringify(fieldControl('in-text.x'))})?.value,toolbar:document.querySelector(${jsHook('object.float')})?.getBoundingClientRect().width>0}})()`,
+            );
+        const initialX = (await selection()).x;
+        await b.hold({ x: left.x, y: left.y });
+        await b.holdMove(moveTo);
+        await b.wait(async () => {
+            const v = await selection();
+            return v.toolbar && v.field && v.field !== rectangle[1];
+        });
+        const heldMove = await selection();
+        assert(
+            Math.abs(heldMove.x - initialX - inch / 2) < inch / 64,
+            'the ink moves with the pointer',
+        );
+        assert.equal(await source(), drawn, 'only the preview has moved');
+        await b.key('Escape');
+        await b.release(moveTo);
+        await b.wait(async () => Math.abs((await selection()).x - initialX) < 0.1);
+        assert.equal((await selection()).field, rectangle[1], 'cancel restores the field');
+        assert.equal(await source(), drawn, 'cancel does not commit');
+        await b.hold({ x: left.x, y: left.y });
+        await b.holdMove(moveTo);
+        await b.release(moveTo);
         await b.wait(async () => (await source()) !== drawn);
         await ready();
         const moved = /\\rectangle\(anchor: free, x: ([^,]+), y: ([^,]+), (width: [^)]+\))/.exec(
             await source(),
         );
         assert(moved && moved[1] !== rectangle[1], 'x moves');
+        assert.equal(heldMove.field, moved[1], 'the position shown during the drag');
+        await b.wait(async () => (await selection()).field === moved[1]);
+        assert((await selection()).toolbar, 'the action bar stays on the shape');
         assert.equal(moved[2], rectangle[2], 'y stays');
         assert.equal(moved[3], rectangle[3], 'size stays');
         assert.equal((await state()).steps, SHAPES.length + 1, 'the move is one step');
@@ -220,11 +269,15 @@ try {
                     y: (handle.corner.y + to.y) / 2,
                 });
                 await b.holdMove(to);
-                // Mid-drag the box follows the corner, and the shape stands as it was painted.
+                // The rectangle and ellipse follow their boxes. A line previews its run.
                 const held = (await freeHandles()).find((v) => v.key === handle.key);
                 near(held.box, [left, top, ...size], 'the dragged box');
                 const during = await paintOf(handle.key);
-                near(during.box, painted.box, 'the paint while the corner is dragged');
+                near(
+                    during.box,
+                    name === 'line' ? painted.box : held.box,
+                    'the paint while the corner is dragged',
+                );
                 assert.equal(during.outline, 'none', 'the focused handle draws no outline');
                 await b.release(to);
                 if (turned && name === 'line') {

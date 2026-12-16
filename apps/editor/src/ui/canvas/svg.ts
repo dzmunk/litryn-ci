@@ -1,4 +1,5 @@
 // The canvas draws in each page's own SVG, in its inch user space.
+import type { Box } from './free_drag';
 import type { ExactInches } from '../../protocol';
 
 export type SvgFactory = <T extends keyof SVGElementTagNameMap>(name: T) => SVGElementTagNameMap[T];
@@ -40,4 +41,27 @@ export function focusStroke(layer: SVGGElement, rect: SVGRectElement) {
     layer.addEventListener('blur', () =>
         setAttributes(rect, { 'stroke-width': '0.015625', 'stroke-dasharray': '.06 .03' }),
     );
+}
+
+/** The shape's painted extent in the page's inches. */
+export function paintedBox(page: SVGSVGElement, shape: SVGGElement): Box | null {
+    const local = shape.getBBox(),
+        toPage = page.getScreenCTM()?.inverse().multiply(shape.getScreenCTM()!);
+    if (!toPage) return null;
+    const corners = [
+        [local.x, local.y],
+        [local.x + local.width, local.y],
+        [local.x, local.y + local.height],
+        [local.x + local.width, local.y + local.height],
+    ].map(([x, y]) => {
+        const p = page.createSVGPoint();
+        p.x = x!;
+        p.y = y!;
+        return p.matrixTransform(toPage);
+    });
+    const xs = corners.map((p) => p.x),
+        ys = corners.map((p) => p.y);
+    const x = Math.min(...xs),
+        y = Math.min(...ys);
+    return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
 }

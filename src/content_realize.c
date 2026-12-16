@@ -52,6 +52,7 @@ typedef struct open_body
     litryn_authored_handle node; /* Null for one Lua made. */
     size_t context, depth;
     litryn_text_flow_mark mark;
+    bool story;
 } open_body;
 
 typedef struct builder
@@ -376,7 +377,27 @@ static litryn_result end_bodies(builder *b, size_t depth)
     while (b->bodies.length &&
            ((const open_body *)b->bodies.data)[b->bodies.length - 1].depth >= depth)
     {
-        const open_body ended = ((const open_body *)b->bodies.data)[--b->bodies.length];
+        open_body ended = ((const open_body *)b->bodies.data)[--b->bodies.length];
+        /* Free objects take no text space. Their own records cannot own a caret, so a
+         * story containing only those records still needs its first writing line. */
+        size_t after = 0;
+        if (ended.story && !ended.mark.open)
+        {
+            const litryn_text_itemization *r = b->flow.result;
+            const litryn_text_paragraph *ps = r->paragraphs.data;
+            while (ended.mark.paragraphs < r->paragraphs.length)
+            {
+                const litryn_text_paragraph *p = &ps[ended.mark.paragraphs];
+                if (!p->object || !(p->object_place & LITRYN_TYPOGRAPHY_OBJECT_FREE) ||
+                    p->identity.domain != LITRYN_FLOW_AUTHORED || !p->marker_origin.length)
+                {
+                    break;
+                }
+                TRY(charge(b, LITRYN_FLOW_LIMIT_VISITS, 1));
+                after = p->marker_origin.start + p->marker_origin.length;
+                ++ended.mark.paragraphs;
+            }
+        }
         if (!litryn_text_flow_body_empty(&b->flow, ended.mark))
         {
             continue;
@@ -393,7 +414,7 @@ static litryn_result end_bodies(builder *b, size_t depth)
         if (whole.length >= 2)
         {
             const litryn_authored_origin inside = {.source_entry = whole.source_entry,
-                                                   .start = whole.start + 1,
+                                                   .start = after ? after : whole.start + 1,
                                                    .role = LITRYN_AUTHORED_ORIGIN_WHOLE};
             TRY(litryn_text_flow_empty_body(&b->flow, ended.mark, ended.owner, ended.node,
                                             ended.context, inside));
@@ -1142,7 +1163,8 @@ static litryn_result enter(builder *b, frame *f)
                                    .node = f->node,
                                    .context = f->context,
                                    .depth = f->depth,
-                                   .mark = litryn_text_flow_mark_body(&b->flow)};
+                                   .mark = litryn_text_flow_mark_body(&b->flow),
+                                   .story = f->parent == SIZE_MAX};
         TRY(litryn_vector_append(&b->bodies, &entered, 1));
     }
     return LITRYN_OK;

@@ -10,7 +10,7 @@ import { restoredTarget, type Restored } from './edits/history_object';
 import { showAdded, showRestored, watchChoice } from './ui/canvas/show_object';
 import { listenToPageObjects } from './commands/page_objects';
 import { drawnFrame, objectByKey, followObject, type CanvasObject } from './edits/object_change';
-import { inTextOutline } from './ui/canvas/in_text_handles';
+import { freePreviews, inTextOutline } from './ui/canvas/in_text_handles';
 import { createCanvasOverlay, type CanvasContext, type CanvasTool } from './ui/canvas/overlay';
 import { $, attribute, hide } from './dom';
 import { whenShown } from './ui/kit/dom';
@@ -1096,8 +1096,8 @@ export function createPublishing(
             void createObject(page, bounds, context, handed).finally(handed),
         readInText: (painted, wanted) =>
             void ports.commands.run('object.read-in-text', wanted ? undefined : painted),
-        // A click on an object in text opens Properties on it, as a click on a page object does.
         deleteInText: (key) => void ports.commands.run('object.delete', key),
+        previewFree: freePreviews(ports.events),
         selectInText: (key) => {
             openProperties();
             void ports.commands.run('object.select-in-text', key);

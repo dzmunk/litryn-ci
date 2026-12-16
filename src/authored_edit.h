@@ -182,6 +182,8 @@ litryn_result litryn_authored_edit_validate_state(const litryn_source *source,
 /* Source-derived vacant BlockFlow position. No authored node or Text is invented.
  * A slot is a current child boundary of request->content_scope's Content (required: the session
  * names it); a position query must match its canonical content-side insertion position exactly.
+ * A paragraph start in a whitespace-only body or a body of direct free anchors has one
+ * canonical slot, before the whitespace or immediately after the final anchor.
  * Outputs are atomic. */
 typedef struct litryn_authored_paragraph_gap
 {

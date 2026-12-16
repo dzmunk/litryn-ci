@@ -3583,6 +3583,7 @@ static litryn_result page_chunk(litryn_text_display *r, size_t p, size_t style_e
         memcpy(kept, r->uses, use_bytes);
         c->uses = kept;
     }
+    c->flat_draw_count = b.draw_count;
     c->use_count = use_count;
     c->unlisted = !listed;
     packer_keep(&k, c, at + style_bytes + use_bytes, &r->view);

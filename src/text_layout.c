@@ -6673,7 +6673,9 @@ shaping:
         }
     }
     RUN(stroke_intervals(a, &items, &strokes, &stroke_count));
+    /* Geometry asks the signer about reuse before display capture. */
     dq = (litryn_text_display_request){
+        .verify = q->verify_reuse,
         .resources = q->resources,
         .resource_namespace = q->resource_namespace,
         .publication = q->publication,
@@ -6830,7 +6832,6 @@ shaping:
     phase(q, &r, LITRYN_TEXT_LAYOUT_CAPTURE);
     dq.geometry = glyphs.result;
     dq.signer = signer;
-    dq.verify = q->verify_reuse;
     RUN(litryn_text_display_capture(a, &dq, &r.display));
     {
         litryn_text_display_view captured;

@@ -560,13 +560,13 @@ struct litryn_text_display_chunk
     litryn_allocator allocator;
     size_t references, bytes;
     /* Its clusters' lines, and its draws', never decrease (litryn_text_display_lines_ascending). */
-    bool ascending;
+    bool ascending, unlisted;
     /* Each face and glyph its draws use, once, in the order of first use: face << 32 | glyph; none
      * (unlisted) when a draw's face value names a variable face's instance, which that packing
      * cannot hold (font_resources.h), and readers walk its draws instead. */
     const litryn_u64 *uses;
     size_t use_count;
-    bool unlisted;
+    size_t flat_draw_count; /* Draws of a flat chunk, zero for a chunk of pieces. */
     /* A chunk of pieces: its records are ranges of other flat chunks, each held once per piece
      * that names it, and its own records for lines built afresh. */
     const litryn_text_display_piece *pieces;

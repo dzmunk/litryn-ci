@@ -3054,17 +3054,14 @@ static litryn_result page_key_glyphs(writer *w, const litryn_text_display_view *
 
 #undef KEY
 
-/* The faces and glyphs of a display's draws in draw order, as many times as each page's records
- * name them: a page whose records are a chunk names each of its glyphs once, in its first-use
- * order (litryn_text_display_page_glyphs), which leaves the display's first-use order the same.
- * When the pages' draws do not follow one another in page order, they are read draw by draw. */
+/* First uses of each complete range leave the first-use order of the whole
+ * display unchanged. Disordered pages still walk by individual draw. */
 typedef struct glyph_walk
 {
     const litryn_text_display_view *v;
     size_t page, k, draw;
     bool started, by_draw;
-    const litryn_u64 *uses;
-    size_t use_count;
+    glyph_range range;
 } glyph_walk;
 
 static bool walk_next(glyph_walk *g, litryn_u64 *face, litryn_u32 *glyph)
@@ -3082,9 +3079,6 @@ static bool walk_next(glyph_walk *g, litryn_u64 *face, litryn_u32 *glyph)
         }
         g->by_draw = g->by_draw || expected != v->draw_count;
         g->page = 0;
-        g->k = 0;
-        g->uses = NULL;
-        g->use_count = SIZE_MAX;
     }
     if (g->by_draw)
     {
@@ -3100,28 +3094,30 @@ static bool walk_next(glyph_walk *g, litryn_u64 *face, litryn_u32 *glyph)
         *glyph = d.geometry.glyph;
         return true;
     }
-    for (; g->page < v->page_count; ++g->page, g->k = 0, g->use_count = SIZE_MAX)
+    for (; g->page < v->page_count; ++g->page, g->draw = 0)
     {
         const litryn_text_display_page_records *r = &v->page_records[g->page];
-        if (g->use_count == SIZE_MAX &&
-            !litryn_text_display_page_glyphs(r, &g->uses, &g->use_count))
+        if (g->draw < r->draw_count)
         {
-            g->uses = NULL;
-            g->use_count = r->draw_count;
-        }
-        if (g->k < g->use_count)
-        {
-            const size_t k = g->k++;
-            if (g->uses)
+            if (!g->k)
             {
-                *face = g->uses[k] >> 32;
-                *glyph = (litryn_u32)(g->uses[k] & UINT32_MAX);
+                g->range = glyphs_from(r, g->draw);
+            }
+            if (g->range.uses)
+            {
+                *face = g->range.uses[g->k] >> 32;
+                *glyph = (litryn_u32)(g->range.uses[g->k] & UINT32_MAX);
             }
             else
             {
-                const litryn_text_draw d = litryn_text_display_page_draw(r, k);
+                const litryn_text_draw d = litryn_text_display_page_draw(r, g->draw + g->k);
                 *face = d.geometry.face.value;
                 *glyph = d.geometry.glyph;
+            }
+            if (++g->k == g->range.count)
+            {
+                g->draw += g->range.draws;
+                g->k = 0;
             }
             return true;
         }
@@ -3597,6 +3593,7 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
             TRY(litryn_vector_append(paging->glyphs, pair, sizeof(pair)));
         }
     }
+    const size_t after_retained = w->work.outlines;
     while (walk_next(&walk, &face, &glyph))
     {
         size_t at = slot(entries, slots, face, glyph);
@@ -3613,6 +3610,26 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
         {
             const litryn_u64 pair[2] = {face, glyph};
             TRY(litryn_vector_append(paging->glyphs, pair, sizeof(pair)));
+        }
+    }
+    if (paging && paging->verify_copies)
+    {
+        /* Walk individual draws without any first-use lists. A glyph seen
+         * earlier has a smaller id, a new one must be next in sequence. */
+        glyph_walk all = {.v = v, .started = true, .by_draw = true};
+        size_t next = after_retained;
+        while (walk_next(&all, &face, &glyph))
+        {
+            const entry *e = &entries[slot(entries, slots, face, glyph)];
+            if (!e->face || e->id > next)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            next += e->id == next;
+        }
+        if (next != w->work.outlines)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
         }
     }
     if (paging)

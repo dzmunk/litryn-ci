@@ -2307,6 +2307,99 @@ litryn_result litryn_authored_delete_domain_query(
                                            out_measurement, NULL);
 }
 
+/* Read the anchor once for the inline range and vacant position planners.
+ * These are the placements that can stand on separate lines (LANGUAGE §5). */
+litryn_result litryn_edit_anchor_placement(const litryn_authored_text_edit_request *r,
+                                           litryn_authored_handle node, size_t entries,
+                                           litryn_edit_anchor *out,
+                                           litryn_authored_edit_measurement *work)
+{
+    litryn_result status = LITRYN_OK;
+    *out = LITRYN_EDIT_IN_LINE;
+    for (size_t e = 0; status == LITRYN_OK && *out == LITRYN_EDIT_IN_LINE && e < entries; ++e)
+    {
+        litryn_authored_entry entry;
+        litryn_authored_node_info binding;
+        status = litryn_authored_result_entry(r->result, node, e, &entry);
+        ++work->authored_records_inspected;
+        if (status != LITRYN_OK || entry.kind != LITRYN_AUTHORED_ENTRY_ARGUMENT)
+        {
+            continue;
+        }
+        status = litryn_authored_result_node(r->result, entry.target, &binding);
+        ++work->authored_records_inspected;
+        if (status != LITRYN_OK || binding.kind != LITRYN_AUTHORED_BINDING ||
+            binding.entry_count != 1)
+        {
+            continue;
+        }
+        litryn_authored_name name;
+        size_t segments = 0;
+        litryn_authored_origin spelled;
+        status = litryn_authored_result_name(r->result, entry.target, &name);
+        if (status == LITRYN_OK)
+        {
+            status = litryn_authored_result_name_segment_count(r->result, name, &segments);
+        }
+        work->authored_records_inspected += 2;
+        if (status != LITRYN_OK || segments != 1)
+        {
+            continue;
+        }
+        status = litryn_authored_result_name_segment(r->result, name, 0, &spelled);
+        ++work->authored_records_inspected;
+        char word[7] = {0};
+        if (status != LITRYN_OK || spelled.length != 6)
+        {
+            continue;
+        }
+        status =
+            litryn_authored_result_copy_origin(r->result, &spelled, r->source_id, r->source, word);
+        work->context_bytes_inspected += 6;
+        if (status != LITRYN_OK || memcmp(word, "anchor", 6))
+        {
+            continue;
+        }
+        litryn_authored_entry value;
+        status = litryn_authored_result_entry(r->result, entry.target, 0, &value);
+        ++work->authored_records_inspected;
+        if (status == LITRYN_OK)
+        {
+            status = litryn_edit_node_whole(r->result, value.target, &spelled);
+            ++work->authored_records_inspected;
+        }
+        /* On its own lines: above, at its column's top or bottom, in a margin or free
+         * (LANGUAGE §5). */
+        if (status != LITRYN_OK || spelled.length < 3 || spelled.length > sizeof(word))
+        {
+            continue;
+        }
+        status =
+            litryn_authored_result_copy_origin(r->result, &spelled, r->source_id, r->source, word);
+        work->context_bytes_inspected += spelled.length;
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (spelled.length == 4 && !memcmp(word, "free", 4))
+        {
+            *out = LITRYN_EDIT_FREE;
+        }
+        else if ((spelled.length == 7 && !memcmp(word, "outside", 7)) ||
+                 (spelled.length == 6 && !memcmp(word, "inside", 6)))
+        {
+            *out = LITRYN_EDIT_MARGIN;
+        }
+        else if ((spelled.length == 5 && !memcmp(word, "above", 5)) ||
+                 (spelled.length == 3 && !memcmp(word, "top", 3)) ||
+                 (spelled.length == 6 && !memcmp(word, "bottom", 6)))
+        {
+            *out = LITRYN_EDIT_APART;
+        }
+    }
+    return status;
+}
+
 litryn_result litryn_edit_position_child(const litryn_authored_text_edit_request *request,
                                          litryn_authored_handle body, size_t index,
                                          litryn_authored_handle *child,

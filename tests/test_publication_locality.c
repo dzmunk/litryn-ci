@@ -5353,6 +5353,28 @@ static bool close_three(session *t)
     return true;
 }
 
+/* Each running copy draws on just one page. Its other pages may be empty
+ * on different paper. Only equal boxes may take the first empty signature. */
+static bool margin_on_mixed_paper(void)
+{
+    static const char text[] =
+        "\\document(header:{Draft})\n"
+        "\\paginate(a,width:5in,height:7in){A.\n\n\\block(break-before:page){B.}}\n"
+        "\\paginate(b,width:6in,height:7in){C.}\n"
+        "\\paginate(c,width:5in,height:8in){D.}\n";
+    session t[3];
+    CHECK(open_three(t, text, sizeof(text) - 1, true));
+    CHECK(edit_all(t, 3, "Draft", "First draft", "header on mixed paper"));
+    size_t pages[3] = {0};
+    CHECK(reuse_tuple(t[0].s, "pageReuse", pages, 3) == 3);
+    CHECK(pages[0] == 16 && pages[1] == 12 && pages[2] == 12);
+    CHECK(edit_all(t, 3, "6in", "7in", "add an unseen paper width"));
+    CHECK(edit_all(t, 3, "First draft", "Last", "header after trim change"));
+    CHECK(close_three(t));
+    puts("PASS empty pages of a running story match by paper");
+    return true;
+}
+
 /* A header edit moves the body's source but leaves each paragraph's records
  * relative to its own source base unchanged. Keep those exact units unread. */
 static bool margin_moves_body(void)
@@ -5385,6 +5407,12 @@ static bool margin_moves_body(void)
         }
         CHECK(chunks >= 24);
     }
+    /* The body and running head share a page. Mix repeated glyphs and faces,
+     * then change a middle line: a slice of the old body cannot name all its
+     * glyphs. Verify reads every draw in order, even on a retained page. */
+    CHECK(edit_all(t, 3, "Go", "GG \\strong{ii} G", "shared glyphs"));
+    CHECK(edit_all(t, 3, "Paragraph 11", "ZZZ Middle", "partial body glyphs"));
+    CHECK(edit_all(t, 3, "GG ", "ZZ ", "move first glyph use"));
     CHECK(close_three(t));
     puts("PASS a header moving the body keeps its paragraph chunks and updates their bases");
     return true;
@@ -7323,7 +7351,8 @@ int main(int argc, char **argv)
                     retained_story_edits() && sections_refer_to_retained_units() &&
                     unit_read_encodes_its_page() && an_edit_collects_its_paragraphs() &&
                     moved_lines_keep_their_paint_units() && notes_keep_their_lines() &&
-                    margin_moves_body() && snapshot_chunks_keep_their_bytes() &&
+                    margin_on_mixed_paper() && margin_moves_body() &&
+                    snapshot_chunks_keep_their_bytes() &&
                     inserted_paragraph_keeps_other_context_units() &&
                     pending_pages_keep_their_paint() && pending_pages_copy_no_line() &&
                     pending_pages_keep_their_pictures() &&

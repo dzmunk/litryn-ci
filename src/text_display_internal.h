@@ -59,6 +59,7 @@ struct litryn_text_display_signer
     size_t pages, signed_pages, matched;
     size_t *table; /* Over the previous display's signatures: page + 1, zero empty. */
     size_t slots;
+    size_t empty; /* First indexed page without lines, plus one. */
     /* Each line's signature, in line order as pages are signed, and over the previous display's
      * line signatures a table of line + 1 (zero empty). */
     litryn_vector line_bytes, line_ends;

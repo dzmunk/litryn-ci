@@ -571,6 +571,24 @@ litryn_result litryn_text_display_signer_create(litryn_allocator a,
             {
                 continue;
             }
+            /* A running story leaves most of the paper empty. Index the first such
+             * page as usual and compare its bytes before hashing another. */
+            if (!o->pages[i].line_count)
+            {
+                if (!g->empty)
+                {
+                    g->empty = i + 1;
+                }
+                else if (!q->verify)
+                {
+                    const size_t first = signature_start(o, g->empty - 1);
+                    if (o->signature_ends[g->empty - 1] - first == n &&
+                        !memcmp(o->signatures + first, o->signatures + at, n))
+                    {
+                        continue;
+                    }
+                }
+            }
             const size_t k = page_slot(g, o, o->signatures + at, n);
             if (!g->table[k])
             {
@@ -710,7 +728,7 @@ static bool local_page(const litryn_text_display_view *o, const litryn_text_disp
            !memcmp(o->signatures + at, head, w.length);
 }
 
-/* Copy the page and line signatures from the same index in the proven display. */
+/* Copy the proven page and line signatures to the next page being signed. */
 static litryn_result take_signatures(litryn_text_display_signer *g, size_t page,
                                      const litryn_text_display_view *o,
                                      const litryn_glyph_geometry_page *record)
@@ -720,8 +738,7 @@ static litryn_result take_signatures(litryn_text_display_signer *g, size_t page,
     TRY(signature_room(g, n));
     memcpy(g->bytes + g->length, o->signatures + at, n);
     g->length += n;
-    g->ends[page] = g->length;
-    ++g->signed_pages;
+    g->ends[g->signed_pages++] = g->length;
     REQUIRE(g->line_ends.length == record->first_line);
     const size_t first = o->pages[page].first_line;
     const size_t count = o->pages[page].line_count;
@@ -800,6 +817,30 @@ litryn_result litryn_text_display_sign_page(void *user, size_t page,
         else
         {
             TRY(litryn_text_display_uniform_box(q->page, q->inline_measure, record, &box));
+        }
+    }
+    /* With no lines, sign_page writes only sign_page_box. Compare every input
+     * of that box against the first exact empty page, even on mixed paper.
+     * Verification builds the ordinary index and signs each page afresh. */
+    bool check_empty = false;
+    if (!record->line_count && g->empty)
+    {
+        const litryn_text_display_view *o = litryn_text_display_view_of(q->previous);
+        const size_t i = g->empty - 1;
+        const litryn_glyph_geometry_page *was = &o->pages[i];
+        if (record->cluster_count == was->cluster_count &&
+            record->block_extent == was->block_extent && record->blank == was->blank &&
+            record->overfull == was->overfull && litryn_page_box_equal(box, o->page_boxes[i]))
+        {
+            if (!q->verify)
+            {
+                TRY(take_signatures(g, i, o, record));
+                g->matches[page] = i;
+                ++g->matched;
+                *previous_page = i;
+                return LITRYN_OK;
+            }
+            check_empty = true;
         }
     }
     /* A page the paragraph-local proof takes is the previous page at its index, unsigned; under
@@ -931,6 +972,7 @@ litryn_result litryn_text_display_sign_page(void *user, size_t page,
         return LITRYN_OK;
     }
     const size_t k = page_slot(g, o, g->bytes + start, n);
+    REQUIRE(!check_empty || g->table[k] == g->empty);
     if (g->table[k])
     {
         const size_t i = g->table[k] - 1;

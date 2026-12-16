@@ -25,6 +25,39 @@ typedef struct entry
     size_t id; /* Dense first-use ordinal: PDF object numbers. */
 } entry;
 
+/* A range of draws in page order. A whole page or a piece spanning a whole
+ * flat chunk can give its first uses in place of its draws. Translation, line
+ * and style differences never change the face or glyph. The outline table and
+ * its size bound must walk the same ranges. */
+typedef struct glyph_range
+{
+    const litryn_u64 *uses;
+    size_t draws, count;
+} glyph_range;
+
+static inline glyph_range glyphs_from(const litryn_text_display_page_records *r, size_t at)
+{
+    glyph_range range = {.draws = r->draw_count - at};
+    if (!at && litryn_text_display_page_glyphs(r, &range.uses, &range.count))
+    {
+        return range;
+    }
+    if (r->piece_count)
+    {
+        const litryn_text_display_piece *piece = litryn_text_display_piece_of(r, at, true);
+        const litryn_text_display_chunk *c = piece->source;
+        range.draws = piece->draw_count;
+        if (c && c->flat_draw_count == range.draws && !c->unlisted)
+        {
+            range.uses = c->uses;
+            range.count = c->use_count;
+            return range;
+        }
+    }
+    range.count = range.draws;
+    return range;
+}
+
 /* One line's draws on a page as its glyph run writes them: [first, end), its header's smallest
  * x, y, cluster and logical start, its largest x and y, whether it holds gradient text, and
  * whether its head was read from where it last stood (copied: its records are then a copy's). */

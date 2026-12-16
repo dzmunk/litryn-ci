@@ -398,13 +398,14 @@ static litryn_result render_view(litryn_allocator a, const litryn_text_display_v
     for (size_t p = 0; p < v.page_count && !by_draw; ++p)
     {
         const litryn_text_display_page_records *r = &v.page_records[p];
-        const litryn_u64 *uses;
-        size_t count;
         by_draw = r->first_draw != expected || r->draw_count > v.draw_count - expected;
         expected += by_draw ? 0 : r->draw_count;
-        used += by_draw                                             ? 0
-                : litryn_text_display_page_glyphs(r, &uses, &count) ? count
-                                                                    : r->draw_count;
+        for (size_t at = 0; !by_draw && at < r->draw_count;)
+        {
+            const glyph_range range = glyphs_from(r, at);
+            used += range.count;
+            at += range.draws;
+        }
     }
     if (by_draw || expected != v.draw_count || used > v.draw_count)
     {
@@ -806,10 +807,11 @@ static void piece_add(publication_paint *p, litryn_text_display_page_records *pa
         .x = o->x + dx,
         .y = o->y + dy};
     litryn_text_display_piece *last = page->piece_count ? &p->pieces[p->piece_count - 1] : NULL;
-    if (last && last->line == q.line && last->source_cluster == q.source_cluster &&
-        last->source_glyph == q.source_glyph && last->glyph == q.glyph &&
-        last->mapping == q.mapping && last->cluster == q.cluster && last->style == q.style &&
-        last->text == q.text && last->logical == q.logical && last->x == q.x && last->y == q.y &&
+    if (last && last->source == q.source && last->line == q.line &&
+        last->source_cluster == q.source_cluster && last->source_glyph == q.source_glyph &&
+        last->glyph == q.glyph && last->mapping == q.mapping && last->cluster == q.cluster &&
+        last->style == q.style && last->text == q.text && last->logical == q.logical &&
+        last->x == q.x && last->y == q.y &&
         (last->cluster_count && q.cluster_count &&
          last->clusters + last->cluster_count == q.clusters) &&
         (last->draw_count && q.draw_count && last->draws + last->draw_count == q.draws))

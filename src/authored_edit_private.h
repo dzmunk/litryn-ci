@@ -45,6 +45,19 @@ typedef struct litryn_edit_visible_separator
     size_t start, end;
 } litryn_edit_visible_separator;
 
+typedef enum litryn_edit_anchor
+{
+    LITRYN_EDIT_IN_LINE,
+    LITRYN_EDIT_APART,
+    LITRYN_EDIT_MARGIN,
+    LITRYN_EDIT_FREE
+} litryn_edit_anchor;
+
+litryn_result litryn_edit_anchor_placement(const litryn_authored_text_edit_request *,
+                                           litryn_authored_handle, size_t entries,
+                                           litryn_edit_anchor *,
+                                           litryn_authored_edit_measurement *);
+
 /* Small shared overflow/allocation accounting and refusal primitives. */
 static inline bool litryn_edit_add_size(size_t left, size_t right, size_t *out)
 {

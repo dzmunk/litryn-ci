@@ -118,10 +118,109 @@ static litryn_result position_body(const litryn_authored_text_edit_request *requ
     return LITRYN_OK;
 }
 
-/* Whether a body holds written spaces or blank lines and nothing else: text typed in it shows as
- * its first paragraph, wherever among them it is written. */
+static litryn_result position_child_info(const litryn_authored_result *result,
+                                         litryn_authored_handle parent, size_t index,
+                                         litryn_authored_handle *out,
+                                         litryn_authored_node_info *info,
+                                         litryn_authored_edit_measurement *work)
+{
+    litryn_result status = litryn_authored_result_child(result, parent, index, out);
+    ++work->authored_records_inspected;
+    if (status == LITRYN_OK)
+    {
+        status = litryn_authored_result_node(result, *out, info);
+        ++work->authored_records_inspected;
+    }
+    return status;
+}
+
+/* A story made of free anchors has one writing position immediately after the last.
+ * Recheck each direct owner and all intervening bytes independently of the layout. */
+static litryn_result free_anchor_body(const litryn_authored_text_edit_request *r,
+                                      const litryn_authored_paragraph_gap *gap, size_t *start,
+                                      size_t end, bool *out, litryn_authored_edit_measurement *work)
+{
+    size_t cursor = *start;
+    for (size_t i = 0; i + 1 < gap->slot_count; ++i)
+    {
+        litryn_authored_handle paragraph;
+        litryn_authored_node_info info;
+        litryn_result status =
+            position_child_info(r->result, gap->body, i, &paragraph, &info, work);
+        if (status != LITRYN_OK || info.flags || info.issue_count ||
+            info.kind != LITRYN_AUTHORED_PARAGRAPH)
+        {
+            return status;
+        }
+        const size_t count = info.child_count;
+        for (size_t j = 0; j < count; ++j)
+        {
+            litryn_authored_handle child;
+            status = position_child_info(r->result, paragraph, j, &child, &info, work);
+            if (status != LITRYN_OK || info.flags || info.issue_count)
+            {
+                return status;
+            }
+            /* Text between the anchors must pass the byte check below. */
+            if (info.kind == LITRYN_AUTHORED_TEXT)
+            {
+                continue;
+            }
+            if (info.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+            {
+                return LITRYN_OK;
+            }
+            litryn_authored_construct_info construct;
+            status = litryn_authored_result_construct(r->result, child, &construct);
+            ++work->authored_records_inspected;
+            if (status != LITRYN_OK || !construct.complete ||
+                construct.core_form != LITRYN_AUTHORED_CORE_ANCHORED)
+            {
+                return status;
+            }
+            litryn_edit_anchor place;
+            status = litryn_edit_anchor_placement(r, child, info.entry_count, &place, work);
+            if (status != LITRYN_OK || place != LITRYN_EDIT_FREE)
+            {
+                return status;
+            }
+            litryn_authored_origin origin;
+            status = litryn_edit_node_whole(r->result, child, &origin);
+            ++work->authored_records_inspected;
+            if (status != LITRYN_OK || origin.start < cursor || origin.start > end ||
+                origin.length > end - origin.start)
+            {
+                return status;
+            }
+            bool spaces, newline;
+            status =
+                litryn_edit_whitespace_source_range(r->source, r->expected_revision, cursor,
+                                                    origin.start, false, &spaces, &newline, work);
+            if (status != LITRYN_OK || !spaces)
+            {
+                return status;
+            }
+            cursor = origin.start + origin.length;
+        }
+    }
+    if (cursor == *start)
+    {
+        return LITRYN_OK;
+    }
+    bool newline;
+    litryn_result status = litryn_edit_whitespace_source_range(
+        r->source, r->expected_revision, cursor, end, false, out, &newline, work);
+    if (status == LITRYN_OK && *out)
+    {
+        *start = cursor;
+    }
+    return status;
+}
+
+/* A body's one writing position precedes its whitespace, except that direct free
+ * anchors stay before the first letter. */
 static litryn_result blank_body(const litryn_authored_text_edit_request *request,
-                                const litryn_authored_paragraph_gap *gap, size_t start, size_t end,
+                                const litryn_authored_paragraph_gap *gap, size_t *start, size_t end,
                                 bool *out, litryn_authored_edit_measurement *measurement)
 {
     unsigned char byte = ' ';
@@ -130,7 +229,7 @@ static litryn_result blank_body(const litryn_authored_text_edit_request *request
     {
         return LITRYN_OK;
     }
-    for (size_t at = start; at < end; ++at)
+    for (size_t at = *start; at < end; ++at)
     {
         const litryn_result status = litryn_edit_source_byte(
             request->source, request->expected_revision, at, &byte, measurement);
@@ -140,6 +239,10 @@ static litryn_result blank_body(const litryn_authored_text_edit_request *request
         }
         if (byte != ' ' && byte != '\t' && byte != '\r' && byte != '\n')
         {
+            if (byte == '\\' && request->target_kind == LITRYN_AUTHORED_EDIT_PARAGRAPH_START)
+            {
+                return free_anchor_body(request, gap, start, end, out, measurement);
+            }
             return LITRYN_OK;
         }
     }
@@ -446,7 +549,7 @@ litryn_result litryn_authored_paragraph_gap_query(const litryn_authored_text_edi
     }
     /* Spaces or blank lines alone: one slot at the body's start, so that what is typed stands
      * before them, where its first letter shows. */
-    status = blank_body(request, &gap, start, end, &blank, &measurement);
+    status = blank_body(request, &gap, &start, end, &blank, &measurement);
     if (status != LITRYN_OK)
     {
         goto done;
@@ -664,7 +767,7 @@ static litryn_result position_separators(const litryn_authored_text_edit_request
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     bool blank;
-    status = blank_body(request, &gap, body_start, body_end, &blank, measurement);
+    status = blank_body(request, &gap, &body_start, body_end, &blank, measurement);
     if (status != LITRYN_OK || blank)
     {
         return status;

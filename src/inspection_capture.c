@@ -1211,7 +1211,10 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         const litryn_text_paragraph *p = &s->paragraphs[physical->paragraph];
-        if (p->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY)
+        /* A free anchor occupies no text space. A blank hit region for it would
+         * obscure the first writing line at precisely the same height. */
+        if (p->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY &&
+            !(p->object && p->edge == LITRYN_TEXT_EDGE_FREE))
         {
             if (physical->cluster_count || physical->glyph_count)
             {

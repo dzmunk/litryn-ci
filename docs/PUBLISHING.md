@@ -1375,7 +1375,12 @@ the paragraph-local edit again.
 - **Pages.** Each page has an exact signature (each line's paragraph identity, line number,
   page-relative placement and boxes, the page box, colour and decoration runs) and a semantic
   signature (`litryn_page_semantics`: items, mappings, targets, authorities and origins over its bytes,
-  relative to the page). A page matching the story's last display is not built: its records are taken,
+  relative to the page). A story can have no lines on most of the paper. In the page index its
+  first exact page without lines stands for byte-identical signatures. A new page without lines
+  can take that signature after comparing the full page box, cluster count, block extent, blank
+  and overfull flags. Different paper still goes through ordinary matching. Verification signs
+  each page independently, builds the full index and checks the match against it.
+  A page matching the story's last display is not built: its records are taken,
   rebased, each glyph checked against the new shaping, or carried unread where the composition's
   patch from that display's composition keeps its lines (`litryn_line_compose_patch`; for a
   completion, the patch of the stopped build its lines equal, `litryn_line_compose_origin_patch_get`); with a matching semantic signature its

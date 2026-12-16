@@ -43,6 +43,10 @@ const LIMIT = (1n << 64n) - 1n;
 /** A length in a unit (`8.5in`, `210mm`, `3/8in`, `12pt + 2mm`) as exact inches; a reason when
  * it is not one: a negative total, a term without a unit, or past the native range. */
 export function parseLength(text: string): ExactInches | string {
+    return readLength(text, false);
+}
+
+function readLength(text: string, signed: boolean): ExactInches | string {
     const terms = text
         .trim()
         .replace(/\s+/g, '')
@@ -67,9 +71,19 @@ export function parseLength(text: string): ExactInches | string {
         n /= g;
         d /= g;
     }
-    if (n < 0n) return say('edits.length-negative');
-    if (n > LIMIT || d > LIMIT) return say('edits.too-large');
+    if (!signed && n < 0n) return say('edits.length-negative');
+    if (n < -LIMIT || n > LIMIT || d > LIMIT) return say('edits.too-large');
     return { numerator: String(n), denominator: String(d) };
+}
+
+/** Preview only. Leave an expression we cannot read untouched. A free position
+ * may be negative and defaults to zero. The session writes the exact quantity. */
+export function displacedLength(written: string | undefined, inches: number) {
+    if (!inches) return written ?? '';
+    const q = readLength(written ?? '0', true);
+    if (typeof q === 'string') return written ?? '';
+    const value = Number(q.numerator) / Number(q.denominator) + inches;
+    return String(Number((value * 72).toFixed(6))) + 'pt';
 }
 
 /** The unit a length was typed in: its first term's (`12pt + 2mm` is in points); none for a

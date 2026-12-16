@@ -3,6 +3,7 @@
 // checked command owns all source and history work.
 import type { CanvasFrame, CanvasObject } from '../../edits/object_change';
 import type { PublishingChange, PublishingState } from '../../protocol';
+import type { FreePreview } from '../../state/events';
 import type { SvgFactory } from './svg';
 import type { BoxDrag, BoxGrip } from '../../edits/box_resize';
 import type { PagePress, TextEnd } from '../../core/visual_text_press';
@@ -53,6 +54,8 @@ export interface CanvasPorts {
      * text"): only then are their options read; `wanted` reads them whether or not they were wanted
      * before, as the handles of free ones are drawn by their commands. */
     readInText?: (painted: boolean, wanted?: boolean) => void;
+    /** The transient displacement shown in Properties, never a command. */
+    previewFree?: (preview: FreePreview) => void;
     /** Selects the object in text `story figure`, '' none. */
     selectInText?: (key: string) => void;
     deleteInText?: (key: string) => void;
@@ -170,7 +173,7 @@ export interface Gestures {
     waiting: Press | null;
     /** A press taken still down, carried by the current installation, which a new one adopts. */
     carried: Press | null;
-    /** A drawing tool's drag is under way. */
+    /** A drawing tool or a free object's handle holds the pointer. */
     drawing: boolean;
     /** Finished drawings whose proposals the session has not yet taken: a publication adopted
      * meanwhile would refuse them. */
@@ -178,6 +181,7 @@ export interface Gestures {
     /** The selected object's key, and the one to focus again after the next installation. */
     selected: string;
     focusFrame: string;
+    focusFree?: string;
     /** The current installation's objects by key, each taking a press that waited. */
     starts: Map<string, (press: ObjectPress) => void>;
     /** Ends a waiting press, saying `message` if there is one; Escape gives it up (`escaped`). */

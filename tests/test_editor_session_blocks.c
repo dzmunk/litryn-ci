@@ -827,7 +827,8 @@ static bool note_editing(bool foot)
     return true;
 }
 
-/* An empty item, endnote and footnote compose with one caret line between their braces, as an
+/* A story of free anchors holds a writing position after them unless a comment intervenes.
+ * An empty item, endnote and footnote compose with one caret line between their braces, as an
  * empty cell's, as deep as its marker's or label's line (LANGUAGE "Notes", "Lists"), under the
  * default style and with an item at its frame's foot: typed into at
  * the story's last stop, each equal to cold, as the session's default and with the worker's plans,
@@ -838,6 +839,14 @@ static bool empty_bodies_typing(void)
     {
         const char *source, *typed;
     } cases[] = {
+
+#define ELLIPSE \
+    "\\ellipse(anchor: free, x: 129.375pt, y: 165.375pt, width: 176.625pt, height: 141.75pt)"
+        {"\\paginate(text){" ELLIPSE "}", "\\paginate(text){" ELLIPSE "X}"},
+        {"\\paginate(text){  " ELLIPSE "\r\n" ELLIPSE "  }",
+         "\\paginate(text){  " ELLIPSE "\r\n" ELLIPSE "X  }"},
+        {"\\paginate(text){" ELLIPSE "\n-- keep this comment\n}", NULL},
+#undef ELLIPSE
         {"\\paginate(s){Lead.\n\n\\list{\\item{a}\n\\item{}}}\n",
          "\\paginate(s){Lead.\n\n\\list{\\item{a}\n\\item{X}}}\n"},
         {"\\paginate(s){A\\endnote{} c.\n\n\\endnotes}\n",
@@ -875,6 +884,20 @@ static bool empty_bodies_typing(void)
             CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
                   report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
             CHECK(equals_cold(session, &report));
+            if (!cases[k].typed)
+            {
+                /* No caret in an unowned gap, even if the free shape is the only ink. */
+                litryn_live_snapshot snap;
+                litryn_native_edit_view geometry;
+                CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK);
+                CHECK(!snap.interaction ||
+                      (litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK &&
+                       !geometry.count));
+                CHECK(bytes_are(session, cases[k].source));
+                litryn_editor_session_destroy(session);
+                CHECK(!memory.live_count);
+                continue;
+            }
             size_t last;
             bool committed = false;
             CHECK(note_stop(session, SIZE_MAX, 0, &last));
@@ -895,7 +918,8 @@ static bool empty_bodies_typing(void)
             CHECK(!memory.live_count);
         }
     }
-    puts("PASS an empty item, endnote and footnote hold a caret line and are typed into, equal to "
+    puts("PASS a story of free objects, an empty item, endnote and footnote hold a caret line and "
+         "are typed into, equal to "
          "cold, plain and with plan, section and page reuse verified");
     return true;
 }

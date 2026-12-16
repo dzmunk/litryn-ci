@@ -52,6 +52,7 @@ class CanvasOverlay {
     private readonly gestures: Gestures;
     /** The tool of the controls drawn, or kept for a refresh. */
     private tool = 'select';
+    private standingIn = false;
 
     constructor(private readonly ports: CanvasPorts) {
         this.gestures = {
@@ -76,11 +77,16 @@ class CanvasOverlay {
         mode?: Pick<CanvasContext, 'tool' | 'guidesOnly'>,
     ) {
         if (context || mode) this.tool = toolOf(context ?? mode!);
+        if (this.tool !== 'select') delete this.gestures.focusFree;
         if (!context) return this.retire(keepPaint, mode);
         // A preview retired and installed again under the same publication may have dropped
         // the layers: then they are drawn again.
         const installed = this.installed;
-        if (same(installed, context) && this.layers.every((layer) => layer.isConnected)) {
+        if (
+            !this.standingIn &&
+            same(installed, context) &&
+            this.layers.every((layer) => layer.isConnected)
+        ) {
             this.take(installed!);
             return;
         }
@@ -150,18 +156,20 @@ class CanvasOverlay {
     // A publication that replaced pages while its graph is still unread took their layers with
     // them. A drawing tool's surfaces are drawn again on the pages now shown, for an installation
     // never current: a press on one waits for the installation that follows, which takes it on the
-    // same page (draw_tool.ts `press`). A drawing under way is left as it is.
+    // same page (draw_tool.ts `press`). Select redraws only the free handles, inert
+    // until the new publication is bound. A drawing under way is left as it is.
     private standIn(context: CanvasContext) {
         const { tool } = context;
-        if (context.guidesOnly || !tool || tool === 'select' || tool === 'crop' || this.moving())
-            return;
+        if (context.guidesOnly || !tool || tool === 'crop' || this.moving()) return;
         this.lifetime?.abort();
         for (const layer of this.layers) layer.remove();
         this.layers = [];
         this.gestures.starts = new Map();
         this.lifetime = new AbortController();
         const inst = this.installation(context);
-        installDrawTool({ ...inst, current: () => false, kept: () => false }, this.gestures);
+        this.standingIn = true;
+        if (tool === 'select') installFreeHandles(inst);
+        else installDrawTool({ ...inst, current: () => false, kept: () => false }, this.gestures);
     }
 
     private installation(context: CanvasContext): Installation {
@@ -185,6 +193,7 @@ class CanvasOverlay {
         const g = this.gestures;
         if (this.documentId !== context.document) {
             g.selected = g.focusFrame = '';
+            delete g.focusFree;
             this.documentId = context.document;
         }
         const shape = treeShape(context.graph);
@@ -251,13 +260,21 @@ class CanvasOverlay {
             inst.report(say('editor.still-updating'));
             return;
         }
-        installFreeHandles(inst);
+        installFreeHandles(inst, this.gestures);
         installInTextHandles(inst);
         inchRulers(inst);
         const host = context.root.defaultView?.frameElement;
         const focus = this.gestures.focusFrame;
         if (focus && host && host.ownerDocument.activeElement === host)
             groups.get(focus)?.focus({ preventScroll: true });
+        const free = this.gestures.focusFree;
+        if (free && host && host.ownerDocument.activeElement === host) {
+            const layer = context.root.querySelector<SVGGElement>(
+                `[data-publishing-free="${CSS.escape(free)}"]`,
+            );
+            layer?.focus({ preventScroll: true });
+        }
+        delete this.gestures.focusFree;
         this.gestures.focusFrame = '';
         this.take(context);
     }
@@ -293,6 +310,7 @@ class CanvasOverlay {
         for (const layer of this.layers) layer.remove();
         this.layers = [];
         gestures.starts = new Map();
+        this.standingIn = false;
         this.installed = null;
     }
 

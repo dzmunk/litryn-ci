@@ -54,7 +54,17 @@ interface Verb<A> {
     action: A;
     done(reason: string): void;
 }
+/** Page-space displacement of a free object in inches, for display only. */
+export type FreePreview = {
+    key: string;
+    document: string;
+    revision: string;
+    delta: { x: number; y: number; width: number; height: number } | null;
+};
+
 type EditorEvents = {
+    'free-preview': FreePreview;
+    'free-preview-ready': undefined;
     /** The canvas tool in force changed: the Text tool, or a frame-mode tool. */
     'tool-shown': string;
     /** Move focus to the source pane, unless a menu or dialog the person opened holds it. */

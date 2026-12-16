@@ -1126,88 +1126,13 @@ litryn_result litryn_edit_range_anchored_inline(const litryn_authored_text_edit_
     {
         return status;
     }
-    bool above = false, margin = false;
-    for (size_t e = 0; status == LITRYN_OK && !above && e < info.entry_count; ++e)
-    {
-        litryn_authored_entry entry;
-        litryn_authored_node_info binding;
-        status = litryn_authored_result_entry(r->result, node, e, &entry);
-        ++work->authored_records_inspected;
-        if (status != LITRYN_OK || entry.kind != LITRYN_AUTHORED_ENTRY_ARGUMENT)
-        {
-            continue;
-        }
-        status = litryn_authored_result_node(r->result, entry.target, &binding);
-        ++work->authored_records_inspected;
-        if (status != LITRYN_OK || binding.kind != LITRYN_AUTHORED_BINDING ||
-            binding.entry_count != 1)
-        {
-            continue;
-        }
-        litryn_authored_name name;
-        size_t segments = 0;
-        litryn_authored_origin spelled;
-        status = litryn_authored_result_name(r->result, entry.target, &name);
-        if (status == LITRYN_OK)
-        {
-            status = litryn_authored_result_name_segment_count(r->result, name, &segments);
-        }
-        work->authored_records_inspected += 2;
-        if (status != LITRYN_OK || segments != 1)
-        {
-            continue;
-        }
-        status = litryn_authored_result_name_segment(r->result, name, 0, &spelled);
-        ++work->authored_records_inspected;
-        char word[7] = {0};
-        if (status != LITRYN_OK || spelled.length != 6)
-        {
-            continue;
-        }
-        status =
-            litryn_authored_result_copy_origin(r->result, &spelled, r->source_id, r->source, word);
-        work->context_bytes_inspected += 6;
-        if (status != LITRYN_OK || memcmp(word, "anchor", 6))
-        {
-            continue;
-        }
-        litryn_authored_entry value;
-        status = litryn_authored_result_entry(r->result, entry.target, 0, &value);
-        ++work->authored_records_inspected;
-        if (status == LITRYN_OK)
-        {
-            status = litryn_edit_node_whole(r->result, value.target, &spelled);
-            ++work->authored_records_inspected;
-        }
-        /* On its own lines: above, at its column's top or bottom, in a margin or free
-         * (LANGUAGE §5). */
-        if (status == LITRYN_OK && spelled.length == 5)
-        {
-            status = litryn_authored_result_copy_origin(r->result, &spelled, r->source_id,
-                                                        r->source, word);
-            work->context_bytes_inspected += 5;
-            above = status == LITRYN_OK && !memcmp(word, "above", 5);
-        }
-        else if (status == LITRYN_OK && (spelled.length == 3 || spelled.length == 4 ||
-                                         spelled.length == 6 || spelled.length == 7))
-        {
-            status = litryn_authored_result_copy_origin(r->result, &spelled, r->source_id,
-                                                        r->source, word);
-            work->context_bytes_inspected += spelled.length;
-            margin = status == LITRYN_OK &&
-                     (spelled.length == 7   ? !memcmp(word, "outside", 7)
-                      : spelled.length == 6 ? !memcmp(word, "inside", 6)
-                                            : spelled.length == 4 && !memcmp(word, "free", 4));
-            above = status == LITRYN_OK &&
-                    (margin ||
-                     (spelled.length == 3 ? !memcmp(word, "top", 3)
-                                          : spelled.length == 6 && !memcmp(word, "bottom", 6)));
-        }
-    }
+    litryn_edit_anchor place;
+    status = litryn_edit_anchor_placement(r, node, info.entry_count, &place, work);
     /* A margin note or a free object written in its line (`outside`, `inside` or `free` after
      * text in its paragraph) is one the publication realized as an object of its line. */
-    *out = status == LITRYN_OK &&
-           (!above || (margin && litryn_authored_realized_object(r->realized, node)));
+    *out = status == LITRYN_OK && (place == LITRYN_EDIT_IN_LINE ||
+                                   ((place == LITRYN_EDIT_MARGIN || place == LITRYN_EDIT_FREE) &&
+                                    litryn_authored_realized_object(r->realized, node)));
     return status;
 }
 

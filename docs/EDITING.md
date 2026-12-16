@@ -120,7 +120,12 @@ while syntax is broken; no-op and refused commands keep redo
 ([typing and Undo](EDITOR_APP.md#typing-and-undo)).
 
 A story with no Content has one transient caret line and no marker; typing there inserts between
-its braces through the gap planner. Deleting a story's last `\blankline` or last text, leaving
+its braces through the gap planner. A paginate or story holding only directly written free
+anchors and whitespace keeps that first writing line. The one insertion position follows the
+last anchor, before trailing whitespace. The planner checks each complete anchored command,
+its explicit `anchor: free` and every intervening byte. Comments, indirect calls and generated
+objects give no such authority. The anchor takes no blank hit region over the writing line.
+Deleting a story's last `\blankline` or last text, leaving
 only whitespace, empties its braces (comments keep the marker). The caret line is no Paragraph: a
 paragraph style there refuses. A `\document` declaration is protected non-rendering source; a
 document with no story has no editable target, and no clearing removes metadata.
@@ -1094,7 +1099,7 @@ never inside the spelling. Typing replaces the envelope (`First.⏎⏎\blankline
 `First.⏎⏎New⏎⏎Last.`, 11), Space as `\space`, adding only missing line endings
 (`First.\blankline()Last.` + `New` gives the same). Comment-bearing markers, unsafe neighbours and
 Content capture refuse. A gap has no Paragraph or Text, addressed only in an empty supplied Content
-or a story with no Content; there is no caret between paragraphs. Typing in a gap writes implicit
+or a story with no text (empty or only direct free anchors as above). There is no caret between paragraphs. Typing in a gap writes implicit
 prose; empty input, formatting and ranges refuse.
 
 ### Comment lines in text

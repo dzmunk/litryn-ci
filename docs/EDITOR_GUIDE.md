@@ -1659,12 +1659,16 @@ named with `\let`, a ring cut from a disc, and two rectangles seen through a por
 7. Choose **File › New** and create a Blank document: its page is a paginate's, laid out from its
    text. Drag with **Draw rectangle** there: Source writes `\rectangle(anchor: free, x: …, y: …,
    …)` inside `\paginate(text){…}`, one Undo step, a shape that stands free beside its line
-   ([anchored objects](LANGUAGE.md#anchored-objects)). Type a paragraph, then draw an ellipse
+   ([anchored objects](LANGUAGE.md#anchored-objects)). Choose **Text**, click near the top
+   left inside the margins and type a letter. Undo leaves the shape and the caret. Type a
+   paragraph, then draw an ellipse
    over its second line: Source writes it just before that line's first word, its `x` and `y`
    the drag's start from that line's column edge and top. Type more text before it: the ellipse
    moves down with its line, in front of the text, which takes no room for it. Choose **Select
-   objects** and drag the ellipse: only its `x:` and `y:` change; drag its bottom right corner: only its width
-   and height. **Draw text frame** there refuses, naming **Page › Add Page**. Undo the two drags.
+   objects** and hold the ellipse as you move it. The toolbar names the ellipse, the paint
+   follows the pointer and **X** and **Y** change in Properties. Escape cancels. Drag again
+   within the same line and release to write the position. Drag its bottom right corner and
+   watch **Width** and **Height** change. **Draw text frame** there refuses, naming **Page › Add Page**. Undo the two drags.
    Press Enter after the paragraph's last word, type a second paragraph, and drag the ellipse down
    onto its first line: its whole `\ellipse(…)` goes to the start of that line, its `x:` and `y:`
    written from there, one Undo step, and Undo puts it back.

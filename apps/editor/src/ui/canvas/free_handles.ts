@@ -23,8 +23,8 @@ import {
     type FreeMode,
     type Grip,
 } from './free_drag';
-import type { Installation } from './installation';
-import { focusStroke, pagePoint, setAttributes } from './svg';
+import type { Gestures, Installation } from './installation';
+import { focusStroke, pagePoint, paintedBox, setAttributes } from './svg';
 
 type Drag = FreeDrag & { pointer: number; x: number; y: number };
 type Handle = {
@@ -38,41 +38,26 @@ type Handle = {
     grips: Map<Element, Grip>;
     draw(drag?: FreeDrag): void;
     drag: Drag | null;
+    preview?: ReturnType<typeof previewPaint>;
 };
 
 /** A handle over each free object painted on the installation's pages. */
-export function installFreeHandles(inst: Installation) {
+export function installFreeHandles(inst: Installation, gestures?: Gestures) {
     for (const page of inst.pages)
         for (const shape of page.querySelectorAll<SVGGElement>('g[data-object][data-free]')) {
             const key = shape.getAttribute('data-object') ?? '';
             const named = /^(.+) ([0-9]+)$/.exec(key);
             const mode = freeMode(shape.getAttribute('data-free'), inst.context.inText?.get(key));
             const box = paintedBox(page, shape);
-            if (named && box) bind(freeHandle(inst, page, named[1]!, Number(named[2]), box, mode));
+            if (!named || !box) continue;
+            const h = freeHandle(inst, page, named[1]!, Number(named[2]), box, mode);
+            if (gestures) bind(h, shape, gestures);
+            else {
+                h.layer.removeAttribute('tabindex');
+                h.layer.setAttribute('aria-hidden', 'true');
+                h.layer.style.pointerEvents = 'none';
+            }
         }
-}
-
-/** The shape's painted extent in the page's inches. */
-export function paintedBox(page: SVGSVGElement, shape: SVGGElement): Box | null {
-    const local = shape.getBBox(),
-        toPage = page.getScreenCTM()?.inverse().multiply(shape.getScreenCTM()!);
-    if (!toPage) return null;
-    const corners = [
-        [local.x, local.y],
-        [local.x + local.width, local.y],
-        [local.x, local.y + local.height],
-        [local.x + local.width, local.y + local.height],
-    ].map(([x, y]) => {
-        const p = page.createSVGPoint();
-        p.x = x!;
-        p.y = y!;
-        return p.matrixTransform(toPage);
-    });
-    const xs = corners.map((p) => p.x),
-        ys = corners.map((p) => p.y);
-    const x = Math.min(...xs),
-        y = Math.min(...ys);
-    return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
 }
 
 const LABEL: Record<FreeMode, string> = {
@@ -186,29 +171,119 @@ export function objectKeys(inst: Installation, layer: SVGGElement, key: string) 
     );
 }
 
-function bind(h: Handle) {
+// A single preview changes only the display transform. The native transform and
+// source remain intact, even if a gesture is cancelled or the edit is refused.
+function previewPaint(h: Handle, shape: SVGGElement) {
+    const key = h.layer.dataset.publishingFree!;
+    const { document, revision, inText } = h.inst.context;
+    const command = inText?.get(key);
+    const resize = command === 'rectangle' || command === 'ellipse';
+    const parent = (shape.parentNode as SVGGraphicsElement).getScreenCTM()!.inverse();
+    const fromPage = DOMMatrix.fromMatrix(parent.multiply(h.page.getScreenCTM()!));
+    const toPage = fromPage.inverse();
+    const original = parent.multiply(shape.getScreenCTM()!);
+    const saved = shape.style.transform;
+    const box = h.box;
+    const outline = () =>
+        h.page.querySelector<SVGRectElement>(`[data-chosen-in-text="${CSS.escape(key)}"]`);
+    return (drag?: FreeDrag) => {
+        h.draw(drag);
+        if (!drag) {
+            shape.style.transform = saved;
+            const chosen = outline();
+            if (chosen) setAttributes(chosen, box);
+            h.inst.ports.previewFree?.({ key, document, revision, delta: null });
+            return;
+        }
+        const sized = drag.grip.across || drag.grip.down;
+        if (sized && !resize) return;
+        const next = draggedBox(box, drag, h.mode);
+        const scaleX = sized ? next.width / box.width : 1,
+            scaleY = sized ? next.height / box.height : 1;
+        const change = new DOMMatrix()
+            .translate(next.x, next.y)
+            .scale(scaleX, scaleY)
+            .translate(-box.x, -box.y);
+        shape.style.transform = fromPage
+            .multiply(change)
+            .multiply(toPage)
+            .multiply(original)
+            .toString();
+        const chosen = outline();
+        if (chosen) setAttributes(chosen, next);
+        h.inst.ports.previewFree?.({
+            key,
+            document,
+            revision,
+            delta: {
+                x: next.x - box.x,
+                y: next.y - box.y,
+                width: next.width - box.width,
+                height: next.height - box.height,
+            },
+        });
+    };
+}
+
+function reset(h: Handle) {
+    h.preview?.();
+    delete h.preview;
+}
+
+function bind(h: Handle, shape: SVGGElement, gestures: Gestures) {
     objectKeys(h.inst, h.layer, `${h.story} ${h.figure}`);
     const signal = h.inst.signal;
-    h.layer.addEventListener('pointerdown', (event) => press(h, event), { capture: true, signal });
+    h.layer.addEventListener(
+        'pointerdown',
+        (event) => {
+            if (gestures.drawing || h.preview) return;
+            press(h, event, shape);
+            if (h.drag) {
+                gestures.drawing = true;
+                h.inst.ports.selectInText?.(`${h.story} ${h.figure}`);
+            }
+        },
+        { capture: true, signal },
+    );
     h.layer.addEventListener('pointermove', (event) => move(h, event), { signal });
-    // A click selects it, a drag too: Properties shows its options.
-    h.layer.addEventListener('click', () => h.inst.ports.selectInText?.(`${h.story} ${h.figure}`), {
-        signal,
-    });
-    h.layer.addEventListener('pointerup', (event) => finish(h, event), { signal });
-    for (const type of ['pointercancel', 'lostpointercapture'])
+    h.layer.addEventListener(
+        'pointerup',
+        (event) => {
+            if (h.drag?.pointer !== event.pointerId) return;
+            gestures.drawing = false;
+            finish(h, event, gestures);
+        },
+        { signal },
+    );
+    const cancel = () => {
+        if (h.drag) gestures.drawing = false;
+        h.drag = null;
+        reset(h);
+    };
+    signal.addEventListener('abort', cancel, { once: true });
+    h.layer.addEventListener(
+        'keydown',
+        (event) => {
+            if (event.key !== 'Escape' || !h.drag) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const { pointer } = h.drag;
+            cancel();
+            if (h.layer.hasPointerCapture(pointer)) h.layer.releasePointerCapture(pointer);
+        },
+        { signal },
+    );
+    for (const type of ['pointercancel', 'lostpointercapture'] as const)
         h.layer.addEventListener(
             type,
-            () => {
-                if (!h.drag) return;
-                h.drag = null;
-                h.draw();
+            (event) => {
+                if (h.drag?.pointer === event.pointerId) cancel();
             },
             { signal },
         );
 }
 
-function press(h: Handle, event: PointerEvent) {
+function press(h: Handle, event: PointerEvent, shape: SVGGElement) {
     if (!event.isTrusted || event.button !== 0) return;
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -229,10 +304,12 @@ function press(h: Handle, event: PointerEvent) {
             centred: event.altKey,
             proportional: event.shiftKey,
         };
+        h.preview = previewPaint(h, shape);
         h.layer.setPointerCapture(event.pointerId);
         h.layer.focus({ preventScroll: true });
     } catch (error) {
         h.drag = null;
+        reset(h);
         h.inst.report(shown(error));
     }
 }
@@ -251,23 +328,21 @@ function move(h: Handle, event: PointerEvent) {
     if (!drag || drag.pointer !== event.pointerId) return;
     event.preventDefault();
     follow(h, drag, event);
-    h.draw(drag);
+    h.preview?.(drag);
 }
 
-// A release puts the box back where the shape stands, and sends the grip and the drag's whole
-// displacement, once: the next publication draws the shape and its box where they move to. One
-// left with no extent is refused here, as the session would.
-function finish(h: Handle, event: PointerEvent) {
+// Keep the preview in place while the one checked move lands. An installation
+// replaced meanwhile has already restored its own paint.
+function finish(h: Handle, event: PointerEvent, gestures: Gestures) {
     const drag = h.drag;
     if (!drag || drag.pointer !== event.pointerId) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     follow(h, drag, event);
     h.drag = null;
-    h.draw();
     if (h.layer.hasPointerCapture(event.pointerId)) h.layer.releasePointerCapture(event.pointerId);
     const { dx, dy } = sentDisplacement(drag);
-    if (!dx && !dy) return;
+    if (!dx && !dy) return reset(h);
     const { inst, story, figure, mode, box } = h;
     const run = { x1: box.x, y1: box.y, x2: box.x + box.width, y2: box.y + box.height };
     const gripped = !!(drag.grip.across || drag.grip.down);
@@ -276,6 +351,7 @@ function finish(h: Handle, event: PointerEvent) {
             ? vanishedRun(draggedRun(run, drag))
             : vanishedBox(draggedBox(box, drag, mode));
     if (gripped && vanished) {
+        reset(h);
         inst.report(say('canvas.free-no-extent'));
         return;
     }
@@ -283,14 +359,27 @@ function finish(h: Handle, event: PointerEvent) {
     // (LANGUAGE "Anchored objects", 3310): one turned up or left is drawn, and refused here.
     const ends = draggedRun(run, drag);
     if (mode === 'run' && gripped && (ends.x2 - ends.x1 < 1 / 128 || ends.y2 - ends.y1 < 1 / 128)) {
+        reset(h);
         inst.report(say('canvas.line-turned'));
         return;
     }
     if (!inst.kept()) {
+        reset(h);
         inst.report(say('canvas.select-again'));
         return;
     }
     inst.report('');
     const grip = dragWord(drag, mode);
-    void inst.ports.change({ kind: 'free-move', story, figure, grip, dx, dy }, inst.context);
+    gestures.focusFree = h.layer.dataset.publishingFree;
+    h.preview?.(drag);
+    void inst.ports
+        .change({ kind: 'free-move', story, figure, grip, dx, dy }, inst.context)
+        .finally(() => {
+            // On refusal the old publication is still current. Otherwise keep
+            // the paint until the next installation replaces this one.
+            if (inst.kept()) {
+                delete gestures.focusFree;
+                reset(h);
+            }
+        });
 }

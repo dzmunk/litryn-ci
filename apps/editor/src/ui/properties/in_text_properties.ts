@@ -4,7 +4,8 @@
 // that paint muted. A committed field writes that one option,
 // one Undo step; a new anchor converts the options the old one read and the new one does not.
 import { colorOf } from '../../edits/paint_values';
-import { LENGTH_UNITS } from '../../edits/pages';
+import type { FreePreview } from '../../state/events';
+import { displacedLength, LENGTH_UNITS } from '../../edits/pages';
 import { colourWell } from '../kit/colour_well';
 import '../kit/colour_well_in_force';
 import { make } from '../kit/dom';
@@ -14,7 +15,7 @@ import { type KitSection, panelSection } from '../kit/section';
 import { type KitSelectField, selectField } from '../kit/select_field';
 import type { UiContext } from '../shell/context';
 import { type Commit, type Marked, committer, refusal, showValue } from './field_commit';
-import { type InTextFacts, inTextFacts, sameInText } from './in_text_facts';
+import { type InTextFacts, inTextReading, sameInText } from './in_text_facts';
 
 const ANCHORS = [
     ['inline', 'In its line'],
@@ -201,15 +202,66 @@ export function createInTextProperties(ui: UiContext) {
         ),
     };
     sections.place.body.append(error.element);
-    const unwatch = ui.store.watch(
-        inTextFacts,
-        (facts) => {
-            root.hidden = !facts;
+    return {
+        root,
+        destroy: watchFree(ui, root, f, (facts) => {
             key = facts?.key ?? '';
             root.dataset.testKey = key;
             if (facts) show(facts, f, sections);
+        }),
+    };
+}
+
+// A preview is presentation only. The fields keep their committed values, and
+// the session re-reads the exact authored options after a move.
+function watchFree(
+    ui: UiContext,
+    root: HTMLElement,
+    fields: Fields,
+    render: (facts: InTextFacts | null) => void,
+) {
+    let last: InTextFacts | null = null;
+    let preview: FreePreview | null = null;
+    const paint = () => paintFree(last, preview, fields);
+    const stop = ui.events.on('free-preview', (p) => {
+        preview = p;
+        if (!root.inert) paint();
+        if (!p.delta) preview = null;
+    });
+    ui.events.emit('free-preview-ready');
+    const unwatch = ui.store.watch(
+        inTextReading,
+        ({ facts, waiting, document }) => {
+            if (last && last.owner.document === document && waiting === last.key) {
+                root.inert = true;
+                return;
+            }
+            root.inert = false;
+            root.hidden = !facts;
+            last = facts;
+            render(facts);
+            paint();
         },
-        sameInText,
+        (a, b) =>
+            a.document === b.document && a.waiting === b.waiting && sameInText(a.facts, b.facts),
     );
-    return { root, destroy: unwatch };
+    return () => {
+        stop();
+        unwatch();
+    };
+}
+
+function paintFree(last: InTextFacts | null, preview: FreePreview | null, fields: Fields) {
+    if (
+        !last ||
+        preview?.key !== last.key ||
+        preview.document !== last.owner.document ||
+        preview.revision !== last.owner.revision
+    )
+        return;
+    for (const name of ['x', 'y', 'width', 'height'] as const) {
+        const field = fields[name];
+        if (field.control !== document.activeElement)
+            field.control.value = displacedLength(last.written[name], preview.delta?.[name] ?? 0);
+    }
 }
