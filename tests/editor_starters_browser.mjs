@@ -6,7 +6,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { withEditorBrowser, openSourcePane, queriesQuiet } from './editor_browser_driver.mjs';
+import {
+    withEditorBrowser,
+    openSourcePane,
+    queriesQuiet,
+    selectObject,
+} from './editor_browser_driver.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
 import { hook, jsHook, jsHookKey } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
@@ -156,11 +161,8 @@ try {
         assert.equal((await compile(original, 'overset')).status, 7);
 
         stage = 'fit';
-        await click(hook('tool.select'));
-        const framePoint = await b.evaluate(
-            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),g=f.contentDocument.querySelector('[data-publishing-object="brief-frame"] rect');g.scrollIntoView({block:'center'});const r=g.getBoundingClientRect(),q=f.getBoundingClientRect();return{x:q.x+r.x+r.width/2,y:q.y+r.y+r.height/2};})()`,
-        );
-        await b.click(framePoint.x, framePoint.y);
+        // Select installs its handles on first use, after the page itself is ready.
+        await selectObject(b, 'brief-frame');
         await b.wait(() =>
             b.evaluate(
                 `!!document.querySelector(${jsHookKey('properties.object', 'brief-frame', ':not([hidden])')})`,
