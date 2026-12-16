@@ -14,22 +14,10 @@ Object.assign(globalThis, {
     HTMLElement: class {},
 });
 
-/** A press on the page: the name of the text it is on, whether that text has gone, and the text
- * its pointer came up on while it waited. */
-type Press = { on: string; gone?: boolean; toPlace?: { on: string } | null };
-
-const TEXT = { at: '', under: '', caretless: false };
-
-/** A drag on the page `shown` from the press to `to`. */
-const dragging = (shown: typeof TEXT & { range: boolean }) => (_: string, to: string) => {
-    shown.at = `${shown.at.split(' to ')[0]} to ${to}`;
-    shown.range = true;
-};
-
-/** The page shown: its revision, its publication, whether pages are pending, whether its
- * selection is a range, the text last pressed (and dragged to), and the text under the pointer. */
+/** The page shown: its revision, its publication, whether pages are pending and whether its
+ * selection is a range. */
 function shownPage() {
-    const shown = { pending: true, publication: 1, revision: 1, range: false, caret: 0, ...TEXT };
+    const shown = { pending: true, publication: 1, revision: 1, range: false, caret: 0 };
     const snapshot = () => ({
         document: 'd',
         revision: String(shown.revision),
@@ -59,10 +47,8 @@ function shownPage() {
     const win = {
         litrynPreview: {
             // A caret key carried: Ctrl+A makes the range, another leaves a caret.
-            moveCaret: (_: string, move: { key: string; shift: boolean; press?: Press }) => {
-                if (move.press?.gone) return false;
-                if (move.press) shown.at = move.press.on;
-                shown.range = move.key === 'a' || (!!move.press && move.shift);
+            moveCaret: (_: string, move: { key: string }) => {
+                shown.range = move.key === 'a';
                 return true;
             },
             get publication() {
@@ -84,32 +70,6 @@ function shownPage() {
         },
     } as never as Window;
     return { shown, snapshot, target, win };
-}
-
-/** That page, where a press that waited is taken: its selection reaches the text its pointer came
- * up on, and one still down drags on to the text under it. `caretless`, it shows no caret until a
- * press places one. */
-function pressedPage() {
-    const page = shownPage(),
-        { shown, win } = page;
-    const preview = (win as never as { litrynPreview: Record<string, unknown> }).litrynPreview;
-    const moveCaret = preview.moveCaret as (token: string, move: { press?: Press }) => boolean;
-    const dragTo = dragging(shown);
-    Object.assign(preview, {
-        moveCaret(token: string, move: { press?: Press }) {
-            const moved = moveCaret(token, move);
-            if (moved && move.press) shown.caretless = false;
-            if (moved && move.press?.toPlace) dragTo('', move.press.toPlace.on);
-            return moved;
-        },
-        selectionState: () => ({
-            nativeSelection: shown.caretless ? null : { collapsed: !shown.range },
-        }),
-        placeAt: () => (shown.under ? { on: shown.under } : null),
-        dragTo: () => dragTo('', shown.under),
-    });
-    Object.assign(win, { document: { defaultView: win } });
-    return page;
 }
 
 type Page = ReturnType<typeof shownPage>;
@@ -209,7 +169,7 @@ function answering({ shown, snapshot }: Page, s: Session, landed: string[], adop
         const typed = sent.action
             ? `action ${sent.action} ${sent.target?.[5] ?? ''}`.trim()
             : `${sent.text || 'nothing'}${sent.formats ? ` in formats ${sent.formats}` : ''}`;
-        const done = (kind === 'visual' ? typed : kind) + (shown.at && ` at ${shown.at}`);
+        const done = kind === 'visual' ? typed : kind;
         landed.push(shown.range && kind !== 'undo' ? `over the range: ${done}` : done);
         s.state.busy = true;
         await pause(5);
@@ -259,15 +219,6 @@ const sending = ({ win, target }: Page) => ({
         if (bridge.continuing(win) || bridge.settling(win))
             bridge.pending(win, action ? 'action' : 'text', action || text);
         else void bridge.submit(win, target(), action, text, true);
-    },
-    /** A press on the page while what is typed lands, its button `down` still. */
-    press(on: string, shift = false, gone = false, down = false) {
-        window.litrynEditorFrame!.pending(win, 'move', {
-            key: 'press',
-            shift,
-            unit: false,
-            press: { on, gone, pointer: 1, client: [0, 0], down },
-        });
     },
     /** A paste, a line break or a deletion by word, submitted. */
     submit(text: string, action = 0, word = false) {
@@ -327,7 +278,7 @@ function heldPages(show: () => void, frame: unknown) {
 export async function completing(commandsOver = noCommands, quiet = false) {
     const landed: string[] = [],
         { messages, message } = shownMessages();
-    const page = pressedPage();
+    const page = shownPage();
     const { shown, target, win } = page;
     shown.pending = !quiet;
     const { s, publication, held, post } = heldSession(page, message);

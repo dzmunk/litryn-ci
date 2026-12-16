@@ -501,8 +501,6 @@ bool litryn_optimizer_meets_wrap(const litryn_optimizer_builder *, size_t region
  * entries start at their first paragraph, discarded at the end: an unchanged body is found by
  * its key as in the text's phase. */
 litryn_result litryn_optimizer_reuse_bodies(litryn_optimizer_builder *, bool begin);
-/* The bodies' lines this generation set, kept with its store for a later splice's comparison. */
-litryn_result litryn_optimizer_reuse_notes(litryn_optimizer_builder *);
 /* A band of regions [first, end) closing unbalanced over footnotes: *height raised to each
  * region's text and footnote area, as the text placed so far gives them. */
 litryn_result litryn_optimizer_notes_band_height(litryn_optimizer_builder *, size_t first,

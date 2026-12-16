@@ -2,10 +2,7 @@
 import assert from 'node:assert/strict';
 import { buildSync } from '../apps/editor/node_modules/esbuild/lib/main.js';
 const built = buildSync({
-    stdin: {
-        contents: "export * from './form_draft'; export { keepOptions } from './ui/kit/steady';",
-        resolveDir: 'apps/editor/src',
-    },
+    entryPoints: ['apps/editor/src/form_draft.ts'],
     bundle: true,
     platform: 'node',
     format: 'esm',
@@ -24,7 +21,7 @@ const {
     clearDrafts,
     carryDrafts,
     writeRebuilt,
-    keepOptions,
+    keepChoice,
 } = drafts;
 globalThis.document = { activeElement: null };
 const field = (value = '') => ({
@@ -111,36 +108,27 @@ const changed = field();
 assert.equal(writeRebuilt(changed, 'tide', 'tide', '4pt', carried), null);
 assert.equal(changed.value, '4pt');
 // A select whose options each render rebuilds (the frame's Shape, a shape's or image's Page): the
-// rebuild resets it to its first option, which writeField would keep as a draft; keepOptions keeps
+// rebuild resets it to its first option, which writeField would keep as a draft; keepChoice keeps
 // what it showed, so the render's value stands and a real choice is still a draft.
 {
-    const select = {
-        value: '',
-        options: [],
-        replaceChildren(...options) {
-            this.options = options;
-            this.value = options[0]?.value ?? '';
-        },
+    const select = { value: '', options: [] };
+    const rebuild = (values) => () => {
+        select.options = values.map((value) => ({ value }));
+        select.value = values[0];
     };
-    document.createElement = () => ({});
-    const options = (...values) => values.map((value) => [value, value]);
-    keepOptions(select, options('rectangle', 'ellipse'));
+    keepChoice(select, rebuild(['rectangle', 'ellipse']));
     assert.equal(writeField(select, 'pond', 'ellipse'), true);
-    keepOptions(select, options('rectangle', 'ellipse', 'slip'));
+    keepChoice(select, rebuild(['rectangle', 'ellipse', 'slip']));
     assert.equal(select.value, 'ellipse');
     assert.equal(writeField(select, 'pond', 'ellipse'), true);
     // Without it, the reset reads as the user's choice and the render's value is lost.
-    select.replaceChildren({ value: 'rectangle' }, { value: 'ellipse' });
+    rebuild(['rectangle', 'ellipse'])();
     assert.equal(writeField(select, 'pond', 'ellipse'), false);
     assert.equal(select.value, 'rectangle');
     // A value no longer offered is not kept.
     select.value = 'slip';
-    keepOptions(select, options('rectangle', 'ellipse'));
+    keepChoice(select, rebuild(['rectangle', 'ellipse']));
     assert.equal(select.value, 'rectangle');
-    const before = select.options;
-    keepOptions(select, options('rectangle', 'ellipse'), 'ellipse');
-    assert.equal(select.value, 'ellipse');
-    assert.equal(select.options, before);
 }
 console.log(
     'PASS form drafts: kept across renders of the same object and value, replaced otherwise',

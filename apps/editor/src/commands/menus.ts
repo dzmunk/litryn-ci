@@ -130,6 +130,7 @@ export const menuBar: readonly MenuLayout[] = [
             'page-menu.earlier',
             'page-menu.later',
             '-',
+            'page-menu.copy-layout',
             'page-menu.decorations',
             '-',
             'page-menu.settings',

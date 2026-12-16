@@ -103,8 +103,6 @@ try {
             async () => (await pageSelection()) && b.evaluate(`document.activeElement===${frame}`),
         );
         await b.key('f', ['Control']);
-        // Typing immediately must go to Find even on its first use.
-        await b.type('harbour');
         await b.wait(() => b.evaluate(`!!${bar}&&!${bar}.hidden`));
         await b.wait(() =>
             b.evaluate(
@@ -114,6 +112,7 @@ try {
         console.log(`PASS ${stage}`);
 
         stage = 'the page’s three matches are counted and highlighted, not the style’s name';
+        await b.type('harbour');
         await counted('3 matches');
         await b.wait(async () => (await found()) >= 3);
         console.log(`PASS ${stage}`);

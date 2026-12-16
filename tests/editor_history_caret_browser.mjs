@@ -52,13 +52,11 @@ try {
                 `(async()=>{const r=await fetch('state');if(!r.ok)throw Error(await r.text());return r.json()})()`,
             );
         const bytes = async () => Buffer.from((await state()).source, 'base64').toString();
-        // A current publication can still be carrying a press or a caret key. Its
-        // previous caret may already be visible and focused while that move waits.
         const ready = () =>
             b.wait(async () => {
                 try {
                     return await b.evaluate(
-                        `(async()=>{const s=await(await fetch('state')).json(),w=document.querySelector(${jsHook('preview.frame')})?.contentWindow,p=w?.litrynPreview;return s.preview==='current'&&p?.isActive()&&!window.litrynEditorFrame.continuing(w)&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
+                        `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
                     );
                 } catch {
                     return false;
@@ -106,7 +104,6 @@ try {
                 `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,g=w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication).filter(g=>g.page===0&&g.ink),ys=[...new Set(g.map(g=>Math.round(g.matrix[5]*100)))].sort((a,b)=>a-b),lines=ys.map(y=>g.filter(g=>Math.round(g.matrix[5]*100)===y).sort((a,b)=>a.ink[0]-b.ink[0])),l=(${pick})(lines),svg=w.document.querySelectorAll('svg.page')[0],q=svg.createSVGPoint();q.x=l.ink[0]+(l.ink[2]-l.ink[0])*0.2;q.y=(l.ink[1]+l.ink[3])/2;const s=q.matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+s.x,y:r.y+s.y}})()`,
             );
             await b.click(p.x, p.y);
-            await ready();
             await b.wait(async () => (await caret()).onPage);
             return caret();
         };

@@ -332,8 +332,7 @@ classified again. `litryn_edit_unit(stop, unit)`
 (`litryn_native_edit_unit_range`) answers the word (0), sentence (1) or paragraph (2): a word keeps
 to its target (broken across lines, it is one), a sentence or paragraph crosses targets; generated
 text is never selected. `litryn_edit_unit_step` gives Ctrl+Down and Ctrl+Up,
-`litryn_edit_target_edge` a target's first or last stop for Ctrl+A, `litryn_edit_target_place` the
-stop at a logical position of a target, for a press that waits for an edit. Each is O(unit + log n) charged
+`litryn_edit_target_edge` a target's first or last stop for Ctrl+A. Each is O(unit + log n) charged
 visits without allocation.
 
 Oracles: `tests/native_inspection_wasm.mjs`, `tests/native_edit_wasm.mjs`,

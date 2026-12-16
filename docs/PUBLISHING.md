@@ -399,7 +399,7 @@ copies it to the frames it adds.
   Undo step, keywords typed `river, survey` written as a list.
 - **Print colour.** Text in the built-in `black` overprints its fill; a K100 record, sRGB black and a
   tint of black do not; text's `overprint:` (Edit Style's **Overprint**) overprints any colour or
-  knocks out even built-in black. A shape's **CMYK** field writes the four shares as its whole fill and
+  knocks out even built-in black. A shape's **Use CMYK** writes the four shares as its whole fill and
   **Overprint** its `overprint:`. `\document(cmyk-profile:)` names a project file (3074, 3076), chosen
   in **Properties › Paper and output › CMYK profile**; with it transparency blends in CMYK in the PDF,
   without it in RGB ([OUTPUT](OUTPUT.md#print-colour)). Not implemented: spot inks in Lua, removing
@@ -1451,10 +1451,7 @@ Every record past the range then equals the last build's moved by one difference
 composer (earlier paragraphs restored unkeyed, the range searched from its cursor, later ones
 restored at their index moved when the range leaves the same cursor; a paragraph a widow or orphan
 rule moved whole to the next region is the range when the last build moved it alike, with the same
-floor and cut; with footnotes, a range of the text whose notes' bodies set the lines they did, with
-the same gap and measure, the notes' places made again from the lines), geometry and display (in a
-story without notes: one with notes matches its pages by their records, since a body's logical place
-moves with the edit while its source stands),
+floor and cut), geometry and display,
 inspection targets, page semantics, the face selection's fallback marks and the sections take that
 statement. With m = n = 1 realization and the evaluated view take it too, and the semantic lists are
 the last ones (moved, when a footnote's mark is a span); a split or join realizes the story again.
@@ -1618,12 +1615,10 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   publication was loaded whole into its frame, lacks the page or drew it under other outlines,
   shows what this publication carries, marked alike. The geometry answers a point on a pending page `pending` without a native query,
   refuses a range with a stop on it, offers no stop on it and draws no hit region, mark or match
-  there: caret, selection and hover stand on exact pages only. In the editor a press on a pending page
-  is its waiting press ([EDITOR_APP](EDITOR_APP.md#a-press-that-meets-pending-work)): kept in that
-  page's own coordinates, the page shown busy, it has the pages completed and is taken there once
-  the page is exact, before any key pressed after it; a newer press replaces it. A page shown alone
-  holds such a press itself until a publication makes the page exact, a key pressed meanwhile
-  acting at the caret shown. `tests/native_packet.mjs` runs the
+  there: caret, selection and hover stand on exact pages only. A press on a pending page waits in
+  that page's own coordinates, the pointer shown busy, and the first publication in which the page
+  is exact takes it as it is adopted; a newer press replaces it, and a key pressed meanwhile acts at
+  the caret shown, the editor saying the press was not taken. `tests/native_packet.mjs` runs the
   geometry over a pending page; `editor_publication_reuse_browser` installs a synthetic page table
   with completion held (`window.litrynCompletionHeld`), then lets the quiet session complete it and
   take the waiting press; `editor_sections_native.mjs` completes a stopped publication through
@@ -1905,8 +1900,7 @@ using it, so an unchanged file is never sent again; every other output embeds ea
 **Ownership and acquisition.** The publication borrows the resource bank during construction and keeps
 each used resource for the scene's life; missing or ambiguous identities refuse, as do builds without
 the optional image provider. Image paint has no text-edit authority. The image planner stages exact
-create and update transactions (Crop, Fit and Fit once act on the group; Delete is the page tree's, a picture's taking the group
-that holds it alone),
+create and update transactions (Crop, Fit and Fit once act on the group; Delete is the page tree's),
 changing only unequal values. The live session stages a file with its mutation, checking identity and
 placement before the journal reservation; there is no bound on pixels, sides, memory or size (an
 allocation failure is 3217, size arithmetic checked), nothing external is fetched, and resources stay

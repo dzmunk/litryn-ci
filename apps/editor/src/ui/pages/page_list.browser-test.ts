@@ -1,7 +1,6 @@
 import type { PublishingState } from '../../protocol';
 import { assert, test } from '../../testing/browser_harness';
 import { pageList } from './page_list';
-import { pageThumbnails } from './page_thumbnails';
 
 const inch = { numerator: '1', denominator: '1' };
 const page = (id: string) => ({
@@ -16,8 +15,9 @@ const page = (id: string) => ({
     opening: null,
     spread: null,
 });
-/** Three one-inch pages, a frame on each; a new graph each time, as each read brings. */
-const pages = (frameTop = 0.25) =>
+/** Three one-inch pages, a frame on each, page b's at `top`; a new graph each time, as each read
+ * brings. */
+const pages = (top = 0.25) =>
     ({
         pages: [page('a'), page('b'), page('c')],
         flows: [],
@@ -25,7 +25,7 @@ const pages = (frameTop = 0.25) =>
             page: index,
             lengths: [
                 inch,
-                { numerator: String(index === 1 ? frameTop : 0.25), denominator: '1' },
+                { numerator: String(index === 1 ? top : 0.25), denominator: '1' },
                 inch,
                 inch,
             ],
@@ -33,113 +33,70 @@ const pages = (frameTop = 0.25) =>
         images: [],
         graphics: [],
     }) as unknown as PublishingState;
-const rest = () => new Promise((done) => setTimeout(done, 700));
 
-/** The Pages list of `pages()` in `root`, its thumbnails read from a preview whose page b's
- * lines change with publication 3; `bars` counts the thumbnails' drawn lines. */
+/** The Pages list in `root`, and the mutations made in it while watched. */
 function shownList(root: HTMLElement) {
-    const style = document.createElement('style');
-    style.textContent =
-        '.page-miniature { display: block; position: relative; width: 52px; height: 52px }';
     const list = document.createElement('ol');
-    root.append(style, list);
-    const view = {
-        litrynPreview: { publication: '1' },
-        litrynPageLines: (publication: string, index: number) => [
-            [0.1, 0.9, 0.2, 0.05],
-            [0.1, index === 1 && publication === '3' ? 0.4 : 0.9, 0.5, 0.05],
-        ],
-    };
-    const thumbnails = pageThumbnails(
-        () => ({ contentWindow: view }) as unknown as HTMLIFrameElement,
-    );
+    root.append(list);
     const chosen: string[] = [];
-    const shown = pageList(list, thumbnails, {
-        choose: (p) => void chosen.push(p.id),
-        act: () => undefined,
-    });
-    const counted = { bars: 0, changes: [] as MutationRecord[] };
-    const fill = CanvasRenderingContext2D.prototype.fillRect;
-    CanvasRenderingContext2D.prototype.fillRect = function (...args) {
-        ++counted.bars;
-        return fill.apply(this, args);
-    };
-    const observer = new MutationObserver((records) => counted.changes.push(...records));
+    const shown = pageList(list, { choose: (p) => void chosen.push(p.id), act: () => undefined });
+    const changes: MutationRecord[] = [];
+    const observer = new MutationObserver((records) => changes.push(...records));
     return {
         list,
         chosen,
-        counted,
-        /** Shows publication `publication` of `graph`, `selected` current, and waits for rest. */
-        async show(publication: string, graph: PublishingState, selected = 'a') {
-            view.litrynPreview.publication = publication;
+        changes,
+        show(graph: PublishingState, selected = 'a') {
             shown.show(graph, selected, () => []);
-            thumbnails.painted();
-            await rest();
-            counted.changes.push(...observer.takeRecords());
+            changes.push(...observer.takeRecords());
         },
         watch() {
-            counted.bars = 0;
-            counted.changes.length = 0;
+            changes.length = 0;
             observer.observe(list, { subtree: true, childList: true, attributes: true });
         },
-        end() {
-            observer.disconnect();
-            CanvasRenderingContext2D.prototype.fillRect = fill;
-        },
+        end: () => observer.disconnect(),
     };
 }
 
-test('a key typed on a page builds no Pages row and draws no thumbnail again', async (root) => {
+test('a key typed on a page builds no Pages row', (root) => {
     const s = shownList(root);
-    try {
-        await s.show('1', pages());
-        assert.equal(s.list.children.length, 3, 'a row per page');
-        assert.equal(s.counted.bars, 6, 'each page in view drawn once, at rest');
-        s.watch();
-        // A new revision and publication, the same pages and lines.
-        await s.show('2', pages());
-        assert.equal(s.counted.changes.length, 0, 'no row is touched for nothing new shown');
-        assert.equal(s.counted.bars, 0, 'and no thumbnail is drawn again for lines that stand');
-    } finally {
-        s.end();
-    }
+    s.show(pages());
+    assert.equal(s.list.children.length, 3, 'a row per page');
+    s.watch();
+    // A new revision and publication, the same pages.
+    s.show(pages());
+    s.end();
+    assert.equal(s.changes.length, 0, 'no row is touched for nothing new shown');
 });
 
-test('a page changed builds its own row and draws its own thumbnail, no other', async (root) => {
+test('a page changed builds its own row, no other, and a kept row still chooses', (root) => {
     const s = shownList(root);
-    try {
-        await s.show('1', pages());
-        const rows = [...s.list.children];
-        s.watch();
-        // Page b's frame moved and its text changed.
-        await s.show('3', pages(0.5));
-        const now = [...s.list.children];
-        assert.ok(now[0] === rows[0] && now[2] === rows[2], 'pages a and c keep their rows');
-        assert.ok(now[1] !== rows[1], 'page b has a new row');
-        const b = (n: Node) => n === s.list || rows[1]!.contains(n) || now[1]!.contains(n);
-        assert.ok(
-            s.counted.changes.every((c) => [c.target, ...c.addedNodes, ...c.removedNodes].every(b)),
-            'only page b’s row is replaced',
-        );
-        assert.equal(s.counted.bars, 2, 'only page b’s thumbnail is drawn again');
-        // Choosing page c marks its kept row, which still chooses its page.
-        await s.show('3', pages(0.5), 'c');
-        const current = (li: Element) => li.querySelector('button')!.getAttribute('aria-current');
-        assert.equal(current(rows[0]!), null, 'a is no longer current');
-        assert.equal(current(rows[2]!), 'page', 'c is');
-        rows[2]!.querySelector('button')!.click();
-        assert.equal(s.chosen.join(), 'c', 'a kept row chooses its page');
-    } finally {
-        s.end();
-    }
+    s.show(pages());
+    const rows = [...s.list.children];
+    s.watch();
+    // Page b's frame moved.
+    s.show(pages(0.5));
+    s.end();
+    const now = [...s.list.children];
+    assert.ok(now[0] === rows[0] && now[2] === rows[2], 'pages a and c keep their rows');
+    assert.ok(now[1] !== rows[1], 'page b has a new row');
+    const b = (n: Node) => n === s.list || rows[1]!.contains(n) || now[1]!.contains(n);
+    assert.ok(
+        s.changes.every((c) => [c.target, ...c.addedNodes, ...c.removedNodes].every(b)),
+        'only page b’s row is replaced',
+    );
+    // Choosing page c marks its kept row, which still chooses its page.
+    s.show(pages(0.5), 'c');
+    const current = (li: Element) => li.querySelector('button')!.getAttribute('aria-current');
+    assert.equal(current(rows[0]!), null, 'a is no longer current');
+    assert.equal(current(rows[2]!), 'page', 'c is');
+    rows[2]!.querySelector('button')!.click();
+    assert.equal(s.chosen.join(), 'c', 'a kept row chooses its page');
 });
 
 test('a page moved or deleted moves or takes away its row, keeping the others', () => {
     const list = document.createElement('ol');
-    const thumbnails = pageThumbnails(
-        () => ({ contentWindow: null }) as unknown as HTMLIFrameElement,
-    );
-    const shown = pageList(list, thumbnails, { choose: () => undefined, act: () => undefined });
+    const shown = pageList(list, { choose: () => undefined, act: () => undefined });
     const graph = pages();
     shown.show(graph, 'a', () => []);
     const [a, b, c] = [...list.children];

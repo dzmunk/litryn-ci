@@ -415,8 +415,7 @@ static litryn_result edge_plan(const litryn_publishing *p, const litryn_source *
         {
             /* The edge goes; with the last, the whole stroke. */
             litryn_authored_origin gone;
-            if ((outlined || (g->styled_options & LITRYN_PUBLISHING_COVERED_STROKE)) &&
-                row->written == (1u << k))
+            if (outlined && row->written == (1u << k))
             {
                 TRY(litryn_publish_object_plan_add(plan.edits, &plan.count, 12, stroke, "none", 4));
                 TRY(litryn_publish_object_plan_finish(source, plan.edits, plan.count, bytes,
@@ -826,8 +825,8 @@ static litryn_result box_field_edit(const litryn_publishing *p, const litryn_sou
     }
     {
         /* A paint by name: a colour (or, as a fill or a whole stroke, a gradient) declared with
-         * \\let, a built-in colour, or `none`, which removes the option, or is written where a
-         * style's or a shape's default outline would be drawn without it. */
+         * \\let, a built-in colour, or `none`, which removes the option (a shape's stroke is
+         * written `none` where its outline would be drawn without it). */
         const size_t named = find(&p->values, value);
         const litryn_publishing_value *values = p->values.data;
         const bool gradient =
@@ -857,8 +856,6 @@ static litryn_result box_field_edit(const litryn_publishing *p, const litryn_sou
         litryn_result r = length > SIZE_MAX - 32 ? LITRYN_ERROR_OVERFLOW : LITRYN_OK;
         const size_t size = r == LITRYN_OK ? length + 32 : 0;
         r = r == LITRYN_OK ? litryn_spelling_extend(&room, size, &scratch) : r;
-        /* A style's beneath: taken out, the box's own would bring it back. */
-        const unsigned covered = g->styled_options;
         bool record = false;
         for (size_t k = 0; field != 0 && k < LITRYN_LINE_PARTS; ++k)
         {
@@ -867,8 +864,7 @@ static litryn_result box_field_edit(const litryn_publishing *p, const litryn_sou
         if (r == LITRYN_OK && field == 0)
         {
             r = litryn_publish_box_option(source, revision, g->whole, "fill", g->color_value, value,
-                                          none && !(covered & LITRYN_PUBLISHING_COVERED_FILL),
-                                          compact, scratch, size, &plan);
+                                          none, compact, scratch, size, &plan);
         }
         else if (r == LITRYN_OK && record && !none && !parts.line->parts[0].length)
         {
@@ -885,10 +881,8 @@ static litryn_result box_field_edit(const litryn_publishing *p, const litryn_sou
         }
         else if (r == LITRYN_OK)
         {
-            r = litryn_publish_box_option(
-                source, revision, g->whole, "stroke", g->stroke_value, value,
-                none && !outlined && !(covered & LITRYN_PUBLISHING_COVERED_STROKE), compact,
-                scratch, size, &plan);
+            r = litryn_publish_box_option(source, revision, g->whole, "stroke", g->stroke_value,
+                                          value, none && !outlined, compact, scratch, size, &plan);
         }
         r = r == LITRYN_OK
                 ? litryn_publish_object_plan_finish(source, plan.edits, plan.count, bytes, capacity)
@@ -2513,8 +2507,7 @@ static litryn_result graphic_edit(const litryn_publishing *p, const litryn_sourc
     /* A colour for a shape whose paint is written nowhere, its defaults drawing it: its `fill:`,
      * or a line's `stroke:`, is written. */
     const bool paints = current && memcmp(request->rgb, current->rgb, sizeof(request->rgb)) != 0 &&
-                        !current->color_value.length &&
-                        !(current->styled_options & LITRYN_PUBLISHING_STYLED) &&
+                        !current->color_value.length && !current->styled_options &&
                         !(line && parts_of(p, current).line->named);
     if (current && target_page != current->page &&
         !litryn_affine_is_identity(
@@ -2959,9 +2952,7 @@ bool litryn_publish_source_space(char byte)
     return byte == ' ' || byte == '\t' || byte == '\r' || byte == '\n';
 }
 
-/* A binding and one separating comma: the one before it, or for a first binding the one after and
- * the space to the next. One written on its list's opening line takes the one space an editor adds
- * it with (litryn_publish_option_add), so that taken out it leaves the bytes it was added to. */
+/* A binding and one separating comma: the one before it, or for a first binding the one after. */
 litryn_result litryn_publish_binding_removal(const litryn_source *source, litryn_u64 revision,
                                              litryn_authored_origin binding,
                                              litryn_authored_origin *out)
@@ -2999,19 +2990,14 @@ litryn_result litryn_publish_binding_removal(const litryn_source *source, litryn
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     ++end;
-    const bool opening = start == binding.start;
     while (end < limit)
     {
         TRY(litryn_publish_source_byte(source, revision, end, &byte));
-        if (!litryn_publish_source_space(byte) || (opening && byte != ' '))
+        if (!litryn_publish_source_space(byte))
         {
             break;
         }
         ++end;
-        if (opening)
-        {
-            break;
-        }
     }
     *out = (litryn_authored_origin){.start = binding.start, .length = end - binding.start};
     return LITRYN_OK;

@@ -4,7 +4,7 @@
 // session's checked command owns all source and history work.
 import { ordinalKey, ordinalShape, treeShape } from '../../edits/geometry';
 import { say } from '../../messages/say';
-import { loadPart } from '../../state/code_parts';
+import { installCrop } from './crop_tool';
 import { installDrawTool } from './draw_tool';
 import { installFreeHandles } from './free_handles';
 import { installInTextHandles } from './in_text_handles';
@@ -12,13 +12,9 @@ import { baselineGridLayers, frameGuides, inchRulers } from './guides';
 import type { CanvasContext, CanvasPorts, Gestures, Installation } from './installation';
 import { installHandles } from './object_handles';
 import { svgFactory } from './svg';
-import { textPresses } from './text_press';
 import { endPress, followPress, waitAgain } from './waiting_press';
 
 export type { CanvasContext, CanvasPorts, CanvasTool } from './installation';
-
-// The Crop tool's code, loaded when the tool is first chosen.
-let cropTool: typeof import('./crop_tool') | undefined;
 
 const IDENTITY = [
     'key',
@@ -33,7 +29,7 @@ const IDENTITY = [
 const same = (a: CanvasContext | null | undefined, b: CanvasContext) =>
     !!a && IDENTITY.every((field) => a[field] === b[field]);
 // The tool a press is made with: a press waits only for an installation of the same tool.
-const toolOf = (context: Pick<CanvasContext, 'tool' | 'guidesOnly'>) =>
+const toolOf = (context: CanvasContext) =>
     context.guidesOnly ? 'guides' : context.tool || 'select';
 
 class CanvasOverlay {
@@ -44,8 +40,6 @@ class CanvasOverlay {
     private shape = '';
     private ordinals = '';
     private readonly gestures: Gestures;
-    /** The tool of the controls drawn, or kept for a refresh. */
-    private tool = 'select';
 
     constructor(private readonly ports: CanvasPorts) {
         this.gestures = {
@@ -56,7 +50,7 @@ class CanvasOverlay {
             selected: '',
             focusFrame: '',
             starts: new Map(),
-            release: (message, escaped) => this.release(message, escaped ? 'escape' : ''),
+            release: (message) => this.release(message),
         };
     }
 
@@ -67,7 +61,6 @@ class CanvasOverlay {
         keepPaint = false,
         mode?: Pick<CanvasContext, 'tool' | 'guidesOnly'>,
     ) {
-        if (context || mode) this.tool = toolOf(context ?? mode!);
         if (!context) return this.retire(keepPaint, mode);
         // A preview retired and installed again under the same publication may have dropped
         // the layers: then they are drawn again.
@@ -87,15 +80,9 @@ class CanvasOverlay {
     }
 
     /** A press waiting on its object, or a drag or crop under way: a session read now would end
-     * it. A press in text waits for the continuation, which such a read never holds up. */
+     * it. */
     gesturing() {
-        const { waiting, carried } = this.gestures;
-        return this.moving() || waiting?.kind === 'object' || carried?.kind === 'object';
-    }
-
-    /** Holds presses in the page's text until their turn (text_press.ts). */
-    textPresses() {
-        return textPresses(this.gestures, () => this.tool);
+        return this.moving() || !!this.gestures.waiting || !!this.gestures.carried;
     }
 
     /** A drag or crop under way, which a new publication would end. A waiting press is not: it
@@ -127,8 +114,7 @@ class CanvasOverlay {
             (!mode || (mode.tool === installed.tool && mode.guidesOnly === installed.guidesOnly))
         )
             return;
-        // A press in text is ended only by its continuation, or as the rule says.
-        if (this.gestures.waiting?.kind === 'object') this.release(say('canvas.select-again'));
+        this.release(say('canvas.select-again'));
         this.clear();
     }
 
@@ -165,8 +151,7 @@ class CanvasOverlay {
         this.installed = context;
         // Another tool the person chose ends a waiting press without a word.
         const waiting = this.gestures.waiting;
-        const tool = waiting?.kind === 'object' ? toolOf(waiting.context) : waiting?.tool;
-        if (tool && tool !== toolOf(context)) this.release('', 'tool');
+        if (waiting && toolOf(waiting.context) !== toolOf(context)) this.release();
         // A press still under way is heard on the new page from now on, taken or not.
         const pressing = this.gestures.waiting ?? this.gestures.carried;
         if (pressing) followPress(this.gestures, pressing, context.root);
@@ -190,7 +175,10 @@ class CanvasOverlay {
         if (context.gridLines)
             this.layers.push(...baselineGridLayers(context.graph, inst.pages, context.root));
         if (context.guidesOnly) return frameGuides(inst);
-        if (context.tool === 'crop') return this.installCrop(context, inst);
+        if (context.tool === 'crop') {
+            installCrop(inst, this.gestures);
+            return this.take(context);
+        }
         if (context.tool && context.tool !== 'select') {
             installDrawTool(inst, this.gestures);
             return this.take(context);
@@ -212,24 +200,6 @@ class CanvasOverlay {
         this.take(context);
     }
 
-    /** The Crop tool, its code loaded when the tool is first chosen. */
-    private installCrop(context: CanvasContext, inst: Installation) {
-        if (cropTool) {
-            cropTool.installCrop(inst, this.gestures);
-            return this.take(context);
-        }
-        // A part that cannot load has said so (state/code_parts.ts); the tool stays empty.
-        void loadPart(() => import('./crop_tool')).then(
-            (loaded) => {
-                cropTool = loaded;
-                if (this.installed !== context || inst.signal.aborted) return;
-                loaded.installCrop(inst, this.gestures);
-                this.take(context);
-            },
-            () => undefined,
-        );
-    }
-
     private clear() {
         const { installed, gestures } = this;
         // A press carried still down waits for the next installation, which adopts it; any other
@@ -245,16 +215,14 @@ class CanvasOverlay {
         this.installed = null;
     }
 
-    /** Ends the waiting press, saying `message`; one in text is told why it ended. */
-    private release(message = '', why: '' | 'escape' | 'tool' = '') {
+    private release(message = '') {
         const press = this.gestures.waiting;
         if (!press) return;
         this.gestures.waiting = null;
         clearTimeout(press.timer);
         press.restore();
         endPress(this.gestures, press);
-        if (press.kind === 'text') press.ends(why || (message ? 'late' : 'replaced'));
-        else if (message) this.ports.report(message, press.context);
+        if (message) this.ports.report(message, press.context);
     }
 
     // A press that waited is taken by `context`, the current installation of the select tool,
@@ -262,7 +230,7 @@ class CanvasOverlay {
     // one current again after a query ended).
     private take(context: CanvasContext) {
         const press = this.gestures.waiting;
-        if (press?.kind !== 'object') return;
+        if (!press) return;
         queueMicrotask(() => {
             if (this.gestures.waiting !== press || this.installed !== context) return;
             if (!same(this.ports.context(), context)) return;
@@ -290,6 +258,5 @@ export function createCanvasOverlay(ports: CanvasPorts) {
         sync: overlay.sync.bind(overlay),
         gesturing: overlay.gesturing.bind(overlay),
         moving: overlay.moving.bind(overlay),
-        presses: overlay.textPresses(),
     };
 }

@@ -127,11 +127,6 @@ try {
             await b.type('B');
             await pause(750);
             check((await state()).projection === expected, message);
-            // The press waits for an exact page and B waits behind it. Cancel that input
-            // before Redo, which must otherwise wait for B while both transfers are held.
-            await b.key('Escape');
-            await b.wait(async () => /kept in Problems/.test((await view()).notice));
-            check((await state()).projection === expected, message);
         };
 
         // 1. A visual edit's transfer is delayed and superseded by Undo. The obsolete
@@ -239,16 +234,6 @@ try {
         v = await view();
         check(v.transfer.maxInflight === 2, 'At most two transfers: ' + v.transfer.maxInflight);
         check(v.staging === 0 && !/could not be shown/.test(v.notice), 'Bounded drain is quiet');
-        // With the installation settled the shell can show the cancelled input.
-        await click(hook('problems.toggle'));
-        check(
-            await b.evaluate(
-                `document.querySelector(${jsHook('problems.unsent-text')}).value==='B'`,
-            ),
-            'Escape keeps the exact text typed on the stale page',
-        );
-        await click(hook('problems.unsent-dismiss'));
-        await click(hook('problems.toggle'));
         await click(hook('edit.undo'));
         await projection(archive.source);
         await ready();

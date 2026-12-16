@@ -5,36 +5,24 @@
 import { refusal } from '../messages/say.ts';
 import { atomSource, checkRange, label, lineBounds } from './vocabulary_source.ts';
 
-/** A figure belongs to the text even when the caret stands just before the closing
- * brace of a one-line body. Never replace the surrounding command. */
-function placeFigure(source: string, from: number, to: number, figure: string, picture: string) {
-    if (!label.test(figure)) throw refusal('edits.figure-id');
-    const { start, end } = lineBounds(source, from, to);
-    const body = `\\figure(${figure}){${picture}\\caption{Caption}}`;
-    if (!source.slice(start, end).trim()) return [{ from: start, to: end, insert: body }];
-    if (/^[ \t]*}/.test(source.slice(to, end))) {
-        const before = source.slice(start, to).trimEnd();
-        const gap = !before || before.endsWith('{') ? '' : '\n\n';
-        return [{ from: to, to, insert: gap + body + '\n' }];
-    }
-    return [{ from: end, to: end, insert: `\n\n${body}\n` }];
-}
-
-/** A figure without an image starts with a caption the person can edit on the page. */
+/** A story-owned figure on its own line, following the text around it. */
 export function figureChanges(
     source: string,
     from: number,
     to: number,
-    file: string | null,
+    file: string,
     figure: string,
 ) {
     checkRange(source, from, to);
-    if (file !== null && !imageFile(file)) throw refusal('text.figure-image-path');
-    const picture =
-        file === null
-            ? ''
-            : `\\group(width: 3in, height: 2in, fit: contain, alt: ""){\\image("${file}")}`;
-    return placeFigure(source, from, to, figure, picture);
+    if (!imageFile(file)) throw refusal('text.figure-needs-image');
+    if (!label.test(figure)) throw refusal('edits.figure-id');
+    const { start, end } = lineBounds(source, from, to);
+    const text = source.slice(start, end);
+    const body =
+        `\\figure(${figure}){\\group(width: 3in, height: 2in, fit: contain, alt: ""){\\image("${file}")}` +
+        `\\caption{Caption}}`;
+    if (text.trim() === '') return [{ from: start, to: end, insert: body }];
+    return [{ from: end, to: end, insert: `\n\n${body}\n` }];
 }
 
 /** A story-owned figure showing a declared artwork, its use written directly as the picture at
@@ -48,7 +36,12 @@ export function artworkFigureChanges(
 ) {
     checkRange(source, from, to);
     if (!label.test(artwork)) throw refusal('text.no-artwork');
-    return placeFigure(source, from, to, figure, `\\${artwork}(alt: "")\n`);
+    if (!label.test(figure)) throw refusal('edits.figure-id');
+    const { start, end } = lineBounds(source, from, to);
+    const text = source.slice(start, end);
+    const body = `\\figure(${figure}){\\${artwork}(alt: "")\n\\caption{Caption}}`;
+    if (text.trim() === '') return [{ from: start, to: end, insert: body }];
+    return [{ from: end, to: end, insert: `\n\n${body}\n` }];
 }
 
 /** The artworks this source declares, first written first, for a figure's picture. */

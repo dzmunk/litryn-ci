@@ -332,9 +332,6 @@ async function geometryCase(kind) {
         owner.retire();
         assert.equal(owner.firstEditable(3, 1), null);
         owner.retire();
-        assert.equal(retired, 0, 'a press on its paint is still placed');
-        owner.release();
-        owner.release();
         assert.equal(retired, 1);
     } else {
         assert(!owner);

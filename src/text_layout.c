@@ -6380,10 +6380,7 @@ shaping:
             dq.paragraph_identity_count = identity_count;
             dq.previous = q->previous;
             dq.plan_generation = litryn_paragraph_reuse_generation(q->reuse);
-            /* A page holding notes' bodies is matched by its records: a body's logical place
-             * moves with the edit while its source stands. */
-            if (q->local_edit && optimized.splice == LITRYN_PARAGRAPH_SPLICE_TAKEN && plan_was &&
-                !frames.flow.note_count)
+            if (q->local_edit && optimized.splice == LITRYN_PARAGRAPH_SPLICE_TAKEN && plan_was)
             {
                 display_local = (litryn_text_display_local){.paragraph = q->local_paragraph,
                                                             .count = q->local_count,

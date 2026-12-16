@@ -2,9 +2,8 @@
 // document declares, offered at the caret. It reads only the native schema query, which never
 // executes setup, so it is available before trust. A stale list is harmless: it inserts through
 // the same transaction path as typing and the native parser remains the authority.
-import css from './completion.css?text';
-import { adoptSheet } from '../kit/adopt_sheet';
-import { Prec, StateEffect, StateField } from '@codemirror/state';
+import './completion.css';
+import { Prec, StateEffect, StateField, type EditorState } from '@codemirror/state';
 import { type EditorView, keymap, showTooltip, type Tooltip } from '@codemirror/view';
 import {
     type CommandSchema,
@@ -15,9 +14,14 @@ import {
     retainedSelection,
 } from '../../edits/completion';
 
-import type { CompletionHost } from './completion_loader';
-
-adoptSheet(css);
+/** What the list needs from the session: the view, whether a composition is running, the
+ * identity a schema belongs to (document, revision and libraries), and the schema query. */
+interface CompletionHost {
+    view(): EditorView | null;
+    composing(): boolean;
+    identity(): string | null;
+    query(): Promise<{ commandSchema?: string | null }>;
+}
 
 type Listed = Completion & { selected: number };
 const setList = StateEffect.define<Completion | null>();
@@ -194,14 +198,11 @@ export function createCompletion(host: CompletionHost) {
     });
     return {
         extensions: [field, listKeys(field, open, schema)],
-        request(view: EditorView) {
-            schema.refresh();
-            open(view);
-        },
         /** Typing a command, option or value offers the declared list. */
-        typed(refresh: boolean) {
+        typed(state: EditorState) {
             if (host.composing()) return;
-            if (refresh) schema.refresh();
+            const head = state.selection.main.head;
+            if (/[\\(,:"]/.test(state.sliceDoc(Math.max(0, head - 1), head))) schema.refresh();
             queueMicrotask(() => {
                 const view = host.view();
                 if (view?.hasFocus) open(view);

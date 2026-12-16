@@ -15,7 +15,7 @@ import {
 import { refusal, say, shown } from '../../messages/say';
 import type { PublishingChange, PublishingState } from '../../protocol';
 import { cropView, type CropPart, type CropView } from './crop_view';
-import type { Gestures, Installation, ObjectPress } from './installation';
+import type { Gestures, Installation, Press } from './installation';
 import { captured, carryPress, waitPress } from './waiting_press';
 import { pagePoint } from './svg';
 
@@ -130,7 +130,7 @@ function begin(
 
 // A press that waited, taken by this installation's part: still down, the crop starts from it;
 // released meanwhile, the drag it made is committed here.
-function taken(c: Cropping, part: CropPart, press: ObjectPress) {
+function taken(c: Cropping, part: CropPart, press: Press) {
     if (c.gestures.crop) return c.inst.report(say('canvas.finish-gesture'));
     if (press.down) {
         // Its pointer is followed on the page and around it (waiting_press.ts `carryPress`).

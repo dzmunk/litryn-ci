@@ -7,7 +7,7 @@ import { type FindQuery, findMatches } from '../edits/find_matches';
 import { say } from '../messages/say';
 import type { Outcome } from '../state/slices';
 import { refused } from './property_commands';
-import type { CommandContext } from './registry';
+import type { CommandContext, CommandSpec } from './registry';
 import { settle } from './settle';
 import { preview, revealBody, showOnPage, textPlace } from './text_place';
 
@@ -26,7 +26,7 @@ export interface PageFindResult {
     current: number;
     limited: boolean;
 }
-export interface PageFindRequest {
+interface PageFindRequest {
     query: FindQuery;
     /** 1 the next match, -1 the previous, 0 the matches shown only. */
     step: -1 | 0 | 1;
@@ -63,7 +63,7 @@ async function matchesShown(
     const { services } = context;
     const p = preview(context);
     const revision = services.session.current?.revision;
-    if (!p || !revision || latest.get(services) !== ticket) return null;
+    if (!p || !revision) return null;
     const asked = JSON.stringify([query.search, query.caseSensitive, query.wholeWord]);
     const key = JSON.stringify([revision, p.identity.publication, asked]);
     const known = found.get(services);
@@ -75,12 +75,7 @@ async function matchesShown(
         const result = await services.session.ask(() =>
             services.post('reveal', revealBody(context, null, match.from, match.to)),
         );
-        if (
-            latest.get(services) !== ticket ||
-            services.session.current?.revision !== revision ||
-            preview(context)?.identity.publication !== p.identity.publication
-        )
-            return null;
+        if (services.session.current?.revision !== revision) return null;
         if (result.status || !result.reveal || result.reveal[4] !== p.identity.publication)
             continue;
         const [story, anchor, focus] = result.reveal.slice(7) as [string, string, string];
@@ -144,7 +139,7 @@ async function replaceShown(context: CommandContext, f: Found, query: FindQuery,
     return changes[changes.length - 1]!.from + query.replace.length;
 }
 
-export async function pageFind(context: CommandContext, arg: unknown): Promise<Outcome> {
+async function pageFind(context: CommandContext, arg: unknown): Promise<Outcome> {
     const request = arg as PageFindRequest;
     const { services } = context;
     const ticket = (latest.get(services) ?? 0) + 1;
@@ -152,7 +147,7 @@ export async function pageFind(context: CommandContext, arg: unknown): Promise<O
     const blocked = await settle(services, 'whole');
     if (blocked) return refused(blocked);
     let f = await matchesShown(context, request.query, ticket);
-    if (!f || latest.get(services) !== ticket) return { kind: 'ok' };
+    if (!f) return { kind: 'ok' };
     if (request.replace) {
         const all = request.replace === 'all';
         const after = await replaceShown(context, f, request.query, all);
@@ -161,7 +156,7 @@ export async function pageFind(context: CommandContext, arg: unknown): Promise<O
         const landed = await settle(services, 'whole');
         if (landed) return refused(landed);
         f = await matchesShown(context, request.query, ticket);
-        if (!f || latest.get(services) !== ticket) return { kind: 'ok' };
+        if (!f) return { kind: 'ok' };
         if (all) await showOnPage(context, after, after);
     } else if (request.step && f.shown.length) {
         f.current = await stepTo(context, f, request.step);
@@ -174,7 +169,7 @@ export async function pageFind(context: CommandContext, arg: unknown): Promise<O
 }
 
 /** The find bar closed: its highlights leave the page. */
-export function pageFindClose(context: CommandContext): Outcome {
+function pageFindClose(context: CommandContext): Outcome {
     const { services } = context;
     latest.set(services, (latest.get(services) ?? 0) + 1);
     found.delete(services);
@@ -182,3 +177,24 @@ export function pageFindClose(context: CommandContext): Outcome {
     paint(context, null);
     return { kind: 'ok' };
 }
+
+export const pageFindSpecs: readonly CommandSpec[] = [
+    {
+        id: 'find.page',
+        label: 'Find on the Page',
+        scope: 'application',
+        // Typing in the find bar marks the matches; a step or Replace goes to one.
+        shows: (arg) => {
+            const { step, replace } = arg as PageFindRequest;
+            return !!(step || replace);
+        },
+        run: pageFind,
+    },
+    {
+        id: 'find.page-close',
+        label: 'Close Find on the Page',
+        scope: 'application',
+        shows: false,
+        run: pageFindClose,
+    },
+];

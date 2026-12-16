@@ -6,12 +6,11 @@ import type { Hosts } from '../editor_ports';
 import type { Formats, InTextSubject } from '../state/slices';
 import type { Ui } from '../ui';
 import type { Parts } from './services';
-import type { createPublishing } from '../publishing';
 
 /** The owners not yet moved to components, created after the registry. */
 export interface Owners {
     ui: Ui;
-    publishing: ReturnType<typeof createPublishing>;
+    publishing: { refreshPublishing(): void; revealSubject(): boolean };
     dependencies: { openDependencies(): void };
 }
 

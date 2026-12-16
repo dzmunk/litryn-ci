@@ -1,5 +1,5 @@
 // The sections Properties holds, in the order it shows them, each with the scopes of the subjects
-// it applies to. In text, Text and Object sections load as parts of their own when first shown.
+// it applies to. In text's and Text's sections load as parts of their own when first shown.
 import { loadPart } from '../../state/code_parts';
 import type { UiContext } from '../shell/context';
 import { createCompositionProperties } from './composition_properties';
@@ -9,7 +9,7 @@ import { createLayerProperties } from './layer_properties';
 import { createPageProperties } from './page_properties';
 import { createPropertiesFrame, lazyComponent } from './properties_frame';
 
-export function createProperties(ui: UiContext, why: HTMLElement[]) {
+export function createProperties(ui: UiContext) {
     return createPropertiesFrame(ui, [
         { scopes: ['page'], component: createPageProperties(ui) },
         { scopes: ['page'], component: createHeaderFooterProperties(ui) },
@@ -27,17 +27,7 @@ export function createProperties(ui: UiContext, why: HTMLElement[]) {
         {
             scopes: ['text'],
             component: lazyComponent(() =>
-                loadPart(() => import('./text_properties')).then((m) =>
-                    m.createTextProperties(ui, why),
-                ),
-            ),
-        },
-        {
-            scopes: ['object'],
-            component: lazyComponent(() =>
-                loadPart(() => import('./object_properties')).then((m) =>
-                    m.createObjectProperties(ui),
-                ),
+                loadPart(() => import('./text_properties')).then((m) => m.createTextProperties(ui)),
             ),
         },
     ]);

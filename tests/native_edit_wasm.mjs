@@ -54,19 +54,6 @@ try {
             });
         }
         assert(stops.length > 2);
-        // Each place in the text finds a stop standing there, on its own side.
-        for (const s of stops) {
-            const placed = [Number(s.target), Number(s.logical), Number(s.after)];
-            assert.equal(engine._litryn_edit_target_place(...placed), 0);
-            assert.equal(engine._litryn_edit_outcome(), 1);
-            const found = engine._litryn_edit_stop();
-            assert.deepEqual(
-                [0, 7, 8].map((f) => Number(engine._litryn_edit_stop_field(found, f))),
-                placed,
-            );
-            assert.equal(engine._litryn_edit_target_place(placed[0], 2 ** 31, 0), 0);
-            assert.equal(engine._litryn_edit_outcome(), 0);
-        }
         for (const s of stops)
             for (const end of [0, 1]) {
                 const line = stops.filter((o) => o.page === s.page && o.line === s.line);
