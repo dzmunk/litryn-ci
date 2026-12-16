@@ -8,7 +8,7 @@
 \page(sheet, width: 8.5in, height: 11in){
  \image("resources/leaflet.pdf", x: 1in, y: 1in,
    sha256: "98feb084fc7091c2a2f06336e609988d85851c5b2489d7e106dc95c8469f9c00")
- \image("resources/leaflet.pdf", x: 1in, y: 4in, pdf-page: 2, width: 3in,
+ \image("resources/leaflet.pdf", x: 1in, y: 4in, pdf-page: 2, pdf-box: crop, width: 3in,
    sha256: "98feb084fc7091c2a2f06336e609988d85851c5b2489d7e106dc95c8469f9c00")
  \image("resources/leaflet-cover.pdf", x: 5.75in, y: 1in, height: 3in,
    sha256: "89a11b39f70810219c92e822a7a1d8a0d615683aeeb25b3fb7c914fd8d0fd0ce")

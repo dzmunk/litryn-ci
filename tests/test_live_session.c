@@ -1043,6 +1043,18 @@ static bool image_acquisition(void)
                              strlen(image_document), &s) == LITRYN_OK);
     litryn_live_update update = {.revision = 123};
     litryn_publishing_image request = live_image_request();
+    /* Even a difference in the last byte must give another project file. */
+    char original[LITRYN_PUBLISHING_RESOURCE_PATH_SIZE];
+    char alternate[sizeof(original)];
+    litryn_publishing_resource_path(request.digest, LITRYN_PUBLISHING_PNG, original,
+                                    sizeof(original));
+    CHECK(!strcmp(original,
+                  "images/27f45f710ae1d156a4710b694c25f2774f8475b8817d9d690afe2716a81ab019.png"));
+    request.digest[31] ^= 1;
+    litryn_publishing_resource_path(request.digest, LITRYN_PUBLISHING_PNG, alternate,
+                                    sizeof(alternate));
+    CHECK(strcmp(original, alternate));
+    request.digest[31] ^= 1;
     CHECK(litryn_live_image_apply(s, 773, 2, LITRYN_PUBLISHING_IMAGE_CREATE, &request,
                                   test_png_bytes, sizeof(test_png_bytes), &update,
                                   true) == LITRYN_ERROR_REVISION_MISMATCH &&
@@ -1232,6 +1244,20 @@ static bool image_jpeg_acquisition(void)
     CHECK(litryn_library_bank_asset(litryn_live_libraries(s), located, &asset) &&
           asset.length == sizeof(file) && !memcmp(asset.bytes, file, sizeof(file)));
     CHECK(current_image(s, &request) && request.specified == 0);
+    litryn_live_destroy(s);
+    /* A file at the planned name is still the user's file, even when it differs only by
+     * the camera trailer. Refusal leaves the source, file and output untouched. */
+    CHECK(litryn_live_create(litryn_allocator_system(), 778, &policy, image_document,
+                             strlen(image_document), &s) == LITRYN_OK);
+    CHECK(litryn_live_library_supply(s, located, jpeg, sizeof(jpeg)) == LITRYN_OK);
+    update.revision = 123;
+    request = live_image_request();
+    CHECK(litryn_resource_digest(file, sizeof(file), request.digest) == LITRYN_OK);
+    CHECK(litryn_live_image_apply(s, 778, 1, LITRYN_PUBLISHING_IMAGE_CREATE, &request, file,
+                                  sizeof(file), &update, true) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(update.revision == 123 && litryn_source_revision(litryn_live_source(s)) == 1);
+    CHECK(litryn_library_bank_asset(litryn_live_libraries(s), located, &asset) &&
+          asset.length == sizeof(jpeg) && !memcmp(asset.bytes, jpeg, sizeof(jpeg)));
     litryn_live_destroy(s);
     puts("PASS a JPEG is acquired at a .jpg path and paints, its file kept whole with the bytes "
          "after its EOI; a truncated one is refused");

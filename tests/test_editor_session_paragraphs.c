@@ -2182,6 +2182,28 @@ static bool paragraph_fields_editing(void)
         litryn_vector page;
         CHECK(proof_of(session, &page));
         litryn_vector_destroy(&page);
+        /* The same sequence can replay the edit, but a different em factor must be refused. */
+        litryn_live_edit_target caret;
+        CHECK(stop_target(session, 0, false, &caret));
+        caret.focus = caret.anchor;
+        litryn_editor_command spacing = {.sequence = sequence++,
+                                         .revision = litryn_editor_session_state(session).revision,
+                                         .kind = LITRYN_EDITOR_PARAGRAPH_FIELDS,
+                                         .target = caret,
+                                         .format_visual = true,
+                                         .furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                                         .frame_fields = 2,
+                                         .paragraph_field = LITRYN_PUBLISHING_LEADING,
+                                         .paragraph_length = {{0, 1, false}, {9, 5, false}}};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &spacing, &receipt) == LITRYN_OK &&
+              receipt.update.committed && session_holds(session, "leading:1.8em"));
+        CHECK(litryn_editor_session_execute(session, &spacing, &receipt) == LITRYN_OK &&
+              receipt.replayed);
+        spacing.paragraph_length.em.numerator = 12;
+        CHECK(litryn_editor_session_execute(session, &spacing, &receipt) ==
+              LITRYN_ERROR_REVISION_MISMATCH);
+        CHECK(undo_once(session, &sequence) && bytes_are(session, source));
         /* Set: a paragraph field, then a box option. */
         litryn_editor_command keep = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
                                       .frame_fields = 2,

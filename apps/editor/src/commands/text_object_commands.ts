@@ -82,7 +82,13 @@ export const textObjectSpecs: readonly CommandSpec[] = [
         label: 'Delete',
         scope: 'application',
         shows: false,
-        hidden: (state) => !['object', 'in-text'].includes(state.selection.subject.kind),
+        hidden: (state) => {
+            const { subject } = state.selection;
+            return (
+                subject.kind !== 'in-text' &&
+                (subject.kind !== 'object' || subject.decoration !== undefined)
+            );
+        },
         run: async (context, arg) => {
             const subject = context.state().selection.subject;
             if (arg === undefined && subject.kind === 'object') {

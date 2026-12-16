@@ -57,10 +57,12 @@ try {
             b.evaluate(
                 `(()=>{const e=document.querySelector(${JSON.stringify(selector)});return !!e&&!e.closest('[hidden]')&&e.getClientRects().length>0})()`,
             );
+        // A visible page can be current while other pages are pending. Their
+        // completion replaces the publication, retiring an open menu's reading.
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&!p.pendingPages()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
                 ),
             );
         const until = async (expected) => {
@@ -68,7 +70,7 @@ try {
                 await b.wait(async () => (await source()) === expected);
             } catch (error) {
                 const said = await b.evaluate(
-                    `document.querySelector(${jsHook('properties.action-error')})?.textContent??''`,
+                    `[...document.querySelectorAll('[role=alert]')].filter(e=>e.getClientRects().length).map(e=>e.textContent).join(' ')`,
                 );
                 throw Error(
                     `${error.message}: said ${JSON.stringify(said)}; expected ${JSON.stringify(expected)}, have ${JSON.stringify(await source())}`,
@@ -239,26 +241,13 @@ try {
         stage = 'the jetty, a rectangle in a group, shows its Wrap';
         // A shape in a group wraps; selected, the inspector's Wrap is enabled and reads Jump.
         await b.wait(async () => (await handleAt(18 / 25.4, 150 / 25.4)) !== null);
-        // Clicked until the inspector shows it: a first click on it is now and then not taken
-        //, its handle where it was and the page idle.
-        const jettyShown = () =>
+        const jetty = await handleAt(18 / 25.4, 150 / 25.4);
+        await b.click(jetty.x, jetty.y);
+        await b.wait(() =>
             b.evaluate(
                 `(()=>{const w=document.querySelector(${jsFieldControl('graphic.wrap')});return !!w&&!w.disabled&&w.value==='jump'})()`,
-            );
-        await b.wait(async () => {
-            const jetty = await handleAt(18 / 25.4, 150 / 25.4);
-            await b.click(jetty.x, jetty.y);
-            for (let i = 0; i < 40; i++) {
-                if (await jettyShown()) return true;
-                await new Promise((resolve) => setTimeout(resolve, 25));
-            }
-            // What the editor said of the click not taken, for STATUS's open item.
-            const said = await b.evaluate(
-                `[document.querySelector(${jsHook('properties.action-error')})?.textContent,document.querySelector(${jsHook('properties.title')})?.textContent]`,
-            );
-            console.log(`NOTE jetty click not taken: ${JSON.stringify({ said, jetty })}`);
-            return false;
-        }, 8);
+            ),
+        );
         console.log(`PASS ${stage}`);
 
         stage = "the post's Wrap side: Largest side keeps the text to one side, one Undo step";
@@ -505,6 +494,40 @@ try {
         await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
         await openLayers(b);
         await click(`${hook('pages.list')} button`);
+        stage = 'ignore wraps on this frame, then clear the flag and undo both edits';
+        const frameRow = `${hook('layers.list')} [data-layer="text"] ${hook('layers.select')}`;
+        const selectFrame = async (on) => {
+            // Moving to a page can publish its viewport before the graph is read.
+            await ready();
+            await click(frameRow);
+            await ready();
+            await field(hook('frame.wrap-ignore'));
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${jsHook('frame.wrap-ignore')}).checked===${on}`,
+                ),
+            );
+        };
+        await selectFrame(false);
+        const steps = (await state()).cursor;
+        const ignored = example.replace('\\frame(text, ', '\\frame(text, wrap-ignore: true, ');
+        assert.notEqual(ignored, example);
+        await click(hook('frame.wrap-ignore'));
+        await until(ignored);
+        assert.equal(await besideOffice(), 0, 'no line wraps beside the harbour office');
+        assert.equal((await state()).cursor, steps + 1);
+        await selectFrame(true);
+        await click(hook('frame.wrap-ignore'));
+        await until(example);
+        await b.wait(async () => (await besideOffice()) > 0);
+        assert.equal((await state()).cursor, steps + 2);
+        await history('undo');
+        await until(ignored);
+        await history('undo');
+        await until(example);
+        assert.deepEqual(b.errors, []);
+        console.log(`PASS ${stage}`);
+        stage = "the lighthouse group's own wrap: Jump over it from Layers, one Undo step";
         // Front first: the lighthouse is the page's frontmost group.
         await b.wait(() =>
             b.evaluate(
@@ -517,14 +540,14 @@ try {
         await click(
             `${hook('layers.list')} [data-layer=${JSON.stringify(row)}] ${hook('layers.select')}`,
         );
-        await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('wrap.form')}).hidden`));
+        await field(fieldControl('wrap.choice'));
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector(${jsHook('wrap.choice')}).value==='bounds'&&document.querySelector(${jsHook('wrap.gap')}).value==='5.67'`,
+                `document.querySelector(${jsFieldControl('wrap.choice')})?.value==='bounds'&&document.querySelector(${jsFieldControl('wrap.gap')})?.value==='5.67'`,
             ),
         );
         const lit = (await state()).cursor;
-        await choose(hook('wrap.choice'), 'jump');
+        await pick(fieldControl('wrap.choice'), 'jump');
         const lighthouse = '\\group(wrap: bounds, wrap-gap: 2mm){';
         assert(example.includes(lighthouse));
         await until(example.replace(lighthouse, '\\group(wrap: jump, wrap-gap: 2mm){'));
@@ -552,14 +575,14 @@ try {
         );
         await b.wait(() =>
             b.evaluate(
-                `!document.querySelector(${jsHook('wrap.form')}).hidden&&document.querySelector(${jsHook('wrap.choice')}).value==='bounds'&&document.querySelector(${jsHook('wrap.side')}).value==='right'`,
+                `document.querySelector(${jsFieldControl('wrap.choice')})?.value==='bounds'&&document.querySelector(${jsFieldControl('wrap.side')})?.value==='right'`,
             ),
         );
         const bollard = 'wrap: bounds, wrap-side: right, wrap-gap: 1.5mm)';
         assert(example.includes(bollard));
         const sided2 = (await state()).cursor;
-        // One key from Right to Left: each key is a change, one source edit.
-        await choose(hook('wrap.side'), 'left');
+        // Choosing Left commits the new side once.
+        await pick(fieldControl('wrap.side'), 'left');
         await until(example.replace(bollard, 'wrap: bounds, wrap-side: left, wrap-gap: 1.5mm)'));
         assert.equal((await state()).cursor, sided2 + 1, 'one history step');
         await history('undo');
@@ -577,6 +600,7 @@ try {
                 `[...document.querySelectorAll((${jsHook('layers.list', ' li[data-kind=instance] ')}+${jsHook('layers.select')}))].some(e=>e.textContent.startsWith('tide'))`,
             ),
         );
+        await ready();
         const tab = await b.evaluate(
             `[...document.querySelectorAll(${jsHook('layers.list', ' li[data-kind=instance]')})].find(e=>e.querySelector(${jsHook('layers.select')}).textContent.startsWith('tide')).dataset.layer`,
         );
@@ -585,15 +609,28 @@ try {
         );
         await b.wait(() =>
             b.evaluate(
-                `!document.querySelector(${jsHook('wrap.form')}).hidden&&document.querySelector(${jsHook('wrap.choice')}).value==='bounds'&&document.querySelector(${jsHook('wrap.gap')}).value==='8.5'`,
+                `document.querySelector(${jsFieldControl('wrap.choice')})?.value==='bounds'&&document.querySelector(${jsFieldControl('wrap.gap')})?.value==='8.5'`,
             ),
         );
         const decorated = '\\tide(wrap: bounds, wrap-gap: 3mm)';
         assert(example.includes(decorated));
         const tabbed = (await state()).cursor;
-        await choose(hook('wrap.choice'), 'jump');
+        await pick(fieldControl('wrap.choice'), 'jump');
         await until(example.replace(decorated, '\\tide(wrap: jump, wrap-gap: 3mm)'));
         assert.equal((await state()).cursor, tabbed + 1, 'one history step');
+        // The row represents a decoration. Its entry can change, its generated
+        // instance never becomes an ordinary object selection.
+        await click(
+            `${hook('layers.list')} [data-layer=${JSON.stringify(tab)}] ${hook('layers.select')}`,
+        );
+        await field(fieldControl('wrap.gap'));
+        assert.equal(await shown(hook('object.delete')), false);
+        assert.equal(await shown(fieldControl('object-style.choice')), false);
+        await fill(fieldControl('wrap.gap'), '12');
+        await until(example.replace(decorated, '\\tide(wrap: jump, wrap-gap: 12pt)'));
+        assert.equal((await state()).cursor, tabbed + 2, 'one gap change');
+        await history('undo');
+        await until(example.replace(decorated, '\\tide(wrap: jump, wrap-gap: 3mm)'));
         await history('undo');
         await until(example);
         assert.deepEqual(b.errors, []);
@@ -671,34 +708,18 @@ try {
             "the quay's figure at its column's bottom would move lines beside the wrap: a problem at the figure (3160), the text set as if no wrap reached it";
         await ready();
         const bottomed = example.replace(topped, '\\figure(anchor: bottom){');
-        // As with the jetty, a first click on the figure is now and then not taken (the form left
-        // from the stage before showing no figure): the stage clicks again, logging a NOTE.
-        for (let attempt = 0; (await source()) !== bottomed; ++attempt) {
-            assert(attempt < 3, 'the figure takes Anchor: Bottom of column');
-            if (attempt) console.log(`NOTE quay figure attempt ${attempt + 1}`);
-            await b.wait(async () => !!(await gauge()));
-            const figure = await gauge();
-            await b.click(figure.x, figure.y);
-            try {
-                await b.wait(
-                    () =>
-                        b.evaluate(
-                            `!document.querySelector(${jsHook('structure.figure-form')}).hidden&&document.querySelector(${jsHook('figure.anchor')}).value==='top'`,
-                        ),
-                    80,
-                );
-            } catch {
-                continue;
-            }
-            await choose(hook('figure.anchor'), 'bottom');
-            await click(hook('figure.apply'));
-            // The source and the problem are read.
-            try {
-                await b.wait(async () => (await source()) === bottomed, 120);
-            } catch {
-                // Tried again from the click.
-            }
-        }
+        await b.wait(async () => Math.abs((await gauge())?.top - atTop.top) < 0.003);
+        const figure = await gauge();
+        await b.click(figure.x, figure.y);
+        await b.wait(() =>
+            b.evaluate(
+                `!document.querySelector(${jsHook('structure.figure-form')}).hidden&&document.querySelector(${jsHook('figure.anchor')}).value==='top'`,
+            ),
+        );
+        await choose(hook('figure.anchor'), 'bottom');
+        await click(hook('figure.apply'));
+        await until(bottomed);
+        assert.equal((await state()).cursor, lifted + 1, 'one anchor change');
         await b.wait(
             async () =>
                 ((await state()).problems ?? []).some(
@@ -729,20 +750,22 @@ try {
         );
         await b.wait(() =>
             b.evaluate(
-                `!document.querySelector(${jsHook('wrap.form')}).hidden&&document.querySelector(${jsHook('wrap.choice')}).value==='outline'&&!document.querySelector(${jsHook('wrap.choice', ' option[value=outline]')}).disabled`,
+                `document.querySelector(${jsFieldControl('wrap.choice')})?.value==='outline'&&document.querySelector(${jsFieldControl('wrap.choice')}).choices.some(c=>c.value==='outline'&&!c.disabled)`,
             ),
         );
         const starWrap = 'width: 36mm, wrap: outline,';
         assert(example.includes(starWrap));
         const starred = (await state()).cursor;
-        await choose(hook('wrap.choice'), 'bounds');
+        await pick(fieldControl('wrap.choice'), 'bounds');
         const starBoxed = example.replace(starWrap, 'width: 36mm, wrap: bounds,');
         await until(starBoxed);
         assert.equal((await state()).cursor, starred + 1, 'one history step');
         await b.wait(() =>
-            b.evaluate(`document.querySelector(${jsHook('wrap.choice')}).value==='bounds'`),
+            b.evaluate(
+                `document.querySelector(${jsFieldControl('wrap.choice')})?.value==='bounds'`,
+            ),
         );
-        await choose(hook('wrap.choice'), 'outline');
+        await pick(fieldControl('wrap.choice'), 'outline');
         await until(example);
         assert.equal((await state()).cursor, starred + 2, 'one more history step');
         assert.deepEqual(b.errors, []);

@@ -714,7 +714,9 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
                                     c->property.length,        (litryn_u64)c->paragraph_field,
                                     c->paragraph_inherit,      c->paragraph_choice,
                                     length.absolute.numerator, length.absolute.denominator,
-                                    length.absolute.negative,  c->property.unit};
+                                    length.absolute.negative,  c->property.unit,
+                                    length.em.numerator,       length.em.denominator,
+                                    length.em.negative};
         for (size_t i = 0; r == LITRYN_OK && i < sizeof(parts) / sizeof(parts[0]); ++i)
         {
             r = number(&v, parts[i]);

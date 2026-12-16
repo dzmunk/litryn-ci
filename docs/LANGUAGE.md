@@ -572,6 +572,7 @@ where no wrap meets a moved line, where it was set or where it moves to.
 <!-- options: image -->
 | Option | Takes | Default | Basis | Inherits |
 | --- | --- | --- | --- | --- |
+| `alt` | a literal String describing this placement on a page or in text. A page description cannot contain U+0000. An empty string marks decoration. A page image with no description is an artifact in tagged PDF. An image inside an artwork definition takes no description | absent | — | no |
 | `file` | a String, the subject: a relative project path ending in .png, .jpg, .jpeg, .tif, .tiff, .pdf or .svg, leaving neither the project nor a link | required | the project | no |
 | `sha256` | a String of 64 lowercase hexadecimal digits, checked against the bytes of its file | unpinned: the bytes the file holds | — | no |
 | `pdf-page` | a whole Number from 1: the page of a PDF the image shows, at most its page count; on a PDF only | `1` | — | no |
@@ -3694,6 +3695,7 @@ This prints "London, December 14, 2026", "København, 14. december 2026" and "Mi
 | Problem | Code | When |
 | --- | --- | --- |
 | A date that is not one | 3433 | `date:` that is not `"YYYY-MM-DD"` naming a real day, at the value |
+| A page image description containing U+0000 | 3434 | at the `alt` value |
 | A format naming no part of a date | 3035 | a placeholder it does not take, a brace unpaired, or longer than 64 bytes, at the value |
 | No date given | 3035 | a host that gives the composition no date, at the call; `litryn compile` and the editor always give one |
 

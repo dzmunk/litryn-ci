@@ -77,6 +77,10 @@ export type Formats =
 export interface ObjectSubject {
     kind: 'object';
     group?: boolean;
+    artworkUse?: boolean;
+    /** A derived decoration row has neither an object key nor editable rows. Its
+     * only field is text wrap, owned by a decorations entry at this publication. */
+    decoration?: number;
     /** Exact Layers selection in page-tree order. Multiple rows have no single object key. */
     rows?: readonly string[];
     key: string;

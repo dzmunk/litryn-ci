@@ -6,23 +6,13 @@
 /** Which edge a grip holds, across and down: 0 neither, 1 the left (top), 2 the right (bottom).
  * A drag of the box itself holds none: a move. */
 type Side = 0 | 1 | 2;
-export interface Grip {
-    across: Side;
-    down: Side;
-}
+import type { BoxDrag, BoxGrip } from '../../edits/box_resize';
+export type Grip = BoxGrip;
 /** How Select takes a free object: by its place alone (a path, a call); by its width and height (a
  * drawn rectangle or ellipse, a group); by one length, its proportions kept (an image, an
  * artwork's use); or by its two ends (a drawn line). */
 export type FreeMode = 'move' | 'size' | 'scale' | 'run';
-export interface FreeDrag {
-    grip: Grip;
-    /** Alt: about the box's centre, the opposite grip moving as far the other way. */
-    centred: boolean;
-    /** Shift: its proportions kept (a line its direction). */
-    proportional: boolean;
-    dx: number;
-    dy: number;
-}
+export type FreeDrag = BoxDrag;
 export type Box = { x: number; y: number; width: number; height: number };
 /** A line's two ends, its start and the end its `to` reaches. */
 type Run = { x1: number; y1: number; x2: number; y2: number };

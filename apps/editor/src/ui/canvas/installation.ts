@@ -4,6 +4,7 @@
 import type { CanvasFrame, CanvasObject } from '../../edits/object_change';
 import type { PublishingChange, PublishingState } from '../../protocol';
 import type { SvgFactory } from './svg';
+import type { BoxDrag, BoxGrip } from '../../edits/box_resize';
 import type { PagePress, TextEnd } from '../../core/visual_text_press';
 
 export type CanvasTool = 'select' | 'frame' | 'image' | 'rectangle' | 'ellipse' | 'line' | 'crop';
@@ -55,11 +56,7 @@ export interface CanvasPorts {
     /** Selects the object in text `story figure`, '' none. */
     selectInText?: (key: string) => void;
     deleteInText?: (key: string) => void;
-    action?: (
-        action: 'delete' | 'duplicate' | 'thread',
-        object: CanvasObject,
-        context: CanvasContext,
-    ) => void;
+    action?: (action: 'delete' | 'thread', object: CanvasObject, context: CanvasContext) => void;
 }
 
 /** One installation on the current publication's pages; its listeners end with `signal`. */
@@ -89,6 +86,8 @@ type Drag = {
     pointer: number;
     frame: CanvasObject;
     resize: boolean;
+    angle?: number;
+    box?: BoxDrag;
     x: number;
     y: number;
     dx: number;
@@ -106,7 +105,7 @@ type PressLife = {
     /** No focus moved outside the page while the press waited: taken, it takes the keyboard. */
     keyboard: boolean;
     /** Where the pointer went while the press waited: the drag made then, if it was released. */
-    to?: { x: number; y: number };
+    to?: { x: number; y: number; shift?: boolean; alt?: boolean };
     timer: ReturnType<typeof setTimeout>;
     restore: () => void;
     /** The press's own lifetime: what hears its pointer ends when it is released, cancelled or
@@ -135,6 +134,8 @@ export type ObjectPress = PressLife & {
     context: CanvasContext;
     layer: SVGGraphicsElement;
     resize: boolean;
+    turn?: boolean;
+    edge?: BoxGrip;
 };
 
 /** A press in the page's text while what was typed before it lands (text_press.ts): the typing's

@@ -475,10 +475,32 @@ const treeExtra = (body) => {
     extra.writeBigUInt64BE(1n, 96);
     const ratio = (slot, value) => signedLength(value, extra, 16 + slot * 24, 'page tree ratio');
     const length = (slot, value) => signedLength(value, extra, 64 + slot * 24, 'page tree length');
-    if (body.action === 'set') {
+    if (body.action === 'set' || body.action === 'transform') {
+        if (
+            body.action === 'transform' &&
+            !['rotation', 'scale', 'opacity', 'blend', 'feather', 'shadow', 'glow'].includes(
+                body.field,
+            )
+        )
+            throw Error('Invalid object transform');
         const field = TREE_FIELDS.indexOf(body.field);
         if (field < 0) throw Error('Invalid page tree field');
         extra.writeBigUInt64BE(BigInt(field));
+        if (body.field === 'alt') {
+            if (body.value === null) extra.writeBigUInt64BE(1n, 8);
+            else if (
+                typeof body.value !== 'string' ||
+                body.value.includes('\0') ||
+                /[\uD800-\uDFFF]/u.test(body.value)
+            )
+                throw Error('Invalid alternative text');
+            return { extra, name: body.value ?? '' };
+        }
+        if (body.field === 'wrap-ignore') {
+            if (body.value !== null && body.value !== true) throw Error('Invalid wrap-ignore flag');
+            if (body.value === null) extra.writeBigUInt64BE(1n, 8);
+            return { extra };
+        }
         if (body.field === 'shadow' || body.field === 'glow') {
             // One part merged into the option: paint by a colour's name or { rgb }, offset
             // [x, y], blur a length, opacity a ratio; `effect` true adds the option. Null clears.
@@ -573,7 +595,9 @@ export const treePayload = (body, subjects) => {
         head,
         treeSubject(body.target, true),
         treeSubject(body.before, true),
-        objectId(body.name ?? name ?? '', true),
+        body.action === 'set' && body.field === 'alt'
+            ? wireName(name)
+            : objectId(body.name ?? name ?? '', true),
         extra,
         ...subjects,
     ]);
@@ -734,7 +758,10 @@ const paragraphChange = (body) => {
                 : !body.inherit && !lengthField && !lined
                   ? choice
                   : 0,
-        ) | unitCode(body, !body.inherit && (lengthField || indent)),
+        ) |
+            (!body.inherit && name === 'leading' && body.unit === 'em'
+                ? 1n << 16n
+                : unitCode(body, !body.inherit && (lengthField || indent))),
         16,
     );
     length.copy(tail, 24);

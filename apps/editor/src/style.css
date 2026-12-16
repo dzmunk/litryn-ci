@@ -423,12 +423,6 @@ dialog::backdrop {
     border: var(--line-width) solid var(--c-line);
     margin: var(--s-1) 0;
 }
-#object-actions {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: var(--s-2);
-    margin-top: var(--s-4);
-}
 #publishing-canvas-error:empty {
     display: none;
 }

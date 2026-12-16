@@ -2,7 +2,7 @@
 // resize), the drag shows its exact displacement, and the release commits it once. A read in
 // flight changes neither the publication nor the source, so a press starts through it. While the
 // publication is not current a press waits for the next one with the drag made meanwhile
-// (installation.ts `ObjectPress`), on the new page too. Enter or a double click edits a frame's text; Delete and Ctrl+D delete and duplicate; the arrows nudge,
+// (installation.ts `ObjectPress`), on the new page too. Enter or a double click edits a frame's text; Delete removes it; the arrows nudge,
 // Alt+arrows resize, Shift takes an eighth of an inch.
 import {
     fittingGroup,
@@ -13,14 +13,18 @@ import {
     treeShape,
     type Matrix,
 } from '../../edits/geometry';
+import type { BoxDrag } from '../../edits/box_resize';
+import { sentDisplacement } from './free_drag';
 import { objectChange, type CanvasObject } from '../../edits/object_change';
 import { refusal, say, shown } from '../../messages/say';
 import type { ObjectPress } from './installation';
+import type { turnHandle } from './turn_handle';
 import type { Handles } from './object_handles';
 import { pagePoint } from './svg';
 import { captured, carryPress, followPress, pressLife } from './waiting_press';
 
-type At = { clientX: number; clientY: number };
+type At = { clientX: number; clientY: number; shiftKey?: boolean; altKey?: boolean };
+type Grip = Pick<ObjectPress, 'resize' | 'turn' | 'edge'>;
 
 type ObjectHandle = {
     object: CanvasObject;
@@ -29,7 +33,8 @@ type ObjectHandle = {
     rect: SVGRectElement;
     handle: SVGRectElement;
     world: Matrix | null;
-    draw(dx?: number, dy?: number, resize?: boolean): void;
+    turn: ReturnType<typeof turnHandle>;
+    draw(dx?: number, dy?: number, resize?: boolean, drag?: BoxDrag): void;
 };
 
 export function bindObject(h: Handles, o: ObjectHandle) {
@@ -69,9 +74,15 @@ function press(h: Handles, o: ObjectHandle, event: PointerEvent) {
     if ((event.target as Element).closest?.('[data-publishing-outlet]')) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (!h.inst.kept()) wait(h, o, event, event.target === o.handle);
+    const edge = event.target && h.sides?.grips.get(event.target);
+    const grip = {
+        resize: !!edge || event.target === o.handle,
+        turn: event.target === o.turn?.grip,
+        ...(edge ? { edge } : {}),
+    };
+    if (!h.inst.kept()) wait(h, o, event, grip);
     else if (h.gestures.drag) h.inst.report(say('canvas.finish-gesture'));
-    else begin(h, o, event.pointerId, event, event.target === o.handle);
+    else begin(h, o, event.pointerId, event, grip);
 }
 
 // Selects this object and starts its gesture from the press at `at`; the object takes the
@@ -81,14 +92,14 @@ function begin(
     o: ObjectHandle,
     pointer: number,
     at: At,
-    resize: boolean,
+    grip: Grip,
     keyboard = true,
     carry?: () => void,
 ) {
     h.choose(o.object);
     if (keyboard) o.layer.focus({ preventScroll: true });
     try {
-        grab(h, o, pointer, at, resize);
+        grab(h, o, pointer, at, grip);
         // A press taken still down is carried, whether or not its handle could take the pointer;
         // any other pointer the handle cannot capture was released.
         const held = captured(o.layer, pointer);
@@ -100,16 +111,33 @@ function begin(
     }
 }
 
-function grab(h: Handles, o: ObjectHandle, pointer: number, at: At, resize: boolean) {
+function grab(h: Handles, o: ObjectHandle, pointer: number, at: At, grip: Grip) {
     const p = pagePoint(o.page, at);
-    h.gestures.drag = { pointer, frame: o.object, resize, x: p.x, y: p.y, dx: 0, dy: 0 };
+    const edge = grip.edge ?? (grip.resize ? h.sides?.grips.get(o.handle) : undefined);
+    if ((grip.edge && !h.sides) || (grip.turn && !o.turn)) throw refusal('canvas.select-again');
+    h.gestures.drag = {
+        pointer,
+        frame: o.object,
+        resize: grip.resize,
+        ...(edge ? { box: { grip: edge, centred: false, proportional: false, dx: 0, dy: 0 } } : {}),
+        ...(grip.turn ? { angle: 0 } : {}),
+        x: p.x,
+        y: p.y,
+        dx: 0,
+        dy: 0,
+    };
 }
 
 // A press that waited, taken by this installation's object, with the way the pointer went
 // meanwhile: still down, the drag goes on from there; released, it is committed.
 function taken(h: Handles, o: ObjectHandle, press: ObjectPress) {
     const at = { clientX: press.x, clientY: press.y };
-    const to = press.to && { clientX: press.to.x, clientY: press.to.y };
+    const to = press.to && {
+        clientX: press.to.x,
+        clientY: press.to.y,
+        shiftKey: !!press.to.shift,
+        altKey: !!press.to.alt,
+    };
     if (press.down) {
         const carry = () =>
             carryPress(h.gestures, o.layer.ownerDocument, press, {
@@ -118,7 +146,7 @@ function taken(h: Handles, o: ObjectHandle, press: ObjectPress) {
                 end: (e) => finish(h, o, e),
                 cancel: (e) => lost(h, o, 'pointercancel', e),
             });
-        begin(h, o, press.pointer, at, press.resize, press.keyboard, carry);
+        begin(h, o, press.pointer, at, press, press.keyboard, carry);
         if (to && h.gestures.drag) follow(h, o, to);
         return;
     }
@@ -126,7 +154,7 @@ function taken(h: Handles, o: ObjectHandle, press: ObjectPress) {
     if (press.keyboard) o.layer.focus({ preventScroll: true });
     if (!to) return;
     try {
-        grab(h, o, press.pointer, at, press.resize);
+        grab(h, o, press.pointer, at, press);
         follow(h, o, to);
         commit(h, o);
     } catch (error) {
@@ -135,7 +163,7 @@ function taken(h: Handles, o: ObjectHandle, press: ObjectPress) {
     }
 }
 
-function wait(h: Handles, o: ObjectHandle, event: PointerEvent, resize: boolean) {
+function wait(h: Handles, o: ObjectHandle, event: PointerEvent, grip: Grip) {
     const { gestures } = h;
     const context = h.inst.context;
     gestures.release();
@@ -161,7 +189,7 @@ function wait(h: Handles, o: ObjectHandle, event: PointerEvent, resize: boolean)
         pointer: event.pointerId,
         x: event.clientX,
         y: event.clientY,
-        resize,
+        ...grip,
         down: true,
         keyboard: true,
         timer: setTimeout(() => {
@@ -202,7 +230,23 @@ function follow(h: Handles, o: ObjectHandle, to: At) {
         // The pointer maps back through the object's matrix: an exact delta in the coordinates
         // its source values use.
         const at = pagePoint(o.page, to);
+        if (drag.angle !== undefined && o.turn) {
+            drag.angle = o.turn.preview(drag, at, !!to.shiftKey);
+            return;
+        }
         const { dx, dy } = localSteps(o.world, drag, at);
+        if (drag.box) {
+            drag.box = {
+                grip: drag.box.grip,
+                dx,
+                dy,
+                centred: !!to.altKey,
+                proportional: !!to.shiftKey,
+            };
+            Object.assign(drag, sentDisplacement(drag.box));
+            o.draw(drag.dx, drag.dy, true, drag.box);
+            return;
+        }
         // A move is committed in its parent's coordinates, shown in its own: an image's fitting
         // group's parent's when that group is what moves.
         const mover =
@@ -235,7 +279,13 @@ function commit(h: Handles, o: ObjectHandle, pointer?: number) {
     o.draw();
     if (pointer !== undefined && o.layer.hasPointerCapture(pointer))
         o.layer.releasePointerCapture(pointer);
-    if (drag.dx || drag.dy) h.publish(o.object, drag.dx, drag.dy, drag.resize);
+    if (drag.angle && o.turn) {
+        try {
+            o.turn.commit(drag.angle);
+        } catch (error) {
+            h.inst.report(shown(error));
+        }
+    } else if (drag.dx || drag.dy) h.publish(o.object, drag.dx, drag.dy, drag.resize, drag.box);
 }
 
 function lost(h: Handles, o: ObjectHandle, type: string, event: PointerEvent) {
@@ -264,29 +314,32 @@ function keyed(h: Handles, o: ObjectHandle, event: KeyboardEvent) {
         o.draw();
         return;
     }
-    const action =
-        event.key === 'Delete' || event.key === 'Backspace'
-            ? 'delete'
-            : (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd'
-              ? 'duplicate'
-              : null;
-    if (action && !gestures.drag && inst.current()) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        if (action === 'delete' && event.repeat) return;
-        h.choose(object);
-        inst.ports.action?.(action, object, inst.context);
+    // A nudge follows the same publication-bound path as a drag. A formatting read
+    // started by the click can still be running when the person presses the arrow.
+    const direction = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].indexOf(event.key);
+    if (direction >= 0 && !event.ctrlKey && !event.metaKey) {
+        if (!gestures.drag && inst.kept()) nudge(h, o, event, direction);
         return;
     }
-    nudge(h, o, event);
+    // The Object shortcuts reach the selected rows through the page's keymap.
+    // A drag or a stale handle cannot initiate an object command.
+    if (gestures.drag || !inst.current()) {
+        if (event.ctrlKey || event.metaKey) event.stopPropagation();
+        return;
+    }
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.repeat) return;
+        h.choose(object);
+        inst.ports.action?.('delete', object, inst.context);
+        return;
+    }
 }
 
-function nudge(h: Handles, o: ObjectHandle, event: KeyboardEvent) {
-    const direction = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].indexOf(event.key);
-    if (direction < 0 || event.ctrlKey || event.metaKey) return;
+function nudge(h: Handles, o: ObjectHandle, event: KeyboardEvent, direction: number) {
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (h.gestures.drag) return;
     h.choose(o.object);
     const step = event.shiftKey ? 8 : 1;
     const dx = direction === 0 ? -step : direction === 1 ? step : 0,

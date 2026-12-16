@@ -4,13 +4,8 @@
 // step, refused with a reason the field shows under itself.
 import { Refusal, refusal, say } from '../messages/say';
 import { frameChange, type ObjectProperty, refusalOf } from '../edits/object_fields';
-import {
-    graphicOf,
-    imageOf,
-    type LeafProperty,
-    leafChange,
-    leafRefusal,
-} from '../edits/leaf_fields';
+import { graphicOf, type LeafProperty, leafChange, leafRefusal } from '../edits/leaf_fields';
+import { imageOf } from '../edits/geometry';
 import { change, currentGraph, refused } from './property_commands';
 import type { CommandContext } from './registry';
 
@@ -29,11 +24,11 @@ function setLeaf(context: CommandContext, property: LeafProperty & { document: s
             reason = leafRefusal(graph, property);
             const live = session.current!;
             const image = planned.kind === 'image-edit';
-            if (image) context.events.emit('image-change', planned);
+            if (image) context.events.emit('object-change', planned);
             await session
                 .changePublishing(planned, live.document, live.revision)
                 .catch((error: unknown) => {
-                    if (image) context.events.emit('image-change', null);
+                    if (image) context.events.emit('object-change', null);
                     throw error;
                 });
         },

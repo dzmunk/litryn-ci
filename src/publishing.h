@@ -535,6 +535,8 @@ typedef enum litryn_publishing_hint
     /* A `date:` that is not a year, month and day as "YYYY-MM-DD" naming a real day (LANGUAGE
      * "\\today"; 3433), at the value. */
     LITRYN_PUBLISHING_HINT_DATE_FORM,
+    /* Alternative text for a page image must be one String free of zero bytes (3434). */
+    LITRYN_PUBLISHING_HINT_IMAGE_ALT,
     /* A numbering format holding a placeholder its element does not take, or a brace opening or
      * closing none, located at those bytes, its default label standing in (LANGUAGE §8): in an
      * element's label (3600, LITRYN_SEMANTIC_FORMAT_CODE), a list's (3601) or a page's (3602). */
@@ -1553,7 +1555,8 @@ typedef struct litryn_publishing_frame
      * overset, its columns are set to the least extent holding them. A generated frame takes its
      * paginate's. */
     bool column_balance;
-    bool wrap_ignore; /* `wrap-ignore: true`: no wrap reaches its text (LANGUAGE §12). */
+    bool wrap_ignore; /* `wrap-ignore: true`: no wrap reaches its text (LANGUAGE §5). */
+    litryn_authored_origin wrap_ignore_value, wrap_ignore_binding;
     /* `vertical-align` (LANGUAGE §5):
      * litryn_publishing_vertical_align, top when omitted, with its value and its whole binding
      * as written (else empty). Pagination moves the frame's placed lines; composition is
@@ -1840,6 +1843,10 @@ typedef struct litryn_publishing_image
     litryn_publishing_file_format format;
     /* `file` is the subject's String; `pin` and `pin_binding` its `sha256:`, or empty. */
     litryn_authored_origin whole, declaration, origins[4], bindings[4], file, pin, pin_binding;
+    /* A page image's own alternative text, an offset in strings. An empty value marks
+     * decoration. alt_binding distinguishes it from an unlabelled picture. */
+    size_t alt;
+    litryn_authored_origin alt_value, alt_binding;
 } litryn_publishing_image;
 
 typedef enum litryn_publishing_graphic_operation
@@ -1891,8 +1898,25 @@ litryn_result litryn_publishing_free_graphic(const litryn_publishing *, const li
  * of the line (em); LIMIT when it does not fit. */
 litryn_result litryn_publishing_length_spelling(litryn_quantity_length, char *out, size_t size);
 
+/* A free object's grip (EDITOR_APP "Objects in text"). Zero moves the box.
+ * Bits 0-1 hold the horizontal side, bits 2-3 the vertical (0 neither, 1
+ * near, 2 far). Bit 4 fixes the center, bit 5 keeps the proportions or line
+ * direction. A picture or use always keeps its proportions. The box holds
+ * x, y, width, height in absolute lengths. A move reads only x and y.
+ * On failure no value changes. */
+typedef enum litryn_publishing_free_kind
+{
+    LITRYN_PUBLISHING_FREE_BOX,
+    LITRYN_PUBLISHING_FREE_SCALE,
+    LITRYN_PUBLISHING_FREE_LINE
+} litryn_publishing_free_kind;
+
+litryn_result litryn_publishing_free_drag(size_t grip, litryn_publishing_free_kind,
+                                          const litryn_quantity_length delta[2],
+                                          litryn_quantity_length box[4]);
+
 /* The drawn rectangle, ellipse or line spelled at source byte `at`, standing free in text (`anchor:
- * free`), moved by `delta` or, with `resize`, resized by it (its width and height, which stay
+ * free`), moved by `delta` or resized from `grip` (its width and height, which stay
  * positive, or a line's `to:`, whose ends stay apart): only those values are written, exactly. Its
  * `x` and `y` are typography's, not its drawing's: a move displaces `place`, their values, whose
  * value origins are `place_origins` (empty where unwritten: a new field is written).
@@ -1904,7 +1928,7 @@ litryn_result litryn_publishing_free_graphic_move(const litryn_publishing *, con
                                                   const litryn_authored_origin place_origins[2],
                                                   const litryn_quantity_length place[2],
                                                   const litryn_quantity_length delta[2],
-                                                  bool resize, char *bytes, size_t capacity,
+                                                  size_t grip, char *bytes, size_t capacity,
                                                   litryn_publishing_graphic_plan *);
 
 /* One part of a drawn shape's stroke (LANGUAGE §5), `#N` as for litryn_publishing_graphic_edit:
@@ -2007,10 +2031,20 @@ typedef enum litryn_publishing_image_operation
     LITRYN_PUBLISHING_IMAGE_FIT
 } litryn_publishing_image_operation;
 
+/* The project path the editor gives an image it acquires: stable for its bytes, `.png`, `.jpg`,
+ * `.pdf`, `.svg` or `.tif` by its format, `images/` and all 64 hexadecimal digits before it. Room
+ * for it, NUL included, is LITRYN_PUBLISHING_RESOURCE_PATH_SIZE: the size of that one spelling,
+ * no bound on any other path. */
+#define LITRYN_PUBLISHING_RESOURCE_PATH_SIZE 76
+void litryn_publishing_resource_path(const unsigned char digest[32],
+                                     litryn_publishing_file_format format, char *out, size_t size);
+
 typedef struct litryn_publishing_image_plan
 {
     litryn_source_edit edits[14]; /* Placement values, file and pin, or a relocation. */
     size_t count;
+    /* The path to supply with the requested bytes. Empty when reusing an authored file. */
+    char acquired[LITRYN_PUBLISHING_RESOURCE_PATH_SIZE];
 } litryn_publishing_image_plan;
 
 /* Where the image tools act on an image. `parent` is the group holding it as its only child, or
@@ -2523,6 +2557,11 @@ typedef struct litryn_publishing_node
      * more than its row in the view's `wraps` (litryn_publishing_node_wrap reads it); zero
      * for none written. */
     size_t wrap;
+    /* The object's own style, one plus its style row, zero when
+     * absent. Its value alone changes on replacement, its binding goes on clear. */
+    size_t own_style;
+    litryn_authored_origin style_value;
+    litryn_authored_origin style_binding;
     litryn_authored_origin whole, declaration, id_origin, body; /* body empty without braces. */
     /* Drawn from a Lua command's visual (LANGUAGE §9): the call's group and what it holds,
      * every origin the call's; no edit names it. */
@@ -3413,6 +3452,7 @@ litryn_result litryn_publishing_first_line_spelling(const litryn_publishing *, c
 /* A paragraph field's value as a style or a paragraph writes it (LANGUAGE §4, §6), checked as
  * litryn_publishing_style_paragraph checks it: a length in the unit it was typed in (a length's
  * `choice` is that litryn_publishing_unit, DERIVED for none), a count, a break or a Boolean.
+ * Leading also takes a pure positive em length, choice DERIVED, kept relative to the paragraph.
  * Tab stops, a drop cap's style, the first line's style and a list's marker are refused: each is
  * written elsewhere. NUL-terminated. */
 litryn_result litryn_publishing_paragraph_spelling(const litryn_publishing *,
@@ -3507,8 +3547,8 @@ typedef enum litryn_publishing_tree_action_kind
     LITRYN_PUBLISHING_TREE_BACK,      /* ids[0] first among its siblings. */
     LITRYN_PUBLISHING_TREE_SET,       /* ids[0]: set one composition field; see tree_field. */
     LITRYN_PUBLISHING_TREE_MATERIALIZE, /* ids[0]: a boolean outline's rings as a \\path. */
-    /* ids[0], a drawn shape: a copy of its own bytes just after it, every option kept, moved
-     * (dx, dy) in its parent's coordinates as TRANSLATE would move it. */
+    /* ids[0], a drawn shape or image: copy its own bytes, every option kept, moving (dx, dy)
+     * as TRANSLATE would. Insert just after the leaf, outside its own fit or crop window. */
     LITRYN_PUBLISHING_TREE_COPY,
     /* The mask tool (LANGUAGE §10): ids[0] painted through artwork `name`. A group takes
      * `mask:`; a leaf its group's, when that group holds it alone, else a new `\\group(mask:)`
@@ -3526,6 +3566,9 @@ typedef enum litryn_publishing_tree_action_kind
      * deleted frame does, the story's text running on through its other frames. A generated or
      * blank page is derived; one of a spread's only two pages is refused. */
     LITRYN_PUBLISHING_TREE_PAGE_DELETE,
+    /* Transform or apply a visual effect to one frame, graphic or image. Reuse its
+     * single-child group or put a new one around it. The field and value are as for SET. */
+    LITRYN_PUBLISHING_TREE_TRANSFORM,
     /* The image tools (litryn_publishing_image_frame): image ids[0]'s group, or a new one wrapping
      * it. FIT_ONCE writes its fitted group's fit as the image's own x, y and width; CROP gives
      * the group the box dx, dy, width, height with clip: bounds and no fit, and the image
@@ -3619,7 +3662,13 @@ typedef enum litryn_publishing_tree_field
     LITRYN_PUBLISHING_TREE_FIELD_ARRANGE,
     LITRYN_PUBLISHING_TREE_FIELD_COLUMNS,
     LITRYN_PUBLISHING_TREE_FIELD_ROWS,
-    LITRYN_PUBLISHING_TREE_FIELD_GAP
+    LITRYN_PUBLISHING_TREE_FIELD_GAP,
+    /* The named object style of a frame, drawn shape, image, group or artwork use. */
+    LITRYN_PUBLISHING_TREE_FIELD_STYLE,
+    /* An authored frame ignores wraps. Clear removes the flag. */
+    LITRYN_PUBLISHING_TREE_FIELD_WRAP_IGNORE,
+    /* Page image alt text: name is UTF-8, empty for decoration, clear for unspecified. */
+    LITRYN_PUBLISHING_TREE_FIELD_ALT
 } litryn_publishing_tree_field;
 
 typedef struct litryn_publishing_tree_request
@@ -3650,14 +3699,6 @@ typedef struct litryn_publishing_tree_request
     const litryn_source *const *files;
     size_t file_count;
 } litryn_publishing_tree_request;
-
-/* The project path the editor gives an image it acquires: stable for its bytes, `.png`, `.jpg`,
- * `.pdf`, `.svg` or `.tif` by its format, `images/` and 16 hexadecimal digits before it. Room
- * for it, NUL included, is LITRYN_PUBLISHING_RESOURCE_PATH_SIZE: the size of that one spelling,
- * no bound on any other path. */
-#define LITRYN_PUBLISHING_RESOURCE_PATH_SIZE 28
-void litryn_publishing_resource_path(const unsigned char digest[32],
-                                     litryn_publishing_file_format format, char *out, size_t size);
 
 /* An exact value's readable spelling, for an explanation; never parsed back. */
 int litryn_publishing_value_spell(const litryn_quantity *value, char *out, size_t size);

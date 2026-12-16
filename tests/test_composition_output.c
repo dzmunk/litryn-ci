@@ -48,21 +48,28 @@ static bool read_file(const char *path, bytes *out)
 {
     FILE *f = fopen(path, "rb");
     CHECK(f);
-    CHECK(!fseek(f, 0, SEEK_END));
-    const long size = ftell(f);
-    CHECK(size >= 0 && !fseek(f, 0, SEEK_SET));
-    out->data = malloc((size_t)size + 1);
-    CHECK(out->data);
-    out->length = fread(out->data, 1, (size_t)size, f);
-    out->data[out->length] = 0;
-    CHECK(out->length == (size_t)size && !fclose(f));
+    const long size = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+    unsigned char *data = size >= 0 && (uintmax_t)size < SIZE_MAX && !fseek(f, 0, SEEK_SET)
+                              ? calloc((size_t)size + 1, 1)
+                              : NULL;
+    const bool read_all = data && fread(data, 1, (size_t)size, f) == (size_t)size;
+    const bool closed = fclose(f) == 0;
+    if (!read_all || !closed)
+    {
+        free(data);
+        return false;
+    }
+    *out = (bytes){data, (size_t)size};
     return true;
 }
 
 static bool write_text(const char *path, const char *text)
 {
     FILE *f = fopen(path, "wb");
-    CHECK(f && fwrite(text, 1, strlen(text), f) == strlen(text) && !fclose(f));
+    CHECK(f);
+    const size_t length = strlen(text);
+    const size_t written = fwrite(text, 1, length, f);
+    CHECK(!fclose(f) && written == length);
     return true;
 }
 
@@ -100,13 +107,17 @@ static bool read_pdf(const char *path, bytes *out)
     bytes packed = {0};
     CHECK(read_file(path, &packed));
     pdf_streams_file file;
-    CHECK(pdf_streams_structure(packed.data, packed.length, &file));
     litryn_vector expanded;
-    const bool made = pdf_streams_expand(packed.data, packed.length, &expanded);
+    const bool made = pdf_streams_structure(packed.data, packed.length, &file) &&
+                      pdf_streams_expand(packed.data, packed.length, &expanded);
     bytes_free(&packed);
     CHECK(made);
-    out->data = malloc(expanded.length + 1);
-    CHECK(out->data);
+    out->data = expanded.length < SIZE_MAX ? malloc(expanded.length + 1) : NULL;
+    if (!out->data)
+    {
+        litryn_vector_destroy(&expanded);
+        return false;
+    }
     memcpy(out->data, expanded.data, expanded.length);
     out->data[expanded.length] = 0;
     out->length = expanded.length;
@@ -1180,15 +1191,18 @@ static bool command_line_evidence(void)
     snprintf(path, sizeof(path), "%s/help.txt", work);
     bytes help = {0};
     CHECK(read_file(path, &help));
-    CHECK(!count(&help, "--output") && count(&help, "--format") == 1 &&
-          count(&help, "--pdf-uncompressed") == 1);
+    const bool usage = !count(&help, "--output") && count(&help, "--format") == 1 &&
+                       count(&help, "--pdf-uncompressed") == 1;
     bytes_free(&help);
+    CHECK(usage);
     /* The uncompressed switch is PDF's alone. */
     CHECK(compile_as(source, "usage-uncompressed", ".svg", "--pdf-uncompressed") == 2);
     bytes said = {0};
     snprintf(path, sizeof(path), "%s/usage-uncompressed.err", work);
-    CHECK(read_file(path, &said) && count(&said, "--pdf-uncompressed needs pdf output") == 1);
+    CHECK(read_file(path, &said));
+    const bool refused = count(&said, "--pdf-uncompressed needs pdf output") == 1;
     bytes_free(&said);
+    CHECK(refused);
     puts("PASS --output is an unknown option with the usage exit class; --pdf-uncompressed needs "
          "PDF");
     return true;
@@ -3755,6 +3769,7 @@ static const struct
     CASE(side_choices),
     CASE(written_page_break_evidence),
     CASE(group_state_inputs),
+    CASE(page_image_tags),
 };
 
 #undef CASE

@@ -29,9 +29,9 @@ const named = (name) => {
 // The CSS selector of a hooked element, for driver calls (`click`, `reveal`, ...) and for
 // composing selectors.
 export const hook = (name) => `[data-test="${named(name)}"]`;
-// A field's control (its input, select, dropdown or radio group) by the field's hook.
+// A field's control (its input, textarea, select, dropdown or radio group) by the field's hook.
 export const fieldControl = (name) =>
-    `${hook(name)} :is(input, select, .kit-dropdown__trigger, [role=radiogroup])`;
+    `${hook(name)} :is(input, textarea, select, .kit-dropdown__trigger, [role=radiogroup])`;
 // One keyed item of a repeated hook.
 export const hookKey = (name, key) => `${hook(name)}[data-test-key=${JSON.stringify(String(key))}]`;
 // The same selector, with `rest` appended, as a JavaScript string literal to splice into page

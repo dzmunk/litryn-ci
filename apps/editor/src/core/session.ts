@@ -119,7 +119,7 @@ export interface SessionService extends Fields {
     ): Promise<Snapshot>;
     queryLibraries(): Promise<string>;
     readLibrary(path: string): Promise<Uint8Array>;
-    supplyLibrary(path: string, bytes: string): Promise<void>;
+    supplyLibrary(path: string, bytes: string, mode?: 'copy'): Promise<void>;
     /** Licenses embedding each restricted font file by its SHA-256 (state/embedding_licences),
      * the whole list, kept on this computer and given to the engine. */
     licenseEmbedding(digests: readonly string[]): Promise<void>;
@@ -320,7 +320,7 @@ function methods(s: Session): PropertyDescriptorMap {
         queryLibraries: value(() => queries.queryLibraries(s)),
         licenseEmbedding: value((digests: readonly string[]) => licenseEmbedding(s, digests)),
         readLibrary: value((path: string) => queries.readLibrary(s, path)),
-        supplyLibrary: value((path: string, b: string) => queries.supplyLibrary(s, path, b)),
+        supplyLibrary: value(queries.supplyLibrary.bind(null, s)),
         queryTypography: value((request: never, d: string, r: string) =>
             queries.queryTypography(s, request, d, r),
         ),

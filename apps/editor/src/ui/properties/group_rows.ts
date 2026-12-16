@@ -134,7 +134,7 @@ function control(spec: Spec) {
 
 export type GroupRows = Record<string, KitField<HTMLInputElement | HTMLSelectElement>>;
 
-export function groupRows(commit: (name: string) => void) {
+export function groupRows(commit: (name: string, flip?: boolean) => void) {
     const root = make('div', 'properties');
     const rows: GroupRows = {};
     const section = (title: string, specs: Spec[], options?: { test: string }) => {
@@ -154,19 +154,38 @@ export function groupRows(commit: (name: string) => void) {
             section.body.append(row.element);
         }
         root.append(section);
-        return section.body;
+        return section;
     };
-    section('Position and size', position);
+    const geometry = section('Position and size', position);
     const matrix = button({
         label: 'Remove transform matrix',
         test: 'group.matrix',
         onClick: () => commit('matrix'),
     });
-    section('Transform', transform).prepend(matrix);
-    section('Arrange', arrange);
-    section('Fitting', fitting);
+    const turning = section('Transform', transform);
+    const horizontal = button({
+        label: 'Flip horizontal',
+        test: 'object.flip-x',
+        onClick: () => commit('scale-x', true),
+    });
+    const vertical = button({
+        label: 'Flip vertical',
+        test: 'object.flip-y',
+        onClick: () => commit('scale-y', true),
+    });
+    turning.body.prepend(matrix);
+    turning.body.append(horizontal, vertical);
+    const arrangement = section('Arrange', arrange);
+    const fit = section('Fitting', fitting);
     section('Effects', effects);
     section('Shadow', shadow, { test: 'group.shadow' });
     section('Glow', glow, { test: 'group.glow' });
-    return { root, rows, matrix };
+    function configure(group: boolean, hasMatrix: boolean) {
+        for (const section of [geometry, arrangement, fit]) section.hidden = !group;
+        for (const name of ['skew', 'skew-y', 'origin-x', 'origin-y'])
+            rows[name].element.hidden = !group;
+        matrix.hidden = !group || !hasMatrix;
+        horizontal.disabled = vertical.disabled = hasMatrix;
+    }
+    return { root, rows, configure };
 }

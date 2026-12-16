@@ -234,17 +234,21 @@ litryn_result litryn_live_create_with_files(litryn_allocator, litryn_u64 epoch,
  * refused. */
 unsigned litryn_live_file_problem(litryn_allocator, const char *path, const void *bytes,
                                   size_t length);
+/* The selected raster picture's pixels per inch along each shown axis, rounded
+ * down. No reading for vector art or an image without a materialized placement. */
+bool litryn_live_image_resolution(const litryn_publishing_view *, size_t image, uint32_t ppi[2]);
+
 /* How often the last good publication places the PNG or JPEG whose bytes have `digest`
  * (litryn_native_scene_image_uses), and its lowest effective resolution on a printing page
  * (UINT32_MAX when no placement prints). INVALID_ARGUMENT, outputs unchanged, when no publication
- * was composed from `revision` (none yet, or a newer source not composed). */
+ * was composed from `revision` and the current file generation. */
 litryn_result litryn_live_image_placed(const litryn_live_session *, litryn_u64 revision,
                                        const unsigned char digest[32], size_t *count,
                                        uint32_t *least);
 /* The face values the last good publication's text is drawn in, each once, ascending
  * (litryn_native_scene_face_uses): which instances of a variable face are in use. Replaces *out (a
  * vector of litryn_u64 in the session's allocator, or zero-filled) on success; INVALID_ARGUMENT,
- * *out unchanged, when no publication was composed from `revision`. */
+ * *out unchanged, when no publication was composed from `revision` and the current files. */
 litryn_result litryn_live_face_uses(const litryn_live_session *, litryn_u64 revision,
                                     litryn_vector *out);
 

@@ -1021,7 +1021,8 @@ static bool scene_facts_checks(const litryn_native_scene *scene,
  * stories' page chunks (by_page), cell for cell and region for region the ones read and
  * renumbered whole for `publication`, made from q. */
 static bool paged_equals_flat(const litryn_native_publication_request *q,
-                              const litryn_native_publication *publication, size_t stories)
+                              const litryn_native_publication *publication, size_t stories,
+                              bool ordered)
 {
     {
         litryn_native_publication_request bare = *q;
@@ -1066,6 +1067,11 @@ static bool paged_equals_flat(const litryn_native_publication_request *q,
               litryn_native_inspection_get(y.inspection, &yi, &yw) == LITRYN_OK &&
               xi.region_count == yi.region_count && xi.region_count &&
               xi.contributor_count == yi.contributor_count);
+        /* Both two-story fixtures place the regions without reading them. The
+         * ordinary text also has its cells in target order. A repeated input may
+         * need the general edit index even when its chunks are shared. */
+        CHECK(stories != 2 || xi.checked_regions == 0);
+        CHECK(!ordered || xv.checked_cells == 0);
         for (size_t i = 0; i < xi.region_count; ++i)
         {
             litryn_inspection_region a, b;
@@ -1090,26 +1096,34 @@ static bool paged_equals_flat(const litryn_native_publication_request *q,
     return true;
 }
 
-/* Pages of one story each, the second story's regions holding command components numbered after
+/* Two stories on separate pages or one shared page, the second story's components numbered after
  * the first story's: the placed chunks take the story's component, target, line and cluster
  * bases. */
-static bool paged_story_bases(litryn_font_opentype *fonts)
+static bool paged_story_bases(litryn_font_opentype *fonts, bool together, bool plain)
 {
-    const char *source =
+    char source[1024];
+    const int written = snprintf(
+        source, sizeof(source),
         "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
         "\\document(style:basic)\n"
         "\\page(p1,width:6in,height:8in){\n"
         "  \\frame(fa,x:1in,y:1in,width:3in,height:2in)\n"
+        "%s"
+        "  \\frame(fb,x:1in,y:4in,width:3in,height:2in)\n"
         "}\n"
-        "\\page(p2,width:6in,height:8in){\n"
-        "  \\frame(fb,x:1in,y:1in,width:3in,height:2in)\n"
-        "}\n"
-        "\\story(a,through:[fa]){A \\letter and \\echo{forwarded} words}\n"
-        "\\story(b,through:[fb]){B \\echo{more} \\letter and \\repeat{twice} words}\n"
+        "%s"
         "\\command(letter){ return doc.text('C') }\n"
         "\\command(echo, takes: inline){ return doc.forward(body) }\n"
         "\\command(repeat, takes: inline){ return "
-        "doc.content({doc.forward(body),doc.forward(body)}) }\n";
+        "doc.content({doc.forward(body),doc.forward(body)}) }\n",
+        together ? ""
+                 : "}\n"
+                   "\\page(p2,width:6in,height:8in){\n",
+        plain ? "\\story(a,through:[fa]){Some words}\n"
+                "\\story(b,through:[fb]){More words}\n"
+              : "\\story(a,through:[fa]){A \\letter and \\echo{forwarded} words}\n"
+                "\\story(b,through:[fb]){B \\echo{more} \\letter and \\repeat{twice} words}\n");
+    CHECK(written > 0 && (size_t)written < sizeof(source));
     fixture f;
     CHECK(create(&f, source, 0));
     litryn_publishing_report graph;
@@ -1136,8 +1150,9 @@ static bool paged_story_bases(litryn_font_opentype *fonts)
     CHECK(litryn_native_scene_get(litryn_native_publication_scene(publication), &view) ==
               LITRYN_OK &&
           litryn_native_inspection_get(view.inspection, &inspection, &work) == LITRYN_OK &&
-          inspection.component_count > 2 && inspection.contributor_count && inspection.pages == 2);
-    CHECK(paged_equals_flat(&q, publication, 2));
+          (plain || (inspection.component_count > 2 && inspection.contributor_count)) &&
+          inspection.pages == (together ? 1u : 2u));
+    CHECK(paged_equals_flat(&q, publication, 2, plain));
     litryn_native_publication_destroy(publication);
     litryn_publishing_report_destroy(&graph);
     destroy(&f);
@@ -1179,7 +1194,7 @@ static bool publication_producer_checks(const fixture *f, const litryn_publishin
     }
     CHECK(created == LITRYN_OK);
     const size_t sites = memory.attempts;
-    CHECK(paged_equals_flat(&q, publication, 4));
+    CHECK(paged_equals_flat(&q, publication, 4, false));
     CHECK(report.completed == 4 && !report.document.result &&
           report.peak_bytes >= report.live_bytes && report.peak_bytes < q.storage_bytes &&
           report.document_remaining.flow.logical_bytes < q.document.limits.flow.logical_bytes &&

@@ -481,6 +481,95 @@ try {
     assert.equal(current.source, threaded);
     await command('redo');
     assert.equal(current.source, deleted);
+    // Object style is one page-tree field. Preserve a non-ASCII prefix, stray
+    // punctuation in comments, the subject and all the spacing around the name.
+    {
+        const long = 'a'.repeat(1200);
+        const leaf = [
+            '\ufeff-- æøå, style: thin)',
+            '\\style(thin, fill: red)',
+            '\\style(' + long + ', fill: blue)',
+            '\\style(prose, font-size: 15pt)',
+            '\\page(p, width: 8in, height: 10in){',
+            '  \\frame(note, x: 1in, -- style: prose, )',
+            '    y: 1in, width: 2in, height: 2in, style : thin  ){Text}',
+            '  \\rectangle(x: 4in, y: 1in, width: 1in, height: 1in)',
+            '}',
+            '',
+        ].join('\r\n');
+        current = await post('open', {
+            sequence: String(BigInt(current.highWater) + 1n),
+            bytes: Buffer.from(leaf).toString('base64'),
+            name: 'Leaf.litryn',
+        });
+        const own = async (row) => {
+            const graph = (await post('publishing-state')).publishing;
+            assert.equal(graph.outcome, 0);
+            return graph.styles[graph.nodes[row].ownStyle]?.id;
+        };
+        const apply = (id, value) =>
+            command('page-tree', { action: 'set', ids: [id], field: 'style', value });
+        const bytes = () => Buffer.from(current.source, 'base64').toString();
+        assert.equal(await own(0), 'thin');
+        for (const value of ['missing', 'prose', 'my_box', '_box', 'box-']) {
+            const before = current.revision;
+            assert.notEqual((await apply('note', value)).status, 0);
+            assert.equal(current.revision, before);
+            assert.equal(bytes(), leaf);
+            assert.equal(current.steps, 0);
+        }
+        await apply('note', long);
+        assert.equal(bytes(), leaf.replace('style : thin', 'style : ' + long));
+        assert.equal(await own(0), long);
+        await command('undo');
+        assert.equal(bytes(), leaf);
+        await apply('note', null);
+        assert.equal(await own(0), undefined);
+        assert.equal(bytes(), leaf.replace(', style : thin', ''));
+        await command('undo');
+        assert.equal(bytes(), leaf);
+        await apply('#1', long);
+        assert.equal(await own(1), long);
+        assert.equal(bytes(), leaf.replace('rectangle(', 'rectangle(style: ' + long + ', '));
+        await command('undo');
+        assert.equal(bytes(), leaf);
+        // A bare group and a bare artwork use take their first option in
+        // parentheses. Clearing it restores the exact call, including its body.
+        const drawing = [
+            '\\style(faint, opacity: 60%)',
+            '\\style(around, wrap: bounds)',
+            '\\artwork(badge){\\ellipse(width: 1in, height: 1in, fill: blue)}',
+            '\\page(p, width: 5in, height: 6in){',
+            '  \\group{\\rectangle(width: 1in, height: 1in, fill: red)}',
+            '  \\badge',
+            '}',
+            '',
+        ].join('\n');
+        current = await post('open', {
+            sequence: String(BigInt(current.highWater) + 1n),
+            bytes: Buffer.from(drawing).toString('base64'),
+            name: 'Drawing.litryn',
+        });
+        const rows = (await post('publishing-state')).publishing.nodes;
+        for (const [kind, call, style] of [
+            ['group', 'group', 'faint'],
+            ['instance', 'badge', 'around'],
+        ]) {
+            const row = rows.findIndex((node) => node.kind === kind);
+            assert(row >= 0);
+            const id = '#' + row;
+            await apply(id, style);
+            const after = drawing.replace('\\' + call, '\\' + call + '(style: ' + style + ')');
+            assert.equal(bytes(), after);
+            assert.equal(await own(row), style);
+            await apply(id, null);
+            assert.equal(bytes(), drawing);
+            await command('undo');
+            assert.equal(bytes(), after);
+            await command('undo');
+            assert.equal(bytes(), drawing);
+        }
+    }
     const named = source.replace('\\page(', '\\style(body,font-size:18pt)\n\\page(');
     // A `for:` style with no name is edited by its `#N` id: the graph says what it selects.
     const headings = await fs.readFile('examples/headings.litryn', 'utf8');
@@ -729,6 +818,22 @@ try {
         assert.equal(host.snapshot().source, previous.source);
         assert.equal(host.snapshot().highWater, previous.highWater);
     }
+    // Relative leading stays relative to each paragraph's own font size.
+    const spacing = {
+        style: 'body',
+        field: 'leading',
+        inherit: false,
+        value: { numerator: '9', denominator: '5' },
+        unit: 'em',
+    };
+    await command('style-paragraph', spacing);
+    assert.equal(current.status, 0);
+    assert.equal(current.projection, named.replace('\\style(body,', '\\style(body,leading:1.8em,'));
+    await command('style-paragraph', spacing);
+    assert.equal(current.status, 0);
+    assert.equal(current.committed, false);
+    await command('undo');
+    assert.equal(current.source, beforeStyle);
     // Typed in inches, so written in them.
     await command('style-paragraph', {
         style: 'body',
@@ -753,6 +858,8 @@ try {
     assert.equal(current.source, beforeStyle);
     for (const invalid of [
         { field: 'unknown', inherit: false, value: inch(1) },
+        { field: 'space-before', inherit: false, value: inch(1), unit: 'em' },
+        { field: 'leading', inherit: true, unit: 'em' },
         { field: 'leading', inherit: 0, value: inch(1) },
         { field: 'composer', inherit: false, composer: 'other' },
         { field: 'leading', inherit: true, value: inch(1) },
@@ -2118,12 +2225,13 @@ try {
     const imageCreated = current;
     // Recovery reads every file the session holds with its path: the acquired image is the file
     // at the path its image names, and reopening the source with that file restores it exactly.
-    const file = `images/${image.digest.slice(0, 16)}.png`;
+    const file = `images/${image.digest}.png`;
     assert(Buffer.from(imageCreated.source, 'base64').includes(file));
     const recovery = await post('recovery-files');
     assert.deepEqual(recovery.recoveryFiles, [{ path: file, bytes: png.toString('base64') }]);
     const imageGraph = (await post('publishing-state')).publishing;
     assert.equal(imageGraph.images[0].digest, image.digest);
+    assert.deepEqual(imageGraph.images[0].ppi, [2, 2]);
     assert.deepEqual(imageGraph.images[0].lengths.slice(2), [
         { ...inch(4), negative: false },
         null,
@@ -2158,6 +2266,30 @@ try {
     };
     let { state, row, key: imageKey } = await imageState();
     assert.equal(row.id, '');
+    // A description belongs to one placement. Decorative and unlabelled are distinct.
+    const alt = (value) =>
+        command('page-tree', { action: 'set', ids: [imageKey], field: 'alt', value });
+    const unlabeled = current.source;
+    const label = 'A "quay" -- Ø \\ a\npier';
+    assert(!Object.hasOwn(row, 'alt'));
+    await alt(label);
+    assert.equal(current.status, 0);
+    assert(current.committed);
+    assert.equal((await imageState()).row.alt, label);
+    const described = current.source;
+    await alt(label);
+    assert.equal(current.status, 0);
+    assert(!current.committed);
+    await alt('');
+    assert.equal((await imageState()).row.alt, '');
+    const decorative = current.source;
+    await alt(null);
+    assert(!Object.hasOwn((await imageState()).row, 'alt'));
+    assert.equal(current.source, unlabeled);
+    for (const before of [decorative, described, unlabeled]) {
+        await command('undo');
+        assert.equal(current.source, before);
+    }
     // Fit once needs a group fitting the image in proportion: none does, so nothing changes.
     const unfitted = current.source;
     const refusedOnce = await command('image-edit', { operation: 'fit-once', imageId: imageKey });
@@ -2422,6 +2554,35 @@ try {
         );
         for (const key of [...kept, 'highWater'])
             assert.deepEqual(host.snapshot()[key], before[key], key);
+    }
+    // One 8 by 6 file, three placements. A clip keeps the full picture's scale.
+    // The stretch acts along the picture's own axes even when the group turns.
+    {
+        const picture = `\\image("${file}", width: 1in)`;
+        const bytes = `\\page(sheet, width: 6in, height: 9in){
+            ${picture}
+            \\group(width: 0.5in, height: 0.5in, clip: bounds){${picture}}
+            \\group(width: 2in, height: 3in, fit: stretch, rotation: 90deg){${picture}}
+        }`;
+        const before = host.snapshot();
+        current = await post('open', {
+            ...openBase,
+            document: before.document,
+            revision: before.revision,
+            sequence: String(BigInt(before.highWater) + 1n),
+            bytes: Buffer.from(bytes).toString('base64'),
+            assets: recovery.recoveryFiles,
+        });
+        assert.equal(current.status, 0);
+        const { images } = (await post('publishing-state')).publishing;
+        assert.deepEqual(
+            images.map((row) => row.ppi),
+            [
+                [8, 8],
+                [8, 8],
+                [4, 2],
+            ],
+        );
     }
     // Open followed by the file's supply: the composition Open with files must equal.
     let suppliedFacts;

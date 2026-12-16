@@ -8,8 +8,8 @@ import type { createLayersPanel } from './layers_panel';
 import { mountOutline } from './outline_mount';
 import { restoredTarget, type Restored } from './edits/history_object';
 import { showAdded, showRestored, watchChoice } from './ui/canvas/show_object';
-import { duplicateObject } from './edits/duplicate_object';
-import { drawnFrame, objectByKey, type CanvasObject } from './edits/object_change';
+import { listenToPageObjects } from './commands/page_objects';
+import { drawnFrame, objectByKey, followObject, type CanvasObject } from './edits/object_change';
 import { inTextOutline } from './ui/canvas/in_text_handles';
 import { createCanvasOverlay, type CanvasContext, type CanvasTool } from './ui/canvas/overlay';
 import { $, attribute, hide } from './dom';
@@ -20,18 +20,14 @@ import { clearDrafts, formFields } from './ui/kit/form_draft';
 import type { EditorPorts } from './editor_ports';
 import { loadProblemTexts, problemName } from './core/problem_names';
 import { problemItems } from './ui/dialogs/export_problems';
-import { objectSubject, rowsSubject } from './core/selection';
+import { objectSubject } from './core/selection';
 import { currentTextObjects } from './core/text_objects_reading';
 import type { PublishingState, PublishingChange, ProofRequest } from './protocol';
-import { objectStyleChanges } from './edits/heading_source';
-import { nameableStyle } from './edits/styles';
 import { onChange } from './state/store';
 import { inTextCommands } from './edits/in_text_commands';
 import type { PageAction } from './state/events';
 import {
-    deletedKey,
     frameTextStates,
-    declaredArtwork,
     signedInches,
     inches,
     objectKey,
@@ -100,15 +96,11 @@ export function createPublishing(
     // object is hidden or locked, and there is nothing to draw.
     let layers: ReturnType<typeof createLayersPanel> | null = null;
     let loadingLayers: Promise<void> | null = null;
-    ports.events.on('image-change', (change) => (change ? followWrap(change) : (follow = null)));
+    ports.events.on('object-change', (change) => (change ? followWrap(change) : (follow = null)));
     ports.events.on('image-replace', (asked) => void replaceImage(asked));
-    const early = ports.events.on('object-action', (verb) => {
-        void loadLayers().then(() => ports.events.emit('object-action', verb));
-    });
     const layersPart = () => loadPart(() => import('./layers_panel'));
     const loadLayers = () =>
         (loadingLayers ??= layersPart().then(({ createLayersPanel }) => {
-            early();
             layers = createLayersPanel({
                 graph: () => graph,
                 page: () => selectedPage,
@@ -123,7 +115,7 @@ export function createPublishing(
                     selectedObject = id && !layers?.blocked(id) ? id : '';
                     const subject = selectedRows ? layerSubject() : null;
                     ports.showObject(subject, true);
-                    if (subject?.group) {
+                    if (subject?.key || subject?.decoration !== undefined) {
                         openProperties();
                         ports.events.emit('show-dock', 'properties');
                     }
@@ -146,8 +138,8 @@ export function createPublishing(
                 },
                 length: signedInches,
                 source: (start, length) => ports.view.state.doc.sliceString(start, start + length),
-                events: ports.events,
             });
+            if (!selectedRows && frameMode) layers.chooseCanvas(selectedObject);
             layers.render();
             part.inert = false;
         }));
@@ -174,12 +166,12 @@ export function createPublishing(
     let selectedObject = '';
     let selectedRows: readonly string[] | null = null;
     function layerSubject() {
-        const rows = selectedRows;
-        if (!rows || !graph || graph.outcome !== 0 || !layers?.matches(rows)) return null;
-        return rowsSubject(graph, selectedObject, readPublication, selectedPage, rows);
+        return selectedRows && layers
+            ? layers.subject(selectedRows, selectedObject, readPublication)
+            : null;
     }
-    // An id-less image a wrapping crop or fit moves from `#N` to `#N+1` (followWrap).
-    let follow: { from: string; to: string; digest: string } | null = null;
+    // A group inserted around a leaf moves it from `#N` to `#N+1` (followWrap).
+    let follow: ReturnType<typeof followObject> = null;
     let selectedShape = '';
     let selectedOrdinals = '';
     let revealNode: number | null = null;
@@ -514,7 +506,7 @@ export function createPublishing(
                     return;
                 }
                 choice.value = report.id;
-                frameChoices();
+                if (graph?.outcome === 0) sync();
                 void composer.request();
                 choice.focus();
             });
@@ -714,7 +706,7 @@ export function createPublishing(
                         }
                         if (story) {
                             choice.value = story.id;
-                            frameChoices();
+                            if (graph?.outcome === 0) sync();
                             void composer.request();
                             choice.focus();
                         } else {
@@ -836,33 +828,6 @@ export function createPublishing(
             { paginate: graph?.flows[flow.failed]?.id ?? '' },
         );
     }
-    function frameChoices() {
-        const add = (select: HTMLSelectElement, value: string, label = value) => {
-            const option = document.createElement('option');
-            option.value = value;
-            option.textContent = label;
-            select.append(option);
-        };
-        const objectStyle = $<HTMLSelectElement>('object-style');
-        const objectNamed = objectStyle.value;
-        objectStyle.replaceChildren();
-        add(objectStyle, '', 'None');
-        for (const named of graph?.outcome === 0 ? graph.styles : [])
-            if (nameableStyle(named.id)) add(objectStyle, named.id);
-        objectStyle.value = objectNamed;
-        if (objectStyle.selectedIndex < 0) objectStyle.value = '';
-        // The mask tool's artworks (LANGUAGE §10); None takes a mask away.
-        const mask = $<HTMLSelectElement>('object-mask');
-        const masked = mask.value;
-        mask.replaceChildren();
-        add(mask, '', 'None');
-        for (const owner of graph?.outcome === 0 ? graph.owners : [])
-            if (owner.kind === 'artwork' && declaredArtwork(owner.id)) add(mask, owner.id);
-        mask.value = masked;
-        if (mask.selectedIndex < 0) mask.value = '';
-        if (!graph || graph.outcome !== 0) return;
-        sync();
-    }
     // Properties' Composition section reads the document's settings while it shows. Both
     // readings take the session's one query slot: the graph's goes first, since the canvas and
     // Layers act on it, the composition's waits for the slot, and a reading of a new revision is
@@ -926,10 +891,16 @@ export function createPublishing(
             // An object with no id is `#N` of one revision: once the tree changes shape, N may
             // name another object, so that selection is dropped.
             const shape = treeShape(graph);
+            const moved = graph && follow?.(graph, captured);
+            if (follow && captured !== follow.fromKey) follow = null;
             if (shape !== selectedShape) {
-                const moved = followed(graph);
-                const keep = (held: string) => (moved && held === moved.from ? moved.to : '');
-                if (selectedObject.startsWith('#')) selectedObject = keep(selectedObject);
+                if (moved && selectedObject === moved.from) {
+                    selectedObject = moved.to;
+                    // Retire old ordinals before selecting the child in its new group.
+                    layers?.render();
+                    layers?.chooseCanvas(moved.to);
+                    if (selectedRows) selectedRows = [moved.to];
+                } else if (selectedObject.startsWith('#')) selectedObject = '';
             }
             selectedShape = shape;
             // An id-less frame, page or paginate is `@frameN`, `@pageN` or `@paginateN` (its text
@@ -957,7 +928,7 @@ export function createPublishing(
             );
             if (graph.outcome === 0) {
                 text('publishing-query-error', '');
-                frameChoices();
+                if (graph?.outcome === 0) sync();
                 await composer.request();
                 void followRestored();
             } else {
@@ -1059,6 +1030,7 @@ export function createPublishing(
         selectedObject = objectKey(frame);
         ports.showObject(objectSubject(graph, selectedObject, readPublication), true);
         selectedPage = graph.pages[frame.page].id;
+        layers?.chooseCanvas(selectedObject);
         if (open) {
             // Closed and hidden at once (its toggle event, which hides it too, comes a task later).
             Object.assign($('publication-advanced'), { open: false, hidden: true });
@@ -1071,7 +1043,7 @@ export function createPublishing(
         const story = graph.stories[frame.story];
         if (choice.value !== story.id) {
             choice.value = story.id;
-            frameChoices();
+            if (graph?.outcome === 0) sync();
         }
         workspace();
     }
@@ -1133,8 +1105,7 @@ export function createPublishing(
         action: (action, object) => {
             selectedObject = objectKey(object);
             if (action === 'thread') beginThread(object);
-            else if (action === 'delete') void ports.commands.run('object.delete');
-            else void objectAction(action);
+            else void ports.commands.run('object.delete');
         },
         report: (message, captured) => {
             if (captured.document === ports.current?.document)
@@ -1251,31 +1222,12 @@ export function createPublishing(
         true,
     );
     choice.addEventListener('change', () => {
-        frameChoices();
         sync();
         void composer.request();
     });
-    // A crop or fit that wraps an image with no id puts its new group just before it in the tree,
-    // so its `#N` becomes `#N+1`: that one image stays chosen, checked against the new graph.
     function followWrap(change: PublishingChange) {
-        follow = null;
-        if (change.kind !== 'image-edit' || !change.imageId.startsWith('#') || !graph) return;
-        const image = graph.images.find((row) => objectKey(row) === change.imageId);
-        if (!image || image.group !== null) return;
-        const boxed = image.parent !== null && !!graph.nodes[image.parent]?.values?.box;
-        if (
-            change.operation === 'crop' ||
-            (change.operation === 'fit' && change.fit !== 'none' && !boxed)
-        )
-            follow = { from: change.imageId, to: `#${image.node + 1}`, digest: image.digest };
-    }
-    function followed(next: PublishingState | null) {
-        const held = follow;
-        follow = null;
-        const image = held && next?.images.find((row) => objectKey(row) === held.to);
-        return image && image.digest === held!.digest && image.parent === image.node - 1
-            ? held
-            : null;
+        const live = ports.current;
+        follow = live && graph && key === sourceKey() ? followObject(graph, change, live) : null;
     }
     async function movePage(unit: string, direction: string) {
         sync();
@@ -1313,7 +1265,6 @@ export function createPublishing(
             void read();
         }
     }
-    let objectStyleOf = '';
     function selected() {
         return graph && selectedObject ? objectByKey(graph, selectedObject) : undefined;
     }
@@ -1429,7 +1380,7 @@ export function createPublishing(
                 const preview = ports.frame.contentWindow?.litrynPreview;
                 if (preview?.focusStory(preview.publication, added[0].id)) {
                     choice.value = added[0].id;
-                    frameChoices();
+                    if (graph?.outcome === 0) sync();
                 }
             }
         }
@@ -1451,7 +1402,7 @@ export function createPublishing(
             followedStory = caretStory;
             if (caret && choice.value !== caret) {
                 choice.value = caret;
-                frameChoices();
+                if (graph?.outcome === 0) sync();
             }
         }
         void composer.request();
@@ -1473,22 +1424,6 @@ export function createPublishing(
         for (const section of panel.querySelectorAll<HTMLElement>('[data-context]'))
             hide(section, !advanced && !section.dataset.context!.split(' ').includes(scope));
         composer.show(storyShown);
-        hide($('object-actions'), !object || !frameMode);
-        if (graph && object && object.node !== null && objectStyleOf !== selectedObject) {
-            // A newly selected object's own `style:`, as its call writes it.
-            objectStyleOf = selectedObject;
-            const reveal = graph.nodes[object.node].reveal;
-            const header = ports.view.state.doc
-                .sliceString(reveal.start, reveal.start + reveal.length)
-                .split('{')[0];
-            const own =
-                /[(,]\s*style\s*:\s*([A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*(?:\.[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)?)/.exec(
-                    header,
-                )?.[1] ?? '';
-            const choice = $<HTMLSelectElement>('object-style');
-            choice.value = own;
-            if (choice.selectedIndex < 0) choice.value = '';
-        }
         hide(relationships, relationshipsHidden());
         for (const name of ['frame', 'image', 'rectangle', 'ellipse', 'line', 'crop'])
             attribute($('tool-' + name), 'aria-pressed', String(frameMode && tool === name));
@@ -1705,51 +1640,25 @@ export function createPublishing(
                 text('publishing-canvas-error', shown(error));
         }
     }
-    ports.events.on('delete-objects', ({ action: subject, done }) => {
-        const current = ports.store.get().selection.subject;
-        if (
-            !graph ||
-            subject !== current ||
-            key !== sourceKey() ||
-            readPublication !== publicationKey() ||
-            subject.publication !== readPublication
-        )
-            return done(say('editor.not-current'));
-        const object = selected();
-        const removed = subject.rows
-            ? layers?.remove(subject.rows)
-            : object && subject.key === selectedObject && !layers?.blocked(selectedObject)
-              ? workspaceChange({
-                    kind: 'page-tree',
-                    action: 'delete',
-                    ids: [deletedKey(graph, object)],
-                })
-              : null;
-        if (!removed) return done(say('publishing.choose-object'));
-        void removed.then((ok) => {
-            if (ok && ports.store.get().selection.subject === subject) {
-                selectedObject = '';
-                selectedRows = null;
-                ports.showObject(null);
-                workspace();
-            }
-            done(ok ? '' : say('publishing.choose-object'));
-        });
-    });
-    async function objectAction(action: 'duplicate' | 'front' | 'back') {
-        const object = selected();
-        if (!object || !graph) return;
-        const change: PublishingChange | string =
-            action === 'duplicate'
-                ? duplicateObject(graph, object)
-                : { kind: 'page-tree', action, ids: [objectKey(object)] };
-        if (typeof change === 'string') return text('publishing-canvas-error', change);
-        if (await workspaceChange(change)) {
-            // Front and back renumber the tree: an object with no id is not followed.
-            if (action !== 'duplicate' && selectedObject.startsWith('#')) selectedObject = '';
+    listenToPageObjects(ports.events, {
+        subject: () => ports.store.get().selection.subject,
+        graph: () => (key === sourceKey() && readPublication === publicationKey() ? graph : null),
+        publication: publicationKey,
+        page: () => selectedPage,
+        object: (id) => (id === selectedObject && !layers?.blocked(id) ? selected() : undefined),
+        change: workspaceChange,
+        clear() {
+            selectedObject = '';
+            selectedRows = null;
+            ports.showObject(null);
             workspace();
-        }
-    }
+        },
+        remove: (rows) => layers?.remove(rows),
+        layers: async () => {
+            await loadLayers();
+            return layers!;
+        },
+    });
     for (const name of ['frame', 'rectangle', 'ellipse', 'line'] as const)
         $('tool-' + name).addEventListener('click', () => {
             threadAfter = '';
@@ -1795,8 +1704,6 @@ export function createPublishing(
             })
             .catch((error) => text('publishing-canvas-error', shown(error)));
     });
-    for (const action of ['duplicate', 'front', 'back'] as const)
-        $('object-' + action).addEventListener('click', () => void objectAction(action));
     // A designed page, after the last declaration, on the selected page's paper: '' or why not.
     /** What the canvas said when a page verb changed nothing, else `key`'s message. */
     const refusedWith = (key: 'publishing.page-not-added' | 'publishing.page-not-deleted') =>
@@ -1865,51 +1772,6 @@ export function createPublishing(
         });
         $('export-close').addEventListener('click', () => dialog.close());
     }
-    // The selected object's own `style:` (LANGUAGE §6), written in its call as one Source
-    // change and one Undo step; Edit Style shows that style.
-    $('object-style-apply').addEventListener('click', () => {
-        text('publishing-action-error', '');
-        try {
-            const object = selected();
-            const value = $<HTMLSelectElement>('object-style').value;
-            if (!graph || !object || object.node === null)
-                throw refusal('publishing.choose-object');
-            if (ports.busy || ports.pending.length) throw busy();
-            if (key !== sourceKey() || (value && !graph.styles.some((s) => s.id === value)))
-                throw changed();
-            const reveal = graph.nodes[object.node].reveal;
-            const changes = objectStyleChanges(
-                ports.view.state.doc.toString(),
-                reveal.start,
-                value,
-            );
-            if (changes.length) ports.view.dispatch({ changes, userEvent: 'input.style' });
-        } catch (error) {
-            text('publishing-action-error', shown(error));
-        }
-    });
-    $('object-mask-apply').addEventListener('click', () => {
-        // The mask tool (LANGUAGE §10): one page tree action, one Undo step.
-        const object = selected();
-        const artwork = $<HTMLSelectElement>('object-mask').value;
-        if (!object || !graph) return;
-        text('publishing-action-error', '');
-        void (async () => {
-            const done = await workspaceChange(
-                artwork
-                    ? { kind: 'page-tree', action: 'mask', ids: [objectKey(object)], name: artwork }
-                    : { kind: 'page-tree', action: 'mask', ids: [objectKey(object)], value: null },
-            );
-            // A new group renumbers the tree: an object with no id is not followed.
-            if (done && selectedObject.startsWith('#')) selectedObject = '';
-            workspace();
-        })();
-    });
-    $('object-style-edit').addEventListener('click', () => {
-        const value = $<HTMLSelectElement>('object-style').value;
-        void ports.commands.run('style.edit', value);
-    });
-
     function show(story: string | null) {
         sync();
         const captured = ports.current,

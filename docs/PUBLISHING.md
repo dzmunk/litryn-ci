@@ -450,11 +450,16 @@ a stale revision with a stated reason.
 | Reparent | To the end of a group or the body within one body: bytes kept between neutral groups, coordinates moved by an exact translation, else a group gains a `matrix:` and a leaf refuses |
 | Rename | A frame's id with the `through:` entry naming it; a group, image or shape has none and refuses as derived |
 | Move | One exact delta in the parent's coordinates to each selected object's `x` and `y` (a group's own when it has an effect); one invalid member refuses all |
+| Object style | A frame, graphic, image, group or artwork use takes a named style. Only its own name is replaced, and clearing removes its binding and separator. A new binding follows the subject. The editor checks the proposal resolves before committing. |
 | Delete | The selected subtrees and their `through:` entries; story text stays, unplaced if no frame remains |
 
 Also refused: a group with its member, a noncontiguous Group, moving into one's own subtree, a target on
 another page, occurrence or body, and derived rows (a paginate's text, decorations and their text).
-Duplicate copies one shape or image without an id, a frame with a fresh one; groups are not duplicated.
+Duplicate copies one shape or image without an id, or a frame with a fresh one. A picture keeps
+its file, pin, PDF page and box, wrap, description and other options. Only its position changes.
+A fit or crop window holding just that picture stays with the original. Its copy follows the
+window, using the picture's own coordinates. This is refused if the window sits in an arrangement
+or carries a document layer that the new sibling would lose. Groups are not duplicated.
 Id-less rows are listed by kind (`Group`, `Image river.png`, `Rectangle`, …) as `#N`, their workspace
 state dropped when nodes are added, removed or restacked. A comment beside a node is the parent's
 trivia and stays; one inside a moved or deleted declaration goes with it; Ungroup refuses a comment in
@@ -593,7 +598,14 @@ the original, LANGUAGE §10). Every drawn shape and boolean takes a stroke, and 
   T(−origin) · local`. `rotation`, `scale`, `skew` and `origin` take what
   [LANGUAGE](LANGUAGE.md#group) admits: `rotation` counter-clockwise, a negative `scale` reflecting
   through the origin, `origin` authored (never following a selection or bounds; a gesture writes the
-  origin it used). `K = (1 −tan(skew); 0 1)` on the y-down page, a positive skew leaning verticals right, or `(x:, y:)` with
+  origin it used).
+  For a single page frame, shape or image, Properties creates a group or uses its single-child
+  parent. The first rotation or scale writes a fixed origin at the center of the group's explicit
+  box, otherwise the center of the child's local bounds. A line uses both ends, a path its outline,
+  an image its placed size. A frame sized by its text, set along a path or placed in an area needs
+  an explicit reference box or pivot for this operation. A written origin always stands. Existing
+  rotation, scale or skew without one keeps the zero origin. Opacity alone needs no pivot.
+  `K = (1 −tan(skew); 0 1)` on the y-down page, a positive skew leaning verticals right, or `(x:, y:)` with
   `K = (1 −tan(x); −tan(y) 1)`; each tangent taken once from the exact sine and cosine in Q31.32. No
   skew is exactly `R · S`. Properties shows **Skew X** and **Skew Y** in degrees. An edit preserves the other
   axis, writing both angles when Y is nonzero and X alone otherwise. Clearing both removes `skew:`.
@@ -1413,7 +1425,10 @@ the paragraph-local edit again.
   references the last capture's chunk; staging takes references before commitment and a failed build
   releases exactly those. Indexes are assembled from page chunks checked by summary, page box, line
   boxes and seams; a segment may stand for a range of a chunk, and a display page may be up to eight
-  pieces of older pages. With several stories a page is identical when every story's records there
+  pieces of older pages. On a shared page, a story whose lines stay together in their original
+  order contributes its editing and inspection chunks with new bases. This includes a body
+  beside a header or footer. Interleaved or reordered lines are read and renumbered individually.
+  With several stories a page is identical when every story's records there
   came from the same page of the last publication and its lines are the same stories' in the same
   paint order.
 - **Page count changes** keep every story's last result as a source, take retained units for every
@@ -1979,7 +1994,9 @@ changing only unequal values. The live session stages a file with its mutation, 
 placement before the journal reservation; there is no bound on pixels, sides, memory or size (an
 allocation failure is 3217, size arithmetic checked), nothing external is fetched, and resources stay
 until document replacement so Undo can restore references. The bytes become a project file at
-`images/` plus the digest's first 16 hexadecimal digits and the format's extension. Receipts include
+`images/` plus all 64 lowercase hexadecimal digits of the SHA-256 digest and the format's extension.
+A placement reuses a file the document already names for those bytes. If another file occupies
+the new path, the placement fails before the edit and leaves that file intact. Receipts include
 every byte; identical replay reacquires nothing, a changed payload refuses, and acquisition never grants
 trust. The editor's image tool and a supply refuse a file naming its problem (`refusal_problem`); a
 missing file is supplied by path under **File → Dependencies**, with no revision or history step.

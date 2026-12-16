@@ -41,10 +41,58 @@ test('digits match the key, not the character Shift makes', () => {
     assert.equal(run(press('&', 'Digit1', ['Ctrl', 'Alt'])), null, 'AltGr character on the key');
 });
 
-test('punctuation matches the printed character', () => {
-    assert.equal(run(press('.', 'Period', ['Ctrl'])), 'format.superscript');
-    assert.equal(run(press(',', 'Comma', ['Ctrl'])), 'format.subscript');
-    assert.equal(run(press('>', 'Period', ['Ctrl', 'Shift'])), null);
+test('Equal and shifted Equal take text up or down only in text', () => {
+    assert.equal(run(press('=', 'Equal', ['Ctrl'])), 'format.subscript');
+    assert.equal(run(press('+', 'Equal', ['Ctrl', 'Shift'])), 'format.superscript');
+    assert.equal(run(press('=', 'Equal', ['Ctrl', 'Shift'])), 'format.superscript');
+    assert.equal(run(press('=', 'Digit0', ['Ctrl', 'Shift'])), 'format.subscript');
+    assert.equal(run(press('=', 'Equal', ['Ctrl']), 'field'), null);
+    assert.equal(run(press('+', 'Equal', ['Ctrl', 'Shift']), 'object'), null);
+});
+
+test('object commands keep the text and field shortcuts separate', () => {
+    for (const [key, code, shift, command] of [
+        ['[', 'BracketLeft', false, 'object-menu.backward'],
+        [']', 'BracketRight', false, 'object-menu.forward'],
+        ['{', 'BracketLeft', true, 'object-menu.back'],
+        ['}', 'BracketRight', true, 'object-menu.front'],
+        ['G', 'KeyG', true, 'object-menu.ungroup'],
+        ['g', 'KeyG', false, 'object-menu.group'],
+        ['d', 'KeyD', false, 'object.duplicate'],
+    ] as const) {
+        const stroke = press(key, code, shift ? ['Ctrl', 'Shift'] : ['Ctrl']);
+        assert.equal(run(stroke, 'object'), command);
+        assert.equal(run(stroke, 'field'), null);
+        assert.notEqual(run(stroke, 'text'), command);
+    }
+    assert.equal(run(press('[', 'Digit8', ['Ctrl', 'Alt']), 'object'), null);
+});
+
+test('alignment takes a shortcut only when editing text', () => {
+    for (const [letter, mode] of [
+        ['l', 'start'],
+        ['e', 'center'],
+        ['r', 'end'],
+        ['j', 'justify'],
+    ] as const) {
+        const stroke = press(letter, 'Key' + letter.toUpperCase(), ['Ctrl']);
+        assert.equal(run(stroke), 'type.align-' + mode);
+        assert.equal(run(stroke, 'field'), null);
+        assert.equal(run(stroke, 'object'), null);
+    }
+});
+
+test('line spacing is a text command on the digit keys', () => {
+    for (const [key, mode] of [
+        ['1', 'single'],
+        ['5', 'one-half'],
+        ['2', 'double'],
+    ]) {
+        const stroke = press(key, 'Digit' + key, ['Ctrl']);
+        assert.equal(run(stroke), 'type.' + mode);
+        assert.equal(run(stroke, 'field'), null);
+        assert.equal(run(stroke, 'object'), null);
+    }
 });
 
 test('letters on a non-Latin layout fall back to the physical key', () => {
@@ -91,11 +139,11 @@ test('every binding parses and no two bindings of a scope share a chord', () => 
     assert.throws(() => parseChord('Hyper+X'));
 });
 
-test('the source pane and the canvas zoom take the backquote key and the browsers’ zoom keys', () => {
+test('the backquote toggles Source and zero fits the page or sets actual size', () => {
     assert.equal(run(press('`', 'Backquote', ['Ctrl'])), 'view.source-pane');
     assert.equal(run(press('ö', 'Backquote', ['Ctrl'])), 'view.source-pane', 'by the physical key');
     assert.equal(run(press('`', 'Backquote', ['Meta'])), null, '⌘` stays the system’s');
-    assert.equal(run(press('=', 'Equal', ['Ctrl'])), 'view.zoom-in');
-    assert.equal(run(press('-', 'Minus', ['Ctrl'])), 'view.zoom-out');
+    assert.equal(run(press('0', 'Digit0', ['Ctrl', 'Alt'])), 'view.actual-size');
+    assert.equal(run(press('}', 'Digit0', ['Ctrl', 'Alt'])), null);
     assert.equal(run(press('0', 'Digit0', ['Ctrl'])), 'view.fit-page');
 });

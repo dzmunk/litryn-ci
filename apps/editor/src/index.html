@@ -315,42 +315,6 @@
                         </button>
                     </form>
                     <p data-test="layers.status" id="layers-status" role="status"></p>
-                    <form
-                        data-test="wrap.form"
-                        title="The text on this page goes around what it shows. Each field is one source edit."
-                        id="layers-wrap-form"
-                        hidden
-                        aria-label="Text wrap"
-                    >
-                        <strong>Text wrap</strong>
-                        <div class="publishing-lengths">
-                            <label
-                                >Wrap<select data-test="wrap.choice" id="layers-wrap">
-                                    <option value="none">None</option>
-                                    <option value="outline">Around its outline</option>
-                                    <option value="bounds">Around what it shows</option>
-                                    <option value="jump">Jump over it</option>
-                                    <option value="jump-column">Jump to next column</option>
-                                </select></label
-                            ><label
-                                >Wrap gap (pt)<input
-                                    data-test="wrap.gap"
-                                    id="layers-wrap-gap"
-                                    maxlength="45"
-                                    inputmode="decimal"
-                                    placeholder="0" /></label
-                            ><label
-                                >Wrap side<select data-test="wrap.side" id="layers-wrap-side">
-                                    <option value="largest">Largest side</option>
-                                    <option value="both">Both sides</option>
-                                    <option value="left">Left</option>
-                                    <option value="right">Right</option>
-                                    <option value="inside">Inside</option>
-                                    <option value="outside">Outside</option>
-                                </select></label
-                            >
-                        </div>
-                    </form>
                     <section
                         data-test="artwork-use.panel"
                         id="layers-instance"
@@ -615,34 +579,6 @@
                         aria-label="Shared values"
                         hidden
                     ></section>
-                    <section data-test="object.actions" id="object-actions" hidden>
-                        <label
-                            >Object style
-                            <select
-                                data-test="object-style.choice"
-                                id="object-style"
-                            ></select></label
-                        ><button data-test="object-style.apply" id="object-style-apply">
-                            Apply style</button
-                        ><button data-test="object-style.edit" id="object-style-edit">
-                            Edit style</button
-                        ><button data-test="object.duplicate" id="object-duplicate">
-                            Duplicate</button
-                        ><button data-test="object.send-to-back" id="object-back">
-                            Send to back</button
-                        ><button data-test="object.bring-to-front" id="object-front">
-                            Bring to front</button
-                        ><label
-                            >Mask
-                            <select data-test="object.mask" id="object-mask"></select></label
-                        ><button
-                            data-test="object.mask-apply"
-                            id="object-mask-apply"
-                            title="Paint this object through an artwork's alpha: its group takes mask:, or a new group wraps it"
-                        >
-                            Apply mask
-                        </button>
-                    </section>
                     <details data-test="properties.advanced" id="publication-advanced" hidden>
                         <summary>Advanced publication</summary>
                         <div

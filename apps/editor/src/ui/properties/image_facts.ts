@@ -3,9 +3,9 @@
 // aspect, shown empty), and its fitting, which is the group's that holds it alone: its fit, the
 // alignment in its box, and what Fit and Crop change.
 import { lengthText } from '../../edits/pages';
-import { imageOf } from '../../edits/leaf_fields';
+import { imageOf } from '../../edits/geometry';
 import type { PublishingState } from '../../protocol';
-import type { EditorState } from '../../state/slices';
+import type { EditorState, ModelKey, ObjectSubject } from '../../state/slices';
 
 type Image = PublishingState['images'][number];
 
@@ -23,6 +23,10 @@ export interface ImageFacts {
     /** Where it is placed. Stating it never converts it: moving between a picture placed on a
      * page and a figure that follows text stays an explicit Source edit. */
     placement: string;
+    ppi: Image['ppi'];
+    alt: Image['alt'];
+    at: ModelKey;
+    subject: ObjectSubject;
 }
 
 const signed = (q: Image['lengths'][number]) => (q ? (q.negative ? '-' : '') + lengthText(q) : '');
@@ -42,7 +46,12 @@ function grouping(image: Image, boxed: boolean) {
 export function imageFacts(state: EditorState): ImageFacts | null {
     const subject = state.selection.subject;
     const read = state.model.publishing;
-    if (subject.kind !== 'object' || !read || read.key.document !== state.session.document)
+    if (
+        subject.kind !== 'object' ||
+        !read ||
+        read.key.document !== state.session.document ||
+        read.key.publication !== subject.publication
+    )
         return null;
     const graph = read.graph;
     const image = graph.outcome === 0 ? imageOf(graph, subject.key) : undefined;
@@ -58,9 +67,13 @@ export function imageFacts(state: EditorState): ImageFacts | null {
         contentAlign: group?.fit ? group.contentAlign : 'center',
         fitsOnce: group?.fit === 'contain' || group?.fit === 'cover',
         grouping: grouping(image, !!group?.box),
+        ppi: image.ppi,
+        alt: image.alt,
+        at: read.key,
+        subject,
         placement: `Placed on page ${image.page + 1}; it moves only with its page.`,
     };
 }
 
 export const sameImage = (a: ImageFacts | null, b: ImageFacts | null) =>
-    JSON.stringify(a) === JSON.stringify(b);
+    a?.at === b?.at && a?.subject === b?.subject;

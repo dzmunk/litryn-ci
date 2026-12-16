@@ -3151,10 +3151,192 @@ static litryn_authored_origin shifted(litryn_authored_origin origin, size_t from
     return origin;
 }
 
+/* A free object's grip is a displacement in inches. Work on the exact absolute
+ * coefficients, including the scale and the projection of a line's endpoint.
+ * Only the final positions and sizes are lengths again. */
+static litryn_quantity drag_number(litryn_quantity_rational value)
+{
+    return (litryn_quantity){.kind = LITRYN_QUANTITY_SCALAR, .as.scalar = value};
+}
+
+static litryn_result drag_dot(const litryn_quantity a[2], const litryn_quantity b[2],
+                              litryn_quantity *out)
+{
+    litryn_quantity x;
+    litryn_quantity y;
+    TRY(litryn_publish_exact_step(a[0], b[0], LITRYN_AUTHORED_OPERATOR_MULTIPLY, &x));
+    TRY(litryn_publish_exact_step(a[1], b[1], LITRYN_AUTHORED_OPERATOR_MULTIPLY, &y));
+    return litryn_publish_exact_step(x, y, LITRYN_AUTHORED_OPERATOR_ADD, out);
+}
+
+/* Shift constrains a line's endpoint along the original line. */
+static litryn_result drag_along(const litryn_quantity size[2], litryn_quantity delta[2])
+{
+    litryn_quantity dot;
+    litryn_quantity square;
+    litryn_quantity factor;
+    TRY(drag_dot(delta, size, &dot));
+    TRY(drag_dot(size, size, &square));
+    TRY(litryn_publish_exact_step(dot, square, LITRYN_AUTHORED_OPERATOR_DIVIDE, &factor));
+    for (size_t k = 0; k < 2; ++k)
+    {
+        TRY(litryn_publish_exact_step(size[k], factor, LITRYN_AUTHORED_OPERATOR_MULTIPLY,
+                                      &delta[k]));
+    }
+    return LITRYN_OK;
+}
+
+/* The larger scale of the held axes, applied to both axes. Preserve each
+ * crossing, so a box dragged through its opposite side still lands there. */
+static litryn_result drag_proportions(const unsigned side[2], const litryn_quantity size[2],
+                                      litryn_quantity extent[2])
+{
+    litryn_quantity factor = drag_number((litryn_quantity_rational){0, 1, false});
+    for (size_t k = 0; k < 2; ++k)
+    {
+        if (side[k])
+        {
+            litryn_quantity scale;
+            TRY(litryn_publish_exact_step(extent[k], size[k], LITRYN_AUTHORED_OPERATOR_DIVIDE,
+                                          &scale));
+            scale.as.scalar.negative = false;
+            litryn_quantity_order order;
+            TRY(litryn_quantity_compare(factor, scale, &order));
+            if (order.outcome != LITRYN_QUANTITY_EVALUATED)
+            {
+                return LITRYN_ERROR_LIMIT;
+            }
+            if (order.order < 0)
+            {
+                factor = scale;
+            }
+        }
+    }
+    for (size_t k = 0; k < 2; ++k)
+    {
+        const bool reversed = extent[k].as.scalar.negative;
+        TRY(litryn_publish_exact_step(size[k], factor, LITRYN_AUTHORED_OPERATOR_MULTIPLY,
+                                      &extent[k]));
+        extent[k].as.scalar.negative = reversed;
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_publishing_free_drag(size_t grip, litryn_publishing_free_kind kind,
+                                          const litryn_quantity_length delta[2],
+                                          litryn_quantity_length box[4])
+{
+    const unsigned side[2] = {(unsigned)(grip & 3u), (unsigned)((grip >> 2) & 3u)};
+    const bool centered = (grip & 16u) != 0;
+    const bool proportional = (grip & 32u) != 0;
+    const bool line = kind == LITRYN_PUBLISHING_FREE_LINE;
+    if (!box || !delta || grip > 63 || side[0] == 3 || side[1] == 3 || (grip && !(grip & 15u)) ||
+        (line && side[0] != side[1]) ||
+        (!line && kind != LITRYN_PUBLISHING_FREE_SCALE && kind != LITRYN_PUBLISHING_FREE_BOX))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_quantity step[2];
+    litryn_quantity size[2];
+    litryn_quantity extent[2];
+    for (size_t k = 0; k < 2; ++k)
+    {
+        if (!litryn_quantity_length_valid(box[k]) || box[k].em.numerator ||
+            !litryn_quantity_length_valid(delta[k]) || delta[k].em.numerator ||
+            (grip && !side[k] && delta[k].absolute.numerator))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        step[k] = drag_number(delta[k].absolute);
+        if (grip)
+        {
+            const litryn_quantity_length s = box[k + 2];
+            if (!litryn_quantity_length_valid(s) || s.em.numerator || s.absolute.negative ||
+                !s.absolute.numerator)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            size[k] = drag_number(s.absolute);
+        }
+    }
+    if (line && proportional)
+    {
+        TRY(drag_along(size, step));
+    }
+    for (size_t k = 0; grip && k < 2; ++k)
+    {
+        if (centered)
+        {
+            TRY(litryn_publish_exact_step(step[k], step[k], LITRYN_AUTHORED_OPERATOR_ADD,
+                                          &step[k]));
+        }
+        const litryn_authored_operator op =
+            side[k] == 1 ? LITRYN_AUTHORED_OPERATOR_SUBTRACT : LITRYN_AUTHORED_OPERATOR_ADD;
+        TRY(litryn_publish_exact_step(size[k], step[k], op, &extent[k]));
+        if (!extent[k].as.scalar.numerator || (line && extent[k].as.scalar.negative))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    if (grip && !line && (proportional || kind == LITRYN_PUBLISHING_FREE_SCALE))
+    {
+        TRY(drag_proportions(side, size, extent));
+    }
+    litryn_quantity position[2];
+    for (size_t k = 0; k < 2; ++k)
+    {
+        const litryn_quantity start = drag_number(box[k].absolute);
+        if (!grip)
+        {
+            TRY(litryn_publish_exact_step(start, step[k], LITRYN_AUTHORED_OPERATOR_ADD,
+                                          &position[k]));
+            continue;
+        }
+        const bool reversed = extent[k].as.scalar.negative;
+        extent[k].as.scalar.negative = false;
+        /* An unheld axis keeps its center. Otherwise the opposite edge stays
+         * fixed, even when it becomes the other side of the new box. */
+        if (centered || !side[k] || (side[k] == 1 && !reversed))
+        {
+            litryn_quantity change;
+            TRY(litryn_publish_exact_step(size[k], extent[k], LITRYN_AUTHORED_OPERATOR_SUBTRACT,
+                                          &change));
+            if (centered || !side[k])
+            {
+                const litryn_quantity half = drag_number((litryn_quantity_rational){1, 2, false});
+                TRY(litryn_publish_exact_step(change, half, LITRYN_AUTHORED_OPERATOR_MULTIPLY,
+                                              &change));
+            }
+            TRY(litryn_publish_exact_step(start, change, LITRYN_AUTHORED_OPERATOR_ADD,
+                                          &position[k]));
+        }
+        else if (reversed)
+        {
+            TRY(litryn_publish_exact_step(start, side[k] == 1 ? size[k] : extent[k],
+                                          side[k] == 1 ? LITRYN_AUTHORED_OPERATOR_ADD
+                                                       : LITRYN_AUTHORED_OPERATOR_SUBTRACT,
+                                          &position[k]));
+        }
+        else
+        {
+            position[k] = start;
+        }
+    }
+    for (size_t k = 0; k < 2; ++k)
+    {
+        box[k].absolute = position[k].as.scalar;
+        if (grip)
+        {
+            box[k + 2].absolute = extent[k].as.scalar;
+        }
+    }
+    return LITRYN_OK;
+}
+
 litryn_result litryn_publishing_free_graphic_move(
     const litryn_publishing *p, const litryn_source *source, litryn_source_id id,
     litryn_u64 revision, size_t at, const litryn_authored_origin place_origins[2],
-    const litryn_quantity_length place[2], const litryn_quantity_length delta[2], bool resize,
+    const litryn_quantity_length place[2], const litryn_quantity_length delta[2], size_t grip,
     char *bytes, size_t capacity, litryn_publishing_graphic_plan *out)
 {
     if (!p || !litryn_publish_mutation_source(p, source, id, revision) || !place_origins ||
@@ -3225,33 +3407,13 @@ litryn_result litryn_publishing_free_graphic_move(
         here.origins[k] = o;
         here.lengths[k] = place[k];
     }
-    /* A move displaces x and y; a resize the width and height, a line's `to:`. */
     litryn_publishing_graphic request = here;
     request.id = "";
     request.page_id = "";
-    for (size_t k = 0; k < 2; ++k)
-    {
-        const size_t i = k + (resize ? 2 : 0);
-        litryn_quantity_outcome outcome;
-        litryn_quantity sum;
-        TRY(litryn_quantity_binary(
-            (litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = here.lengths[i]},
-            (litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = delta[k]},
-            LITRYN_AUTHORED_OPERATOR_ADD, &outcome, &sum));
-        if (outcome != LITRYN_QUANTITY_EVALUATED || sum.kind != LITRYN_QUANTITY_LENGTH ||
-            sum.as.length.em.numerator ||
-            (resize && shape->kind != LITRYN_PUBLISHING_LINE &&
-             (sum.as.length.absolute.negative || !sum.as.length.absolute.numerator)))
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        request.lengths[i] = sum.as.length;
-    }
-    if (shape->kind == LITRYN_PUBLISHING_LINE && !request.lengths[2].absolute.numerator &&
-        !request.lengths[3].absolute.numerator)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT; /* A line needs two ends. */
-    }
+    const litryn_publishing_free_kind kind = shape->kind == LITRYN_PUBLISHING_LINE
+                                                 ? LITRYN_PUBLISHING_FREE_LINE
+                                                 : LITRYN_PUBLISHING_FREE_BOX;
+    TRY(litryn_publishing_free_drag(grip, kind, delta, request.lengths));
     litryn_vector placed;
     TRY(litryn_vector_init(&placed, p->allocator, 1, 1));
     const litryn_result r = graphic_edit(p, source, id, revision, LITRYN_PUBLISHING_GRAPHIC_UPDATE,
@@ -3554,16 +3716,15 @@ static litryn_result image_edit(const litryn_publishing *p, const litryn_source 
         {
             ++found;
         }
-        char generated[LITRYN_PUBLISHING_RESOURCE_PATH_SIZE];
-        const char *located = generated;
+        const char *located = plan.acquired;
         if (found < p->resources.length)
         {
             located = resources[found].path;
         }
         else
         {
-            litryn_publishing_resource_path(request->digest, request->format, generated,
-                                            sizeof(generated));
+            litryn_publishing_resource_path(request->digest, request->format, plan.acquired,
+                                            sizeof(plan.acquired));
         }
         const int quoted = snprintf(file_text, room->file_size, "\"%s\"", located);
         if (quoted < 0 || (size_t)quoted >= room->file_size)

@@ -239,10 +239,10 @@ static litryn_result take_cells(litryn_native_scene *s, child *c, size_t story, 
 }
 
 /* The editing index's page chunks, when its orders are implicit (PUBLISHING
- * "Proportionate updates"): a page whose lines are one story's consecutive lines takes that story's
- * own chunk for the page, placed with the story's bases (assemble_pages checks its boxes again);
- * any other page's cells are read and renumbered into a new chunk. The inspection's regions are
- * placed or read the same way (its assembly validates every region again). */
+ * "Proportionate updates"): each story whose lines on the page stay together and in order
+ * contributes its own chunks, placed with the story's bases. Interleaved or reordered lines
+ * are read and renumbered into new chunks. Inspection regions follow the same runs. Both
+ * assemblies check the placements and seams. */
 typedef struct page_parts
 {
     litryn_vector segments, sources, from, built;
@@ -336,22 +336,24 @@ static litryn_result by_page(litryn_native_scene *s, child *children,
         child *c0 = &children[story];
         const size_t page = c0->display.lines[lines[i].owner.local].page;
         size_t end = i + 1;
-        /* Releasing a story's queries keeps its chunks, page boxes and line boxes. */
-        bool run = true;
-        for (; end < line_count; ++end)
+        /* A chunk can cover any of this story's lines here. Take it only for the
+         * whole story on this page, even if another story paints between two frames. */
+        const litryn_glyph_geometry_page *part = &c0->display.pages[page];
+        bool run = part->first_line == lines[i].owner.local;
+        for (; end < line_count && lines[end].owner.story == story; ++end)
         {
-            const child *c = &children[lines[end].owner.story];
             const size_t local = lines[end].owner.local;
-            if (c->display.lines[local].page != page)
+            const litryn_glyph_geometry_line *line = &c0->display.lines[local];
+            if (line->page != page)
             {
                 break;
             }
-            const litryn_glyph_geometry_line *before = &c->display.lines[local - (local > 0)];
-            run = run && lines[end].owner.story == story && local &&
-                  local == lines[end - 1].owner.local + 1 &&
-                  c->display.lines[local].first_cluster ==
-                      before->first_cluster + before->cluster_count;
+            const size_t previous = lines[end - 1].owner.local;
+            const litryn_glyph_geometry_line *before = &c0->display.lines[previous];
+            run = run && local == previous + 1 &&
+                  line->first_cluster == before->first_cluster + before->cluster_count;
         }
+        run = run && part->line_count == end - i;
         bool single = run && c0->owner->interaction.geometry != NULL;
         /* The story's chunks for this page, when it has cells and regions here. */
         litryn_inspection_segment regions_of = {0};
@@ -1037,6 +1039,7 @@ void litryn_native_scene_destroy(litryn_native_scene *s)
     litryn_vector_destroy(&s->spreads);
     litryn_vector_destroy(&s->document_identity);
     litryn_vector_destroy(&s->page_labels);
+    litryn_vector_destroy(&s->page_pictures);
     litryn_held_text_destroy(&s->labels);
     litryn_vector_destroy(&s->places);
     litryn_vector_destroy(&s->text_places);
@@ -1105,6 +1108,7 @@ litryn_result litryn_native_scene_create_retained(
     INIT(&s->spreads, litryn_text_svg_spread_page);
     INIT(&s->document_identity, unsigned char);
     INIT(&s->page_labels, litryn_text_svg_page_label);
+    INIT(&s->page_pictures, litryn_text_svg_tag);
     INIT(&s->places, scene_place);
     INIT(&s->text_places, litryn_publishing_text_place);
     INIT(&s->anchor_wraps, litryn_publishing_anchor_wrap);

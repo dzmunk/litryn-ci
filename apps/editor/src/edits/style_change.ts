@@ -3,7 +3,8 @@
 // option the style writes, so it takes its base style's value again. The native planners check
 // every value again.
 import { HYPHENATE_ACROSS } from '../../host/protocol_constants.mjs';
-import { say } from '../messages/say';
+import { say, shown } from '../messages/say';
+import { inches } from './geometry';
 import { compositionValue } from './typography_units';
 import { amountsValue } from './protrusion_amounts';
 import type { BoxCorner, BoxEdge, BoxField, PublishingChange, TextStyleField } from '../protocol';
@@ -133,6 +134,15 @@ function paragraphChange(style: string, field: StyleField, text: string): Change
     if (field.kind !== 'length') return paragraphValue(change, field, text) ?? change;
     // A hanging first line (LANGUAGE §4) goes back toward the start edge.
     const hanging = field.name === 'first-indent' && text.startsWith('-');
+    if (field.name === 'leading' && text.endsWith('em')) {
+        try {
+            const value = inches(text.slice(0, -2));
+            if (value.numerator === '0') return say('edits.leading-zero');
+            return { ...change, unit: 'em', value };
+        } catch (error) {
+            return shown(error);
+        }
+    }
     const length = parseLength(hanging ? text.slice(1) : text);
     if (typeof length === 'string') return length;
     if ((hanging || field.name === 'leading') && length.numerator === '0')

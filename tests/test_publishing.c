@@ -140,7 +140,7 @@ static bool build_files(litryn_allocator allocator, const fixture *f, const char
     CHECK(litryn_library_bank_create(litryn_allocator_system(), &bank) == LITRYN_OK);
     for (const char *at = strstr(text, "\"images/"); at; at = strstr(at + 1, "\"images/"))
     {
-        char file[64];
+        char file[LITRYN_PUBLISHING_RESOURCE_PATH_SIZE];
         const char *end = strchr(at + 1, '"');
         CHECK(end && (size_t)(end - at - 1) < sizeof(file));
         memcpy(file, at + 1, (size_t)(end - at - 1));
@@ -1416,6 +1416,29 @@ static bool paragraph_style_changes(void)
             !r.result)
             fprintf(stderr, "style row %zu does not build: %s\n", i, rows[i].before);
         CHECK(r.result);
+        if (i == 0)
+        {
+            litryn_quantity_length relative = {.absolute = {0, 1, false}, .em = {9, 5, false}};
+            char spelled[64];
+            CHECK(litryn_publishing_paragraph_spelling(r.result, LITRYN_PUBLISHING_LEADING,
+                                                       relative, 0, spelled) == LITRYN_OK);
+            CHECK(!strcmp(spelled, "1.8em"));
+            CHECK(litryn_publishing_paragraph_spelling(r.result, LITRYN_PUBLISHING_LEADING,
+                                                       relative, LITRYN_PUBLISHING_UNIT_PT,
+                                                       spelled) == LITRYN_ERROR_INVALID_ARGUMENT);
+            CHECK(litryn_publishing_paragraph_spelling(r.result, LITRYN_PUBLISHING_SPACE_AFTER,
+                                                       relative, 0,
+                                                       spelled) == LITRYN_ERROR_INVALID_ARGUMENT);
+            relative.em.negative = true;
+            CHECK(litryn_publishing_paragraph_spelling(r.result, LITRYN_PUBLISHING_LEADING,
+                                                       relative, 0,
+                                                       spelled) == LITRYN_ERROR_INVALID_ARGUMENT);
+            relative.em.negative = false;
+            relative.absolute.numerator = 1;
+            CHECK(litryn_publishing_paragraph_spelling(r.result, LITRYN_PUBLISHING_LEADING,
+                                                       relative, 0,
+                                                       spelled) == LITRYN_ERROR_INVALID_ARGUMENT);
+        }
         const bool spacing = rows[i].field == LITRYN_PUBLISHING_SPACE_BEFORE ||
                              rows[i].field == LITRYN_PUBLISHING_SPACE_AFTER;
         const litryn_quantity_length value = {.absolute = {spacing ? 0 : 1, spacing ? 1 : 4, false},
@@ -2582,6 +2605,8 @@ static bool graphic_maximum_update(void)
 }
 
 /* A new image is asked for with no key: an image has no id (LANGUAGE §3). */
+#define REQUEST_FILE "images/1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a.png"
+
 static litryn_publishing_image image_request(void)
 {
     litryn_publishing_image image = {.page_id = "p1",
@@ -2629,6 +2654,7 @@ static bool image_natural_size(void)
     CHECK(plan.edits[0].insert_length < sizeof(inserted));
     memcpy(inserted, plan.edits[0].insert, plan.edits[0].insert_length);
     inserted[plan.edits[0].insert_length] = 0;
+    CHECK(!plan.acquired[0]);
     CHECK(holds(inserted, "\\image(\"images/zero.png\",x:144pt,y:216pt)") &&
           !strstr(inserted, "width") && !strstr(inserted, "height"));
     /* Its one length removed: natural size, the rest exactly as written. */
@@ -2710,8 +2736,7 @@ static bool image_mutations(void)
         CHECK(!memcmp(created, original, 3) && holds(created, "-- exact\r\n"));
         /* The new image names its file first: the path the editor gives its bytes. It has no
          * id: it is the last image of the next revision, by its node. */
-        CHECK(holds(created, "\\image(\"images/1a1a1a1a1a1a1a1a.png\",x:") &&
-              !strstr(created, "id:"));
+        CHECK(holds(created, "\\image(\"" REQUEST_FILE "\",x:") && !strstr(created, "id:"));
         litryn_publishing_report_destroy(&r);
         destroy(&f);
         CHECK(prepare(&f, created));
@@ -2747,6 +2772,164 @@ static bool image_mutations(void)
     return true;
 }
 
+static litryn_quantity_length sixteenths(int n)
+{
+    litryn_u64 magnitude = (litryn_u64)(n < 0 ? -n : n);
+    litryn_u64 d = 16;
+    while (d > 1 && !(magnitude & 1u))
+    {
+        magnitude /= 2;
+        d /= 2;
+    }
+    return (litryn_quantity_length){.absolute = {magnitude, d, n < 0}, .em = {0, 1, false}};
+}
+
+/* x, y, width and height in sixteenths of an inch. All eight grips, the
+ * fixed opposite edge after a crossing, both modifiers and a line's ends. */
+static bool free_grips(void)
+{
+    static const struct
+    {
+        litryn_publishing_free_kind kind;
+        size_t grip;
+        int dx, dy;
+        int box[4];
+    } cases[] = {
+        {LITRYN_PUBLISHING_FREE_BOX, 0, 8, -4, {24, 28, 64, 32}},
+        {LITRYN_PUBLISHING_FREE_BOX, 1, 8, 0, {24, 32, 56, 32}},
+        {LITRYN_PUBLISHING_FREE_BOX, 2, 8, 0, {16, 32, 72, 32}},
+        {LITRYN_PUBLISHING_FREE_BOX, 4, 0, 4, {16, 36, 64, 28}},
+        {LITRYN_PUBLISHING_FREE_BOX, 8, 0, 4, {16, 32, 64, 36}},
+        {LITRYN_PUBLISHING_FREE_BOX, 5, 8, 4, {24, 36, 56, 28}},
+        {LITRYN_PUBLISHING_FREE_BOX, 6, 8, 4, {16, 36, 72, 28}},
+        {LITRYN_PUBLISHING_FREE_BOX, 9, 8, 4, {24, 32, 56, 36}},
+        {LITRYN_PUBLISHING_FREE_BOX, 10, 8, 4, {16, 32, 72, 36}},
+        {LITRYN_PUBLISHING_FREE_BOX, 5, 80, 40, {80, 64, 16, 8}},
+        {LITRYN_PUBLISHING_FREE_BOX, 10, -80, -40, {0, 24, 16, 8}},
+        {LITRYN_PUBLISHING_FREE_BOX, 5 | 16, 8, 4, {24, 36, 48, 24}},
+        {LITRYN_PUBLISHING_FREE_BOX, 5 | 32, -8, 4, {8, 28, 72, 36}},
+        {LITRYN_PUBLISHING_FREE_BOX, 2 | 48, -40, 0, {40, 44, 16, 8}},
+        {LITRYN_PUBLISHING_FREE_SCALE, 1, 8, 0, {24, 34, 56, 28}},
+        {LITRYN_PUBLISHING_FREE_SCALE, 8, 0, 8, {8, 32, 80, 40}},
+        {LITRYN_PUBLISHING_FREE_LINE, 5, 8, -4, {24, 28, 56, 36}},
+        {LITRYN_PUBLISHING_FREE_LINE, 10 | 32, 10, 0, {16, 32, 72, 36}},
+        {LITRYN_PUBLISHING_FREE_LINE, 5 | 48, 10, 0, {24, 36, 48, 24}},
+    };
+
+    const litryn_quantity_length initial[4] = {sixteenths(16), sixteenths(32), sixteenths(64),
+                                               sixteenths(32)};
+    litryn_quantity_length box[4];
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+    {
+        memcpy(box, initial, sizeof(box));
+        const litryn_quantity_length delta[2] = {sixteenths(cases[i].dx), sixteenths(cases[i].dy)};
+        CHECK(litryn_publishing_free_drag(cases[i].grip, cases[i].kind, delta, box) == LITRYN_OK);
+        for (size_t k = 0; k < 4; ++k)
+        {
+            const litryn_quantity_rational q = sixteenths(cases[i].box[k]).absolute;
+            CHECK(litryn_quantity_length_valid(box[k]) && !box[k].em.numerator &&
+                  box[k].absolute.negative == q.negative &&
+                  box[k].absolute.numerator == q.numerator &&
+                  box[k].absolute.denominator == q.denominator);
+        }
+    }
+    const size_t invalid[] = {3, 12, 16, 32, 64, SIZE_MAX};
+    memcpy(box, initial, sizeof(box));
+    const litryn_quantity_length delta[2] = {sixteenths(-65), sixteenths(1)};
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i)
+    {
+        CHECK(litryn_publishing_free_drag(invalid[i], LITRYN_PUBLISHING_FREE_BOX, delta, box) ==
+              LITRYN_ERROR_INVALID_ARGUMENT);
+    }
+    CHECK(litryn_publishing_free_drag(2, LITRYN_PUBLISHING_FREE_BOX, delta, box) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_publishing_free_drag(10, LITRYN_PUBLISHING_FREE_LINE, delta, box) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_publishing_free_drag(6, LITRYN_PUBLISHING_FREE_LINE, delta, box) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    const litryn_quantity_length flat[2] = {sixteenths(1), sixteenths(-32)};
+    CHECK(litryn_publishing_free_drag(10, LITRYN_PUBLISHING_FREE_BOX, flat, box) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_publishing_free_drag(0, (litryn_publishing_free_kind)99, delta, box) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    litryn_quantity_length large[2] = {sixteenths(16), sixteenths(16)};
+    large[1].absolute.numerator = UINT64_MAX;
+    CHECK(litryn_publishing_free_drag(0, LITRYN_PUBLISHING_FREE_BOX, large, box) ==
+          LITRYN_ERROR_LIMIT);
+    for (size_t i = 0; i < 4; ++i)
+    {
+        bool equal = false;
+        const litryn_quantity before = {.kind = LITRYN_QUANTITY_LENGTH, .as.length = initial[i]};
+        const litryn_quantity after = {.kind = LITRYN_QUANTITY_LENGTH, .as.length = box[i]};
+        CHECK(litryn_quantity_equal(before, after, &equal) == LITRYN_OK && equal);
+    }
+    return true;
+}
+
+static bool copy_image(void)
+{
+    static const char head[] = "\\page(p,width:8in,height:10in){\r\n";
+    static const char options[] = "height:2in, -- keep\r\n    alt:\"A river\")";
+    static const char picture[] = "\\image(\"images/zero.png\",x:1in,y:1in,";
+    static const char copy[] = "\\image(\"images/zero.png\",x:90pt,y:90pt,";
+    const char *wraps[] = {"", "\\group(width:2in,height:1in,fit:cover){",
+                           "\\group(width:2in,height:1in,clip:bounds){",
+                           "\\group(width:2in,height:1in,clip:bounds,layer:notes){",
+                           "\\group(arrange:row){\\group(width:2in,height:1in,clip:bounds){"};
+    for (size_t i = 0; i < sizeof(wraps) / sizeof(wraps[0]); ++i)
+    {
+        char original[512];
+        char expected[1024];
+        char changed[1024];
+        const char *end = i == 4 ? "}}" : i ? "}" : "";
+        const char *layers =
+            i == 3 ? "\\document(layers:[art,notes],default-layer:art,non-printing:[notes])\r\n"
+                   : "";
+        CHECK(snprintf(original, sizeof(original), "%s%s  %s%s%s%s\r\n}\r\n", layers, head,
+                       wraps[i], picture, options, end) > 0);
+        CHECK(snprintf(expected, sizeof(expected), "%s  %s%s%s%s\r\n  %s%s\r\n}\r\n", head,
+                       wraps[i], picture, options, end, copy, options) > 0);
+        fixture f = {0};
+        CHECK(prepare(&f, original));
+        litryn_publishing_report r;
+        CHECK(build_named_files(&f, original, &r) && r.result);
+        const char *id = i == 4 ? "#2" : i ? "#1" : "#0";
+        const litryn_quantity_length quarter = {.absolute = {1, 4, false}, .em = {0, 1, false}};
+        const litryn_publishing_tree_request q = {.action = LITRYN_PUBLISHING_TREE_COPY,
+                                                  .ids = &id,
+                                                  .count = 1,
+                                                  .dx = quarter,
+                                                  .dy = quarter};
+        litryn_publishing_arrange_plan plan;
+        litryn_publishing_tree_refusal refusal;
+        if (i >= 3)
+        {
+            CHECK(litryn_publishing_tree_action(litryn_allocator_system(), r.result, f.source,
+                                                (litryn_source_id){91}, 1, &q, &plan,
+                                                &refusal) == LITRYN_ERROR_INVALID_ARGUMENT);
+            CHECK(refusal ==
+                  (i == 3 ? LITRYN_PUBLISHING_TREE_LAYERED : LITRYN_PUBLISHING_TREE_COORDINATES));
+            litryn_publishing_report_destroy(&r);
+            destroy(&f);
+            continue;
+        }
+        CHECK(litryn_publishing_tree_action(litryn_allocator_system(), r.result, f.source,
+                                            (litryn_source_id){91}, 1, &q, &plan,
+                                            &refusal) == LITRYN_OK);
+        CHECK(plan.edits.length == 1 &&
+              litryn_source_apply(f.source, 1, plan.edits.data, 1) == LITRYN_OK);
+        litryn_publishing_arrange_plan_destroy(&plan);
+        const size_t n = litryn_source_length(f.source);
+        CHECK(n < sizeof(changed) && litryn_source_copy(f.source, 2, 0, n, changed) == LITRYN_OK);
+        changed[n] = 0;
+        CHECK(strcmp(changed, expected) == 0);
+        CHECK(outcome(changed, LITRYN_PUBLISHING_READY));
+        litryn_publishing_report_destroy(&r);
+        destroy(&f);
+    }
+    return true;
+}
+
 static bool image_update_and_refusal(void)
 {
     const char prefix[] = "\xef\xbb\xbf-- exact\r\n"
@@ -2756,13 +2939,13 @@ static bool image_update_and_refusal(void)
     const char fields[] = "\"images/zero.png\",\n-- gap\r\nheight:1in,y:1in,x:1in";
     /* New bytes rewrite the file the image names: the path the editor gives them. A width
      * replaces the height, which goes, and is written after the file. */
-    const char expected_fields[] = "\"images/1a1a1a1a1a1a1a1a.png\",width:288pt,\n-- gap\r\n"
+    const char expected_fields[] = "\"" REQUEST_FILE "\",width:288pt,\n-- gap\r\n"
                                    "y:216pt,x:144pt)\r\n"
                                    "}";
     /* The same request naming another page moves the declaration to the end of that body. */
     const char moved[] = "\xef\xbb\xbf-- exact\r\n"
                          "\\page(p2,width:8in,height:10in,bleed:0in){\r\n"
-                         "  \\image(\"images/1a1a1a1a1a1a1a1a.png\",width:288pt,\n"
+                         "  \\image(\"" REQUEST_FILE "\",width:288pt,\n"
                          "-- gap\r\n"
                          "  y:216pt,x:144pt)\r\n"
                          "}\r\n"
@@ -3738,7 +3921,7 @@ static bool readable_mutations(void)
         {
             litryn_publishing_image request = v.images[0];
             request.id = image_key(&v, 0);
-            request.digest[0] = 99;
+            memset(request.digest, 0x1a, sizeof(request.digest));
             if (operation == 9)
             {
                 litryn_publishing_arrange_plan removed;
@@ -3761,9 +3944,9 @@ static bool readable_mutations(void)
                                                               : LITRYN_PUBLISHING_IMAGE_UPDATE,
                                                &request, bytes, sizeof(bytes), &plan,
                                                true) == LITRYN_OK);
+            CHECK(!strcmp(plan.acquired, REQUEST_FILE));
             /* Updated, the file is the new bytes' path; created, a second image names it. */
-            CHECK(readable_apply(&f, plan.edits, plan.count,
-                                 "\\image(\"images/635f859a5ad2fc06.png\",x:",
+            CHECK(readable_apply(&f, plan.edits, plan.count, "\\image(\"" REQUEST_FILE "\",x:",
                                  operation == 7 ? "images/photo.png" : NULL));
         }
         litryn_publishing_report_destroy(&r);
@@ -8732,7 +8915,7 @@ static bool unnamed_leaves(void)
     char created[1024];
     memcpy(created, images.edits[0].insert, images.edits[0].insert_length);
     created[images.edits[0].insert_length] = 0;
-    CHECK(holds(created, "\\image(\n    \"images/1a1a1a1a1a1a1a1a.png\",\n    x: 72pt, y: 72pt,") &&
+    CHECK(holds(created, "\\image(\n    \"" REQUEST_FILE "\",\n    x: 72pt, y: 72pt,") &&
           !strstr(created, "id:"));
     memcpy(created, graphics.edits[0].insert, graphics.edits[0].insert_length);
     created[graphics.edits[0].insert_length] = 0;
@@ -8788,8 +8971,8 @@ int main(void)
     {
         return 1;
     }
-    if (!image_declarations() || !image_mutations() || !image_natural_size() ||
-        !image_update_and_refusal() || !unnamed_leaves() || !named_dash())
+    if (!image_declarations() || !image_mutations() || !image_natural_size() || !free_grips() ||
+        !copy_image() || !image_update_and_refusal() || !unnamed_leaves() || !named_dash())
     {
         return 1;
     }

@@ -574,14 +574,17 @@ The document's written header or footer text is an input of the copies that show
 ([EDITING](EDITING.md#headers-and-footers-on-the-page)). A letter there reuses the body and
 other margin stories. The shifted body keeps a paragraph's snapshot unit where all its relative
 positions stay equal. Each changed copy still composes and captures against the whole page set.
+A shared page can keep the editing and inspection chunks of each story whose lines stay
+together. The editing index still checks target order across the seams and rebuilds when
+paint order and target order differ.
 
 On a 330-page paginate (1,000 plain paragraphs of 50 to 89 words in 10pt Tinos on 5 by 7 inch
 paper with 1 inch margins, a plain document header and a footer with the page number), interleave
 a letter in the header with one 30 bytes into the first paragraph. Each is a source edit and
 a sections publication through the native Release worker on the second Linux machine. Alternate
 which goes first. With the viewport on the first two pages, six pairs after two warm-ups give
-the header 448 ms [444..448] wall and 390 ms worker CPU, the body 203 ms [178..205] and 190 ms
-(upper medians). A body edit in the middle paragraph instead gives 445 and 219 ms wall for
+the header 342 ms [340..343] wall and 280 ms worker CPU, the body 124 ms [98..127] and 120 ms
+(upper medians). A body edit in the middle paragraph instead gives 348 and 138 ms wall for
 header and body. These are worker times alone. The edit's source reaches every header copy,
 so even with a viewport the publication leaves no page pending. Both miss the typing target.
 

@@ -296,6 +296,7 @@ export const problemTexts: Readonly<Record<number, string>> = Object.freeze({
     3431: "A header or footer is text in braces, none, or a record of them by page: header: {Draft}, or header: (first: none, rest: {Draft}); the keys are first, left, right and rest, with first: on \\document and \\paginate alone, and left: and right: in a document with a binding",
     3432: "A numbered equation needs the page side before composition for this alignment: use start or center",
     3433: "Date: is a year, month and day written \"YYYY-MM-DD\", a real day: \\document(date: \"2026-12-14\")",
+    3434: "Give this page image a description in quotes without U+0000. Use alt: \"\" for a decorative picture.",
     3600: "A numbering format takes {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*} for this counter, {1} to {6} for the heading numbers and {tab} for a tab, and {{ or }} writes a brace: write one of these",
     3601: "A list's numbering format takes {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*} for this counter, {1} to {6} for the heading numbers, {p} for the parent item's label and {tab} for a tab, and {{ or }} writes a brace: write one of these",
     3602: "A page's numbering format is its text and then {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*}, and {{ or }} writes a brace: write one of these",

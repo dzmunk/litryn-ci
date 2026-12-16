@@ -1923,6 +1923,7 @@ try {
             parent: null,
             window: [1, 2, 4, 3].map(whole),
             placed: [1, 2, 4, 3].map(whole),
+            ppi: [2, 2],
             paint: 2,
             node: 2,
         });
@@ -1994,7 +1995,7 @@ try {
             // project's closure travels by path. The digest-keyed Open and inventory query are no
             // operations at all.
             const source = Buffer.from(created, 'base64'),
-                file = Buffer.from(`images/${digest.toString('hex').slice(0, 16)}.png`);
+                file = Buffer.from(`images/${digest.toString('hex')}.png`);
             assert(source.includes(file));
             const supply = (path, bytes) => {
                 const head = Buffer.alloc(8);

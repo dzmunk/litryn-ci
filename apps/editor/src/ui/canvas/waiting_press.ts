@@ -81,7 +81,12 @@ function heard(gestures: Gestures, press: Press, e: PointerEvent, o: { x: number
         press.down = false;
         return carrier ? cameUp(gestures, press, carrier) : cameUpWaiting(press);
     }
-    press.to = { x: at.clientX, y: at.clientY };
+    press.to = {
+        x: at.clientX,
+        y: at.clientY,
+        ...(e.altKey ? { alt: true } : {}),
+        ...(e.shiftKey ? { shift: true } : {}),
+    };
     if (type === 'pointerup') press.down = false;
     if (!carrier) return cameUpWaiting(press);
     carrier.move(at);
@@ -215,6 +220,8 @@ const seen = (
         buttons,
         clientX: x,
         clientY: y,
+        altKey: e?.altKey ?? false,
+        shiftKey: e?.shiftKey ?? false,
         isTrusted: e?.isTrusted ?? true,
         target: e?.target ?? null,
         preventDefault: () => e?.preventDefault(),

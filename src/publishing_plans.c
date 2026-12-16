@@ -1404,8 +1404,17 @@ litryn_result litryn_publishing_paragraph_spelling(const litryn_publishing *p,
         /* Indents (LANGUAGE §4), a split's gutter and a hyphenation zone are lengths too, the
          * first indent signed; a length's choice is its unit. */
         const litryn_quantity q = {.kind = LITRYN_QUANTITY_LENGTH, .as.length = value};
-        if (!litryn_quantity_is_valid(q) || value.em.numerator ||
-            choice >= LITRYN_PUBLISHING_UNIT_COUNT ||
+        if (value.em.numerator)
+        {
+            if (field != LITRYN_PUBLISHING_LEADING || choice != LITRYN_PUBLISHING_UNIT_DERIVED ||
+                value.absolute.numerator || value.em.negative || !litryn_quantity_is_valid(q))
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            const int n = litryn_publish_exact_number(spelling, 64, value.em, "em", 1);
+            return n < 0 || n >= 64 ? LITRYN_ERROR_LIMIT : LITRYN_OK;
+        }
+        if (!litryn_quantity_is_valid(q) || choice >= LITRYN_PUBLISHING_UNIT_COUNT ||
             (value.absolute.negative && field != LITRYN_PUBLISHING_FIRST_INDENT) ||
             (field == LITRYN_PUBLISHING_LEADING && !value.absolute.numerator))
         {
@@ -2430,8 +2439,15 @@ litryn_result litryn_publishing_value_fix(const litryn_publishing *p, const litr
 void litryn_publishing_resource_path(const unsigned char digest[32],
                                      litryn_publishing_file_format format, char *out, size_t size)
 {
-    (void)snprintf(out, size, "images/%02x%02x%02x%02x%02x%02x%02x%02x.%s", digest[0], digest[1],
-                   digest[2], digest[3], digest[4], digest[5], digest[6], digest[7],
+    static const char digits[] = "0123456789abcdef";
+    char hex[65];
+    for (size_t i = 0; i < 32; ++i)
+    {
+        hex[2 * i] = digits[digest[i] >> 4];
+        hex[2 * i + 1] = digits[digest[i] & 15];
+    }
+    hex[64] = 0;
+    (void)snprintf(out, size, "images/%s.%s", hex,
                    format == LITRYN_PUBLISHING_JPEG   ? "jpg"
                    : format == LITRYN_PUBLISHING_PDF  ? "pdf"
                    : format == LITRYN_PUBLISHING_SVG  ? "svg"

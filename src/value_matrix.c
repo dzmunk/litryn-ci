@@ -72,6 +72,19 @@ static const char *const box_inherit = "local (an element's own), named style ch
 
 static const litryn_value_row rows[] = {
     {"image",
+     "alt",
+     "a literal String describing this placement on a page or in text. A page description cannot "
+     "contain U+0000. An empty string marks decoration. A page image with no description is an "
+     "artifact in tagged PDF. An image inside an artwork definition takes no description",
+     "no",
+     DERIVED("absent"),
+     "",
+     GRAPH,
+     IMAGE("alt:@"),
+     {S(STRING, "\"The river bend\"")},
+     {"\"A\\u{0}B\""},
+     {NULL}},
+    {"image",
      "file",
      "a String, the subject: a relative project path ending in .png, .jpg, .jpeg, .tif, .tiff, "
      ".pdf or .svg, "

@@ -8,13 +8,13 @@
 // sends only the grip and the pointer's exact displacement in sixty-fourths of an inch
 // (free_drag.ts); the session finds the object again in the current publication and writes only
 // the values that change.
+import { addGrips, drawGrips, gripSide } from './box_grips';
 import { say, shown } from '../../messages/say';
 import {
     dragWord,
     draggedBox,
     draggedRun,
     freeMode,
-    gripsOf,
     sentDisplacement,
     vanishedBox,
     vanishedRun,
@@ -38,14 +38,6 @@ type Handle = {
     grips: Map<Element, Grip>;
     draw(drag?: FreeDrag): void;
     drag: Drag | null;
-};
-
-// A grip's side: a tenth of an inch, less on a small box, so that a quarter of the way in from
-// each corner the box itself stays to be pressed.
-const gripSide = (box: Box, mode: FreeMode) => {
-    const extent =
-        mode === 'run' ? Math.max(box.width, box.height) : Math.min(box.width, box.height);
-    return Math.min(0.1, Math.max(0.03, extent / 4));
 };
 
 /** A handle over each free object painted on the installation's pages. */
@@ -147,7 +139,6 @@ function drawer(
     mode: FreeMode,
 ) {
     const square = gripSide(box, mode);
-    const at = (side: number, start: number, extent: number) => start + (extent * side) / 2;
     return (drag?: FreeDrag) => {
         if (mode === 'run') {
             const run = { x1: box.x, y1: box.y, x2: box.x + box.width, y2: box.y + box.height };
@@ -174,42 +165,8 @@ function drawer(
         if (drag && (drag.grip.across || drag.grip.down) && vanishedBox(b))
             mark.setAttribute('d', `M${b.x} ${b.y}L${b.x + b.width} ${b.y + b.height}`);
         else mark.removeAttribute('d');
-        // Grips stand at its corners and the middles of its sides, as drawn the right way round.
-        for (const [g, grip] of placed) {
-            const across = grip.across === 1 ? 0 : grip.across === 2 ? 2 : 1,
-                down = grip.down === 1 ? 0 : grip.down === 2 ? 2 : 1;
-            setAttributes(g, {
-                x: at(across, b.x, b.width) - square / 2,
-                y: at(down, b.y, b.height) - square / 2,
-            });
-        }
+        drawGrips(placed, b, square);
     };
-}
-
-// The grips of a box in `mode`, appended to `layer`: a side too short for three grips takes none
-// at its middle, so its box stays to be pressed.
-function addGrips(inst: Installation, layer: SVGGElement, key: string, box: Box, mode: FreeMode) {
-    const square = gripSide(box, mode);
-    const placed: [SVGRectElement, Grip][] = [];
-    const shown = gripsOf(mode).filter(
-        (g) => (g.across || box.width >= 3 * square) && (g.down || box.height >= 3 * square),
-    );
-    for (const grip of shown) {
-        const g = inst.svg('rect');
-        setAttributes(g, {
-            width: String(square),
-            height: String(square),
-            fill: '#fff',
-            'stroke-width': '.015625',
-        });
-        g.dataset.grip = grip.name;
-        // The bottom right corner, as every resizable object's handle names it.
-        if (grip.name === 'se') g.dataset.publishingResize = key;
-        g.style.cursor = grip.cursor;
-        layer.append(g);
-        placed.push([g, grip]);
-    }
-    return placed;
 }
 
 export function objectKeys(inst: Installation, layer: SVGGElement, key: string) {

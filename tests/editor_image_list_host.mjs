@@ -112,6 +112,12 @@ try {
     // Good bytes at the path clear it; the facts and uses follow, and a placement under 150 ppi
     // warns at the \image.
     current = await post('library-supply', { path: 'images/cut.jpg', bytes: base64(harbour) });
+    // The path has new bytes at the same source revision. The preceding
+    // publication cannot report placements for those bytes.
+    const waiting = (await listing()).assets.find((a) => a.path === 'images/cut.jpg');
+    assert.equal(waiting.sha256, sha(harbour));
+    assert.equal(waiting.image.uses, undefined);
+    assert.equal(waiting.image.placedPpi, undefined);
     current = await post('render', { sections: true });
     assert.equal(current.renderStatus, 0, JSON.stringify(current.problems));
     state = await listing();
@@ -126,6 +132,10 @@ try {
         expected < 150,
         'the warning follows the list',
     );
+
+    // Identical bytes leave the publication's dependency evidence intact.
+    current = await post('library-supply', { path: 'images/cut.jpg', bytes: base64(harbour) });
+    assert.deepEqual((await listing()).assets.find((a) => a.path === 'images/cut.jpg').image, good);
 
     // The JPEG images example: each placement's resolution along the picture as shown (the turned
     // one's axes swapped by its orientation), and one scaled unevenly; a keystroke and its Undo

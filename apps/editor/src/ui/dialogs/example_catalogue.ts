@@ -361,7 +361,7 @@ export const examples: Example[] = [
             { path: 'mixed-publication/fonts/Tinos-Regular.ttf', bytes: mixedRegular },
         ],
         tryThis:
-            'Click just after the 2 of H₂O and type 4: Source shows H_{24}O. Select the 2 of CO₂ and choose Type → Subscript (Ctrl+,): Source writes CO2, and choosing it again writes CO_{2}. Source Serif uses its own superior and inferior figures; Tinos makes its scripts smaller and shifts them.',
+            'Click just after the 2 of H₂O and type 4 to get H_{24}O. Select the 2 of CO₂ and press Ctrl+= twice to remove and restore the subscript. Choose Type → 1.5 Line Spacing to set leading to 1.8em, then Undo. Source Serif uses its own superior and inferior figures. Tinos makes its scripts smaller and shifts them.',
     },
     {
         name: 'Maths',

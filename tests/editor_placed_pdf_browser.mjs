@@ -103,10 +103,32 @@ try {
         assert(Math.abs(ratio('leaflet.pdf, page 1') - 1.6) < 0.01);
         assert(Math.abs(ratio('leaflet.pdf, page 2') - 1.6) < 0.01);
         assert(Math.abs(ratio('leaflet-cover.pdf, page 1') - 156 / 264) < 0.01);
+        stage = 'Duplicate the back page with its page number, explicit box and file pin';
+        await click(hook('tool.select'));
+        const back = () =>
+            b.evaluate(
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),e=[...f.contentDocument.querySelectorAll('[data-publishing-object] rect')].find(r=>r.getAttribute('y')==='4'&&r.getAttribute('width')==='3');if(!e)return null;e.scrollIntoView({block:'nearest'});const o=f.getBoundingClientRect(),r=e.getBoundingClientRect();return{x:o.x+r.x+r.width/2,y:o.y+r.y+r.height/2}})()`,
+            );
+        await b.wait(back);
+        const point = await back();
+        await b.click(point.x, point.y);
+        await click(hook('object.duplicate'));
+        await b.wait(async () => (await source()).match(/\\image\(/g)?.length === 4);
+        await ready();
+        const pictures = (await source()).match(/\\image\([^)]*\)/g);
+        assert.equal(pictures[2], pictures[1].replace('x: 1in, y: 4in', 'x: 90pt, y: 306pt'));
+        assert(pictures[2].includes('pdf-page: 2, pdf-box: crop'));
+        const backs = await b.evaluate(
+            `(()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow;return [...w.document.querySelectorAll('svg[data-image] image')].filter(e=>w.atob(e.getAttribute('href').slice(26)).includes('>leaflet.pdf, page 2</text>')).length})()`,
+        );
+        assert.equal(backs, 2);
+        await click(hook('edit.undo'));
+        await b.wait(async () => (await source()) === example);
+        await ready();
         assert.deepEqual(b.errors, []);
         console.log(
             'PASS placed PDF: the Placed PDF pages example opens; each page previews as its box, ' +
-                'named with its file and page and the PDF-only notice, at its own shape',
+                'named with its file and page and the PDF-only notice, at its own shape. Duplicate keeps the page and box through Undo',
         );
     });
 } catch (error) {

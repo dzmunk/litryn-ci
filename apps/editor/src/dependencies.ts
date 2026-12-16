@@ -102,6 +102,7 @@ export function createDependencies(
     ports: Pick<
         EditorPorts,
         | 'current'
+        | 'completePages'
         | 'queryLibraries'
         | 'supplyLibrary'
         | 'readLibrary'
@@ -118,10 +119,9 @@ export function createDependencies(
     const text = $<HTMLTextAreaElement>('dependency-text');
     const picker = $<HTMLInputElement>('dependency-file');
     const undone = new Map<string, Uint8Array[]>();
-    let editing = '';
-    let supplying = '';
-    // A book's main file, kept while one of its included files is open in its own session, so
-    // Back to book can open it again with that file's current bytes. In this tab only.
+    let editing = '',
+        supplying = '';
+    // This tab's Back to book reopens the main file with the included file's current bytes.
     let book: {
         name: string;
         source: string;
@@ -134,8 +134,7 @@ export function createDependencies(
     const report = (message: string) => {
         notice.textContent = message;
     };
-    // An image's path, and what its Supply or Replace offers: the engine's formats and those a
-    // browser decodes, which are converted to PNG as Place converts them (convertibleType).
+    // Supply and Replace offer native formats and the formats Place converts to PNG.
     const imagePath = (path: string) =>
         /\.(?:png|jpe?g|tiff?|pdf|svg|webp|gif|bmp|avif)$/i.test(path);
     const imageAccept = '.png,.jpg,.jpeg,.tif,.tiff,.pdf,.svg,.webp,.gif,.bmp,.avif';
@@ -150,7 +149,7 @@ export function createDependencies(
             }
         }
         await ports.supplyLibrary(path, toBase64(bytes));
-        await refresh();
+        await refresh(true);
     };
     // Each file the project holds, as Open with files takes them.
     async function projectFiles(files: string[], assets: { path: string }[], skip: string) {
@@ -269,8 +268,9 @@ export function createDependencies(
         });
         if (!refused && ports.current?.document !== current.document) book = null;
     }
-    async function refresh() {
-        // The files it lists may name the problems they were refused with.
+    async function refresh(afterChange = false) {
+        // Placements come from the new pages. A refused document still needs its repair controls.
+        if (afterChange) await ports.completePages().catch(() => undefined);
         await loadProblemTexts().catch(() => undefined);
         const state = JSON.parse(await ports.queryLibraries()) as {
             trustRequired: boolean;
@@ -539,7 +539,7 @@ export function createDependencies(
                     facts.pixels && facts.ppi ? (facts.pixels[0] * 72) / facts.ppi[0] : null;
                 const own = (made.width * 72) / made.ppi;
                 const keep = natural !== null && Math.abs(natural - own) > 1e-9 ? natural : null;
-                await ports.supplyLibrary(made.path, toBase64(made.bytes));
+                await ports.supplyLibrary(made.path, toBase64(made.bytes), 'copy');
                 const changes = repointChanges(
                     ports.view.state.doc.toString(),
                     asset.path,
@@ -557,7 +557,7 @@ export function createDependencies(
                         path: asset.path,
                     }),
                 );
-                await refresh();
+                await refresh(true);
             };
             if (facts.problem && facts.format === 'JPEG')
                 action('Repair image…', copy('image/jpeg'));
@@ -757,7 +757,7 @@ export function createDependencies(
                     state.document,
                     state.revision,
                 );
-                await refresh();
+                await refresh(true);
                 const { assets } = JSON.parse(await ports.queryLibraries()) as { assets: Asset[] };
                 return paths
                     .map((face) => face.split('#')[0]) // A collection's face is path#index.
@@ -799,11 +799,11 @@ export function createDependencies(
                 report(say('dependencies.file-converted', { path, file: file.name }));
                 return;
             }
-            await ports.supplyLibrary(made.path, toBase64(made.bytes));
+            await ports.supplyLibrary(made.path, toBase64(made.bytes), 'copy');
             const changes = repointChanges(ports.view.state.doc.toString(), path, made, null);
             if (!changes.length) throw refusal('dependencies.no-image-names', { path });
             ports.view.dispatch({ changes, userEvent: 'input.dependencies' });
-            await refresh();
+            await refresh(true);
             report(say('dependencies.copy-converted', { copy: made.path, file: file.name, path }));
         })().catch((error) => report(shown(error)));
     });

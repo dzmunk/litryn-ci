@@ -7,12 +7,17 @@ const application = 'application' as const;
 /** The canvas scales the zoom menu offers, which Zoom In and Zoom Out step through; the first
  * and last bound every zoom (10% to 800%), a pinch's and a fit's too (zoomBounded). */
 export const ZOOM_SCALES = [0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8] as const;
-const zoomStep = (id: string, label: string, key: string, direction: 1 | -1): CommandSpec => ({
+const zoomStep = (
+    id: string,
+    label: string,
+    spec: { menuTest: string },
+    direction: 1 | -1,
+): CommandSpec => ({
     id,
     label,
     scope: application,
     shows: false,
-    keys: [key],
+    ...spec,
     run: (context) => {
         const now = context.state().workspace.zoom;
         const next =
@@ -30,9 +35,17 @@ export const canvasViewSpecs: readonly CommandSpec[] = [
         shows: false,
         run: (context, value) => context.zoom(value as ZoomChoice),
     },
-    // The browsers' zoom keys act on the canvas, never on the interface.
-    zoomStep('view.zoom-in', 'Zoom In', 'Ctrl+=', 1),
-    zoomStep('view.zoom-out', 'Zoom Out', 'Ctrl+-', -1),
+    zoomStep('view.zoom-in', 'Zoom In', { menuTest: 'menu.zoom-in' }, 1),
+    zoomStep('view.zoom-out', 'Zoom Out', { menuTest: 'menu.zoom-out' }, -1),
+    {
+        id: 'view.actual-size',
+        label: '100%',
+        menuTest: 'menu.actual-size',
+        scope: application,
+        shows: false,
+        keys: ['Ctrl+Alt+0'],
+        run: (context) => context.zoom(1),
+    },
     {
         id: 'view.previous-page',
         label: 'Previous Page',

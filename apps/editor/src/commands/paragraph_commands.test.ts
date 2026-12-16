@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { textSpecs } from './text_specs';
 import type { CommandContext } from './registry';
 import { ChangeRefused } from '../core/session_publishing';
 import { run, settings, setup } from '../testing/paragraph_commands_fixture';
@@ -23,6 +24,30 @@ test('a field is written on the caret’s paragraph at the current revision', as
     ]);
     await run('paragraph.set', context, { field: 'direction', value: '2', document: '1' });
     assert.equal((changes[1]!.change as { value: unknown }).value, 2);
+});
+
+test('line spacing writes exact multiples of the caret paragraph’s own type size', async () => {
+    for (const [id, numerator] of [
+        ['type.single', '6'],
+        ['type.one-half', '9'],
+        ['type.double', '12'],
+    ] as const) {
+        const { context, changes } = setup();
+        const spec = textSpecs.find((entry) => entry.id === id);
+        assert(spec?.run);
+        assert.deepEqual(await spec.run(context, undefined), { kind: 'ok' });
+        assert.deepEqual(changes[0]!.change, {
+            kind: 'paragraph-fields',
+            action: 'set',
+            target: ['t'],
+            paragraph: {
+                field: 'leading',
+                inherit: false,
+                unit: 'em',
+                value: { numerator, denominator: '5' },
+            },
+        });
+    }
 });
 
 test('Reset removes the paragraph’s own value; a style is given by name', async () => {

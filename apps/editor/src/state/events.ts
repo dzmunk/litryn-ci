@@ -77,12 +77,12 @@ type EditorEvents = {
     'show-document': undefined;
     /** Page › Decorations…: Properties shows the page's Decorations section. */
     'show-decorations': undefined;
-    /** A picture's change Properties is about to send, so a picture with no id that a new
+    /** An object's change Properties is about to send, so an object with no id that a new
      * group wraps stays selected (`#N` becomes `#N+1`); null when it was refused. */
-    'image-change': PublishingChange | null;
+    'object-change': PublishingChange | null;
     /** Properties' Replace: the picture `key` takes `file`, kept in place (one Undo step). */
     'image-replace': { key: string; document: string; file: File };
-    'object-action': Verb<ObjectAction>;
+    'object-action': Verb<ObjectAction | 'duplicate'>;
     'delete-objects': Verb<ObjectSubject>;
     'page-action': Verb<PageAction>;
     /** Find on the page (Ctrl+F while the page holds the keyboard); true opens its Replace row. */

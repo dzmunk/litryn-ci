@@ -204,13 +204,33 @@ static litryn_result open_files(litryn_allocator allocator, const unsigned char 
     return LITRYN_OK;
 }
 
+/* An em factor, signalled by bit 16 alone, is independent of every absolute
+ * unit. Only the leading field has this representation. */
+static bool relative_leading(litryn_u64 field, litryn_u64 *word)
+{
+    if (field != LITRYN_PUBLISHING_LEADING || *word != 65536u)
+    {
+        return false;
+    }
+    *word = 0;
+    return true;
+}
+
+static litryn_quantity_length paragraph_measure(litryn_u64 n, litryn_u64 d, bool negative,
+                                                bool relative)
+{
+    return relative ? (litryn_quantity_length){.absolute = {0, 1, false}, .em = {n, d, false}}
+                    : (litryn_quantity_length){.absolute = {n, d, negative}, .em = {0, 1, false}};
+}
+
 /* A typed length's unit (litryn_publishing_unit): bits 8 to 15 of the word beside
  * it, whose low byte keeps its sign or flag; *word keeps that byte. False for a unit past them. */
 static bool typed_unit(litryn_u64 *word, unsigned *unit)
 {
-    *unit = (unsigned)(*word >> 8);
+    const litryn_u64 high = *word >> 8;
+    *unit = (unsigned)high;
     *word &= 0xffu;
-    return *unit < LITRYN_PUBLISHING_UNIT_COUNT;
+    return high < LITRYN_PUBLISHING_UNIT_COUNT;
 }
 
 /* A request's payload, read in order (EDITOR_APP "Names"): its words, its names and the bytes
@@ -473,7 +493,7 @@ static litryn_result tree_request(litryn_allocator allocator, payload_reader *p,
         }
     }
     const unsigned char *extra = payload_words(p, 160);
-    if (!head || !extra || decode(head, 8) > LITRYN_PUBLISHING_TREE_PAGE_DELETE)
+    if (!head || !extra || decode(head, 8) > LITRYN_PUBLISHING_TREE_TRANSFORM)
     {
         return payload_refusal(p);
     }
@@ -495,7 +515,7 @@ static litryn_result tree_request(litryn_allocator allocator, payload_reader *p,
     const litryn_u64 clear = decode(extra + 8, 8);
     const litryn_u64 reserved = decode(extra + 112, 8) | decode(extra + 120, 8);
     const litryn_u64 specified = decode(extra + 128, 8);
-    if (field > LITRYN_PUBLISHING_TREE_FIELD_GAP || clear > 1 || reserved || specified >= (1u << 5))
+    if (field > LITRYN_PUBLISHING_TREE_FIELD_ALT || clear > 1 || reserved || specified >= (1u << 5))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1870,6 +1890,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                                             field == LITRYN_PUBLISHING_SPLIT_GUTTER ||
                                             field == LITRYN_PUBLISHING_HYPHENATE_ZONE)));
             unsigned unit = 0;
+            const bool relative = lengthy && what == 2 && relative_leading(field, &third);
             const bool united = !lengthy || typed_unit(&third, &unit);
             const bool named = action == 3 || (what == 2 && !inherit &&
                                                field == LITRYN_PUBLISHING_FIRST_LINE_STYLE);
@@ -1930,9 +1951,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                     command.paragraph_inherit = inherit != 0;
                     /* A length's choice is its unit (litryn_publishing_paragraph_spelling). */
                     command.paragraph_choice = lengthy ? unit : (unsigned)third;
-                    command.paragraph_length = (litryn_quantity_length){
-                        .absolute = {numerator, denominator, signed_length && third},
-                        .em = {0, 1, false}};
+                    command.paragraph_length =
+                        paragraph_measure(numerator, denominator, signed_length && third, relative);
                 }
                 else
                 {
@@ -2067,6 +2087,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                                     field == LITRYN_PUBLISHING_HYPHENATE_ZONE;
                 /* A length's unit as typed. */
                 unsigned unit = 0;
+                const bool relative = !inherit && relative_leading(field, &choice);
                 const bool united = inherit ||
                                     (field >= LITRYN_PUBLISHING_PARAGRAPH_LENGTHS && !indent) ||
                                     typed_unit(&choice, &unit);
@@ -2116,9 +2137,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                     command.paragraph_choice = indent || field < LITRYN_PUBLISHING_PARAGRAPH_LENGTHS
                                                    ? unit
                                                    : (unsigned)choice;
-                    command.paragraph_length = (litryn_quantity_length){
-                        .absolute = {numerator, denominator, indent && choice},
-                        .em = {0, 1, false}};
+                    command.paragraph_length =
+                        paragraph_measure(numerator, denominator, indent && choice, relative);
                 }
             }
         }
@@ -2342,19 +2362,16 @@ static bool step(worker *w, unsigned char *frame, size_t length)
             /* Its index among its story's figures, the grip dragged (0 its box: a move; else the
              * edge held across in bits 0-1 and down in bits 2-3, 1 the left or top and 2 the right
              * or bottom, Alt in bit 4, Shift in bit 5), the pointer's displacement across and down
-             * in sixty-fourths of an inch, then its story's id. The session moves, or resizes by
-             * the bottom right corner (10) alone; any other grip, Alt or Shift refuses. */
+             * in sixty-fourths of an inch, then its story's id. */
             const litryn_u64 grip = payload_length > 32 ? decode(payload + 8, 8) : 64;
-            const bool resized = grip == (2u | 2u << 2);
-            if (count || payload_length <= 32 || decode(payload, 8) >= SIZE_MAX ||
-                (grip && !resized))
+            if (count || payload_length <= 32 || decode(payload, 8) >= SIZE_MAX || grip > 63)
             {
                 r = LITRYN_ERROR_INVALID_ARGUMENT;
             }
             else
             {
                 command.from = (size_t)decode(payload, 8);
-                command.to = resized;
+                command.to = (size_t)grip;
                 command.text = payload + 16;
                 command.length = payload_length - 16;
             }

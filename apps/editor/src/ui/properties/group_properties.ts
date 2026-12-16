@@ -1,33 +1,17 @@
-// One group chosen in Layers. Its #N belongs to the page tree held by the selection.
+// A group, or the group effects of one selected object. Its #N belongs to the page tree held by the selection.
 // New readings update the fields without replacing a draft for the same owner and value.
 import { declaredArtwork } from '../../edits/geometry';
+import { selectedTransform as selected, transformEdit } from '../../edits/object_transform';
 import { groupEdit, groupText } from '../../edits/group_fields';
 import { paintOf, releaseColours } from '../../edits/paint_values';
 import { shown } from '../../messages/say';
 import type { GroupProperty } from '../../commands/object_property_commands';
 import type { PublishingState } from '../../protocol';
-import type { EditorState } from '../../state/slices';
 import { clearDrafts, writeChecked, writeField } from '../kit/form_draft';
 import { keepOptions } from '../kit/steady';
 import type { UiContext } from '../shell/context';
 import { groupRows, type GroupRows } from './group_rows';
 
-function selected(state: EditorState) {
-    const { subject } = state.selection;
-    const read = state.model.publishing;
-    if (
-        subject.kind !== 'object' ||
-        !subject.group ||
-        !read ||
-        read.key.document !== state.session.document ||
-        read.graph.outcome !== 0 ||
-        read.key.publication !== subject.publication
-    )
-        return null;
-    const node = read.graph.nodes[Number(subject.key.slice(1))];
-    if (node?.kind !== 'group' || !node.values) return null;
-    return { subject, at: read.key, graph: read.graph, node, values: node.values };
-}
 type Group = NonNullable<ReturnType<typeof selected>>;
 const ownerOf = (group: Group) => group.at.document + ':' + group.subject.key;
 
@@ -133,14 +117,14 @@ function display(rows: GroupRows, group: Group) {
     put('blend', v.blend ?? '');
     put('opacity', groupText(v.opacity, '%'));
     put('feather', groupText(v.feather, 'mm'));
-    fitting(rows, group);
+    if (group.subject.group) fitting(rows, group);
     effect(rows, group, 'shadow');
     effect(rows, group, 'glow');
 }
 
 export function createGroupProperties(ui: UiContext) {
     let group: Group | null = null;
-    const { root, rows, matrix } = groupRows(commit);
+    const { root, rows, configure } = groupRows(commit);
     const fields = Object.values(rows);
     function text(name: string) {
         const control = rows[name].control;
@@ -148,22 +132,27 @@ export function createGroupProperties(ui: UiContext) {
             return control.checked ? 'on' : '';
         return control.value.trim();
     }
-    function commit(name: string) {
+    function commit(name: string, flip = false) {
         const held = group;
-        if (!held || rows[name]?.control.disabled) return;
+        if (!held || rows[name]?.control.disabled || (name === 'matrix' && !held.subject.group))
+            return;
         const row = rows[name] ?? rows.rotation;
         for (const field of fields) field.setError(null);
         try {
             const edit =
                 name === 'matrix'
                     ? { field: 'matrix' as const, value: null }
-                    : groupEdit(name, text);
+                    : flip
+                      ? transformEdit(held.values, name === 'scale-x' ? 'flip-x' : 'flip-y')
+                      : groupEdit(name, text);
             if (!edit) return;
             const property: GroupProperty = { ...edit, at: held.at, subject: held.subject };
             clearDrafts(fields.map((f) => f.control));
-            void ui.commands.run('group.set', property).then((result) => {
-                if (group === held && result.kind === 'refused') row.setError(result.reason);
-            });
+            void ui.commands
+                .run(held.subject.group ? 'group.set' : 'object.transform', property)
+                .then((result) => {
+                    if (group === held && result.kind === 'refused') row.setError(result.reason);
+                });
         } catch (error) {
             row.setError(shown(error));
         }
@@ -178,7 +167,7 @@ export function createGroupProperties(ui: UiContext) {
             group = next;
             root.hidden = !next;
             if (!next) return;
-            matrix.hidden = !next.node.effects.matrix;
+            configure(!!next.subject.group, next.node.effects.matrix);
             display(rows, next);
         },
         (a, b) => a?.at === b?.at && a?.subject === b?.subject,

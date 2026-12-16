@@ -114,7 +114,7 @@ litryn_result litryn_publish_path_options(collector *c, litryn_authored_handle h
     return LITRYN_OK;
 }
 
-static bool outline_frame_admitted(const collector *c);
+static bool on_page(const collector *c);
 
 /* Whether an option is an object style's property (LANGUAGE §6): the box's but `box-width`,
  * the object class's, and `overprint`, which text and drawn shapes both read. */
@@ -1094,7 +1094,7 @@ static litryn_result grow_option(collector *c, litryn_authored_handle h,
     return *out ? LITRYN_OK : hinted(c, value, LITRYN_PUBLISHING_HINT_FRAME_GROW);
 }
 
-litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h)
+litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h, size_t *style)
 {
     /* Its text owner is its own body, or the story naming it in `through:`; link_frames
      * derives the chain. */
@@ -1130,6 +1130,7 @@ litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h)
             return hinted(c, binding, LITRYN_PUBLISHING_HINT_THREADED_TEXT_OPTION);
         }
     }
+    *style = stack.own;
     TRY(litryn_publish_leaf_effect(c, h));
     const bool along = litryn_authored_handle_is_valid(v[17]);
     unsigned char grow = LITRYN_PUBLISHING_GROW_NONE;
@@ -1149,7 +1150,7 @@ litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h)
                 return hinted(c, at, LITRYN_PUBLISHING_HINT_FRAME_ALONG);
             }
         }
-        if (along && !outline_frame_admitted(c))
+        if (along && !on_page(c))
         {
             litryn_authored_origin at;
             TRY(litryn_publish_field_binding(c, h, "along", &at, &at));
@@ -1171,7 +1172,7 @@ litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h)
                 return hinted(c, at, LITRYN_PUBLISHING_HINT_FRAME_SHAPE);
             }
         }
-        if (!outline_frame_admitted(c))
+        if (!on_page(c))
         {
             litryn_authored_origin at;
             TRY(litryn_publish_field_binding(c, h, "shape", &at, &at));
@@ -1284,8 +1285,9 @@ litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h)
     }
     if (litryn_authored_handle_is_valid(v[15]))
     {
-        TRY(litryn_publish_flag(c, v[15],
-                                &f.wrap_ignore)); /* No wrap reaches its text (LANGUAGE §12). */
+        TRY(litryn_publish_flag(c, v[15], &f.wrap_ignore));
+        TRY(litryn_publish_field_binding(c, h, "wrap-ignore", &f.wrap_ignore_value,
+                                         &f.wrap_ignore_binding));
     }
     if (litryn_authored_handle_is_valid(v[23]))
     {
@@ -2581,10 +2583,8 @@ litryn_result litryn_publish_styled_wrap_options(
     return LITRYN_OK;
 }
 
-/* Whether the frame being read stands in a page's tree, directly or in its groups: where a shaped
- * frame or a frame on a path is set. An artwork's frames are its text items
- * (artwork_text), which read their own. */
-static bool outline_frame_admitted(const collector *c)
+/* A page or one of its groups owns this declaration, rather than an artwork or story. */
+static bool on_page(const collector *c)
 {
     const litryn_publishing_owner *owners = c->model->owners.data;
     return c->tree_owner < c->model->owners.length &&
@@ -2623,7 +2623,7 @@ static litryn_result style_gives(collector *c, size_t own, const char *command, 
 }
 
 litryn_result litryn_publish_graphic(collector *c, litryn_authored_handle h, const char *command,
-                                     size_t outline)
+                                     size_t outline, size_t *style)
 {
     enum
     {
@@ -2731,6 +2731,7 @@ litryn_result litryn_publish_graphic(collector *c, litryn_authored_handle h, con
         v[X] = v[Y] = litryn_authored_handle_null();
     }
     const bool area = litryn_authored_handle_is_valid(v[AREA]);
+    *style = stack.own;
     TRY(litryn_publish_leaf_effect(c, h));
     const litryn_quantity_length zero = {.absolute = {0, 1, false}, .em = {0, 1, false}};
     litryn_publishing_graphic g = {
@@ -3547,13 +3548,14 @@ static litryn_result pdf_options(collector *c, litryn_authored_handle h,
     return LITRYN_OK;
 }
 
-litryn_result litryn_publish_image(collector *c, litryn_authored_handle h)
+litryn_result litryn_publish_image(collector *c, litryn_authored_handle h, size_t *style)
 {
     /* An image's subject is its file; it has no id (LANGUAGE §3): it is node `#N`. */
     const char *const *names = image_options;
     litryn_authored_handle v[17];
     const bool in_picture = c->drawn_picture && c->tree_depth == 0;
-    TRY(litryn_publish_fields(c, h, names, in_picture ? 17 : 13, 0, v));
+    const bool page = !in_picture && on_page(c);
+    TRY(litryn_publish_fields(c, h, names, in_picture ? 17 : page ? 14 : 13, 0, v));
     if (in_picture)
     {
         v[1] = v[2] = litryn_authored_handle_null();
@@ -3570,6 +3572,7 @@ litryn_result litryn_publish_image(collector *c, litryn_authored_handle h)
     litryn_publish_object_stack stack;
     TRY(litryn_publish_object_style(c, h, "image", names, 13, 12, v, &styled, NULL, objects,
                                     &stack));
+    *style = stack.own;
     TRY(litryn_publish_leaf_effect(c, h));
     litryn_publishing_image g = {.page_id = "",
                                  .id = "",
@@ -3597,6 +3600,35 @@ litryn_result litryn_publish_image(collector *c, litryn_authored_handle h)
     TRY(litryn_publish_whole(c, v[0], &g.file));
     g.pinned = litryn_authored_handle_is_valid(v[6]);
     TRY(litryn_publish_field_binding(c, h, "sha256", &g.pin, &g.pin_binding));
+    if (page && litryn_authored_handle_is_valid(v[13]))
+    {
+        litryn_authored_node_info info;
+        TRY(litryn_publish_kind(c, v[13], LITRYN_AUTHORED_STRING_LITERAL, &info));
+        TRY(litryn_publish_field_binding(c, h, "alt", &g.alt_value, &g.alt_binding));
+        litryn_vector text = {0};
+        TRY(litryn_vector_init(&text, c->model->allocator, 1, 1));
+        size_t copied = 0;
+        bool valid = false;
+        litryn_result r = litryn_authored_decode_string(c->model->source, c->model->id, c->authored,
+                                                        v[13], &c->budget, &text, &copied, &valid);
+        /* The graph and the image record store a zero-terminated string. Never
+         * publish a different description by stopping at an embedded zero. */
+        if (r == LITRYN_OK && valid && text.length && memchr(text.data, 0, text.length))
+        {
+            valid = false;
+        }
+        if (r == LITRYN_OK && valid)
+        {
+            r = litryn_publish_string_hold(c->model, text.data, text.length, &g.alt);
+        }
+        litryn_vector_destroy(&text);
+        TRY(r);
+        if (!valid)
+        {
+            TRY(malformed_value(c, v[13]));
+            return hinted(c, g.alt_value, LITRYN_PUBLISHING_HINT_IMAGE_ALT);
+        }
+    }
     static const char *const placed[] = {"x", "y", "width", "height"};
     for (size_t i = 0; i < 4; ++i)
     {

@@ -51,6 +51,11 @@ export const GLYPHS: Record<string, string> = {
         '<rect x="2.5" y="2.5" width="11" height="11" rx=".5" fill="currentColor" fill-opacity=".35"/><path d="M5 8h6M5 8l1.3-1.3M5 8l1.3 1.3M11 8l-1.3-1.3M11 8l-1.3 1.3"/>',
     magnet: '<path d="M4 2.5v5.3a4 4 0 0 0 8 0V2.5H9.6v5.3a1.6 1.6 0 0 1-3.2 0V2.5z"/><path d="M4 5h2.4M9.6 5H12"/>',
     chain: '<path d="M6 6.5V5a2 2 0 0 1 4 0v1.5M6 9.5V11a2 2 0 0 0 4 0V9.5M8 6.5v3"/>',
+    'rotate-left': '<path d="M3.4 8.4A4.6 4.6 0 1 0 8 3.4H5.4M7 1.8 5.4 3.4 7 5"/>',
+    'flip-x':
+        '<path d="M8 1.5v13" stroke-dasharray="1.5 2"/><path d="M5.5 3 1 13h4.5z"/><path d="M10.5 3 15 13h-4.5z" fill="currentColor"/>',
+    'flip-y':
+        '<path d="M1.5 8h13" stroke-dasharray="1.5 2"/><path d="M3 5.5 13 1v4.5z"/><path d="M3 10.5 13 15v-4.5z" fill="currentColor"/>',
     rotate: '<path d="M12.6 8.4A4.6 4.6 0 1 1 8 3.4h2.6"/><path d="M9 1.8l1.6 1.6L9 5"/>',
     eye: '<path d="M1.5 8s2.5-4.4 6.5-4.4S14.5 8 14.5 8s-2.5 4.4-6.5 4.4S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.9"/>',
     lock: '<rect x="4" y="7.2" width="8" height="6.3" rx=".8"/><path d="M5.8 7.2V5.4a2.2 2.2 0 0 1 4.4 0v1.8"/>',

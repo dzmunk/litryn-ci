@@ -98,7 +98,9 @@ format are remembered in this browser.
 | Ctrl+S, Ctrl+O, Ctrl+P | Save, Open, Export… |
 | Ctrl+F; Ctrl+H | Find; Find and Replace, on the page or in Source, wherever the keyboard is |
 | Ctrl+B, Ctrl+I, Ctrl+U; Ctrl+Shift+X or Alt+Shift+5 | Strong, Emphasis, Underline; Strike |
-| Ctrl+. and Ctrl+, | Superscript and Subscript |
+| Ctrl+Shift+= and Ctrl+= | Superscript and Subscript |
+| Ctrl+L, Ctrl+E, Ctrl+R, Ctrl+J | Align to Start, Centre, End or Justify |
+| Ctrl+1, Ctrl+5, Ctrl+2 | Single, 1½, double line spacing |
 | Ctrl+K | Link… |
 | Ctrl+Alt+1, 2, 3 | Heading 1, 2, 3 |
 | Ctrl+Alt+F; Ctrl+Alt+D | Footnote; Endnote |
@@ -108,8 +110,11 @@ format are remembered in this browser.
 | Ctrl+Home, Ctrl+End; PageUp, PageDown | The caret to the story's start or end; a view up or down, the view going with it |
 | Ctrl+` | Show or hide Source |
 | F6 | Move the keyboard between Source and the page |
-| Ctrl+=, Ctrl+-, Ctrl+0 | Zoom in, zoom out, fit the page |
+| Ctrl+wheel, Ctrl+0, Ctrl+Alt+0 | Zoom, fit the page, show at 100% |
 | Ctrl+Shift+1, 2, 3 | Write, Design, Review |
+| Ctrl+D with an object selected | Duplicate a frame, shape or picture |
+| Ctrl+] or Ctrl+[ with objects selected | Move forward or backward one step. Add Shift for front or back |
+| Ctrl+G or Ctrl+Shift+G with objects selected | Group or ungroup |
 
 On macOS Ctrl is ⌘, except in Ctrl+Y and Ctrl+` (Control there too) and the word keys (Option).
 **File → New…** has no key, since the browser keeps Ctrl+N. In a field (Find, the name, a
@@ -155,8 +160,8 @@ Open: **File → New…**, **Create document**.
    Caret** stops the blink and **View → Animate Caret** the glide.
 5. In **Design**, choose **Draw text frame** and drag on the page: the frame shows a dashed
    outline that is never exported. Click in it with **Edit text** and type. With **Select
-   objects**, click the frame and press Enter (or double-click it) to type in it; arrow keys move
-   it.
+   objects**, click the frame and immediately press Right. The frame moves one step. Undo the
+   move. Press Enter on the frame (or double-click it) to type in it.
 6. Choose **View → Compact Declarations** and draw another frame: Source writes it on one line,
    where **Readable Declarations** (the default) indents its options. Source you did not change is
    never reformatted.
@@ -399,7 +404,8 @@ Open `examples/declared-commands.litryn` with **File → Open…**: it is not tr
 
 1. In Source type a backslash on a new line: `note`, `marked` and `inset` are offered, read from
    their `\command` signatures without running anything (Ctrl+Space reopens the list). Inside
-   `\note(` the inputs complete, and after `kind: ` its choices do.
+   `\note(` the inputs complete, and after `kind: ` its choices do. Press Escape while the list
+   is open. Enter now inserts a newline even if a suggestion was still loading. Undo once.
 2. The page shows each call as needing trust, and the margin, `\inset(2)`, as an inch with
    warning 4010. Press **Trust and run this document**: the notes are set and the margin is 18mm.
 3. Change `\let(fine: 9pt)` to `12pt`: the third note's label and text follow. Change
@@ -440,9 +446,14 @@ Open **Scripts**: its two paragraphs say the same thing, in Source Serif and in 
    figures; in the Tinos one every script is made smaller and raised or lowered. The lines keep
    their spacing.
 2. Click just after the 2 of H₂O and type 4: Source shows `H_{24}O`. Backspace removes it.
-3. Select the 2 of CO₂ and choose **Type → Subscript** (Ctrl+,): Source writes `CO2`. Choose it
+3. Select the 2 of CO₂ and choose **Type → Subscript** (Ctrl+=): Source writes `CO2`. Choose it
    again: `CO_{2}`.
-4. Select May and choose **Type → Superscript** (Ctrl+.): Source writes `^{May}`. Undo.
+4. Select May and choose **Type → Superscript** (Ctrl+Shift+=): Source writes `^{May}`. Undo.
+
+5. Click in the first paragraph. Choose **Type → 1.5 Line Spacing** (Ctrl+5). Source shows
+   `leading:1.8em`. Undo and try Ctrl+2 for double (`2.4em`) and Ctrl+1 for single (`1.2em`).
+   Each follows the paragraph's type size. Undo each change to restore the previous spacing.
+   If your browser takes a shortcut, use the same command in **Type**.
 
 Rules: [Scripts in prose](LANGUAGE.md#scripts-in-prose).
 
@@ -504,6 +515,10 @@ Rules: [\table, \row, \cell](LANGUAGE.md#tables), [cells](EDITING.md#containers-
 
 Open **Footnotes**: each `\footnote{…}` is written where its mark belongs, and its text is set at
 the foot of the page holding the mark, under a short rule.
+
+To try a break at the start of the story, remove `\heading{The tide mill}` in Source.
+Click before “The mill”, press Enter, then type `X`. A blank paragraph precedes “XThe mill”
+and the first note stays with “centuries”. Undo the typing and the break.
 
 1. Click in note 2 at the first page's foot and type `X`: Source writes it inside that
    `\footnote{…}`. Backspace removes it. Note 3, too long for the first page's foot, goes on at
@@ -607,8 +622,9 @@ Open **Styles**. Every element takes its properties from its own options, then i
    `\document` writes, which every paragraph starts from. Type `10pt` in **Character › Size** and
    press Enter: the text shrinks everywhere a style sets no size of its own. Undo.
 4. On page 2, choose **Select objects** and click the note frame: **Object style** shows
-   **boxed**, the style giving it fill, stroke and corner. Choose **None** and press **Apply
-   style**: the frame turns plain. Undo.
+   **boxed**, the style giving it fill, stroke and corner. Choose **None** to make the frame
+   plain. Undo and check that **boxed** returns. Open the menu beside **Object style** and
+   choose **Edit Style…** to see its settings, then close the dialog.
 5. The frame's **Fill**, **Stroke** and **Stroke width** show in grey italics: they are
    boxed's. Set **Stroke width** to `2`: Source writes `stroke: (width: 2pt)` on the frame,
    which merges with boxed's stroke, so the line keeps boxed's paint, and the width shows as the
@@ -617,8 +633,10 @@ Open **Styles**. Every element takes its properties from its own options, then i
 6. Choose **None** in **Fill**: Source writes `fill: none` on the frame, standing over boxed's
    fill. Empty **Fill** and press Enter to restore boxed's fill. Undo four times.
 7. Click the small square: it takes its fill, its wrap and its gap from `clear`, so the frame's
-   text goes round it. Choose **None** under **Object style** and **Apply style**: the text runs
-   straight. Undo.
+   text goes round it. Choose **None** under **Object style** to let the text run straight. Undo.
+8. In **Layers**, choose the group around the lower rectangle. Its **Object style** is
+   **lifted**. Choose **None** to remove its shadow, then Undo. Select the **badge** artwork
+   use in Layers. Its **Object style** is **wrapped**.
 
 Rules: [Styles](LANGUAGE.md#6-styles), [object styles](LANGUAGE.md#object-styles),
 [Styles in the editor](EDITOR_APP.md#styles).
@@ -819,6 +837,10 @@ Open **Hyphenation rules**: two paragraphs hyphenate the same text, the second n
 7. Click in the closing paragraph and choose **Justify, last line at the end** from the text
    toolbar's **More alignments** menu. Check the same choice in **Properties › Paragraph**.
    Only this paragraph gets the setting. Undo.
+8. With the caret still there, press Ctrl+E. Check that the paragraph is centred and Source
+   shows `align:center`. Undo and try Ctrl+L for Start, Ctrl+R for End and Ctrl+J for Justify.
+   Start and End follow the paragraph direction. If a browser reserves a key, use the same
+   button in the Text toolbar.
 
 Rules: [Hyphenation](LANGUAGE.md#hyphenation),
 [language packs](TEXT_COMPOSITION.md#packs-on-first-use).
@@ -1354,7 +1376,7 @@ page has no control yet; it returns with parent pages.
    **Detach a copy**: the rule and the folio become page 1's own content, and its list is
    `decorations: []`. The folio still reads *page 1*. Edit its text on the canvas: the artwork's
    folio does not change. Undo.
-2. Select the blue picture on page 1, choose **fade** in **Mask** and press **Apply mask**:
+2. Select the blue picture on page 1, choose **fade** in **Properties › Mask** and press **Apply mask**:
    `\group(mask: fade){…}` wraps it and it paints through the ellipse's alpha. **None** and **Apply
    mask** take the mask off.
 3. Right-click page 1 in Pages and choose **Delete Page**: the page goes with its picture, caption
@@ -1424,12 +1446,18 @@ top: the Line, `note-frame`, `headline-frame`, a Group holding two Rectangles, a
 painted first, the decoration `folios`. Its row of icons is Group, Ungroup, Bring Forward, Send
 Backward and Isolate. A row's context menu (right-click, or Shift+F10) has Show in Source,
 Bring to Front, Send to Back, Rename… and Move Into Group….
+With **Select**, click a frame on the page. Use **Bring to Front** on the action bar,
+check its position in Layers and press Undo. The four order buttons and the Object menu
+act on the same selection, even if a different row was selected first.
 
 1. Select the Line and press **Send Backward** twice: it passes under the text, and in Source its line
    moves above the frames. Undo.
-2. Select `headline-frame`, Ctrl-click `note-frame` and press **Group**: `\group{…}` wraps them
-   and nothing repaints. **Ungroup** takes it away. Right-click the Line and choose **Bring to
+2. Select `headline-frame`, Ctrl-click `note-frame` and press **Group** (Ctrl+G): `\group{…}` wraps them
+   and nothing repaints. Select that group. **Ungroup** (Ctrl+Shift+G) takes it away. Right-click the Line and choose **Bring to
    Front**, then **Show in Source**: Source selects its declaration. Undo.
+   Select the Line in Layers and press Ctrl+] to bring it one step forward. Ctrl+[ takes it
+   back a step. Try Ctrl+Shift+] to bring it to the front, then Undo. If the browser keeps a
+   key, use **Object**.
 3. Select the Group. **Properties** opens on **Group**. Under **Effects**, set **Opacity (%)**
    to `50` and press Enter. Both rectangles fade together. Undo. In Layers, type `1/4` in
    **Move ΔX (in)** and press **Move**. Both rectangles move a quarter inch right. Undo.
@@ -1564,21 +1592,22 @@ bollard, a use of an artwork, each push the two columns' lines aside.
 
 1. With **Select objects** click the sand harbour office: **Wrap** in Properties reads Around its
    box. Choose **Jump over it**: the lines beside it go below it, and Source writes `wrap: jump`.
-   Undo. Type `12` in **Wrap gap (pt)**: the text stands further off. Undo.
-2. Click the sand mooring post at the top of the first column: **Wrap side** reads Both sides, so
+   Undo. Type `12` in **Gap**: the text stands further off. Undo.
+2. Click the sand mooring post at the top of the first column: **Side** reads Both sides, so
    each line runs from its left on to its right. Choose **Largest side**: the lines keep to its
    wider side. Undo.
 3. Click the photograph and choose **Crop**: drag the window's left edge to the right. The lines
    beside it follow what shows, not the whole picture. Undo.
-4. In **Layers** click the lighthouse's **Group**: its **Text wrap** form reads Around
-   what it shows. Choose **Jump over it**, then Undo. The bollard's row edits its wrap the same
-   way.
-5. On page 3, click **tide (decoration)** in Layers: the sand tab's wrap is the decoration's, on
-   every page of the tide notes it decorates.
+4. In **Layers** click the lighthouse's **Group**. **Properties › Text wrap** shows **Around
+   its box** and a gap in points. Choose **Jump over it**, then Undo. Select the bollard's row,
+   choose **Side › Left** and Undo.
+5. On page 3, click **tide (decoration)** in Layers. Change **Properties › Text wrap** to **Jump
+   over it**. Each tide notes page with that decoration changes. Undo.
 6. On page 5 the star is a PNG with `wrap: outline`: the lines follow its points. Click its
-   **Image** in Layers and choose **Around what it shows**: they keep to its square. Undo.
-7. In Source write `wrap-ignore: true` on the first page's frame: every wrap passes and the text
-   runs under the shapes. Undo.
+   **Image** in Layers and choose **Around its box** under **Text wrap**. The lines keep to its square. Undo.
+7. On page 1 select the **text** frame in **Layers**. Turn on **Properties › Text wrap › Ignore
+   text wrap**. The frame uses its full columns and the lines run under the shapes. Turn it off
+   to remove `wrap-ignore: true` from Source. Undo twice.
 
 Not implemented: `wrap: outline` on a placed PDF or SVG, a line, a use of an artwork, a decoration
 or anything under a clip or a mask; `wrap: bounds` wraps them.
@@ -1634,7 +1663,7 @@ named with `\let`, a ring cut from a disc, and two rectangles seen through a por
    over its second line: Source writes it just before that line's first word, its `x` and `y`
    the drag's start from that line's column edge and top. Type more text before it: the ellipse
    moves down with its line, in front of the text, which takes no room for it. Choose **Select
-   objects** and drag the ellipse: only its `x:` and `y:` change; drag its corner: only its width
+   objects** and drag the ellipse: only its `x:` and `y:` change; drag its bottom right corner: only its width
    and height. **Draw text frame** there refuses, naming **Page › Add Page**. Undo the two drags.
    Press Enter after the paragraph's last word, type a second paragraph, and drag the ellipse down
    onto its first line: its whole `\ellipse(…)` goes to the start of that line, its `x:` and `y:`
@@ -1767,10 +1796,19 @@ Rules: [\group](LANGUAGE.md#group).
 Open **Composition**: pictures of the river cropped, fitted and clipped by their groups, groups
 with opacity, a mask and a skew, and two arranged groups.
 
-1. On page 1 select the top picture and choose **Crop**. Drag inside the window: the picture moves
-   behind it. Drag the window's edge: the group's box changes and the picture stays put. Undo.
-2. Select the covering picture of the middle row: its group fits it, `fit: cover`. Choose **Fit**
-   **Contain**: the whole picture shows. **Fit once** writes the fit as the picture's own size and
+1. On page 1 select the top river picture. The toolbar and **Properties › Image** show
+   **160 ppi · Check size**. The four-inch picture keeps its effective resolution when cropped.
+   In **Alternative text**, edit the description of the river bend and press Enter. **Shift+Enter**
+   adds a line. Source changes just this picture. Select **Decorative image** to write `alt: ""`
+   and omit the picture from PDF reading order. Undo twice to recover its description. Clearing
+   the text or turning off **Decorative image** removes the option.
+   Select the picture and choose **Duplicate** on the action bar. Check that the copy keeps the
+   description and file. The original keeps its crop window. Undo and select the original again.
+   Choose **Crop**. Drag inside the window to move the picture behind it. Drag the window's
+   edge to change the group's box. Undo.
+2. Select the middle row's right picture. **Cover** gives **177 ppi**. Choose **Fit › Contain**
+   to see the whole picture at **284 ppi**. The lower of the two axes determines the colour.
+   Below 200 ppi the reading turns amber, below 150 red. **Fit once** writes the picture's size and
    place, and nothing moves. Undo. **Delete** takes the picture with the group that fits it. Undo.
 3. **Hide** the round picture's group in Layers: the page changes, Source does not, and every
    export still has it.
@@ -1782,6 +1820,27 @@ with opacity, a mask and a skew, and two arranged groups.
    above another. Undo.
 6. Select the group below them, **Clip** outline: the lines crossing its two shapes show only
    inside them. Choose **None**: they run whole. Undo.
+
+7. On page 1 choose the middle row's right picture itself in **Layers**. Under **Properties ›
+   Transform**, click **Flip horizontal**. The river reflects inside its existing crop.
+   **Scale X (%)** reads `-100`. Undo.
+8. On page 2 choose the blue square inside the translucent group. Set **Rotation (°)** to
+   `15` and press Enter. Only the square turns. Under **Effects**, set **Opacity (%)** to `60`. In Source the
+   square has a group of its own with both settings and a fixed center. Undo twice to recover
+   the original group and both shapes.
+   With **Select objects**, click the square on the page. Drag its top left corner inward.
+   The opposite corner stays put. Undo. Hold Shift while dragging a side to keep a square,
+   or Alt to resize around its center. Undo each change.
+   Drag the round handle above it
+   clockwise. The outline turns while you drag. Hold Shift to step by 15°, release and check
+   the negative angle in **Properties › Transform**. Undo once. Try another drag and press
+   Escape before releasing to cancel it.
+   Select the square again. Choose **Object › Rotate Left 90°**, then **Flip Vertical** on the
+   selection toolbar. **Properties › Transform** shows `90` and **Scale Y (%)** reads `-100`.
+   Undo twice.
+9. On page 1 select the frame above the river, **crop-note**, in **Layers**. Turn on **Shadow**.
+   Set its **Blur (mm)** to `2`. Under **Effects** choose **Multiply** for **Blend**. The frame
+   keeps its text and gets one enclosing group. Undo three times.
 
 The small red rectangle at the foot of page 1 is on a non-printing layer: the page shows it, and
 no export does.
@@ -1993,7 +2052,10 @@ source stays unchanged. Escape cancels. Press Delete twice there, then Undo once
    after text of its paragraph stands in its line as the flag does. The rust ring round "The tide
    table", `\ellipse(anchor: free, …)`, stands from that line's column edge and top, moved by its
    `x` and `y`, in front of the text and taking no room. With **Select objects** drag it right:
-   only its `x:` changes, one Undo step; drag its corner: only its width and height. Undo both.
+   only its `x:` changes. Undo. Drag its upper left corner. The lower right stays fixed. Undo.
+   Drag a side past the opposite side to put the ring on the other side. Undo. Hold Shift
+   while dragging a corner to keep the proportions, or Alt to keep the center fixed.
+   Release the mouse before the key and undo each drag.
    Type a sentence before "Further in": the ring moves down with its line. Undo. On the quay's
    page, the last line holds three free objects: a group drawing the can as it is, a group
    fitting the star into its box, and the post, an artwork's use. With **Select objects** drag
@@ -2085,7 +2147,9 @@ and one in wider colours.
    through the profile and the PDF carries the profile (`/ICCBased`) with the pixels, so it looks
    like the first harbour in both.
 4. Choose the image tool, pick a JPEG of your own and click on the page: it lands at its natural
-   size, upright, its file stored under `images/` with a `.jpg` name, one Undo step. A photo with any working colour profile (sRGB, Display P3, Adobe
+   size, upright. In Source, check the new path under `images/`. Its name has the full 64-digit
+   SHA-256 digest followed by `.jpg`. One Undo removes the placement. A photo with any working
+   colour profile (sRGB, Display P3, Adobe
    RGB), or with bytes after its image (a camera's trailer, a phone's second picture), is placed.
    One whose profile cannot be used (damaged, or a grey profile on a colour photo) is refused and
    nothing changes; the editor names why ("Image refused: This image's embedded colour profile
@@ -2106,7 +2170,8 @@ and one in wider colours.
    Choose **Repair image…**: the dialog shows what the browser decodes, the missing part white
    and offered as a trim. **Save copy** saves a new JPEG under `images/` named by its digest and
    points the `\image` and its `sha256:` at it in one Undo step (a `width:` is written when the
-   source gave no size and the copy's natural size differs); the cut file stays in the project.
+   source gave no size and the copy's natural size differs). Keep Dependencies open and check
+   the new file's placement count and resolution. The cut file stays in the project.
    A CMYK file's copy is RGB, as the dialog says. **Convert to PNG** makes a lossless copy instead.
 9. Convert on place. Choose the image tool and pick a WebP, GIF, BMP or AVIF file: documents
    place none of these, so the editor offers **Convert to PNG**, showing what your browser decodes
@@ -2182,7 +2247,7 @@ picture stays selected; neither clips by itself, and selecting the group in Laye
 tool drags that group's box as a window with `clip: bounds`, or moves the image behind it. **Fit
 once** writes the fit as the image's own placement instead. **Replace…** places another file in
 its place and size.
-Choose a fit, press **Duplicate** in Properties, then **Delete** on the copy, and Undo.
+Choose a fit, press **Duplicate** on the action bar, then **Delete** on the copy, and Undo.
 The source text, image mutations and native typing use one journal.
 
 A PNG is read in every form (grey, palette, 16-bit, interlaced, with `tRNS`); an image has no fixed size limit. Unsupported
@@ -2200,7 +2265,9 @@ by its file and `sha256:`: a leaflet's front and back pages and its cover.
    natural size, its crop box of 288 by 180 points (4in by 2.5in); the back page (`pdf-page: 2`) is
    3in wide; the cover, turned a quarter by its own file and cropped, stands as it is shown, 3in
    high.
-2. Export the PDF and open it: each page is there, its drawing, picture and lettering intact, the
+2. With **Select objects**, click the back page and choose **Duplicate**. Both copies show
+   page 2. In Source, each has the same `pdf-page`, `pdf-box` and `sha256`. Undo once.
+3. Export the PDF and open it: each page is there, its drawing, picture and lettering intact, the
    cover turned. Nothing of the leaflet is re-rendered; its pages are copied in.
 3. In Source change the back page's `pdf-page: 2` to `pdf-page: 3`: the image is refused where it is
    named, "this PDF has fewer pages than pdf-page asks for". Undo. Add `pdf-box: media` to the cover:

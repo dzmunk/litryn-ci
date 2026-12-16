@@ -418,7 +418,7 @@ const NAMED_RECORDS = [
     [[64], 64, [0]],
     [[72], 120, []],
     [[80], 408, [0, 256]],
-    [[88], 432, [0]],
+    [[88], 440, [0]],
     [[112], 120, [0]],
     [[120], 1168, [0, 384, 448, 624]],
     [[128], 64, []],
@@ -462,7 +462,15 @@ const namedGraph = (graph) => {
     const whole = (() => {
         for (const [counts, size, names] of NAMED_RECORDS) {
             const n = counts.reduce((sum, k) => sum + Number(graph.readBigUInt64BE(k)), 0);
-            for (let i = 0; i < n; ++i) if (!take(size, names)) return false;
+            for (let i = 0; i < n; ++i) {
+                if (!take(size, names)) return false;
+                // A page image can carry a trailing length-prefixed description.
+                if (counts[0] === 88 && graph.readBigUInt64BE(at - size + 208) & 0x200n) {
+                    if (at + 8 > graph.length) return false;
+                    const length = Number(graph.readBigUInt64BE(at));
+                    if (!take(8 + 8 * Math.ceil(length / 8), [])) return false;
+                }
+            }
         }
         if (graph.readBigUInt64BE(8) !== 0n) return true;
         // The identity's, the CMYK profile's and the hyphenation exceptions' six lengths and
@@ -781,6 +789,10 @@ assert.deepEqual(graph.styles, [
         b.writeBigUInt64BE(bits, 2040 + 824 + 280);
         return b;
     };
+    assert.equal(graphDecode(grown(0n)).publishing.frames[0].wrapIgnore, false);
+    assert.equal(graphDecode(grown(3n)).publishing.frames[0].wrapIgnore, true);
+    assert.equal(graphDecode(grown(3n)).publishing.frames[0].columnBalance, true);
+    assert.throws(() => graphDecode(grown(4n)), /publishing graph/);
     assert.equal(graphDecode(grown(0n)).publishing.frames[0].grow, null);
     assert.equal(graphDecode(grown(1n << 59n)).publishing.frames[0].grow, 'down');
     assert.equal(graphDecode(grown(2n << 59n)).publishing.frames[0].grow, 'up');
@@ -1361,9 +1373,9 @@ console.log(
 
 // Image graph: independently specified digest bytes and exact native placement. Words: 104 x,
 // y, width and height triples, 200 group, 208 specified, 216 parent, 224 paint, 232 node,
-// 240 window and 336 placed (four signed triples each), 432 bytes.
+// 240 window and 336 placed (four signed triples each), 432 effective ppi (two unsigned 32-bit axes), 440 bytes.
 const imageFixture = () => {
-    const b = Buffer.alloc(808 + 432 + 120 + NODE);
+    const b = Buffer.alloc(808 + 440 + 120 + NODE);
     graphFixture().copy(b);
     b.writeBigUInt64BE(1n, 96);
     const put = (at, n) => b.writeBigUInt64BE(BigInt(n), 808 + at);
@@ -1396,7 +1408,7 @@ const imageFixture = () => {
             put(base + 24 * j, n);
             put(base + 8 + 24 * j, d);
         }
-    putTree(b, 1240, 3, 'picture');
+    putTree(b, 1248, 3, 'picture');
     return b;
 };
 const exact = ([numerator, denominator, negative = false]) => ({
@@ -1404,6 +1416,23 @@ const exact = ([numerator, denominator, negative = false]) => ({
     denominator,
     negative,
 });
+const labelledPicture = (label) => {
+    const b = imageFixture();
+    b.writeBigUInt64BE(0x201n, 808 + 208);
+    const text = Buffer.alloc(8 + 8 * Math.ceil(Buffer.byteLength(label) / 8));
+    text.writeBigUInt64BE(BigInt(Buffer.byteLength(label)));
+    text.write(label, 8);
+    return Buffer.concat([b.subarray(0, 1248), text, b.subarray(1248)]);
+};
+for (const label of ['', 'A quay — Ø']) {
+    assert.equal(
+        graphDecode(placedResponse(labelledPicture(label))).publishing.images[0].alt,
+        label,
+    );
+}
+const paddedPicture = labelledPicture('X');
+paddedPicture[1248 + 9] = 1;
+assert.throws(() => graphDecode(placedResponse(paddedPicture)), /publishing graph/);
 const pictureRect = [
     ['1', '3'],
     ['2', '1'],
@@ -1437,6 +1466,9 @@ for (const [offset, n] of [
     [208, 0], // Natural size, but a width is written.
     [208, 2],
     [208, 3], // At most one of width and height.
+    [208, 5],
+    [208, 0x201],
+    [432, 1], // No resolution flag.
     [216, 0], // Node 0 is the image itself, not a group above it.
     [216, 1],
     [224, 2 ** 32],
@@ -1453,6 +1485,13 @@ for (const [offset, n] of [
         /publishing graph/,
         `image field ${offset}`,
     );
+}
+// Even zero is a measurement for an extreme enlargement.
+{
+    const b = imageFixture();
+    b.writeBigUInt64BE(0x101n, 808 + 208);
+    b.writeUInt32BE(300, 808 + 432);
+    assert.deepEqual(graphDecode(placedResponse(b)).publishing.images[0].ppi, [300, 0]);
 }
 // Off the page, at its natural size, behind a window and placed through a fit: a negative x,
 // no width or height, and signed window and placement.
@@ -1531,7 +1570,7 @@ assert.deepEqual(
 const holderFixture = (group, parent = 0) => {
     const old = imageFixture();
     const b = Buffer.concat([old, Buffer.alloc(NODE)]);
-    const owner = 808 + 432,
+    const owner = 808 + 440,
         holder = owner + 120,
         leaf = holder + NODE;
     old.copy(b, leaf, holder, holder + NODE);
@@ -1566,7 +1605,7 @@ const holderFixture = (group, parent = 0) => {
     assert.throws(() => graphDecode(holderFixture(0, NONE)), /publishing graph/);
 }
 for (const bytes of [
-    imageFixture().subarray(0, 808 + 432 + 120 + 615),
+    imageFixture().subarray(0, 808 + 440 + 120 + 615),
     Buffer.concat([imageFixture(), Buffer.from([0])]),
 ])
     assert.throws(() => graphDecode(placedResponse(bytes)), /publishing graph/);
@@ -1975,6 +2014,9 @@ for (const [mode, name] of BLENDS.entries()) {
     ];
     // A frame has no wrap of its own: its word at 1048 stays zero.
     assert.throws(() => graphDecode(framed([[1048, 1 << 16]])), /publishing graph/);
+    // The flags' high bits hold a style row plus one. This graph has one style.
+    assert.equal(graphDecode(framed([[128, 1 << 16]])).publishing.nodes[0].ownStyle, 0);
+    assert.throws(() => graphDecode(framed([[128, 2 << 16]])), /publishing graph/);
     assert.deepEqual(graphDecode(framed(paint)).publishing.nodes[0].box, {
         fill: { kind: 'named', name: 'black' },
         stroke: { kind: 'written' },

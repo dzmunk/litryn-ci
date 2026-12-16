@@ -1818,8 +1818,15 @@ static litryn_result tree_translate(tree_stage *t, const litryn_publishing_tree_
     return LITRYN_OK;
 }
 
-/* LITRYN_PUBLISHING_TREE_COPY: the shape's whole declaration (its command, options and any body,
- * a path's segments or a boolean's shapes), moved as a move by (dx, dy) would move it
+static bool only_group_child(const tree_stage *t, size_t at)
+{
+    const litryn_publishing_node *n = t->nodes + at;
+    return n->parent != SIZE_MAX && t->nodes[n->parent].kind == LITRYN_PUBLISHING_NODE_GROUP &&
+           n->parent + 1 == at && n->end == t->nodes[n->parent].end;
+}
+
+/* LITRYN_PUBLISHING_TREE_COPY: the shape's or image's whole declaration (its command, options and
+ * any body, a path's segments or a boolean's shapes), moved as a move by (dx, dy) would move it
  * (tree_moved_bytes), inserted after it on a line of its own, at its indentation when nothing
  * else precedes it on its line. */
 static litryn_result tree_copy(tree_stage *t, const litryn_publishing_tree_request *q)
@@ -1829,7 +1836,7 @@ static litryn_result tree_copy(tree_stage *t, const litryn_publishing_tree_reque
                       : tree_refuse(t, LITRYN_PUBLISHING_TREE_EMPTY));
     const litryn_publishing_node *node = t->nodes + at;
     const litryn_authored_origin declaration = node->declaration;
-    if (node->kind != LITRYN_PUBLISHING_NODE_GRAPHIC)
+    if (node->kind != LITRYN_PUBLISHING_NODE_GRAPHIC && node->kind != LITRYN_PUBLISHING_NODE_IMAGE)
     {
         return tree_refuse(t, LITRYN_PUBLISHING_TREE_NOT_SHARED);
     }
@@ -1844,6 +1851,31 @@ static litryn_result tree_copy(tree_stage *t, const litryn_publishing_tree_reque
     if (litryn_publish_effect_of(t->p, node)->arranged)
     {
         return tree_refuse(t, LITRYN_PUBLISHING_TREE_COORDINATES);
+    }
+    /* A fitted or cropped picture's window stays with the original. Adding a child
+     * inside it would change the bounds used to fit the original picture. */
+    litryn_authored_origin after = declaration;
+    if (node->kind == LITRYN_PUBLISHING_NODE_IMAGE && only_group_child(t, at))
+    {
+        const litryn_publishing_node *group = t->nodes + node->parent;
+        const litryn_publishing_effect *effect = litryn_publish_effect_of(t->p, group);
+        if (effect->fit != LITRYN_PUBLISHING_FIT_NONE || effect->clip_bounds)
+        {
+            if (group->generated || !group->declaration.length ||
+                group->declaration.source_entry != declaration.source_entry)
+            {
+                return tree_refuse(t, LITRYN_PUBLISHING_TREE_DERIVED);
+            }
+            if (group->parent == SIZE_MAX && group->layer != LITRYN_PUBLISHING_LAYER_DEFAULT)
+            {
+                return tree_refuse(t, LITRYN_PUBLISHING_TREE_LAYERED);
+            }
+            if (effect->arranged)
+            {
+                return tree_refuse(t, LITRYN_PUBLISHING_TREE_COORDINATES);
+            }
+            after = group->declaration;
+        }
     }
     const litryn_quantity dx = {.kind = LITRYN_QUANTITY_LENGTH, .as.length = q->dx};
     const litryn_quantity dy = {.kind = LITRYN_QUANTITY_LENGTH, .as.length = q->dy};
@@ -1868,8 +1900,8 @@ static litryn_result tree_copy(tree_stage *t, const litryn_publishing_tree_reque
     char *indent = NULL;
     size_t width = 0;
     bool blank = false;
-    r = r == LITRYN_OK ? litryn_publish_line_indent(t->p, t->bytes.allocator, declaration.start,
-                                                    &indent, &width, &blank)
+    r = r == LITRYN_OK ? litryn_publish_line_indent(t->p, t->bytes.allocator, after.start, &indent,
+                                                    &width, &blank)
                        : r;
     const char *eol = litryn_publish_declaration_newline(t->p);
     litryn_vector placed;
@@ -1877,9 +1909,8 @@ static litryn_result tree_copy(tree_stage *t, const litryn_publishing_tree_reque
     r = r == LITRYN_OK ? litryn_publish_put(&placed, eol, strlen(eol)) : r;
     r = r == LITRYN_OK && blank ? litryn_publish_put(&placed, indent, width) : r;
     r = r == LITRYN_OK ? litryn_publish_put(&placed, moved, length) : r;
-    r = r == LITRYN_OK
-            ? tree_edit(t, declaration.start + declaration.length, 0, placed.data, placed.length)
-            : r;
+    r = r == LITRYN_OK ? tree_edit(t, after.start + after.length, 0, placed.data, placed.length)
+                       : r;
     litryn_vector_destroy(&placed);
     litryn_publish_indent_release(t->bytes.allocator, indent, width);
     litryn_deallocate(t->bytes.allocator, moved, capacity, 1);
@@ -2111,11 +2142,11 @@ static litryn_result tree_decoration_wrap(tree_stage *t, const litryn_publishing
     return tree_edit(t, row->artwork_origin.start + row->artwork_origin.length, 0, text, (size_t)n);
 }
 
-/* A wrap option set or removed: tree_set_binding, but a new one on an image goes after its
+/* An object option set or removed: tree_set_binding, but a new one on an image goes after its
  * subject, which stays first. */
-static litryn_result wrap_binding(tree_stage *t, const litryn_publishing_node *node,
-                                  litryn_authored_origin whole, litryn_authored_origin binding,
-                                  const char *field, const char *text)
+static litryn_result object_binding(tree_stage *t, const litryn_publishing_node *node,
+                                    litryn_authored_origin whole, litryn_authored_origin binding,
+                                    const char *field, const char *text)
 {
     if (node->kind != LITRYN_PUBLISHING_NODE_IMAGE || binding.length || !text ||
         node->object >= t->p->images.length)
@@ -2124,14 +2155,22 @@ static litryn_result wrap_binding(tree_stage *t, const litryn_publishing_node *n
     }
     const litryn_authored_origin file =
         ((const litryn_publishing_image *)t->p->images.data)[node->object].file;
-    char added[160];
-    const int n = snprintf(added, sizeof(added), t->compact ? ",%s:%s" : ", %s: %s", field, text);
-    if (n < 0 || (size_t)n >= sizeof(added) || !file.length)
+    if (!file.length)
     {
-        return n < 0 || (size_t)n >= sizeof(added) ? LITRYN_ERROR_LIMIT
-                                                   : LITRYN_ERROR_INVALID_ARGUMENT;
+        return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    return tree_edit(t, file.start + file.length, 0, added, (size_t)n);
+    litryn_spelling added;
+    litryn_spelling_init(&added, t->allocator);
+    litryn_result r = litryn_spelling_add(&added, t->compact ? "," : ", ");
+    r = r == LITRYN_OK ? litryn_spelling_add(&added, field) : r;
+    r = r == LITRYN_OK ? litryn_spelling_add(&added, t->compact ? ":" : ": ") : r;
+    r = r == LITRYN_OK ? litryn_spelling_add(&added, text) : r;
+    if (r == LITRYN_OK)
+    {
+        r = tree_edit(t, file.start + file.length, 0, added.bytes, added.length);
+    }
+    litryn_spelling_destroy(&added);
+    return r;
 }
 
 /* `w` is the wrap the node shows: its own, or an image's. */
@@ -2152,7 +2191,7 @@ static litryn_result tree_wrap(tree_stage *t, const litryn_publishing_node *node
             /* A wrap its object style gives (none written in the call): the object's own
              * `wrap: none`, its own gap and side removed. */
             TRY(tree_remove_bindings(t, gone + 1, 2));
-            return wrap_binding(t, node, whole, w->binding, "wrap", "none");
+            return object_binding(t, node, whole, w->binding, "wrap", "none");
         }
         /* A group's outline is its shapes', an image's its picture's (a PDF's or SVG's is
          * refused where written, 3158); a use's is not followed yet. */
@@ -2164,7 +2203,7 @@ static litryn_result tree_wrap(tree_stage *t, const litryn_publishing_node *node
             return tree_refuse(t, LITRYN_PUBLISHING_TREE_GEOMETRY);
         }
         snprintf(text, sizeof(text), "%s", q->name);
-        return wrap_binding(t, node, whole, w->binding, "wrap", text);
+        return object_binding(t, node, whole, w->binding, "wrap", text);
     }
     if (!w->kind)
     {
@@ -2175,8 +2214,8 @@ static litryn_result tree_wrap(tree_stage *t, const litryn_publishing_node *node
         if (q->clear || !q->width.absolute.numerator)
         {
             /* A gap its object style gives: the object's own 0pt. */
-            return wrap_binding(t, node, whole, w->gap_binding, "wrap-gap",
-                                !w->gap_binding.length && w->gap.set ? "0pt" : NULL);
+            return object_binding(t, node, whole, w->gap_binding, "wrap-gap",
+                                  !w->gap_binding.length && w->gap.set ? "0pt" : NULL);
         }
         /* In points, exactly. */
         const litryn_quantity_length g = q->width;
@@ -2190,7 +2229,7 @@ static litryn_result tree_wrap(tree_stage *t, const litryn_publishing_node *node
         {
             return tree_refuse(t, LITRYN_PUBLISHING_TREE_GEOMETRY);
         }
-        return wrap_binding(t, node, whole, w->gap_binding, "wrap-gap", text);
+        return object_binding(t, node, whole, w->gap_binding, "wrap-gap", text);
     }
     static const char *const sides[] = {"largest", "left", "right", "inside", "outside", "both"};
     size_t k = 0;
@@ -2205,11 +2244,212 @@ static litryn_result tree_wrap(tree_stage *t, const litryn_publishing_node *node
     if (q->clear || !k)
     {
         /* A side its object style gives: the object's own `largest`. */
-        return wrap_binding(t, node, whole, w->side_binding, "wrap-side",
-                            !w->side_binding.length && w->side ? "largest" : NULL);
+        return object_binding(t, node, whole, w->side_binding, "wrap-side",
+                              !w->side_binding.length && w->side ? "largest" : NULL);
     }
     snprintf(text, sizeof(text), "%s", sides[k]);
-    return wrap_binding(t, node, whole, w->side_binding, "wrap-side", text);
+    return object_binding(t, node, whole, w->side_binding, "wrap-side", text);
+}
+
+/* New options follow a positional subject. The field name is native vocabulary,
+ * the value can be any length. */
+static litryn_result tree_add_option(tree_stage *t, const litryn_publishing_node *node,
+                                     const char *name, const char *value)
+{
+    const size_t length = strlen(value);
+    if (length > SIZE_MAX - 16 - strlen(name))
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    litryn_publishing_graphic_plan plan = {0};
+    litryn_spelling bytes;
+    litryn_spelling_init(&bytes, t->allocator);
+    char *text = NULL;
+    litryn_result r = litryn_spelling_extend(&bytes, length + 16 + strlen(name), &text);
+    if (r == LITRYN_OK)
+    {
+        r = litryn_publish_option_add(t->p->source, t->revision, node->whole, name, value,
+                                      t->compact, text, bytes.capacity, &plan);
+    }
+    if (r == LITRYN_OK)
+    {
+        const litryn_source_edit edit = plan.edits[0];
+        r = tree_edit(t, edit.start, edit.delete_length, edit.insert, edit.insert_length);
+    }
+    litryn_spelling_destroy(&bytes);
+    return r;
+}
+
+/* Replace the string alone, preserving the file, units, comments and other bindings.
+ * Quoting an arbitrary caption can grow the spelling, including when it contains quotes. */
+static litryn_result image_alt(tree_stage *t, const litryn_publishing_node *node,
+                               const litryn_publishing_tree_request *q)
+{
+    if (node->kind != LITRYN_PUBLISHING_NODE_IMAGE || node->generated ||
+        t->owners[node->owner].kind != LITRYN_PUBLISHING_OWNER_PAGE)
+    {
+        return tree_refuse(t, LITRYN_PUBLISHING_TREE_DERIVED);
+    }
+    const litryn_publishing_image *image =
+        (const litryn_publishing_image *)t->p->images.data + node->object;
+    if (q->clear)
+    {
+        return tree_set_binding(t, node->whole, image->alt_binding, "alt", NULL);
+    }
+    if (image->alt_binding.length)
+    {
+        if (!image->alt_value.length || litryn_publishing_reads_value(t->p, image->alt_value))
+        {
+            return tree_refuse(t, LITRYN_PUBLISHING_TREE_RELATIONSHIP);
+        }
+        if (!strcmp((const char *)t->p->strings.data + image->alt, q->name))
+        {
+            return LITRYN_OK;
+        }
+    }
+    litryn_spelling quoted;
+    litryn_spelling_init(&quoted, t->allocator);
+    litryn_result r = litryn_publish_quoted_spelling(&quoted, q->name, strlen(q->name));
+    if (r == LITRYN_OK)
+    {
+        r = image->alt_binding.length
+                ? tree_edit(t, image->alt_value.start, image->alt_value.length, quoted.bytes,
+                            quoted.length)
+                : object_binding(t, node, node->whole, image->alt_binding, "alt", quoted.bytes);
+    }
+    litryn_spelling_destroy(&quoted);
+    return r;
+}
+
+/* An object's own style, never a selector's. Replace only the authored name. On
+ * insertion the frame id or the image's file stays first. */
+static litryn_result tree_style(tree_stage *t, const litryn_publishing_node *node,
+                                const litryn_publishing_tree_request *q)
+{
+    if (node->generated ||
+        (node->kind != LITRYN_PUBLISHING_NODE_FRAME &&
+         node->kind != LITRYN_PUBLISHING_NODE_GRAPHIC &&
+         node->kind != LITRYN_PUBLISHING_NODE_IMAGE && node->kind != LITRYN_PUBLISHING_NODE_GROUP &&
+         node->kind != LITRYN_PUBLISHING_NODE_INSTANCE))
+    {
+        return tree_refuse(t, LITRYN_PUBLISHING_TREE_DERIVED);
+    }
+    if (node->own_style && (!node->style_binding.length || !node->style_value.length))
+    {
+        return tree_refuse(t, LITRYN_PUBLISHING_TREE_DERIVED);
+    }
+    if (q->clear)
+    {
+        return tree_set_binding(t, node->whole, node->style_binding, "style", NULL);
+    }
+    const size_t named = find(&t->p->styles, q->name);
+    if (!q->name[0] || strchr(q->name, '#') || named == SIZE_MAX)
+    {
+        return tree_refuse(t, LITRYN_PUBLISHING_TREE_UNKNOWN);
+    }
+    if (node->own_style == named + 1)
+    {
+        return LITRYN_OK;
+    }
+    const size_t length = strlen(q->name);
+    if (node->own_style)
+    {
+        TRY(tree_no_comment(t, node->style_value));
+        return tree_edit(t, node->style_value.start, node->style_value.length, q->name, length);
+    }
+    if (node->kind == LITRYN_PUBLISHING_NODE_IMAGE)
+    {
+        return object_binding(t, node, node->whole, node->style_binding, "style", q->name);
+    }
+    return tree_add_option(t, node, "style", q->name);
+}
+
+/* Wrap node `at` in a new group with these options, in the coordinates it has now. */
+static litryn_result tree_wrap_node(tree_stage *t, size_t at, const char *options)
+{
+    const litryn_publishing_node *node = t->nodes + at;
+    if (node->depth + 1 >= LITRYN_PUBLISHING_GROUP_DEPTH)
+    {
+        return tree_refuse(t, LITRYN_PUBLISHING_TREE_DEPTH);
+    }
+    const litryn_authored_origin whole = node->declaration;
+    char *indent = NULL;
+    size_t width = 0;
+    bool blank = false;
+    TRY(litryn_publish_line_indent(t->p, t->bytes.allocator, whole.start, &indent, &width, &blank));
+    const char *eol = litryn_publish_declaration_newline(t->p);
+    /* Its options whole, however long the names they hold, and its indentation however wide. */
+    litryn_spelling open;
+    litryn_spelling_init(&open, t->bytes.allocator);
+    const char *const parts[] = {"\\group(", options, "){", blank ? eol : ""};
+    litryn_result r = LITRYN_OK;
+    for (size_t k = 0; r == LITRYN_OK && k < sizeof(parts) / sizeof(*parts); ++k)
+    {
+        r = litryn_spelling_add(&open, parts[k]);
+    }
+    r = r == LITRYN_OK ? litryn_spelling_append(&open, indent, blank ? width : 0) : r;
+    r = r == LITRYN_OK ? tree_edit(t, whole.start, 0, open.bytes, open.length) : r;
+    open.length = 0; /* Again, for the closing line. */
+    open.bytes[0] = 0;
+    r = r == LITRYN_OK ? litryn_spelling_add(&open, blank ? eol : "") : r;
+    r = r == LITRYN_OK ? litryn_spelling_append(&open, indent, blank ? width : 0) : r;
+    r = r == LITRYN_OK ? litryn_spelling_add(&open, "}") : r;
+    r = r == LITRYN_OK ? tree_edit(t, whole.start + whole.length, 0, open.bytes, open.length) : r;
+    litryn_spelling_destroy(&open);
+    litryn_publish_indent_release(t->bytes.allocator, indent, width);
+    return r;
+}
+
+static const char *const content_positions[9] = {"top-left",    "top",    "top-right",
+                                                 "left",        "center", "right",
+                                                 "bottom-left", "bottom", "bottom-right"};
+
+/* Object Properties writes ordinary group options. Preserve every existing pivot, including
+ * an implicit (0,0) on a group already turned, skewed or scaled. A first turn or scale gets
+ * an explicit center in this edit so later changes of the child's bounds never move it. */
+static litryn_result tree_transform(tree_stage *t, size_t at, const litryn_publishing_node *node,
+                                    litryn_authored_origin binding, const char *field,
+                                    const char *value, bool needs_pivot)
+{
+    const litryn_publishing_node *leaf = t->nodes + at;
+    const bool wrap = leaf == node;
+    if (!value)
+    {
+        return binding.length ? tree_set_binding(t, node->whole, binding, field, NULL) : LITRYN_OK;
+    }
+    if (wrap && leaf->parent == SIZE_MAX && leaf->layer != LITRYN_PUBLISHING_LAYER_DEFAULT)
+    {
+        return tree_refuse(t, LITRYN_PUBLISHING_TREE_LAYERED);
+    }
+    const litryn_publishing_effect *e = litryn_publish_effect_of(t->p, node);
+    char options[720];
+    const char *prefix = wrap ? field : "";
+    const char *separator = wrap ? ": " : "";
+    int length;
+    if (needs_pivot && !e->has_origin && !e->has_rotate && !e->has_scale && !e->has_skew)
+    {
+        litryn_quantity_length center[2];
+        if (litryn_publish_object_center(t->p, leaf, e, center) != LITRYN_OK)
+        {
+            return tree_refuse(t, LITRYN_PUBLISHING_TREE_GEOMETRY);
+        }
+        char x[128];
+        char y[128];
+        TRY(tree_spell_length(t, center[0], x, sizeof(x)));
+        TRY(tree_spell_length(t, center[1], y, sizeof(y)));
+        length = snprintf(options, sizeof(options), "%s%s%s, origin: (x: %s, y: %s)", prefix,
+                          separator, value, x, y);
+    }
+    else
+    {
+        length = snprintf(options, sizeof(options), "%s%s%s", prefix, separator, value);
+    }
+    if (length < 0 || (size_t)length >= sizeof(options))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    return wrap ? tree_wrap_node(t, at, options)
+                : tree_set_binding(t, node->whole, binding, field, options);
 }
 
 /* One composition field of a visual object: its canonical spelling, or its removal. A value the
@@ -2217,6 +2457,79 @@ static litryn_result tree_wrap(tree_stage *t, const litryn_publishing_node *node
 static litryn_result tree_set(tree_stage *t, size_t at, const litryn_publishing_tree_request *q)
 {
     const litryn_publishing_node *node = t->nodes + at;
+    const bool transform = q->action == LITRYN_PUBLISHING_TREE_TRANSFORM;
+    if (transform)
+    {
+        if ((q->field != LITRYN_PUBLISHING_TREE_FIELD_ROTATION &&
+             q->field != LITRYN_PUBLISHING_TREE_FIELD_SCALE &&
+             q->field != LITRYN_PUBLISHING_TREE_FIELD_OPACITY &&
+             q->field != LITRYN_PUBLISHING_TREE_FIELD_BLEND &&
+             q->field != LITRYN_PUBLISHING_TREE_FIELD_FEATHER &&
+             q->field != LITRYN_PUBLISHING_TREE_FIELD_SHADOW &&
+             q->field != LITRYN_PUBLISHING_TREE_FIELD_GLOW) ||
+            (node->kind != LITRYN_PUBLISHING_NODE_FRAME &&
+             node->kind != LITRYN_PUBLISHING_NODE_GRAPHIC &&
+             node->kind != LITRYN_PUBLISHING_NODE_IMAGE))
+        {
+            return tree_refuse(t, LITRYN_PUBLISHING_TREE_EFFECT);
+        }
+        if (node->generated || t->owners[node->owner].kind != LITRYN_PUBLISHING_OWNER_PAGE ||
+            (node->kind == LITRYN_PUBLISHING_NODE_FRAME &&
+             node->object >= t->p->source_frame_count))
+        {
+            return tree_refuse(t, LITRYN_PUBLISHING_TREE_DERIVED);
+        }
+        if (litryn_publish_effect_of(t->p, node)->arranged)
+        {
+            return tree_refuse(t, LITRYN_PUBLISHING_TREE_COORDINATES);
+        }
+        if (only_group_child(t, at))
+        {
+            node = t->nodes + node->parent;
+        }
+    }
+    if (q->field == LITRYN_PUBLISHING_TREE_FIELD_ALT)
+    {
+        return image_alt(t, node, q);
+    }
+    if (q->field == LITRYN_PUBLISHING_TREE_FIELD_WRAP_IGNORE)
+    {
+        if (node->kind != LITRYN_PUBLISHING_NODE_FRAME || node->generated ||
+            node->object >= t->p->source_frame_count)
+        {
+            return tree_refuse(t, LITRYN_PUBLISHING_TREE_DERIVED);
+        }
+        const litryn_publishing_frame *f =
+            (const litryn_publishing_frame *)t->p->frames.data + node->object;
+        if (f->generated || f->instance || f->node != at || f->whole.source_entry ||
+            !f->whole.length || (f->wrap_ignore && !f->wrap_ignore_binding.length))
+        {
+            return tree_refuse(t, LITRYN_PUBLISHING_TREE_DERIVED);
+        }
+        if (q->clear)
+        {
+            return tree_set_binding(t, f->whole, f->wrap_ignore_binding, "wrap-ignore", NULL);
+        }
+        if (f->wrap_ignore)
+        {
+            return LITRYN_OK;
+        }
+        if (!f->wrap_ignore_binding.length)
+        {
+            return tree_add_option(t, node, "wrap-ignore", "true");
+        }
+        if (!f->wrap_ignore_value.length ||
+            litryn_publishing_reads_value(t->p, f->wrap_ignore_value))
+        {
+            return tree_refuse(t, LITRYN_PUBLISHING_TREE_RELATIONSHIP);
+        }
+        TRY(tree_no_comment(t, f->wrap_ignore_value));
+        return tree_edit(t, f->wrap_ignore_value.start, f->wrap_ignore_value.length, "true", 4);
+    }
+    if (q->field == LITRYN_PUBLISHING_TREE_FIELD_STYLE)
+    {
+        return tree_style(t, node, q);
+    }
     const litryn_publishing_effect *e = litryn_publish_effect_of(t->p, node);
     const litryn_publishing_image *image =
         node->kind == LITRYN_PUBLISHING_NODE_IMAGE
@@ -2247,8 +2560,8 @@ static litryn_result tree_set(tree_stage *t, size_t at, const litryn_publishing_
         return tree_refuse(t, LITRYN_PUBLISHING_TREE_NOT_GROUP);
     }
     /* A leaf places and paints; transform, clip, mask and opacity are a group's (LANGUAGE
-     * §5). */
-    if (node->kind != LITRYN_PUBLISHING_NODE_GROUP)
+     * §5). TRANSFORM supplies the missing group in the same plan. */
+    if (!transform && node->kind != LITRYN_PUBLISHING_NODE_GROUP)
     {
         return tree_refuse(t, LITRYN_PUBLISHING_TREE_NOT_GROUP);
     }
@@ -2290,6 +2603,7 @@ static litryn_result tree_set(tree_stage *t, size_t at, const litryn_publishing_
                         : tree_refuse(t, LITRYN_PUBLISHING_TREE_GEOMETRY);
     }
     char text[640] = {0};
+    bool remove_field = q->clear;
     const char *value = text; /* The value written: `text`, or a clip's or mask's name whole. */
     char a[128];
     char b[128];
@@ -2565,7 +2879,8 @@ static litryn_result tree_set(tree_stage *t, size_t at, const litryn_publishing_
                 break;
             }
             TRY(tree_shade(t, e, which, q, text, sizeof(text)));
-            return tree_set_binding(t, node->whole, binding, field, text);
+            remove_field = false; /* Removing one part rewrites the remaining effect. */
+            break;
         }
         case LITRYN_PUBLISHING_TREE_FIELD_FEATHER:
             /* A positive length in `width`, in millimetres where that is exact. */
@@ -2591,7 +2906,13 @@ static litryn_result tree_set(tree_stage *t, size_t at, const litryn_publishing_
         default:
             return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    return tree_set_binding(t, node->whole, binding, field, q->clear ? NULL : value);
+    if (transform)
+    {
+        const bool pivot = q->field == LITRYN_PUBLISHING_TREE_FIELD_ROTATION ||
+                           q->field == LITRYN_PUBLISHING_TREE_FIELD_SCALE;
+        return tree_transform(t, at, node, binding, field, remove_field ? NULL : value, pivot);
+    }
+    return tree_set_binding(t, node->whole, binding, field, remove_field ? NULL : value);
 }
 
 /* The group a crop or fit may edit in place: its own transform at most a translation, no mask, and
@@ -2934,46 +3255,6 @@ static litryn_result tree_group_fields(tree_stage *t, const litryn_publishing_no
                : LITRYN_OK;
 }
 
-/* Wrap image node `at` in a new group with these options, in the coordinates it has now. */
-static litryn_result tree_image_wrap(tree_stage *t, size_t at, const char *options)
-{
-    const litryn_publishing_node *node = t->nodes + at;
-    if (node->depth + 1 >= LITRYN_PUBLISHING_GROUP_DEPTH)
-    {
-        return tree_refuse(t, LITRYN_PUBLISHING_TREE_DEPTH);
-    }
-    const litryn_authored_origin whole = node->declaration;
-    char *indent = NULL;
-    size_t width = 0;
-    bool blank = false;
-    TRY(litryn_publish_line_indent(t->p, t->bytes.allocator, whole.start, &indent, &width, &blank));
-    const char *eol = litryn_publish_declaration_newline(t->p);
-    /* Its options whole, however long the names they hold, and its indentation however wide. */
-    litryn_spelling open;
-    litryn_spelling_init(&open, t->bytes.allocator);
-    const char *const parts[] = {"\\group(", options, "){", blank ? eol : ""};
-    litryn_result r = LITRYN_OK;
-    for (size_t k = 0; r == LITRYN_OK && k < sizeof(parts) / sizeof(*parts); ++k)
-    {
-        r = litryn_spelling_add(&open, parts[k]);
-    }
-    r = r == LITRYN_OK ? litryn_spelling_append(&open, indent, blank ? width : 0) : r;
-    r = r == LITRYN_OK ? tree_edit(t, whole.start, 0, open.bytes, open.length) : r;
-    open.length = 0; /* Again, for the closing line. */
-    open.bytes[0] = 0;
-    r = r == LITRYN_OK ? litryn_spelling_add(&open, blank ? eol : "") : r;
-    r = r == LITRYN_OK ? litryn_spelling_append(&open, indent, blank ? width : 0) : r;
-    r = r == LITRYN_OK ? litryn_spelling_add(&open, "}") : r;
-    r = r == LITRYN_OK ? tree_edit(t, whole.start + whole.length, 0, open.bytes, open.length) : r;
-    litryn_spelling_destroy(&open);
-    litryn_publish_indent_release(t->bytes.allocator, indent, width);
-    return r;
-}
-
-static const char *const content_positions[9] = {"top-left",    "top",    "top-right",
-                                                 "left",        "center", "right",
-                                                 "bottom-left", "bottom", "bottom-right"};
-
 /* The group of a crop or fit: `group`, edited in place, or else a new group wrapping image node
  * `leaf`. Its box is window[2..3]; its x and y move by window[0..1] (a new group's are those).
  * `clip`, when given, is written; `fit` is written with `align` (NULL: the default, centre), or
@@ -3009,7 +3290,7 @@ static litryn_result tree_image_group(tree_stage *t, size_t group,
         {
             return LITRYN_ERROR_LIMIT;
         }
-        return tree_image_wrap(t, leaf, options);
+        return tree_wrap_node(t, leaf, options);
     }
     const litryn_publishing_node *node = t->nodes + group;
     const litryn_publishing_effect *e = litryn_publish_effect_of(t->p, node);
@@ -3463,9 +3744,7 @@ static litryn_result tree_mask(tree_stage *t, const litryn_publishing_tree_reque
         return tree_refuse(t, LITRYN_PUBLISHING_TREE_NOT_GROUP);
     }
     const size_t parent = node->parent;
-    const bool alone = parent != SIZE_MAX &&
-                       t->nodes[parent].kind == LITRYN_PUBLISHING_NODE_GROUP && parent + 1 == at &&
-                       node->end == t->nodes[parent].end;
+    const bool alone = only_group_child(t, at);
     if (q->clear)
     {
         return alone && litryn_publish_effect_of(t->p, &t->nodes[parent])->mask_binding.length
@@ -3496,7 +3775,7 @@ static litryn_result tree_mask(tree_stage *t, const litryn_publishing_tree_reque
     litryn_spelling_init(&options, t->bytes.allocator);
     litryn_result r = litryn_spelling_add(&options, "mask: ");
     r = r == LITRYN_OK ? litryn_spelling_add(&options, q->name) : r;
-    r = r == LITRYN_OK ? tree_image_wrap(t, at, options.bytes) : r;
+    r = r == LITRYN_OK ? tree_wrap_node(t, at, options.bytes) : r;
     litryn_spelling_destroy(&options);
     return r;
 }
@@ -4391,6 +4670,7 @@ static litryn_result tree_book_guard(tree_stage *t, const litryn_publishing_tree
         case LITRYN_PUBLISHING_TREE_BACK:
         case LITRYN_PUBLISHING_TREE_RENAME:
         case LITRYN_PUBLISHING_TREE_COPY:
+        case LITRYN_PUBLISHING_TREE_TRANSFORM:
         case LITRYN_PUBLISHING_TREE_SET:
         case LITRYN_PUBLISHING_TREE_MASK:
         case LITRYN_PUBLISHING_TREE_IMAGE_FIT_ONCE:
@@ -4541,11 +4821,13 @@ litryn_result litryn_publishing_tree_action(litryn_allocator allocator, const li
     {
         switch (request->action)
         {
+            case LITRYN_PUBLISHING_TREE_TRANSFORM:
             case LITRYN_PUBLISHING_TREE_SET:
             {
                 size_t at = request->count == 1 ? tree_find(&t, request->ids[0]) : SIZE_MAX;
                 /* A decoration is no declaration of its own, but its wrap is its entry's. */
-                if (at != SIZE_MAX && t.nodes[at].kind == LITRYN_PUBLISHING_NODE_INSTANCE &&
+                if (request->action == LITRYN_PUBLISHING_TREE_SET && at != SIZE_MAX &&
+                    t.nodes[at].kind == LITRYN_PUBLISHING_NODE_INSTANCE &&
                     !((const litryn_publishing_placement *)p->placements.data)[t.nodes[at].object]
                          .use &&
                     (request->field == LITRYN_PUBLISHING_TREE_FIELD_WRAP ||

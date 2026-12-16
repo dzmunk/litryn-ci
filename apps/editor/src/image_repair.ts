@@ -6,7 +6,7 @@ import { refusal, shown } from './messages/say';
 
 type PictureCopy = {
     bytes: Uint8Array;
-    path: string; // images/<first 16 hex digits of its sha256>.jpg or .png
+    path: string; // images/<sha256>.jpg or .png
     digest: string;
     width: number;
     height: number;
@@ -93,7 +93,7 @@ async function savePicture(
     return {
         bytes,
         digest,
-        path: `images/${digest.slice(0, 16)}.${type === 'image/jpeg' ? 'jpg' : 'png'}`,
+        path: `images/${digest}.${type === 'image/jpeg' ? 'jpg' : 'png'}`,
         width: source.width,
         height: source.height,
         ppi: type === 'image/jpeg' ? copyPpi(bytes) : 72,

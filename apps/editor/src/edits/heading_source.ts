@@ -124,39 +124,6 @@ export function elementStyleChanges(source: string, from: number, to: number, st
     return optionChanges(command, header[1], style);
 }
 
-/**
- * Sets or clears (`style` empty) the `style:` option of the object whose call starts at `at`
- * (its `\`): `\rectangle(x: 1in, …)` becomes `\rectangle(x: 1in, …, style: boxed)`. Its options
- * may span lines and hold records and calls; options holding a comment are edited in source.
- */
-export function objectStyleChanges(source: string, at: number, style: string) {
-    if (
-        style &&
-        !/^(?:[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*\.)?[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*$/.test(
-            style,
-        )
-    )
-        throw refusal('edits.choose-named-style');
-    const name = /^\\[A-Za-z][A-Za-z0-9-]*/.exec(source.slice(at));
-    if (!name) throw refusal('edits.object-not-written');
-    const command = at + name[0].length;
-    if (source[command] !== '(') return optionChanges(command, undefined, style);
-    // The options run to the parenthesis closing the first one, past nested records and strings.
-    let depth = 0,
-        end = -1;
-    for (let i = command; i < source.length && end < 0; ++i) {
-        const c = source[i];
-        if (c === '"') {
-            for (++i; i < source.length && source[i] !== '"'; ++i) if (source[i] === '\\') ++i;
-        } else if (c === '-' && source[i + 1] === '-') {
-            throw refusal('edits.object-style-comment');
-        } else if (c === '(' || c === '[') ++depth;
-        else if ((c === ')' || c === ']') && --depth === 0) end = i;
-    }
-    if (end < 0) throw refusal('edits.object-not-written');
-    return optionChanges(command, source.slice(command + 1, end), style);
-}
-
 // Sets or clears (`style` empty) the option `key` (by default `style`) in the options after a
 // command's name ending at `command`; `options` is undefined when it has none.
 function optionChanges(command: number, options: string | undefined, style: string, key = 'style') {

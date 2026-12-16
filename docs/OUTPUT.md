@@ -687,6 +687,7 @@ PDF/UA or another certification; no validator has run.
 | `\list`, `\item` | `L`, `LI`, marker `Lbl`, blocks `LBody` |
 | `\figure` | `Figure` with `/Alt`, Layout `/BBox`, its `Caption` before or after as written |
 | `\table`, `\row`, `\cell` | `Table` with `Caption`, `THead`, `TBody`, `TFoot`, rows `TR`; header cells `TH` with `/A << /O /Table /Scope /Column >>`, others `TD`; `/RowSpan`, `/ColSpan`, no element for a covered position; empty cells kept |
+| A page-tree `\image` | With nonempty `alt`, one `Figure` per placement with `/Alt` and the transformed picture's Layout `/BBox` before clipping. These follow the stories in page and paint order, including on pages with no text. Otherwise `/Artifact` |
 | A picture with `alt: ""` | `/Artifact`; a caption stays text |
 | An anchored `\group` or `\image` on its own lines or in a margin | With non-empty `alt`, a `Figure` with `/Alt` and `/BBox` in reading order; else `/Artifact` |
 | One in its line (or an artwork use, a Lua visual, a margin note written in it) | With `alt`, a `Figure` among its paragraph's text (inside its `Link`), `/BBox` where it paints (none in a turned cell); else marked content of the `P`, reading as U+FFFC |
@@ -706,11 +707,10 @@ stream; a figure in a transparency group is marked in that form (its `/StructPar
 `/K` holds as bare MCIDs; content on another page or in a form is an `MCR` naming its own. `/StructParents` per page and form, `/StructParent` per annotation, one `/ParentTree`;
 nothing unplaced, clipped empty or transparent is in the tree. The table is the whole profile: no
 inline formatting elements, note `/ID` or `Reference`, `/Headers`, `/Summary`, element `/Title` or
-other `/ActualText`. A page tree `\image` takes no alt text; a missing `alt:` leaves a `Figure`
-without `/Alt`.
+other `/ActualText`. A `\figure` with no `alt:` leaves a `Figure` without `/Alt`.
 
 Evidence: `litryn.composition_output` (`examples/tagged-publication.litryn`, every MCID against the
-parent tree); `tagged_table_evidence`, `bookmark_evidence`, `note_span_evidence`,
+parent tree); `page_image_tags`, `tagged_table_evidence`, `bookmark_evidence`, `note_span_evidence`,
 `math_tagging_evidence` (with `litryn.math` `mathml_forms`) and `composed_tagged_failures` in
 `litryn.native_scene`.
 

@@ -1194,12 +1194,49 @@ unsigned litryn_live_file_problem(litryn_allocator allocator, const char *path, 
 #endif
 }
 
+/* A selected placement uses this graph's exact native box and map. Other uses
+ * of the same file can have different sizes, fitting and enclosing groups. */
+bool litryn_live_image_resolution(const litryn_publishing_view *view, size_t index, uint32_t ppi[2])
+{
+    if (!view || !ppi || index >= view->image_count)
+    {
+        return false;
+    }
+    const litryn_publishing_image *image = view->images + index;
+    if (image->node >= view->node_count || image->resource >= view->resource_count)
+    {
+        return false;
+    }
+    const litryn_publishing_resource *file = view->resources + image->resource;
+    litryn_publishing_image_box box;
+    if (!file->pixels[0] || !file->pixels[1] ||
+        litryn_publishing_image_materialize(image, file, &box) != LITRYN_OK)
+    {
+        return false;
+    }
+    litryn_native_image_resolution(&view->nodes[image->node].world, box.image, file->pixels, ppi);
+    return true;
+}
+
+/* Replacing a project file can change every use without changing a source byte.
+ * A list of the current files cannot use placements from an earlier bank. */
+static const litryn_native_scene *dependency_scene(const litryn_live_session *s,
+                                                   litryn_u64 revision)
+{
+    if (!s || s->good.info.revision != revision ||
+        s->good.bank != litryn_library_bank_generation(s->libraries))
+    {
+        return NULL;
+    }
+    return snapshot_scene(&s->good);
+}
+
 litryn_result litryn_live_image_placed(const litryn_live_session *s, litryn_u64 revision,
                                        const unsigned char digest[32], size_t *count,
                                        uint32_t *least)
 {
-    const litryn_native_scene *scene = s ? snapshot_scene(&s->good) : NULL;
-    if (!scene || !digest || !count || !least || s->good.info.revision != revision)
+    const litryn_native_scene *scene = dependency_scene(s, revision);
+    if (!scene || !digest || !count || !least)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1228,8 +1265,8 @@ litryn_result litryn_live_image_placed(const litryn_live_session *s, litryn_u64 
 litryn_result litryn_live_face_uses(const litryn_live_session *s, litryn_u64 revision,
                                     litryn_vector *out)
 {
-    const litryn_native_scene *scene = s ? snapshot_scene(&s->good) : NULL;
-    if (!scene || !out || s->good.info.revision != revision)
+    const litryn_native_scene *scene = dependency_scene(s, revision);
+    if (!scene || !out)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -2412,20 +2449,27 @@ litryn_result litryn_live_image_apply(litryn_live_session *s, litryn_u64 epoch, 
     }
     litryn_publishing_report_destroy(&graph);
 #if LITRYN_NATIVE_RASTER
-    /* A new resource's source names a project path, whose bytes must be there when it resolves.
-     * Supplied before commit: a refused commit leaves one unreferenced file, never a dangling path.
-     */
-    char located[LITRYN_PUBLISHING_RESOURCE_PATH_SIZE];
+    /* Only a newly named file needs supplying. A user may already have put a different
+     * file at that exact path. Never bind its bytes to this edit or overwrite them. */
     bool supplied = false;
-    if (r == LITRYN_OK && length)
+    if (r == LITRYN_OK && plan.acquired[0])
     {
+        const litryn_raster_view file = litryn_raster_image_view(resolved);
         litryn_library_asset present;
-        litryn_publishing_resource_path(image.digest, image.format, located, sizeof(located));
-        if (!litryn_library_bank_asset(s->libraries, located, &present))
+        if (litryn_library_bank_asset(s->libraries, plan.acquired, &present))
+        {
+            if (present.refusal || present.length != file.encoded_bytes ||
+                memcmp(present.bytes, file.encoded, file.encoded_bytes))
+            {
+                r = LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+        }
+        else
         {
             size_t rows = 0;
-            const uint32_t *outline = resolved ? litryn_publication_outline(resolved, &rows) : NULL;
-            r = litryn_library_bank_supply_image(s->libraries, located, png, length, outline, rows);
+            const uint32_t *outline = litryn_publication_outline(resolved, &rows);
+            r = litryn_library_bank_supply_image(s->libraries, plan.acquired, file.encoded,
+                                                 file.encoded_bytes, outline, rows);
             supplied = r == LITRYN_OK;
         }
     }
@@ -2438,7 +2482,7 @@ litryn_result litryn_live_image_apply(litryn_live_session *s, litryn_u64 epoch, 
 #if LITRYN_NATIVE_RASTER
     if (r != LITRYN_OK && supplied)
     {
-        litryn_library_bank_remove_asset(s->libraries, located);
+        litryn_library_bank_remove_asset(s->libraries, plan.acquired);
     }
 #endif
 #if LITRYN_NATIVE_RASTER
@@ -4418,6 +4462,7 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
             litryn_publishing_report_destroy(&drawn);
         }
     }
+    p->bank = s->book_generation;
     if (r == LITRYN_OK && !story_id)
     {
 #ifdef LITRYN_TEXT_OPTIMIZER

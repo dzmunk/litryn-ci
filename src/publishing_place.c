@@ -1168,11 +1168,9 @@ litryn_result litryn_publishing_image_size(const litryn_publishing_image *image,
 /* What a drawn leaf occupies in its own coordinates, exactly: a rectangle's or an ellipse's box, a
  * line's two ends, a path's or a shape's ends and curves' extremes from its x and y, an image's
  * placed box. A path with no outline occupies nothing known (out->any stays false). */
-litryn_result litryn_publish_leaf_extent(collector *c, const litryn_publishing_node *nodes,
-                                         size_t k, exact_box *out)
+static litryn_result drawn_box(const litryn_publishing *m, const litryn_publishing_node *n,
+                               collector *c, exact_box *out)
 {
-    const litryn_publishing *m = c->model;
-    const litryn_publishing_node *n = nodes + k;
     *out = (exact_box){0};
     if (n->kind == LITRYN_PUBLISHING_NODE_GRAPHIC)
     {
@@ -1239,13 +1237,85 @@ litryn_result litryn_publish_leaf_extent(collector *c, const litryn_publishing_n
     litryn_quantity_length size[2];
     const litryn_result sized = litryn_publishing_image_size(
         image, (const litryn_publishing_resource *)m->resources.data + image->resource, size);
-    if (sized == LITRYN_ERROR_LIMIT)
+    if (c && sized == LITRYN_ERROR_LIMIT)
     {
         c->report.origin = n->whole;
         return refuse(c, LITRYN_PUBLISHING_GEOMETRY, LITRYN_PUBLISHING_HINT_OBJECT_BOX);
     }
     TRY(sized);
     return box_span(out, image->lengths, size);
+}
+
+litryn_result litryn_publish_leaf_extent(collector *c, const litryn_publishing_node *nodes,
+                                         size_t k, exact_box *out)
+{
+    return drawn_box(c->model, nodes + k, c, out);
+}
+
+/* Freeze a pivot in the group's coordinates when the editor first turns or scales one
+ * object. A fit or crop has its own box. Use the same exact geometry as placement,
+ * without asking the preview for a rounded or already transformed rectangle. */
+litryn_result litryn_publish_object_center(const litryn_publishing *m,
+                                           const litryn_publishing_node *n,
+                                           const litryn_publishing_effect *group,
+                                           litryn_quantity_length center[2])
+{
+    exact_box box = {0};
+    if (group->has_box)
+    {
+        const litryn_quantity_length zero = {.absolute = {0, 1, false}, .em = {0, 1, false}};
+        for (size_t axis = 0; axis < 2; ++axis)
+        {
+            box.lo[axis] = as_length(zero);
+            box.hi[axis] = as_length(group->box[axis]);
+        }
+    }
+    else if (n->kind == LITRYN_PUBLISHING_NODE_FRAME)
+    {
+        const litryn_publishing_frame *f =
+            (const litryn_publishing_frame *)m->frames.data + n->object;
+        if (f->area || f->grow || f->along)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        TRY(box_span(&box, f->lengths + LITRYN_PUBLISHING_X, f->lengths + LITRYN_PUBLISHING_WIDTH));
+        if (f->shaped)
+        {
+            for (size_t axis = 0; axis < 2; ++axis)
+            {
+                litryn_quantity offset;
+                TRY(units_length(f->shape_box[axis], &offset));
+                TRY(litryn_publish_exact_step(box.lo[axis], offset, LITRYN_AUTHORED_OPERATOR_ADD,
+                                              &box.lo[axis]));
+                TRY(litryn_publish_exact_step(box.hi[axis], offset, LITRYN_AUTHORED_OPERATOR_ADD,
+                                              &box.hi[axis]));
+            }
+        }
+    }
+    else
+    {
+        if (n->kind == LITRYN_PUBLISHING_NODE_GRAPHIC &&
+            ((const litryn_publishing_graphic *)m->graphics.data)[n->object].area)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        TRY(drawn_box(m, n, NULL, &box));
+        if (!box.any)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    const litryn_quantity half = {.kind = LITRYN_QUANTITY_SCALAR, .as.scalar = {1, 2, false}};
+    for (size_t axis = 0; axis < 2; ++axis)
+    {
+        litryn_quantity sum;
+        litryn_quantity middle;
+        TRY(litryn_publish_exact_step(box.lo[axis], box.hi[axis], LITRYN_AUTHORED_OPERATOR_ADD,
+                                      &sum));
+        TRY(litryn_publish_exact_step(sum, half, LITRYN_AUTHORED_OPERATOR_MULTIPLY, &middle));
+        center[axis] = middle.as.length;
+    }
+    return LITRYN_OK;
 }
 
 static litryn_result group_arrange(collector *c, litryn_publishing_node *nodes, size_t at);

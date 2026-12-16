@@ -209,12 +209,14 @@ try {
         { kind: 'image-edit', operation: 'fit', imageId: '#3', fit: 'contain' },
     ]));
     assert(
-        output.includes('"images/27f45f710ae1d156.png"') && !/\\image\([^)]*id:/.test(output),
+        output.includes(
+            '"images/27f45f710ae1d156a4710b694c25f2774f8475b8817d9d690afe2716a81ab019.png"',
+        ) && !/\\image\([^)]*id:/.test(output),
         output,
     );
     assert.match(
         output,
-        /\\group\([^)]*fit: contain[^)]*\)\{\s*\\image\(\s*"images\/27f45f710ae1d156\.png"/,
+        /\\group\([^)]*fit: contain[^)]*\)\{\s*\\image\(\s*"images\/27f45f710ae1d156a4710b694c25f2774f8475b8817d9d690afe2716a81ab019\.png"/,
     );
     // Fit and Extend, including a refusal that keeps earlier committed commands.
     const long = 'A steady line of ordinary text for the frame. '.repeat(30).trim();

@@ -1,12 +1,29 @@
 // Keys to commands (docs/EDITOR_APP.md, "The typed command and event flow"; the
 // keyboard map of the workspace design): letters match `event.key` (with `event.code` on a
-// layout whose letters are not Latin), digits and the backquote key match `event.code`, other
+// layout whose letters are not Latin), digits, Equal, brackets and backquote match `event.code`, other
 // punctuation matches the character the layout prints. A Ctrl+Alt chord that types an AltGr
 // character is typed, not taken, and nothing is taken during a composition.
+
+import type { Subject } from '../state/slices';
 
 /** Where a key was pressed: text (the page or the source pane, or no field), a form field, or
  * an object selection without a caret. */
 export type KeyContext = 'text' | 'field' | 'object';
+
+/** The Source pane and the page's text input keep their keys even while
+ * the selection changes. Form fields never inherit object shortcuts. */
+export function keyContext(
+    event: KeyboardEvent,
+    source: HTMLElement | undefined,
+    subject: Subject,
+): KeyContext {
+    const target = event.target as Element | null;
+    if (target && source?.contains(target)) return 'text';
+    if (target?.closest?.('input, textarea, select, [role="textbox"]'))
+        return target.ownerDocument === document ? 'field' : 'text';
+    return subject.kind === 'object' && (subject.key || subject.rows?.length) ? 'object' : 'text';
+}
+
 /** Where a binding applies: everywhere, in text, or on an object selection. */
 export type Scope = 'application' | 'text' | 'object';
 
@@ -79,6 +96,26 @@ function matchesChord(chord: Chord, event: KeyEventLike) {
         return latin ? event.key.toLowerCase() === chord.key : event.code === chord.code;
     }
     if (chord.code) return event.shiftKey === chord.shift && event.code === chord.code;
+    // Shift moves to the very front or back. On US keyboards it prints a brace.
+    if (chord.key === '[' || chord.key === ']') {
+        const left = chord.key === '[';
+        return (
+            event.shiftKey === chord.shift &&
+            (event.code === (left ? 'BracketLeft' : 'BracketRight') ||
+                event.key === chord.key ||
+                (chord.shift && event.key === (left ? '{' : '}')))
+        );
+    }
+    // Shift is part of the command on Equal. A layout needing Shift to
+    // print '=' elsewhere still has the printed subscript chord.
+    if (chord.key === '=') {
+        if (event.code === 'Equal' || !event.code)
+            return (
+                event.shiftKey === chord.shift &&
+                (event.code === 'Equal' || event.key === '=' || event.key === '+')
+            );
+        return event.key === '=' && !chord.shift;
+    }
     // Punctuation: the printed character decides; a layout may need Shift to print it.
     if (chord.key.length === 1) return event.key === chord.key;
     return event.shiftKey === chord.shift && event.key === chord.key;

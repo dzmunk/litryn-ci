@@ -1,3 +1,4 @@
+import { rowsSubject } from './core/selection';
 import { $ } from './dom';
 import layersCss from './ui/pages/layers.css?text';
 import { adoptSheet } from './ui/kit/adopt_sheet';
@@ -5,27 +6,18 @@ import { clearDrafts, writeField } from './ui/kit/form_draft';
 import {
     declaredArtwork,
     deletedKey,
-    inchesOf,
     objectKey,
     ordinalKey,
     ordinalShape,
-    rational,
-    times,
     toLocal,
     treeShape,
     worldOf,
 } from './edits/geometry';
-import type {
-    PublishingChange,
-    PublishingState,
-    SignedInches,
-    TreeAction,
-    TreeField,
-    TreeValue,
-} from './protocol';
+import type { PublishingChange, PublishingState, SignedInches, TreeAction } from './protocol';
+import { siblings, stepTarget } from './edits/layer_order';
 import { placeForm } from './layers_place';
 import { frontFirst, eyeButton, layerRowMenu, lockButton } from './ui/pages/layer_row';
-import type { Events, ObjectAction } from './state/events';
+import type { ObjectAction } from './state/events';
 import { say, shown } from './messages/say';
 
 // The panel's stylesheet comes with it; the tab shows once it is adopted (style.css).
@@ -52,7 +44,6 @@ export function createLayersPanel(ports: {
     length: (text: string) => SignedInches;
     // The source bytes [start, start + length) of the revision the graph describes.
     source: (start: number, length: number) => string;
-    events: Events;
 }) {
     const list = $('layers-list'),
         status = $('layers-status'),
@@ -452,51 +443,24 @@ export function createLayersPanel(ports: {
         }
         report('');
         const changed = await ports.change({ kind: 'page-tree', action, ids, ...extra });
+        if (!changed) report(say('editor.not-current'));
         // A restack can keep the tree's shape and still renumber it: `#N` and `@frameN` follow
         // nothing.
         if (changed && !['set', 'translate', 'rename'].includes(action))
             dropUnnamed((key) => key.startsWith('#') || ordinalKey(key));
         return changed;
     }
-    function siblings(graph: PublishingState, node: number) {
-        const row = graph.nodes[node];
-        const owner = graph.owners[row.owner];
-        const out: number[] = [];
-        const first = row.parent === null ? owner.first : row.parent + 1;
-        const end = row.parent === null ? owner.end : graph.nodes[row.parent].end;
-        for (let at = first; at < end; at = graph.nodes[at].end) out.push(at);
-        return out;
-    }
-    function single(graph: PublishingState, page: number) {
-        const rows = selectionLayers(graph, page).filter(editable);
-        return rows.length === 1 ? rows[0].node! : null;
-    }
-    async function step(forward: boolean) {
-        const graph = ports.graph();
-        if (!graph) return;
-        const node = single(graph, pageIndex(graph));
-        if (node === null) {
-            report(say('layers.select-one'));
-            return;
-        }
-        const row = graph.nodes[node];
-        const list = siblings(graph, node);
-        const at = list.indexOf(node);
-        const parent = row.parent === null ? '' : nodeKey(graph, row.parent);
-        if (forward) {
-            if (at === list.length - 1) return;
-            const after = list[at + 2];
-            await act('move', [nodeKey(graph, node)], {
-                target: parent,
-                before: after === undefined ? '' : nodeKey(graph, after),
-            });
-        } else {
-            if (at === 0) return;
-            await act('move', [nodeKey(graph, node)], {
-                target: parent,
-                before: nodeKey(graph, list[at - 1]),
-            });
-        }
+    async function arrange(action: 'forward' | 'backward' | 'front' | 'back' | 'ungroup') {
+        const at = page();
+        if (!at) return;
+        const { graph, page: index } = at;
+        const rows = selectionLayers(graph, index);
+        if (rows.length !== 1 || !editable(rows[0])) return report(say('layers.select-one'));
+        const node = rows[0].node!;
+        const ids = [nodeKey(graph, node)];
+        if (action !== 'forward' && action !== 'backward') return act(action, ids);
+        const move = stepTarget(graph, node, action === 'forward');
+        if (move) return act('move', ids, move);
     }
     function badge(text: string, kind: string, title: string) {
         const span = document.createElement('span');
@@ -761,7 +725,10 @@ export function createLayersPanel(ports: {
             name.value = id;
             const rows = selectionLayers(graph, layer.page);
             const ids = rows.every(editable) ? subjects(graph, layer.page) : [];
-            ports.selectObject(ids.length === 1 ? ids[0] : '', ids);
+            // A decoration can edit its own wrap, never the derived row.
+            if (rows.length === 1 && decoration(graph, rows[0]))
+                ports.selectObject('', [layerKey(graph, rows[0])]);
+            else ports.selectObject(ids.length === 1 ? ids[0] : '', ids);
             render(true);
         });
         pick.addEventListener('keydown', (event) => {
@@ -850,7 +817,6 @@ export function createLayersPanel(ports: {
             $('layers-isolate').setAttribute('aria-pressed', String(isolated !== null));
             sources(graph);
             documentLayers(graph);
-            wrapInspector(graph, node);
             instanceInspector(graph, node);
         }
         applyToPaint(graph);
@@ -881,12 +847,12 @@ export function createLayersPanel(ports: {
             return at ? act(at) : undefined;
         };
     const verbs: Record<ObjectAction, () => void | Promise<unknown>> = {
-        forward: () => step(true),
-        backward: () => step(false),
-        front: subjectsHere((at) => act('front', subjects(at.graph, at.page).slice(0, 1))),
-        back: subjectsHere((at) => act('back', subjects(at.graph, at.page).slice(0, 1))),
+        forward: () => arrange('forward'),
+        backward: () => arrange('backward'),
+        front: () => arrange('front'),
+        back: () => arrange('back'),
         group: subjectsHere((at) => act('group', subjects(at.graph, at.page))),
-        ungroup: subjectsHere((at) => act('ungroup', subjects(at.graph, at.page).slice(0, 1))),
+        ungroup: () => arrange('ungroup'),
         isolate: subjectsHere((at) => {
             paintDirty = true;
             if (isolated) isolated = null;
@@ -910,10 +876,20 @@ export function createLayersPanel(ports: {
         ['layers-isolate', 'isolate'],
     ] as const)
         onClick(id, verbs[verb]);
-    ports.events.on('object-action', ({ action, done }) => {
+    async function perform(action: ObjectAction, keys: readonly string[]) {
+        if (action === 'isolate' && !keys.length && !isolated)
+            return say('layers.isolate-needs-layer');
+        if (keys.length && !matches(keys)) return say('editor.not-current');
         said = '';
-        void Promise.resolve(verbs[action]()).then(() => done(said));
-    });
+        await verbs[action]();
+        return said;
+    }
+    function chooseCanvas(key: string) {
+        chosen.clear();
+        if (key) chosen.add(key);
+        name.value = key.startsWith('#') ? '' : key;
+        renderKey = '';
+    }
     async function remove(keys: readonly string[]) {
         const at = page();
         if (!at) return false;
@@ -928,6 +904,32 @@ export function createLayersPanel(ports: {
         if (!(await act('delete', ids))) return false;
         if (matches(keys)) chosen.clear();
         return true;
+    }
+    function subject(keys: readonly string[], key: string, publication: string) {
+        const at = page();
+        if (!at || at.graph.outcome !== 0) return null;
+        const { graph, page: index } = at;
+        if (matches(keys)) return rowsSubject(graph, key, publication, ports.page(), keys);
+        if (keys.length !== 1 || key) return null;
+        const rows = selectionLayers(graph, index);
+        const row = rows[0];
+        if (
+            rows.length !== 1 ||
+            row.node === null ||
+            !decoration(graph, row) ||
+            layerKey(graph, row) !== keys[0] ||
+            isLocked(graph, row) ||
+            isOff(graph, row)
+        )
+            return null;
+        return {
+            kind: 'object' as const,
+            key: '',
+            what: 'Decoration',
+            decoration: row.node,
+            publication,
+            page: index + 1,
+        };
     }
     function matches(keys: readonly string[]) {
         const at = page();
@@ -1103,41 +1105,6 @@ export function createLayersPanel(ports: {
         );
         $('layers-sources-section').hidden = !list.children.length;
     }
-    /* A group's, a use's or an image's text wrap, on a page: around what its
-     * children, its artwork or its picture show; its gap and side go with it. A decoration's is its `decorations:` entry's, on every page it decorates. */
-    function wrapInspector(graph: PublishingState, node: number | null) {
-        const form = $('layers-wrap-form');
-        const row = node === null ? null : graph.nodes[node];
-        const values = row?.values;
-        const onPage = !!row && graph.owners[row.owner]?.kind === 'page';
-        const decorating = row?.kind === 'instance' && row.artwork !== undefined && !row.use;
-        form.hidden =
-            !values ||
-            !(
-                decorating ||
-                (onPage &&
-                    (row?.kind === 'group' ||
-                        row?.kind === 'image' ||
-                        (row?.kind === 'instance' && row.use)))
-            );
-        if (form.hidden || !values) return;
-        const owner = nodeKey(graph, node!);
-        form.dataset.object = owner;
-        writeField($<HTMLSelectElement>('layers-wrap'), owner, values.wrap ?? 'none');
-        const gap = $<HTMLInputElement>('layers-wrap-gap');
-        writeField(gap, owner, values.wrapGap === 'edges' ? '' : (values.wrapGap ?? ''));
-        gap.placeholder = values.wrapGap === 'edges' ? 'by edge' : '0';
-        writeField($<HTMLSelectElement>('layers-wrap-side'), owner, values.wrapSide);
-        const unwrapped = !values.wrap || values.wrap === 'none';
-        gap.disabled = unwrapped;
-        $<HTMLSelectElement>('layers-wrap-side').disabled =
-            unwrapped || (values.wrap !== 'bounds' && values.wrap !== 'outline');
-        // Around its outline: a group's shapes', an image's picture (a PNG's by its alpha),
-        // not yet a use's.
-        for (const option of $<HTMLSelectElement>('layers-wrap').querySelectorAll('option'))
-            if (option.value === 'outline')
-                option.disabled = row?.kind !== 'group' && row?.kind !== 'image';
-    }
     /* A use changes through its artwork, for every use; its text through its body, in Source.
      * Its inputs are its own (LANGUAGE §3): one field each, written into this use's call. */
     function instanceInspector(graph: PublishingState, node: number | null) {
@@ -1252,42 +1219,6 @@ export function createLayersPanel(ports: {
                 if (!changed) report(say('layers.size-refused'));
             });
     });
-    /* A group's text wrap: none removes it with its gap and side; largest is the side's
-     * default; the gap in points, empty or zero removing it. */
-    const wrapForm = $('layers-wrap-form');
-    const wrapSet = (field: TreeField, value: TreeValue) => {
-        const key = wrapForm.dataset.object;
-        if (!key) return;
-        report('');
-        void ports.change({ kind: 'page-tree', action: 'set', ids: [key], field, value });
-    };
-    $<HTMLSelectElement>('layers-wrap').addEventListener('change', (event) => {
-        const value = (event.target as HTMLSelectElement).value;
-        wrapSet('wrap', value === 'none' ? null : value);
-    });
-    $<HTMLSelectElement>('layers-wrap-side').addEventListener('change', (event) => {
-        const value = (event.target as HTMLSelectElement).value;
-        wrapSet('wrap-side', value === 'largest' ? null : value);
-    });
-    $<HTMLInputElement>('layers-wrap-gap').addEventListener('change', () => {
-        const value = $<HTMLInputElement>('layers-wrap-gap').value.trim();
-        try {
-            wrapSet(
-                'wrap-gap',
-                value && Number(value) !== 0
-                    ? inchesOf(times(rational(ports.length(value)), { n: 1n, d: 72n }))
-                    : null,
-            );
-        } catch (error) {
-            report(shown(error));
-        }
-    });
-    wrapForm.addEventListener(
-        'change',
-        (event) => clearDrafts([event.target as HTMLInputElement]),
-        true,
-    );
-    wrapForm.addEventListener('submit', (event) => event.preventDefault());
     /* A new document starts with no workspace state of the last one's. */
     function reset() {
         chosen.clear();
@@ -1297,5 +1228,14 @@ export function createLayersPanel(ports: {
         renderKey = '';
         report('');
     }
-    return { render, blocked, report, reset, matches, remove };
+    return {
+        render,
+        blocked,
+        report,
+        reset,
+        subject,
+        remove,
+        perform,
+        chooseCanvas,
+    };
 }

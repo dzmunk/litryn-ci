@@ -1,7 +1,7 @@
 import { $, encoder } from './dom';
 import { writeField } from './ui/kit/form_draft';
 import type { EditorPorts } from './editor_ports';
-import type { KeyContext } from './commands/keymap';
+import { keyContext } from './commands/keymap';
 import type { ZoomChoice } from './commands/registry';
 import { fitOnOpen, fitPageScale, zoomBounded } from './ui/canvas/page_scale';
 import { createPinch, keepCaret, keepPoint } from './ui/canvas/pinch';
@@ -573,17 +573,16 @@ export function createUi(
             activePane = 'source';
         }
     }
-    // Text commands act in the page and the source pane; a form field keeps its own keys.
-    function keyContext(event: KeyboardEvent): KeyContext {
-        const target = event.target as Element | null;
-        if (!target || target.ownerDocument !== document) return 'text';
-        if (ports.view?.contentDOM.contains(target)) return 'text';
-        return target.closest('input, textarea, select') ? 'field' : 'text';
-    }
     function shortcut(event: KeyboardEvent): boolean {
         if (event.isComposing || ports.sourceComposition || event.target === ports.hosts.name)
             return false;
-        const command = ports.commands.match(event, keyContext(event));
+        const where = keyContext(
+            event,
+            ports.view?.contentDOM,
+            ports.store.get().selection.subject,
+        );
+        if (where === 'object' && !event.isTrusted) return false;
+        const command = ports.commands.match(event, where);
         if (!command) return false;
         event.preventDefault();
         void ports.commands.run(command);

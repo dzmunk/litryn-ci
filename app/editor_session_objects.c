@@ -1120,59 +1120,57 @@ static litryn_result written_length(litryn_editor_session *s, litryn_source_id i
 static litryn_result free_options_move(litryn_editor_session *s, litryn_u64 revision,
                                        litryn_source_id id, const litryn_live_text_object *o,
                                        const char *name, const litryn_quantity_length delta[2],
-                                       bool resize, litryn_vector *bytes, litryn_source_edit *edit)
+                                       size_t grip, litryn_vector *bytes, litryn_source_edit *edit)
 {
     const bool group = !strncmp(name, "\\group", 6);
-    if (resize && !o->sized)
+    if (grip && !o->sized)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT; /* A call: its artwork sizes it. */
     }
-    static const char *const keys[2][2] = {{"x", "y"}, {"width", "height"}};
-    litryn_quantity_length values[2] = {
-        resize ? o->size[0]
-               : (litryn_quantity_length){.absolute = {0, 1, false}, .em = {0, 1, false}},
-        resize ? o->size[1]
-               : (litryn_quantity_length){.absolute = {0, 1, false}, .em = {0, 1, false}}};
-    bool written[2] = {false, false};
+    static const char *const keys[] = {"x", "y", "width", "height"};
+    const litryn_quantity_length zero = {.absolute = {0, 1, false}, .em = {0, 1, false}};
+    litryn_quantity_length box[4] = {zero, zero, o->size[0], o->size[1]};
+    bool written[4] = {false};
     litryn_result r = LITRYN_OK;
-    for (size_t k = 0; r == LITRYN_OK && k < 2; ++k)
+    const size_t fields = grip ? 4 : 2;
+    for (size_t k = 0; r == LITRYN_OK && k < fields; ++k)
     {
         litryn_authored_origin origin;
-        r = written_length(s, id, o->command, keys[resize][k], &origin, &written[k], &values[k]);
+        r = written_length(s, id, o->command, keys[k], &origin, &written[k], &box[k]);
     }
-    /* An image or a use sizes by one length: its height when that alone is written, else its
-     * width. */
-    const size_t first = !group && resize && written[1] && !written[0] ? 1 : 0;
-    const size_t last = !group && resize ? first + 1 : 2;
-    char spelled[2][128];
-    litryn_option_change changes[3];
-    size_t count = 0;
-    for (size_t k = first; r == LITRYN_OK && k < last; ++k)
+    const size_t side = written[3] && !written[2] ? 3 : 2;
+    litryn_quantity_length before[4];
+    memcpy(before, box, sizeof(box));
+    if (r == LITRYN_OK)
     {
-        litryn_quantity_outcome outcome;
-        litryn_quantity sum;
-        r = litryn_quantity_binary(
-            (litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = values[k]},
-            (litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = delta[k]},
-            LITRYN_AUTHORED_OPERATOR_ADD, &outcome, &sum);
-        if (r == LITRYN_OK &&
-            (outcome != LITRYN_QUANTITY_EVALUATED ||
-             (resize && (sum.as.length.absolute.negative || !sum.as.length.absolute.numerator))))
+        r = litryn_publishing_free_drag(
+            grip, group ? LITRYN_PUBLISHING_FREE_BOX : LITRYN_PUBLISHING_FREE_SCALE, delta, box);
+    }
+    char spelled[4][128];
+    litryn_option_change changes[5];
+    size_t count = 0;
+    for (size_t k = 0; r == LITRYN_OK && k < fields; ++k)
+    {
+        /* Only the written dimension of a proportional object. Keep an
+         * unchanged position's spelling. A group needs both dimensions. */
+        const litryn_quantity_rational a = before[k].absolute;
+        const litryn_quantity_rational b = box[k].absolute;
+        const bool same = a.numerator == b.numerator && a.denominator == b.denominator &&
+                          a.negative == b.negative;
+        if ((k >= 2 && !group && k != side) || (same && (k < 2 || written[k])))
         {
-            r = LITRYN_ERROR_INVALID_ARGUMENT;
+            continue;
         }
-        r = r == LITRYN_OK
-                ? litryn_publishing_length_spelling(sum.as.length, spelled[k], sizeof(spelled[k]))
-                : r;
+        r = litryn_publishing_length_spelling(box[k], spelled[k], sizeof(spelled[k]));
         if (r == LITRYN_OK)
         {
-            changes[count++] = (litryn_option_change){.name = keys[resize][k],
+            changes[count++] = (litryn_option_change){.name = keys[k],
                                                       .spelling = (const unsigned char *)spelled[k],
                                                       .length = strlen(spelled[k])};
         }
     }
     litryn_authored_origin fit;
-    if (r == LITRYN_OK && resize && group &&
+    if (r == LITRYN_OK && grip && group &&
         litryn_semantic_option_origin(litryn_live_source(s->live), id,
                                       litryn_live_authored(s->live), o->command, "fit",
                                       &fit) == LITRYN_OK &&
@@ -1346,7 +1344,7 @@ litryn_result litryn_editor_session_free_move_command(litryn_editor_session *s,
                                                       const litryn_editor_command *c,
                                                       litryn_live_update *out)
 {
-    if (c->length <= 16 || c->to > 1 || memchr((const char *)c->text + 16, 0, c->length - 16))
+    if (c->length <= 16 || c->to > 63 || memchr((const char *)c->text + 16, 0, c->length - 16))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1394,7 +1392,7 @@ litryn_result litryn_editor_session_free_move_command(litryn_editor_session *s,
     litryn_authored_origin origins[2] = {{0}, {0}};
     litryn_quantity_length place[2] = {{.absolute = {0, 1, false}, .em = {0, 1, false}},
                                        {.absolute = {0, 1, false}, .em = {0, 1, false}}};
-    for (size_t k = 0; r == LITRYN_OK && drawn && !c->to && k < 2; ++k)
+    for (size_t k = 0; r == LITRYN_OK && drawn && k < 2; ++k)
     {
         bool written = false;
         r = written_length(s, view.source_id, o.command, k ? "y" : "x", &origins[k], &written,
@@ -2473,6 +2471,27 @@ litryn_result litryn_editor_session_tree_command(litryn_editor_session *s,
         litryn_deallocate(s->allocator, files, file_count * sizeof(*files), _Alignof(void *));
     }
     litryn_publishing_report_destroy(&report);
+    /* Check the whole proposal: a style may not apply, a frame may require wrap-ignore,
+     * and a new group or transform may conflict with the object's placement. */
+    if (r == LITRYN_OK && plan.edits.length &&
+        (c->tree->action == LITRYN_PUBLISHING_TREE_TRANSFORM ||
+         (c->tree->action == LITRYN_PUBLISHING_TREE_SET &&
+          (c->tree->field == LITRYN_PUBLISHING_TREE_FIELD_STYLE ||
+           c->tree->field == LITRYN_PUBLISHING_TREE_FIELD_ALT ||
+           c->tree->field == LITRYN_PUBLISHING_TREE_FIELD_WRAP_IGNORE))))
+    {
+        bool resolves = false;
+        r = litryn_editor_session_proposal_edits_resolve(s, plan.edits.data, plan.edits.length,
+                                                         &resolves, &receipt->refusal_problem);
+        if (r == LITRYN_OK && !resolves)
+        {
+            if (!receipt->refusal_problem)
+            {
+                receipt->tree_refusal = LITRYN_PUBLISHING_TREE_VALUE_INVALID;
+            }
+            r = LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
     if (r == LITRYN_OK)
     {
         /* A whole declaration moves, so a comment inside it stays one: not a prefix hazard. */

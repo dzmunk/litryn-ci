@@ -166,7 +166,7 @@ try {
         assert.equal((await state()).steps, SHAPES.length + 1, 'the move is one step');
         // Each shape's bottom right grip resizes it, its box and paint following the grip exactly;
         // dragged past the opposite side, the box is drawn turned over, a positive size on the
-        // other side, and the session refuses it on release. Throughout, the page shows the shape
+        // other side. A line must still run down and right. Throughout, the page shows the shape
         // in its own paint within its box: no focus ring drawn in the page's inches, nothing black.
         const freeHandles = () =>
             b.evaluate(
@@ -221,22 +221,21 @@ try {
                 });
                 await b.holdMove(to);
                 // Mid-drag the box follows the corner, and the shape stands as it was painted.
-                const held = (await freeHandles())[k];
+                const held = (await freeHandles()).find((v) => v.key === handle.key);
                 near(held.box, [left, top, ...size], 'the dragged box');
                 const during = await paintOf(handle.key);
                 near(during.box, painted.box, 'the paint while the corner is dragged');
                 assert.equal(during.outline, 'none', 'the focused handle draws no outline');
                 await b.release(to);
-                if (turned) {
-                    // The session takes the bottom right grip but not a box turned over: refused,
-                    // said on the canvas line, nothing written.
+                if (turned && name === 'line') {
+                    // A line running back past its start has no size in text.
                     await b.wait(() =>
                         b.evaluate(
                             `!!document.querySelector(${jsHook('canvas.error')}).textContent.trim()`,
                         ),
                     );
                     await ready();
-                    assert.equal(await source(), before, 'a box turned over writes nothing');
+                    assert.equal(await source(), before, 'a line turned back writes nothing');
                     assert.equal((await state()).steps, stepsBefore, 'and takes no step');
                     continue;
                 }
@@ -248,7 +247,7 @@ try {
                         : `width: ${points(size[0])}, height: ${points(size[1])}`;
                 assert((await source()).includes(written), `writes ${written}`);
                 const after = await paintOf(handle.key);
-                near(after.box, [x, y, ...size], 'the paint after the resize');
+                near(after.box, [left, top, ...size], 'the paint after the resize');
                 assert.deepEqual(
                     [after.fill, after.stroke, after.outline],
                     [painted.fill, painted.stroke, 'none'],

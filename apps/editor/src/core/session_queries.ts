@@ -291,8 +291,21 @@ export const readLibrary = (s: Session, path: string) =>
 export const problemText = async (code: number | null | undefined) =>
     code ? named(code) : undefined;
 
-export const supplyLibrary = (s: Session, path: string, bytes: string) =>
+export const supplyLibrary = (s: Session, path: string, bytes: string, mode?: 'copy') =>
     libraryQuery(s, async (document, revision) => {
+        // Saving a generated copy never authorizes replacing a project file. Keep the
+        // inventory check and supply in the same session turn, even across a slow read.
+        if (mode === 'copy') {
+            const state = await s.deps.post('library-state', { document, revision });
+            if (state.status || !state.commandSchema) throw refusal('session.file-refused');
+            const { assets } = JSON.parse(state.commandSchema) as { assets: { path: string }[] };
+            if (assets.some((asset) => asset.path === path)) {
+                const held = await s.deps.post('library-read', { document, revision, path });
+                if (held.status || held.resource?.bytes !== bytes)
+                    throw refusal('session.copy-occupied', { path });
+                return;
+            }
+        }
         const next = await s.deps.post('library-supply', { document, revision, path, bytes });
         if (next.status) {
             const refused = await problemText(next.refusalProblem);

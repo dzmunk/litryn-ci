@@ -6,6 +6,7 @@
 // on stays.
 import './action_bar.css';
 import type { Subject } from '../../state/slices';
+import { selectedResolution, showResolution } from '../image_resolution';
 import { make } from '../kit/dom';
 import type { UiContext } from './context';
 import { createTextToolbar, showVerb, verbButton } from './text_toolbar';
@@ -33,6 +34,41 @@ function showSubject(element: HTMLElement, subject: Subject) {
         );
 }
 
+// Sibling order and transforms use the same commands as the Object menu. They are single-object
+// operations. A multiple selection still has Delete and the menu's Group.
+function objectTools(ui: UiContext) {
+    const root = make('div', 'action-bar__objects');
+    const tools = [
+        { id: 'object.duplicate', icon: 'copy', test: 'object.duplicate' },
+        { id: 'object-menu.front', icon: 'front', test: 'arrange.front' },
+        { id: 'object-menu.forward', icon: 'forward', test: 'object.forward' },
+        { id: 'object-menu.backward', icon: 'backward', test: 'object.backward' },
+        { id: 'object-menu.back', icon: 'back', test: 'arrange.back' },
+        { id: 'object-menu.rotate-left', icon: 'rotate-left', test: 'transform.rotate-left' },
+        { id: 'object-menu.rotate-right', icon: 'rotate', test: 'transform.rotate-right' },
+        { id: 'object-menu.flip-x', icon: 'flip-x', test: 'transform.flip-x' },
+        { id: 'object-menu.flip-y', icon: 'flip-y', test: 'transform.flip-y' },
+    ].map((verb) => ({ id: verb.id, button: verbButton(ui, verb) }));
+    root.append(...tools.map((t) => t.button));
+    return {
+        root,
+        watch() {
+            return ui.store.watch(
+                (s) => s.model.publishing,
+                () => {
+                    const subject = ui.store.get().selection.subject;
+                    if (subject.kind === 'object') this.show(subject);
+                },
+            );
+        },
+        show(subject: Subject) {
+            root.hidden = subject.kind !== 'object' || !subject.key;
+            if (!root.hidden)
+                for (const tool of tools) showVerb(ui, tool.id, tool.button, ui.store.get());
+        },
+    };
+}
+
 export function createActionBar(ui: UiContext): ActionBarComponent {
     const root = make('div', 'action-bar');
     root.setAttribute('role', 'toolbar');
@@ -54,20 +90,28 @@ export function createActionBar(ui: UiContext): ActionBarComponent {
     const end = make('div', 'action-bar__end');
     const remove = verbButton(ui, { id: 'object.delete', icon: 'trash', test: 'object.delete' });
     end.append(float, remove, source);
-    root.append(subject, text.root, end);
+    const objects = objectTools(ui);
+    const ppi = make('span', 'image-resolution');
+    ppi.dataset.test = 'selection.resolution';
+    ppi.title = 'Effective resolution at this size';
+    showResolution(ppi, selectedResolution(ui.store.get()), true);
+    root.append(subject, ppi, objects.root, text.root, end);
     const showKind = (shown: Subject) => {
         const object = shown.kind === 'object' || shown.kind === 'in-text';
         if (text.root.hidden !== object) text.root.hidden = object;
         if (subject.hidden !== !object) subject.hidden = !object;
         showVerb(ui, 'object.delete', remove, ui.store.get());
+        objects.show(shown);
         showSubject(subject, shown);
     };
     const unwatch = [
+        ui.store.watch(selectedResolution, (value) => showResolution(ppi, value, true)),
         ui.store.watch(
             (s) => s.selection.formats,
             () => showVerb(ui, 'selection.show-in-source', source, ui.store.get()),
         ),
         ui.store.watch((s) => s.selection.subject, showKind),
+        objects.watch(),
         // Float follows the subject and the objects read for it.
         ui.store.watch(
             (s) => [s.selection.subject, s.model.textObjects] as const,

@@ -85,6 +85,8 @@ const adoption = detail === 'adoption',
     adoptionMode = detail.startsWith('adoption');
 const breakdown = detail.startsWith('serialization'),
     enabled = detail === 'serialization';
+const gradientDigest = '27f45f710ae1d156a4710b694c25f2774f8475b8817d9d690afe2716a81ab019';
+const gradientPath = `images/${gradientDigest}.png`;
 const nativeRecords = [];
 let pendingRecord = '';
 const stderr = process.stderr.write;
@@ -609,9 +611,9 @@ try {
             // The files the images name travel with their paths; a replaced image names the path
             // the editor gave its new bytes.
             const assets = coldProject.assets.map(({ path: p, bytes }) => ({ path: p, bytes }));
-            if (after.projection.includes('"images/27f45f710ae1d156.png"'))
+            if (after.projection.includes(`"${gradientPath}"`))
                 assets.push({
-                    path: 'images/27f45f710ae1d156.png',
+                    path: gradientPath,
                     bytes: await fs.readFile('examples/resources/gradient.png'),
                 });
             const project = await writeProjectEntries({
@@ -1334,7 +1336,7 @@ try {
             // acquisition, one checked image action and one exact Undo.
             const replaced = row.source.replace(
                 '"resources/river.png", sha256: "29a7018abc5f0e74408871edfd56a50325dddab82f8aea8471f01075f64a87f7"',
-                '"images/27f45f710ae1d156.png", sha256: "27f45f710ae1d156a4710b694c25f2774f8475b8817d9d690afe2716a81ab019"',
+                `"${gradientPath}", sha256: "${gradientDigest}"`,
             );
             assert.notEqual(replaced, row.source);
             await action('image-resource', replaced, 1, () =>

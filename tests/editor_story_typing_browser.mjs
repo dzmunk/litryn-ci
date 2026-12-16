@@ -616,13 +616,25 @@ try {
         await undoTo(numbered);
         await ready();
 
+        const noted = inStory('Oars and\\footnote{Wet.} rope.');
+        await open('noted.litryn', noted);
+        await ready();
+        stage = 'Enter at the very start keeps the first footnote with its paragraph';
+        await clickPage(0, 1.6, 1.1);
+        await b.key('Home');
+        await b.key('Enter');
+        await until(noted.replace('Oars', '\\blankline\n\nOars'));
+        await ready();
+        await b.type('X');
+        await until(noted.replace('Oars', '\\blankline\n\nXOars'));
+        await ready();
+        await undoTo(noted);
+        await ready();
+
         stage = "Enter over a selection holding a note's mark breaks the paragraph there";
         // Shift+End from inside the text selects across the mark (its own target) to the line's
         // end: Enter deletes the selection, the mark with its note, and leaves an empty paragraph
         // after the rest; one Undo restores every byte.
-        const noted = inStory('Oars and\\footnote{Wet.} rope.');
-        await open('noted.litryn', noted);
-        await ready();
         await clickPage(0, 1.6, 1.1);
         await b.key('Home');
         for (let i = 0; i < 4; i++) await b.key('ArrowRight');

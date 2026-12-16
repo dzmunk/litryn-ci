@@ -130,6 +130,10 @@ const subtract = (a: Rational, b: Rational): Rational => ({
 export const times = (a: Rational, b: Rational): Rational => ({ n: a.n * b.n, d: a.d * b.d });
 export const grid = (steps: number): Rational => ({ n: BigInt(steps), d: 64n });
 
+/** The picture `key` names. */
+export const imageOf = (graph: PublishingState, key: string) =>
+    graph.images.find((image) => objectKey(image) === key);
+
 export type Matrix = { a: number; b: number; c: number; d: number; e: number; f: number };
 const IDENTITY = ['4294967296', '0', '0', '4294967296', '0', '0'];
 // The accumulated native matrix of a leaf, for drawing and for mapping a gesture.
@@ -147,7 +151,7 @@ export function ownlyTransformed(graph: PublishingState, node: number | null): b
     return !!effects && (effects.rotation || effects.scale || effects.matrix);
 }
 // A group's children's coordinates on the page: its world, then its fit into its box.
-function contentOf(graph: PublishingState, node: number | null): Matrix | null {
+export function contentOf(graph: PublishingState, node: number | null): Matrix | null {
     const content = node === null ? null : graph.nodes?.[node]?.content;
     if (!content || content.every((value, i) => value === IDENTITY[i])) return null;
     const [a, b, c, d, e, f] = content.map((value) => Number(value) / 4294967296);

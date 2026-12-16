@@ -113,9 +113,9 @@ typedef enum litryn_editor_command_kind
      * inputs it gives, each an input's name and its expression, NUL-terminated. */
     LITRYN_EDITOR_USE_PLACE,
     /* A drawn shape standing free in text moved or resized (litryn_publishing_free_graphic_move):
-     * from its index among its story's figures; to 1 to resize, 0 to move; text the displacement
-     * across and down in sixty-fourths of an inch, each eight big-endian bytes of a two's
-     * complement integer, then the story's id. */
+     * from its index among its story's figures; to the grip (litryn_publishing_free_drag); text the
+     * displacement across and down in sixty-fourths of an inch, each eight big-endian bytes of a
+     * two's complement integer, then the story's id. */
     LITRYN_EDITOR_FREE_MOVE,
     /* An object written in a story's text (litryn_live_text_object_at) given options: from its
      * index among its story's figures; text the story's id, then each option's name and its

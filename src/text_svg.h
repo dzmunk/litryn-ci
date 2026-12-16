@@ -317,6 +317,7 @@ typedef struct litryn_text_svg_graphic
     litryn_ink ink;
     bool overprint;
     bool line;
+    size_t page_picture; /* One-based among the structure's final page_pictures tags, or zero. */
     bool figure; /* Paints a story's figure, the one on before_line; otherwise decoration. */
     /* A figure that is an object in its line's text (LANGUAGE §5): its object's first logical
      * byte in before_line's display, where a Figure span of the structure may hold it; otherwise
@@ -537,16 +538,6 @@ bool litryn_text_svg_pdfx_image(const litryn_text_svg_image *image);
  * excludes (controls other than tab, line feed and carriage return; U+FFFE, U+FFFF). */
 bool litryn_text_svg_pdfx_text(const unsigned char *text, size_t length);
 
-/* A publication with no story: its pages and graphics, in the mode the other entry
- * points select. Bleed non-NULL with proof_page SIZE_MAX is the PDF, with a page the
- * standalone SVG; a NULL bleed is the fragment, with optional paging. Its pages carry
- * limits.publication as their publication and, holding no font resource, as their resource
- * namespace too, as the inspection identity of such a publication names them. */
-litryn_result litryn_text_svg_publication_blank(
-    litryn_allocator, const litryn_page_box *pages, size_t page_count,
-    const litryn_text_svg_graphic *, size_t graphic_count, const litryn_text_svg_page_extent *bleed,
-    size_t proof_page, const litryn_text_svg_inks *, size_t records, litryn_text_svg_limits,
-    litryn_vector *, litryn_text_svg_work *, litryn_text_svg_paging *);
 litryn_result litryn_text_svg_publication_pages(litryn_allocator,
                                                 const litryn_text_display *const *, size_t count,
                                                 const litryn_text_svg_line *order,
@@ -602,7 +593,8 @@ typedef struct litryn_text_svg_tag
     size_t alt_length;
     const unsigned char *language; /* NULL: the document's. ASCII. */
     size_t language_length;
-    bool boxed; /* A figure's place: box in `line`'s coordinates. */
+    bool boxed;    /* A figure's place in line coordinates, or page coordinates for a page image. */
+    bool page_box; /* When true, line names the page itself. */
     size_t line;
     litryn_layout_unit box[4]; /* left, top, right, bottom */
     /* A TH or TD: the rows and columns it spans (zero or one: one), written as Table attributes;
@@ -693,7 +685,8 @@ typedef struct litryn_text_svg_structure
     size_t destination_count;
     const litryn_text_svg_tag *tags;
     size_t tag_count;
-    const size_t *line_tags;       /* Per global line: its element, SIZE_MAX for furniture. */
+    size_t page_pictures;    /* Final tags for pictures in the page tree, after the stories. */
+    const size_t *line_tags; /* Per global line: its element, SIZE_MAX for furniture. */
     const unsigned char *language; /* The document's; NULL for none. ASCII. */
     size_t language_length;
     /* The document's identity, UTF-8: title, author, description (its Subject) and keywords;
@@ -704,6 +697,19 @@ typedef struct litryn_text_svg_structure
     const litryn_text_svg_page_label *page_labels;
     size_t page_label_count;
 } litryn_text_svg_structure;
+
+/* A publication with no story: its pages and graphics, in the mode the other entry
+ * points select. Bleed non-NULL with proof_page SIZE_MAX is the PDF, with a page the
+ * standalone SVG; a NULL bleed is the fragment, with optional paging. Its pages carry
+ * limits.publication as their publication and, holding no font resource, as their resource
+ * namespace too, as the inspection identity of such a publication names them. */
+litryn_result
+litryn_text_svg_publication_blank(litryn_allocator, const litryn_page_box *pages, size_t page_count,
+                                  const litryn_text_svg_graphic *, size_t graphic_count,
+                                  const litryn_text_svg_page_extent *bleed, size_t proof_page,
+                                  const litryn_text_svg_structure *, const litryn_text_svg_inks *,
+                                  size_t records, litryn_text_svg_limits, litryn_vector *,
+                                  litryn_text_svg_work *, litryn_text_svg_paging *);
 
 /* Vector PDF 1.7 from the identical checked paint projection, in each colour's own
  * space (OUTPUT, Print colour): sRGB as DeviceRGB, grey as DeviceGray, CMYK as

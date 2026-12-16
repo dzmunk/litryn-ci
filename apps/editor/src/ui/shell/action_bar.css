@@ -23,3 +23,8 @@
     display: flex;
     margin-left: auto;
 }
+
+.action-bar__objects:not([hidden]) {
+    display: flex;
+    gap: var(--s-1);
+}

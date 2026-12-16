@@ -33,11 +33,9 @@ export function createProperties(ui: UiContext, why: HTMLElement[]) {
             ),
         },
         {
-            scopes: ['group'],
+            scopes: ['group', 'object'],
             component: lazyComponent(() =>
-                loadPart(() => import('./group_properties')).then((m) =>
-                    m.createGroupProperties(ui),
-                ),
+                loadPart(() => import('./object_style')).then((m) => m.createObjectStyle(ui)),
             ),
         },
         {
@@ -45,6 +43,14 @@ export function createProperties(ui: UiContext, why: HTMLElement[]) {
             component: lazyComponent(() =>
                 loadPart(() => import('./object_properties')).then((m) =>
                     m.createObjectProperties(ui),
+                ),
+            ),
+        },
+        {
+            scopes: ['group', 'object'],
+            component: lazyComponent(() =>
+                loadPart(() => import('./group_properties')).then((m) =>
+                    m.createGroupProperties(ui),
                 ),
             ),
         },

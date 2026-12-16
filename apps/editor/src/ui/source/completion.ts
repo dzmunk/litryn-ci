@@ -6,15 +6,9 @@ import css from './completion.css?text';
 import { adoptSheet } from '../kit/adopt_sheet';
 import { Prec, StateEffect, StateField } from '@codemirror/state';
 import { type EditorView, keymap, showTooltip, type Tooltip } from '@codemirror/view';
-import {
-    type CommandSchema,
-    type Completion,
-    completeAt,
-    emptySchema,
-    parseCommandSchema,
-    retainedSelection,
-} from '../../edits/completion';
+import { type Completion, completeAt, retainedSelection } from '../../edits/completion';
 
+import { createSchema } from './completion_schema';
 import type { CompletionHost } from './completion_loader';
 
 adoptSheet(css);
@@ -96,49 +90,6 @@ function accept(view: EditorView, field: StateField<Listed | null>, index?: numb
     return true;
 }
 
-// The schema of the current identity. The query waits for idle source; while input is pending
-// it retries shortly, and a reply reopens the list only if the caret still has something to
-// offer and the list was not dismissed meanwhile. Only the person's typing or Ctrl+Space asks to
-// reopen; a retry keeps a dismissal.
-function createSchema(host: CompletionHost, reopen: () => void) {
-    const state = { schema: emptySchema as CommandSchema, identity: '', wanted: false };
-    let retry = 0;
-    let reopens = false;
-    function request() {
-        const identity = host.identity();
-        if (!identity || identity === state.identity) return;
-        state.wanted = true;
-        if (retry) return;
-        retry = window.setTimeout(() => {
-            retry = 0;
-            const asked = host.identity();
-            if (!asked) return;
-            void host
-                .query()
-                .then((reply) => {
-                    if (!reply.commandSchema) throw Error('Source moved on');
-                    state.schema = parseCommandSchema(reply.commandSchema);
-                    state.identity = asked;
-                    state.wanted = false;
-                    if (reopens && host.view()?.hasFocus) reopen();
-                })
-                .catch(() => {
-                    if (state.wanted) request();
-                });
-        }, 60);
-    }
-    return {
-        get schema() {
-            return state.schema;
-        },
-        refresh() {
-            reopens = true;
-            request();
-        },
-        dismiss: () => (reopens = false),
-    };
-}
-
 function listKeys(
     field: StateField<Listed | null>,
     open: (view: EditorView) => boolean,
@@ -159,8 +110,8 @@ function listKeys(
             {
                 key: 'Escape',
                 run: (view) => {
-                    if (!view.state.field(field)) return false;
                     schema.dismiss();
+                    if (!view.state.field(field)) return false;
                     view.dispatch({ effects: setList.of(null) });
                     return true;
                 },
@@ -190,10 +141,11 @@ export function createCompletion(host: CompletionHost) {
     }
     const schema = createSchema(host, () => {
         const view = host.view();
-        if (view) open(view);
+        if (view?.hasFocus) open(view);
     });
     return {
         extensions: [field, listKeys(field, open, schema)],
+        dismiss: schema.dismiss,
         request(view: EditorView) {
             schema.refresh();
             open(view);

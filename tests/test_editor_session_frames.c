@@ -2153,6 +2153,9 @@ static bool text_wrap_windows_follow_edits(void)
                            "\n\n" WW_PARAGRAPH "\n\n" WW_PARAGRAPH "}\n",
         WW_PAGES("bounds") "\\story(s,through:[f1,f2,f3]){" WW_PARAGRAPH "\n\n" WW_NOTED
                            "\n\n" WW_PARAGRAPH "\n\n" WW_NOTED "\n\n" WW_PARAGRAPH "\n\n" WW_NOTED
+                           "}\n",
+        WW_PAGES("bounds") "\\story(s,through:[f1,f2,f3]){" WW_NOTED "\n\n" WW_PARAGRAPH
+                           "\n\n" WW_PARAGRAPH "\n\n" WW_NOTED "\n\n" WW_PARAGRAPH "\n\n" WW_NOTED
                            "}\n"};
 #undef WW_PAGES
 #undef WW_PAGE
@@ -2163,9 +2166,9 @@ static bool text_wrap_windows_follow_edits(void)
     worker.publication_reuse = LITRYN_PUBLICATION_REUSE_VERIFY;
     worker.retention_allocator = litryn_allocator_system();
     worker.queries_elsewhere = true;
-    for (int run = 0; run < 4; ++run)
+    for (size_t run = 0; run < 2 * (sizeof(sources) / sizeof(sources[0])); ++run)
     {
-        const int mode = run % 2;
+        const bool mode = run % 2 != 0;
         const char *const source = sources[run / 2];
         test_allocator_state memory = {0};
         litryn_live_policy policy = session_policy();

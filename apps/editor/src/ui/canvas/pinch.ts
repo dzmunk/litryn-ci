@@ -2,7 +2,7 @@
 // Edge and Firefox; gesture events in Safari) and Ctrl+wheel from a mouse are taken from the
 // browser, whose own zoom would scale the whole interface and soften the page. While the gesture
 // lasts the page as drawn is scaled with a transform about the pointer, so it follows the fingers
-// at frame rate; once it rests the editor's own zoom (the one behind Ctrl+= and the zoom menu)
+// at frame rate; once it rests the editor's own zoom (the one behind the zoom menu)
 // draws the pages again at the new scale, sharp, with the point under the pointer kept there.
 // What the page draws over its pages rather than in them (the caret, the input's place, the glyph
 // tiles near the viewport) follows the transform: the page's window hears `litryn-view` on each

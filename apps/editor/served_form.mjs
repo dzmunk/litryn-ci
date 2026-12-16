@@ -12,6 +12,12 @@ import { contentNamed, hashedName } from './browser/hashed_name.mjs';
 
 export { contentNamed, hashedName };
 
+const copyDirectory = '.earlier-compressed';
+// An interrupted build can leave compressed copies here. Only writeServedForm
+// reads the directory and validates those copies against their original bytes.
+export const manifestInput = (name) =>
+    name !== 'manifest.json' && name !== copyDirectory && !servedOutput(name);
+
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 // The served form's own files: hashed and compressed copies, and the service worker. A build
 // lists the files it made without them, and a new build in the same directory replaces them.
@@ -156,7 +162,7 @@ async function serviceWorkerCode(root) {
 // compressed copies (another release, a cache), which this build takes where they are of the same
 // content; the directory's own copies from its last build count too.
 export async function writeServedForm(out, root, manifest, { earlier = [] } = {}) {
-    const kept = path.join(out, '.earlier-compressed');
+    const kept = path.join(out, copyDirectory);
     await fs.mkdir(kept, { recursive: true });
     for (const name of await fs.readdir(out))
         if (earlierCopy(name)) await fs.rename(path.join(out, name), path.join(kept, name));

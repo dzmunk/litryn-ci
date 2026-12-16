@@ -35,7 +35,8 @@
   -- A rectangular crop: the whole image is placed in a group whose box, clip: bounds, chooses
   -- what shows.
   \group(x: 1in, y: 1in, width: 2in, height: 1.5in, clip: bounds){
-    \image("resources/river.png", sha256: "29a7018abc5f0e74408871edfd56a50325dddab82f8aea8471f01075f64a87f7", x: -0.5in, y: -0.25in, width: 4in)
+    \image("resources/river.png", sha256: "29a7018abc5f0e74408871edfd56a50325dddab82f8aea8471f01075f64a87f7", x: -0.5in, y: -0.25in, width: 4in,
+           alt: "A bend in the river with three survey markers")
   }
   -- Contain and cover in one box: each group fits its image and clips to its box. An image and a
   -- group have no id: the editor names each by its place in the tree.

@@ -226,6 +226,11 @@ litryn_result litryn_native_figure_top_left(const litryn_native_figure *figure,
                                             const litryn_glyph_geometry_line *line,
                                             litryn_layout_unit *out_x, litryn_layout_unit *out_y);
 
+/* Effective resolution of a raster image in its shown orientation, before
+ * clipping, through every enclosing transform. rect is left, top, right, bottom. */
+void litryn_native_image_resolution(const litryn_affine *map, const litryn_layout_unit rect[4],
+                                    const uint32_t pixels[2], uint32_t ppi[2]);
+
 /* One PNG or JPEG painted in a scene, in paint order (not an effect's pixels, a placed PDF page
  * or SVG, or a picture inside a mask): its file's digest, its page, whether it is left out of
  * output (a non-printing layer), and its effective resolution as placed, in pixels per inch along

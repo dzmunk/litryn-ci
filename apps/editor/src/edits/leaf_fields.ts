@@ -15,7 +15,7 @@ import type {
     SignedInches,
     StrokePart,
 } from '../protocol';
-import { objectKey } from './geometry';
+import { imageOf, objectKey } from './geometry';
 import { boxRefusal, styledPart } from './box_parts';
 import { parseLength } from './pages';
 
@@ -48,9 +48,6 @@ export interface LeafProperty {
     png?: string;
 }
 
-/** The picture `key` names. */
-export const imageOf = (graph: PublishingState, key: string): Image | undefined =>
-    graph.images.find((image) => objectKey(image) === key);
 /** The drawn shape `key` names. */
 export const graphicOf = (graph: PublishingState, key: string): Graphic | undefined =>
     graph.graphics.find((graphic) => objectKey(graphic) === key);

@@ -108,6 +108,8 @@ struct litryn_native_scene
     size_t identity_at[4], identity_length[4];
     /* litryn_text_svg_page_label, one per page, each label held whole in `labels`. */
     litryn_vector page_labels;
+    /* litryn_text_svg_tag, one per described page image. Labels and alt text outlive the graph. */
+    litryn_vector page_pictures;
     litryn_held_text labels;
     litryn_vector places; /* scene_place, one per element id a link names. */
     /* Where each copy of a use of an artwork holding text written in text stands

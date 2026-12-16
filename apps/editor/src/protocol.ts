@@ -189,8 +189,8 @@ type ParagraphFieldChange = {
     /** A first-line style's name (LANGUAGE §4), a declared style. */
     name?: string;
     value?: ExactInches;
-    /** A length's unit as typed. */
-    unit?: LengthUnit;
+    /** An absolute length as typed, or an em factor for leading only. */
+    unit?: LengthUnit | 'em';
     /** A first-line indent's sign: it hangs the first line back toward the start edge. */
     negative?: boolean;
     breakBefore?: (typeof BREAKS)[number];
@@ -443,7 +443,7 @@ export type TreeAction = Exclude<(typeof TREE_ACTIONS)[number], `image-${string}
 export type TreeField = (typeof TREE_FIELDS)[number];
 export type TreeValue =
     | null
-    | true // An effect added with its defaults.
+    | true // An effect added with its defaults or wrap-ignore enabled.
     | string // A shape or `bounds`, an artwork, a fit or a position; an effect's paint by name.
     | SignedInches // A rotation or an opacity, as an exact ratio; an effect's blur or opacity.
     | SignedInches[] // A translation, an origin, a scale or a group's width and height.
@@ -571,6 +571,10 @@ export type PublishingState = {
         // image's rectangle without one); placed is the image's rectangle through the fit.
         window: SignedInches[];
         placed: SignedInches[];
+        /** The placement's own text. Empty marks decoration, absent means unspecified. */
+        alt?: string;
+        /** Effective resolution on the two image axes through the full placement. */
+        ppi?: [number, number];
         paint: number;
         node: number;
     }[];
@@ -658,6 +662,7 @@ export type PublishingState = {
         next: number | null;
         columns: number;
         columnBalance: boolean; // `column-balance: true`; a generated frame takes its flow's.
+        wrapIgnore: boolean;
         // `vertical-align`: where its composed text stands in its box.
         verticalAlign: 'top' | 'center' | 'bottom' | 'justify';
         // `first-baseline`, and its length when it is one (else zero).
@@ -714,6 +719,7 @@ export type PublishingState = {
         >;
         nonPrinting: boolean; // On a non-printing document layer: shown here, never output.
         artwork?: number; // The artwork an instance places, as an owner row.
+        ownStyle?: number; // The style the object itself names, as a style row.
         use?: boolean; // An instance written as the artwork's name, not a decoration.
         on: 'all' | 'first' | 'rest' | 'side'; // A decoration's pages; 'side' by left or right.
         layer: string | null; // Its document layer, on a top-level row when layers are declared.

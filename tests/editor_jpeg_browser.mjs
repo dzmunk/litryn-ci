@@ -288,7 +288,7 @@ try {
         // own image naming its copy: the project's other images were under images/ already.
         const unrepaired = await source();
         const repairedHarbour =
-            /\\image\("images\/([0-9a-f]{16})\.jpg", x: 1in, y: 0\.75in, width: 4in,\s*sha256: "([0-9a-f]{64})"\)/;
+            /\\image\("images\/([0-9a-f]{64})\.jpg", x: 1in, y: 0\.75in, width: 4in,\s*sha256: "([0-9a-f]{64})"\)/;
         await b.evaluate(`document.querySelector(${jsHook('image-copy.save')}).click()`);
         await b.wait(async () => repairedHarbour.test(await source()));
         await ready();
@@ -298,7 +298,7 @@ try {
         // The repair commits once: it points the one image at its copy and adds none.
         assert.equal(imageCount(repaired), imageCount(unrepaired), repaired);
         assert(!repaired.includes('"resources/harbour.jpg"'), repaired);
-        assert(named[2].startsWith(named[1]), 'the copy is named by its digest');
+        assert.equal(named[2], named[1], 'the copy is named by its digest');
         assert.equal((await state()).renderStatus, 0, 'the engine admits the browser-made JPEG');
         await b.evaluate(`document.querySelector(${jsHook('dependencies.close')}).click()`);
         // Firefox reports the cut file its <img> decoded as a console error: the file's, expected.
@@ -361,7 +361,7 @@ try {
             await b.click(point.x, point.y);
             await landed(placedBefore);
             const placedSource = await source();
-            const converted = /\\image\(\s*"(images\/[0-9a-f]{16}\.png)"/.exec(placedSource);
+            const converted = /\\image\(\s*"(images\/[0-9a-f]{64}\.png)"/.exec(placedSource);
             assert(converted, placedSource);
             const pixels = await b.evaluate(
                 `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,d=w.document;const u=[...d.querySelectorAll('symbol image')].map(i=>i.getAttribute('href')).find(h=>h.startsWith('data:image/png')&&h.length<2000);const i=new w.Image();i.src=u;await i.decode();const c=d.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;const x=c.getContext('2d');x.drawImage(i,0,0);return {w:c.width,h:c.height,top:[...x.getImageData(0,0,4,1).data],bottom:[...x.getImageData(0,2,4,1).data]};})()`,
@@ -386,8 +386,8 @@ try {
         stage = 'a BMP chosen to replace an image is converted to PNG';
         {
             const before = await source();
-            const jpeg = /\\image\("(images\/[0-9a-f]{16}\.jpg)"/.exec(before)?.[1];
-            const png = /\\image\(\s*"(images\/[0-9a-f]{16}\.png)"/.exec(before)?.[1];
+            const jpeg = /\\image\("(images\/[0-9a-f]{64}\.jpg)"/.exec(before)?.[1];
+            const png = /\\image\(\s*"(images\/[0-9a-f]{64}\.png)"/.exec(before)?.[1];
             assert(jpeg && png, before);
             await click(hook('file.dependencies'));
             await b.wait(async () => (await panel()).includes(jpeg));
@@ -408,6 +408,12 @@ try {
             const replaced = await source();
             assert.equal(replaced.split(`"${png}"`).length - 1, 2, replaced);
             assert.equal((await state()).renderStatus, 0, 'the engine admits the converted copy');
+            // The same open list must show both placements and the new minimum ppi.
+            const rowText = () =>
+                b.evaluate(
+                    `document.querySelector(${JSON.stringify(hook('dependencies.list') + ' [data-project-file="' + png + '"]')})?.textContent ?? ''`,
+                );
+            await b.wait(async () => /Placed 2 times, \d+ ppi as placed/.test(await rowText()));
             await b.evaluate(`document.querySelector(${jsHook('dependencies.close')}).click()`);
         }
 
@@ -548,7 +554,7 @@ try {
         const tiffCount = imageCount(await source());
         await placeAt(tiled, [0.3, 0.1]);
         await landed(tiffCount);
-        assert(/\\image\(\s*"images\/[0-9a-f]{16}\.tif"/.test(await source()), await source());
+        assert(/\\image\(\s*"images\/[0-9a-f]{64}\.tif"/.test(await source()), await source());
         assert.equal((await state()).renderStatus, 0);
 
         // A project whose star's data is damaged on disk opens, refused at the image; once its

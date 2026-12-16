@@ -20,6 +20,7 @@
 typedef struct snapshot
 {
     litryn_live_snapshot info;
+    litryn_u64 bank; /* File generation whose placements and faces this scene describes. */
     litryn_native_presentation native;
 #ifdef LITRYN_TEXT_OPTIMIZER
     litryn_native_publication *complete;

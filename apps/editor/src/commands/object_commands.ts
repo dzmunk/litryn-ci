@@ -25,7 +25,7 @@ function hand(
         };
         const heard =
             owner === 'object-action'
-                ? context.events.emit(owner, { action: action as ObjectAction, done })
+                ? context.events.emit(owner, { action: action as ObjectAction | 'duplicate', done })
                 : context.events.emit(owner, { action: action as PageAction, done });
         if (!heard) done(say('editor.no-document'));
     });
@@ -33,12 +33,12 @@ function hand(
 
 /** A verb Layers acts on; its id is its menu item's hook. */
 const objectVerb = (
-    spec: Pick<CommandSpec, 'id' | 'label' | 'menuTest' | 'shows'>,
+    spec: Pick<CommandSpec, 'id' | 'label' | 'menuTest' | 'shows' | 'keys'>,
     action: ObjectAction,
     enabled = objectSelected,
 ): CommandSpec => ({
     ...spec,
-    scope: 'application',
+    scope: 'object',
     enabled,
     run: (context) => hand(context, 'object-action', action),
 });
@@ -53,11 +53,23 @@ const pageVerb = (
     run: (context) => hand(context, 'page-action', action),
 });
 export const objectSpecs: readonly CommandSpec[] = [
+    {
+        id: 'object.duplicate',
+        label: 'Duplicate',
+        keys: ['Ctrl+D'],
+        scope: 'object',
+        shows: false,
+        hidden: ({ selection: { subject } }) =>
+            subject.kind !== 'object' || !subject.key || !!subject.group || !!subject.artworkUse,
+        enabled: objectSelected,
+        run: (context) => hand(context, 'object-action', 'duplicate'),
+    },
     objectVerb(
         {
             id: 'object-menu.front',
             label: 'Bring to Front',
             menuTest: 'object-menu.front',
+            keys: ['Ctrl+Shift+]'],
             shows: false,
         },
         'front',
@@ -67,6 +79,7 @@ export const objectSpecs: readonly CommandSpec[] = [
             id: 'object-menu.forward',
             label: 'Bring Forward',
             menuTest: 'object-menu.forward',
+            keys: ['Ctrl+]'],
             shows: false,
         },
         'forward',
@@ -76,6 +89,7 @@ export const objectSpecs: readonly CommandSpec[] = [
             id: 'object-menu.backward',
             label: 'Send Backward',
             menuTest: 'object-menu.backward',
+            keys: ['Ctrl+['],
             shows: false,
         },
         'backward',
@@ -85,12 +99,19 @@ export const objectSpecs: readonly CommandSpec[] = [
             id: 'object-menu.back',
             label: 'Send to Back',
             menuTest: 'object-menu.back',
+            keys: ['Ctrl+Shift+['],
             shows: false,
         },
         'back',
     ),
     objectVerb(
-        { id: 'object-menu.group', label: 'Group', menuTest: 'object-menu.group', shows: false },
+        {
+            id: 'object-menu.group',
+            label: 'Group',
+            menuTest: 'object-menu.group',
+            keys: ['Ctrl+G'],
+            shows: false,
+        },
         'group',
     ),
     objectVerb(
@@ -98,6 +119,7 @@ export const objectSpecs: readonly CommandSpec[] = [
             id: 'object-menu.ungroup',
             label: 'Ungroup',
             menuTest: 'object-menu.ungroup',
+            keys: ['Ctrl+Shift+G'],
             shows: false,
         },
         'ungroup',

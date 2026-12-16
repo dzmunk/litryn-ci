@@ -544,8 +544,8 @@ static const char *const corner_names[4] = {"top-left", "top-right", "bottom-rig
 /* An image's options; its subject is its file. The first 13 are a page image's; a figure's picture
  * takes its anchor, align, span and alt too. */
 static const char *const image_options[] = {
-    "*file", "x",        "y",         "width", "height", "layer", "sha256", "pdf-page", "pdf-box",
-    "wrap",  "wrap-gap", "wrap-side", "style", "anchor", "align", "span",   "alt"};
+    "*file", "x",        "y",         "width", "height", "layer",  "sha256", "pdf-page", "pdf-box",
+    "wrap",  "wrap-gap", "wrap-side", "style", "alt",    "anchor", "align",  "span"};
 
 /* The effect a node with none of its own reads: the identity map, no clip, mask or paint scope,
  * x and y zero but not written (as group_effect leaves them). `unset_effect` is the same before a
@@ -1046,7 +1046,7 @@ litryn_result litryn_publish_library_paint(collector *c, litryn_authored_handle 
                                            litryn_publishing_graphic *g,
                                            litryn_publishing_parts *parts);
 
-litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h);
+litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h, size_t *style);
 
 bool litryn_publish_drawn_name(const char *command);
 
@@ -1098,7 +1098,7 @@ litryn_result litryn_publish_styled_wrap_options(
 bool litryn_publish_wrap_reaches(const collector *c);
 
 litryn_result litryn_publish_graphic(collector *c, litryn_authored_handle h, const char *command,
-                                     size_t outline);
+                                     size_t outline, size_t *style);
 
 litryn_result litryn_publish_resource_identity(collector *c, litryn_authored_handle h,
                                                unsigned char digest[32]);
@@ -1110,7 +1110,7 @@ litryn_result litryn_publish_use_declaration(collector *c, litryn_authored_handl
 litryn_result litryn_publish_clip_value(collector *c, litryn_authored_handle h, size_t *row,
                                         const char **id);
 
-litryn_result litryn_publish_image(collector *c, litryn_authored_handle h);
+litryn_result litryn_publish_image(collector *c, litryn_authored_handle h, size_t *style);
 
 litryn_result litryn_publish_field_origin(collector *c, litryn_authored_handle h, const char *field,
                                           litryn_authored_origin *out);
@@ -1222,6 +1222,11 @@ litryn_result litryn_publish_grown_box(litryn_publishing_frame *f, int64_t exten
 
 litryn_result litryn_publish_leaf_extent(collector *c, const litryn_publishing_node *nodes,
                                          size_t k, exact_box *out);
+
+litryn_result litryn_publish_object_center(const litryn_publishing *m,
+                                           const litryn_publishing_node *n,
+                                           const litryn_publishing_effect *group,
+                                           litryn_quantity_length center[2]);
 
 litryn_result litryn_publish_use_scales(collector *c);
 

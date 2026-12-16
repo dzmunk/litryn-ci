@@ -75,6 +75,8 @@ const treeValues = {
     wrap: ['bounds'],
     'wrap-gap': [inch(1, 8)],
     'wrap-side': ['left'],
+    'wrap-ignore': [true],
+    alt: ['South coast', ''],
     skew: [
         [inch(10), inch(0)],
         [inch(10), inch(1, 2)],
@@ -83,6 +85,7 @@ const treeValues = {
     columns: [inch(3)],
     rows: [inch(3)],
     gap: [inch(1, 8)],
+    style: ['styled'],
 };
 const partValue = { paint: 'black', offset: [inch(1, 8), inch(1, 8)], blur: inch(1, 8) };
 const frameValues = { x: 2, y: 2, width: 4, height: 4, inset: 1 / 8, gutter: 1 };
@@ -111,22 +114,28 @@ const strokeEdits = (graphic) =>
     );
 const treeEdits = (id) => [
     ...Object.entries(treeValues).flatMap(([field, values]) =>
-        [...values, null].map((value) => {
-            const part = value?.part ?? (field === 'shadow' || field === 'glow' ? 'effect' : null);
-            return [
-                `tree ${field}${value?.part ? ' ' + part : ''} ${value === null ? 'removed' : 'set'}`,
-                'page-tree',
-                {
-                    action: 'set',
-                    ids: [id],
-                    field,
-                    ...(part ? { part } : {}),
-                    value: value?.part
-                        ? part === 'effect' || (partValue[part] ?? inch(1, 2))
-                        : value,
-                },
-            ];
-        }),
+        (['rotation', 'scale', 'opacity', 'blend', 'feather', 'shadow', 'glow'].includes(field)
+            ? ['set', 'transform']
+            : ['set']
+        ).flatMap((action) =>
+            [...values, null].map((value) => {
+                const part =
+                    value?.part ?? (field === 'shadow' || field === 'glow' ? 'effect' : null);
+                return [
+                    `tree ${action} ${field}${value?.part ? ' ' + part : ''} ${value === null ? 'removed' : 'set'}`,
+                    'page-tree',
+                    {
+                        action,
+                        ids: [id],
+                        field,
+                        ...(part ? { part } : {}),
+                        value: value?.part
+                            ? part === 'effect' || (partValue[part] ?? inch(1, 2))
+                            : value,
+                    },
+                ];
+            }),
+        ),
     ),
     ['tree rename', 'page-tree', { action: 'rename', ids: [id], name: 'renamed' }],
     ['tree translate', 'page-tree', { action: 'translate', ids: [id], dx: inch(1), dy: inch(1) }],
@@ -204,6 +213,11 @@ const imageEdits = (graph) => {
             ['height', [inch(1), inch(1), null, inch(2)]],
             ['natural size', [inch(1), inch(1), null, null]],
         ].map(([name, lengths]) => [`image ${name}`, 'image-edit', { ...update, lengths }]),
+        [
+            'copy picture',
+            'page-tree',
+            { action: 'copy', ids: [imageId], dx: inch(1, 4), dy: inch(1, 4) },
+        ],
         ...treeEdits(imageId),
     ];
 };
@@ -247,7 +261,7 @@ const inText = (offered) => (graph) => {
                 { ...of, options: [[name, value]] },
             ]),
         ),
-        ...[0, 10].map((grip) => [
+        ...[0, 5, 6, 9, 10, 21, 42, 58].map((grip) => [
             `text drag ${grip}`,
             'free-move',
             { ...of, grip, dx: 16, dy: 16 },
@@ -542,6 +556,7 @@ try {
             sequence: next(),
             bytes: Buffer.from(
                 blank +
+                    '\\style(styled, fill: blue, wrap: bounds)\n' +
                     '\\let(dot: \\ellipse(width: 1in, height: 1in), ' +
                     'plate: \\rectangle(width: 1in, height: 1in))\n' +
                     '\\artwork(mark, inputs: (ink: black))' +

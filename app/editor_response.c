@@ -477,9 +477,10 @@ static bool write_publishing(const litryn_publishing_report *graph,
             }
         }
         encode(record + 216, 8,
-               (litryn_u64)frame->column_balance | shape << 8 | named << 16 |
-                   (litryn_u64)frame->path_bottom << 48 | (litryn_u64)frame->path_align << 49 |
-                   (litryn_u64)frame->path_effect << 51 | (litryn_u64)frame->vertical_align << 54 |
+               (litryn_u64)frame->column_balance | (litryn_u64)frame->wrap_ignore << 1 |
+                   shape << 8 | named << 16 | (litryn_u64)frame->path_bottom << 48 |
+                   (litryn_u64)frame->path_align << 49 | (litryn_u64)frame->path_effect << 51 |
+                   (litryn_u64)frame->vertical_align << 54 |
                    (litryn_u64)frame->first_baseline << 56 | (litryn_u64)frame->grow << 59);
         /* A shaped frame's or a path frame's bounds from its origin (left, top), Q31.32: its box
          * stands there, not at x and y. */
@@ -764,7 +765,19 @@ static bool write_publishing(const litryn_publishing_report *graph,
             }
         }
         encode(record + 136, 8, frame.group == SIZE_MAX ? UINT64_MAX : frame.group);
-        encode(record + 144, 8, image->specified);
+        /* Bit 8 distinguishes unavailable resolution from a real reading of
+         * zero ppi. The two unsigned axes follow the placed rectangle. */
+        uint32_t ppi[2];
+        const bool measured = litryn_live_image_resolution(view, i, ppi);
+        /* Bit 9 introduces a trailing length-prefixed alt string. Zero bytes
+         * explicitly mark decoration, distinct from no authored option. */
+        const bool alt = image->alt_binding.length != 0;
+        encode(record + 144, 8, image->specified | (measured ? 256u : 0u) | (alt ? 512u : 0u));
+        if (measured)
+        {
+            encode(record + 368, 4, ppi[0]);
+            encode(record + 372, 4, ppi[1]);
+        }
         encode(record + 152, 8, frame.parent == SIZE_MAX ? UINT64_MAX : frame.parent);
         encode(record + 160, 8, image->paint);
         encode(record + 168, 8, image->node);
@@ -773,7 +786,8 @@ static bool write_publishing(const litryn_publishing_report *graph,
             quantity(record + 176 + 24 * j, frame.window[j]);
             quantity(record + 272 + 24 * j, frame.placed[j]);
         }
-        if (!write(user, record, LITRYN_APP_RECORD_PUBLISHING_IMAGE))
+        if (!write(user, record, LITRYN_APP_RECORD_PUBLISHING_IMAGE) ||
+            (alt && !write_name(write, user, view->strings + image->alt)))
         {
             return false;
         }
@@ -875,7 +889,14 @@ static bool write_publishing(const litryn_publishing_report *graph,
             (e->shade[LITRYN_PUBLISHING_GLOW].present ? 1u << 14 : 0u) |
             /* Bit 15: a feather, its length at 776 (numerator, denominator; positive). */
             (e->has_feather ? 1u << 15 : 0u);
-        encode(record + 64, 8, flags);
+        /* Above the flags, the object's own named style row plus one. The rows
+         * themselves fit in the bounded response, well below 48 bits. */
+        const litryn_u64 style = node->own_style;
+        if (style > (UINT64_MAX >> 16))
+        {
+            return false;
+        }
+        encode(record + 64, 8, flags | (style << 16));
         /* On a non-printing document layer, its own or its parent's: shown here, never output
          * (LANGUAGE §12). */
         const size_t layer =

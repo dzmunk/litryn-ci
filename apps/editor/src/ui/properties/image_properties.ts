@@ -6,6 +6,9 @@
 // copy first, as Place offers it (publishing.ts owns that offer).
 import { button } from '../kit/button';
 import { make } from '../kit/dom';
+import { fieldShell } from '../kit/field';
+import { writeField } from '../kit/form_draft';
+import { switchControl } from '../kit/switch';
 import type { DropdownChoice as Choice } from '../kit/dropdown';
 import { panelSection } from '../kit/section';
 import type { UiContext } from '../shell/context';
@@ -13,6 +16,7 @@ import { committer, type Marked, pairRow, refusal } from './field_commit';
 import { type Build, length, option, showBound, type Spec } from './field_rows';
 import { align, fits } from './fitting_choices';
 import { type ImageFacts, imageFacts, sameImage } from './image_facts';
+import { showResolution } from '../image_resolution';
 
 type Rows = Build<ImageFacts>;
 /** What shows a fact outside a bound field. */
@@ -66,6 +70,47 @@ function fittingRows(b: Rows, shown: Shown) {
     ];
 }
 
+// A missing description and a deliberately decorative placement are distinct.
+// Only an explicit switch writes the empty string. Clearing the text removes the option.
+function alternative(ui: UiContext, facts: () => ImageFacts | null, shows: Shown) {
+    const input = make('textarea', 'kit-field__input');
+    input.rows = 2;
+    input.placeholder = 'Describe the image';
+    const alt = fieldShell('Alternative text', input, undefined);
+    alt.element.dataset.test = 'image.alt';
+    const decorative = switchControl({
+        label: 'Decorative image',
+        test: 'image.decorative',
+        onChange: (on) => apply(on ? '' : null),
+    });
+    function apply(value: string | null) {
+        const held = facts();
+        if (!held || value === (held.alt ?? null)) return;
+        alt.setError(null);
+        void ui.commands
+            .run('object.appearance', { at: held.at, subject: held.subject, field: 'alt', value })
+            .then((result) => {
+                if (held !== facts() || result.kind !== 'refused') return;
+                decorative.checked = held.alt === '';
+                alt.setError(result.reason);
+            });
+    }
+    input.addEventListener('change', () => apply(input.value || null));
+    input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+            event.preventDefault();
+            input.blur();
+        }
+    });
+    shows.push((f) => {
+        alt.setError(null);
+        writeField(input, f.document + ':' + f.key, f.alt ?? '');
+        decorative.checked = f.alt === '';
+        alt.setDisabled(f.alt === '');
+    });
+    return [alt.element, decorative];
+}
+
 /** Replace: the file chosen goes to Pages' owner of placing, which converts it when it must. */
 function imageRows(ui: UiContext, facts: () => ImageFacts | null, shows: Shown) {
     const input = make('input');
@@ -81,6 +126,9 @@ function imageRows(ui: UiContext, facts: () => ImageFacts | null, shows: Shown) 
     });
     const placement = make('p', 'properties__note');
     placement.dataset.test = 'image.placement';
+    const resolution = make('p', 'properties__note image-resolution');
+    resolution.dataset.test = 'image.resolution';
+    shows.push((f) => showResolution(resolution, f.ppi));
     shows.push((f) => (placement.textContent = f.placement));
     input.addEventListener('change', () => {
         const file = input.files?.[0];
@@ -89,7 +137,7 @@ function imageRows(ui: UiContext, facts: () => ImageFacts | null, shows: Shown) 
         if (file && shown)
             ui.events.emit('image-replace', { key: shown.key, document: shown.document, file });
     });
-    return [placement, replace, input];
+    return [placement, resolution, ...alternative(ui, facts, shows), replace, input];
 }
 
 export function createImageProperties(ui: UiContext) {

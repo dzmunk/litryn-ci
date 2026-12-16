@@ -27,11 +27,8 @@ const source = storySource('', 'Hello world');
 const VK = {
     '`': 192,
     '/': 191,
-    '-': 189,
     '=': 187,
     0: 48,
-    '.': 190,
-    ',': 188,
     F6: 117,
     Escape: 27,
 };
@@ -43,10 +40,7 @@ const codeOf = (key) =>
           : ({
                 '`': 'Backquote',
                 '/': 'Slash',
-                '-': 'Minus',
                 '=': 'Equal',
-                '.': 'Period',
-                ',': 'Comma',
             }[key] ?? key);
 let stage = 'start';
 try {
@@ -142,8 +136,8 @@ try {
                 [['u', ['Control']], '\\underline{Hello}'],
                 [['5', ['Alt', 'Shift'], '%'], '\\strike{Hello}'],
                 [['x', ['Control', 'Shift'], 'X'], '\\strike{Hello}'],
-                [['.', ['Control']], '^{Hello}'],
-                [[',', ['Control']], '_{Hello}'],
+                [['=', ['Control', 'Shift'], '+'], '^{Hello}'],
+                [['=', ['Control']], '_{Hello}'],
             ];
             for (const [[key, modifiers, shifted], written] of formats) {
                 stage = `${modifiers.join('+')}+${key}`;
@@ -155,6 +149,51 @@ try {
                 await taken(key, modifiers, shifted);
                 await b.wait(() => projection().includes(written));
                 await undo();
+            }
+            for (const [key, name] of [
+                ['l', 'start'],
+                ['e', 'center'],
+                ['r', 'end'],
+                ['j', 'justify'],
+            ]) {
+                stage = 'paragraph alignment ' + name;
+                await settled();
+                await select(hello + 2);
+                await taken(key, ['Control']);
+                await b.wait(
+                    () =>
+                        projection() ===
+                        source.replace('Hello world', '\\block(align:' + name + '){Hello world}'),
+                );
+                await undo();
+            }
+            // A browser may reserve digit keys. Exercise the commands with real
+            // key events wherever delivered, and every Type item independently.
+            const menuAction = async (menu, item) => {
+                await b.evaluate(`document.querySelector(${JSON.stringify(menu)}).click()`);
+                await b.wait(() =>
+                    b.evaluate(
+                        `(()=>{const e=document.querySelector(${JSON.stringify(item)});return e&&!e.disabled&&e.getClientRects().length>0})()`,
+                    ),
+                );
+                await b.evaluate(`document.querySelector(${JSON.stringify(item)}).click()`);
+            };
+            for (const [key, value, item] of [
+                ['1', '1.2em', hook('type.single')],
+                ['5', '1.8em', hook('type.one-half')],
+                ['2', '2.4em', hook('type.double')],
+            ]) {
+                for (const byKey of [true, false]) {
+                    stage = 'line spacing ' + value + (byKey ? ' by key' : ' from Type');
+                    await settled();
+                    await select(hello + 2);
+                    if (byKey) await taken(key, ['Control']);
+                    else await menuAction(hook('menu.type'), item);
+                    await b.wait(
+                        () => projection().includes('leading:') && projection().includes(value),
+                    );
+                    await undo();
+                }
             }
             // Insertions in the source pane: a link over a word, a heading over its whole line, a note
             // at the caret.
@@ -299,33 +338,28 @@ try {
             }
 
             stage = 'zoom';
-            // Ctrl+= and Ctrl+- step the canvas zoom through the zoom menu's scales; Ctrl+0
-            // fits the whole page. A zoom is the page's: in a narrow window, where the open
-            // pane hides the page, the first one shows it.
+            // The zoom menu steps from the actual canvas scale. A zoom shows
+            // the page in a narrow window too.
             const zoomValue = () =>
                 b.evaluate(`document.querySelector(${jsHook('view.zoom')}).value`);
-            const zoomed = async (key, value) => {
-                await taken(key, ['Control']);
+            const zoomed = async (item, value) => {
+                await menuAction(hook('menu.view'), item);
                 await b.wait(async () => (await zoomValue()) === value);
             };
-            // A document opens at Fit Page: Ctrl+= and Ctrl+- step from its scale to 100%.
-            const scales = [0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8];
-            for (let step = 0; step < scales.length && (await zoomValue()) !== '1'; step++) {
-                const now = await zoomValue();
-                const key = now !== 'fit' && Number(now) > 1 ? '-' : '=';
-                await taken(key, ['Control']);
-                await b.wait(async () => (await zoomValue()) !== now);
-            }
-            await zoomed('=', '1.25');
+            await taken('0', ['Control', 'Alt']);
+            await b.wait(async () => (await zoomValue()) === '1');
             check(!(narrow && (await paneOpen())), 'A zoom shows the page');
-            await zoomed('-', '1');
-            await zoomed('-', '0.75');
+            await zoomed(hook('menu.zoom-in'), '1.25');
+            await zoomed(hook('menu.zoom-out'), '1');
+            await zoomed(hook('menu.zoom-out'), '0.75');
             await taken('0', ['Control']);
             await b.wait(async () => !['0.75', 'fit'].includes(await zoomValue()));
-            // From the page's own scale, Zoom In takes the next scale the menu lists.
             const fitted = Number(await zoomValue());
-            const next = scales.find((scale) => scale > fitted + 1e-6);
-            if (next) await zoomed('=', String(next));
+            const next = [0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8].find(
+                (scale) => scale > fitted + 1e-6,
+            );
+            if (next) await zoomed(hook('menu.zoom-in'), String(next));
+            await zoomed(hook('menu.actual-size'), '1');
 
             stage = 'reach the page';
             // Ctrl+/ (the palette) reaches the page.

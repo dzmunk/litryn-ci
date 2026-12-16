@@ -2244,12 +2244,13 @@ static bool image_journal(void)
                           "\\story(story,through:[text]){\\block(composer:line){Image story}}";
     /* Creation places the image last in its page's body, naming the path the editor gives the
      * bytes it acquired; an update keeps that file. */
-    const char record[] = "  \\image(\"images/27f45f710ae1d156.png\",x:1in,y:1in,"
+#define ACQUIRED_PNG "images/27f45f710ae1d156a4710b694c25f2774f8475b8817d9d690afe2716a81ab019.png"
+    const char record[] = "  \\image(\"images/boat.png\",x:1in,y:1in,"
                           "width:2in)\r\n";
     /* Lengths the editor works out are written in points. */
-    const char created[] = "  \\image(\"images/27f45f710ae1d156.png\",x:72pt,y:72pt,"
+    const char created[] = "  \\image(\"" ACQUIRED_PNG "\",x:72pt,y:72pt,"
                            "width:144pt)\r\n";
-    const char changed[] = "  \\image(\"images/27f45f710ae1d156.png\",x:288pt,y:1in,"
+    const char changed[] = "  \\image(\"images/boat.png\",x:288pt,y:1in,"
                            "width:2in)\r\n";
     for (unsigned operation = 0; operation < (LITRYN_NATIVE_RASTER ? 2u : 1u); ++operation)
     {
@@ -2269,9 +2270,9 @@ static bool image_journal(void)
                                                           &policy, document, strlen(document), NULL,
                                                           0, NULL, &session) == LITRYN_OK);
             /* An update's document already holds the file its image names. */
-            CHECK(!operation || litryn_editor_session_library_supply(
-                                    session, "images/27f45f710ae1d156.png", test_png_bytes,
-                                    sizeof(test_png_bytes)) == LITRYN_OK);
+            CHECK(!operation ||
+                  litryn_editor_session_library_supply(session, "images/boat.png", test_png_bytes,
+                                                       sizeof(test_png_bytes)) == LITRYN_OK);
             /* An image has no id: a new one is asked for with none, and the written one is node
              * 1, after the frame. */
             litryn_publishing_image image = {.page_id = "p",
@@ -2414,8 +2415,10 @@ static bool image_journal(void)
                 CHECK(litryn_editor_session_create_with_files(
                           litryn_allocator_system(), 782, &policy, expected, strlen(expected), NULL,
                           0, NULL, &reopened) == LITRYN_OK);
-                CHECK(litryn_editor_session_library_supply(reopened, "images/27f45f710ae1d156.png",
-                                                           file.bytes, file.length) == LITRYN_OK);
+                CHECK(litryn_editor_session_library_supply(
+                          reopened, operation ? "images/boat.png" : ACQUIRED_PNG, file.bytes,
+                          file.length) == LITRYN_OK);
+#undef ACQUIRED_PNG
                 litryn_vector_destroy(&held);
                 CHECK(bytes_are(reopened, expected) && !litryn_editor_session_trusted(reopened) &&
                       !litryn_editor_session_history(reopened).steps &&
@@ -2712,6 +2715,9 @@ static bool free_move_journal(unsigned operation)
                   "(r: 1, g: 2, b: 3))First words.\n\nSecond words.}\n",
         QUAY("\\group(anchor: free, x: 141.75pt, y: 11.25pt){\\can}", "")};
 #undef QUAY
+    static const char corner[] = FREE_PAGE FREE_SHAPE(
+        "36pt") "First words.\n\nSecond \\rectangle(anchor: free, x: 54pt, y: -9pt, width: 54pt, "
+                "height: 45pt, fill: (r: 1, g: 2, b: 3))words.}\n";
 #undef FREE_ELLIPSE
 #undef FREE_PAGE
 #undef FREE_SHAPE
@@ -2750,7 +2756,7 @@ static bool free_move_journal(unsigned operation)
                                    .revision = 1,
                                    .kind = LITRYN_EDITOR_FREE_MOVE,
                                    .from = figure + 1,
-                                   .to = resize,
+                                   .to = resize ? 10 : 0,
                                    .text = text,
                                    .length = sizeof(text)};
         if (!failure)
@@ -2786,16 +2792,16 @@ static bool free_move_journal(unsigned operation)
               r.status == LITRYN_ERROR_REVISION_MISMATCH && !r.update.committed);
         if (resize)
         {
-            /* Smaller by more than it is: refused, nothing written. */
+            /* No width left: refused, nothing written. */
             unsigned char shrink[sizeof(text)];
             memcpy(shrink, text, sizeof(text));
             memset(shrink, 0xff, 8);
-            shrink[7] = 0x80; /* -128: two inches less. */
+            shrink[7] = 0xb0; /* -80: take away the full 1.25 inches. */
             c = (litryn_editor_command){.sequence = 5,
                                         .revision = 2,
                                         .kind = LITRYN_EDITOR_FREE_MOVE,
                                         .from = figure,
-                                        .to = 1,
+                                        .to = 10,
                                         .text = shrink,
                                         .length = sizeof(shrink)};
             CHECK(litryn_editor_session_execute(session, &c, &r) == LITRYN_OK &&
@@ -2805,6 +2811,32 @@ static bool free_move_journal(unsigned operation)
         c = (litryn_editor_command){.sequence = 6, .revision = 2, .kind = LITRYN_EDITOR_UNDO};
         CHECK(litryn_editor_session_execute(session, &c, &r) == LITRYN_OK &&
               r.status == LITRYN_OK && bytes_are(session, document));
+        if (resize && !failure)
+        {
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.phase == LITRYN_LIVE_READY);
+            /* The opposite corner moves both the origin and dimensions. Replaying a lost
+             * answer keeps the one step. A different grip is a different command. */
+            c = (litryn_editor_command){.sequence = 7,
+                                        .revision = 3,
+                                        .kind = LITRYN_EDITOR_FREE_MOVE,
+                                        .from = figure,
+                                        .to = 5,
+                                        .text = text,
+                                        .length = sizeof(text)};
+            CHECK(litryn_editor_session_execute(session, &c, &r) == LITRYN_OK &&
+                  r.status == LITRYN_OK && r.update.committed && bytes_are(session, corner));
+            CHECK(litryn_editor_session_execute(session, &c, &r) == LITRYN_OK &&
+                  r.status == LITRYN_OK && r.replayed && bytes_are(session, corner) &&
+                  litryn_editor_session_state(session).revision == 4);
+            c.to = 10;
+            CHECK(litryn_editor_session_execute(session, &c, &r) ==
+                      LITRYN_ERROR_REVISION_MISMATCH &&
+                  bytes_are(session, corner));
+            c = (litryn_editor_command){.sequence = 8, .revision = 4, .kind = LITRYN_EDITOR_UNDO};
+            CHECK(litryn_editor_session_execute(session, &c, &r) == LITRYN_OK &&
+                  r.status == LITRYN_OK && bytes_are(session, document));
+        }
         litryn_editor_session_destroy(session);
         CHECK(!memory.live_count && !memory.metadata_error);
     }
@@ -2890,7 +2922,7 @@ static bool free_object_move_journal(unsigned operation)
                                    .revision = 1,
                                    .kind = LITRYN_EDITOR_FREE_MOVE,
                                    .from = 0,
-                                   .to = resize,
+                                   .to = resize ? 10 : 0,
                                    .text = text,
                                    .length = sizeof(text)};
         litryn_editor_receipt r = {0};

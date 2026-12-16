@@ -2235,8 +2235,9 @@ try {
                     (await state()).projection ===
                     imageCreated.projection.replace(
                         oldGeometry,
-                        // One side: the height follows.
-                        'x: 72pt, y: 144pt, width: 306pt',
+                        // The 4 × 3 inch picture keeps its proportions. Both edges move
+                        // 1/4 inch, so the vertical scale wins (3.25 × 4/3 inches).
+                        'x: 72pt, y: 144pt, width: 312pt',
                     ),
             );
             await ready();

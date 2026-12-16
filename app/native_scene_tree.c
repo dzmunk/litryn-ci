@@ -46,6 +46,49 @@ static void image_record(litryn_text_svg_image *out, const litryn_raster_view *r
     }
 }
 
+/* All paints of a placed SVG share the one image's Figure. Its box is the placed
+ * rectangle in page coordinates, even on a page with no text lines. */
+static litryn_result page_picture(paint_stream *t, const litryn_publishing_image *g, size_t first)
+{
+    litryn_native_scene *s = t->s;
+    const litryn_text_svg_graphic *paint =
+        (const litryn_text_svg_graphic *)s->graphics.data + first;
+    const litryn_affine *world = &t->model->nodes[g->node].world;
+    const char *description = t->model->strings + g->alt;
+    const char *owned = NULL;
+    const size_t length = strlen(description);
+    TRY(litryn_held_text_hold(&s->labels, description, length, &owned));
+    litryn_text_svg_tag tag = {.role = LITRYN_TEXT_SVG_ROLE_FIGURE,
+                               .parent = SIZE_MAX,
+                               .alt = (const unsigned char *)owned,
+                               .alt_length = length,
+                               .boxed = true,
+                               .page_box = true,
+                               .line = t->page};
+    for (size_t k = 0; k < 4; ++k)
+    {
+        litryn_layout_unit x;
+        litryn_layout_unit y;
+        TRY(litryn_affine_apply(world, k & 1 ? paint->right : paint->left,
+                                k & 2 ? paint->bottom : paint->top, &x, &y));
+        tag.box[0] = !k || x < tag.box[0] ? x : tag.box[0];
+        tag.box[1] = !k || y < tag.box[1] ? y : tag.box[1];
+        tag.box[2] = !k || x > tag.box[2] ? x : tag.box[2];
+        tag.box[3] = !k || y > tag.box[3] ? y : tag.box[3];
+    }
+    TRY(litryn_vector_append(&s->page_pictures, &tag, 1));
+    litryn_text_svg_graphic *records = s->graphics.data;
+    for (size_t i = first; i < s->graphics.length; ++i)
+    {
+        if (records[i].op == LITRYN_TEXT_SVG_PAINT &&
+            !(i == first && paint->image.format == LITRYN_TEXT_SVG_DRAWING))
+        {
+            records[i].page_picture = s->page_pictures.length;
+        }
+    }
+    return LITRYN_OK;
+}
+
 static litryn_result paint_image(paint_stream *t, const litryn_publishing_image *g, size_t source)
 {
     const litryn_publishing_view *model = t->model;
@@ -2566,7 +2609,12 @@ litryn_result litryn_native_scene_collect_graphics(litryn_native_scene *s,
                     ADVANCE();
 #if LITRYN_NATIVE_RASTER
                     TRY(leaf_open(&t, &model->nodes[layer->node], 0));
+                    const size_t first_paint = t.s->graphics.length;
                     TRY(paint_image(&t, g, model->graphic_count + layer->object));
+                    if (g->alt && !t.non_printing)
+                    {
+                        TRY(page_picture(&t, g, first_paint));
+                    }
                     TRY(leaf_close(&t, &model->nodes[layer->node]));
 #else
                     (void)g;

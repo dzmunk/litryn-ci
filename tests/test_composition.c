@@ -487,7 +487,6 @@ static void tree_keys(const doc *d, const litryn_publishing_tree_request *q, tre
     out->q.ids = keyed.ids;
     out->q.target = keyed.target;
     out->q.before = keyed.before;
-    out->q.name = keyed.name;
     for (size_t i = 0; i < q->count && i < 8; ++i)
     {
         snprintf(out->ids[i], sizeof(out->ids[i]), "%s", q->ids[i]);
@@ -495,7 +494,6 @@ static void tree_keys(const doc *d, const litryn_publishing_tree_request *q, tre
     }
     snprintf(out->target, sizeof(out->target), "%s", q->target ? q->target : "");
     snprintf(out->before, sizeof(out->before), "%s", q->before ? q->before : "");
-    snprintf(out->name, sizeof(out->name), "%s", q->name ? q->name : "");
     node_key(d, out->target);
     node_key(d, out->before);
 }
@@ -1834,6 +1832,74 @@ static litryn_quantity_rational ratio_of(litryn_u64 n, litryn_u64 d)
     return (litryn_quantity_rational){n, d, false};
 }
 
+/* A name exceeding the spelling's inline storage, after a subject, as one
+ * allocation-atomic insertion. Only the name changes on a subsequent choice. */
+static bool object_style_actions(void)
+{
+#define LONG_STYLE \
+    "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz" \
+    "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz"
+#define STYLES "\\style(" LONG_STYLE ",wrap:bounds)\n\\style(around,wrap:bounds)\n"
+    tree t;
+    tree_init(&t, LITRYN_PUBLISHING_TREE_SET, "image:0", NULL);
+    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_STYLE;
+    t.q.name = LONG_STYLE;
+    CHECK(plan_is(STYLES BODY("\\image(\"r.png\", x:1in,y:1in,width:2in)"), &t.q,
+                  STYLES BODY("\\image(\"r.png\", style: " LONG_STYLE ", x:1in,y:1in,width:2in)"),
+                  NULL));
+    t.q.name = "around";
+    CHECK(plan_is(STYLES BODY("\\image(\"r.png\", style : " LONG_STYLE "  , width:2in)"), &t.q,
+                  STYLES BODY("\\image(\"r.png\", style : around  , width:2in)"), NULL));
+    t.q.name = "unknown";
+    CHECK(plan_refuses(STYLES BODY("\\image(\"r.png\", width:2in)"), &t.q,
+                       LITRYN_PUBLISHING_TREE_UNKNOWN, NULL));
+    t.q.name = "";
+    t.q.clear = true;
+    CHECK(plan_is(STYLES BODY("\\image(\"r.png\", width:2in, style:around)"), &t.q,
+                  STYLES BODY("\\image(\"r.png\", width:2in)"), NULL));
+#undef STYLES
+#undef LONG_STYLE
+    return true;
+}
+
+static bool image_alt_actions(void)
+{
+#define IMAGE_ALT(opts) BODY("\\image(\"r.png\"," opts " x:1in,y:1in,width:2in)")
+    CHECK(graph_refuses(IMAGE_ALT(" alt: \"A\\u{0}B\","), LITRYN_PUBLISHING_UNSUPPORTED,
+                        LITRYN_PUBLISHING_HINT_IMAGE_ALT, "\"A\\u{0}B\""));
+    tree t;
+    tree_init(&t, LITRYN_PUBLISHING_TREE_SET, "image:0", NULL);
+    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_ALT;
+    t.q.name = "A \"pier\"";
+    CHECK(plan_is(IMAGE_ALT(""), &t.q, IMAGE_ALT(" alt: \"A \\\"pier\\\"\","), NULL));
+    t.q.name = "";
+    CHECK(plan_is(IMAGE_ALT(" alt : \"A pier\" ,"), &t.q, IMAGE_ALT(" alt : \"\" ,"), NULL));
+    t.q.clear = true;
+    CHECK(plan_is(IMAGE_ALT(" alt: \"\","), &t.q, IMAGE_ALT(""), NULL));
+    tree_init(&t, LITRYN_PUBLISHING_TREE_SET, "group:0", NULL);
+    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_ALT;
+    t.q.name = "A pier";
+    CHECK(plan_refuses(SHAPE_R BODY("\\group{" RECT "}"), &t.q, LITRYN_PUBLISHING_TREE_DERIVED,
+                       NULL));
+#undef IMAGE_ALT
+    return true;
+}
+
+static bool frame_wrap_actions(void)
+{
+#define WRAP_FRAME(opts) BODY("\\frame(f," opts " x:1in,y:1in,width:2in,height:2in){Some text}")
+    tree t;
+    tree_init(&t, LITRYN_PUBLISHING_TREE_SET, "f", NULL);
+    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_WRAP_IGNORE;
+    CHECK(plan_is(WRAP_FRAME(""), &t.q, WRAP_FRAME(" wrap-ignore: true,"), NULL));
+    CHECK(plan_is(WRAP_FRAME(" wrap-ignore : false ,"), &t.q, WRAP_FRAME(" wrap-ignore : true ,"),
+                  NULL));
+    t.q.clear = true;
+    CHECK(plan_is(WRAP_FRAME(" wrap-ignore: true,"), &t.q, WRAP_FRAME(""), NULL));
+#undef WRAP_FRAME
+    return true;
+}
+
 static bool set_actions(void)
 {
     static const char plain[] = "\\artwork(art){" RECT "}\n" SHAPE_R BODY("\\group{" RECT "}");
@@ -2419,6 +2485,68 @@ static bool leaf_set_actions(void)
     strcpy(t.name, "o");
     /* A clip is a group's: a graphic has none to set. */
     CHECK(plan_refuses(source, &t.q, LITRYN_PUBLISHING_TREE_NOT_GROUP, NULL));
+    return true;
+}
+
+/* One object, one transaction. The new group wraps just the selected declaration. A
+ * single-child group's current transform belongs to that selection, including its pivot. */
+static bool object_transform_actions(void)
+{
+    tree t;
+    tree_init(&t, LITRYN_PUBLISHING_TREE_TRANSFORM, "shape:0", NULL);
+    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_ROTATION;
+    t.q.ratio[0] = (litryn_quantity_rational){45, 2, true};
+#define TURN "rotation: -22.5deg, origin: (x: 108pt, y: 108pt)"
+    CHECK(plan_is(PAGE "{" RECT "}\n", &t.q, PAGE "{\\group(" TURN "){" RECT "}}\n", NULL));
+    CHECK(plan_is(PAGE "{\\group(opacity:50%){" RECT "}}\n", &t.q,
+                  PAGE "{\\group(" TURN ", opacity:50%){" RECT "}}\n", NULL));
+    CHECK(plan_is(PAGE "{\\group{" RECT RECT "}}\n", &t.q,
+                  PAGE "{\\group{\\group(" TURN "){" RECT "}" RECT "}}\n", NULL));
+    CHECK(plan_is(PAGE "{\\group(rotation:15deg){" RECT "}}\n", &t.q,
+                  PAGE "{\\group(rotation: -22.5deg){" RECT "}}\n", NULL));
+    CHECK(plan_is(PAGE "{\\group(origin:(x:1in,y:2in)){" RECT "}}\n", &t.q,
+                  PAGE "{\\group(rotation: -22.5deg, origin:(x:1in,y:2in)){" RECT "}}\n", NULL));
+    CHECK(plan_refuses(PAGE "{\\group(matrix:[1,0,0,1,1in,1in]){" RECT "}}\n", &t.q,
+                       LITRYN_PUBLISHING_TREE_COORDINATES, NULL));
+    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_SCALE;
+    t.q.ratio[0] = (litryn_quantity_rational){1, 1, true};
+    t.q.ratio[1] = (litryn_quantity_rational){1, 1, false};
+    CHECK(plan_is(PAGE "{\\group(" TURN "){" RECT "}}\n", &t.q,
+                  PAGE "{\\group(scale: (x: -100%, y: 100%), " TURN "){" RECT "}}\n", NULL));
+    t.q.ratio[1].numerator = 0;
+    CHECK(plan_refuses(PAGE "{" RECT "}\n", &t.q, LITRYN_PUBLISHING_TREE_GEOMETRY, NULL));
+    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_CLIP;
+    CHECK(plan_refuses(PAGE "{" RECT "}\n", &t.q, LITRYN_PUBLISHING_TREE_EFFECT, NULL));
+    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_OPACITY;
+    t.q.ratio[0] = (litryn_quantity_rational){1, 2, false};
+    CHECK(plan_is(PAGE "{\r\n  " RECT "\r\n}\r\n", &t.q,
+                  PAGE "{\r\n  \\group(opacity: 50%){\r\n  " RECT "\r\n  }\r\n}\r\n", NULL));
+    t.q.clear = true;
+    CHECK(plan_is(PAGE "{\\group(opacity:50%){" RECT "}}\n", &t.q, PAGE "{\\group{" RECT "}}\n",
+                  NULL));
+#undef TURN
+    tree_init(&t, LITRYN_PUBLISHING_TREE_TRANSFORM, "f", NULL);
+    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_ROTATION;
+    t.q.ratio[0] = (litryn_quantity_rational){90, 1, false};
+#define STORY_FRAME "\\story(s,through:[f]){Text.}\n" PAGE "{"
+    CHECK(plan_is(STORY_FRAME TEXT_FRAME("f") "}\n", &t.q,
+                  STORY_FRAME
+                  "\\group(rotation: 90deg, origin: (x: 144pt, y: 144pt)){" TEXT_FRAME("f") "}}\n",
+                  NULL));
+    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_SHADOW;
+    t.q.specified = 4;
+    CHECK(plan_is(STORY_FRAME TEXT_FRAME("f") "}\n", &t.q,
+                  STORY_FRAME "\\group(shadow: black){" TEXT_FRAME("f") "}}\n", NULL));
+    t.q.specified = 2;
+    t.q.clear = true;
+    CHECK(plan_is(STORY_FRAME "\\group(shadow:(paint: black, blur: 2mm)){" TEXT_FRAME("f") "}}\n",
+                  &t.q, STORY_FRAME "\\group(shadow: black){" TEXT_FRAME("f") "}}\n", NULL));
+    t.q.field = LITRYN_PUBLISHING_TREE_FIELD_GLOW;
+    t.q.specified = 4;
+    t.q.clear = false;
+    CHECK(plan_is(STORY_FRAME TEXT_FRAME("f") "}\n", &t.q,
+                  STORY_FRAME "\\group(glow: white){" TEXT_FRAME("f") "}}\n", NULL));
+#undef STORY_FRAME
     return true;
 }
 
@@ -5569,11 +5697,12 @@ int main(void)
 {
     return admission_hints() && non_printing_graph() && admission_graph() && matrices() &&
                    placement_from_source() && translate_actions() && ungroup_actions() &&
-                   reparent_actions() && set_actions() && materialize_actions() &&
-                   rename_actions() && leaf_set_actions() && unnamed_actions() &&
-                   wide_indent_actions() && inline_mask_admission() && reflection_and_matrix() &&
-                   reparent_keeps_appearance() && fit_admission() && fit_matrices() &&
-                   arrange_places() && arrange_actions() && clip_outline() &&
+                   reparent_actions() && object_style_actions() && image_alt_actions() &&
+                   frame_wrap_actions() && set_actions() && materialize_actions() &&
+                   rename_actions() && leaf_set_actions() && object_transform_actions() &&
+                   unnamed_actions() && wide_indent_actions() && inline_mask_admission() &&
+                   reflection_and_matrix() && reparent_keeps_appearance() && fit_admission() &&
+                   fit_matrices() && arrange_places() && arrange_actions() && clip_outline() &&
                    fit_matches_picture_fit() && fit_actions() && image_tool_actions() &&
                    fit_reparent_keeps_appearance() && path_graph() && outline_graph() &&
                    line_values() && part_rows() && corner_values() && edge_values() &&

@@ -1,5 +1,5 @@
 {
-  "payloadLayouts": "21acc7c372497c8f",
+  "payloadLayouts": "bddb43507b43d9e1",
   "identities": {
     "languageVersion": 1,
     "languageMinimum": 1,
@@ -382,7 +382,7 @@
     "publishing_style": 1216,
     "publishing_instance": 120,
     "publishing_graphic": 280,
-    "publishing_image": 368,
+    "publishing_image": 376,
     "preflight_header": 32,
     "preflight_story": 8,
     "publishing_flow": 312,

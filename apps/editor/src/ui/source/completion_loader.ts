@@ -57,6 +57,9 @@ export function completionOnInput(host: CompletionHost) {
     });
     return {
         get extensions() {
+            // A new editor state cannot inherit a request made for the old document.
+            active?.dismiss();
+            wanted = null;
             return [slot.of(active?.extensions ?? keys)];
         },
         typed(state: EditorState) {

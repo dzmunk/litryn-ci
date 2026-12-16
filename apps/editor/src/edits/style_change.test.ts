@@ -162,7 +162,7 @@ test('each option kind travels as its intention', () => {
         numerator: '0',
         denominator: '1',
     });
-    for (const bad of ['0', '-1pt', '1/0pt', '1em', '18446744073709551615/18446744073709551614pt'])
+    for (const bad of ['0', '-1pt', '1/0pt', '0em', '18446744073709551615/18446744073709551614pt'])
         assert.equal(typeof change('leading', bad), 'string', bad);
     assert.deepEqual(parts(change('leading', '18pt')).value, { numerator: '1', denominator: '4' });
     assert.equal(parts(change('font-family', 'Tinos')).text, 'Tinos');
@@ -197,4 +197,20 @@ test('a style’s composition writes the source value', () => {
     ])
         assert.equal(typeof change(name, bad), 'string', `${name} ${bad}`);
     assert.equal(parts(change('scoring.line-penalty', '10')).value, 10);
+});
+
+test('leading in em writes the exact ratio and is distinct from an absolute length', () => {
+    for (const text of ['1.8em', '9/5em']) {
+        assert.deepEqual(change('leading', text), {
+            kind: 'style-paragraph',
+            style: 'Body',
+            field: 'leading',
+            inherit: false,
+            value: { numerator: '9', denominator: '5' },
+            unit: 'em',
+        });
+    }
+    for (const invalid of ['-2em', '0em', '2/0em', '2em + 4pt', '7mmem'])
+        assert.equal(typeof change('leading', invalid), 'string');
+    assert.equal(typeof change('space-after', '2em'), 'string');
 });

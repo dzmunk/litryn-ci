@@ -61,8 +61,11 @@ static litryn_result repeat_build(const litryn_native_scene *s, litryn_allocator
     {
         local_total += children[i].display.line_count;
     }
-    REQUIRE(local_total == total_lines);
-    size_t *global = NULL, *line_map = NULL, *graphic_map = NULL;
+    /* Every repeated row names an original line and its anchor. */
+    REQUIRE(total_lines && local_total == total_lines);
+    size_t *global = NULL;
+    size_t *line_map = NULL;
+    size_t *graphic_map = NULL;
     repeat_key *keys = NULL;
     const size_t graphic_count = s->graphics.length;
 #define REPEAT_RELEASE() \
@@ -73,10 +76,9 @@ static litryn_result repeat_build(const litryn_native_scene *s, litryn_allocator
         litryn_deallocate(a, graphic_map, (total_lines + 1) * sizeof(size_t), _Alignof(size_t)); \
         litryn_deallocate(a, keys, count * sizeof(repeat_key), _Alignof(repeat_key)); \
     } while (0)
-    litryn_result status = total_lines ? litryn_allocate(a, total_lines * sizeof(size_t),
-                                                         _Alignof(size_t), (void **)&global)
-                                       : LITRYN_OK;
-    if (status == LITRYN_OK && total_lines)
+    litryn_result status =
+        litryn_allocate(a, total_lines * sizeof(size_t), _Alignof(size_t), (void **)&global);
+    if (status == LITRYN_OK)
     {
         status =
             litryn_allocate(a, total_lines * sizeof(size_t), _Alignof(size_t), (void **)&line_map);
@@ -171,7 +173,9 @@ static litryn_result repeat_build(const litryn_native_scene *s, litryn_allocator
     }
     /* Footer rows' lines after the line before, then the records before this line, then header
      * rows' lines, then the line. */
-    size_t e = 0, j = 0, placed = 0;
+    size_t e = 0;
+    size_t j = 0;
+    size_t placed = 0;
     for (size_t b = 0; b <= total_lines; ++b)
     {
         for (unsigned side = 0; side < 2; ++side)
@@ -237,7 +241,10 @@ static litryn_result repeat_build(const litryn_native_scene *s, litryn_allocator
         }
         for (size_t i = 0; i < tag_count; ++i)
         {
-            tags[i].line = tags[i].boxed ? line_map[tags[i].line] : tags[i].line;
+            if (tags[i].boxed && !tags[i].page_box)
+            {
+                tags[i].line = line_map[tags[i].line];
+            }
         }
         for (size_t i = 0; i < destination_count; ++i)
         {
@@ -413,6 +420,12 @@ static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator 
         label_count += held[i].owner->labels.length;
         tag_count += s->furniture[i] ? 0 : held[i].owner->tags.length;
     }
+    const size_t pictures = pdf ? s->page_pictures.length : 0;
+    if (pictures > SIZE_MAX - tag_count)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    tag_count += pictures;
     if (pdf && s->places.length > SIZE_MAX - label_count)
     {
         return LITRYN_ERROR_LIMIT;
@@ -506,7 +519,7 @@ static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator 
         status = litryn_allocate(allocator, destination_bytes,
                                  _Alignof(litryn_text_svg_destination), (void **)&destinations);
     }
-    if (status == LITRYN_OK && tag_bytes)
+    if (status == LITRYN_OK && tag_count)
     {
         status =
             litryn_allocate(allocator, tag_bytes, _Alignof(litryn_text_svg_tag), (void **)&tags);
@@ -552,7 +565,7 @@ static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator 
         litryn_deallocate(allocator, logical, logical_bytes, _Alignof(size_t)); \
         litryn_deallocate(allocator, order, order_bytes, _Alignof(litryn_text_svg_line)); \
     } while (0)
-    if (status == LITRYN_OK && (!per_story || !links || !destinations))
+    if (status == LITRYN_OK && (!per_story || !links || !destinations || (tag_count && !tags)))
     {
         status = LITRYN_ERROR_OUT_OF_MEMORY; /* Each holds at least one entry when allocated. */
     }
@@ -822,7 +835,13 @@ static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator 
                 i, from[k].logical_start, from[k].logical_length, from[k].tag + tag_base[i]};
         }
     }
+    if (pictures)
+    {
+        memcpy(tags + tags_used, s->page_pictures.data, pictures * sizeof(*tags));
+        tags_used += pictures;
+    }
     litryn_text_svg_structure structure = {.logical = logical,
+                                           .page_pictures = pictures,
                                            .links = links,
                                            .link_count = kept_links,
                                            .formulas = formulas,
@@ -924,11 +943,12 @@ static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator 
         graphics = pixels.graphics ? pixels.graphics : graphics;
     }
     status =
-        !s->children.length ? litryn_text_svg_publication_blank(
-                                  allocator, placed.page_boxes, placed.pages,
-                                  pixels.graphics ? pixels.graphics : s->graphics.data,
-                                  s->graphics.length, pdf || page != SIZE_MAX ? bleed : NULL, page,
-                                  &inks, s->limits.records, limits, out, &observed, paging)
+        !s->children.length
+            ? litryn_text_svg_publication_blank(
+                  allocator, placed.page_boxes, placed.pages,
+                  pixels.graphics ? pixels.graphics : s->graphics.data, s->graphics.length,
+                  pdf || page != SIZE_MAX ? bleed : NULL, page, pdf ? &structure : NULL, &inks,
+                  s->limits.records, limits, out, &observed, paging)
         : pdf
             ? litryn_text_svg_publication_pdf(allocator, parts, s->children.length, painted,
                                               painted_count, graphics, s->graphics.length, bleed,

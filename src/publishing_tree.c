@@ -182,6 +182,18 @@ static litryn_result tree_node(collector *c, litryn_authored_handle h,
     return litryn_vector_append(&m->nodes, &row, 1);
 }
 
+/* Only the style named by this call, never one selected through a for: rule. */
+static litryn_result tree_own_style(collector *c, litryn_authored_handle h, size_t at, size_t style)
+{
+    if (style != SIZE_MAX)
+    {
+        litryn_publishing_node *row = (litryn_publishing_node *)c->model->nodes.data + at;
+        row->own_style = style + 1;
+        TRY(litryn_publish_field_binding(c, h, "style", &row->style_value, &row->style_binding));
+    }
+    return LITRYN_OK;
+}
+
 static litryn_result tree_children(collector *c, litryn_authored_handle body);
 
 /* A group's shadow and glow defaults (LANGUAGE §5), for `LITRYN_PUBLISHING_SHADOW` or `_GLOW`.
@@ -1157,6 +1169,7 @@ static litryn_result tree_group(collector *c, litryn_authored_handle h)
     library_effect(c, objects, &effect);
     size_t at;
     TRY(tree_node(c, h, LITRYN_PUBLISHING_NODE_GROUP, SIZE_MAX, "", &at));
+    TRY(tree_own_style(c, h, at, stack.own));
     litryn_authored_origin spelled;
     TRY(litryn_publish_whole(c, body, &spelled));
     litryn_publishing_node *row = (litryn_publishing_node *)c->model->nodes.data + at;
@@ -1325,6 +1338,7 @@ static litryn_result tree_use(collector *c, litryn_authored_handle h, const char
      * other options, a wrap written wrongly refuses only once its artwork is known: a name no
      * artwork has stays an unknown name. */
     litryn_publishing_wrap wrapped;
+    size_t style = SIZE_MAX;
     {
         /* Its object style gives it its wrap (an instance has no effect of its own); a style
          * naming none refuses once its artwork is known, as its wrap does. */
@@ -1355,12 +1369,14 @@ static litryn_result tree_use(collector *c, litryn_authored_handle h, const char
         else
         {
             TRY(read_wrap);
+            style = stack.own;
         }
     }
     size_t at;
     const litryn_result placed =
         tree_node(c, h, LITRYN_PUBLISHING_NODE_INSTANCE, m->placements.length, "", &at);
     TRY(placed);
+    TRY(tree_own_style(c, h, at, style));
     TRY(effect_store(m, at, &effect));
     TRY(litryn_publish_wrap_store(m, at, &wrapped));
     return litryn_vector_append(&m->placements, &row, 1);
@@ -1420,6 +1436,9 @@ litryn_result litryn_publish_generated_rows(collector *c, generated_marks from,
         nodes[i].whole = nodes[i].declaration = call;
         generated_origin(&nodes[i].id_origin, call);
         generated_origin(&nodes[i].body, call);
+        nodes[i].own_style = 0;
+        generated_origin(&nodes[i].style_binding, call);
+        generated_origin(&nodes[i].style_value, call);
         /* Its wrap's origins too, written or not: a row of its own (few nodes are generated). */
         if (!nodes[i].wrap)
         {
@@ -1777,9 +1796,10 @@ litryn_result litryn_publish_tree_child(collector *c, litryn_authored_handle h)
     }
     litryn_vector *rows = is_frame ? &m->frames : is_graphic ? &m->graphics : &m->images;
     const size_t row = rows->length;
-    TRY(is_frame     ? litryn_publish_frame(c, h)
-        : is_graphic ? litryn_publish_graphic(c, h, command, outline)
-                     : litryn_publish_image(c, h));
+    size_t style = SIZE_MAX;
+    TRY(is_frame     ? litryn_publish_frame(c, h, &style)
+        : is_graphic ? litryn_publish_graphic(c, h, command, outline, &style)
+                     : litryn_publish_image(c, h, &style));
     const char *id = row_id(rows, row);
     size_t at;
     const litryn_publishing_effect effect = c->leaf_effect;
@@ -1788,6 +1808,7 @@ litryn_result litryn_publish_tree_child(collector *c, litryn_authored_handle h)
                   : is_graphic ? LITRYN_PUBLISHING_NODE_GRAPHIC
                                : LITRYN_PUBLISHING_NODE_IMAGE,
                   row, id, &at));
+    TRY(tree_own_style(c, h, at, style));
     return effect_store(m, at, &effect);
 }
 

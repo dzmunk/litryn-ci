@@ -198,7 +198,7 @@ function countedOption(context: CommandContext, arg: unknown, reset: boolean) {
     }));
 }
 
-function setParagraph(context: CommandContext, arg: unknown): Promise<Outcome> | Outcome {
+export function setParagraph(context: CommandContext, arg: unknown): Promise<Outcome> | Outcome {
     const { field, value: typed, document } = arg as ParagraphSetting;
     if (field.startsWith('counted.')) return countedOption(context, arg, false);
     const list = listField(field);

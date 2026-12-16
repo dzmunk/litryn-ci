@@ -16,14 +16,14 @@ import {
     type Gestures,
     type Installation,
 } from './installation';
-import { installHandles } from './object_handles';
 import { svgFactory } from './svg';
 import { textPresses } from './text_press';
 import { endPress, followPress, waitAgain } from './waiting_press';
 
 export type { CanvasContext, CanvasPorts, CanvasTool } from './installation';
 
-// The Crop tool's code, loaded when the tool is first chosen.
+// Load the tools only on first use. Later refreshes install their controls synchronously.
+let selectTool: typeof import('./object_handles') | undefined;
 let cropTool: typeof import('./crop_tool') | undefined;
 
 const IDENTITY = [
@@ -91,7 +91,7 @@ class CanvasOverlay {
         this.clear();
         if (held && !this.gestures.focusFrame) this.gestures.focusFrame = held;
         this.forget(context);
-        this.install(context);
+        return this.install(context);
     }
 
     /** A press waiting on its object, or a drag or crop under way: a session read now would end
@@ -136,7 +136,7 @@ class CanvasOverlay {
         if (
             keepPaint &&
             installed &&
-            (!drag || (!drag.dx && !drag.dy) || this.kept(installed)) &&
+            (!drag || (!drag.dx && !drag.dy && !drag.angle) || this.kept(installed)) &&
             (!mode || (mode.tool === installed.tool && mode.guidesOnly === installed.guidesOnly))
         ) {
             if (this.layers.some((layer) => !layer.isConnected)) this.standIn(installed);
@@ -231,7 +231,21 @@ class CanvasOverlay {
             installDrawTool(inst, this.gestures);
             return this.take(context);
         }
-        const groups = installHandles(inst, this.gestures);
+        if (selectTool) return this.select(inst, selectTool);
+        return loadPart(() => import('./object_handles')).then(
+            (loaded) => {
+                selectTool = loaded;
+                if (this.installed === context && !inst.signal.aborted) this.select(inst, loaded);
+            },
+            () => {
+                if (this.installed === context && !inst.signal.aborted) this.clear();
+            },
+        );
+    }
+
+    private select(inst: Installation, tool: typeof import('./object_handles')) {
+        const { context } = inst;
+        const groups = tool.installHandles(inst, this.gestures);
         if (!groups) {
             this.clear();
             inst.report(say('editor.still-updating'));

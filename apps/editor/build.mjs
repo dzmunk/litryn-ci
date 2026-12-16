@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { iconModule, vendoredAssets } from './vendored.mjs';
-import { nameHashedReferences, servedOutput, writeServedForm } from './served_form.mjs';
+import { manifestInput, nameHashedReferences, writeServedForm } from './served_form.mjs';
 import { inspectionAbi } from '../../tools/inspection_abi.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -545,7 +545,7 @@ if (browser) {
 if (browser) await nameHashedReferences(out);
 const files = {};
 for (const name of (await fs.readdir(out)).sort())
-    if (name !== 'manifest.json' && !servedOutput(name))
+    if (manifestInput(name))
         files[name] = createHash('sha256')
             .update(await fs.readFile(path.join(out, name)))
             .digest('hex');

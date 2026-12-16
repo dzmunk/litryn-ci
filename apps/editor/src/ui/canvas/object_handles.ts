@@ -1,6 +1,8 @@
 // The select tool's handles: over every object it can move, a box to drag or nudge with the arrow
 // keys, a corner to resize it, and on a text frame the outlet that draws its next threaded frame.
 // The canvas contributes only exact displacements; the session's checked command owns the source.
+import { resizeBox, type BoxDrag } from '../../edits/box_resize';
+import { pageGrips } from './box_grips';
 import { matrixAttribute, objectKey, paintedSource, worldOf } from '../../edits/geometry';
 import {
     gestureRelationships,
@@ -11,6 +13,7 @@ import {
 import { refusal, say, shown } from '../../messages/say';
 import type { ExactInches, PublishingState } from '../../protocol';
 import type { Gestures, Installation } from './installation';
+import { turnHandle } from './turn_handle';
 import { bindObject } from './object_gestures';
 import { paintedExtent, paintedImage, paintedOutline } from './painted';
 import { focusStroke, inchesOf, setAttributes } from './svg';
@@ -20,13 +23,16 @@ export interface Handles {
     inst: Installation;
     gestures: Gestures;
     groups: Map<string, SVGGElement>;
+    turn: ReturnType<typeof turnHandle>;
+    sides: ReturnType<typeof pageGrips>;
+    mount: Map<string, () => ReturnType<typeof turnHandle>>;
     /** Selects an object, on the canvas and in the workspace. */
     choose(object: CanvasObject): void;
     /** Sends the change moving or resizing an object, or asks first when it would replace a
      * relationship. */
-    publish(object: CanvasObject, dx: number, dy: number, resize: boolean): void;
+    publish(object: CanvasObject, dx: number, dy: number, resize: boolean, box?: BoxDrag): void;
 }
-type Box = { x: number; y: number; width: number; height: number; shift: number[] };
+export type Box = { x: number; y: number; width: number; height: number; shift: number[] };
 
 const SELECTED = '#a64406',
     UNSELECTED = '#2254a2';
@@ -48,15 +54,25 @@ export function installHandles(inst: Installation, gestures: Gestures) {
         inst,
         gestures,
         groups: new Map(),
+        turn: null,
+        sides: null,
+        mount: new Map(),
         choose: (object) => choose(handles, object),
-        publish: (object, dx, dy, resize) => publish(handles, object, dx, dy, resize),
+        publish: (object, dx, dy, resize, box) => publish(handles, object, dx, dy, resize, box),
     };
     for (const object of objects) objectHandle(handles, object);
     return handles.groups;
 }
 
 function choose(h: Handles, object: CanvasObject) {
-    h.gestures.selected = objectKey(object);
+    const key = objectKey(object);
+    if (key !== h.gestures.selected) {
+        h.turn?.grip.remove();
+        h.sides?.remove();
+        h.sides = null;
+        h.turn = h.mount.get(key)?.() ?? null;
+        h.gestures.selected = key;
+    }
     for (const [id, group] of h.groups) {
         group.setAttribute('aria-pressed', String(id === h.gestures.selected));
         group.setAttribute('stroke', id === h.gestures.selected ? SELECTED : UNSELECTED);
@@ -64,16 +80,30 @@ function choose(h: Handles, object: CanvasObject) {
     h.inst.ports.select(object);
 }
 
-function publish(h: Handles, object: CanvasObject, dx: number, dy: number, resize: boolean) {
+function publish(
+    h: Handles,
+    object: CanvasObject,
+    dx: number,
+    dy: number,
+    resize: boolean,
+    box?: BoxDrag,
+) {
     const { inst } = h;
     const { context, ports } = inst;
     try {
         if (!inst.kept()) throw refusal('canvas.select-again');
-        const intention = objectChange(object, context.graph, dx, dy, resize);
+        const change = box
+            ? resizeBox(context.graph, object, box)
+            : {
+                  intention: objectChange(object, context.graph, dx, dy, resize),
+                  bound: gestureRelationships(object, context.graph, dx, dy, resize),
+              };
+        if (!change) return;
+        const { intention, bound } = change;
         if (context.root.activeElement === h.groups.get(objectKey(object)))
             h.gestures.focusFrame = objectKey(object);
         inst.report('');
-        const bound = gestureRelationships(object, context.graph, dx, dy, resize);
+
         if (bound.length && ports.relationship) ports.relationship(bound, intention, context);
         else void ports.change(intention, context);
     } catch (error) {
@@ -117,9 +147,59 @@ function objectHandle(h: Handles, object: CanvasObject) {
     page.append(layer);
     inst.add(layer);
     h.groups.set(key, layer);
-    const draw = drawer(object, box, rect, handle);
-    draw();
-    bindObject(h, { object, page, layer, rect, handle, world, draw });
+    const place = drawer(object, box, rect, handle);
+    place();
+    const mount = () => {
+        h.sides = pageGrips(inst, object, layer, box, rect, handle);
+        return turnHandle(inst, object, layer, world, box);
+    };
+    h.mount.set(key, mount);
+    if (key === h.gestures.selected) h.turn = mount();
+    const current = () => (key === h.gestures.selected ? h.turn : null);
+    const sides = () => (key === h.gestures.selected ? h.sides : null);
+    const draw = resetTurn(layer, world, place, current, sides);
+    bindObject(h, {
+        object,
+        page,
+        layer,
+        rect,
+        handle,
+        world,
+        draw,
+        get turn() {
+            return current();
+        },
+    });
+}
+
+// A cancelled drag and a committed drag both drop the transient rotation.
+function resetTurn(
+    layer: SVGGElement,
+    world: ReturnType<typeof worldOf>,
+    place: ReturnType<typeof drawer>,
+    current: () => Handles['turn'],
+    sides: () => Handles['sides'],
+) {
+    return (dx = 0, dy = 0, resize = false, drag?: BoxDrag) => {
+        const turn = current();
+        if (turn) {
+            if (world) layer.setAttribute('transform', matrixAttribute(world));
+            else layer.removeAttribute('transform');
+            turn.grip.setAttribute('visibility', !dx && !dy ? 'visible' : 'hidden');
+        }
+        const handles = sides();
+        if (handles)
+            handles.draw(
+                drag ?? {
+                    grip: { across: 0, down: 0 },
+                    centred: false,
+                    proportional: false,
+                    dx,
+                    dy,
+                },
+            );
+        else place(dx, dy, resize);
+    };
 }
 
 // What native painted for an image, a shape or a path, Q31.32 inches.

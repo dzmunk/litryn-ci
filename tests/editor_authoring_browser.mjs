@@ -317,7 +317,7 @@ try {
             console.log(JSON.stringify({ stage, source: placed }));
             // The image names its file first: the path the editor gives the bytes it placed.
             // It has no id.
-            assert.match(placed, /\\image\(\s+"images\/[0-9a-f]{16}\.png",\s+x: /);
+            assert.match(placed, /\\image\(\s+"images\/[0-9a-f]{64}\.png",\s+x: /);
             now = await changed(now, placed);
 
             stage = 'image-crop-fit';

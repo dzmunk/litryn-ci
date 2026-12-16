@@ -9,7 +9,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import { withEditorBrowser, awaitShownPage, openLayers } from './editor_browser_driver.mjs';
+import {
+    withEditorBrowser,
+    awaitShownPage,
+    openLayers,
+    selectObject,
+} from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 
@@ -205,6 +210,47 @@ try {
         await hasRows('c', 't', 'b', 'a');
         assert.deepEqual(await painted(), paint);
 
+        // Keep the keyboard in Layers when the controls are rebuilt for a new selection.
+        const layerKey = async (name, letter, shift = false) => {
+            const button = row(await key(name)) + ' ' + hook('layers.select');
+            await b.evaluate(`document.querySelector(${JSON.stringify(button)}).focus()`);
+            await b.key(letter, shift ? ['Control', 'Shift'] : ['Control']);
+        };
+        for (const [name, letter, shift, expected] of [
+            ['a', ']', false, ['c', 't', 'a', 'b']],
+            ['a', ']', true, ['a', 'c', 't', 'b']],
+            ['c', '[', false, ['t', 'c', 'b', 'a']],
+            ['c', '[', true, ['t', 'b', 'a', 'c']],
+        ]) {
+            stage = 'order with ' + (shift ? 'Ctrl+Shift+' : 'Ctrl+') + letter;
+            await pick(name);
+            await layerKey(name, letter, shift);
+            await hasRows(...expected);
+            await ready();
+            await undo(original);
+            await hasRows('c', 't', 'b', 'a');
+        }
+        stage = 'Ctrl+D duplicates a selected shape once';
+        await pick('a');
+        await layerKey('a', 'd');
+        await b.wait(async () => (await rows()).length === 5);
+        await ready();
+        assert.equal(((await source()).match(/\\rectangle\b/g) ?? []).length, 4);
+        await undo(original);
+        await hasRows('c', 't', 'b', 'a');
+        stage = 'Ctrl+G groups two rows, Ctrl+Shift+G restores both';
+        await pick('a');
+        await b.evaluate(
+            `document.querySelector(${JSON.stringify(row(await key('b')) + ' ' + hook('layers.select'))}).dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}))`,
+        );
+        await layerKey('b', 'g');
+        await hasRows('c', 't', '#0', 'b', 'a');
+        await ready();
+        await pick('#0');
+        await layerKey('#0', 'g', true);
+        await until(original);
+        await hasRows('c', 't', 'b', 'a');
+
         stage = 'Delete applies to the whole selection and Undo restores all its bytes';
         await pick('a');
         await b.evaluate(
@@ -399,6 +445,21 @@ try {
         await b.wait(async () => (await firstGlyph()) >= 3);
         await undo(frames);
         await b.wait(async () => (await firstGlyph()) < 3);
+
+        stage = 'the canvas selection replaces the Layers choice for every arrange command';
+        await pick('r');
+        await selectObject(b, 'l');
+        await click(hook('arrange.front'));
+        await hasRows('l', 'r');
+        await ready();
+        assert((await firstGlyph()) >= 3);
+        await undo(frames);
+        await selectObject(b, 'r');
+        await click(hook('object.backward'));
+        await hasRows('l', 'r');
+        await ready();
+        await undo(frames);
+        await click(hook('tool.text'));
 
         stage = "hide takes an artwork frame's box with its text";
         // A frame inside an artwork paints its box among the artwork's leaves: hiding its text

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { type InTextSubject, initialState, type ObjectSubject } from '../state/slices';
 import { createStore } from '../state/store';
-import { createSelection } from './selection';
+import { createSelection, objectSubject } from './selection';
 
 const fact = { disabled: false, reason: '', pressed: false };
 const ready = {
@@ -178,4 +178,24 @@ test('an object in text chosen is the subject until text or another object is ch
     selection.inText(inText('p2'), true);
     selection.page('cover', true);
     assert.deepEqual(subject(), { kind: 'nothing' }, 'a page chosen');
+});
+
+test('Layers offers style on a placed artwork use on its page only', () => {
+    const graph = {
+        outcome: 0,
+        pages: [{ id: 'here' }, { id: 'there' }],
+        nodes: [{ kind: 'instance', use: true, artwork: 0 }],
+        layers: [{ node: 0, page: 0 }],
+        owners: [{ id: 'badge' }],
+        frames: [],
+        graphics: [],
+        images: [],
+    };
+    const selected = (page: string) => objectSubject(graph as never, '#0', 'p', page);
+    assert.equal(selected('here')?.artworkUse, true);
+    assert.equal(selected('there'), null);
+    graph.owners[0].id = '@spread1';
+    assert.equal(selected('here'), null);
+    graph.nodes[0].use = false;
+    assert.equal(selected('here'), null);
 });

@@ -13,6 +13,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import {
     hashedName,
+    manifestInput,
     nameHashedReferences,
     releaseModule,
     writeServedForm,
@@ -62,6 +63,14 @@ try {
         return all;
     };
     const made = await copies();
+    // Simulate interruption after the first copy was set aside. A rebuild
+    // skips the directory when hashing its inputs and recovers the copy.
+    const kept = '.earlier-compressed';
+    await fs.mkdir(path.join(out, kept));
+    const firstCopy = hashed('app.js') + '.br';
+    await fs.rename(path.join(out, firstCopy), path.join(out, kept, firstCopy));
+    assert(!manifestInput(kept));
+    assert(manifestInput('app.js'));
     assert((await writeServedForm(out, process.cwd(), manifest)).reused > 0, 'copies reused');
     assert.deepEqual(await copies(), made, 'reused copies are the same bytes');
     const cache = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-served-cache-'));

@@ -20,6 +20,7 @@ session.field-emptied-refused {field} cannot be left out: {problem}.
 session.bound-refused {field} as {value}: {problem}.
 session.image-refused Image refused: {problem}.
 session.use-refused {artwork} not placed: {problem}.
+session.copy-occupied A different file already occupies {path}. The copy was not saved.
 session.file-refused-because File refused: {problem}.
 session.file-refused This file cannot be used.
 session.export-refused Nothing was exported: fix what Preflight lists first.

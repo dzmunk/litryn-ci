@@ -1080,6 +1080,12 @@ const canvas = createCanvasOverlay({
     report: (m) => (feedback = m),
     change: async (intent, c) => moves.push({ intent, c }),
 });
+// The first Select loads its controls. An installation retired before its
+// code arrives cannot add handles to the page that replaced it.
+const installing = canvas.sync(context);
+canvas.sync(null);
+await installing;
+assert.equal(svg.children.length, 0);
 canvas.sync(context);
 let layer = svg.children[0];
 layer.event('pointerdown', { isTrusted: false });
@@ -1256,6 +1262,15 @@ await control('a read keeps a gesture on its publication; a change of it ends th
     layer.event('pointerup', { pointerId: 4, clientX: 1.25 });
     assert.equal(changes.length, 2, 'a drag made during a read is sent');
     assert.deepEqual(changes[1].intention, changes[0].intention);
+    // A click can start a formatting read just before the first arrow key.
+    layer.event('keydown', { key: 'ArrowRight' });
+    assert.equal(changes.length, 3, 'a nudge made during a read is sent');
+    assert.deepEqual(changes[2].intention.values, { x: exact(67, 192), y: exact(1) });
+    assert.equal(changes[2].captured, c);
+    held = 'another publication';
+    layer.event('keydown', { key: 'ArrowRight' });
+    assert.equal(changes.length, 3, 'a changed publication cannot take the key');
+    held = c.key;
     changes.length = 1;
     live = c;
     owner.sync(c);

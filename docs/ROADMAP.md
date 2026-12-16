@@ -15,11 +15,13 @@ catalogue (`src/command_names.h`), not a declarative prelude: a prelude would ad
 document and still need native layout owners. A reserved name cannot be declared; generated parts
 (numbers, markers, reference text) are read-only. Forms: [LANGUAGE §3](LANGUAGE.md#3-the-vocabulary).
 
-### Attachment by adjacency
+### Command attachment
 
-Arguments and a body attach only when directly adjacent; whitespace, a line ending or a comment ends
-the command. No attachment depends on the registry or on invisible whitespace, so a formatter never
-adds or removes a gap at an attachment point ([FRONTEND](FRONTEND.md#commands-and-attachment)).
+An option list touches the name. A braced body may follow the name or options across spaces,
+tabs and one physical line ending. This lets a long declaration put its opening brace on the
+next line. A blank line separates paragraphs and a comment ends attachment. Literal groups
+still touch the name or options. These rules apply before command lookup, so an unknown name
+keeps the same source boundaries ([FRONTEND](FRONTEND.md#commands-and-attachment)).
 
 ### Comments
 

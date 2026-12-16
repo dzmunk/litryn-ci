@@ -52,6 +52,7 @@ const profiled = Buffer.concat([
 ]);
 const document_ = [
     '-- the head comment stays',
+    '\\style(faint,opacity:60%)',
     '\\let(lens:\\ellipse(width:1in,height:1in))',
     '\\let(ring:\\subtract{\\rectangle(width:2in,height:2in) \\rectangle(x:0.5in,y:0.5in,width:1in,height:1in)})',
     '\\artwork(fade){\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:(r:0,g:0,b:0))}',
@@ -89,7 +90,7 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&!p.pendingPages()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
                 ),
             );
         const click = async (selector) => {
@@ -300,7 +301,7 @@ try {
         const from = await pagePoint(0, 0.5, 0.5),
             to = await pagePoint(0, 2.5, 1.75);
         await b.drag(from, to);
-        const placed = await includes(`images/${riverHash.slice(0, 16)}.png`, 'width: 144pt');
+        const placed = await includes(`images/${riverHash}.png`, 'width: 144pt');
         await click(hook('tool.select'));
         // The new image has no id: it is `#N`, its node in this revision, as the canvas names it.
         const call = placed.slice(placed.indexOf('\\image(')).split(')')[0];
@@ -327,8 +328,46 @@ try {
         await b.wait(() => b.evaluate(`${sizes}.every(Boolean)`));
         assert.deepEqual(await b.evaluate(`${sizes}.map((e)=>e.value)`), ['2in', '', 'none']);
         await ready();
+        const resolution = async (value, quality) => {
+            const readings = `[${jsHook('selection.resolution')},${jsHook('image.resolution')}].map(s=>document.querySelector(s))`;
+            await b.wait(() =>
+                b.evaluate(`${readings}.every(e=>e?.getClientRects().length && e.textContent)`),
+            );
+            assert.deepEqual(
+                await b.evaluate(`${readings}.map(e=>[e.textContent,e.dataset.quality])`),
+                [
+                    [value, quality],
+                    ['Effective resolution ' + value, quality],
+                ],
+            );
+        };
+        await resolution('320 ppi', 'good');
         const plain = placed;
         witness.plain = plain;
+        stage = 'describe a placement';
+        await fill(fieldControl('image.alt'), 'A river');
+        const described = await includes('alt: "A river"');
+        stage = 'Duplicate copies the picture declaration including alternative text';
+        await select(image1);
+        await click(hook('object.duplicate'));
+        const copied = await includes('x: 54pt', 'y: 54pt');
+        const pictures = copied.match(/\\image\([^)]*\)/g);
+        assert.equal(pictures.length, 2);
+        assert.equal(
+            pictures[1],
+            pictures[0].replace('x: 36pt', 'x: 54pt').replace('y: 36pt', 'y: 54pt'),
+        );
+        assert(pictures[1].includes('alt: "A river"'));
+        await undo(described);
+        await select(image1);
+        await ready();
+        stage = 'mark a picture decorative and undo both changes';
+        await click(hook('image.decorative'));
+        await includes('alt: ""');
+        await undo(described);
+        await undo(plain);
+        await select(image1);
+        await ready();
 
         stage = 'crop window: an edge wraps the image in a group whose box is the window';
         const unit = await inch();
@@ -446,6 +485,8 @@ try {
                 `!!document.querySelector(${jsHookKey('properties.image', wrapped, ':not([hidden])')})`,
             ),
         );
+        // Cropping changes the window without resampling the image.
+        await resolution('320 ppi', 'good');
         await choose(fieldControl('image.fit'), 'cover');
         const continuing = await includes('fit: cover');
         witness.continuing = continuing;
@@ -458,6 +499,20 @@ try {
             'cover places the image',
         );
         await select(wrapped);
+        // The applied Q31.32 scale is just above 8/5. As in print preflight,
+        // round down at the painted size, including at the warning boundary.
+        await resolution('199 ppi · Check size', 'check');
+        stage = 'reflect a fitted picture about the crop center and undo it';
+        await click(hook('object.flip-x'));
+        const mirrored = await includes(
+            'scale: (x: -100%, y: 100%)',
+            'origin: (x: 72pt, y: 72pt)',
+            'fit: cover',
+        );
+        assert.equal(mirrored.split('\\group').length, continuing.split('\\group').length);
+        await undo(continuing);
+        await select(wrapped);
+        stage = 'fit once after undoing the flip';
         await b.wait(() =>
             b.evaluate(`!document.querySelector(${jsHook('image.fit-once')}).disabled`),
         );
@@ -651,6 +706,20 @@ try {
         await message(hook('canvas.error'), 'cannot be rewritten as one');
         assert.equal(await source(), original);
 
+        stage = 'object style on a group is one action, clear and undo keep its children';
+        await pick(g);
+        await groupReady();
+        const style = fieldControl('object-style.choice');
+        await b.wait(() => b.evaluate(`!!document.querySelector(${JSON.stringify(style)})`));
+        await chooseValue(b, style, 'faint');
+        const faint = await includes('\\group(style: faint){');
+        await ready();
+        await groupReady();
+        await chooseValue(b, style, '');
+        await until(original);
+        await undo(faint);
+        await undo(original);
+
         stage = 'group inspector writes one field at a time';
         await pick(g);
         await groupReady();
@@ -730,16 +799,148 @@ try {
         assert.ok(outlined.includes('clip: outline'));
         await undo(original);
 
-        stage =
-            'a graphic has no composition fields: its transform, clip, mask and opacity are a group';
+        stage = 'a selected graphic shows its own Properties, with group effects on its wrapper';
         await pick(await key('mark'));
         await b.wait(
             async () =>
                 (await b.evaluate(
-                    `!!document.querySelector(${jsHook('group.opacity')}).closest('[hidden]') && document.querySelector(${jsHook('properties.title')}).textContent!=='Group'`,
+                    `!!document.querySelector(${jsHook('group.x')}).closest('[hidden]') && document.querySelector(${jsHook('properties.title')}).textContent!=='Group'`,
                 )) === true,
         );
         assert.equal(await source(), original);
+
+        stage = 'one object turns and flips about its own center without taking its siblings';
+        const transformValue = (selector, value) =>
+            b.wait(() =>
+                b.evaluate(
+                    `(()=>{const e=document.querySelector(${JSON.stringify(selector)});return e&&!e.closest('[hidden]')&&e.value===${JSON.stringify(value)}})()`,
+                ),
+            );
+        await transformValue(hook('group.rotation'), '');
+        const markBefore = await key('mark');
+        stage = 'move the top left grip and undo position and size together';
+        await select(markBefore);
+        const nw = await inFrame(`[data-publishing-object="${markBefore}"] [data-grip="nw"]`);
+        assert(nw);
+        await b.drag(nw, { x: nw.x + unit / 8, y: nw.y + unit / 8 });
+        const resized = await includes('45pt', '549pt', '27pt');
+        assert.equal(
+            resized,
+            original.replace(
+                'x:0.5in,y:7.5in,width:0.5in,height:0.5in',
+                'x:45pt,y:549pt,width:27pt,height:27pt',
+            ),
+        );
+        await undo(original);
+        stage = 'drag the square’s rotation handle clockwise around its center and undo';
+        await select(markBefore);
+        const turnGrip = await inFrame(`[data-publishing-turn="${markBefore}"]`);
+        assert(turnGrip);
+        const pivot = await inFrame(`[data-publishing-object="${markBefore}"] rect`);
+        await b.drag(turnGrip, { x: pivot.x + pivot.y - turnGrip.y, y: pivot.y });
+        const dragged = await includes('origin: (x: 54pt, y: 558pt)');
+        assert.match(dragged, /rotation: -(?:8[7-9]|9[0-3])deg/);
+        await undo(original);
+        await pick(await key('mark'));
+        await transformValue(hook('group.rotation'), '');
+        stage = 'turn the square through Properties';
+        await fill(hook('group.rotation'), '90');
+        const rotatedMark = await includes('rotation: 90deg', 'origin: (x: 54pt, y: 558pt)');
+        const markAfter = await key('mark');
+        assert.equal(markAfter, '#' + (Number(markBefore.slice(1)) + 1));
+        await transformValue(hook('group.rotation'), '90');
+        const markCenter = () =>
+            b.evaluate(
+                `(()=>{const g=document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-object="${markAfter}"]');if(!g)return null;const m=g.closest('svg.page').getScreenCTM().inverse().multiply(g.getScreenCTM()),p=new DOMPoint(.75,7.75).matrixTransform(m);return [p.x,p.y,m.a*m.d-m.b*m.c]})()`,
+            );
+        const centered = async (area) => {
+            // The page can be current before Select has drawn its handles. Read
+            // the exact ordinal and its geometry together on the same DOM.
+            let center;
+            await b.wait(async () => !!(center = await markCenter()));
+            const [x, y, det] = center;
+            assert.ok(Math.hypot(x - 0.75, y - 7.75) < 0.0001, JSON.stringify({ x, y }));
+            assert.ok(Math.abs(det - area) < 0.0001, String(det));
+        };
+        await centered(1);
+        stage = 'toolbar and Object menu turn the selected leaf within its same wrapper';
+        await click(hook('transform.rotate-left'));
+        const twice = await includes('rotation: 180deg');
+        await transformValue(hook('group.rotation'), '180');
+        await centered(1);
+        await click(hook('menu.object'));
+        await click(hook('object-menu.rotate-right'));
+        await until(rotatedMark);
+        await transformValue(hook('group.rotation'), '90');
+        await undo(twice);
+        await undo(rotatedMark);
+        await pick(markAfter);
+        await transformValue(hook('group.rotation'), '90');
+        await click(hook('object.flip-x'));
+        const reflectedMark = await includes('scale: (x: -100%, y: 100%)');
+        await transformValue(hook('group.scale-x'), '-100');
+        await centered(-1);
+        await fill(hook('group.scale-y'), '50');
+        const scaledMark = await includes('scale: (x: -100%, y: 50%)');
+        await transformValue(hook('group.scale-y'), '50');
+        await centered(-0.5);
+        stage = 'a flip preserves the other axis and the exact scale';
+        await click(hook('transform.flip-x'));
+        const positive = await includes('scale: (x: 100%, y: 50%)');
+        await centered(0.5);
+        await click(hook('menu.object'));
+        await click(hook('object-menu.flip-y'));
+        await includes('scale: (x: 100%, y: -50%)');
+        await centered(-0.5);
+        await undo(positive);
+        await undo(scaledMark);
+        await pick(markAfter);
+        await transformValue(hook('group.scale-x'), '-100');
+        await click(hook('object.flip-y'));
+        const flippedMark = await includes('scale: (x: -100%, y: -50%)');
+        await transformValue(hook('group.scale-y'), '-50');
+        await centered(0.5);
+        await fill(hook('group.opacity'), '25');
+        const faintMark = await includes('opacity: 25%');
+        assert.equal(faintMark.split('\\group').length, original.split('\\group').length + 1);
+        await undo(flippedMark);
+        await undo(scaledMark);
+        await undo(reflectedMark);
+        await undo(rotatedMark);
+        await undo(original);
+
+        stage = 'a text frame gets one group and keeps its thread';
+        await pick('t');
+        await transformValue(hook('group.rotation'), '');
+        await fill(hook('group.rotation'), '-15');
+        const rotatedFrame = await includes('rotation: -15deg', 'origin: (x: 324pt, y: 540pt)');
+        assert.ok(rotatedFrame.includes('\\story(s,through:[t])'));
+        await undo(original);
+
+        stage = 'a frame shares one effects group and each setting undoes separately';
+        await pick('t');
+        await transformValue(hook('group.blend'), '');
+        await click(hook('group.shadow-on'));
+        const shadowFrame = await includes('shadow: black');
+        await transformValue(hook('group.shadow-blur'), '1');
+        await fill(hook('group.shadow-blur'), '2');
+        const blurredFrame = await includes('shadow: (paint: black, blur: 2mm)');
+        await transformValue(hook('group.shadow-blur'), '2');
+        await choose(hook('group.blend'), 'multiply');
+        const mixedFrame = await includes('blend: multiply');
+        await transformValue(hook('group.blend'), 'multiply');
+        await fill(hook('group.feather'), '1');
+        const softFrame = await includes('feather: 1mm');
+        await transformValue(hook('group.feather'), '1');
+        await click(hook('group.glow-on'));
+        const brightFrame = await includes('glow: white');
+        assert.equal(brightFrame.split('\\group').length, original.split('\\group').length + 1);
+        assert.equal(brightFrame.includes('origin:'), false);
+        await undo(softFrame);
+        await undo(mixedFrame);
+        await undo(blurredFrame);
+        await undo(shadowFrame);
+        await undo(original);
 
         stage = 'a handle under a transform moves by an exact local delta';
         const plateKey = await key('plate');
@@ -1599,7 +1800,7 @@ try {
             state = await engine.mutate(nextCommand(state), jpeg(harbourBytes));
             assert.equal(state.result.status, 0, 'a JPEG placed');
             assert(
-                text().includes(`"images/${harbourHash.slice(0, 16)}.jpg"`),
+                text().includes(`"images/${harbourHash}.jpg"`),
                 `its acquired path ends .jpg: ${text()}`,
             );
             state = await engine.compose({ document: state.document, revision: state.revision });
@@ -1618,7 +1819,7 @@ try {
             state = await engine.mutate(nextCommand(state), jpeg(leafletBytes));
             assert.equal(state.result.status, 0, 'a PDF page placed');
             assert(
-                text().includes(`"images/${leafletHash.slice(0, 16)}.pdf"`),
+                text().includes(`"images/${leafletHash}.pdf"`),
                 `its acquired path ends .pdf: ${text()}`,
             );
             state = await engine.compose({ document: state.document, revision: state.revision });

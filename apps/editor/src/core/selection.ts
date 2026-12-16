@@ -27,11 +27,22 @@ export function objectSubject(
 ): ObjectSubject | null {
     if (graph?.outcome === 0 && key.startsWith('#')) {
         const node = Number(key.slice(1));
-        if (graph.nodes[node]?.kind === 'group') {
+        const row = graph.nodes[node];
+        if (row?.use && graph.owners[row.artwork!].id.startsWith('@')) return null;
+        if (row?.kind === 'group' || row?.use) {
             const page = graph.pages.findIndex((p) => p.id === pageId);
             if (page < 0 || !graph.layers.some((l) => l.node === node && l.page === page))
                 return null;
-            return { kind: 'object', group: true, key, what: 'Group', page: page + 1, publication };
+            return row.use
+                ? {
+                      kind: 'object',
+                      artworkUse: true,
+                      key,
+                      what: 'Artwork',
+                      page: page + 1,
+                      publication,
+                  }
+                : { kind: 'object', group: true, key, what: 'Group', page: page + 1, publication };
         }
     }
     const object = graph?.outcome === 0 && key ? objectByKey(graph, key) : undefined;
@@ -58,7 +69,9 @@ const sameObject = <S extends ObjectSubject | InTextSubject>(a: S | null, b: S |
     a?.publication === b?.publication &&
     (a?.kind !== 'object' ||
         b?.kind !== 'object' ||
-        (a.rows?.length === b.rows?.length && !a.rows?.some((key, i) => key !== b.rows?.[i])));
+        (a.decoration === b.decoration &&
+            a.rows?.length === b.rows?.length &&
+            !a.rows?.some((key, i) => key !== b.rows?.[i])));
 
 // What the selection holds. A text range; the page's text holds a caret or a range; the person
 // placed the caret in Source since another subject was chosen; the object chosen on the canvas or

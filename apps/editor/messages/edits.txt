@@ -39,8 +39,6 @@ edits.break-in-text A break stands between paragraphs: put the caret outside for
 # A style or a list option given to the heading, list, figure or object at the caret.
 edits.choose-named-style Choose a named style.
 edits.element-caret Put the caret in a heading, list, item or figure to choose its style.
-edits.object-not-written Select an object written in this document to choose its style.
-edits.object-style-comment This object's settings hold a comment, so its style is chosen in Source.
 edits.numbering-choice Numbering is arabic, roman, upper-roman, alpha, upper-alpha, symbols or none, or a format holding {n}, as ({n}).
 edits.label-separator A label separator is at most 15 bytes of text, as ": ", between a caption's label and its text.
 edits.marker-length A marker is at most 15 bytes, a few characters.

@@ -1669,14 +1669,15 @@ litryn_result
 litryn_text_svg_publication_blank(litryn_allocator a, const litryn_page_box *pages,
                                   size_t page_count, const litryn_text_svg_graphic *graphics,
                                   size_t graphic_count, const litryn_text_svg_page_extent *bleed,
-                                  size_t proof_page, const litryn_text_svg_inks *inks,
-                                  size_t records, litryn_text_svg_limits limits, litryn_vector *out,
+                                  size_t proof_page, const litryn_text_svg_structure *structure,
+                                  const litryn_text_svg_inks *inks, size_t records,
+                                  litryn_text_svg_limits limits, litryn_vector *out,
                                   litryn_text_svg_work *work, litryn_text_svg_paging *paging)
 {
     static const litryn_page_box none;
     return publication_output(a, NULL, 0, pages ? pages : &none, page_count, NULL, 0, graphics,
                               graphic_count, records, limits, out, work, bleed, proof_page, paging,
-                              NULL, inks);
+                              structure, inks);
 }
 
 litryn_result litryn_text_svg_publication_pages(

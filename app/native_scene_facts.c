@@ -722,7 +722,7 @@ litryn_result litryn_native_scene_facts(const litryn_native_scene *s, const litr
  * length on the page, the image's own `length` mapped by the linear part of `map` (Q31.32), in
  * pixels per inch, rounded down. The quotient is formed in binary64 from the exact integers, so
  * the same scene gives the same number everywhere; zero for an axis mapped to nothing. */
-static uint32_t axis_ppi(const litryn_affine *map, bool horizontal, litryn_layout_unit length,
+static uint32_t axis_ppi(const litryn_affine *map, bool horizontal, uint64_t length,
                          uint32_t pixels)
 {
     const double one = (double)LITRYN_AFFINE_ONE;
@@ -735,7 +735,8 @@ static uint32_t axis_ppi(const litryn_affine *map, bool horizontal, litryn_layou
     }
     /* The largest p with p * p * squared <= pixels * pixels. */
     const double target = (double)pixels * (double)pixels;
-    uint64_t low = 0, high = UINT32_MAX;
+    uint64_t low = 0;
+    uint64_t high = UINT32_MAX;
     while (low < high)
     {
         const uint64_t mid = low + (high - low + 1) / 2;
@@ -749,6 +750,13 @@ static uint32_t axis_ppi(const litryn_affine *map, bool horizontal, litryn_layou
         }
     }
     return (uint32_t)low;
+}
+
+void litryn_native_image_resolution(const litryn_affine *map, const litryn_layout_unit rect[4],
+                                    const uint32_t pixels[2], uint32_t ppi[2])
+{
+    ppi[0] = axis_ppi(map, true, (uint64_t)rect[2] - (uint64_t)rect[0], pixels[0]);
+    ppi[1] = axis_ppi(map, false, (uint64_t)rect[3] - (uint64_t)rect[1], pixels[1]);
 }
 
 static void output_problem(litryn_native_output_problem *problems, size_t cap, size_t *count,
@@ -1173,8 +1181,8 @@ litryn_result litryn_native_scene_image_uses(const litryn_native_scene *s, litry
         const uint32_t tall = turned ? g->image.width : g->image.height;
         litryn_native_image_use use = {.page = g->page, .source = g->source, .omitted = g->omitted};
         memcpy(use.digest, g->image.digest, sizeof(use.digest));
-        use.ppi[0] = axis_ppi(top, true, g->image.image[2] - g->image.image[0], wide);
-        use.ppi[1] = axis_ppi(top, false, g->image.image[3] - g->image.image[1], tall);
+        const uint32_t pixels[2] = {wide, tall};
+        litryn_native_image_resolution(top, g->image.image, pixels, use.ppi);
         r = litryn_vector_append(&uses, &use, 1);
     }
     litryn_vector_destroy(&maps);

@@ -3,7 +3,9 @@
 // edits/leaf_fields.ts for a picture or a drawn shape), as one checked source edit and one Undo
 // step, refused with a reason the field shows under itself.
 import { refusal, say } from '../messages/say';
+import { selectedTransform, transformEdit, type Transform } from '../edits/object_transform';
 import { loadPart } from '../state/code_parts';
+import { appearanceNode, transformTarget, wrapFrame, wrapNode } from '../edits/object_change';
 import { change, refused } from './property_commands';
 import type { CommandContext, CommandSpec } from './registry';
 
@@ -18,34 +20,105 @@ export interface GroupProperty {
     part?: ShadePart;
 }
 
-/** A group's ordinal belongs to the graph shown when the field was committed. Recheck
- * after admission, which may have waited for typing or another choice. */
-function setGroup(context: CommandContext, arg: unknown) {
-    const { subject, at, field, value, part } = arg as GroupProperty;
-    return change(context, async () => {
-        const { session } = context.services;
-        const live = session.current;
-        const state = context.state();
-        const read = state.model.publishing;
+interface Appearance {
+    subject: ObjectSubject;
+    at: ModelKey;
+    field: 'style' | 'mask' | 'alt';
+    value: string | null;
+}
+
+type TreeMode = 'group' | 'appearance' | 'wrap' | 'transform';
+
+/** Recheck the exact selection after admission. Even an identical ordinal may now
+ * name another object. A leaf mask can wrap the leaf, a group mask edits the group. */
+function treeTarget(context: CommandContext, mode: TreeMode, property: GroupProperty | Appearance) {
+    const { subject, at, field, value } = property;
+    const { session } = context.services;
+    const live = session.current;
+    const state = context.state();
+    const read = state.model.publishing;
+    if (
+        !live ||
+        live.document !== at.document ||
+        live.revision !== at.revision ||
+        (live.artifact?.publication ?? '') !== at.publication ||
+        read?.key !== at ||
+        read.graph.outcome !== 0 ||
+        state.selection.subject !== subject ||
+        subject.publication !== at.publication
+    )
+        throw refusal('editor.not-current');
+    const { key, decoration } = subject;
+    if (mode === 'wrap') {
         if (
-            !live ||
-            live.document !== at.document ||
-            live.revision !== at.revision ||
-            (live.artifact?.publication ?? '') !== at.publication ||
-            read?.key !== at ||
-            read.graph.outcome !== 0 ||
-            state.selection.subject !== subject ||
-            !subject.group ||
-            subject.publication !== at.publication ||
-            read.graph.nodes[Number(subject.key.slice(1))]?.kind !== 'group'
+            field === 'wrap-ignore'
+                ? decoration !== undefined ||
+                  !wrapFrame(read.graph, key) ||
+                  (value !== true && value !== null)
+                : !['wrap', 'wrap-gap', 'wrap-side'].includes(field) ||
+                  !wrapNode(read.graph, key, decoration)
         )
             throw refusal('editor.not-current');
-        await session.changePublishing(
-            { kind: 'page-tree', action: 'set', ids: [subject.key], field, part, value },
-            at.document,
-            at.revision,
-        );
-    });
+    } else {
+        const index = key ? appearanceNode(read.graph, key) : null;
+        if (
+            index === null ||
+            decoration !== undefined ||
+            (mode === 'group') !== !!subject.group ||
+            !!subject.group !== (read.graph.nodes[index]?.kind === 'group') ||
+            (mode === 'transform' &&
+                (!['rotation', 'scale', 'opacity', 'blend', 'feather', 'shadow', 'glow'].includes(
+                    field,
+                ) ||
+                    !transformTarget(read.graph, index))) ||
+            (mode === 'appearance' &&
+                ((field === 'alt'
+                    ? read.graph.nodes[index]?.kind !== 'image'
+                    : field !== 'style' && field !== 'mask') ||
+                    (value !== null && typeof value !== 'string')))
+        )
+            throw refusal('editor.not-current');
+    }
+    return [decoration === undefined ? key : '#' + decoration];
+}
+
+function setTree(mode: TreeMode) {
+    return (context: CommandContext, arg: unknown) => {
+        const property = arg as GroupProperty | Appearance;
+        const { at, field, value } = property;
+        return change(context, async () => {
+            const { session } = context.services;
+            const ids = treeTarget(context, mode, property);
+            const part = 'part' in property ? property.part : undefined;
+            if (mode === 'transform') {
+                const intent = {
+                    kind: 'page-tree',
+                    action: 'transform',
+                    ids,
+                    field,
+                    value,
+                    ...(part ? { part } : {}),
+                } as const;
+                context.events.emit('object-change', intent);
+                try {
+                    await session.changePublishing(intent, at.document, at.revision);
+                } catch (error) {
+                    context.events.emit('object-change', null);
+                    throw error;
+                }
+                return;
+            }
+            await session.changePublishing(
+                mode === 'appearance' && field === 'mask'
+                    ? value === null
+                        ? { kind: 'page-tree', action: 'mask', ids, value: null }
+                        : { kind: 'page-tree', action: 'mask', ids, name: String(value) }
+                    : { kind: 'page-tree', action: 'set', ids, field, part, value },
+                at.document,
+                at.revision,
+            );
+        });
+    };
 }
 
 // A field can be the first object edit after opening a document. Keep its selection and
@@ -107,13 +180,68 @@ function threadStory(context: CommandContext, arg: unknown) {
     });
 }
 
+function transformCommand(verb: Transform, label: string, spec: { menuTest: string }): CommandSpec {
+    return {
+        id: spec.menuTest,
+        ...spec,
+        scope: 'application',
+        label,
+        shows: false,
+        enabled(state) {
+            const held = selectedTransform(state);
+            if (!held)
+                return state.selection.subject.kind === 'object'
+                    ? say('layers.select-one')
+                    : say('commands.select-object');
+            return held.node.effects.matrix ? say('refusals.tree-effect') : true;
+        },
+        async run(context) {
+            const held = selectedTransform(context.state());
+            if (!held || held.node.effects.matrix) throw refusal('editor.not-current');
+            const { at, subject, values } = held;
+            const result = await setTree(subject.group ? 'group' : 'transform')(context, {
+                subject,
+                at,
+                ...transformEdit(values, verb),
+            });
+            if (result.kind === 'refused') context.notify(result.reason);
+            return result;
+        },
+    };
+}
+
 export const objectPropertySpecs: readonly CommandSpec[] = [
+    transformCommand('left', 'Rotate Left 90°', { menuTest: 'object-menu.rotate-left' }),
+    transformCommand('right', 'Rotate Right 90°', { menuTest: 'object-menu.rotate-right' }),
+    transformCommand('flip-x', 'Flip Horizontal', { menuTest: 'object-menu.flip-x' }),
+    transformCommand('flip-y', 'Flip Vertical', { menuTest: 'object-menu.flip-y' }),
     {
         id: 'group.set',
         label: 'Set Group Property',
         scope: 'application',
         shows: false,
-        run: setGroup,
+        run: setTree('group'),
+    },
+    {
+        id: 'object.transform',
+        label: 'Transform Object',
+        scope: 'application',
+        shows: false,
+        run: setTree('transform'),
+    },
+    {
+        id: 'object.wrap',
+        label: 'Set Text Wrap',
+        scope: 'application',
+        shows: false,
+        run: setTree('wrap'),
+    },
+    {
+        id: 'object.appearance',
+        label: 'Set Object Style, Mask or Alternative Text',
+        scope: 'application',
+        shows: false,
+        run: setTree('appearance'),
     },
     {
         id: 'object.set',

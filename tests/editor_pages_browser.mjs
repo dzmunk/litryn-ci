@@ -896,7 +896,10 @@ try {
                 await queriesQuiet(b);
                 const picture = await objectPoint('#4');
                 await b.click(picture.x, picture.y);
-                await choose(hook('object.mask'), 'fade');
+                await b.wait(() =>
+                    b.evaluate(`!!document.querySelector(${jsHook('object.mask')})`),
+                );
+                await choose(fieldControl('object.mask'), 'fade');
                 await click(hook('object.mask-apply'));
                 await b.wait(async () => (await source()).includes('\\group(mask: fade){'));
                 await ready();

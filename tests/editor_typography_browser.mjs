@@ -780,11 +780,10 @@ try {
             await b.click(note.x, note.y);
             await b.wait(() =>
                 b.evaluate(
-                    `!document.querySelector(${jsHook('object.actions')}).hidden&&document.querySelector(${jsHook('object-style.choice')}).value==='boxed'`,
+                    `document.querySelector(${jsFieldControl('object-style.choice')})?.value==='boxed'`,
                 ),
             );
-            await choose(hook('object-style.choice'), '');
-            await click(hook('object-style.apply'));
+            await choose(fieldControl('object-style.choice'), '');
             await b.wait(
                 () =>
                     text() === styled.replace(', style: boxed){A frame', '){A frame') &&
@@ -867,7 +866,12 @@ try {
             await click(hook('edit.undo'));
             await b.wait(() => text() === styled && app.snapshot().preview === 'current');
             await b.wait(ready);
-            await choose(hook('object-style.choice'), 'boxed');
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${jsFieldControl('object-style.choice')})?.value==='boxed'`,
+                ),
+            );
+            await click(hook('object-style.menu'));
             await click(hook('object-style.edit'));
             await styleReady(b, 'boxed');
             await closeEditStyle(b);
@@ -882,11 +886,10 @@ try {
             await b.click(square.x, square.y);
             await b.wait(() =>
                 b.evaluate(
-                    `!document.querySelector(${jsHook('object.actions')}).hidden&&document.querySelector(${jsHook('object-style.choice')}).value==='clear'&&document.querySelector(${jsFieldControl('graphic.wrap')}).value==='bounds'`,
+                    `document.querySelector(${jsFieldControl('object-style.choice')})?.value==='clear'&&document.querySelector(${jsFieldControl('graphic.wrap')}).value==='bounds'`,
                 ),
             );
-            await choose(hook('object-style.choice'), '');
-            await click(hook('object-style.apply'));
+            await choose(fieldControl('object-style.choice'), '');
             await b.wait(
                 () =>
                     text() ===

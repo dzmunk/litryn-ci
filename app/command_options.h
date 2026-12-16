@@ -582,6 +582,7 @@ static const char *const litryn_command_options[][2] = {
     {"heading", "vertical-scale"},
     {"heading", "widows"},
     {"heading", "word-spacing"},
+    {"image", "alt"},
     {"image", "anchor"},
     {"image", "file"},
     {"image", "height"},

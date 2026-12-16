@@ -20,7 +20,7 @@ type SchemaCommand = {
     inputs: SchemaField[];
 };
 
-export type CommandSchema = {
+type CommandSchema = {
     commands: SchemaCommand[];
     problem?: { from: number; to: number; message: string };
 };

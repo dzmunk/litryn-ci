@@ -2,6 +2,7 @@
 // and edges (a rectangle's box), Print colour and Text wrap. Each field is written on that shape
 // as one checked edit and one Undo step (`object.set`), a refusal shown under the sections. A
 // path or a declared outline keeps its declaration's size; a line has a stroke only.
+import { wrapRows } from './wrap_rows';
 import { make } from '../kit/dom';
 import { textField } from '../kit/field';
 import type { DropdownChoice as Choice } from '../kit/dropdown';
@@ -28,19 +29,6 @@ const DASH: Choice[] = [
     ...titled(['solid', 'dashed', 'dotted']),
     { value: 'custom', label: 'Custom', disabled: true },
 ];
-const WRAP: Choice[] = [
-    { value: 'none', label: 'None' },
-    { value: 'outline', label: 'Around its outline' },
-    { value: 'bounds', label: 'Around its box' },
-    { value: 'jump', label: 'Jump over it' },
-    { value: 'jump-column', label: 'Jump to next column' },
-];
-const SIDE: Choice[] = [
-    { value: 'largest', label: 'Largest side' },
-    { value: 'both', label: 'Both sides' },
-    ...titled(['left', 'right', 'inside', 'outside']),
-];
-
 /** X and Y, width and height, two to a row. */
 function positionRows(b: Rows) {
     const at = (name: 'x' | 'y' | 'width' | 'height', spec: Spec) =>
@@ -142,29 +130,6 @@ function printRows(b: Rows) {
     });
     b.bound.push({ field: cmyk, show: (f) => ({ value: f.cmyk }) });
     return [cmyk.element];
-}
-
-/** How text wraps it: the wrap, its gap and its side. */
-function wrapRows(b: Rows) {
-    return [
-        option(
-            b,
-            'wrap',
-            { label: 'Wrap', test: 'graphic.wrap' },
-            (f) => WRAP.map((w) => ({ ...w, disabled: w.value === 'outline' && f.line })),
-            (f) => ({ value: f.wrap }),
-        ),
-        points(
-            b,
-            { label: 'Gap', test: 'graphic.wrap-gap' },
-            (f) => ({ value: f.wrapGap, title: f.wrapGapEdges ? 'Written by edge in Source' : '' }),
-            (value, field) => b.write('wrap-gap', field, value),
-        ),
-        option(b, 'wrap-side', { label: 'Side', test: 'graphic.wrap-side' }, SIDE, (f) => ({
-            value: f.wrapSide,
-            off: f.wrap !== 'bounds' && f.wrap !== 'outline',
-        })),
-    ];
 }
 
 /** Its sections in order; returns the box's, which shows only for a shape with a box. */

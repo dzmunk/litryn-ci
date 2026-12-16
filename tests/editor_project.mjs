@@ -1133,6 +1133,9 @@ if (!process.argv.includes('--profile-inventory')) {
     assert(!session.disconnected);
     // A library read (Repair image…, Dependencies) waits out a render however long it runs:
     // it once polled 200 times 25 ms and refused a press made during a slow render.
+    // This fake render consumes the scheduled render from the source edit above.
+    session.renderSchedule.consume();
+    session.wantedRender = false;
     session.current = { ...s };
     session.busy = true;
     let reads = 0;
@@ -1148,6 +1151,25 @@ if (!process.argv.includes('--profile-inventory')) {
     session.barrierWaiters.splice(0).forEach((resolve) => resolve());
     assert.equal(Buffer.from(await slowRender).toString(), 'jpeg');
     assert.equal(reads, 1);
+    assert(!session.querying);
+    const copyPath = 'images/copy.jpg';
+    const copy = Buffer.from('jpeg').toString('base64');
+    const seen = [];
+    sessionPorts.post = async (route, body) => {
+        seen.push(route);
+        assert(session.querying);
+        if (route === 'library-state')
+            return { commandSchema: JSON.stringify({ assets: [{ path: copyPath }] }) };
+        assert.equal(route, 'library-read');
+        assert.equal(body.path, copyPath);
+        return { resource: { bytes: copy } };
+    };
+    await session.supplyLibrary(copyPath, copy, 'copy');
+    await assert.rejects(
+        session.supplyLibrary(copyPath, Buffer.from('other').toString('base64'), 'copy'),
+        /different file/,
+    );
+    assert.deepEqual(seen, ['library-state', 'library-read', 'library-state', 'library-read']);
     assert(!session.querying);
     console.log(
         'session recovery inventory ownership, existing-query ordering, failure and obsolete completion, library reads after a slow render PASS',

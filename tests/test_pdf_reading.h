@@ -2930,6 +2930,45 @@ static bool math_glue_evidence(void)
     return true;
 }
 
+/* A page drawing has no line from which to inherit a Figure. Its placement owns its
+ * text even when the file is used several times, or the document has no story at all. */
+static bool page_image_tags(void)
+{
+    static const char page[] =
+        "\\document(layers:[art,notes],default-layer:art,non-printing:notes)\n"
+        "\\page(p,width:6in,height:9in){"
+        "\\image(\"resources/river.png\",x:1in,y:1in,width:2in,alt:\"Quay\")"
+        "\\image(\"resources/river.png\",x:1in,y:1in,width:2in,alt:\"\")"
+        "\\image(\"resources/river.png\",x:1in,y:1in,width:2in)"
+        "\\group(opacity:0%){\\image(\"resources/river.png\",alt:\"Invisible\")}"
+        "\\image(\"resources/river.png\",width:2in,layer:notes,alt:\"Proof\")}\n"
+        "\\page(q,width:6in,height:7in){"
+        "\\image(\"resources/river.png\",x:1in,y:1in,width:2in,alt:\"Again\")}\n";
+    bytes pdf = {0};
+    CHECK(output_of(page, "page-photo", ".pdf", "", &pdf));
+    CHECK(count(&pdf, "/S /Figure") == 2 && count(&pdf, "/Figure << /MCID") == 2);
+    CHECK(count(&pdf, "/Alt <FEFF0041006700610069006E>") == 1);
+    CHECK(count(&pdf, "/O /Layout /BBox [72 342 216 432 ]") == 1);
+    CHECK(count(&pdf, "/Alt <FEFF0051007500610079>") == 1);
+    CHECK(count(&pdf, "/O /Layout /BBox [72 486 216 576 ]") == 1);
+    bytes_free(&pdf);
+    static const char mixed[] =
+        "\\story(t,through:[a]){A river.}\n"
+        "\\page(p,width:6in,height:9in){\\frame(a,width:4in,height:1in)"
+        "\\group(x:1in,y:1in,opacity:50%){"
+        "\\image(\"resources/river.png\",x:1in,y:1in,width:2in,alt:\"Ø\")}"
+        "\\image(\"resources/compass.svg\",x:4in,y:5in,width:1in,alt:\"North\")}\n";
+    CHECK(output_of(mixed, "page-photo-mixed", ".pdf", "", &pdf));
+    CHECK(count(&pdf, "/S /Figure") == 2 && count(&pdf, "/S /P ") == 1);
+    CHECK(count(&pdf, "/Alt <FEFF00D8>") == 1 &&
+          count(&pdf, "/Alt <FEFF004E006F007200740068>") == 1);
+    CHECK(count(&pdf, "/O /Layout /BBox [144 414 288 504 ]") == 1);
+    CHECK(count(&pdf, "/Stm ") && count(&pdf, "/StructParents ") >= 2);
+    bytes_free(&pdf);
+    puts("PASS page pictures keep placement alt text and boxes in PDF, with or without a story");
+    return true;
+}
+
 static bool tagged_edge_evidence(void)
 {
 #define FADED_FIGURE(alt) \

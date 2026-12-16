@@ -39,6 +39,7 @@ Default is what an option is when it is omitted, as lowering reads it. Written a
 
 | Context | Property | Admits | Expected | Inherits | Default | Basis | Refused at | Names |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| image | `alt` | String | a literal String describing this placement on a page or in text. A page description cannot contain U+0000. An empty string marks decoration. A page image with no description is an artifact in tagged PDF. An image inside an artwork definition takes no description | no | absent | — | graph | yes |
 | image | `file` | String | a String, the subject: a relative project path ending in .png, .jpg, .jpeg, .tif, .tiff, .pdf or .svg, leaving neither the project nor a link | no | required | the project | graph | yes |
 | image | `sha256` | String | a String of 64 lowercase hexadecimal digits, checked against the bytes of its file | no | unpinned: the bytes the file holds | — | graph | yes |
 | image | `pdf-page` | whole Scalar | a whole Number from 1: the page of a PDF the image shows, at most its page count; on a PDF only | no | `1` | — | graph | yes |

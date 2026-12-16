@@ -332,7 +332,7 @@ export function decodePublishing(bytes, sourceLength) {
             occurrence = bounded(at + 200, PAGE_NUMBERS);
         if (!columns || generated !== i >= sourceFrames || (generated && sequence === null))
             invalid();
-        // Bit 0 column-balance; bits 8 to 15 its shape (5 and 6 text on a path), 16 to 47 a
+        // Bit 0 column-balance, bit 1 wrap-ignore; bits 8 to 15 its shape (5 and 6 text on a path), 16 to 47 a
         // declared outline's place, 48 a path read backwards, 49 and 50 its path-align, 51 to 53
         // its path-effect, 54 and 55 its vertical-align, 56 to 58 its first-baseline,
         // whose length follows the bounds' start; 59 and 60 its grow (1 down,
@@ -349,7 +349,7 @@ export function decodePublishing(bytes, sourceLength) {
             (((shaping >> 59n) & 3n) !== 0n && (shapeKind !== 0 || generated)) ||
             ((shaping >> 56n) & 7n) > 4n ||
             pathEffect > 4 ||
-            (shaping & 0xffn) > 1n ||
+            (shaping & 0xffn) > 3n ||
             shapeKind > 6 ||
             ((pathBottom || pathAlign || pathEffect) && shapeKind < 5)
         )
@@ -364,6 +364,7 @@ export function decodePublishing(bytes, sourceLength) {
             next: index(at + 16, frames, true),
             columns,
             columnBalance: (shaping & 1n) === 1n,
+            wrapIgnore: (shaping & 2n) !== 0n,
             verticalAlign: ['top', 'center', 'bottom', 'justify'][Number((shaping >> 54n) & 3n)],
             firstBaseline: ['ascent', 'cap-height', 'x-height', 'leading', 'length'][
                 Number((shaping >> 56n) & 7n)
@@ -673,14 +674,17 @@ export function decodePublishing(bytes, sourceLength) {
             ...graphicInk(at),
         });
     }
-    for (let i = 0; i < images; ++i, at += RECORD.publishing_image) {
+    for (let i = 0; i < images; ++i) {
         const name = optionalPlaced(takeName()),
             page = index(at, pages);
         if (name && graphicIds.has(name)) invalid();
         if (name) graphicIds.add(name);
         // At most one of width and height is written; neither is the natural size. An unwritten
         // one is null, and its bytes are zero.
-        const specified = bounded(at + 144, 2);
+        const flags = bounded(at + 144, 0x302);
+        const specified = flags & 0xff;
+        const axes = word(at + 368);
+        if (specified > 2 || (!(flags & 0x100) && axes !== 0n)) invalid();
         const lengths = Array.from({ length: 4 }, (_, j) => {
             if (j < 2 || specified & (j === 2 ? 1 : 2)) {
                 const q = quantity(at + 40 + 24 * j, j < 2);
@@ -705,9 +709,12 @@ export function decodePublishing(bytes, sourceLength) {
             parent,
             window: Array.from({ length: 4 }, (_, j) => quantity(at + 176 + 24 * j, true)),
             placed: Array.from({ length: 4 }, (_, j) => quantity(at + 272 + 24 * j, true)),
+            ...(flags & 0x100 ? { ppi: [Number(axes >> 32n), Number(axes & 0xffffffffn)] } : {}),
             paint: bounded(at + 160, 0xffffffff),
             node: index(at + 168, nodes),
         });
+        at += RECORD.publishing_image;
+        if (flags & 0x200) result.images[i].alt = takeName();
     }
     // The ordered page tree, and each resolved page's flattened paint order.
     const PAGE_KEYS = ['all', 'first', 'rest', 'side'];
@@ -815,7 +822,15 @@ export function decodePublishing(bytes, sourceLength) {
         const kind = NODE_KINDS[bounded(word64(0), NODE_KINDS.length - 1)];
         // Bits 0 to 7 say which effects it has, bits 8 to 12 its blend mode (zero for normal),
         // bits 13 and 14 a shadow and a glow, bit 15 a feather (its length at 776).
-        const flags = bounded(at + 64, 0xffff),
+        // The high bits hold the row of the object's own style plus one.
+        const encoded = word(at + 64);
+        const own = Number(encoded >> 16n);
+        if (
+            own > styles ||
+            (own && (kind === 'text' || (kind === 'instance' && !(encoded & 128n))))
+        )
+            invalid();
+        const flags = Number(encoded & 0xffffn),
             blend = (flags >> 8) & 31;
         if (blend >= BLENDS.length) invalid();
         // A group's shadow or glow, 112 bytes each from 552: paint 0xRRGGBB, offset x and y,
@@ -910,6 +925,7 @@ export function decodePublishing(bytes, sourceLength) {
             return word(base + 8) === 0n ? null : quantity(base, signed);
         };
         result.nodes.push({
+            ...(own ? { ownStyle: own - 1 } : {}),
             id: optionalId(name),
             kind,
             effects: {

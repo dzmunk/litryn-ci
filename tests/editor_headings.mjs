@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import {
     headingStepChanges,
     elementStyleChanges,
-    objectStyleChanges,
     enclosingHeader,
 } from '../apps/editor/src/edits/heading_source.ts';
 import { emptyKind } from '../apps/editor/src/edits/vocabulary_source.ts';
@@ -93,41 +92,6 @@ for (const [text, find, style, expected] of [
     assert.equal(apply(text, elementStyleChanges(text, at, at, style)), expected);
 }
 console.log("PASS a list's, an item's and a figure's own style at the header caret");
-
-// An object's own style, in its call's options however they are written.
-for (const [text, style, expected] of [
-    ['\\rectangle(x: 1in, y: 1in)', 'boxed', '\\rectangle(x: 1in, y: 1in, style: boxed)'],
-    [
-        '\\frame(note, x: 1in,\n  stroke: (paint: ink, width: 1pt)){T}',
-        'boxed',
-        '\\frame(note, x: 1in,\n  stroke: (paint: ink, width: 1pt), style: boxed){T}',
-    ],
-    ['\\group(style: old, opacity: 50%){\\a}', '', '\\group(opacity: 50%){\\a}'],
-    [
-        '\\group(opacity: 50%,\n  style: old){\\a}',
-        'lifted',
-        '\\group(opacity: 50%,\n  style: lifted){\\a}',
-    ],
-    ['\\group{\\a}', 'lifted', '\\group(style: lifted){\\a}'],
-    ['\\image("a(1).png", width: 1in)', 'x', '\\image("a(1).png", width: 1in, style: x)'],
-    // An artwork's use, bare and beside its inputs.
-    ['\\badge', 'clear', '\\badge(style: clear)'],
-    [
-        '\\badge(x: 1in, c: (r: 1, g: 2, b: 3))',
-        'clear',
-        '\\badge(x: 1in, c: (r: 1, g: 2, b: 3), style: clear)',
-    ],
-])
-    assert.equal(apply(text, objectStyleChanges(text, 0, style)), expected);
-assert.throws(() => objectStyleChanges('\\group(opacity: 50% -- half\n){\\a}', 0, 's'));
-// A style's name follows the name rule (LANGUAGE §12, "Tokens"): `_` is no name character.
-for (const style of ['my_box', '_box', 'box-', '#1'])
-    assert.throws(() => objectStyleChanges('\\rectangle(x: 1in)', 0, style));
-assert.equal(
-    apply('\\rectangle(x: 1in)', objectStyleChanges('\\rectangle(x: 1in)', 0, 'house.box-2')),
-    '\\rectangle(x: 1in, style: house.box-2)',
-);
-console.log("PASS an object's own style in its call's options");
 
 // Promote and Demote step the heading's level by one, at the caret in its text or header; level 1
 // is unwritten, and the ends, a level that is not a number and a caret off a heading refuse.

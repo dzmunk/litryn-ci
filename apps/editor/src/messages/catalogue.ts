@@ -136,8 +136,6 @@ export const MESSAGES = Object.freeze({
     "edits.none-or-colour": "Enter none or a colour name.",
     "edits.not-a-length": "Not a length: {typed}",
     "edits.numbering-choice": "Numbering is arabic, roman, upper-roman, alpha, upper-alpha, symbols or none, or a format holding {n}, as ({n}).",
-    "edits.object-not-written": "Select an object written in this document to choose its style.",
-    "edits.object-style-comment": "This object's settings hold a comment, so its style is chosen in Source.",
     "edits.paragraph-style-only": "This is set in the paragraph's style: choose Edit Style.",
     "edits.path-size": "A path takes its size from its segments, which are edited in Source.",
     "edits.percentage": "Enter a percentage from {range}, to {decimals} decimal places.",
@@ -464,6 +462,7 @@ export const MESSAGES = Object.freeze({
     "session.bound-refused": "{field} as {value}: {problem}.",
     "session.change-refused": "This change cannot be made here.",
     "session.change-refused-because": "This change cannot be made: {problem}.",
+    "session.copy-occupied": "A different file already occupies {path}. The copy was not saved.",
     "session.engine-refused": "This copy of the editor is damaged or incomplete, so it cannot start. Reload the page to fetch it again.",
     "session.export-refused": "Nothing was exported: fix what Preflight lists first.",
     "session.field-emptied-refused": "{field} cannot be left out: {problem}.",
@@ -645,8 +644,6 @@ export interface MessageValues {
     "edits.none-or-colour": {};
     "edits.not-a-length": { "typed": string | number };
     "edits.numbering-choice": { "n": string | number };
-    "edits.object-not-written": {};
-    "edits.object-style-comment": {};
     "edits.paragraph-style-only": {};
     "edits.path-size": {};
     "edits.percentage": { "decimals": string | number; "range": string | number };
@@ -973,6 +970,7 @@ export interface MessageValues {
     "session.bound-refused": { "field": string | number; "problem": string | number; "value": string | number };
     "session.change-refused": {};
     "session.change-refused-because": { "problem": string | number };
+    "session.copy-occupied": { "path": string | number };
     "session.engine-refused": {};
     "session.export-refused": {};
     "session.field-emptied-refused": { "field": string | number; "problem": string | number };

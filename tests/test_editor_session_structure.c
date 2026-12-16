@@ -16,6 +16,9 @@ static bool enter_at_paragraph_edge_caret(void)
         bool end;
     } rows[] = {
         {EC_HEAD "Hello}\n", "Hello", EC_HEAD "\\blankline\n\nXHello}\n", false},
+        {EC_HEAD "Oars and\\footnote{Wet.} rope.}\n", "Oars",
+         EC_HEAD "\\blankline\n\nXOars and\\footnote{Wet.} rope.}\n", false},
+        {EC_HEAD "Hi\\footnote{N}}\n", "Hi", EC_HEAD "\\blankline\n\nXHi\\footnote{N}}\n", false},
         {EC_HEAD "A\n\nHello}\n", "Hello", EC_HEAD "A\n\n\\blankline\n\nXHello}\n", false},
         {EC_HEAD "A\n\n\\block(b){Hello}}\n", "Hello",
          EC_HEAD "A\n\n\\block(b){\\blankline\n\nXHello}}\n", false},

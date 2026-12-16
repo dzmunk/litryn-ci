@@ -1,12 +1,12 @@
 // Prose scripts in the running editor, through visible UI and real input only (LANGUAGE §12).
-// A story typed in Source has an H2O and an m2. The 2 of H2O selected in Source, Ctrl/Cmd+, makes
-// it a subscript; the last 2 selected, Edit → Superscript makes it a superscript, each in one
-// Undo step. Edit → Subscript on that superscript's text nests a subscript in it; Undo. A 4
-// typed on the page just after the subscript's 2 joins the subscript. Edit → Superscript on the
+// A story typed in Source has an H2O and an m2. The 2 of H2O selected in Source, Ctrl/Cmd+= makes
+// it a subscript; the last 2 selected, Type → Superscript makes it a superscript, each in one
+// Undo step. Type → Subscript on that superscript's text nests a subscript in it; Undo. A 4
+// typed on the page just after the subscript's 2 joins the subscript. Type → Superscript on the
 // superscript's text removes it, and Undo brings it back. Every step checks the exact source
-// bytes. A word selected on the page takes Edit → Superscript too. Then a Lua command call shows
+// bytes. A word selected on the page takes Type → Superscript too. Then a Lua command call shows
 // as a Needs trust block before trust, runs once trusted, asks again after a Lua edit, and runs
-// again after Undo. (Ctrl/Cmd+. is not pressed here: the Chrome driver sends '.' as virtual key 46, Delete.)
+// again after Undo.
 // argv: worker, browser.
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
@@ -86,15 +86,15 @@ try {
         await until(inStory('Water is H2O and m2.'));
         console.log(`PASS ${stage}`);
 
-        stage = 'Ctrl/Cmd+, makes the 2 of H2O a subscript, one Undo step';
+        stage = 'Ctrl/Cmd+= makes the 2 of H2O a subscript, one Undo step';
         let cursor = app.snapshot().cursor;
         await selectInSource('Water is H'.length, 1);
-        await b.key(',', ['Control']);
+        await b.key('=', ['Control']);
         await until(inStory('Water is H_{2}O and m2.'));
         check(app.snapshot().cursor === cursor + 1, 'one history step');
         console.log(`PASS ${stage}`);
 
-        stage = 'Edit → Superscript makes the last 2 a superscript';
+        stage = 'Type → Superscript makes the last 2 a superscript';
         cursor = app.snapshot().cursor;
         await selectInSource('Water is H_{2}O and m'.length, 1);
         await menu('superscript');
@@ -102,7 +102,7 @@ try {
         check(app.snapshot().cursor === cursor + 1, 'one history step');
         console.log(`PASS ${stage}`);
 
-        stage = 'Edit → Subscript inside the superscript nests one; Undo';
+        stage = 'Type → Subscript inside the superscript nests one; Undo';
         cursor = app.snapshot().cursor;
         await selectInSource('Water is H_{2}O and m^{'.length, 1);
         await menu('subscript');
@@ -121,13 +121,13 @@ try {
         await until(inStory('Water is H_{24}O and m^{2}.'));
         console.log(`PASS ${stage}`);
 
-        stage = 'Edit → Superscript removes the superscript; Undo restores it';
+        stage = 'Type → Superscript removes the superscript; Undo restores it';
         await selectInSource('Water is H_{24}O and m^{'.length, 1);
         await menu('superscript');
         await until(inStory('Water is H_{24}O and m2.'));
         await click(hook('edit.undo'));
         await until(inStory('Water is H_{24}O and m^{2}.'));
-        stage = 'a word selected on the page, Edit → Superscript';
+        stage = 'a word selected on the page, Type → Superscript';
         // Display text "Water is H24O and m2.": Water is 0 to 5.
         await b.drag(await edge(0, false), await edge(5, true));
         await b.wait(() =>
@@ -202,7 +202,7 @@ try {
         );
         console.log(
             'PASS prose scripts: subscript and superscript made and removed from the keyboard and ' +
-                'the Edit menu, nested inside the other kind, typed into on the page',
+                'the Type menu, nested inside the other kind, typed into on the page',
         );
     });
 } catch (error) {

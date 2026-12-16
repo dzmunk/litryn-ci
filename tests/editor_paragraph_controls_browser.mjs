@@ -163,6 +163,18 @@ try {
             /Body/,
         );
         assert.equal(await origin('hyphenate'), 'From the style Body');
+        stage = 'relative leading at the page caret';
+        await click(hook('menu.type'));
+        await click(hook('type.one-half'));
+        const spaced = source.replace('\\block(Body', '\\block(Body,leading:1.8em');
+        await b.wait(async () => (await state()).projection === spaced);
+        await ready();
+        await b.wait(() => b.evaluate(shown));
+        assert.equal(await origin('leading'), 'Written on this paragraph');
+        await click(hook('edit.undo'));
+        await b.wait(async () => (await state()).projection === source);
+        await ready();
+        await first();
         stage = 'local-off';
         const before = await state();
         assert(before.usage.automaticBreaks > 0);

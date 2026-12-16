@@ -1677,6 +1677,20 @@ static litryn_result pdf_graphic(writer *w, const litryn_text_svg_graphic *g, si
                                 !pdf_scope_hidden(w, w->line_scope[g->before_line])
                             ? w->structure->line_tags[g->before_line]
                             : SIZE_MAX;
+    if (g->page_picture && !w->mask_depth && !pdf_scope_hidden(w, w->scope_parent[index]))
+    {
+        const litryn_text_svg_structure *q = w->structure;
+        if (!q || g->page_picture > q->page_pictures || q->page_pictures > q->tag_count)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        figure_tag = q->tag_count - q->page_pictures + (g->page_picture - 1);
+        const litryn_text_svg_tag *tag = &q->tags[figure_tag];
+        if (!tag->page_box || tag->line != g->page || tag->role != LITRYN_TEXT_SVG_ROLE_FIGURE)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
     if (figure_tag != SIZE_MAX && g->in_text && !w->order[g->before_line].repeated)
     {
         /* An object in its line with alternative text: its own Figure, as its U+FFFC is. */
@@ -2372,6 +2386,10 @@ static litryn_result pdf_plan(writer *w, const litryn_text_display_view *v)
                 w->scope_parent[next] = depth ? stack[depth - 1] : SIZE_MAX;
                 stack[depth++] = next;
             }
+            else if (g->page_picture)
+            {
+                w->scope_parent[next] = depth ? stack[depth - 1] : SIZE_MAX;
+            }
             else if (g->op == LITRYN_TEXT_SVG_CLOSE)
             {
                 if (!depth)
@@ -2494,7 +2512,8 @@ static litryn_result pdf_plan_links(writer *w, const litryn_text_display_view *v
                                (void **)&w->page_fragments));
             for (size_t g = 0; g < w->graphic_count; ++g)
             {
-                sequences += w->graphics[g].op == LITRYN_TEXT_SVG_PAINT && w->graphics[g].figure;
+                sequences += w->graphics[g].op == LITRYN_TEXT_SVG_PAINT &&
+                             (w->graphics[g].figure || w->graphics[g].page_picture);
             }
             const size_t tags = w->structure ? w->structure->tag_count : 0;
             TRY(pdf_plan_array(w, 8, sequences, sizeof(pdf_item), _Alignof(pdf_item),
@@ -2911,7 +2930,17 @@ static litryn_result pdf_structure_objects(writer *w, const litryn_text_display_
             for (size_t k = 0; k < 4; ++k)
             {
                 double at[2];
-                pdf_user_point(w, v, tag->line, corners[k][0], corners[k][1], at);
+                if (tag->page_box)
+                {
+                    /* The page image already carries its world transform. */
+                    const litryn_page_box *page = &v->page_boxes[tag->line];
+                    at[0] = corners[k][0] * 72;
+                    at[1] = ((double)page->paper_height / 4294967296.0 - corners[k][1]) * 72;
+                }
+                else
+                {
+                    pdf_user_point(w, v, tag->line, corners[k][0], corners[k][1], at);
+                }
                 box[0] = !k || at[0] < box[0] ? at[0] : box[0];
                 box[1] = !k || at[1] < box[1] ? at[1] : box[1];
                 box[2] = !k || at[0] > box[2] ? at[0] : box[2];

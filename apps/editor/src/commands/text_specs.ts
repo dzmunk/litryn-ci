@@ -1,10 +1,12 @@
 // The text commands: formats and inserts at the caret, in the page or the source pane (the
 // keyboard map of the workspace design, Word and Google Docs keys first).
-import { WRAPPERS } from '../../host/protocol_constants.mjs';
+import { ALIGNMENTS, WRAPPERS } from '../../host/protocol_constants.mjs';
 import { say } from '../messages/say';
 import { loadPart } from '../state/code_parts';
 import type { EditorState, FormatFact } from '../state/slices';
 import { guarded } from './document_commands';
+import { setParagraph } from './paragraph_commands';
+import { refused } from './property_commands';
 import type { Availability, CommandContext, CommandSpec } from './registry';
 import { pickReference } from './reference_commands';
 import {
@@ -121,18 +123,65 @@ const insert = atCaret(true);
 /** Makes the paragraph, text or cell already there into something else. */
 const turnInto = atCaret(false);
 
+/** Keyboard and Type use the same paragraph target and checks as Properties. */
+function paragraphPreset(
+    label: string,
+    key: string,
+    field: 'align' | 'leading',
+    value: string,
+    spec: { menuTest: string } | { id: string },
+): CommandSpec {
+    return {
+        id: 'menuTest' in spec ? spec.menuTest : spec.id,
+        ...spec,
+        label,
+        keys: [key],
+        scope: 'text',
+        shows: false,
+        turn: 'waits',
+        available: (state) =>
+            state.selection.subject.kind === 'text' ||
+            say('text.insert-needs-caret', {
+                made: field === 'leading' ? 'set line spacing' : 'align paragraphs',
+            }),
+        async run(context) {
+            const document = context.services.session.current?.document;
+            if (!document) return refused(say('editor.no-document'));
+            const outcome = await setParagraph(context, { document, field, value });
+            if (outcome.kind === 'refused') context.notify(outcome.reason);
+            return outcome;
+        },
+    };
+}
+
+function align(label: string, key: string, name: 'start' | 'center' | 'end' | 'justify') {
+    return paragraphPreset(label, key, 'align', String(ALIGNMENTS.indexOf(name)), {
+        id: 'type.align-' + name,
+    });
+}
+
 export const textSpecs: readonly CommandSpec[] = [
+    align('Align to Start', 'Ctrl+L', 'start'),
+    align('Centre', 'Ctrl+E', 'center'),
+    align('Align to End', 'Ctrl+R', 'end'),
+    align('Justify', 'Ctrl+J', 'justify'),
+    // One line is the default 1.2em, relative to each paragraph's own type size.
+    paragraphPreset('Single Spacing', 'Ctrl+1', 'leading', '1.2em', { menuTest: 'type.single' }),
+    paragraphPreset('1.5 Line Spacing', 'Ctrl+5', 'leading', '1.8em', {
+        menuTest: 'type.one-half',
+    }),
+    paragraphPreset('Double Spacing', 'Ctrl+2', 'leading', '2.4em', { menuTest: 'type.double' }),
     format('format.strong', 'Strong', ['Ctrl+B'], 'strong'),
     format('format.emphasis', 'Emphasis', ['Ctrl+I'], 'emphasis'),
     format('format.underline', 'Underline', ['Ctrl+U'], 'underline'),
     format('format.strike', 'Strike', ['Alt+Shift+5', 'Ctrl+Shift+X'], 'strike'),
     turnInto('format.superscript', 'superscript', 'Superscript', {
         menuTest: 'menu.superscript',
-        keys: ['Ctrl+.'],
+        keys: ['Ctrl+Shift+='],
     }),
     turnInto('format.subscript', 'subscript', 'Subscript', {
         menuTest: 'menu.subscript',
-        keys: ['Ctrl+,'],
+        keys: ['Ctrl+='],
     }),
     turnInto('table.cell-rotation', 'cell-rotation', 'Turn Table Cell…', {
         menuTest: 'menu.cell-rotation',
