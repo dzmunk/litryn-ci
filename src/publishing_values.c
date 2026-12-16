@@ -2274,18 +2274,19 @@ litryn_result litryn_publish_frame_id(collector *c, litryn_authored_handle subje
 }
 
 /* A frame's own paint (LANGUAGE §5): `fill:`, `stroke:` and `corner:` (given in that order),
- * read as a drawn rectangle's, then what a library's style gives (library, as
+ * read as a drawn rectangle's, then what a library's style gives (from, as
  * litryn_publish_object_style found it; NULL for none), into a row of the frame paints; *out is one
  * more than that row, or zero when none of the three is given. Its box is its frame's, wherever
  * that is resolved. */
 litryn_result litryn_publish_frame_paint(collector *c, litryn_authored_handle h,
                                          const litryn_authored_handle given[3],
-                                         const size_t library[3], size_t node, size_t *out)
+                                         const litryn_publishing_style_paint *from, size_t node,
+                                         size_t *out)
 {
     *out = 0;
     if (!litryn_authored_handle_is_valid(given[0]) && !litryn_authored_handle_is_valid(given[1]) &&
         !litryn_authored_handle_is_valid(given[2]) &&
-        (!library || !(library[0] | library[1] | library[2])))
+        (!from || !(from->library[0] | from->library[1] | from->library[2])))
     {
         return LITRYN_OK;
     }
@@ -2310,9 +2311,9 @@ litryn_result litryn_publish_frame_paint(collector *c, litryn_authored_handle h,
     {
         TRY(litryn_publish_corner_field(c, given[2], &parts.corner));
     }
-    if (library)
+    if (from)
     {
-        TRY(litryn_publish_library_paint(c, h, library, true, &g, &parts));
+        TRY(litryn_publish_library_paint(c, h, from, true, &g, &parts));
     }
     TRY(litryn_publish_declaration_origins(c, h, &g.whole, &g.declaration));
     TRY(litryn_publish_part_rows(c->model, &parts, &g));
@@ -2446,8 +2447,9 @@ litryn_result litryn_publish_furniture_record(collector *c, litryn_authored_hand
     const litryn_authored_origin spelled = c->report.origin;
     TRY(litryn_publish_fields(c, h, names, 21, 0, v));
     litryn_u64 styled = 0;
-    size_t library[3], objects[21];
-    TRY(litryn_publish_object_style(c, h, "frame", names, 21, 6, v, &styled, library, objects));
+    litryn_publishing_style_paint from;
+    size_t objects[21];
+    TRY(litryn_publish_object_style(c, h, "frame", names, 21, 6, v, &styled, &from, objects));
     /* An artwork's frame is composed afresh for each place it is used: it is not auto-sized, so
      * `grow` and an omitted width or height refuse. */
     if (litryn_authored_handle_is_valid(v[18]))
@@ -2539,7 +2541,7 @@ litryn_result litryn_publish_furniture_record(collector *c, litryn_authored_hand
         TRY(litryn_publish_qualified_symbol(c, v[19], &style));
     }
     /* Its node is the next one: its text is read before its row is added. */
-    TRY(litryn_publish_frame_paint(c, h, v + 8, library, c->model->nodes.length, &item.paint_box));
+    TRY(litryn_publish_frame_paint(c, h, v + 8, &from, c->model->nodes.length, &item.paint_box));
     if (styled && item.paint_box)
     {
         /* What its style gives is the style's: an editor writes the frame's own option. */

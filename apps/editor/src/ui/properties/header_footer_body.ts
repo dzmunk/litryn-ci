@@ -159,11 +159,7 @@ type Controls = {
 function showSection(state: Section, { section, choose, first, sides, fields }: Controls) {
     const owners = state.facts?.owners ?? [];
     state.target = Math.min(state.target, Math.max(owners.length - 1, 0));
-    choose.control.replaceChildren(
-        ...owners.map((o, i) =>
-            Object.assign(make('option', undefined, o.name), { value: `${i}` }),
-        ),
-    );
+    choose.setChoices(owners.map((owner, i) => ({ value: String(i), label: owner.name })));
     choose.control.value = String(state.target);
     const now = state.owner();
     section.hidden = !now;

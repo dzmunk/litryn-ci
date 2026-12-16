@@ -1,4 +1,4 @@
-// Pages as Properties names and writes them: a page producer's display name, its decorations,
+// Pages as Properties names and writes them: a page producer's display name,
 // the named paper a size is, and exact lengths spelled in a unit (LANGUAGE §5, §7). Pure: no DOM,
 // no session.
 import { say } from '../messages/say';
@@ -14,37 +14,6 @@ export function producerName(graph: PublishingState, id: string) {
         return index < 0 ? 'Page' : `Page ${index + 1}`;
     }
     return id;
-}
-
-/** What decorates a page: itself when declared, else the flow that generated it. */
-export function decorationOwnerOf(graph: PublishingState, pageId: string) {
-    const page = graph.pages.find((row) => row.id === pageId);
-    return !page ? '' : page.flow === null ? page.id : graph.flows[page.flow].id;
-}
-
-/** A declared page's or a flow's decorations, artwork names in paint order: its top-level
- * instance nodes with no id of their own, other than its headers and footers (`@headerN`,
- * `@footerN`, which `header:` and `footer:` write). Null when they are by page (`first:`,
- * `rest:`): those are edited in source. */
-export function decorationsOf(graph: PublishingState | null, ownerId: string): string[] | null {
-    if (!graph || graph.outcome !== 0) return [];
-    const owner = graph.owners.findIndex(
-        (row) => (row.kind === 'page' || row.kind === 'flow') && row.id === ownerId,
-    );
-    if (owner < 0) return [];
-    const margin = (artwork: number | undefined) =>
-        artwork !== undefined &&
-        /^@(?:header|footer)[1-9][0-9]*$/.test(graph.owners[artwork]?.id ?? '');
-    const rows = graph.nodes.filter(
-        (node) =>
-            node.owner === owner &&
-            node.kind === 'instance' &&
-            !node.id &&
-            node.depth === 0 &&
-            !margin(node.artwork),
-    );
-    if (rows.some((node) => node.on !== 'all')) return null;
-    return rows.map((node) => (node.artwork === undefined ? '' : graph.owners[node.artwork].id));
 }
 
 /** The exact width and height of each named paper `size:` takes, in the wire's order 1 to 8

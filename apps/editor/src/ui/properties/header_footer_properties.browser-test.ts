@@ -84,14 +84,22 @@ test('the document’s header and a paginate’s footer by page, each written as
     const properties = createHeaderFooterProperties(ui);
     root.append(properties.root);
     await opened(root);
-    const owner = root.querySelector<HTMLSelectElement>(
-        '[data-test="header-footer.owner"] select',
+    const owner = root.querySelector<HTMLButtonElement>(
+        '[data-test="header-footer.owner"] [role="combobox"]',
     )!;
+    assert.equal(owner.textContent, 'Document', 'the current owner');
+    owner.click();
+    const items = [
+        ...root.querySelectorAll<HTMLElement>(
+            '[data-test="header-footer.owner"] [role="menuitemcheckbox"]',
+        ),
+    ];
     same(
-        [...owner.options].map((o) => o.textContent),
+        items.map((o) => o.textContent),
         ['Document', 'guide'],
         'the document, then the page’s paginate',
     );
+    items[0]!.click();
     assert.equal(input(root, 'header', 0).value, 'Book', 'the document’s header');
     commit(input(root, 'footer', 0), '\\page-number');
     await settle();
@@ -103,9 +111,12 @@ test('the document’s header and a paginate’s footer by page, each written as
             slots: [{ text: '\\page-number' }, null, null, null, null],
         },
     });
-    owner.value = '1';
-    owner.dispatchEvent(new Event('change'));
+    owner.click();
+    root.querySelectorAll<HTMLElement>(
+        '[data-test="header-footer.owner"] [role="menuitemcheckbox"]',
+    )[1]!.click();
     await settle();
+    assert.equal(owner.textContent, 'guide', 'the selected owner');
     // The paginate's footer is by page: none on its first, its text on the rest.
     assert.ok(input(root, 'footer', 0).closest<HTMLElement>('.kit-field')!.hidden, 'no whole row');
     assert.equal(input(root, 'footer', 1).value, '', 'first page: none');
@@ -126,8 +137,8 @@ test('Different first page splits a value inherited, and Insert takes the field 
     const properties = createHeaderFooterProperties(ui);
     root.append(properties.root);
     await opened(root);
-    const owner = root.querySelector<HTMLSelectElement>(
-        '[data-test="header-footer.owner"] select',
+    const owner = root.querySelector<HTMLButtonElement>(
+        '[data-test="header-footer.owner"] [role="combobox"]',
     )!;
     root.querySelector<HTMLButtonElement>('[data-test="header-footer.first-page"]')!.click();
     await settle();
@@ -136,9 +147,12 @@ test('Different first page splits a value inherited, and Insert takes the field 
         ran.map((r) => r.arg),
         [{ owner: '', field: 'header', slots: [null, 'none', null, null, { text: 'Book' }] }],
     );
-    owner.value = '1';
-    owner.dispatchEvent(new Event('change'));
+    owner.click();
+    root.querySelectorAll<HTMLElement>(
+        '[data-test="header-footer.owner"] [role="menuitemcheckbox"]',
+    )[1]!.click();
     await settle();
+    assert.equal(owner.textContent, 'guide', 'the selected owner');
     events.emit('edit-margin-text', 'header');
     await settle();
     assert.equal(owner.value, '0', 'the document’s, the header the page shows');

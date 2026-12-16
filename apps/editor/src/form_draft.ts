@@ -55,20 +55,6 @@ export function hasDraft(field: DraftField): boolean {
     return !!last && current(field) !== last.value;
 }
 
-/* A select whose options a render rebuilds: rebuilding resets it to its first option, which
- * writeField would take for the user's draft and keep. keepChoice keeps the value it showed across
- * the rebuild when the new options still offer it. */
-export function keepChoice(
-    select: { value: string; options?: ArrayLike<{ value: string }> },
-    rebuild: () => void,
-): void {
-    const kept = select.value;
-    rebuild();
-    // A field with no option list (a test's stand-in) keeps its value as it is.
-    if (select.options && Array.from(select.options).some((o) => o.value === kept))
-        select.value = kept;
-}
-
 /* Forgets what was written, so the next render replaces these fields (an Apply, a Cancel). */
 export function clearDrafts(fields: Iterable<DraftField>): void {
     for (const field of fields) written.delete(field);
@@ -127,22 +113,4 @@ export function writeRebuilt(
         field.focus?.();
         field.setSelectionRange?.(draft.start, draft.end);
     };
-}
-
-/** Gives `select` the options `entries` (value, label), replacing them only when they differ:
- * a render that offers the same choices touches none. Its value is kept where still offered. */
-export function offer(select: HTMLSelectElement, entries: readonly (readonly [string, string])[]) {
-    const now = Array.from(select.options);
-    if (
-        now.length === entries.length &&
-        now.every((o, i) => o.value === entries[i]![0] && o.textContent === entries[i]![1])
-    )
-        return;
-    keepChoice(select, () =>
-        select.replaceChildren(
-            ...entries.map(([value, label]) =>
-                Object.assign(document.createElement('option'), { value, textContent: label }),
-            ),
-        ),
-    );
 }

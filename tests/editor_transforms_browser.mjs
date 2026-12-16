@@ -158,7 +158,7 @@ try {
             // What the person sees: the messages and the styles Edit Style offers.
             const shown = await b
                 .evaluate(
-                    `({action:document.querySelector(${jsHook('properties.action-error')})?.textContent,notice:document.querySelector(${jsHook('status.notice')})?.textContent,refusal:[...document.querySelectorAll(${jsHook('edit-style.error')})].map(e=>e.textContent).join(''),styles:[...(document.querySelector(${jsHook('edit-style.style', ' select')})?.options??[])].map(o=>o.value)})`,
+                    `({action:document.querySelector(${jsHook('properties.action-error')})?.textContent,notice:document.querySelector(${jsHook('status.notice')})?.textContent,refusal:[...document.querySelectorAll(${jsHook('edit-style.error')})].map(e=>e.textContent).join(''),styles:(document.querySelector(${jsHook('edit-style.style', ' .kit-dropdown__trigger')})?.choices??[]).map(o=>o.value)})`,
                 )
                 .catch((e) => String(e));
             throw Error(

@@ -1526,6 +1526,55 @@ try {
     assert.equal(unnamed.id, '');
     assert.equal(unnamed.shape, 'rectangle');
     const key = `#${unnamed.node}`;
+    // It has no fill, and the default line in black at 1pt as its outline (LANGUAGE §5), neither
+    // written; a fill written takes the outline away, and a stroke's width written keeps it black.
+    const shapeNow = async () => (await post('publishing-state')).publishing.graphics[0];
+    assert.deepEqual([unnamed.fill, unnamed.fillWritten], [{ kind: 'none' }, false]);
+    const outlined = ({ stroke }) => [
+        stroke.paint,
+        stroke.rgb,
+        stroke.paintWritten,
+        stroke.widthWritten,
+    ];
+    const black = { kind: 'named', name: 'black' };
+    assert.deepEqual(outlined(unnamed), [black, [0, 0, 0], false, false]);
+    await command('graphic-paint', { graphic: key, color: 'black' });
+    assert.equal(current.status, 0);
+    let painted = await shapeNow();
+    assert.deepEqual([painted.fill, painted.fillWritten], [black, true]);
+    assert.deepEqual(outlined(painted), [{ kind: 'none' }, [0, 0, 0], false, false]);
+    // No fill again: the source is as drawn and the outline is back; a second None is no change.
+    for (const committed of [true, false]) {
+        await command('graphic-paint', { graphic: key, color: 'none' });
+        assert.deepEqual([current.status, current.committed], [0, committed]);
+        assert.equal(Buffer.from(current.source, 'base64').toString('utf8'), createdText);
+    }
+    const bare = await shapeNow();
+    assert.deepEqual([bare.fill, bare.fillWritten], [{ kind: 'none' }, false]);
+    assert.deepEqual(outlined(bare), [black, [0, 0, 0], false, false]);
+    await command('undo');
+    await command('undo');
+    await command('graphic-line', { graphic: key, part: 'width', value: '2' });
+    assert.equal(current.status, 0);
+    painted = await shapeNow();
+    assert.deepEqual(outlined(painted), [black, [0, 0, 0], false, true]);
+    await command('undo');
+    // The outline is taken away by `stroke: none`, and changed at one edge, keeping the others.
+    for (const [field, value, written] of [
+        [{ field: 'stroke' }, 'none', 'stroke: none'],
+        [
+            { field: 'edge-paint', edge: 'top' },
+            'white',
+            'stroke: (top: white, right: black, bottom: black, left: black)',
+        ],
+    ]) {
+        await command('box-edit', { box: key, ...field, value });
+        assert.equal(current.status, 0);
+        const text = Buffer.from(current.source, 'base64').toString('utf8');
+        assert(text.includes(written), text);
+        await command('undo');
+        assert.equal(current.source, graphicCreated);
+    }
     // A name or an id-like `#N` never creates, and an empty key edits nothing.
     for (const extra of [
         { operation: 'delete', graphicId: key },
