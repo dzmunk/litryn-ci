@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="160" height="80">
+  <!-- An original Litryn test drawing: gradients onto native ones. -->
+  <defs>
+    <linearGradient id="dawn">
+      <stop offset="0" stop-color="#1b3b6f"/>
+      <stop offset="60%" stop-color="#e07a5f"/>
+      <stop offset="1" style="stop-color: #f2cc8f"/>
+    </linearGradient>
+    <linearGradient id="slant" xlink:href="#dawn" gradientUnits="userSpaceOnUse" x1="80" y1="0"
+      x2="120" y2="0" gradientTransform="rotate(30 100 40)"/>
+    <radialGradient id="sun" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#fff6b0"/>
+      <stop offset="1" stop-color="#f4a261"/>
+    </radialGradient>
+    <linearGradient id="flat"><stop offset="0.5" stop-color="#3a7"/></linearGradient>
+  </defs>
+  <rect x="4" y="4" width="70" height="40" fill="url(#dawn)"/>
+  <rect x="80" y="4" width="76" height="72" fill="url(#slant)"/>
+  <circle cx="30" cy="60" r="16" fill="url(#sun)"/>
+  <rect x="50" y="50" width="20" height="26" fill="url(#flat)"/>
+  <path d="M0 0h10v10z" fill="url(#missing) #123456" transform="translate(2 66)"/>
+</svg>
