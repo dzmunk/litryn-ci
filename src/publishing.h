@@ -3608,8 +3608,8 @@ typedef enum litryn_publishing_tree_field
     LITRYN_PUBLISHING_TREE_FIELD_WRAP,
     LITRYN_PUBLISHING_TREE_FIELD_WRAP_GAP,
     LITRYN_PUBLISHING_TREE_FIELD_WRAP_SIDE,
-    /* `skew:` x's angle (LANGUAGE §5) in `ratio[0]`, counter-clockwise degrees below 90 in
-     * magnitude, written as one Angle in place of what is written; `clear` removes it. */
+    /* `skew:` x and y angles (LANGUAGE §5) in `ratio`, counter-clockwise degrees below 90 in
+     * magnitude. A zero y angle writes x alone. `clear` removes the entire field. */
     LITRYN_PUBLISHING_TREE_FIELD_SKEW,
     /* `arrange:` (LANGUAGE §5), `name` row, column or grid: a grid with no count is written
      * `columns: 2` too, and a row or column loses the count; `clear` removes it with its count
@@ -3752,7 +3752,9 @@ litryn_result litryn_publishing_thread(const litryn_publishing *, const litryn_s
 
 typedef struct litryn_publishing_frame_create
 {
-    /* Any length; NULL as empty. An empty `after` inserts at the story's head. */
+    /* NULL as empty. Empty id chooses the first free frameN. Empty story creates an empty
+     * storyN in this same plan and requires empty after. Otherwise an empty after inserts
+     * at the named story's head. */
     const char *id, *page, *story, *after;
     litryn_quantity_length lengths[LITRYN_PUBLISHING_FRAME_LENGTHS];
     unsigned columns;
@@ -3786,15 +3788,6 @@ litryn_result litryn_publishing_frame_properties(const litryn_publishing *, cons
                                                  const char *object, unsigned columns, bool balance,
                                                  char *, size_t, litryn_publishing_frame_plan *);
 
-/* Readable-surface creation. Empty id is mandatory; native allocation chooses
- * a collision-free stable frame name. Empty story also creates a real blankline
- * story in the SAME plan; otherwise thread into that existing source story.
- * No existing name, Content or quota is changed. */
-litryn_result litryn_publishing_create_frame_auto(const litryn_publishing *, const litryn_source *,
-                                                  litryn_source_id, litryn_u64 revision,
-                                                  const litryn_publishing_frame_create *, char *,
-                                                  size_t, litryn_publishing_frame_plan *,
-                                                  bool compact);
 /* Explicitly add a page with no id on the reference page's paper and bleed, written only where
  * they are not what a page takes (the document's paper, else A4, and the document's bleed), with
  * its decorations as written. Local overrides and objects are not duplicated. */

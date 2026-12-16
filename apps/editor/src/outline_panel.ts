@@ -1,6 +1,6 @@
 import { EditorView } from '@codemirror/view';
 import { $ } from './dom';
-import { writeField } from './form_draft';
+import { writeField } from './ui/kit/form_draft';
 import type { ReferenceTarget } from './commands/outline_commands';
 import { elementTarget, storyName } from './protocol';
 import type { EditorPorts } from './editor_ports';

@@ -205,6 +205,29 @@ try {
         await hasRows('c', 't', 'b', 'a');
         assert.deepEqual(await painted(), paint);
 
+        stage = 'Delete applies to the whole selection and Undo restores all its bytes';
+        await pick('a');
+        await b.evaluate(
+            `document.querySelector(${JSON.stringify(row(await key('c')) + ` ${hook('layers.select')}`)}).dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}))`,
+        );
+        const beforeDelete = (await state()).cursor;
+        await click(hook('object.delete'));
+        await hasRows('t', 'b');
+        await ready();
+        assert.equal((await state()).cursor, beforeDelete + 1, 'one step for both rows');
+        await undo(original);
+        await hasRows('c', 't', 'b', 'a');
+        stage = 'Delete on the selected row uses the same command';
+        await pick('a');
+        await b.evaluate(
+            `document.querySelector(${JSON.stringify(row(await key('a')) + ' ' + hook('layers.select'))}).focus()`,
+        );
+        await b.key('Delete');
+        await hasRows('c', 't', 'b');
+        await ready();
+        await undo(original);
+        await hasRows('c', 't', 'b', 'a');
+
         stage = 'noncontiguous Group refuses and changes nothing';
         await pick('a');
         await b.evaluate(
@@ -267,7 +290,7 @@ try {
 
         stage = 'delete a frame keeps its story';
         await pick('t');
-        await click(hook('object.delete-selection'));
+        await click(hook('object.delete'));
         await b.wait(async () => !(await source()).includes('\\frame('));
         assert((await source()).includes('\\story(s,through:[]){Words on the page.}'));
         await ready();
@@ -320,7 +343,7 @@ try {
             ),
         );
         await pick('a');
-        await click(hook('object.delete-selection'));
+        await click(hook('object.delete'));
         await b.wait(() =>
             b.evaluate(
                 `document.querySelector(${jsHook('layers.status')}).textContent.includes('locked')`,

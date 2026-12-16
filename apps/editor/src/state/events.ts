@@ -3,7 +3,7 @@
 // emitter's next step, as the direct calls it replaces did.
 
 import type { PublishingChange } from '../protocol';
-import type { LeftTab } from './slices';
+import type { LeftTab, ObjectSubject } from './slices';
 
 export type DialogName =
     | 'about'
@@ -16,7 +16,7 @@ export type DialogName =
 /** Properties, or a tab of the left panel. */
 type PanelName = LeftTab | 'properties';
 /** A tab of the dock under Properties. */
-type DockTab = 'styles';
+type DockTab = 'styles' | 'properties';
 /** A verb of the Object menu: Layers acts on the selected objects. */
 export type ObjectAction =
     | 'front'
@@ -83,6 +83,7 @@ type EditorEvents = {
     /** Properties' Replace: the picture `key` takes `file`, kept in place (one Undo step). */
     'image-replace': { key: string; document: string; file: File };
     'object-action': Verb<ObjectAction>;
+    'delete-objects': Verb<ObjectSubject>;
     'page-action': Verb<PageAction>;
     /** Find on the page (Ctrl+F while the page holds the keyboard); true opens its Replace row. */
     'open-page-find': boolean;

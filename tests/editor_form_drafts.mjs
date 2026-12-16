@@ -1,9 +1,10 @@
-// Inspector forms keep the user's draft across renders (apps/editor/src/form_draft.ts).
+// Inspector forms keep the user's draft across renders (apps/editor/src/ui/kit/form_draft.ts).
 import assert from 'node:assert/strict';
 import { buildSync } from '../apps/editor/node_modules/esbuild/lib/main.js';
 const built = buildSync({
     stdin: {
-        contents: "export * from './form_draft'; export { keepOptions } from './ui/kit/steady';",
+        contents:
+            "export * from './ui/kit/form_draft'; export { keepOptions } from './ui/kit/steady';",
         resolveDir: 'apps/editor/src',
     },
     bundle: true,

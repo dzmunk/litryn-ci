@@ -1455,7 +1455,6 @@ static bool book_admits(litryn_editor_command_kind kind)
         case LITRYN_EDITOR_FIGURE_SET:
         case LITRYN_EDITOR_GRAPHIC:
         case LITRYN_EDITOR_FRAME_CREATE:
-        case LITRYN_EDITOR_FRAME_AUTO:
         case LITRYN_EDITOR_VALUE_FIX:
         case LITRYN_EDITOR_FONT_ADD:
         case LITRYN_EDITOR_LABEL_RENAME:
@@ -1569,7 +1568,6 @@ static bool book_target_elsewhere(litryn_editor_session *s, const litryn_editor_
         case LITRYN_EDITOR_GRAPHIC:
         case LITRYN_EDITOR_IMAGE:
         case LITRYN_EDITOR_FRAME_CREATE:
-        case LITRYN_EDITOR_FRAME_AUTO:
         case LITRYN_EDITOR_VALUE_FIX:
         case LITRYN_EDITOR_LABEL_RENAME:
         case LITRYN_EDITOR_PAGE_CREATE:
@@ -1678,8 +1676,7 @@ static bool book_target_elsewhere(litryn_editor_session *s, const litryn_editor_
                      named_elsewhere(&v, BOOK_PAGES, g->page_id, strlen(g->page_id));
     }
     /* A new frame's page, the story it threads into and the frame it follows. */
-    if ((c->kind == LITRYN_EDITOR_FRAME_CREATE || c->kind == LITRYN_EDITOR_FRAME_AUTO) &&
-        c->frame_create)
+    if (c->kind == LITRYN_EDITOR_FRAME_CREATE && c->frame_create)
     {
         const litryn_publishing_frame_create *f = c->frame_create;
         elsewhere |= named_elsewhere(&v, BOOK_PAGES, f->page, name_length(f->page)) ||
@@ -1793,7 +1790,6 @@ static bool object_step(unsigned command)
     {
         case LITRYN_EDITOR_FRAME_GEOMETRY:
         case LITRYN_EDITOR_FRAME_CREATE:
-        case LITRYN_EDITOR_FRAME_AUTO:
         case LITRYN_EDITOR_FRAME_PROPERTIES:
         case LITRYN_EDITOR_FRAME_FIT:
         case LITRYN_EDITOR_GRAPHIC:
@@ -2153,8 +2149,8 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
     {
         receipt.status = litryn_editor_session_frame_thread_command(s, c, &receipt.update);
     }
-    else if (c->kind == LITRYN_EDITOR_FRAME_CREATE || c->kind == LITRYN_EDITOR_FRAME_AUTO ||
-             c->kind == LITRYN_EDITOR_PAGE_CREATE || c->kind == LITRYN_EDITOR_FRAME_PROPERTIES)
+    else if (c->kind == LITRYN_EDITOR_FRAME_CREATE || c->kind == LITRYN_EDITOR_PAGE_CREATE ||
+             c->kind == LITRYN_EDITOR_FRAME_PROPERTIES)
     {
         receipt.status = litryn_editor_session_frame_record_command(s, c, &receipt.update);
     }

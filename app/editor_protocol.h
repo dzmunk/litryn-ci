@@ -2,7 +2,7 @@
 #ifndef LITRYN_EDITOR_PROTOCOL_H
 #define LITRYN_EDITOR_PROTOCOL_H
 
-#define LITRYN_APP_VERSION 0x86756231u
+#define LITRYN_APP_VERSION 0x0e4e8abbu
 #define LITRYN_APP_RESPONSE_WORDS 255u
 #define LITRYN_APP_RESPONSE_HEADER 2040u
 #define LITRYN_APP_REQUEST_HEADER 80u
@@ -314,7 +314,6 @@
 #define LITRYN_APP_OP_PREFLIGHT 45u
 #define LITRYN_APP_OP_PROOF_PDF 46u
 #define LITRYN_APP_OP_PROOF_SVG 47u
-#define LITRYN_APP_OP_FRAME_AUTO 48u
 #define LITRYN_APP_OP_PAGE_CREATE 49u
 #define LITRYN_APP_OP_FRAME_PROPERTIES 50u
 #define LITRYN_APP_OP_FLOW_SET 55u
@@ -414,7 +413,104 @@
 #define LITRYN_APP_PARAGRAPH_OPTIONS_COUNTED 4u
 #define LITRYN_APP_PARAGRAPH_OPTIONS_COUNTER 5u
 
-/* Whether operation `operation`'s request may ask for compact declarations. */
+static inline int litryn_app_op_known(unsigned operation)
+{
+    switch (operation)
+    {
+        case 1u:
+        case 2u:
+        case 3u:
+        case 4u:
+        case 5u:
+        case 6u:
+        case 7u:
+        case 8u:
+        case 9u:
+        case 10u:
+        case 11u:
+        case 12u:
+        case 13u:
+        case 14u:
+        case 15u:
+        case 16u:
+        case 17u:
+        case 18u:
+        case 19u:
+        case 23u:
+        case 24u:
+        case 25u:
+        case 26u:
+        case 27u:
+        case 28u:
+        case 30u:
+        case 31u:
+        case 32u:
+        case 33u:
+        case 34u:
+        case 35u:
+        case 36u:
+        case 37u:
+        case 38u:
+        case 40u:
+        case 41u:
+        case 44u:
+        case 45u:
+        case 46u:
+        case 47u:
+        case 49u:
+        case 50u:
+        case 55u:
+        case 56u:
+        case 57u:
+        case 58u:
+        case 59u:
+        case 60u:
+        case 61u:
+        case 70u:
+        case 71u:
+        case 72u:
+        case 73u:
+        case 74u:
+        case 75u:
+        case 76u:
+        case 77u:
+        case 79u:
+        case 80u:
+        case 81u:
+        case 82u:
+        case 83u:
+        case 84u:
+        case 85u:
+        case 86u:
+        case 87u:
+        case 88u:
+        case 89u:
+        case 90u:
+        case 91u:
+        case 92u:
+        case 93u:
+        case 94u:
+        case 95u:
+        case 100u:
+        case 101u:
+        case 108u:
+        case 112u:
+        case 113u:
+        case 114u:
+        case 115u:
+        case 116u:
+        case 117u:
+        case 118u:
+        case 119u:
+        case 120u:
+        case 121u:
+        case 122u:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 static inline int litryn_app_op_formatted(unsigned operation)
 {
     switch (operation)
@@ -422,7 +518,6 @@ static inline int litryn_app_op_formatted(unsigned operation)
         case 28u:
         case 40u:
         case 41u:
-        case 48u:
         case 49u:
         case 55u:
         case 59u:

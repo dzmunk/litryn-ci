@@ -73,7 +73,7 @@ function row(ui: UiContext, r: InTextRow) {
         if (event.key !== 'Backspace' && event.key !== 'Delete') return;
         event.preventDefault();
         event.stopPropagation();
-        if (!event.repeat && pick.isConnected) void ui.commands.run('object.delete-in-text', r.key);
+        if (!event.repeat && pick.isConnected) void ui.commands.run('object.delete', r.key);
     });
     pick.setAttribute('aria-pressed', String(r.selected));
     contextMenu(

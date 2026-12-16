@@ -78,16 +78,35 @@ export const textObjectSpecs: readonly CommandSpec[] = [
         run: async (context, arg) => (await choice()).setInText(context, arg),
     },
     {
-        id: 'object.delete-in-text',
-        label: 'Delete Object in Text',
+        id: 'object.delete',
+        label: 'Delete',
         scope: 'application',
         shows: false,
+        hidden: (state) => !['object', 'in-text'].includes(state.selection.subject.kind),
         run: async (context, arg) => {
+            const subject = context.state().selection.subject;
+            if (arg === undefined && subject.kind === 'object') {
+                return new Promise<Outcome>((resolve) => {
+                    const done = (reason: string) =>
+                        resolve(reason ? refused(reason) : { kind: 'ok' });
+                    if (!context.events.emit('delete-objects', { action: subject, done }))
+                        done(say('editor.no-document'));
+                });
+            }
+            const key =
+                typeof arg === 'string' ? arg : subject.kind === 'in-text' ? subject.key : null;
             const live = context.services.session.current;
-            if (!live?.artifact) return refused(say('editor.still-updating'));
+            if (
+                !key ||
+                !live?.artifact ||
+                (arg === undefined &&
+                    subject.kind === 'in-text' &&
+                    subject.publication !== live.artifact.publication)
+            )
+                return refused(say('editor.still-updating'));
             return (await choice()).deleteInText(
                 context,
-                arg,
+                key,
                 live.document,
                 live.revision,
                 live.artifact.publication,

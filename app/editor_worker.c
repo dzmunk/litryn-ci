@@ -592,15 +592,14 @@ static litryn_result publishing_command(litryn_allocator allocator, litryn_u64 o
         command->decoration_count = count;
         return r;
     }
-    if (op == LITRYN_APP_OP_FRAME_CREATE || op == LITRYN_APP_OP_FRAME_AUTO)
+    if (op == LITRYN_APP_OP_FRAME_CREATE)
     {
         /* Its id, page, story and the frame it follows (none: the head), then six signed
          * lengths and a word: columns in bits 0 to 31, the lengths' typed unit in bits 32 to 39. */
-        const bool automatic = op == LITRYN_APP_OP_FRAME_AUTO;
         const unsigned char *words = NULL;
         const size_t lengths = 24 * LITRYN_PUBLISHING_FRAME_LENGTHS;
-        if (count || !payload_name(p, automatic, &create->id) ||
-            !payload_name(p, false, &create->page) || !payload_name(p, automatic, &create->story) ||
+        if (count || !payload_name(p, true, &create->id) ||
+            !payload_name(p, false, &create->page) || !payload_name(p, true, &create->story) ||
             !payload_name(p, true, &create->after) || !(words = payload_words(p, lengths + 8)) ||
             !payload_done(p))
         {
@@ -1020,16 +1019,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
     litryn_vector_init(&clipboard, allocator, 1, 1);
     litryn_held_text names; /* The names the request carries, for as long as it runs. */
     litryn_held_text_init(&names, allocator);
-    if (version != LITRYN_APP_VERSION || op < LITRYN_APP_OP_OPEN ||
-        (op > LITRYN_APP_OP_FRAME_FIT && op < LITRYN_APP_OP_OUTLINE) ||
-        (op > LITRYN_APP_OP_PARAGRAPH_FIELDS && op != LITRYN_APP_OP_SOURCE_REPLACEMENTS &&
-         op != LITRYN_APP_OP_COMPLETE && op != LITRYN_APP_OP_EMBEDDING_LICENSED &&
-         op != LITRYN_APP_OP_VALUE_GIVEN && op != LITRYN_APP_OP_TABLE_JOIN &&
-         op != LITRYN_APP_OP_USE_PLACE && op != LITRYN_APP_OP_FREE_MOVE &&
-         op != LITRYN_APP_OP_TEXT_OBJECT_SET && op != LITRYN_APP_OP_TEXT_OBJECTS &&
-         op != LITRYN_APP_OP_TEXT_OBJECT_MOVE && op != LITRYN_APP_OP_PARAGRAPH_KIND &&
-         op != LITRYN_APP_OP_TEXT_OBJECT_DELETE && op != LITRYN_APP_OP_MARGIN_TEXT &&
-         op != LITRYN_APP_OP_MARGIN_TYPED) ||
+    if (version != LITRYN_APP_VERSION || op > UINT_MAX || !litryn_app_op_known((unsigned)op) ||
         !id || count > SIZE_MAX || source_format > 1 || (source_format && !can_format) ||
         (typing && op != LITRYN_APP_OP_SOURCE_EDIT && op != LITRYN_APP_OP_VISUAL_EDIT &&
          op != LITRYN_APP_OP_FORMAT_STATE))
@@ -1579,7 +1569,6 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                     : op == LITRYN_APP_OP_TEXT_OBJECT_DELETE ? LITRYN_EDITOR_TEXT_OBJECT_DELETE
                     : op == LITRYN_APP_OP_PARAGRAPH_KIND     ? LITRYN_EDITOR_PARAGRAPH_KIND
                     : op == LITRYN_APP_OP_FRAME_PROPERTIES   ? LITRYN_EDITOR_FRAME_PROPERTIES
-                    : op == LITRYN_APP_OP_FRAME_AUTO         ? LITRYN_EDITOR_FRAME_AUTO
                     : op == LITRYN_APP_OP_PAGE_CREATE        ? LITRYN_EDITOR_PAGE_CREATE
                     : op == LITRYN_APP_OP_FRAME_CREATE       ? LITRYN_EDITOR_FRAME_CREATE
                     : op == LITRYN_APP_OP_PARAGRAPH_STYLE    ? LITRYN_EDITOR_PARAGRAPH_STYLE
@@ -1617,8 +1606,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         }
         else if ((op >= LITRYN_APP_OP_FRAME_GEOMETRY && op <= LITRYN_APP_OP_FRAME_CREATE) ||
                  op == LITRYN_APP_OP_PAGE_ORDER || op == LITRYN_APP_OP_OWNER_DECORATIONS ||
-                 op == LITRYN_APP_OP_FRAME_AUTO || op == LITRYN_APP_OP_PAGE_CREATE ||
-                 op == LITRYN_APP_OP_FRAME_PROPERTIES)
+                 op == LITRYN_APP_OP_PAGE_CREATE || op == LITRYN_APP_OP_FRAME_PROPERTIES)
         {
             r = publishing_command(allocator, op, &body, (size_t)count, &command, &create,
                                    &changes);

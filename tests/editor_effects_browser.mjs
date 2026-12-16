@@ -1,7 +1,7 @@
 // Shadows and glows in the running editor (LANGUAGE §5). The Shadows and glows example opens
 // from the gallery: each effect is a PNG the engine computed, in an outer scope holding the group's
 // opacity and blend, before the group's own scope, and its data-image digest is its bytes'. The
-// Layers form shows each part as merged over the defaults; a part typed there is one Undo step
+// Properties panel shows each part as merged over the defaults; a part typed there is one Undo step
 // that writes only that part into the option, and the preview paints new pixels; emptying it
 // takes the part back to its default; unticking removes the effect; blur 0 is a hard shadow drawn
 // as vector, the content again in its paint. A feather is a mask holding the engine's PNG; its
@@ -15,7 +15,7 @@
 // whatever a group paints: a group's own mask, a use of an artwork that glows itself and stroked
 // text each cast theirs, and a hard shadow copies the use's glow through a mask of it. A mask's
 // body glows in the coordinates of the
-// group it masks (turning that group in Layers draws the glow again), and an artwork set in text
+// group it masks (turning that group in Properties draws the glow again), and an artwork set in text
 // casts its shadow where it stands in its line. A stroke whose map skews its pen glows (the
 // ribbon's); a swatch writes a named gradient into a glow's paint, filled across its pixels through
 // a mask of them, and a hard glow refuses it (problem 3129).
@@ -81,6 +81,12 @@ try {
             );
             await b.clickElement(selector);
         };
+        const groupReady = () =>
+            b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${jsHook('properties.title')}).textContent==='Group' && document.querySelector(${jsHook('group.opacity')})?.closest(${jsHook('properties.body')})!=null && !document.querySelector(${jsHook('group.opacity')}).closest('[hidden]')`,
+                ),
+            );
         const fill = async (selector, value) => {
             await click(selector);
             await b.key('a', ['Control']);
@@ -132,9 +138,7 @@ try {
             await click(
                 `${hook('layers.list')} [data-layer=${JSON.stringify(key)}] ${hook('layers.select')}`,
             );
-            await b.wait(() =>
-                b.evaluate(`!document.querySelector(${jsHook('group.form')}).hidden`),
-            );
+            await groupReady();
         };
         const value = (selector) =>
             b.evaluate(`document.querySelector(${JSON.stringify(selector)}).value`);
@@ -193,7 +197,7 @@ try {
             assert(e.outer, 'before the group, in its outer scope');
         }
 
-        stage = 'Layers shows the shadow as merged over the defaults';
+        stage = 'Properties shows the shadow as merged over the defaults';
         await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
         await openLayers(b);
         await click(`${hook('pages.list')} button`);
@@ -347,9 +351,7 @@ try {
             await click(
                 `${hook('layers.list')} [data-layer=${JSON.stringify(key)}] ${hook('layers.select')}`,
             );
-            await b.wait(() =>
-                b.evaluate(`!document.querySelector(${jsHook('group.form')}).hidden`),
-            );
+            await groupReady();
             if (
                 (await value(hook('group.shadow-blur'))) === '0' &&
                 (await value(hook('group.shadow-x'))) === '3/2'
@@ -360,7 +362,7 @@ try {
         }
         assert(tag, "the tag's group in Layers");
         await fill(hook('group.shadow-blur'), '1');
-        // The record written whole, as Layers writes a part.
+        // The record written whole, as Properties writes a part.
         const inked = example.replace(
             'offset: (x: 1.5mm, y: 1.5mm),\n         blur: 0mm, opacity: 100%)',
             'offset: (x: 1.5mm, y: 1.5mm), blur: 1mm, opacity: 100%)',
@@ -445,7 +447,7 @@ try {
         await click(
             `${hook('layers.list')} [data-layer=${JSON.stringify(turned)}] ${hook('layers.select')}`,
         );
-        await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('group.form')}).hidden`));
+        await groupReady();
         assert.equal(await value(hook('group.rotation')), '30');
         await fill(hook('group.rotation'), '45');
         const turned45 = example.replace(
@@ -628,7 +630,7 @@ try {
         assert.deepEqual(b.errors, []);
         console.log(
             "PASS shadows and glows: the example's effects are the engine's PNGs in the outer " +
-                'scope; Layers writes one part at a time in one Undo step, empty restores the ' +
+                'scope; Properties writes one part at a time in one Undo step, empty restores the ' +
                 'default, blur 0 draws a hard shadow as vector, and unticking removes the effect; a ' +
                 'feather is its own mask, set and ' +
                 "removed from Layers; text glows from its letters' outlines, copies them at blur 0, " +

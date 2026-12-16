@@ -273,6 +273,7 @@ function keyed(h: Handles, o: ObjectHandle, event: KeyboardEvent) {
     if (action && !gestures.drag && inst.current()) {
         event.preventDefault();
         event.stopImmediatePropagation();
+        if (action === 'delete' && event.repeat) return;
         h.choose(object);
         inst.ports.action?.(action, object, inst.context);
         return;

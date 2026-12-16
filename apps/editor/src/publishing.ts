@@ -1,4 +1,4 @@
-import { convertibleType, convertOnPlace } from './image_copies';
+import { convertOnPlace, imageData, replacementData } from './image_copies';
 import { trapFocus } from './ui/kit/dialog';
 import { pageList } from './ui/pages/page_list';
 import { pageThumbnails } from './ui/pages/page_thumbnails';
@@ -8,64 +8,45 @@ import type { createLayersPanel } from './layers_panel';
 import { mountOutline } from './outline_mount';
 import { restoredTarget, type Restored } from './edits/history_object';
 import { showAdded, showRestored, watchChoice } from './ui/canvas/show_object';
-import { drawnFrame, objectByKey, objectChange, type CanvasObject } from './edits/object_change';
+import { duplicateObject } from './edits/duplicate_object';
+import { drawnFrame, objectByKey, type CanvasObject } from './edits/object_change';
 import { inTextOutline } from './ui/canvas/in_text_handles';
 import { createCanvasOverlay, type CanvasContext, type CanvasTool } from './ui/canvas/overlay';
 import { $, attribute, hide } from './dom';
 import { whenShown } from './ui/kit/dom';
 import { storyComposerControl } from './ui/properties/story_composer';
 import { sharedPanel } from './ui/properties/shared_values';
-import { clearDrafts, formFields } from './form_draft';
+import { clearDrafts, formFields } from './ui/kit/form_draft';
 import type { EditorPorts } from './editor_ports';
 import { loadProblemTexts, problemName } from './core/problem_names';
 import { problemItems } from './ui/dialogs/export_problems';
-import { objectSubject } from './core/selection';
+import { objectSubject, rowsSubject } from './core/selection';
 import { currentTextObjects } from './core/text_objects_reading';
-import type {
-    PublishingState,
-    PublishingChange,
-    ExactInches,
-    FrameField,
-    ProofRequest,
-    SignedInches,
-} from './protocol';
+import type { PublishingState, PublishingChange, ProofRequest } from './protocol';
 import { objectStyleChanges } from './edits/heading_source';
 import { nameableStyle } from './edits/styles';
 import { onChange } from './state/store';
 import { inTextCommands } from './edits/in_text_commands';
 import type { PageAction } from './state/events';
 import {
-    add,
     deletedKey,
     frameTextStates,
-    grid,
+    declaredArtwork,
+    signedInches,
     inches,
-    inchesOf,
-    ownlyTransformed,
     objectKey,
     ordinalKey,
     ordinalShape,
-    rational,
     treeShape,
 } from './edits/geometry';
-import { declaredArtwork, storyName } from './protocol';
+import { storyName } from './protocol';
 import { pageUnit, pageUnits, producerName } from './edits/pages';
 import { decorationsOf } from './edits/decorations';
 import { refusal, say, shown } from './messages/say';
 import { keepOptions, writeDisabled } from './ui/kit/steady';
-import { base64Encode } from './edits/base64';
-import { leafChange } from './edits/leaf_fields';
 import { loadPart } from './state/code_parts';
 import { repeatedTextStatus } from './edits/header_footer_facts';
 
-/** A placed or replaced image is named by the bytes sent with the edit. */
-async function imageDigest(bytes: Uint8Array<ArrayBuffer>) {
-    return [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
-        .map((n) => n.toString(16).padStart(2, '0'))
-        .join('');
-}
-
-const frameFields: FrameField[] = ['x', 'y', 'width', 'height', 'inset', 'gutter'];
 /** Whether a field of the publishing controls is in use: work in flight disables their
  * fieldsets (sync), and a disabled fieldset takes the focus from its field. */
 function fieldInUse(field: Element | null) {
@@ -131,10 +112,21 @@ export function createPublishing(
             layers = createLayersPanel({
                 graph: () => graph,
                 page: () => selectedPage,
-                selectedObject: () => selectedObject,
-                selectObject(id) {
-                    selectedObject = id;
-                    ports.showObject(objectSubject(graph, id, readPublication), true);
+                selectedObject: () => (selectedRows ? '' : selectedObject),
+                remove: () => {
+                    const subject = ports.store.get().selection.subject;
+                    if (subject.kind === 'object' && subject.rows)
+                        void ports.commands.run('object.delete');
+                },
+                selectObject(id, rows) {
+                    selectedRows = rows?.length ? rows : null;
+                    selectedObject = id && !layers?.blocked(id) ? id : '';
+                    const subject = selectedRows ? layerSubject() : null;
+                    ports.showObject(subject, true);
+                    if (subject?.group) {
+                        openProperties();
+                        ports.events.emit('show-dock', 'properties');
+                    }
                 },
                 change: (change) => workspaceChange(change),
                 reveal(start, length) {
@@ -152,13 +144,7 @@ export function createPublishing(
                     const story = preview?.selectionState().story;
                     if (story && stories.has(story)) preview?.clearSelection?.();
                 },
-                length(value) {
-                    const trimmed = value.trim(),
-                        negative = trimmed.startsWith('-'),
-                        exact = inches(negative ? trimmed.slice(1) : trimmed);
-                    return { ...exact, negative: negative && exact.numerator !== '0' };
-                },
-                exact: (q) => exactText(q),
+                length: signedInches,
                 source: (start, length) => ports.view.state.doc.sliceString(start, start + length),
                 events: ports.events,
             });
@@ -186,6 +172,12 @@ export function createPublishing(
     let frameMode = false;
     let tool: CanvasTool = 'select';
     let selectedObject = '';
+    let selectedRows: readonly string[] | null = null;
+    function layerSubject() {
+        const rows = selectedRows;
+        if (!rows || !graph || graph.outcome !== 0 || !layers?.matches(rows)) return null;
+        return rowsSubject(graph, selectedObject, readPublication, selectedPage, rows);
+    }
     // An id-less image a wrapping crop or fit moves from `#N` to `#N+1` (followWrap).
     let follow: { from: string; to: string; digest: string } | null = null;
     let selectedShape = '';
@@ -313,6 +305,7 @@ export function createPublishing(
             }
             selectedPage = page.id;
             movedUnit = null;
+            selectedRows = null;
             selectedObject = '';
             // The page is the subject: no object, no text selection.
             ports.frame.contentWindow?.litrynPreview?.clearSelection?.();
@@ -346,6 +339,7 @@ export function createPublishing(
             displayedSelection = null;
             frameMode = false;
             tool = 'select';
+            selectedRows = null;
             selectedObject = selectedPage = threadAfter = listed = '';
             pages.clear();
             layers?.reset();
@@ -418,7 +412,14 @@ export function createPublishing(
         capacity();
         workspace();
         // The object is the subject only while the select tool holds it.
-        ports.showObject(frameMode ? objectSubject(graph, selectedObject, readPublication) : null);
+        const layer = layerSubject();
+        if (selectedRows && !layer) {
+            selectedRows = null;
+            selectedObject = '';
+        }
+        ports.showObject(
+            layer ?? (frameMode ? objectSubject(graph, selectedObject, readPublication) : null),
+        );
     }
     const outline = inTextOutline();
     function syncCanvas() {
@@ -1054,6 +1055,7 @@ export function createPublishing(
     // and leaves the panels as they are.
     function selectOnCanvas(frame: CanvasObject, open = true) {
         if (!graph) return;
+        selectedRows = null;
         selectedObject = objectKey(frame);
         ports.showObject(objectSubject(graph, selectedObject, readPublication), true);
         selectedPage = graph.pages[frame.page].id;
@@ -1123,7 +1125,7 @@ export function createPublishing(
         readInText: (painted, wanted) =>
             void ports.commands.run('object.read-in-text', wanted ? undefined : painted),
         // A click on an object in text opens Properties on it, as a click on a page object does.
-        deleteInText: (key) => void ports.commands.run('object.delete-in-text', key),
+        deleteInText: (key) => void ports.commands.run('object.delete', key),
         selectInText: (key) => {
             openProperties();
             void ports.commands.run('object.select-in-text', key);
@@ -1131,6 +1133,7 @@ export function createPublishing(
         action: (action, object) => {
             selectedObject = objectKey(object);
             if (action === 'thread') beginThread(object);
+            else if (action === 'delete') void ports.commands.run('object.delete');
             else void objectAction(action);
         },
         report: (message, captured) => {
@@ -1201,6 +1204,7 @@ export function createPublishing(
     // File › Document Settings: nothing is selected, on the canvas or in the text, so Properties
     // shows the page and the document.
     ports.events.on('show-document', () => {
+        selectedRows = null;
         selectedObject = '';
         frameMode = false;
         tool = 'select';
@@ -1312,10 +1316,6 @@ export function createPublishing(
     let objectStyleOf = '';
     function selected() {
         return graph && selectedObject ? objectByKey(graph, selectedObject) : undefined;
-    }
-    // Exact display: integral inches need no "/1"; nothing is rounded.
-    function exactText(q: { numerator: string; denominator: string; negative?: boolean }) {
-        return `${q.negative ? '-' : ''}${q.numerator}${q.denominator === '1' ? '' : '/' + q.denominator}`;
     }
     // Shared values and the fields reading them: the graph's explanation, and the two separate
     // decisions it offers. Only checked native commands change anything.
@@ -1546,23 +1546,19 @@ export function createPublishing(
      * none, and written in the picture's place. */
     async function replaceImage(asked: { key: string; document: string; file: File }) {
         try {
-            if (!asked.file.size) throw refusal('publishing.choose-image-file');
-            let bytes = new Uint8Array(await asked.file.arrayBuffer());
-            if (bytes.length !== asked.file.size) throw refusal('publishing.file-changed');
-            if (convertibleType(bytes)) {
-                const made = await convertOnPlace(asked.file);
-                if (!made) return;
-                bytes = new Uint8Array(await made.arrayBuffer());
-            }
-            const digest = await imageDigest(bytes);
-            const property = {
-                key: asked.key,
-                field: 'file',
-                value: digest,
-                png: base64Encode(bytes),
-            } as const;
+            const subject = ports.store.get().selection.subject;
+            const captured = canvasKey();
+            if (!captured) throw busy();
+            const data = await replacementData(asked.file);
+            if (!data) return;
+            const { digest, png } = data;
+            const property = { key: asked.key, field: 'file', value: digest, png } as const;
+            const { leafChange } = await loadPart(() => import('./edits/leaf_fields'));
             const change =
-                ports.current?.document === asked.document && graph?.outcome === 0
+                ports.current?.document === asked.document &&
+                graph?.outcome === 0 &&
+                canvasKey() === captured &&
+                ports.store.get().selection.subject === subject
                     ? leafChange(graph, property)
                     : say('publishing.select-again');
             if (!change) throw refusal('publishing.choose-image');
@@ -1646,10 +1642,7 @@ export function createPublishing(
             if (activeTool === 'frame') {
                 change = drawnFrame(original, pageId, q, after);
             } else if (activeTool === 'image') {
-                if (!file || !file.size) throw refusal('publishing.choose-image-file');
-                const bytes = new Uint8Array(await file.arrayBuffer());
-                if (bytes.length !== file.size) throw refusal('publishing.file-changed');
-                const digest = await imageDigest(bytes);
+                const data = await imageData(file);
                 // A background read in flight is no change: workspaceChange waits it out.
                 if (canvasKey() !== context.key || tool !== activeTool || placing !== file)
                     throw refusal('publishing.place-cancelled');
@@ -1658,8 +1651,7 @@ export function createPublishing(
                     operation: 'create',
                     imageId: '',
                     pageId,
-                    digest,
-                    png: base64Encode(bytes),
+                    ...data,
                     // A drag gives the width and the height follows; a click, its natural size.
                     lengths: [
                         { ...q[0], negative: false },
@@ -1713,76 +1705,48 @@ export function createPublishing(
                 text('publishing-canvas-error', shown(error));
         }
     }
-    async function objectAction(action: 'duplicate' | 'delete' | 'front' | 'back') {
+    ports.events.on('delete-objects', ({ action: subject, done }) => {
+        const current = ports.store.get().selection.subject;
+        if (
+            !graph ||
+            subject !== current ||
+            key !== sourceKey() ||
+            readPublication !== publicationKey() ||
+            subject.publication !== readPublication
+        )
+            return done(say('editor.not-current'));
+        const object = selected();
+        const removed = subject.rows
+            ? layers?.remove(subject.rows)
+            : object && subject.key === selectedObject && !layers?.blocked(selectedObject)
+              ? workspaceChange({
+                    kind: 'page-tree',
+                    action: 'delete',
+                    ids: [deletedKey(graph, object)],
+                })
+              : null;
+        if (!removed) return done(say('publishing.choose-object'));
+        void removed.then((ok) => {
+            if (ok && ports.store.get().selection.subject === subject) {
+                selectedObject = '';
+                selectedRows = null;
+                ports.showObject(null);
+                workspace();
+            }
+            done(ok ? '' : say('publishing.choose-object'));
+        });
+    });
+    async function objectAction(action: 'duplicate' | 'front' | 'back') {
         const object = selected();
         if (!object || !graph) return;
-        let change: PublishingChange;
-        if (action === 'delete')
-            change = { kind: 'page-tree', action: 'delete', ids: [deletedKey(graph, object)] };
-        else if (action === 'duplicate') {
-            if ('story' in object) {
-                const displaced = objectChange(object, graph, 16, 16, false);
-                if (displaced.kind !== 'frame-geometry') return;
-                const values = Object.fromEntries(
-                    frameFields.map((f, i) => [f, displaced.values[f] ?? object.lengths[i]]),
-                ) as Record<FrameField, ExactInches>;
-                change = {
-                    kind: 'frame-auto',
-                    pageId: graph.pages[object.page].id,
-                    story: graph.stories[object.story].id,
-                    after: object.id,
-                    values,
-                    columns: object.columns,
-                };
-            } else if ('digest' in object) {
-                // A copy of the image itself, a quarter inch on: a group fitting or clipping it
-                // stays with the original.
-                if (ownlyTransformed(graph, object.node)) {
-                    text('publishing-canvas-error', say('publishing.duplicate-transformed'));
-                    return;
-                }
-                const offset = (q: SignedInches) => inchesOf(add(rational(q), grid(16)));
-                change = {
-                    kind: 'image-edit',
-                    operation: 'create',
-                    imageId: '',
-                    pageId: graph.pages[object.page].id,
-                    digest: object.digest,
-                    lengths: [
-                        offset(object.lengths[0]!),
-                        offset(object.lengths[1]!),
-                        object.lengths[2],
-                        object.lengths[3],
-                    ],
-                };
-            } else if ('shape' in object) {
-                // A drawn shape's own bytes, a quarter inch on, every option kept (its stroke,
-                // corners, paint by name, effects): the tree's copy writes the move as a
-                // translate would.
-                const quarter = { numerator: '1', denominator: '4', negative: false };
-                change = {
-                    kind: 'page-tree',
-                    action: 'copy',
-                    ids: [objectKey(object)],
-                    dx: quarter,
-                    dy: quarter,
-                };
-            } else {
-                const moved = objectChange(object, graph, 16, 16, false);
-                if (moved.kind === 'page-tree') {
-                    text('publishing-canvas-error', say('publishing.duplicate-tree'));
-                    return;
-                } else if (moved.kind === 'graphic-edit')
-                    change = { ...moved, operation: 'create', graphicId: '' };
-                else return;
-            }
-        } else {
-            change = { kind: 'page-tree', action, ids: [objectKey(object)] };
-        }
+        const change: PublishingChange | string =
+            action === 'duplicate'
+                ? duplicateObject(graph, object)
+                : { kind: 'page-tree', action, ids: [objectKey(object)] };
+        if (typeof change === 'string') return text('publishing-canvas-error', change);
         if (await workspaceChange(change)) {
             // Front and back renumber the tree: an object with no id is not followed.
-            if (action === 'delete' || (action !== 'duplicate' && selectedObject.startsWith('#')))
-                selectedObject = '';
+            if (action !== 'duplicate' && selectedObject.startsWith('#')) selectedObject = '';
             workspace();
         }
     }
@@ -1831,7 +1795,7 @@ export function createPublishing(
             })
             .catch((error) => text('publishing-canvas-error', shown(error)));
     });
-    for (const action of ['duplicate', 'delete', 'front', 'back'] as const)
+    for (const action of ['duplicate', 'front', 'back'] as const)
         $('object-' + action).addEventListener('click', () => void objectAction(action));
     // A designed page, after the last declaration, on the selected page's paper: '' or why not.
     /** What the canvas said when a page verb changed nothing, else `key`'s message. */
@@ -1876,6 +1840,7 @@ export function createPublishing(
     ports.events.on('page-action', ({ action, done }) => void pageAction(action).then(done));
     $('decorations-open').addEventListener('click', () => openDecorations());
     function openDecorations() {
+        selectedRows = null;
         selectedObject = '';
         frameMode = true;
         tool = 'select';

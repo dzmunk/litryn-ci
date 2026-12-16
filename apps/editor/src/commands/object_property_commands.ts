@@ -2,68 +2,67 @@
 // against the publication the selection was read on (edits/object_fields.ts for a text frame,
 // edits/leaf_fields.ts for a picture or a drawn shape), as one checked source edit and one Undo
 // step, refused with a reason the field shows under itself.
-import { Refusal, refusal, say } from '../messages/say';
-import { frameChange, type ObjectProperty, refusalOf } from '../edits/object_fields';
-import {
-    graphicOf,
-    imageOf,
-    type LeafProperty,
-    leafChange,
-    leafRefusal,
-} from '../edits/leaf_fields';
-import { change, currentGraph, refused } from './property_commands';
+import { refusal, say } from '../messages/say';
+import { loadPart } from '../state/code_parts';
+import { change, refused } from './property_commands';
 import type { CommandContext, CommandSpec } from './registry';
 
-/** A picture's or a shape's field: planned on the graph at the session's revision, since a
- * place or size rewrites its whole call; a picture's change told first, so a picture with no id
- * a new group wraps stays selected. */
-function setLeaf(context: CommandContext, property: LeafProperty & { document: string }) {
-    const { session } = context.services;
-    let reason: string | undefined;
-    return change(
-        context,
-        async () => {
-            const graph = await currentGraph(context, property.document);
-            const planned = leafChange(graph, property) ?? say('publishing.choose-object');
-            if (typeof planned === 'string') throw new Refusal(planned);
-            reason = leafRefusal(graph, property);
-            const live = session.current!;
-            const image = planned.kind === 'image-edit';
-            if (image) context.events.emit('image-change', planned);
-            await session
-                .changePublishing(planned, live.document, live.revision)
-                .catch((error: unknown) => {
-                    if (image) context.events.emit('image-change', null);
-                    throw error;
-                });
-        },
-        () => reason,
-    );
+import type { ShadePart, TreeField, TreeValue } from '../protocol';
+import type { ModelKey, ObjectSubject } from '../state/slices';
+
+export interface GroupProperty {
+    subject: ObjectSubject;
+    at: ModelKey;
+    field: TreeField;
+    value: TreeValue;
+    part?: ShadePart;
 }
 
-function setObject(context: CommandContext, arg: unknown) {
-    const property = arg as (ObjectProperty | LeafProperty) & { document: string };
-    // Planned on the graph of the document it names; the session checks the revision it lands on.
-    const read = context.state().model.publishing;
-    const graph = read?.key.document === property.document ? read.graph : null;
-    if (graph?.outcome === 0 && (imageOf(graph, property.key) || graphicOf(graph, property.key)))
-        return setLeaf(context, property as LeafProperty & { document: string });
-    const planned =
-        graph?.outcome === 0
-            ? frameChange(graph, property as ObjectProperty)
-            : say('publishing.choose-frame');
-    if (typeof planned === 'string') return refused(planned);
+/** A group's ordinal belongs to the graph shown when the field was committed. Recheck
+ * after admission, which may have waited for typing or another choice. */
+function setGroup(context: CommandContext, arg: unknown) {
+    const { subject, at, field, value, part } = arg as GroupProperty;
+    return change(context, async () => {
+        const { session } = context.services;
+        const live = session.current;
+        const state = context.state();
+        const read = state.model.publishing;
+        if (
+            !live ||
+            live.document !== at.document ||
+            live.revision !== at.revision ||
+            (live.artifact?.publication ?? '') !== at.publication ||
+            read?.key !== at ||
+            read.graph.outcome !== 0 ||
+            state.selection.subject !== subject ||
+            !subject.group ||
+            subject.publication !== at.publication ||
+            read.graph.nodes[Number(subject.key.slice(1))]?.kind !== 'group'
+        )
+            throw refusal('editor.not-current');
+        await session.changePublishing(
+            { kind: 'page-tree', action: 'set', ids: [subject.key], field, part, value },
+            at.document,
+            at.revision,
+        );
+    });
+}
+
+// A field can be the first object edit after opening a document. Keep its selection and
+// source while the code for the field loads, including when a download has to be retried.
+async function setObject(context: CommandContext, arg: unknown) {
     const { session } = context.services;
-    const reason = refusalOf(property as ObjectProperty);
-    return change(
-        context,
-        async () => {
-            const live = session.current;
-            if (live?.document !== property.document) throw refusal('editor.other-document');
-            await session.changePublishing(planned, live.document, live.revision);
-        },
-        reason === undefined ? undefined : () => reason,
-    );
+    const { document, revision, artifact } = session.current ?? {};
+    const subject = context.state().selection.subject;
+    const fields = await loadPart(() => import('./object_fields'));
+    if (
+        session.current?.document !== document ||
+        session.current?.revision !== revision ||
+        session.current?.artifact?.publication !== artifact?.publication ||
+        context.state().selection.subject !== subject
+    )
+        return refused(say('editor.not-current'));
+    return fields.setObject(context, arg);
 }
 
 /** What Fit Frame or Add Frames did: nothing to change, the height fitted, or frames added. */
@@ -109,6 +108,13 @@ function threadStory(context: CommandContext, arg: unknown) {
 }
 
 export const objectPropertySpecs: readonly CommandSpec[] = [
+    {
+        id: 'group.set',
+        label: 'Set Group Property',
+        scope: 'application',
+        shows: false,
+        run: setGroup,
+    },
     {
         id: 'object.set',
         label: 'Set Object Property',

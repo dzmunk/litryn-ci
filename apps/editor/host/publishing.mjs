@@ -875,11 +875,19 @@ export function decodePublishing(bytes, sourceLength) {
             };
         };
         if (!wraps && word(at + 792) !== 0n) invalid();
+        // A group has no corners. Here it carries the two signed skew angles in
+        // degrees, both absent or both present, including an explicit zero.
+        let skew = null;
+        if (kind === 'group' && bytes.subarray(at + 832, at + 880).some((n) => n !== 0)) {
+            skew = [quantity(at + 832, true), quantity(at + 856, true)];
+            if (flags & 64 || skew.some((q) => BigInt(q.numerator) >= 90n * BigInt(q.denominator)))
+                invalid();
+        }
         // Only a box carries corners and what it takes from its style.
         if (
             kind !== 'frame' &&
             kind !== 'graphic' &&
-            bytes.subarray(at + 832, at + 912).some((n) => n !== 0)
+            bytes.subarray(at + (kind === 'group' ? 880 : 832), at + 912).some((n) => n !== 0)
         )
             invalid();
         // How a group arranges its children (LANGUAGE §5): at 800 its kind in
@@ -952,6 +960,7 @@ export function decodePublishing(bytes, sourceLength) {
                                   ? [quantity(at + 176, true), quantity(at + 200, true)]
                                   : null,
                           rotation: flags & 2 ? ratio(0, true) : null,
+                          skew,
                           scale: flags & 4 ? [ratio(1, true), ratio(2, true)] : null,
                           opacity: flags & 32 ? ratio(3) : null,
                           clipId: optionalId(clipName, true),

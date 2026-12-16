@@ -1,9 +1,10 @@
 import { $ } from './dom';
 import layersCss from './ui/pages/layers.css?text';
 import { adoptSheet } from './ui/kit/adopt_sheet';
-import { clearDrafts, writeChecked, writeField } from './form_draft';
-import { paintOf, releaseColours } from './edits/paint_values';
+import { clearDrafts, writeField } from './ui/kit/form_draft';
 import {
+    declaredArtwork,
+    deletedKey,
     inchesOf,
     objectKey,
     ordinalKey,
@@ -17,15 +18,13 @@ import {
 import type {
     PublishingChange,
     PublishingState,
-    ShadePart,
     SignedInches,
     TreeAction,
     TreeField,
     TreeValue,
 } from './protocol';
-import { declaredArtwork } from './protocol';
 import { placeForm } from './layers_place';
-import { eyeButton, layerRowMenu, lockButton } from './ui/pages/layer_row';
+import { frontFirst, eyeButton, layerRowMenu, lockButton } from './ui/pages/layer_row';
 import type { Events, ObjectAction } from './state/events';
 import { say, shown } from './messages/say';
 
@@ -43,14 +42,14 @@ type Box = { page: number; left: number; top: number; right: number; bottom: num
 export function createLayersPanel(ports: {
     graph: () => PublishingState | null;
     page: () => string;
-    selectObject: (id: string) => void;
+    selectObject: (id: string, rows?: readonly string[]) => void;
+    remove: () => void;
     selectedObject: () => string;
     change: (change: PublishingChange) => Promise<boolean>;
     reveal: (start: number, length: number) => void;
     root: () => Document | null;
     retireEditing: (stories: Set<string>) => void;
     length: (text: string) => SignedInches;
-    exact: (q: { numerator: string; denominator: string; negative?: boolean }) => string;
     // The source bytes [start, start + length) of the revision the graph describes.
     source: (start: number, length: number) => string;
     events: Events;
@@ -760,17 +759,16 @@ export function createLayersPanel(ports: {
             else chosen.add(key);
             const id = layer.node === null ? '' : graph.nodes[layer.node].id;
             name.value = id;
-            if (chosen.size === 1 && chosen.has(key) && layer.object !== null)
-                ports.selectObject(
-                    layer.kind === 'frame'
-                        ? graph.frames[layer.object].id
-                        : layer.kind === 'image'
-                          ? objectKey(graph.images[layer.object])
-                          : layer.kind === 'graphic'
-                            ? objectKey(graph.graphics[layer.object])
-                            : '',
-                );
+            const rows = selectionLayers(graph, layer.page);
+            const ids = rows.every(editable) ? subjects(graph, layer.page) : [];
+            ports.selectObject(ids.length === 1 ? ids[0] : '', ids);
             render(true);
+        });
+        pick.addEventListener('keydown', (event) => {
+            if (event.key !== 'Delete' && event.key !== 'Backspace') return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat && pick.isConnected && chosen.has(key)) ports.remove();
         });
         const eye = eyeButton(hidden.has(key), pick.textContent, () => {
             if (!hidden.delete(key)) hidden.add(key);
@@ -790,27 +788,6 @@ export function createLayersPanel(ports: {
             rowVerbs[verb]();
         });
         return li;
-    }
-    /* Front at the top: reverse sibling order at every level, keeping each subtree together. */
-    function frontFirst(rows: Layer[]) {
-        type Item = { layer: Layer; children: Item[] };
-        const top: Item[] = [];
-        const stack: Item[] = [];
-        for (const layer of rows) {
-            const item: Item = { layer, children: [] };
-            while (stack.length && stack[stack.length - 1].layer.depth >= layer.depth) stack.pop();
-            (stack.length ? stack[stack.length - 1].children : top).push(item);
-            stack.push(item);
-        }
-        const out: Layer[] = [];
-        const visit = (items: Item[]) => {
-            for (const item of [...items].reverse()) {
-                out.push(item.layer);
-                visit(item.children);
-            }
-        };
-        visit(top);
-        return out;
     }
     function render(force = false) {
         const graph = ports.graph();
@@ -873,7 +850,6 @@ export function createLayersPanel(ports: {
             $('layers-isolate').setAttribute('aria-pressed', String(isolated !== null));
             sources(graph);
             documentLayers(graph);
-            groupInspector(graph, node);
             wrapInspector(graph, node);
             instanceInspector(graph, node);
         }
@@ -938,11 +914,30 @@ export function createLayersPanel(ports: {
         said = '';
         void Promise.resolve(verbs[action]()).then(() => done(said));
     });
-    onClick('layers-delete', async () => {
+    async function remove(keys: readonly string[]) {
         const at = page();
-        if (!at) return;
-        if (await act('delete', subjects(at.graph, at.page))) chosen.clear();
-    });
+        if (!at) return false;
+        const { graph, page: index } = at;
+        const rows = selectionLayers(graph, index);
+        if (!matches(keys)) return false;
+        const ids = rows.map((r, i) =>
+            r.kind === 'image' && r.object !== null
+                ? deletedKey(graph, graph.images[r.object])
+                : keys[i],
+        );
+        if (!(await act('delete', ids))) return false;
+        if (matches(keys)) chosen.clear();
+        return true;
+    }
+    function matches(keys: readonly string[]) {
+        const at = page();
+        if (!at || !keys.length) return false;
+        const rows = selectionLayers(at.graph, at.page);
+        return (
+            rows.length === keys.length &&
+            rows.every((r, i) => editable(r) && nodeKey(at.graph, r.node!) === keys[i])
+        );
+    }
     $('layers-rename-form').addEventListener('submit', (event) => {
         event.preventDefault();
         void (async () => {
@@ -1108,14 +1103,6 @@ export function createLayersPanel(ports: {
         );
         $('layers-sources-section').hidden = !list.children.length;
     }
-    const groupInput = (id: string) => $<HTMLInputElement>('layers-group-' + id);
-    const percentText = (q: { numerator: string; denominator: string; negative?: boolean }) =>
-        ports.exact(inchesOf(times(rational(q), { n: 100n, d: 1n })));
-    /* Inches in millimetres: 127/5 of them to the inch. */
-    const millimetreText = (q: { numerator: string; denominator: string; negative?: boolean }) =>
-        ports.exact(inchesOf(times(rational(q), { n: 127n, d: 5n })));
-    /* A visual object's composition fields, the same on a group and a leaf. Each writes one checked
-     * field, one Undo step; an empty value removes that field. */
     /* A group's, a use's or an image's text wrap, on a page: around what its
      * children, its artwork or its picture show; its gap and side go with it. A decoration's is its `decorations:` entry's, on every page it decorates. */
     function wrapInspector(graph: PublishingState, node: number | null) {
@@ -1265,296 +1252,6 @@ export function createLayersPanel(ports: {
                 if (!changed) report(say('layers.size-refused'));
             });
     });
-    function groupInspector(graph: PublishingState, node: number | null) {
-        const form = $('layers-group-form');
-        const row = node === null ? null : graph.nodes[node];
-        const values = row?.values;
-        /* A leaf places and paints: transform, clip, mask and opacity are a group's
-         * (LANGUAGE §5), so a leaf has none to show. */
-        form.hidden = !values || row?.kind !== 'group';
-        if (!row || !values) return;
-        $('layers-group-title').textContent = 'Group';
-        /* A matrix stands instead of the named operations, so they wait until it is removed. */
-        $('layers-group-matrix').hidden = !row.effects.matrix;
-        for (const id of [
-            'x',
-            'y',
-            'rotation',
-            'skew',
-            'scale-x',
-            'scale-y',
-            'origin-x',
-            'origin-y',
-        ])
-            groupInput(id).disabled = row.effects.matrix;
-        /* A leaf places and paints: transform, mask and opacity are a group's (LANGUAGE §5). */
-        for (const id of [
-            'x',
-            'y',
-            'rotation',
-            'skew',
-            'scale-x',
-            'scale-y',
-            'origin-x',
-            'origin-y',
-            'opacity',
-            'blend',
-            'mask',
-            'width',
-            'height',
-            'fit',
-            'content-align',
-            'arrange',
-            'columns',
-            'rows',
-            'gap',
-        ])
-            groupInput(id).closest('label')!.hidden = row.kind !== 'group';
-        /* A leaf has no clip: an image's is the group's that holds it. */
-        $('layers-group-clip').closest('label')!.hidden = row.kind !== 'group';
-        const owner = nodeKey(graph, node!);
-        form.dataset.group = owner;
-        /* A field the user has edited or is typing in keeps its text while this group and its
-         * value are unchanged: a new graph is no reason to overwrite it (form_draft.ts). */
-        const put = (id: string, value: string) => writeField(groupInput(id), owner, value);
-        const pair = (a: string, b: string, value: SignedInches[] | null, as = ports.exact) => {
-            put(a, value ? as(value[0]) : '');
-            put(b, value ? as(value[1]) : '');
-        };
-        pair('x', 'y', values.position);
-        pair('origin-x', 'origin-y', values.origin);
-        pair('scale-x', 'scale-y', values.scale, percentText);
-        /* A group's box, and how its children fit it (LANGUAGE §5). */
-        pair('width', 'height', values.box);
-        writeField($<HTMLSelectElement>('layers-group-fit'), owner, values.fit ?? '');
-        writeField($<HTMLSelectElement>('layers-group-content-align'), owner, values.contentAlign);
-        writeField($<HTMLSelectElement>('layers-group-blend'), owner, values.blend ?? '');
-        /* How it arranges its children (LANGUAGE §5): a grid's count is its columns or its
-         * rows, and the gap belongs to an arrangement. */
-        writeField(
-            $<HTMLSelectElement>('layers-group-arrange'),
-            owner,
-            values.arrange === 'none' ? '' : values.arrange,
-        );
-        put('columns', values.columns === null ? '' : String(values.columns));
-        put('rows', values.rows === null ? '' : String(values.rows));
-        put('gap', values.gap ? millimetreText(values.gap) : '');
-        groupInput('columns').disabled = groupInput('rows').disabled = values.arrange !== 'grid';
-        groupInput('gap').disabled = values.arrange === 'none';
-        put('rotation', values.rotation ? ports.exact(values.rotation) : '');
-        /* Skew is written here and read in Source: the field starts empty (`as written`). */
-        put('skew', '');
-        put('opacity', values.opacity ? percentText(values.opacity) : '');
-        /* Its shadow and glow, each part as merged over the defaults (LANGUAGE §5). */
-        for (const which of ['shadow', 'glow'] as const) {
-            const shade = values[which];
-            writeChecked($<HTMLInputElement>(`layers-group-${which}-on`), owner, !!shade);
-            for (const part of ['paint', 'x', 'y', 'blur', 'opacity'])
-                if (which === 'shadow' || (part !== 'x' && part !== 'y'))
-                    groupInput(`${which}-${part}`).disabled = !shade;
-            const hex = (shade?.paint ?? [0, 0, 0])
-                .map((c) => c.toString(16).padStart(2, '0'))
-                .join('');
-            put(`${which}-paint`, '#' + hex);
-            /* The document's colours and gradients by name; a gradient only where blurred. */
-            const swatch = $<HTMLSelectElement>(`layers-group-${which}-swatch`);
-            const entry = (value: string, label: string) => {
-                const o = document.createElement('option');
-                o.value = value;
-                o.textContent = label;
-                swatch.append(o);
-            };
-            swatch.replaceChildren();
-            entry('', 'Choose…');
-            const hard = !!shade && /^0+$/.test(shade.blur.numerator);
-            for (const v of graph.values) {
-                const paint = paintOf(v.spelled);
-                if (paint && !(hard && paint.includes('gradient('))) entry(v.id, v.id);
-            }
-            for (const { id } of releaseColours(graph.values)) entry(id, id);
-            swatch.value = '';
-            swatch.disabled = !shade;
-            if (which === 'shadow')
-                pair('shadow-x', 'shadow-y', shade?.offset ?? null, millimetreText);
-            put(`${which}-blur`, shade ? millimetreText(shade.blur) : '');
-            put(`${which}-opacity`, shade ? percentText(shade.opacity) : '');
-        }
-        put('feather', values.feather ? millimetreText(values.feather) : '');
-        const select = (id: string, choices: string[], chosen: string, none: string) => {
-            const element = $<HTMLSelectElement>('layers-group-' + id);
-            element.replaceChildren();
-            for (const value of ['', ...choices]) {
-                const option = document.createElement('option');
-                option.value = value;
-                option.textContent = value || none;
-                element.append(option);
-            }
-            element.value = chosen;
-        };
-        /* `bounds` clips a group to its own box, which it needs; `outline` to its children's
-         * combined outline (LANGUAGE §5). */
-        select(
-            'clip',
-            [
-                ...graph.shapes.map((shape) => shape.id),
-                ...(row.kind === 'group' && (values.box || values.clipBounds) ? ['bounds'] : []),
-                ...(row.kind === 'group' ? ['outline'] : []),
-            ],
-            values.clipBounds ? 'bounds' : values.clipOutline ? 'outline' : values.clipId,
-            row.effects.clip && !values.clipId && !values.clipBounds && !values.clipOutline
-                ? 'A geometry call, from source'
-                : 'None',
-        );
-        select(
-            'mask',
-            graph.owners
-                .filter((owner) => owner.kind === 'artwork' && declaredArtwork(owner.id))
-                .map((owner) => owner.id),
-            values.maskId,
-            row.effects.mask && !values.maskId ? 'An inline mask, from source' : 'None',
-        );
-    }
-    function groupSet(field: TreeField, value: TreeValue) {
-        const key = $('layers-group-form').dataset.group;
-        if (!key) return;
-        report('');
-        void ports.change({ kind: 'page-tree', action: 'set', ids: [key], field, value });
-    }
-    const signedRatio = (spelling: string, percent: boolean) => {
-        const exact = ports.length(spelling);
-        return percent ? inchesOf(times(rational(exact), { n: 1n, d: 100n })) : exact;
-    };
-    for (const [field, a, b, percent] of [
-        ['position', 'x', 'y', false],
-        ['origin', 'origin-x', 'origin-y', false],
-        ['scale', 'scale-x', 'scale-y', true],
-    ] as const) {
-        const changed = () => {
-            const x = groupInput(a).value.trim(),
-                y = groupInput(b).value.trim();
-            try {
-                if (!x && !y) groupSet(field, null);
-                else if (x && y)
-                    groupSet(field, [signedRatio(x, percent), signedRatio(y, percent)]);
-                else if (field === 'scale') {
-                    const both = signedRatio(x || y, true);
-                    groupSet(field, [both, both]);
-                } else report(say('layers.both-x-y'));
-            } catch (error) {
-                report(shown(error));
-            }
-        };
-        groupInput(a).addEventListener('change', changed);
-        groupInput(b).addEventListener('change', changed);
-    }
-    /* Width and height are one box: both, or neither. */
-    const boxChanged = () => {
-        const width = groupInput('width').value.trim(),
-            height = groupInput('height').value.trim();
-        try {
-            if (!width && !height) groupSet('box', null);
-            else if (width && height)
-                groupSet('box', [signedRatio(width, false), signedRatio(height, false)]);
-            else report(say('layers.both-width-height'));
-        } catch (error) {
-            report(shown(error));
-        }
-    };
-    /* The group's fields commit on change: that ends a field's draft (form_draft.ts). */
-    $('layers-group-form').addEventListener(
-        'change',
-        (event) => clearDrafts([event.target as HTMLInputElement]),
-        true,
-    );
-    groupInput('width').addEventListener('change', boxChanged);
-    groupInput('height').addEventListener('change', boxChanged);
-    /* A shadow's or a glow's part, merged into its option in one source edit; empty takes the
-     * part back to its default, the box adds or removes the effect (LANGUAGE §5). */
-    function shadeSet(field: 'shadow' | 'glow', part: ShadePart, value: TreeValue) {
-        const key = $('layers-group-form').dataset.group;
-        if (!key) return;
-        report('');
-        void ports.change({ kind: 'page-tree', action: 'set', ids: [key], field, part, value });
-    }
-    const millimetres = (spelling: string) =>
-        inchesOf(times(rational(ports.length(spelling)), { n: 5n, d: 127n }));
-    for (const which of ['shadow', 'glow'] as const) {
-        $<HTMLInputElement>(`layers-group-${which}-on`).addEventListener('change', (event) => {
-            shadeSet(which, 'effect', (event.target as HTMLInputElement).checked ? true : null);
-        });
-        groupInput(`${which}-paint`).addEventListener('change', () => {
-            const hex = groupInput(`${which}-paint`).value;
-            const rgb = [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16));
-            shadeSet(which, 'paint', { rgb });
-        });
-        /* A swatch writes `paint: name`, a colour of any space or a gradient spanning the
-         * effect's pixels (LANGUAGE §5), one source edit. */
-        $<HTMLSelectElement>(`layers-group-${which}-swatch`).addEventListener('change', (event) => {
-            const name = (event.target as HTMLSelectElement).value;
-            if (name) shadeSet(which, 'paint', name);
-        });
-        for (const [part, percent] of [
-            ['blur', false],
-            ['opacity', true],
-        ] as const)
-            groupInput(`${which}-${part}`).addEventListener('change', () => {
-                const value = groupInput(`${which}-${part}`).value.trim();
-                try {
-                    shadeSet(
-                        which,
-                        part,
-                        !value ? null : percent ? signedRatio(value, true) : millimetres(value),
-                    );
-                } catch (error) {
-                    report(shown(error));
-                }
-            });
-    }
-    /* A feather (LANGUAGE §5): a length in millimetres; empty removes it. */
-    groupInput('feather').addEventListener('change', () => {
-        const value = groupInput('feather').value.trim();
-        try {
-            groupSet('feather', value ? millimetres(value) : null);
-        } catch (error) {
-            report(shown(error));
-        }
-    });
-    const offsetChanged = () => {
-        const x = groupInput('shadow-x').value.trim(),
-            y = groupInput('shadow-y').value.trim();
-        try {
-            if (!x && !y) shadeSet('shadow', 'offset', null);
-            else if (x && y) shadeSet('shadow', 'offset', [millimetres(x), millimetres(y)]);
-            else report(say('layers.both-x-y'));
-        } catch (error) {
-            report(shown(error));
-        }
-    };
-    groupInput('shadow-x').addEventListener('change', offsetChanged);
-    groupInput('shadow-y').addEventListener('change', offsetChanged);
-    for (const field of ['fit', 'content-align', 'blend', 'arrange'] as const)
-        $<HTMLSelectElement>('layers-group-' + field).addEventListener('change', (event) => {
-            groupSet(field, (event.target as HTMLSelectElement).value || null);
-        });
-    /* A grid's count, a whole number written in place of the other count. */
-    for (const field of ['columns', 'rows'] as const)
-        groupInput(field).addEventListener('change', () => {
-            const value = groupInput(field).value.trim();
-            if (!/^[1-9][0-9]{0,4}$/.test(value) || Number(value) > 65535) {
-                report(say('layers.grid-count'));
-                return;
-            }
-            groupSet(field, { numerator: value, denominator: '1', negative: false });
-        });
-    /* The space between arranged children, in millimetres; empty or zero removes it. */
-    groupInput('gap').addEventListener('change', () => {
-        const value = groupInput('gap').value.trim();
-        try {
-            groupSet('gap', value && Number(value) !== 0 ? millimetres(value) : null);
-        } catch (error) {
-            report(shown(error));
-        }
-    });
     /* A group's text wrap: none removes it with its gap and side; largest is the side's
      * default; the gap in points, empty or zero removing it. */
     const wrapForm = $('layers-wrap-form');
@@ -1591,26 +1288,6 @@ export function createLayersPanel(ports: {
         true,
     );
     wrapForm.addEventListener('submit', (event) => event.preventDefault());
-    for (const [field, percent] of [
-        ['rotation', false],
-        ['skew', false],
-        ['opacity', true],
-    ] as const)
-        groupInput(field).addEventListener('change', () => {
-            const value = groupInput(field).value.trim();
-            try {
-                groupSet(field, value ? signedRatio(value, percent) : null);
-            } catch (error) {
-                report(shown(error));
-            }
-        });
-    for (const field of ['clip', 'mask'] as const)
-        $<HTMLSelectElement>('layers-group-' + field).addEventListener('change', (event) => {
-            groupSet(field, (event.target as HTMLSelectElement).value || null);
-        });
-    $('layers-group-matrix').addEventListener('click', () => groupSet('matrix', null));
-    $('layers-group-form').addEventListener('submit', (event) => event.preventDefault());
-
     /* A new document starts with no workspace state of the last one's. */
     function reset() {
         chosen.clear();
@@ -1620,5 +1297,5 @@ export function createLayersPanel(ports: {
         renderKey = '';
         report('');
     }
-    return { render, blocked, report, reset };
+    return { render, blocked, report, reset, matches, remove };
 }

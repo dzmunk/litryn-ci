@@ -1,6 +1,8 @@
 // A picture's copies: the files a browser decodes that the engine does not, the source changes
 // that point the document's \image at a copy, and the offers that make one, whose dialog loads when
 // one is first offered (image_repair.ts): placing a file the engine reads never loads it.
+import { base64Encode } from './edits/base64';
+import { refusal } from './messages/say';
 import type { CopyOffer } from './image_repair';
 import { loadPart } from './state/code_parts';
 
@@ -64,8 +66,11 @@ export function repointChanges(
 }
 
 // Convert on place: the PNG copy the image tool places instead of `file`, or null when declined.
-export async function convertOnPlace(file: File): Promise<File | null> {
-    const bytes = new Uint8Array(await file.arrayBuffer());
+export async function convertOnPlace(
+    file: File,
+    original?: Uint8Array<ArrayBuffer>,
+): Promise<File | null> {
+    const bytes = original ?? new Uint8Array(await file.arrayBuffer());
     const type = convertibleType(bytes);
     if (!type) return file;
     const kind = type.slice(6).toUpperCase();
@@ -82,4 +87,34 @@ export async function convertOnPlace(file: File): Promise<File | null> {
               type: 'image/png',
           })
         : null;
+}
+
+/** A placed or replaced image is named by the bytes sent with the edit. */
+async function imageDigest(bytes: Uint8Array<ArrayBuffer>) {
+    return [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
+        .map((n) => n.toString(16).padStart(2, '0'))
+        .join('');
+}
+
+async function imageBytes(file: File | null) {
+    if (!file?.size) throw refusal('publishing.choose-image-file');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes.length !== file.size) throw refusal('publishing.file-changed');
+    return bytes;
+}
+
+async function encoded(bytes: Uint8Array<ArrayBuffer>) {
+    return { digest: await imageDigest(bytes), png: base64Encode(bytes) };
+}
+
+/** A file already accepted by the image tool. */
+export async function imageData(file: File | null) {
+    return encoded(await imageBytes(file));
+}
+
+/** Replace reads the file once, including when a conversion is offered and declined. */
+export async function replacementData(file: File) {
+    const bytes = await imageBytes(file);
+    const chosen = await convertOnPlace(file, bytes);
+    return chosen && encoded(chosen === file ? bytes : await imageBytes(chosen));
 }

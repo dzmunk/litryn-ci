@@ -318,7 +318,6 @@
     "preflight": 45,
     "proof_pdf": 46,
     "proof_svg": 47,
-    "frame_auto": 48,
     "page_create": 49,
     "frame_properties": 50,
     "flow_set": 55,
@@ -426,7 +425,6 @@
   },
   "formatted": [
     "frame_create",
-    "frame_auto",
     "page_create",
     "graphic_edit",
     "image_edit",

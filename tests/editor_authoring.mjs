@@ -160,7 +160,7 @@ for (const name of ['publishing-stories', 'field-notes']) {
             geometry,
             number(1),
         ]);
-        r = await w.request(48, 1, 1, 1, draw);
+        r = await w.request(OP.frame_create, 1, 1, 1, draw);
         assert.equal(r.status, 0);
         assert(r.committed);
         assert.equal(r.steps, 1);
@@ -176,13 +176,13 @@ for (const name of ['publishing-stories', 'field-notes']) {
             source.toString().replace('\r\n}\r\n', '\r\n' + drawn + '}\r\n') +
                 '\\story(story1, through: frame1){}\r\n',
         );
-        r = await w.request(48, 1, 1, 1, draw);
+        r = await w.request(OP.frame_create, 1, 1, 1, draw);
         assert(r.replayed);
         assert.equal(r.steps, 1);
         assert.equal(r.source, added.toString('base64'));
         const other = Buffer.from(draw);
         other.writeBigUInt64BE(2n, 40); // x's numerator, after the four names
-        r = await w.request(48, 1, 1, 1, other);
+        r = await w.request(OP.frame_create, 1, 1, 1, other);
         assert.notEqual(r.status, 0);
         assert.equal(r.source, added.toString('base64'));
         r = await w.request(24, 1, 0, 2);

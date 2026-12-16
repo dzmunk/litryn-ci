@@ -970,6 +970,16 @@ try {
         lengths([1, 4, 3, 2, 0, 0]),
         tail,
     ]);
+    // No gap in the operation table accepts a frame payload or spends a sequence.
+    const held = r.source;
+    const known = new Set(Object.values(OP));
+    for (let code = 1; code < Math.max(...known); ++code) {
+        if (known.has(code)) continue;
+        const refused = await worker.request(code, 5, 3, 3, create);
+        assert.notEqual(refused.status, 0);
+        assert.equal(refused.highWater, '2');
+        assert.equal(refused.source, held);
+    }
     r = await worker.request(28, 5, 3, 3, create.subarray(0, create.length - 1));
     assert.notEqual(r.status, 0);
     assert.equal(r.highWater, '2');

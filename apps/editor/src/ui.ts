@@ -1,5 +1,5 @@
 import { $, encoder } from './dom';
-import { writeField } from './form_draft';
+import { writeField } from './ui/kit/form_draft';
 import type { EditorPorts } from './editor_ports';
 import type { KeyContext } from './commands/keymap';
 import type { ZoomChoice } from './commands/registry';

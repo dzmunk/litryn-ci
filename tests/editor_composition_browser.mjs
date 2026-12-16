@@ -101,6 +101,12 @@ try {
             );
             await b.clickElement(selector);
         };
+        const groupReady = () =>
+            b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${jsHook('properties.title')}).textContent==='Group' && document.querySelector(${jsHook('group.opacity')})?.closest(${jsHook('properties.body')})!=null && !document.querySelector(${jsHook('group.opacity')}).closest('[hidden]')`,
+                ),
+            );
         const fill = async (selector, value) => {
             await click(selector);
             await b.key('a', ['Control']);
@@ -647,7 +653,7 @@ try {
 
         stage = 'group inspector writes one field at a time';
         await pick(g);
-        await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('group.form')}).hidden`));
+        await groupReady();
         await fill(hook('group.opacity'), '50');
         const faded = await includes('opacity: 50%');
         await fill(hook('group.x'), '1/4');
@@ -658,7 +664,7 @@ try {
         await undo(original);
         // A blend mode (LANGUAGE §5): one Undo step, painted in the preview as the SVG says.
         await pick(g);
-        await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('group.form')}).hidden`));
+        await groupReady();
         await choose(hook('group.blend'), 'multiply');
         const blended = await includes('blend: multiply');
         await ready();
@@ -676,10 +682,20 @@ try {
         await undo(original);
         // A skew (LANGUAGE §5): x's angle, one Undo step; empty removes it.
         await pick(g);
-        await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('group.form')}).hidden`));
+        await groupReady();
         await fill(hook('group.skew'), '15');
         const skewed = await includes('skew: 15deg');
         await ready();
+        await b.wait(() =>
+            b.evaluate(`document.querySelector(${jsHook('group.skew')}).value==='15'`),
+        );
+        await fill(hook('group.skew-y'), '-1/2');
+        const bothSkews = await includes('skew: (x: 15deg, y: -0.5deg)');
+        await ready();
+        await fill(hook('group.skew'), '12');
+        await includes('skew: (x: 12deg, y: -0.5deg)');
+        await undo(bothSkews);
+        await undo(skewed);
         await fill(hook('group.skew'), '');
         await until(original);
         await undo(skewed);
@@ -688,7 +704,7 @@ try {
         // the gap, in millimetres, belongs to the arrangement.
         stage = 'group inspector arranges a group: row, column or grid, and its gap';
         await pick(g);
-        await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('group.form')}).hidden`));
+        await groupReady();
         await choose(hook('group.arrange'), 'grid');
         const gridded = await includes('arrange: grid, columns: 2');
         await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('group.gap')}).disabled`));
@@ -699,7 +715,7 @@ try {
 
         stage = "group inspector clips a group to its children's outline";
         await pick(g);
-        await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('group.form')}).hidden`));
+        await groupReady();
         await choose(hook('group.clip'), 'outline');
         const outlined = await includes('clip: outline');
         await ready();
@@ -719,8 +735,9 @@ try {
         await pick(await key('mark'));
         await b.wait(
             async () =>
-                (await b.evaluate(`document.querySelector(${jsHook('group.form')}).hidden`)) ===
-                true,
+                (await b.evaluate(
+                    `!!document.querySelector(${jsHook('group.opacity')}).closest('[hidden]') && document.querySelector(${jsHook('properties.title')}).textContent!=='Group'`,
+                )) === true,
         );
         assert.equal(await source(), original);
 

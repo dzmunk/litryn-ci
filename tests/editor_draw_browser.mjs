@@ -418,6 +418,21 @@ try {
         await click(hook('edit.undo'));
         await b.wait(async () => (await source()) === widened);
         await ready();
+        stage = 'the action bar deletes the selected object in text in one step';
+        await click(row);
+        await b.wait(() =>
+            b.evaluate(
+                `document.querySelector(${JSON.stringify(row)}).getAttribute('aria-pressed')==='true'`,
+            ),
+        );
+        const cursor = (await state()).cursor;
+        await click(hook('object.delete'));
+        await b.wait(async () => !(await source()).includes('\\rectangle('));
+        await ready();
+        assert.equal((await state()).cursor, cursor + 1);
+        await click(hook('edit.undo'));
+        await b.wait(async () => (await source()) === widened);
+        await ready();
         // Show in Source, from its row's menu (Shift+F10), selects its whole command.
         await b.wait(() => b.evaluate(`!!document.querySelector(${JSON.stringify(row)})`));
         await b.reveal(row);

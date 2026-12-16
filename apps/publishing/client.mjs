@@ -89,8 +89,14 @@ const commandFields = {
             (key) => key === 'action' || key === 'ids' || Object.hasOwn(value, key),
         ),
     'frame-thread': ['story', 'order'],
-    'frame-create': ['frame', 'pageId', 'story', 'after', 'values', 'columns'],
-    'frame-auto': ['pageId', 'story', 'after', 'values', 'columns'],
+    'frame-create': (value) => [
+        ...(Object.hasOwn(value, 'frame') ? ['frame'] : []),
+        'pageId',
+        'story',
+        'after',
+        'values',
+        'columns',
+    ],
     'page-create': ['pageId'],
     'story-composition': ['story', 'field', 'inherit', 'value'],
     'style-create': ['style', 'settings', 'composition'],
@@ -264,7 +270,7 @@ function command(value) {
                 value[key],
                 key === 'after' ||
                     (key === 'style' && value.kind === 'story-style') ||
-                    (key === 'story' && value.kind === 'frame-auto'),
+                    (key === 'story' && value.kind === 'frame-create'),
             )
         )
             fail();
@@ -294,7 +300,7 @@ function command(value) {
             const length = value.values[key];
             // A frame's x and y may carry their sign.
             const signed =
-                ['frame-geometry', 'frame-create', 'frame-auto'].includes(value.kind) &&
+                ['frame-geometry', 'frame-create'].includes(value.kind) &&
                 (key === 'x' || key === 'y') &&
                 record(length, ['numerator', 'denominator', 'negative']) &&
                 typeof length.negative === 'boolean';
@@ -307,9 +313,7 @@ function command(value) {
         }
     }
     if (
-        (value.kind === 'frame-create' ||
-            value.kind === 'frame-auto' ||
-            value.kind === 'frame-properties') &&
+        (value.kind === 'frame-create' || value.kind === 'frame-properties') &&
         (!Number.isInteger(value.columns) || value.columns < 1 || value.columns > 4294967294)
     )
         fail();

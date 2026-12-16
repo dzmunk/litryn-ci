@@ -1231,17 +1231,16 @@ static void kind_command(const kind_row *row, bool chapter, const char *target, 
             c->length = 0;
             break;
         case LITRYN_EDITOR_FRAME_CREATE:
-        case LITRYN_EDITOR_FRAME_AUTO:
         {
             /* A frame on the file's page: threaded after its story's last frame, or (automatic)
              * with a story of its own. */
             static litryn_publishing_frame_create f;
-            const bool automatic = row->kind == LITRYN_EDITOR_FRAME_AUTO;
+            c->style = NULL;
             f = (litryn_publishing_frame_create){.columns = 1};
             f.page = chapter ? "plate" : "cover";
-            if (!automatic)
+            if (target[0])
             {
-                f.id = chapter ? "c3" : "t3";
+                f.id = target;
                 f.story = chapter ? "saga" : "tale";
                 f.after = chapter ? "c1" : "t1";
             }
@@ -1308,8 +1307,8 @@ static bool kinds_both_ways(bool within)
         {LITRYN_EDITOR_OWNER_DECORATIONS, "opening", "river", true, NULL},
         {LITRYN_EDITOR_FIGURE_SET, "", "", false, NULL},
         {LITRYN_EDITOR_GRAPHIC, "", "", false, NULL},
+        {LITRYN_EDITOR_FRAME_CREATE, "t3", "c3", false, NULL},
         {LITRYN_EDITOR_FRAME_CREATE, "", "", false, NULL},
-        {LITRYN_EDITOR_FRAME_AUTO, "", "", false, NULL},
         {LITRYN_EDITOR_VALUE_FIX, "", "", false, NULL},
     };
     litryn_u64 sequence = 100;
@@ -1612,7 +1611,7 @@ static bool new_objects_both_ways(void)
                                                .lengths = {inch, inch, inch, inch, inch}};
                 litryn_editor_command c = {.sequence = sequence++,
                                            .revision = litryn_editor_session_state(s).revision,
-                                           .kind = automatic ? LITRYN_EDITOR_FRAME_AUTO
+                                           .kind = automatic ? LITRYN_EDITOR_FRAME_CREATE
                                                              : LITRYN_EDITOR_GRAPHIC,
                                            .frame_create = automatic ? &f : NULL,
                                            .graphic = automatic ? NULL : &g,

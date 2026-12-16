@@ -100,7 +100,7 @@ const replaced = (from, to) => {
 try {
     // Creation through the native namer and the exact properties route.
     let { output, result } = await run(source, [
-        { kind: 'frame-auto', pageId: 'b', story: '', after: '', values: box, columns: 1 },
+        { kind: 'frame-create', pageId: 'b', story: '', after: '', values: box, columns: 1 },
         { kind: 'page-create', pageId: 'a' },
     ]);
     assert(output.includes('\\story(story1, through: frame1){}'), output);
@@ -113,6 +113,19 @@ try {
     // A new page's paper is worked out, so it is written in points.
     assert(output.includes('\\page(width: 432pt, height: 648pt)'), output);
     assert.equal(result.history.steps, 2);
+    ({ output, result } = await run(source, [
+        {
+            kind: 'frame-create',
+            frame: 'lead',
+            pageId: 'b',
+            story: '',
+            after: '',
+            values: box,
+            columns: 1,
+        },
+    ]));
+    assert(output.includes('\\story(story1, through: lead){}'), output);
+    assert.equal(result.history.steps, 1);
     // Move and resize change exactly the owned values.
     ({ output } = await run(source, [
         { kind: 'frame-geometry', frame: 'f', values: { x: exact(2), height: exact(3, 2) } },

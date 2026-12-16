@@ -33,6 +33,14 @@ export function createProperties(ui: UiContext, why: HTMLElement[]) {
             ),
         },
         {
+            scopes: ['group'],
+            component: lazyComponent(() =>
+                loadPart(() => import('./group_properties')).then((m) =>
+                    m.createGroupProperties(ui),
+                ),
+            ),
+        },
+        {
             scopes: ['object'],
             component: lazyComponent(() =>
                 loadPart(() => import('./object_properties')).then((m) =>

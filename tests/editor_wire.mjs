@@ -1780,6 +1780,7 @@ assert.deepEqual(grouped.nodes[0].values, {
     ],
     origin: null,
     rotation: { numerator: '15', denominator: '1', negative: true },
+    skew: null,
     scale: null,
     opacity: { numerator: '4', denominator: '5', negative: false },
     clipId: 'lens',
@@ -1882,6 +1883,30 @@ assert.deepEqual(grouped.nodes[0].values, {
         [0n, 5n],
     ])
         assert.throws(() => arranged(n, gap), /publishing graph/);
+}
+// Two reduced, signed angles, both strictly inside ±90 degrees. A group has
+// no box corners or style bits. A missing half cannot be read as a zero.
+{
+    const skew = (words) => {
+        const bytes = groupFixture();
+        words.forEach((value, i) =>
+            bytes.writeBigUInt64BE(BigInt(value), 808 + 120 + 1088 + 8 * i),
+        );
+        return graphDecode(groupResponse(bytes)).publishing.nodes[0].values.skew;
+    };
+    assert.deepEqual(skew([5, 2, 1, 0, 1, 0]), [
+        { numerator: '5', denominator: '2', negative: true },
+        { numerator: '0', denominator: '1', negative: false },
+    ]);
+    for (const bad of [
+        [1, 1, 0],
+        [0, 0, 0, 1, 1, 0],
+        [1, 1, 2, 0, 1, 0],
+        [1, 1, 0, 90, 1, 1],
+        [2, 4, 0, 1, 1, 0],
+        [0, 1, 0, 0, 1, 0, 1],
+    ])
+        assert.throws(() => skew(bad), /publishing graph/);
 }
 assert.deepEqual(grouped.nodes[0].content, ['8589934592', '0', '0', '4294967296', '-1', '0']);
 // Flag 128 marks a use of an artwork; bits 8 to 12 a blend mode, 1 to 15; 13 and 14 a shadow and

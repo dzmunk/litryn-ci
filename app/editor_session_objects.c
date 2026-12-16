@@ -2504,7 +2504,13 @@ litryn_result litryn_editor_session_frame_record_command(litryn_editor_session *
                                    c->frame_create->story, c->frame_create->after};
         for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i)
         {
-            names += ids[i] ? strlen(ids[i]) : 0;
+            const size_t length = ids[i] ? strlen(ids[i]) : 0;
+            if (length > SIZE_MAX - names)
+            {
+                r = LITRYN_ERROR_OVERFLOW;
+                break;
+            }
+            names += length;
         }
     }
     r = r == LITRYN_OK && names > SIZE_MAX / 8 ? LITRYN_ERROR_OVERFLOW : r;
@@ -2515,16 +2521,11 @@ litryn_result litryn_editor_session_frame_record_command(litryn_editor_session *
     r = r == LITRYN_OK ? litryn_editor_session_edit_room(&room, 2 * names, 4096, &bytes, &capacity)
                        : r;
     litryn_publishing_frame_plan plan;
-    if (r == LITRYN_OK &&
-        (c->kind == LITRYN_EDITOR_FRAME_CREATE || c->kind == LITRYN_EDITOR_FRAME_AUTO))
+    if (r == LITRYN_OK && c->kind == LITRYN_EDITOR_FRAME_CREATE)
     {
-        r = c->kind == LITRYN_EDITOR_FRAME_AUTO
-                ? litryn_publishing_create_frame_auto(report.result, litryn_live_source(s->live),
-                                                      view.source_id, c->revision, c->frame_create,
-                                                      bytes, capacity, &plan, c->compact_source)
-                : litryn_publishing_create_frame(report.result, litryn_live_source(s->live),
-                                                 view.source_id, c->revision, c->frame_create,
-                                                 bytes, capacity, &plan, c->compact_source);
+        r = litryn_publishing_create_frame(report.result, litryn_live_source(s->live),
+                                           view.source_id, c->revision, c->frame_create, bytes,
+                                           capacity, &plan, c->compact_source);
     }
     else if (r == LITRYN_OK)
     {

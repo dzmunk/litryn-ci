@@ -55,7 +55,6 @@ typedef enum litryn_editor_command_kind
     LITRYN_EDITOR_OWNER_DECORATIONS, /* text page or flow ID; decorations the artworks. */
     LITRYN_EDITOR_GRAPHIC,           /* checked source graphic CREATE/UPDATE */
     LITRYN_EDITOR_IMAGE,             /* checked image mutation; text optionally owns PNG bytes */
-    LITRYN_EDITOR_FRAME_AUTO,        /* native name and optional new story in one transaction */
     LITRYN_EDITOR_PAGE_CREATE,       /* text is reference page, native name and exact settings */
     LITRYN_EDITOR_FRAME_PROPERTIES,  /* text frame ID; exact column count and stacking */
     LITRYN_EDITOR_FLOW_SET,          /* text flow ID; field/length or columns */

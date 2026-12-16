@@ -76,6 +76,9 @@ export type Formats =
  * from), what it is, its page number and the publication it was selected on. */
 export interface ObjectSubject {
     kind: 'object';
+    group?: boolean;
+    /** Exact Layers selection in page-tree order. Multiple rows have no single object key. */
+    rows?: readonly string[];
     key: string;
     what: string;
     page: number;

@@ -1422,7 +1422,7 @@ Rules: [\frame](LANGUAGE.md#frame), [capacity](PUBLISHING.md#canvas-capacity-and
 Choose Page 1 in **Pages**, then open the **Layers** tab. It lists the page's tree, front at the
 top: the Line, `note-frame`, `headline-frame`, a Group holding two Rectangles, and at the bottom,
 painted first, the decoration `folios`. Its row of icons is Group, Ungroup, Bring Forward, Send
-Backward, Isolate and Delete; a row's context menu (right-click, or Shift+F10) has Show in Source,
+Backward and Isolate. A row's context menu (right-click, or Shift+F10) has Show in Source,
 Bring to Front, Send to Back, Rename… and Move Into Group….
 
 1. Select the Line and press **Send Backward** twice: it passes under the text, and in Source its line
@@ -1430,11 +1430,14 @@ Bring to Front, Send to Back, Rename… and Move Into Group….
 2. Select `headline-frame`, Ctrl-click `note-frame` and press **Group**: `\group{…}` wraps them
    and nothing repaints. **Ungroup** takes it away. Right-click the Line and choose **Bring to
    Front**, then **Show in Source**: Source selects its declaration. Undo.
-3. Select the Group, type `1/4` in **Move ΔX (in)** and press **Move**: both rectangles move a
-   quarter inch right. Undo.
+3. Select the Group. **Properties** opens on **Group**. Under **Effects**, set **Opacity (%)**
+   to `50` and press Enter. Both rectangles fade together. Undo. In Layers, type `1/4` in
+   **Move ΔX (in)** and press **Move**. Both rectangles move a quarter inch right. Undo.
 4. Select `note-frame`, type a new name and press **Rename**: the frame and the story's `through:`
-   change together. **Delete** removes the frame, and the `note` story keeps its text, unplaced.
-   Undo both.
+   change together. **Delete** on the action bar removes the frame, and the `note` story keeps
+   its text, unplaced. Undo both. Select the Line and Ctrl-click the Group, then press **Delete**
+   on the action bar. Both rows go. One Undo restores both. Delete or Backspace also works on
+   a focused, selected row.
 5. A row's eye (**Hide**) and padlock (**Lock**), and **Isolate**, change only this workspace: Source and Undo do not change,
    and an exported proof holds everything.
 6. Choose Page 3, `plate`, written inside the text of `field-notes`: it follows the page its place
@@ -1622,7 +1625,7 @@ named with `\let`, a ring cut from a disc, and two rectangles seen through a por
 5. In Layers, under **Shapes and artwork**, rename **leaf** to `petal` and press **Rename**: the
    `\let` and both calls change, one Undo step. **Convert to path** turns its outline into a plain
    `\path`, and the leaves look the same. Undo both.
-6. Select the clipped group: **Clip** in Layers offers `leaf` and `porthole`. Choose `leaf`: the
+6. Select the clipped group in Layers. **Properties › Fitting › Clip** offers `leaf` and `porthole`. Choose `leaf`: the
    rectangles show through a leaf. Undo.
 7. Choose **File › New** and create a Blank document: its page is a paginate's, laid out from its
    text. Drag with **Draw rectangle** there: Source writes `\rectangle(anchor: free, x: …, y: …,
@@ -1647,7 +1650,8 @@ named with `\let`, a ring cut from a disc, and two rectangles seen through a por
    and `y:` gone, one Undo step. Press **Float** again: the rectangle stays where it is painted,
    its call moved to the start of its line with `anchor: free` and the `x:` and `y:` that keep it
    there, one Undo step. Press Shift+F10 on its row and choose **Show in Source**: its whole
-   `\rectangle(…)` is selected. Undo each step.
+   `\rectangle(…)` is selected. Undo each step. Select the rectangle in **Layers** again and
+   click **Delete** on the action bar. The rectangle goes. Undo restores it.
 
 Rules: [\rectangle](LANGUAGE.md#rectangle), [\line](LANGUAGE.md#line),
 [\path](LANGUAGE.md#path-move-to-close), [outlines](LANGUAGE.md#union-intersect-subtract).
@@ -1734,7 +1738,7 @@ Open **Blend modes**: each cell blends an orange disc into the river and a blue 
 mode.
 
 1. In **Layers** select the group around the second cell's disc (its row shows a
-   **blend** badge): **Blend** reads Multiply.
+   **blend** badge). In **Properties › Effects**, **Blend** reads Multiply.
 2. Choose **Screen**: Source writes `blend: screen` and the disc lightens the picture. Choose
    **Normal**: `blend:` goes. Undo.
 3. Export a PDF: each cell blends as the page shows it, the last inside its clipped group.
@@ -1746,8 +1750,8 @@ Rules: [\group](LANGUAGE.md#group).
 Open **Shadows and glows**: a card casts a shadow, a photograph a softer one, a rose spot is
 feathered, a badge and a word glow, and a star casts a shadow from its PNG's transparency.
 
-1. In **Layers** select the card's group (a **shadow** badge): **Shadow** is ticked, with
-   its colour, offset, blur and opacity.
+1. In **Layers** select the card's group (a **shadow** badge). In **Properties**, the
+   **Shadow** section shows the ticked box, colour, offset, blur and opacity.
 2. Type `3` in **Blur (mm)**: Source writes `blur: 3mm` and the shadow softens. Type `0`: a hard
    edge. Undo.
 3. Select the badge's group and choose `dusk` in **Glow**'s **Swatch**: the glow shades from
@@ -1770,8 +1774,10 @@ with opacity, a mask and a skew, and two arranged groups.
    place, and nothing moves. Undo. **Delete** takes the picture with the group that fits it. Undo.
 3. **Hide** the round picture's group in Layers: the page changes, Source does not, and every
    export still has it.
-4. On page 2 select the orange bar's group and type `-10` in **Skew (degrees)**: the bar leans
-   left. Undo.
+4. On page 2 select the orange bar's group in **Layers**. **Properties › Transform › Skew X**
+   reads `15`. Type `-10` and press Enter. The bar leans left. Set **Skew Y** to `1/2` and press
+   Enter. Source keeps the X angle and adds `y: 0.5deg`. Undo twice. To remove the skew, clear
+   both fields.
 5. On page 5 select the row's group: **Arrange** reads Row. Choose **Column**: the shapes stand one
    above another. Undo.
 6. Select the group below them, **Clip** outline: the lines crossing its two shapes show only
@@ -2172,7 +2178,7 @@ proportions: typing one clears the other. With neither (both fields empty) it pa
 natural size, its pixels at their stored resolution (72 per inch when the PNG states none); a box
 of both is a group's. **Fit** (*Contain*, *Cover*, *Stretch*) and **Align** write the `fit` and
 `content-align` of the group holding the image, wrapping it in a new group when none does, and the
-picture stays selected; neither clips by itself, and the group's clip is in Layers. The **Crop**
+picture stays selected; neither clips by itself, and selecting the group in Layers shows its clip in Properties. The **Crop**
 tool drags that group's box as a window with `clip: bounds`, or moves the image behind it. **Fit
 once** writes the fit as the image's own placement instead. **Replace…** places another file in
 its place and size.

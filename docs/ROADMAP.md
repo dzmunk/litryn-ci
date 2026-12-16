@@ -184,7 +184,7 @@ Decided by the maintainer as the best design irrespective of the work:
 - `composer` is one composition field: the publishing graph reads it through the one composition
   parse, with no parse of its own.
 - The rebuilt workspace has one contextual composition form per owner, and one frame create with
-  an optional id beside one Delete action ([EDITOR_APP](EDITOR_APP.md)).
+  an optional id ([EDITOR_APP](EDITOR_APP.md)).
 
 ## Deferred designs
 

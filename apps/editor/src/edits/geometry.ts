@@ -1,6 +1,19 @@
 import { refusal, say } from '../messages/say';
 import type { ExactInches, ImageChange, PublishingState, SignedInches } from '../protocol';
 
+/** A declared artwork's name: no `@artworkN`, an artwork no declaration names (a one-off mask, a
+ * shape in text), which nothing may name. */
+export function declaredArtwork(id: string) {
+    return id !== '' && !id.startsWith('@');
+}
+
+export function signedInches(text: string): SignedInches {
+    const trimmed = text.trim();
+    const negative = trimmed.startsWith('-');
+    const exact = inches(negative ? trimmed.slice(1) : trimmed);
+    return { ...exact, negative: negative && exact.numerator !== '0' };
+}
+
 // Parse UI quantities exactly. Native schema/planning still owns geometry.
 export function inches(text: string): ExactInches {
     const spelling = text.trim();

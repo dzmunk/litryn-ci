@@ -138,20 +138,20 @@ def outputs():
     # The operations whose request may ask for compact declarations (`source_format` 1).
     formatted = sorted(c["operations"][op] for op in c["formatted"])
     js.append(f"export const FORMATTED = {frozen(formatted, 0)};")
-    h += [
-        "",
-        "/* Whether operation `operation`'s request may ask for compact declarations. */",
-        "static inline int litryn_app_op_formatted(unsigned operation)",
-        "{",
-        "    switch (operation)",
-        "    {",
-        *(f"        case {op}u:" for op in formatted),
-        "            return 1;",
-        "        default:",
-        "            return 0;",
-        "    }",
-        "}",
-    ]
+    for name, codes in (("known", sorted(c["operations"].values())), ("formatted", formatted)):
+        h += [
+            "",
+            f"static inline int litryn_app_op_{name}(unsigned operation)",
+            "{",
+            "    switch (operation)",
+            "    {",
+            *(f"        case {op}u:" for op in codes),
+            "            return 1;",
+            "        default:",
+            "            return 0;",
+            "    }",
+            "}",
+        ]
     carriers = carrier_ranges(c)
     js.append(f"export const CARRIERS = {frozen(carriers, 2)};")
     h += carrier_functions(carriers)

@@ -396,6 +396,34 @@ try {
         assert.equal(host.snapshot().source, previous.source);
         assert.equal(host.snapshot().highWater, previous.highWater);
     }
+    // A name, if supplied, must be valid. A new story and its frame are one Undo.
+    const fresh = { pageId: 'p', story: '', after: '', values, columns: 1 };
+    for (const frame of ['', null, 'h\0x']) {
+        const previous = host.snapshot();
+        await assert.rejects(
+            post('command', {
+                kind: 'frame-create',
+                sequence: String(BigInt(current.highWater) + 1n),
+                ...fresh,
+                frame,
+            }),
+        );
+        assert.equal(host.snapshot().source, previous.source);
+        assert.equal(host.snapshot().highWater, previous.highWater);
+    }
+    for (const names of [{}, { frame: 'lead' }]) {
+        await command('frame-create', { ...fresh, ...names });
+        assert.equal(current.status, 0);
+        assert(current.committed);
+        assert(
+            current.projection.includes(
+                '\\story(story1, through: ' + (names.frame ?? 'frame1') + '){}',
+            ),
+            current.projection,
+        );
+        await command('undo');
+        assert.equal(current.source, fixed);
+    }
     // Any count of columns, past a byte's, with the lengths' unit beside it in the word.
     const beforeMany = current.source;
     await command('frame-create', {

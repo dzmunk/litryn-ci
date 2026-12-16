@@ -82,11 +82,16 @@ static bool write_value(litryn_editor_write_fn write, void *user, const litryn_s
            (!pad || write(user, zero, pad));
 }
 
+static void rational(unsigned char *out, litryn_quantity_rational value)
+{
+    encode(out, 8, value.numerator);
+    encode(out + 8, 8, value.denominator);
+    encode(out + 16, 8, value.negative);
+}
+
 static void quantity(unsigned char *out, litryn_quantity_length length)
 {
-    encode(out, 8, length.absolute.numerator);
-    encode(out + 8, 8, length.absolute.denominator);
-    encode(out + 16, 8, length.absolute.negative);
+    rational(out, length.absolute);
 }
 
 /* Generated flow body frames follow the source frames in graph order. */
@@ -904,9 +909,7 @@ static bool write_publishing(const litryn_publishing_report *graph,
         {
             if (ratios[j])
             {
-                encode(record + 224 + j * 24, 8, ratios[j]->numerator);
-                encode(record + 232 + j * 24, 8, ratios[j]->denominator);
-                encode(record + 240 + j * 24, 8, ratios[j]->negative);
+                rational(record + 224 + j * 24, *ratios[j]);
             }
         }
         if (e->clip != SIZE_MAX && !e->clip_id[0] && !e->clip_bounds &&
@@ -1083,6 +1086,13 @@ static bool write_publishing(const litryn_publishing_report *graph,
                     quantity(at + 16, edge->line.width);
                 }
             }
+        }
+        /* A group carries no box corners. At 832 and 856 it has its two skew angles
+         * in source degrees, or zero bytes when no skew is written. */
+        if (node->kind == LITRYN_PUBLISHING_NODE_GROUP && e->has_skew)
+        {
+            rational(record + 832, e->skew[0]);
+            rational(record + 856, e->skew[1]);
         }
         /* How a group arranges its children (LANGUAGE §5): at 800 its kind in
          * bits 0 and 1 (none, row, column, grid), bit 2 a grid counted by rows, bit 3 set on a

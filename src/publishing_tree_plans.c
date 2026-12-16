@@ -2267,8 +2267,9 @@ static litryn_result tree_set(tree_stage *t, size_t at, const litryn_publishing_
               (q->field == LITRYN_PUBLISHING_TREE_FIELD_CLIP && !q->name[0])) &&
              (!tree_length_valid(q->width) || !tree_length_valid(q->height))) ||
             (ratios &&
-             (!q->ratio[0].denominator ||
-              (q->field == LITRYN_PUBLISHING_TREE_FIELD_SCALE && !q->ratio[1].denominator))))
+             (!q->ratio[0].denominator || ((q->field == LITRYN_PUBLISHING_TREE_FIELD_SCALE ||
+                                            q->field == LITRYN_PUBLISHING_TREE_FIELD_SKEW) &&
+                                           !q->ratio[1].denominator))))
         {
             return tree_refuse(t, LITRYN_PUBLISHING_TREE_GEOMETRY);
         }
@@ -2331,18 +2332,32 @@ static litryn_result tree_set(tree_stage *t, size_t at, const litryn_publishing_
             }
             break;
         case LITRYN_PUBLISHING_TREE_FIELD_SKEW:
-            /* x's angle alone, counter-clockwise degrees below 90 in magnitude (LANGUAGE). */
             field = "skew";
             binding = e->skew_binding;
             if (!q->clear)
             {
-                litryn_quantity_rational magnitude = r[0];
-                magnitude.negative = false;
-                if (!litryn_publish_rational_within(magnitude, 0, 1, 90, 1) ||
-                    magnitude.numerator == 90 * magnitude.denominator ||
-                    litryn_publish_exact_number(text, sizeof(text), r[0], "deg", 1) < 0)
+                for (size_t axis = 0; axis < 2; ++axis)
+                {
+                    litryn_quantity_rational magnitude = r[axis];
+                    magnitude.negative = false;
+                    if (!litryn_publish_rational_within(magnitude, 0, 1, 90, 1) ||
+                        magnitude.numerator / magnitude.denominator >= 90)
+                    {
+                        return tree_refuse(t, LITRYN_PUBLISHING_TREE_GEOMETRY);
+                    }
+                }
+                if (litryn_publish_exact_number(a, sizeof(a), r[0], "deg", 1) < 0 ||
+                    litryn_publish_exact_number(b, sizeof(b), r[1], "deg", 1) < 0)
                 {
                     return tree_refuse(t, LITRYN_PUBLISHING_TREE_GEOMETRY);
+                }
+                if (r[1].numerator)
+                {
+                    snprintf(text, sizeof(text), "(x: %s, y: %s)", a, b);
+                }
+                else
+                {
+                    snprintf(text, sizeof(text), "%s", a);
                 }
             }
             break;

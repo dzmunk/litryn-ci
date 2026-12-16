@@ -1860,11 +1860,19 @@ static bool set_actions(void)
     t.q.compact = false;
     t.q.ratio[0] = ratio_of(1, 3);
     CHECK(plan_is(plain, &t.q, PLAIN_WITH("rotation: 1deg / 3"), NULL));
-    /* A skew is x's angle, below 90 degrees in magnitude; clearing removes it. */
+    /* Skew reads and writes both angles. With no y shear, write x alone. */
     t.q.field = LITRYN_PUBLISHING_TREE_FIELD_SKEW;
+    t.q.ratio[1] = ratio_of(0, 1);
     t.q.ratio[0] = (litryn_quantity_rational){15, 1, true};
     CHECK(plan_is(plain, &t.q, PLAIN_WITH("skew: -15deg"), NULL));
     CHECK(plan_is(PLAIN_WITH("skew:(x:1deg,y:2deg)"), &t.q, PLAIN_WITH("skew: -15deg"), NULL));
+    t.q.ratio[1] = ratio_of(1, 3);
+    CHECK(plan_is(plain, &t.q, PLAIN_WITH("skew: (x: -15deg, y: 1deg / 3)"), NULL));
+    t.q.ratio[1] = (litryn_quantity_rational){90, 1, true};
+    CHECK(plan_refuses(plain, &t.q, LITRYN_PUBLISHING_TREE_GEOMETRY, NULL));
+    t.q.ratio[1] = (litryn_quantity_rational){1, 0, false};
+    CHECK(plan_refuses(plain, &t.q, LITRYN_PUBLISHING_TREE_GEOMETRY, NULL));
+    t.q.ratio[1] = ratio_of(0, 1);
     t.q.ratio[0] = (litryn_quantity_rational){90, 1, false};
     CHECK(plan_refuses(plain, &t.q, LITRYN_PUBLISHING_TREE_GEOMETRY, NULL));
     t.q.clear = true;

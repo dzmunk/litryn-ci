@@ -10,7 +10,8 @@ import type { DropdownChoice as Choice } from '../kit/dropdown';
 import { panelSection } from '../kit/section';
 import type { UiContext } from '../shell/context';
 import { committer, type Marked, pairRow, refusal } from './field_commit';
-import { type Build, length, option, showBound, type Spec, titled } from './field_rows';
+import { type Build, length, option, showBound, type Spec } from './field_rows';
+import { align, fits } from './fitting_choices';
 import { type ImageFacts, imageFacts, sameImage } from './image_facts';
 
 type Rows = Build<ImageFacts>;
@@ -23,16 +24,7 @@ const ACCEPT = [
     ...['.png', '.jpg', '.jpeg', '.tif', '.tiff', '.pdf', '.svg'],
     ...['.webp', '.gif', '.bmp', '.avif'],
 ].join(',');
-const FIT: Choice[] = [
-    { value: 'none', label: 'None: placed as written' },
-    ...titled(['contain', 'cover', 'stretch']),
-];
-const ALIGN: Choice[] = [
-    ...titled(['top-left', 'top', 'top-right', 'left']),
-    { value: 'center', label: 'Centre' },
-    ...titled(['right', 'bottom-left', 'bottom', 'bottom-right']),
-];
-
+const FIT: Choice[] = [{ value: 'none', label: 'None: placed as written' }, ...fits];
 /** X and Y, width and height, two to a row; an empty size follows the other. */
 function positionRows(b: Rows) {
     const at = (name: 'x' | 'y' | 'width' | 'height', spec: Spec) =>
@@ -65,7 +57,7 @@ function fittingRows(b: Rows, shown: Shown) {
     });
     return [
         option(b, 'fit', { label: 'Fit', test: 'image.fit' }, FIT, (f) => ({ value: f.fit })),
-        option(b, 'content-align', { label: 'Align', test: 'image.content-align' }, ALIGN, (f) => ({
+        option(b, 'content-align', { label: 'Align', test: 'image.content-align' }, align, (f) => ({
             value: f.contentAlign,
             off: f.fit === 'none',
         })),

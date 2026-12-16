@@ -1313,18 +1313,18 @@ try {
                 `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),g=f.contentDocument.querySelector('[data-publishing-frame=article-open]'),e=g.querySelector('rect'),svg=g.ownerSVGElement;e.scrollIntoView({block:'center'});const x=Number(e.getAttribute('x'))+.5,y=Number(e.getAttribute('y'))+.5,m=svg.getScreenCTM(),r=f.getBoundingClientRect(),p=(x,y)=>{const v=new f.contentWindow.DOMPoint(x,y).matrixTransform(m);return{x:r.x+v.x,y:r.y+v.y};};return{start:p(x,y),end:p(x+.25,y+.25)};})()`,
             );
             const moved = row.source.replace(
-                'next:article-middle,x:0.65in,y:1.9in',
-                'next:article-middle,x:0.9in,y:2.15in',
+                'article-open, x: 0.65in, y: 1.9in',
+                'article-open, x: 64.8pt, y: 154.8pt',
             );
+            assert.notEqual(moved, row.source);
             await action('frame-drag', moved, 1, () => b.drag(gesture.start, gesture.end));
             await action('drag-undo', row.source, -1, () => click(hook('edit.undo')));
-            await click(hook('tool.text'));
             // Resource replacement is a real File acquisition through Properties' Replace…, with
             // exact source restoration. The river image has no id: it is the cover's image, the
             // first on the page, keyed `#N`.
-            const river = await b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-object^="#"][aria-label^="Image"]').dataset.publishingObject`,
-            );
+            const firstImage = `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-object^="#"][aria-label^="Image"]')?.dataset.publishingObject`;
+            await b.wait(() => b.evaluate(firstImage));
+            const river = await b.evaluate(firstImage);
             assert.match(river, /^#[0-9]+$/);
             await selectObject(b, river);
             assert.equal((await state()).projection, row.source);
@@ -1344,6 +1344,7 @@ try {
             );
             await click(hook('properties.toggle'));
             await action('image-undo', row.source, -1, () => click(hook('edit.undo')));
+            await click(hook('tool.text'));
             await position(0, true);
             await marker();
             await write({ kind: 'layout-controls-complete', sourceExact: true, markerUndo: true });

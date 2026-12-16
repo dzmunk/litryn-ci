@@ -28,22 +28,6 @@
 .publishing-lengths input {
     width: 100%;
 }
-/* A group's shadow and glow (LANGUAGE §5): one row of the grid each, its parts beside. */
-.publishing-lengths .layers-effect {
-    grid-column: 1 / -1;
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: var(--s-4);
-    margin: 0;
-    padding: var(--s-2) var(--s-4) var(--s-4);
-}
-.publishing-lengths .layers-effect legend label {
-    flex-direction: row;
-    gap: var(--s-2);
-}
-.publishing-lengths .layers-effect legend input {
-    width: auto;
-}
 #layers-list {
     list-style: none;
     margin: 0 0 var(--s-3);

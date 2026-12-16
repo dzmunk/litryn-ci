@@ -75,7 +75,10 @@ const treeValues = {
     wrap: ['bounds'],
     'wrap-gap': [inch(1, 8)],
     'wrap-side': ['left'],
-    skew: [inch(10)],
+    skew: [
+        [inch(10), inch(0)],
+        [inch(10), inch(1, 2)],
+    ],
     arrange: ['row'],
     columns: [inch(3)],
     rows: [inch(3)],
@@ -321,7 +324,7 @@ const kinds = {
     frame: {
         make: [
             [
-                'frame-auto',
+                'frame-create',
                 {
                     pageId: 'sheet',
                     story: '',

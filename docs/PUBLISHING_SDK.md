@@ -61,7 +61,7 @@ invent targets from glyph coordinates.
   can extract exact source.
 - `mutate(expected, command)` performs one checked native transaction or explicit
   refusal/no-op. Supported commands are `source`, `trust`, `undo`, `redo`,
-  `frame-geometry`, `frame-properties`, `frame-create`, `frame-auto`,
+  `frame-geometry`, `frame-properties`, `frame-create`,
   `frame-thread`, `story-composition`, `style-composition`, `style-create`, `paragraph-style`,
   `paragraph-composition`, `page-create`, `page-order`, `story-style`, `owner-decorations`,
   `graphic-edit`, `image-edit`, `page-tree`, `frame-fit`, `value-set`, `value-fix`, `font-add` and
@@ -329,7 +329,7 @@ nothing; `result.status` reports it. **Headless:** native and browser adapters a
 | `page-tree` | `move`, `group`, `ungroup`, `rename`, `translate`, `delete`, `front`, `back`, `set`, `materialize`, `copy`, `mask`, `page-copy`, `detach` | Operation 77; reports `treeRefusal` | `page_tree_hosts.mjs` |
 | `style-composition`, `paragraph-composition` | Set one composition property on a style or paragraph | `field` is the property's value-matrix path; a range part's `value` is its exact source Ratio | `publishing_typography.mjs`, `typography_journey.mjs` |
 | `style-create` | Create a style holding the given values and composition fields | Writes values; no identity survives | `publishing_typography.mjs` |
-| `frame-create`, `frame-auto` | Insert a frame with a given or a generated id | Same planner | `publishing_batch.mjs` |
+| `frame-create` | Insert a frame with an optional id | Omit `frame` for a free name. Empty `story` with empty `after` creates a story in the same step. | `publishing_batch.mjs` |
 | `reveal` | Batch-only: proved target of a source range | Composes, records no history | `publishing_batch.mjs` |
 
 ### Automation host and project tool

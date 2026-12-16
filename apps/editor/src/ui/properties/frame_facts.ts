@@ -5,7 +5,7 @@ import type { EditorState, ParagraphReading } from '../../state/slices';
 
 /** The sections that apply: a page's (nothing selected), text's, an object's, or an object's
  * written in text. */
-export type PropertiesScope = 'page' | 'text' | 'object' | 'in-text';
+export type PropertiesScope = 'page' | 'text' | 'object' | 'group' | 'in-text';
 
 export interface FrameHeader {
     scope: PropertiesScope;
@@ -20,7 +20,7 @@ export function frameHeader(state: EditorState): FrameHeader {
     const subject = state.selection.subject;
     if (subject.kind === 'object' || subject.kind === 'in-text')
         return {
-            scope: subject.kind,
+            scope: subject.kind === 'object' && subject.group ? 'group' : subject.kind,
             kind: subject.what,
             where: subject.page ? `page ${subject.page}` : '',
         };

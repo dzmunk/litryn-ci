@@ -521,13 +521,12 @@ const treeExtra = (body) => {
         const value = body.value;
         if (
             body.field === 'rotation' ||
-            body.field === 'skew' ||
             body.field === 'opacity' ||
             body.field === 'columns' ||
             body.field === 'rows'
         )
             ratio(0, value);
-        else if (body.field === 'scale') {
+        else if (body.field === 'scale' || body.field === 'skew') {
             if (!Array.isArray(value) || value.length !== 2) throw Error('Invalid page tree ratio');
             ratio(0, value[0]);
             ratio(1, value[1]);
@@ -1561,10 +1560,7 @@ export async function createEditorHost({
                 op = OP.page_order;
                 count = body.order.length;
                 payload = Buffer.concat(body.order.map((value) => producerId(value)));
-            } else if (
-                (body.kind === 'frame-create' || body.kind === 'frame-auto') &&
-                route === 'command'
-            ) {
+            } else if (body.kind === 'frame-create' && route === 'command') {
                 const values = signedFrameLengths(body.values);
                 if (
                     values.fields !== 63 ||
@@ -1573,14 +1569,14 @@ export async function createEditorHost({
                     body.columns > MOST_COLUMNS
                 )
                     throw Error('Invalid complete frame geometry');
-                op = body.kind === 'frame-auto' ? OP.frame_auto : OP.frame_create;
+                op = OP.frame_create;
                 const tail = Buffer.alloc(8);
                 // Columns in bits 0 to 31, and the lengths' typed unit in bits 32 to 39.
                 tail.writeBigUInt64BE(BigInt(body.columns) | (unitCode(body, true) << 24n));
                 payload = Buffer.concat([
-                    body.kind === 'frame-auto' ? wireName('') : objectId(body.frame),
+                    Object.hasOwn(body, 'frame') ? objectId(body.frame) : wireName(''),
                     pageId(body.pageId),
-                    objectId(body.story, body.kind === 'frame-auto'),
+                    objectId(body.story, true),
                     objectId(body.after, true),
                     values.bytes,
                     tail,

@@ -33,7 +33,10 @@ function setup(refuse = false, fit?: { outcome: string; added: number }) {
         },
     };
     const context = {
-        state: () => ({ model: { publishing: { key: { document: '1', revision: '3' }, graph } } }),
+        state: () => ({
+            selection: { subject: null },
+            model: { publishing: { key: { document: '1', revision: '3' }, graph } },
+        }),
         notify: (text: string) => notes.push(text),
         services: {
             session,
@@ -58,6 +61,20 @@ test("an object's field is one change at the session's revision", async () => {
     assert.deepEqual(changes, [
         [{ kind: 'box-edit', box: 'lead', field: 'fill', value: 'black' }, '1', '4'],
     ]);
+});
+
+test('an object field cannot follow a new selection or revision while loading', async () => {
+    for (const move of ['selection', 'revision']) {
+        const { context, changes } = setup();
+        const state = context.state;
+        let subject = { key: 'lead' };
+        Object.assign(context, { state: () => ({ ...state(), selection: { subject } }) });
+        const pending = run('object.set', context, set('fill', 'black'));
+        if (move === 'selection') subject = { key: 'next' };
+        else Object.assign(context.services.session.current!, { revision: '5' });
+        assert.equal((await pending)?.kind, 'refused');
+        assert.equal(changes.length, 0);
+    }
 });
 
 test('a field refused before the session, or for another document, changes nothing', async () => {
@@ -123,7 +140,7 @@ test("a shape's place is planned on the graph at the session's revision, read ag
     let model = { key: { document: '1', revision: '3' }, graph: held };
     let reads = 0;
     Object.assign(context, {
-        state: () => ({ model: { publishing: model } }),
+        state: () => ({ selection: { subject: null }, model: { publishing: model } }),
         events: { emit() {} },
     });
     Object.assign(context.services, {
@@ -151,4 +168,47 @@ test("a shape's place is planned on the graph at the session's revision, read ag
         'the width the source has now is kept',
     );
     assert.equal(revision, '4');
+});
+
+test('one group field names exactly the object selected on the current publication', async () => {
+    const { context, changes } = setup();
+    const at = { document: '1', revision: '4', publication: '' };
+    const subject = {
+        kind: 'object',
+        group: true,
+        key: '#0',
+        page: 1,
+        publication: '',
+        what: 'Group',
+    };
+    const selection = { subject };
+    const publishing = { key: at, graph: { outcome: 0, nodes: [{ kind: 'group' }] } };
+    context.state = () => ({ selection, model: { publishing } }) as never;
+    const arg = { at, subject, field: 'shadow', part: 'effect', value: true };
+    assert.deepEqual(await run('group.set', context, arg), { kind: 'ok' });
+    assert.deepEqual(changes, [
+        [
+            {
+                kind: 'page-tree',
+                action: 'set',
+                ids: ['#0'],
+                field: 'shadow',
+                part: 'effect',
+                value: true,
+            },
+            '1',
+            '4',
+        ],
+    ]);
+    // The ordinal is reused while the command waits for admission.
+    const pending = run('group.set', context, arg);
+    selection.subject = { ...subject };
+    assert.equal(((await pending) as { kind: string }).kind, 'refused');
+    selection.subject = subject;
+    publishing.key = { ...at, revision: '5' };
+    assert.equal(((await run('group.set', context, arg)) as { kind: string }).kind, 'refused');
+    publishing.key = at;
+    publishing.graph.nodes[0].kind = 'image';
+    assert.equal(((await run('group.set', context, arg)) as { kind: string }).kind, 'refused');
+    assert.equal(changes.length, 1);
 });

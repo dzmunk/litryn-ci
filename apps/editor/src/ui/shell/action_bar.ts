@@ -52,12 +52,14 @@ export function createActionBar(ui: UiContext): ActionBarComponent {
         test: 'object.float',
     });
     const end = make('div', 'action-bar__end');
-    end.append(float, source);
+    const remove = verbButton(ui, { id: 'object.delete', icon: 'trash', test: 'object.delete' });
+    end.append(float, remove, source);
     root.append(subject, text.root, end);
     const showKind = (shown: Subject) => {
         const object = shown.kind === 'object' || shown.kind === 'in-text';
         if (text.root.hidden !== object) text.root.hidden = object;
         if (subject.hidden !== !object) subject.hidden = !object;
+        showVerb(ui, 'object.delete', remove, ui.store.get());
         showSubject(subject, shown);
     };
     const unwatch = [

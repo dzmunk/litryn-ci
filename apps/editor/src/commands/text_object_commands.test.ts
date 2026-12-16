@@ -150,3 +150,23 @@ test('Float frees the chosen object where it stands, or puts a free one back in 
     const stale = setup('old', subject);
     assert.equal(typeof float.enabled!(stale.context.state()), 'string', 'not read: why not');
 });
+
+test('Delete on the action bar uses the exact in-text subject and refuses an older publication', async () => {
+    const subject: Subject = {
+        kind: 'in-text',
+        key: 'body 1',
+        what: 'Group',
+        page: 1,
+        publication: 'p',
+    };
+    const { context, log } = setup('p', subject);
+    assert.deepEqual(await run('object.delete', context), { kind: 'ok' });
+    assert.deepEqual(log, [
+        'read',
+        [{ kind: 'text-object-delete', story: 'body', figure: 1, publication: 'p' }, '1', '4'],
+        ['select', null],
+    ]);
+    const stale = setup('p', { ...subject, publication: 'older' });
+    assert.equal(((await run('object.delete', stale.context)) as { kind: string }).kind, 'refused');
+    assert.deepEqual(stale.log, []);
+});

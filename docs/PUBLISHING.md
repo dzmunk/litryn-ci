@@ -495,7 +495,7 @@ clip, mask, opacity and paint position. Opacity is never distributed; a clip or 
 rebuilt on the object. Reparenting into or under a fitted group refuses (`coordinates`); leaving one,
 a group takes a `matrix:` holding the fit and a leaf refuses, and the children that stay are fitted
 again. Deleting or moving out the last leaf a fitted group fits refuses (`effect`); a remaining leaf
-without area is refused by the document at the group (3063). Layers shows a group's Width, Height,
+without area is refused by the document at the group (3063). Properties shows a group's Width, Height,
 Fit and Content align and offers `bounds` among its clips once it has a box; removing the box removes
 `fit`, `content-align` and `clip: bounds`, and removing the fit its `content-align`.
 
@@ -595,7 +595,8 @@ the original, LANGUAGE §10). Every drawn shape and boolean takes a stroke, and 
   through the origin, `origin` authored (never following a selection or bounds; a gesture writes the
   origin it used). `K = (1 −tan(skew); 0 1)` on the y-down page, a positive skew leaning verticals right, or `(x:, y:)` with
   `K = (1 −tan(x); −tan(y) 1)`; each tangent taken once from the exact sine and cosine in Q31.32. No
-  skew is exactly `R · S`. Layers' **Skew (degrees)** writes one Angle.
+  skew is exactly `R · S`. Properties shows **Skew X** and **Skew Y** in degrees. An edit preserves the other
+  axis, writing both angles when Y is nonzero and X alone otherwise. Clearing both removes `skew:`.
 - **Matrix.** `matrix: [a, b, c, d, e, f]` states the whole map, `parent = (a c e; b d f; 0 0 1) ·
   local`, `a` to `d` Scalars of magnitude up to 10000, `e`, `f` absolute lengths; it stands alone,
   and one without an inverse refuses. Reparenting writes one where the parents differ by more than a

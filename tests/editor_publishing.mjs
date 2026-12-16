@@ -2057,8 +2057,18 @@ graph.images = [
         node: 0,
     },
 ];
-panelPorts.current = state('images');
+panelPorts.current = {
+    ...state('images'),
+    compositionView: 'Publication',
+    artifact: { publication: 'p1' },
+};
 await refresh();
+// Replace starts with a live image selection on the displayed publication. Keep the
+// subject's identity stable across reads, as the real store does.
+const beforeReplace = { get: panelPorts.store.get, upToDate: panelPorts.upToDate };
+let subject = { kind: 'object', key: '#0', publication: 'p1', what: 'Image', page: 1 };
+panelPorts.store.get = () => ({ ...beforeReplace.get(), selection: { subject } });
+panelPorts.upToDate = () => true;
 const replace = (file, document = 'images') =>
     listeners.get('image-replace')({ key: '#0', document, file });
 const read = (size = png.length) => ({
@@ -2081,6 +2091,7 @@ try {
     const before = composers.length;
     gate.resolve(Uint8Array.from(png).buffer);
     await drain();
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(composers.length, before + 1);
     assert.deepEqual(composers.at(-1), [
         {
@@ -2106,14 +2117,24 @@ try {
         [read(), 'other', /changed meanwhile/],
     ]) {
         replace(file, document);
-        await drain();
+        await new Promise((resolve) => setImmediate(resolve));
         assert.match(element('publishing-canvas-error').textContent, said);
     }
+    // A selected node number is local to one graph. Do not follow a pending file
+    // read to a different subject even at the same document revision.
+    const selecting = deferred();
+    replace({ size: png.length, arrayBuffer: () => selecting.promise });
+    subject = { ...subject, key: '#1' };
+    selecting.resolve(Uint8Array.from(png).buffer);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(element('publishing-canvas-error').textContent, /changed meanwhile/);
     assert.equal(composers.length, settled);
     console.log(
         'PASS image Replace: one read, the exact digest and bytes on the picture, its place kept; a changed or empty file and another document refused',
     );
 } finally {
+    panelPorts.store.get = beforeReplace.get;
+    panelPorts.upToDate = beforeReplace.upToDate;
     Object.defineProperty(globalThis, 'crypto', { configurable: true, value: originalCrypto });
 }
 

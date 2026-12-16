@@ -653,7 +653,7 @@ bool litryn_publish_list_bracketed(const litryn_source *source, litryn_u64 revis
  * "Values"). */
 static litryn_result route_insert(const litryn_publishing *p, size_t story, size_t after,
                                   const char *id, litryn_publishing_frame_plan *plan,
-                                  char inserted[72])
+                                  litryn_spelling *inserted)
 {
     const litryn_publishing_story *t = (const litryn_publishing_story *)p->stories.data + story;
     const litryn_publishing_frame *frames = p->frames.data;
@@ -667,24 +667,28 @@ static litryn_result route_insert(const litryn_publishing *p, size_t story, size
         !bare && (t->first_frame == SIZE_MAX || t->first_frame >= p->source_frame_count);
     const bool spaced = litryn_publish_list_spaced(p->source, p->revision, t);
     size_t at;
-    int n;
     if (after != SIZE_MAX)
     {
         at = frames[after].listed.start + frames[after].listed.length;
-        n = snprintf(inserted, 72, spaced ? ", %s%s" : ",%s%s", id, bare ? "]" : "");
+        TRY(litryn_spelling_add(inserted, spaced ? ", " : ","));
+        TRY(litryn_spelling_add(inserted, id));
+        if (bare)
+        {
+            TRY(litryn_spelling_add(inserted, "]"));
+        }
     }
     else
     {
         at = bare ? t->through.start : t->through.start + 1;
-        n = snprintf(inserted, 72,
-                     empty    ? "%s%s"
-                     : spaced ? "%s%s, "
-                              : "%s%s,",
-                     bare ? "[" : "", id);
-    }
-    if (n < 0 || n >= 72)
-    {
-        return LITRYN_ERROR_LIMIT;
+        if (bare)
+        {
+            TRY(litryn_spelling_add(inserted, "["));
+        }
+        TRY(litryn_spelling_add(inserted, id));
+        if (!empty)
+        {
+            TRY(litryn_spelling_add(inserted, spaced ? ", " : ","));
+        }
     }
     comment_scan scan = {0};
     TRY(litryn_source_visit(p->source, p->revision, t->through.start, t->through.length,
@@ -695,7 +699,8 @@ static litryn_result route_insert(const litryn_publishing *p, size_t story, size
     }
     if (empty && after == SIZE_MAX && t->through.length == 2)
     {
-        return litryn_publish_frame_plan_add(plan, t->through.start, 2, inserted, (size_t)n);
+        return litryn_publish_frame_plan_add(plan, t->through.start, 2, inserted->bytes,
+                                             inserted->length);
     }
     if (bare)
     {
@@ -704,7 +709,7 @@ static litryn_result route_insert(const litryn_publishing *p, size_t story, size
                               : litryn_publish_frame_plan_add(
                                     plan, t->through.start + t->through.length, 0, "]", 1));
     }
-    return litryn_publish_frame_plan_add(plan, at, 0, inserted, (size_t)n);
+    return litryn_publish_frame_plan_add(plan, at, 0, inserted->bytes, inserted->length);
 }
 
 litryn_result litryn_publish_frame_plan_finish(const litryn_publishing *p,
@@ -906,14 +911,113 @@ bool litryn_publish_mutation_page(const litryn_publishing *p, const char *id)
            !pages[at].whole.source_entry;
 }
 
-static litryn_result create_frame(const litryn_publishing *p, const litryn_source *source,
-                                  litryn_source_id id, litryn_u64 revision,
-                                  const litryn_publishing_frame_create *request, char *bytes,
-                                  size_t capacity, litryn_publishing_frame_plan *out,
-                                  bool automatic, bool compact)
+/* A new element shares the document's ids with text elements. A generated name must
+ * also leave an unresolved reference alone. */
+static bool element_available(const litryn_publishing *p, const char *name, bool generated)
 {
-    if (!litryn_publish_mutation_source(p, source, id, revision) || !request || !bytes || !out ||
-        (automatic && request->id && request->id[0]))
+    if (litryn_publishing_element_declared(p, name) ||
+        litryn_semantic_find_label(&p->semantics, name))
+    {
+        return false;
+    }
+    const litryn_semantic_reference *refs = p->semantics.references.data;
+    for (size_t i = 0; generated && i < p->semantics.references.length; ++i)
+    {
+        if (!refs[i].url && !strcmp(refs[i].label, name))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* First free frame<N> at or after *counter. */
+static void next_frame_name(const litryn_publishing *p, size_t *counter,
+                            char name[FRAME_NAME_BYTES])
+{
+    for (;; ++*counter)
+    {
+        snprintf(name, FRAME_NAME_BYTES, "frame%zu", *counter);
+        if (find(&p->frames, name) == SIZE_MAX && element_available(p, name, true))
+        {
+            ++*counter;
+            return;
+        }
+    }
+}
+
+/* Construct the two records in separate storage. A frame's name may be arbitrarily
+ * long and appears both on the page and in the story's thread. */
+static litryn_result frame_records(const litryn_publishing *p,
+                                   const litryn_publishing_frame_create *request, size_t story,
+                                   size_t after, bool new_story, bool compact,
+                                   char values[LITRYN_PUBLISHING_FRAME_LENGTHS][64],
+                                   litryn_publishing_frame_plan *plan, litryn_spelling *thread,
+                                   litryn_spelling *record)
+{
+    const char *eol = litryn_publish_declaration_newline(p);
+    if (new_story)
+    {
+        TRY(litryn_spelling_add(thread, eol));
+        TRY(litryn_spelling_add(thread, "\\story("));
+        TRY(litryn_spelling_add(thread, request->story));
+        TRY(litryn_spelling_add(thread, compact ? ",through:" : ", through: "));
+        TRY(litryn_spelling_add(thread, request->id));
+        TRY(litryn_spelling_add(thread, "){}"));
+    }
+    else
+    {
+        TRY(route_insert(p, story, after, request->id, plan, thread));
+    }
+    TRY(litryn_spelling_add(record, "\\frame("));
+    TRY(litryn_spelling_add(record, eol));
+    TRY(litryn_spelling_add(record, "  "));
+    TRY(litryn_spelling_add(record, request->id));
+    TRY(litryn_spelling_add(record, ","));
+    TRY(litryn_spelling_add(record, eol));
+    TRY(litryn_spelling_add(record, "  "));
+    /* A frame style may change inset, gutter or columns. Then even the defaults
+     * need to be written. */
+    bool styled = false;
+    for (size_t i = 0; i < p->styles.length && !styled; ++i)
+    {
+        styled = !strcmp(((const litryn_publishing_style *)p->styles.data)[i].for_command, "frame");
+    }
+    const char *names[] = {"x: ", "y: ", "width: ", "height: ", "inset: ", "gutter: "};
+    bool leading = true;
+    for (size_t i = 0; i < LITRYN_PUBLISHING_FRAME_LENGTHS; ++i)
+    {
+        const bool size = i == LITRYN_PUBLISHING_WIDTH || i == LITRYN_PUBLISHING_HEIGHT;
+        const bool object = i == LITRYN_PUBLISHING_INSET || i == LITRYN_PUBLISHING_GUTTER;
+        if (size || (object && styled) || request->lengths[i].absolute.numerator)
+        {
+            if (!leading)
+            {
+                TRY(litryn_spelling_add(record, ", "));
+            }
+            TRY(litryn_spelling_add(record, names[i]));
+            TRY(litryn_spelling_add(record, values[i]));
+            leading = false;
+        }
+    }
+    if (request->columns != 1 || styled)
+    {
+        char columns[sizeof(", columns: ") + 20];
+        snprintf(columns, sizeof(columns), ", columns: %u", request->columns);
+        TRY(litryn_spelling_add(record, columns));
+    }
+    TRY(litryn_spelling_add(record, eol));
+    return litryn_spelling_add(record, ")");
+}
+
+litryn_result litryn_publishing_create_frame(const litryn_publishing *p,
+                                             const litryn_source *source, litryn_source_id id,
+                                             litryn_u64 revision,
+                                             const litryn_publishing_frame_create *request,
+                                             char *bytes, size_t capacity,
+                                             litryn_publishing_frame_plan *out, bool compact)
+{
+    if (!litryn_publish_mutation_source(p, source, id, revision) || !request || !bytes || !out)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -925,41 +1029,36 @@ static litryn_result create_frame(const litryn_publishing *p, const litryn_sourc
     generated.story = generated.story ? generated.story : "";
     generated.after = generated.after ? generated.after : "";
     request = &generated;
-    char frame_name[FRAME_NAME_BYTES], story_name[sizeof("story") + 20];
-    bool new_story = false;
-    if (automatic)
+    char frame_name[FRAME_NAME_BYTES];
+    char story_name[sizeof("story") + 20];
+    if (!generated.id[0])
     {
+        size_t counter = 1;
+        next_frame_name(p, &counter, frame_name);
+        generated.id = frame_name;
+    }
+    const bool new_story = !generated.story[0];
+    if (new_story)
+    {
+        if (generated.after[0])
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
         for (size_t i = 1;; ++i)
         {
-            snprintf(frame_name, sizeof(frame_name), "frame%zu", i);
-            if (find(&p->frames, frame_name) == SIZE_MAX)
+            snprintf(story_name, sizeof(story_name), "story%zu", i);
+            if (strcmp(generated.id, story_name) && find(&p->stories, story_name) == SIZE_MAX &&
+                element_available(p, story_name, true))
             {
                 break;
             }
         }
-        generated.id = frame_name;
-        new_story = !generated.story[0];
-        if (new_story)
-        {
-            if (generated.after[0])
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            for (size_t i = 1;; ++i)
-            {
-                snprintf(story_name, sizeof(story_name), "story%zu", i);
-                if (find(&p->stories, story_name) == SIZE_MAX)
-                {
-                    break;
-                }
-            }
-            generated.story = story_name;
-        }
+        generated.story = story_name;
     }
     if (!litryn_publish_object_id(request->id) || !litryn_publish_mutation_page(p, request->page) ||
         !litryn_publish_object_id(request->story) ||
         (request->after[0] && !litryn_publish_object_id(request->after)) ||
-        find(&p->frames, request->id) != SIZE_MAX || find(&p->pages, request->page) == SIZE_MAX)
+        find(&p->frames, request->id) != SIZE_MAX || !element_available(p, request->id, false))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -975,11 +1074,6 @@ static litryn_result create_frame(const litryn_publishing *p, const litryn_sourc
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const litryn_publishing_story *stories = p->stories.data;
-    const size_t first = new_story ? SIZE_MAX : stories[story].first_frame;
-    const size_t next = new_story           ? SIZE_MAX
-                        : after == SIZE_MAX ? (first < p->source_frame_count ? first : SIZE_MAX)
-                                            : source_next(p, frames + after);
-    /* A generated page is addressed as its flow and retained occurrence. */
     const size_t target_page = find(&p->pages, request->page);
     const litryn_publishing_page *target =
         (const litryn_publishing_page *)p->pages.data + target_page;
@@ -987,7 +1081,6 @@ static litryn_result create_frame(const litryn_publishing *p, const litryn_sourc
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    (void)next;
     litryn_publishing_frame f = {.id = "",
                                  .page_id = "",
                                  .story_id = "",
@@ -1023,132 +1116,53 @@ static litryn_result create_frame(const litryn_publishing *p, const litryn_sourc
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    char encoded[1024];
-    char story_declaration[256] = {0};
-    size_t story_length = 0;
-    int n = 0;
-    {
-        const char *eol = litryn_publish_declaration_newline(p);
-        if (new_story)
-        {
-            const int added =
-                snprintf(story_declaration, sizeof(story_declaration),
-                         compact ? "%s\\story(%s,through:%s){}" : "%s\\story(%s, through: %s){}",
-                         eol, request->story, request->id);
-            if (added < 0 || (size_t)added >= sizeof(story_declaration))
-            {
-                return LITRYN_ERROR_LIMIT;
-            }
-            story_length = (size_t)added;
-        }
-        /* Its x and y where not 0in; its inset, gutter and columns where not what a frame takes
-         * without them: the language's 0in, 0in and 1, unless a `for: \\frame` style may give a
-         * frame its own, when the request's are written as given (LANGUAGE §5, §6). */
-        bool styled = false;
-        for (size_t i = 0; i < p->styles.length && !styled; ++i)
-        {
-            styled =
-                !strcmp(((const litryn_publishing_style *)p->styles.data)[i].for_command, "frame");
-        }
-        n = snprintf(encoded, sizeof(encoded), "\\frame(%s  %s,%s  ", eol, request->id, eol);
-        if (n < 0 || (size_t)n >= sizeof(encoded))
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        size_t used = (size_t)n;
-        const char *names[] = {"x", "y", "width", "height", "inset", "gutter"};
-        bool leading = true;
-        for (size_t i = 0; i < LITRYN_PUBLISHING_FRAME_LENGTHS; ++i)
-        {
-            const bool size = i == LITRYN_PUBLISHING_WIDTH || i == LITRYN_PUBLISHING_HEIGHT;
-            const bool object = i == LITRYN_PUBLISHING_INSET || i == LITRYN_PUBLISHING_GUTTER;
-            if (size || (object && styled) || f.lengths[i].absolute.numerator)
-            {
-                n = snprintf(encoded + used, sizeof(encoded) - used, "%s%s: %s",
-                             leading ? "" : ", ", names[i], values[i]);
-                if (n < 0 || (size_t)n >= sizeof(encoded) - used)
-                {
-                    return LITRYN_ERROR_LIMIT;
-                }
-                used += (size_t)n;
-                leading = false;
-            }
-        }
-        if (f.columns != 1 || styled)
-        {
-            n = snprintf(encoded + used, sizeof(encoded) - used, ", columns: %u", f.columns);
-            if (n < 0 || (size_t)n >= sizeof(encoded) - used)
-            {
-                return LITRYN_ERROR_LIMIT;
-            }
-            used += (size_t)n;
-        }
-        n = snprintf(encoded + used, sizeof(encoded) - used, "%s)", eol);
-        if (n < 0 || (size_t)n >= sizeof(encoded) - used)
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        n += (int)used;
-    }
-    if (n < 0 || (size_t)n >= sizeof(encoded))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
     litryn_publishing_frame_plan plan = {0};
-    char inserted[72];
-    if (!new_story)
+    litryn_spelling thread;
+    litryn_spelling record;
+    litryn_spelling formatted;
+    litryn_spelling_init(&thread, p->allocator);
+    litryn_spelling_init(&record, p->allocator);
+    litryn_spelling_init(&formatted, p->allocator);
+    litryn_vector placed = {0};
+    litryn_result r = frame_records(p, request, story, after, new_story, compact, values, &plan,
+                                    &thread, &record);
+    if (r == LITRYN_OK && compact)
     {
-        TRY(route_insert(p, story, after, request->id, &plan, inserted));
+        r = litryn_publish_format_options(record.bytes, record.length,
+                                          litryn_publish_declaration_newline(p), true, &formatted);
     }
-    size_t generated_length = (size_t)n;
-    if (compact)
-    {
-        TRY(litryn_publish_format_generated_options(
-            p->allocator, encoded, generated_length, sizeof(encoded),
-            litryn_publish_declaration_newline(p), true, &generated_length));
-    }
-    litryn_vector placed;
-    TRY(litryn_vector_init(&placed, p->allocator, 1, 1));
+    const litryn_spelling *frame = compact ? &formatted : &record;
     size_t placed_start = 0;
-    litryn_result r = litryn_publish_object_insertion(p, target_page, encoded, generated_length,
-                                                      &placed, &placed_start);
-    if (r == LITRYN_OK && story_length && placed_start == p->frames_close)
+    if (r == LITRYN_OK)
     {
-        /* One insertion: a new story reads after the body that closes the last declaration. */
-        r = litryn_publish_put(&placed, story_declaration, strlen(story_declaration));
-        story_length = 0;
+        r = litryn_vector_init(&placed, p->allocator, 1, 1);
     }
-    if (r == LITRYN_OK && story_length)
+    if (r == LITRYN_OK)
     {
-        r = litryn_publish_frame_plan_add(&plan, p->frames_close, 0, story_declaration,
-                                          story_length);
+        r = litryn_publish_object_insertion(p, target_page, frame->bytes, frame->length, &placed,
+                                            &placed_start);
     }
-    r = r == LITRYN_OK
-            ? litryn_publish_frame_plan_add(&plan, placed_start, 0, placed.data, placed.length)
-            : r;
-    r = r == LITRYN_OK ? litryn_publish_frame_plan_finish(p, plan, bytes, capacity, out) : r;
+    if (r == LITRYN_OK && new_story)
+    {
+        /* One insertion when the page body closes the last declaration. */
+        r = placed_start == p->frames_close
+                ? litryn_publish_put(&placed, thread.bytes, thread.length)
+                : litryn_publish_frame_plan_add(&plan, p->frames_close, 0, thread.bytes,
+                                                thread.length);
+    }
+    if (r == LITRYN_OK)
+    {
+        r = litryn_publish_frame_plan_add(&plan, placed_start, 0, placed.data, placed.length);
+    }
+    if (r == LITRYN_OK)
+    {
+        r = litryn_publish_frame_plan_finish(p, plan, bytes, capacity, out);
+    }
     litryn_vector_destroy(&placed);
+    litryn_spelling_destroy(&formatted);
+    litryn_spelling_destroy(&record);
+    litryn_spelling_destroy(&thread);
     return r;
-}
-
-litryn_result litryn_publishing_create_frame(const litryn_publishing *p,
-                                             const litryn_source *source, litryn_source_id id,
-                                             litryn_u64 revision,
-                                             const litryn_publishing_frame_create *request,
-                                             char *bytes, size_t capacity,
-                                             litryn_publishing_frame_plan *out, bool compact)
-{
-    return create_frame(p, source, id, revision, request, bytes, capacity, out, false, compact);
-}
-
-litryn_result litryn_publishing_create_frame_auto(const litryn_publishing *p,
-                                                  const litryn_source *source, litryn_source_id id,
-                                                  litryn_u64 revision,
-                                                  const litryn_publishing_frame_create *request,
-                                                  char *bytes, size_t capacity,
-                                                  litryn_publishing_frame_plan *out, bool compact)
-{
-    return create_frame(p, source, id, revision, request, bytes, capacity, out, true, compact);
 }
 
 /* A length as a style's value: whole points as `Npt`, otherwise in inches. */
@@ -1411,21 +1425,6 @@ size_t litryn_publishing_thread_tail(const litryn_publishing_view *view, const c
         at = view->frames[at].next;
     }
     return SIZE_MAX;
-}
-
-/* First free frame<N> at or after *counter. */
-static litryn_result extend_name(const litryn_publishing *p, size_t *counter,
-                                 char name[FRAME_NAME_BYTES])
-{
-    for (;; ++*counter)
-    {
-        snprintf(name, FRAME_NAME_BYTES, "frame%zu", *counter);
-        if (find(&p->frames, name) == SIZE_MAX)
-        {
-            ++*counter;
-            return LITRYN_OK;
-        }
-    }
 }
 
 static litryn_result extend_length(char *text, size_t capacity, size_t *used, const char *prefix,
@@ -1776,7 +1775,7 @@ static litryn_result extend_declarations(const litryn_publishing *p,
     size_t frame_counter = 1;
     for (unsigned i = 0; i < count; ++i)
     {
-        TRY(extend_name(p, &frame_counter, names[i]));
+        next_frame_name(p, &frame_counter, names[i]);
     }
     for (unsigned i = 0; i < count; ++i)
     {

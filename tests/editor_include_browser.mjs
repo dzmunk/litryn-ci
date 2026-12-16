@@ -588,6 +588,13 @@ try {
         const declared = '\n\\font("Tinos", file: "fonts/Tinos-Regular.ttf")';
         await b.wait(async () => (await source()).includes(declared));
         assert.equal((await source()).replace(declared, ''), book);
+        // Declaring the face refreshes Dependencies after the source changes. The book
+        // cannot render with just the regular face, so wait for the import's own result.
+        await b.wait(() =>
+            b.evaluate(
+                `document.querySelector(${jsHook('dependencies.message')}).textContent.includes('Declared one face of Tinos.')`,
+            ),
+        );
         await click(hook('dependencies.close'));
         await click(hook('edit.undo'));
         await b.wait(async () => (await source()) === book);
@@ -635,6 +642,19 @@ try {
             await click(hook('dependencies.close'));
             return text;
         };
+        // Let the outline reveal finish before moving focus to the label. Exercise
+        // the actual field, including the keyboard and the commit on Rename.
+        const rename = async (label) => {
+            await ready();
+            await click(hook('structure.label'));
+            await b.key('a', ['Control']);
+            await b.type(label);
+            assert.equal(
+                await b.evaluate(`document.querySelector(${jsHook('structure.label')}).value`),
+                label,
+            );
+            await click(hook('structure.label-rename'));
+        };
         const entry = (label) =>
             b.evaluate(
                 `(()=>{const e=[...document.querySelectorAll(${jsHook('outline.entry')})].find((x)=>x.textContent.includes(${JSON.stringify(label)}));if(!e)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};})()`,
@@ -650,8 +670,7 @@ try {
                 `!document.querySelector(${jsHook('structure.label-form')}).hidden&&document.querySelector(${jsHook('structure.label')}).value==='weir'`,
             ),
         );
-        await set(hook('structure.label'), 'old-weir', 'input');
-        await click(hook('structure.label-rename'));
+        await rename('old-weir');
         const renamedChapter = chapter.replace('\\heading(weir)', '\\heading(old-weir)');
         await b.wait(async () => (await source()) === renamedChapter);
         await ready();
@@ -685,8 +704,7 @@ try {
                 `!document.querySelector(${jsHook('structure.label-form')}).hidden&&document.querySelector(${jsHook('structure.label')}).value==='old-weir'`,
             ),
         );
-        await set(hook('structure.label'), 'weir', 'input');
-        await click(hook('structure.label-rename'));
+        await rename('weir');
         await b.wait(async () => (await source()) === chapter);
         await ready();
         assert.equal(await mainBytes(), book);
@@ -949,7 +967,7 @@ try {
             ),
         );
         await click(`${hook('layers.list')} li[data-layer=gloss] ${hook('layers.select')}`);
-        await click(hook('object.delete-selection'));
+        await click(hook('object.delete'));
         await b.wait(async () => (await source()) === before + '\\page(gloss-page, size: a6){}\n');
         await ready();
         assert.equal(await chapterBytes(), ownBefore + glossStory.replace('[gloss]', '[]'));

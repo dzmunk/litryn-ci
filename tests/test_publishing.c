@@ -565,7 +565,7 @@ static bool frame_records(void)
     litryn_publishing_frame_plan plan = {.count = 99}, sentinel = plan;
     CHECK(litryn_publishing_create_frame(report.result, f.source, (litryn_source_id){91}, 1,
                                          &request, bytes, 1, &plan, true) == LITRYN_ERROR_LIMIT);
-    const char *bad_ids[] = {"none", "true", "false", "f1", "x.y", "a--b", "9a", ""};
+    const char *bad_ids[] = {"none", "true", "false", "f1", "x.y", "a--b", "9a"};
     for (size_t i = 0; i < sizeof(bad_ids) / sizeof(bad_ids[0]); ++i)
     {
         request.id = bad_ids[i];
@@ -580,6 +580,10 @@ static bool frame_records(void)
                                          true) == LITRYN_ERROR_INVALID_ARGUMENT);
     request = create_request();
     request.story = "unplaced"; /* Real but different from after's story. */
+    CHECK(litryn_publishing_create_frame(report.result, f.source, (litryn_source_id){91}, 1,
+                                         &request, bytes, sizeof(bytes), &plan,
+                                         true) == LITRYN_ERROR_INVALID_ARGUMENT);
+    request.story = NULL; /* A new story has no predecessor. */
     CHECK(litryn_publishing_create_frame(report.result, f.source, (litryn_source_id){91}, 1,
                                          &request, bytes, sizeof(bytes), &plan,
                                          true) == LITRYN_ERROR_INVALID_ARGUMENT);
@@ -3277,10 +3281,103 @@ static bool readable_apply(fixture *f, const litryn_source_edit *edits, size_t c
     return true;
 }
 
+static bool free_frame_names(void)
+{
+    const char text[] = "\\page(frame1)\n\\paginate(story1){\\heading(frame2){Title}}\n";
+    for (unsigned mode = 0; mode < 2; ++mode)
+    {
+        fixture f = {0};
+        CHECK(prepare(&f, text));
+        litryn_publishing_report r = {0};
+        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source,
+                                                (litryn_source_id){91}, f.authored, NULL, NULL,
+                                                &r) == LITRYN_OK &&
+              r.result);
+        litryn_publishing_frame_create request = create_request();
+        request.page = "frame1";
+        request.story = request.after = NULL;
+        char bytes[2048] = {'!'};
+        litryn_publishing_frame_plan plan = {.count = 99};
+        const char *taken[] = {"frame1", "frame2", "story1"};
+        for (size_t i = 0; i < sizeof(taken) / sizeof(taken[0]); ++i)
+        {
+            request.id = taken[i];
+            CHECK(litryn_publishing_create_frame(r.result, f.source, (litryn_source_id){91}, 1,
+                                                 &request, bytes, sizeof(bytes), &plan,
+                                                 false) == LITRYN_ERROR_INVALID_ARGUMENT);
+            CHECK(bytes[0] == '!' && plan.count == 99);
+        }
+        request.id = mode ? "story2" : NULL;
+        CHECK(litryn_publishing_create_frame(r.result, f.source, (litryn_source_id){91}, 1,
+                                             &request, bytes, sizeof(bytes), &plan,
+                                             false) == LITRYN_OK);
+        CHECK(readable_apply(&f, plan.edits, plan.count,
+                             mode ? "\\story(story3, through: story2){}"
+                                  : "\\story(story2, through: frame3){}",
+                             NULL));
+        litryn_publishing_report_destroy(&r);
+        destroy(&f);
+    }
+    puts("PASS new frame and story names avoid page, paginate and heading ids and each other");
+    return true;
+}
+
+static bool long_frame_names(void)
+{
+    char name[1201];
+    memset(name, 't', sizeof(name) - 1);
+    name[sizeof(name) - 1] = 0;
+    for (unsigned fresh = 0; fresh < 2; ++fresh)
+    {
+        fixture f = {0};
+        CHECK(prepare(&f, readable_document));
+        test_allocator_state memory = {0};
+        litryn_publishing_report r = {0};
+        CHECK(litryn_publishing_build_libraries(test_allocator_make(&memory), f.source,
+                                                (litryn_source_id){91}, f.authored, NULL, NULL,
+                                                &r) == LITRYN_OK &&
+              r.result);
+        litryn_publishing_frame_create request = create_request();
+        request.id = name;
+        if (fresh)
+        {
+            request.story = request.after = NULL;
+        }
+        char bytes[4096] = {'!'};
+        litryn_publishing_frame_plan plan = {.count = 99};
+        const size_t held = memory.live_count;
+        for (size_t failure = 1;; ++failure)
+        {
+            memory.fail_on_attempt = memory.attempts + failure;
+            const litryn_result result =
+                litryn_publishing_create_frame(r.result, f.source, (litryn_source_id){91}, 1,
+                                               &request, bytes, sizeof(bytes), &plan, true);
+            CHECK(memory.live_count == held && !memory.metadata_error);
+            if (result == LITRYN_OK)
+            {
+                CHECK(memory.attempts < memory.fail_on_attempt);
+                break;
+            }
+            CHECK(result == LITRYN_ERROR_OUT_OF_MEMORY && bytes[0] == '!' && plan.count == 99 &&
+                  litryn_source_revision(f.source) == 1);
+        }
+        memory.fail_on_attempt = 0;
+        char through[1400];
+        snprintf(through, sizeof(through), fresh ? "through:%s){}" : "through:[f1,%s,f2]", name);
+        CHECK(readable_apply(&f, plan.edits, plan.count, through, NULL));
+        litryn_publishing_report_destroy(&r);
+        CHECK(!memory.live_count && !memory.metadata_error);
+        destroy(&f);
+    }
+    puts(
+        "PASS frame names kept whole in new and existing story threads through allocation failure");
+    return true;
+}
+
 static bool readable_creation(void)
 {
     for (unsigned format = 0; format < 2; ++format)
-        for (unsigned operation = 0; operation < 3; ++operation)
+        for (unsigned operation = 0; operation < 4; ++operation)
         {
             fixture f = {0};
             CHECK(prepare(&f, readable_document));
@@ -3290,8 +3387,11 @@ static bool readable_creation(void)
                                                     &r) == LITRYN_OK &&
                   r.result);
             litryn_publishing_frame_create request = create_request();
-            request.id = "";
-            if (!operation)
+            if (operation != 3)
+            {
+                request.id = operation == 0 ? NULL : "";
+            }
+            if (!operation || operation == 3)
             {
                 request.story = request.after = "";
             }
@@ -3305,9 +3405,9 @@ static bool readable_creation(void)
                         ? litryn_publishing_create_page(r.result, f.source, (litryn_source_id){91},
                                                         1, "p1", bytes, capacity, &plan,
                                                         format != 0)
-                        : litryn_publishing_create_frame_auto(r.result, f.source,
-                                                              (litryn_source_id){91}, 1, &request,
-                                                              bytes, capacity, &plan, format != 0);
+                        : litryn_publishing_create_frame(r.result, f.source, (litryn_source_id){91},
+                                                         1, &request, bytes, capacity, &plan,
+                                                         format != 0);
                 CHECK(status == LITRYN_ERROR_LIMIT && plan.count == 99 && bytes[0] == '!');
                 CHECK(litryn_source_revision(f.source) == 1);
             }
@@ -3315,13 +3415,16 @@ static bool readable_creation(void)
                 operation == 2
                     ? litryn_publishing_create_page(r.result, f.source, (litryn_source_id){91}, 1,
                                                     "p1", bytes, sizeof(bytes), &plan, format != 0)
-                    : litryn_publishing_create_frame_auto(r.result, f.source,
-                                                          (litryn_source_id){91}, 1, &request,
-                                                          bytes, sizeof(bytes), &plan, format != 0);
+                    : litryn_publishing_create_frame(r.result, f.source, (litryn_source_id){91}, 1,
+                                                     &request, bytes, sizeof(bytes), &plan,
+                                                     format != 0);
             CHECK(status == LITRYN_OK);
             CHECK(readable_apply(&f, plan.edits, plan.count,
-                                 operation == 2   ? (format ? "\\page(width:576pt,height:720pt)"
-                                                            : "\\page(width: 576pt, height: 720pt)")
+                                 operation == 2 ? (format ? "\\page(width:576pt,height:720pt)"
+                                                          : "\\page(width: 576pt, height: 720pt)")
+                                 : operation == 3
+                                     ? (format ? "\\story(story1,through:new-frame){}"
+                                               : "\\story(story1, through: new-frame){}")
                                  : operation == 0 ? (format ? "\\story(story1,through:frame1){}"
                                                             : "\\story(story1, through: frame1){}")
                                                   : "through:[f1,frame1,f2]",
@@ -8677,9 +8780,10 @@ int main(void)
         !paper_and_margins() || !page_box_by_edge() || !written_pages() || !frame_own_text() ||
         !generated_formatting() || !readable_declarations() ||
         !readable_furniture_and_resources() || !readable_mutations() || !readable_creation() ||
-        !page_creation_restates_nothing() || !extend_restates_nothing() || !sibling_order() ||
-        !language_admission() || !subjects_first() || !flow_geometry() || !generated_rows() ||
-        !flow_edits() || !idless_producer_edits() || !grown_frames() || !generated_page_objects() ||
+        !free_frame_names() || !long_frame_names() || !page_creation_restates_nothing() ||
+        !extend_restates_nothing() || !sibling_order() || !language_admission() ||
+        !subjects_first() || !flow_geometry() || !generated_rows() || !flow_edits() ||
+        !idless_producer_edits() || !grown_frames() || !generated_page_objects() ||
         !composer_cascade())
     {
         return 1;

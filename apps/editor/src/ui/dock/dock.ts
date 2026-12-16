@@ -104,11 +104,11 @@ export function createDock(ui: UiContext, properties?: HTMLElement): Dock {
         ui.events.on('toggle-panel', (name) => {
             if (name === 'properties' && properties) strip.value = 'properties';
         }),
-        ui.events.on('show-dock', () => {
+        ui.events.on('show-dock', (tab) => {
             // The tabs stand in the Properties column: a hidden column shows first.
             if (root.closest('[hidden]')) ui.events.emit('toggle-panel', 'properties');
-            strip.value = 'styles';
-            styles.list.focus();
+            strip.value = tab;
+            if (tab === 'styles') styles.list.focus();
         }),
     ];
     count();

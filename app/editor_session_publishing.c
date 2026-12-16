@@ -170,8 +170,7 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
     }
-    if ((c->kind == LITRYN_EDITOR_FRAME_CREATE || c->kind == LITRYN_EDITOR_FRAME_AUTO) !=
-        (c->frame_create != NULL))
+    if ((c->kind == LITRYN_EDITOR_FRAME_CREATE) != (c->frame_create != NULL))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }

@@ -54,3 +54,25 @@ export function layerRowMenu(pick: HTMLButtonElement, act: (verb: LayerVerb) => 
         { test: 'layers.menu' },
     );
 }
+
+/* Front at the top: reverse sibling order at every level, keeping each subtree together. */
+export function frontFirst<Layer extends { depth: number }>(rows: Layer[]) {
+    type Item = { layer: Layer; children: Item[] };
+    const top: Item[] = [];
+    const stack: Item[] = [];
+    for (const layer of rows) {
+        const item: Item = { layer, children: [] };
+        while (stack.length && stack[stack.length - 1].layer.depth >= layer.depth) stack.pop();
+        (stack.length ? stack[stack.length - 1].children : top).push(item);
+        stack.push(item);
+    }
+    const out: Layer[] = [];
+    const visit = (items: Item[]) => {
+        for (const item of [...items].reverse()) {
+            out.push(item.layer);
+            visit(item.children);
+        }
+    };
+    visit(top);
+    return out;
+}

@@ -23,7 +23,17 @@ export function objectSubject(
     graph: PublishingState | null,
     key: string,
     publication: string,
+    pageId?: string,
 ): ObjectSubject | null {
+    if (graph?.outcome === 0 && key.startsWith('#')) {
+        const node = Number(key.slice(1));
+        if (graph.nodes[node]?.kind === 'group') {
+            const page = graph.pages.findIndex((p) => p.id === pageId);
+            if (page < 0 || !graph.layers.some((l) => l.node === node && l.page === page))
+                return null;
+            return { kind: 'object', group: true, key, what: 'Group', page: page + 1, publication };
+        }
+    }
     const object = graph?.outcome === 0 && key ? objectByKey(graph, key) : undefined;
     if (!object) return null;
     const shape = 'shape' in object ? object.shape : '';
@@ -45,7 +55,10 @@ const sameObject = <S extends ObjectSubject | InTextSubject>(a: S | null, b: S |
     a?.key === b?.key &&
     a?.what === b?.what &&
     a?.page === b?.page &&
-    a?.publication === b?.publication;
+    a?.publication === b?.publication &&
+    (a?.kind !== 'object' ||
+        b?.kind !== 'object' ||
+        (a.rows?.length === b.rows?.length && !a.rows?.some((key, i) => key !== b.rows?.[i])));
 
 // What the selection holds. A text range; the page's text holds a caret or a range; the person
 // placed the caret in Source since another subject was chosen; the object chosen on the canvas or
@@ -142,4 +155,26 @@ export function createSelection(writer: Writer<SelectionState>) {
         },
         page: (id: string, chosen = false) => choosePage(h, id, chosen),
     };
+}
+
+/** A single layer can show its object. A multiple selection and a locked row still have
+ * their own subject, with no editable canvas handle. */
+export function rowsSubject(
+    graph: PublishingState,
+    selectedObject: string,
+    readPublication: string,
+    selectedPage: string,
+    rows: readonly string[],
+): ObjectSubject {
+    const single = objectSubject(graph, selectedObject, readPublication, selectedPage);
+    return single
+        ? { ...single, rows }
+        : {
+              kind: 'object' as const,
+              key: '',
+              what: rows.length === 1 ? 'Layer' : rows.length + ' objects',
+              page: graph.pages.findIndex((p) => p.id === selectedPage) + 1,
+              publication: readPublication,
+              rows,
+          };
 }

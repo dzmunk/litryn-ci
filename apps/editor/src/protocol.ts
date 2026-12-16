@@ -34,12 +34,6 @@ export interface CountedReading {
     caption: readonly WrittenOption[] | null;
 }
 
-/** A declared artwork's name: no `@artworkN`, an artwork no declaration names (a one-off mask, a
- * shape in text), which nothing may name. */
-export function declaredArtwork(id: string) {
-    return id !== '' && !id.startsWith('@');
-}
-
 /** A story for people: an id-less paginate's text `@@paginateN` is "Paginate N text". */
 export function storyName(id: string) {
     const text = /^@@paginate([1-9][0-9]*)$/.exec(id);
@@ -351,21 +345,14 @@ export type PublishingChange =
     | { kind: 'owner-decorations'; owner: string; decorations: string[] }
     | {
           kind: 'frame-create';
-          frame: string;
+          /** Omit to allocate the next free frame name. An empty story creates one. */
+          frame?: string;
           pageId: string;
           story: string;
           after: string;
           values: Record<FrameField, FrameInches>;
           columns: number;
           unit?: LengthUnit;
-      }
-    | {
-          kind: 'frame-auto';
-          pageId: string;
-          story: string;
-          after: string;
-          values: Record<FrameField, FrameInches>;
-          columns: number;
       }
     | { kind: 'frame-fit'; frame: string; action: 'fit' | 'extend' }
     | {
@@ -450,8 +437,8 @@ export type StrokePart =
  * page `target`'s last decoration, into the page; `page-delete` deletes designed page `target`
  * with all it holds. */
 export type TreeAction = Exclude<(typeof TREE_ACTIONS)[number], `image-${string}`>;
-/** A field a `set` writes (litryn_publishing_tree_field): among them `skew`, x's skew in degrees,
- * an exact ratio, and a group's arrangement (LANGUAGE §5): `arrange` row, column or grid, a
+/** A field a `set` writes (litryn_publishing_tree_field): among them `skew`, x and y angles in degrees,
+ * two exact ratios, and a group's arrangement (LANGUAGE §5): `arrange` row, column or grid, a
  * grid's `columns` or `rows`, a whole number, and the `gap`, a length. */
 export type TreeField = (typeof TREE_FIELDS)[number];
 export type TreeValue =
@@ -812,6 +799,7 @@ type GroupValues = {
     position: SignedInches[] | null;
     origin: SignedInches[] | null;
     rotation: SignedInches | null;
+    skew: SignedInches[] | null;
     scale: SignedInches[] | null;
     opacity: SignedInches | null;
     clipId: string;

@@ -36,7 +36,7 @@ export function drawnFrame(
 ): PublishingChange {
     const previous = original.frames.find((f) => f.id === after);
     return {
-        kind: 'frame-auto',
+        kind: 'frame-create',
         pageId,
         story: previous ? original.stories[previous.story].id : '',
         after: previous?.id ?? '',
