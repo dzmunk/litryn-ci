@@ -1015,6 +1015,7 @@ litryn_result litryn_live_create(litryn_allocator allocator, litryn_u64 epoch,
     /* Emptied whole, then given its fields: a compound literal of the whole session with fields
      * is built in this frame first (docs/VALIDATION.md "Stack"). */
     *s = (litryn_live_session){0};
+    s->typed_page = SIZE_MAX;
     s->caller = allocator;
     s->policy = *policy;
     s->state = (litryn_live_state){.epoch = epoch,
@@ -1510,12 +1511,12 @@ litryn_result litryn_live_text_object_at(litryn_live_session *s, litryn_u64 revi
     {
         return r;
     }
-    /* An object, not a \\figure: one on lines of its own is its paragraph's, one in a line of
+    /* An object on lines of its own, a \\figure included, is its paragraph's, one in a line of
      * text the object at its logical byte. */
     const litryn_native_figure *f = figure < child->figures.length
                                         ? (const litryn_native_figure *)child->figures.data + figure
                                         : NULL;
-    if (!f || !f->anchored || f->line >= display.line_count || !display.line_frames)
+    if (!f || f->line >= display.line_count || !display.line_frames)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1563,6 +1564,7 @@ litryn_result litryn_live_text_object_at(litryn_live_session *s, litryn_u64 revi
     *out = (litryn_live_text_object){.at = origin.start,
                                      .length = origin.length,
                                      .command = owner,
+                                     .figure = !f->anchored,
                                      .free = f->free,
                                      .in_line = f->in_text,
                                      .size = {f->width, f->height},
@@ -2237,6 +2239,18 @@ void litryn_live_restored_caret(litryn_live_session *s, litryn_u64 revision, siz
 litryn_authored_edit_post_selection litryn_live_post(const litryn_live_session *s)
 {
     return s->post;
+}
+
+void litryn_live_typed_caret(litryn_live_session *s, litryn_u64 revision, size_t at, size_t page)
+{
+    s->post =
+        (litryn_authored_edit_post_selection){.source_id = {11103},
+                                              .revision = revision,
+                                              .start = at,
+                                              .start_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
+                                              .end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
+                                              .kind = LITRYN_AUTHORED_EDIT_POST_TEXT};
+    s->typed_page = page;
 }
 
 void litryn_live_restored_place(litryn_live_session *s, litryn_authored_edit_post_selection place)
@@ -4309,8 +4323,8 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
     if (r == LITRYN_OK)
     {
         r = litryn_native_publication_serialize(p->complete, s->policy.native->update_sections,
-                                                s->policy.html_bytes, &s->post, &produced->total,
-                                                s->policy.native->serialization);
+                                                s->policy.html_bytes, &s->post, s->typed_page,
+                                                &produced->total, s->policy.native->serialization);
         native_report_copy(s, report, &produced->total);
     }
     if (r == LITRYN_OK)
@@ -5308,6 +5322,9 @@ litryn_result litryn_live_selection_get(litryn_live_session *s, litryn_live_edit
         {
             return r;
         }
+#ifdef LITRYN_TEXT_OPTIMIZER
+        s->typed_page = litryn_native_publication_story_page(s->good.complete, target.story);
+#endif
         id.target = target.local;
         id.anchor = anchor.local;
         id.focus = focus.local;
@@ -5913,6 +5930,55 @@ static bool core_counted(litryn_authored_core_form form)
     return form == LITRYN_AUTHORED_CORE_HEADING || form == LITRYN_AUTHORED_CORE_FIGURE ||
            form == LITRYN_AUTHORED_CORE_TABLE || form == LITRYN_AUTHORED_CORE_NOTE ||
            form == LITRYN_AUTHORED_CORE_EQUATION;
+}
+
+litryn_result litryn_live_paragraph_resolve(litryn_live_session *s, litryn_live_edit_target id,
+                                            litryn_live_paragraph_values *out)
+{
+    if (!out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out = (litryn_live_paragraph_values){0};
+    native_selection proof;
+    litryn_result r = litryn_live_selection_get(s, id, &proof);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    const size_t index = litryn_live_selection_paragraph(&proof, proof.first_target);
+    if (index != litryn_live_selection_paragraph(&proof, proof.last_target))
+    {
+        return LITRYN_OK;
+    }
+    const size_t context =
+        index < proof.view.paragraph_count ? proof.view.paragraphs[index].context : SIZE_MAX;
+    if (context >= proof.view.context_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_typography_context *c = &proof.view.contexts[context];
+    const litryn_typography_values *v = c->values;
+    const litryn_publishing_paragraph *p = c->paragraph_defaults;
+    if (!v || !p || v->font_family.offset > proof.view.context_text_length ||
+        v->font_family.length > proof.view.context_text_length - v->font_family.offset)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    out->known = true;
+    out->font_family = proof.view.context_text + v->font_family.offset;
+    out->font_family_length = v->font_family.length;
+    out->font_size = v->font_size;
+    out->baseline_shift = v->baseline_shift;
+    out->tracking = v->tracking;
+    /* The regular weight is kept as zero (litryn_typography_weight). */
+    out->weight = v->weight ? v->weight : 400;
+    out->leading = (p->specified >> LITRYN_PUBLISHING_LEADING) & 1;
+    memcpy(out->lengths, p->lengths, sizeof(out->lengths));
+    out->start_indent = p->start_indent;
+    out->first_indent = p->first_indent;
+    out->end_indent = p->end_indent;
+    return LITRYN_OK;
 }
 
 litryn_result litryn_live_paragraph_list(litryn_live_session *s, litryn_live_edit_target id,
@@ -6911,6 +6977,43 @@ static litryn_result literal_edit(litryn_live_session *s, litryn_live_edit_targe
     return r;
 }
 
+bool litryn_live_edit_selected(const litryn_live_session *s, litryn_live_edit_target *page,
+                               size_t *start, size_t *length)
+{
+    if (!s || !page || !start || !length || !s->selected_length)
+    {
+        return false;
+    }
+    *page = s->selected.epoch ? s->selected : (litryn_live_edit_target){0};
+    *start = s->selected_start;
+    *length = s->selected_length;
+    return true;
+}
+
+bool litryn_live_taken(litryn_live_session *s, litryn_u64 revision, size_t at, size_t length,
+                       size_t *start, size_t *end)
+{
+    if (!s || !start || !end)
+    {
+        return false;
+    }
+    const bool taken = s->selected_length && !s->selected.epoch &&
+                       s->selected.revision == revision && s->state.revision == revision &&
+                       s->selected.publication == s->good.info.publication &&
+                       s->selected_start == at && s->selected_length == length;
+    *start = taken ? s->taken_start : *start;
+    *end = taken ? s->taken_end : *end;
+    return taken;
+}
+
+void litryn_live_take_selected(litryn_live_session *s, bool taking)
+{
+    if (s)
+    {
+        s->taking = taking;
+    }
+}
+
 litryn_live_edit_refusal litryn_live_edit_refused(const litryn_live_session *s, size_t *start,
                                                   size_t *length)
 {
@@ -7659,6 +7762,17 @@ static litryn_result general_edit(litryn_live_session *s, litryn_live_edit_targe
         {
             return LITRYN_OK;
         }
+        /* A range ending at displayed maths' end stop, past the one line ending its line ends
+         * with, ends at the maths: its paragraph stays, as after any other object. */
+        const size_t end = text.start + text.length;
+        unsigned char ending[2] = {0, 0};
+        if (i && all[ends[i]].kind == LITRYN_FORWARD_TARGET_OBJECT && to > end && to - end <= 2 &&
+            litryn_source_copy(s->source, s->state.revision, end, to - end, ending) == LITRYN_OK &&
+            (to - end == 1 ? ending[0] == '\n' || ending[0] == '\r'
+                           : ending[0] == '\r' && ending[1] == '\n'))
+        {
+            to = end;
+        }
     }
     if (from > to || (from == to && deletion))
     {
@@ -7734,6 +7848,98 @@ static litryn_result general_edit(litryn_live_session *s, litryn_live_edit_targe
     return r;
 }
 
+/* The object in text the current publication lists (litryn_live_text_object_at) whose call is
+ * written in [at, at + length): *found, its bytes as listed, which may hold its line's ending,
+ * in [*start, *start + *listed). */
+static litryn_result written_object(litryn_live_session *s, size_t at, size_t length, size_t *start,
+                                    size_t *listed, bool *found)
+{
+    *found = false;
+    const litryn_native_scene *scene = snapshot_scene(&s->good);
+    const litryn_native_presentation *child = NULL;
+    for (size_t story = 0; scene && litryn_native_scene_child(scene, story, &child) == LITRYN_OK;
+         ++story)
+    {
+        for (size_t figure = 0; figure < child->figures.length; ++figure)
+        {
+            litryn_live_text_object o;
+            const litryn_result r =
+                litryn_live_text_object_at(s, s->state.revision, story, figure, &o);
+            if (r != LITRYN_OK && r != LITRYN_ERROR_INVALID_ARGUMENT)
+            {
+                return r;
+            }
+            if (r == LITRYN_OK && o.at == at && o.length >= length && o.length - length <= 2)
+            {
+                if (*found)
+                {
+                    /* One range cannot choose between two painted instances. */
+                    return LITRYN_ERROR_INVALID_ARGUMENT;
+                }
+                *found = true;
+                *start = o.at;
+                *listed = o.length;
+            }
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* Backspace or Delete at a caret beside displayed maths or an object standing apart on lines of
+ * its own, a line ending between: the first key selects it, committing nothing, and the next takes
+ * the selection (EDITING "The general edit"). *taken is false where none stands or where the page
+ * cannot show it selected. */
+static litryn_result select_apart(litryn_live_session *s, litryn_live_edit_target id, bool backward,
+                                  const native_selection *proved, litryn_live_update *out,
+                                  bool *taken)
+{
+    *taken = false;
+    size_t start = 0, end = 0, call_end = 0;
+    bool found = false;
+    litryn_result r = litryn_general_edit_call_apart(s->source, s->state.revision, s->syntax,
+                                                     proved->source.start, !backward, &start, &end,
+                                                     &call_end, &found);
+    if (r != LITRYN_OK || !found)
+    {
+        return r;
+    }
+    /* Only where the page shows it selected; elsewhere the key goes on as it would. */
+    litryn_authored_edit_selection shown;
+    litryn_live_edit_target page;
+    r = litryn_live_reveal(s,
+                           (litryn_live_format_selection){
+                               .target = {.epoch = id.epoch, .revision = id.revision},
+                               .source = {start, end - start, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
+                                          LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS}},
+                           &shown, &page);
+    if (r == LITRYN_ERROR_INVALID_ARGUMENT)
+    {
+        /* A figure holds no place on the page a selection could show: the object in text its
+         * call writes is chosen instead, by its bytes, and the next key deletes it as that
+         * object (litryn_live_taken). */
+        size_t at = 0, listed = 0;
+        r = written_object(s, start, call_end - start, &at, &listed, &found);
+        if (r != LITRYN_OK || !found)
+        {
+            return r;
+        }
+        page = (litryn_live_edit_target){.revision = id.revision, .publication = id.publication};
+        shown = (litryn_authored_edit_selection){.start = at, .length = listed};
+    }
+    else if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    s->selected = page;
+    s->selected_start = shown.start;
+    s->selected_length = shown.length;
+    s->taken_start = backward ? start : proved->source.start;
+    s->taken_end = backward ? proved->source.start : call_end;
+    *out = (litryn_live_update){.revision = id.revision};
+    *taken = true;
+    return LITRYN_OK;
+}
+
 /* Backspace at a text's start after a call standing apart from it, an object or a generated
  * block, with only spacing between (Delete at a text's end before one): the call goes whole with
  * the spacing after it, the text moving up to its place (EDITING "The general edit"). *taken is
@@ -7807,10 +8013,17 @@ static litryn_result landing_beside(litryn_live_session *s, litryn_live_edit_tar
     }
     const litryn_forward_target *kept =
         &((const litryn_forward_target *)landing.owner->edits.targets.data)[landing.target];
-    const size_t position = landing.source.start, end = edit->start + edit->delete_length;
+    const size_t end = edit->start + edit->delete_length;
+    size_t position = landing.source.start;
     if (position > edit->start && position < end)
     {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
+        /* An object's stop past the line ending its line ends with, which the deletion took
+         * (displayed maths before a body's end): at the object's end, where the deletion starts. */
+        if (kept->kind != LITRYN_FORWARD_TARGET_OBJECT || side > 0)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        position = edit->start;
     }
     *post = (litryn_authored_edit_post_selection){
         .source_id = landing.view.identity.source_id,
@@ -7944,6 +8157,11 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     s->refusal = LITRYN_LIVE_EDIT_REFUSAL_NONE;
+    /* The call the last key selected, which this key takes over exactly that selection. */
+    const size_t selected_start = s->selected_start;
+    const size_t selected_length = s->selected_length;
+    const bool taking = s->taking;
+    s->taking = false;
     const bool keep = s->keep_style;
     s->keep_style = false;
     const unsigned toggled = s->toggled;
@@ -7960,10 +8178,43 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
         action = LITRYN_LIVE_EDIT_REPLACE_RANGE;
         bytes = "";
     }
-    if (r == LITRYN_OK)
+    if (r != LITRYN_OK)
     {
-        r = edit_representatives(s, &id, &action, &bytes, &length, &proved);
+        return r;
     }
+    if (taking)
+    {
+        const litryn_live_edit_target chosen = s->selected;
+        if (!selected_length || id.anchor == id.focus || action != LITRYN_LIVE_EDIT_REPLACE_RANGE ||
+            length || id.epoch != chosen.epoch || id.generation != chosen.generation ||
+            id.revision != chosen.revision || id.attempt != chosen.attempt ||
+            id.publication != chosen.publication || id.evaluation != chosen.evaluation ||
+            id.resources != chosen.resources || id.target != chosen.target ||
+            id.anchor != chosen.anchor || id.focus != chosen.focus ||
+            proved.source.start != selected_start || proved.source.length != selected_length)
+        {
+            return LITRYN_ERROR_REVISION_MISMATCH;
+        }
+        /* The key after one that selected a call standing apart takes it, as a key beside it
+         * took it before (call_beside): with the spacing up to the caret's text, which moves to
+         * its place (EDITING "The general edit"). */
+        native_selection range = proved;
+        range.source.start = s->taken_start;
+        range.source.length = s->taken_end - s->taken_start;
+        range.logical_length = 0;
+        bool taken = false;
+        r = general_edit(s, id, action, &range, "", 0, out, &taken);
+        if (r != LITRYN_OK || !taken)
+        {
+            return r == LITRYN_OK ? LITRYN_ERROR_INVALID_ARGUMENT : r;
+        }
+        s->selected_length = 0;
+        ++s->state.edit_operations;
+        *work = (litryn_authored_edit_measurement){0};
+        return LITRYN_OK;
+    }
+    s->selected_length = 0;
+    r = edit_representatives(s, &id, &action, &bytes, &length, &proved);
     if (r != LITRYN_OK)
     {
         return r;
@@ -8017,6 +8268,14 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
                 *work = (litryn_authored_edit_measurement){0};
             }
             return r != LITRYN_OK && s->limited ? LITRYN_ERROR_LIMIT : r;
+        }
+        bool selected = false;
+        r = select_apart(s, id, action == LITRYN_LIVE_EDIT_DELETE_BACKWARD, &proved, out,
+                         &selected);
+        if (r != LITRYN_OK || selected)
+        {
+            *work = (litryn_authored_edit_measurement){0};
+            return r;
         }
     }
     if (action == LITRYN_LIVE_EDIT_REPLACE_RANGE && length && id.anchor == id.focus)
@@ -8503,7 +8762,15 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
 {
     const bool upstream =
         s && out && action == LITRYN_LIVE_EDIT_DELETE_FORWARD && caret_upstream(s, id);
+    /* Only a successful selection replaces the saved target and spans. A refused edit may
+     * have cleared the length, which alone marks whether there is a saved selection. */
+    const size_t selected = s ? s->selected_length : 0;
     const litryn_result r = edit_at(s, id, action, bytes, length, out, work);
+    if (s && r != LITRYN_OK)
+    {
+        s->selected_length = selected;
+        s->taking = false;
+    }
     if (r == LITRYN_OK && upstream && out->committed && !s->post.length)
     {
         s->post.upstream = true;

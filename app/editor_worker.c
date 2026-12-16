@@ -827,16 +827,20 @@ static litryn_result visual(const unsigned char *payload, size_t length, litryn_
     {
         v[i] = decode(payload + i * 8, 8);
     }
-    if (v[7] > SIZE_MAX || v[8] > SIZE_MAX || v[9] > SIZE_MAX || (v[10] & 0xFF) > 3 ||
-        v[10] >> 8 >= 2u << LITRYN_AUTHORED_WRAPPER_UNDERLINE || (v[10] > 3 && (v[10] & 0xFF)))
+    /* The action, the formats toggled at a caret above it for typed text, and bit 16: a deletion
+     * taking what the last key selected (litryn_live_take_selected). */
+    const litryn_u64 action = v[10] & 0xFF, formats = (v[10] >> 8) & 0xFF, taking = v[10] >> 16;
+    if (v[7] > SIZE_MAX || v[8] > SIZE_MAX || v[9] > SIZE_MAX || action > 3 ||
+        formats >= 2u << LITRYN_AUTHORED_WRAPPER_UNDERLINE || (formats && action) || taking > 1 ||
+        (taking && (formats || action == 1 || (!action && length > 88))))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     c->target = (litryn_live_edit_target){v[0], v[1], v[2],         v[3],         v[4],
                                           v[5], v[6], (size_t)v[7], (size_t)v[8], (size_t)v[9]};
-    /* The action, and for typed text the formats toggled at its caret above it. */
-    c->action = (litryn_live_edit_action)(v[10] & 0xFF);
-    c->formats = (unsigned)(v[10] >> 8);
+    c->action = (litryn_live_edit_action)action;
+    c->formats = (unsigned)formats;
+    c->taking = taking != 0;
     c->text = payload + 88;
     c->length = length - 88;
     return LITRYN_OK;
@@ -985,13 +989,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
     /* The request's payload, after its header. */
     const unsigned char *payload = frame + LITRYN_APP_REQUEST_HEADER;
     const size_t payload_length = length - LITRYN_APP_REQUEST_HEADER;
-    const bool can_format = op == LITRYN_APP_OP_FRAME_CREATE || op == LITRYN_APP_OP_FRAME_AUTO ||
-                            op == LITRYN_APP_OP_PAGE_CREATE || op == LITRYN_APP_OP_GRAPHIC_EDIT ||
-                            op == LITRYN_APP_OP_IMAGE_EDIT || op == LITRYN_APP_OP_STYLE_CREATE ||
-                            op == LITRYN_APP_OP_FLOW_SET || op == LITRYN_APP_OP_FRAME_FIT ||
-                            op == LITRYN_APP_OP_PAGE_TREE || op == LITRYN_APP_OP_PARAGRAPH_FIELDS ||
-                            op == LITRYN_APP_OP_TABLE_JOIN || op == LITRYN_APP_OP_USE_PLACE ||
-                            op == LITRYN_APP_OP_PARAGRAPH_KIND;
+    const bool can_format = op <= UINT_MAX && litryn_app_op_formatted((unsigned)op);
     litryn_result r = LITRYN_OK;
     litryn_editor_receipt receipt = {.sequence = sequence};
     litryn_editor_composition_state scope_state = {0};
@@ -1013,7 +1011,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
          op != LITRYN_APP_OP_USE_PLACE && op != LITRYN_APP_OP_FREE_MOVE &&
          op != LITRYN_APP_OP_TEXT_OBJECT_SET && op != LITRYN_APP_OP_TEXT_OBJECTS &&
          op != LITRYN_APP_OP_TEXT_OBJECT_MOVE && op != LITRYN_APP_OP_PARAGRAPH_KIND &&
-         op != LITRYN_APP_OP_MARGIN_TEXT) ||
+         op != LITRYN_APP_OP_TEXT_OBJECT_DELETE && op != LITRYN_APP_OP_MARGIN_TEXT &&
+         op != LITRYN_APP_OP_MARGIN_TYPED) ||
         !id || count > SIZE_MAX || source_format > 1 || (source_format && !can_format) ||
         (typing && op != LITRYN_APP_OP_SOURCE_EDIT && op != LITRYN_APP_OP_VISUAL_EDIT &&
          op != LITRYN_APP_OP_FORMAT_STATE))
@@ -1541,44 +1540,46 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                     : op == LITRYN_APP_OP_STYLE_CREATE       ? LITRYN_EDITOR_STYLE_CREATE
                     : op == LITRYN_APP_OP_PARAGRAPH_COMPOSITION
                         ? LITRYN_EDITOR_PARAGRAPH_COMPOSITION
-                    : op == LITRYN_APP_OP_FLOW_SET          ? LITRYN_EDITOR_FLOW_SET
-                    : op == LITRYN_APP_OP_LABEL_RENAME      ? LITRYN_EDITOR_LABEL_RENAME
-                    : op == LITRYN_APP_OP_VALUE_SET         ? LITRYN_EDITOR_VALUE_SET
-                    : op == LITRYN_APP_OP_VALUE_FIX         ? LITRYN_EDITOR_VALUE_FIX
-                    : op == LITRYN_APP_OP_FONT_ADD          ? LITRYN_EDITOR_FONT_ADD
-                    : op == LITRYN_APP_OP_FIGURE_SET        ? LITRYN_EDITOR_FIGURE_SET
-                    : op == LITRYN_APP_OP_DOCUMENT_IDENTITY ? LITRYN_EDITOR_DOCUMENT_IDENTITY
-                    : op == LITRYN_APP_OP_PAGE_NUMBERING    ? LITRYN_EDITOR_PAGE_NUMBERING
-                    : op == LITRYN_APP_OP_MARGIN_TEXT       ? LITRYN_EDITOR_MARGIN_TEXT
-                    : op == LITRYN_APP_OP_COUNTER_STYLE     ? LITRYN_EDITOR_COUNTER_STYLE
-                    : op == LITRYN_APP_OP_GRAPHIC_PAINT     ? LITRYN_EDITOR_GRAPHIC_PAINT
-                    : op == LITRYN_APP_OP_GRAPHIC_LINE      ? LITRYN_EDITOR_GRAPHIC_LINE
-                    : op == LITRYN_APP_OP_BOX_EDIT          ? LITRYN_EDITOR_BOX_EDIT
-                    : op == LITRYN_APP_OP_DECORATION_FIELD  ? LITRYN_EDITOR_DECORATION_FIELD
-                    : op == LITRYN_APP_OP_USE_INPUT         ? LITRYN_EDITOR_USE_INPUT
-                    : op == LITRYN_APP_OP_PARAGRAPH_FIELDS  ? LITRYN_EDITOR_PARAGRAPH_FIELDS
-                    : op == LITRYN_APP_OP_TABLE_JOIN        ? LITRYN_EDITOR_TABLE_JOIN
-                    : op == LITRYN_APP_OP_USE_PLACE         ? LITRYN_EDITOR_USE_PLACE
-                    : op == LITRYN_APP_OP_FREE_MOVE         ? LITRYN_EDITOR_FREE_MOVE
-                    : op == LITRYN_APP_OP_TEXT_OBJECT_SET   ? LITRYN_EDITOR_TEXT_OBJECT_SET
-                    : op == LITRYN_APP_OP_TEXT_OBJECT_MOVE  ? LITRYN_EDITOR_TEXT_OBJECT_MOVE
-                    : op == LITRYN_APP_OP_PARAGRAPH_KIND    ? LITRYN_EDITOR_PARAGRAPH_KIND
-                    : op == LITRYN_APP_OP_FRAME_PROPERTIES  ? LITRYN_EDITOR_FRAME_PROPERTIES
-                    : op == LITRYN_APP_OP_FRAME_AUTO        ? LITRYN_EDITOR_FRAME_AUTO
-                    : op == LITRYN_APP_OP_PAGE_CREATE       ? LITRYN_EDITOR_PAGE_CREATE
-                    : op == LITRYN_APP_OP_FRAME_CREATE      ? LITRYN_EDITOR_FRAME_CREATE
-                    : op == LITRYN_APP_OP_PARAGRAPH_STYLE   ? LITRYN_EDITOR_PARAGRAPH_STYLE
-                    : op == LITRYN_APP_OP_TEXT_STYLE        ? LITRYN_EDITOR_TEXT_STYLE
-                    : op == LITRYN_APP_OP_STYLE_COMPOSITION ? LITRYN_EDITOR_STYLE_COMPOSITION
-                    : op == LITRYN_APP_OP_STYLE_PROPERTY    ? LITRYN_EDITOR_STYLE_PROPERTY
-                    : op == LITRYN_APP_OP_STYLE_PARAGRAPH   ? LITRYN_EDITOR_STYLE_PARAGRAPH
-                    : op == LITRYN_APP_OP_STORY_STYLE       ? LITRYN_EDITOR_STORY_STYLE
-                    : op == LITRYN_APP_OP_STORY_COMPOSITION ? LITRYN_EDITOR_STORY_COMPOSITION
-                    : op == LITRYN_APP_OP_SET_LANGUAGE      ? LITRYN_EDITOR_SET_LANGUAGE
-                    : op == LITRYN_APP_OP_NON_PRINTING      ? LITRYN_EDITOR_NON_PRINTING
-                    : op == LITRYN_APP_OP_SET_COMPOSITION   ? LITRYN_EDITOR_SET_COMPOSITION
-                    : op >= LITRYN_APP_OP_FORMAT_STATE      ? LITRYN_EDITOR_SET_FORMAT
-                                                            : LITRYN_EDITOR_TRUST};
+                    : op == LITRYN_APP_OP_FLOW_SET           ? LITRYN_EDITOR_FLOW_SET
+                    : op == LITRYN_APP_OP_LABEL_RENAME       ? LITRYN_EDITOR_LABEL_RENAME
+                    : op == LITRYN_APP_OP_VALUE_SET          ? LITRYN_EDITOR_VALUE_SET
+                    : op == LITRYN_APP_OP_VALUE_FIX          ? LITRYN_EDITOR_VALUE_FIX
+                    : op == LITRYN_APP_OP_FONT_ADD           ? LITRYN_EDITOR_FONT_ADD
+                    : op == LITRYN_APP_OP_FIGURE_SET         ? LITRYN_EDITOR_FIGURE_SET
+                    : op == LITRYN_APP_OP_DOCUMENT_IDENTITY  ? LITRYN_EDITOR_DOCUMENT_IDENTITY
+                    : op == LITRYN_APP_OP_PAGE_NUMBERING     ? LITRYN_EDITOR_PAGE_NUMBERING
+                    : op == LITRYN_APP_OP_MARGIN_TEXT        ? LITRYN_EDITOR_MARGIN_TEXT
+                    : op == LITRYN_APP_OP_MARGIN_TYPED       ? LITRYN_EDITOR_MARGIN_TYPED
+                    : op == LITRYN_APP_OP_COUNTER_STYLE      ? LITRYN_EDITOR_COUNTER_STYLE
+                    : op == LITRYN_APP_OP_GRAPHIC_PAINT      ? LITRYN_EDITOR_GRAPHIC_PAINT
+                    : op == LITRYN_APP_OP_GRAPHIC_LINE       ? LITRYN_EDITOR_GRAPHIC_LINE
+                    : op == LITRYN_APP_OP_BOX_EDIT           ? LITRYN_EDITOR_BOX_EDIT
+                    : op == LITRYN_APP_OP_DECORATION_FIELD   ? LITRYN_EDITOR_DECORATION_FIELD
+                    : op == LITRYN_APP_OP_USE_INPUT          ? LITRYN_EDITOR_USE_INPUT
+                    : op == LITRYN_APP_OP_PARAGRAPH_FIELDS   ? LITRYN_EDITOR_PARAGRAPH_FIELDS
+                    : op == LITRYN_APP_OP_TABLE_JOIN         ? LITRYN_EDITOR_TABLE_JOIN
+                    : op == LITRYN_APP_OP_USE_PLACE          ? LITRYN_EDITOR_USE_PLACE
+                    : op == LITRYN_APP_OP_FREE_MOVE          ? LITRYN_EDITOR_FREE_MOVE
+                    : op == LITRYN_APP_OP_TEXT_OBJECT_SET    ? LITRYN_EDITOR_TEXT_OBJECT_SET
+                    : op == LITRYN_APP_OP_TEXT_OBJECT_MOVE   ? LITRYN_EDITOR_TEXT_OBJECT_MOVE
+                    : op == LITRYN_APP_OP_TEXT_OBJECT_DELETE ? LITRYN_EDITOR_TEXT_OBJECT_DELETE
+                    : op == LITRYN_APP_OP_PARAGRAPH_KIND     ? LITRYN_EDITOR_PARAGRAPH_KIND
+                    : op == LITRYN_APP_OP_FRAME_PROPERTIES   ? LITRYN_EDITOR_FRAME_PROPERTIES
+                    : op == LITRYN_APP_OP_FRAME_AUTO         ? LITRYN_EDITOR_FRAME_AUTO
+                    : op == LITRYN_APP_OP_PAGE_CREATE        ? LITRYN_EDITOR_PAGE_CREATE
+                    : op == LITRYN_APP_OP_FRAME_CREATE       ? LITRYN_EDITOR_FRAME_CREATE
+                    : op == LITRYN_APP_OP_PARAGRAPH_STYLE    ? LITRYN_EDITOR_PARAGRAPH_STYLE
+                    : op == LITRYN_APP_OP_TEXT_STYLE         ? LITRYN_EDITOR_TEXT_STYLE
+                    : op == LITRYN_APP_OP_STYLE_COMPOSITION  ? LITRYN_EDITOR_STYLE_COMPOSITION
+                    : op == LITRYN_APP_OP_STYLE_PROPERTY     ? LITRYN_EDITOR_STYLE_PROPERTY
+                    : op == LITRYN_APP_OP_STYLE_PARAGRAPH    ? LITRYN_EDITOR_STYLE_PARAGRAPH
+                    : op == LITRYN_APP_OP_STORY_STYLE        ? LITRYN_EDITOR_STORY_STYLE
+                    : op == LITRYN_APP_OP_STORY_COMPOSITION  ? LITRYN_EDITOR_STORY_COMPOSITION
+                    : op == LITRYN_APP_OP_SET_LANGUAGE       ? LITRYN_EDITOR_SET_LANGUAGE
+                    : op == LITRYN_APP_OP_NON_PRINTING       ? LITRYN_EDITOR_NON_PRINTING
+                    : op == LITRYN_APP_OP_SET_COMPOSITION    ? LITRYN_EDITOR_SET_COMPOSITION
+                    : op >= LITRYN_APP_OP_FORMAT_STATE       ? LITRYN_EDITOR_SET_FORMAT
+                                                             : LITRYN_EDITOR_TRUST};
         litryn_vector changes = {0};
         litryn_publishing_frame_create create = {0};
         litryn_publishing_graphic graphic = {0};
@@ -1653,7 +1654,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
             /* Flow ID, field, exact inches numerator/denominator, columns; the field after the
              * column count is `column-balance`, its columns word 0 off or 1 on, the four after it
              * the edges of its own `bleed:`, top to left, and the last its `size:`,
-             * its columns word a named paper 1 to 8 or 0 for none. */
+             * its columns word a named paper numbered from 1 or 0 for none. */
             const char *sequence_id = NULL;
             const unsigned char *words = NULL;
             if (count || !(words = payload_named(&body, false, &sequence_id, 32)) ||
@@ -1830,7 +1831,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
              * shared value (its name, `:` and the value's name) or 8 its `protrusion-amounts`
              * list (the entries litryn_protrusion_amounts_spell reads), and which box
              * option (0 fill, 1 corner, 2 inset, 3 box-width; 4 the stroke's paint, 5 its width, 6
-             * and 7 the top edge's, 8 and 9 the bottom edge's), list option (0 marker, 1
+             * and 7 the top edge's, 8 and 9 the bottom edge's; 10 + k inset side k, top, right,
+             * bottom, left), list option (0 marker, 1
              * marker-gap, 2 numbering, 3 label-style), numbered element's option (0 numbering, 1
              * start, 2 style, 3 label-style) or kind's (0 numbering, 1 reset-at, 2 mark-style, 3
              * label-style, 4 a caption's label-separator); the 40-byte tail of a
@@ -1884,9 +1886,11 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                      target[9] > SIZE_MAX || action > 4 ||
                      (action ? what != 0 : what < 1 || what > 8) || (what < 3 && option) ||
                      (what >= 7 && (option || !text)) ||
-                     option > (what == 3   ? 9
-                               : what == 6 ? 4
-                                           : 3) ||
+                     (what >= 3 && what <= 6 &&
+                      option >= (what == 3   ? LITRYN_APP_PARAGRAPH_OPTIONS_BOX
+                                 : what == 4 ? LITRYN_APP_PARAGRAPH_OPTIONS_LIST
+                                 : what == 5 ? LITRYN_APP_PARAGRAPH_OPTIONS_COUNTED
+                                             : LITRYN_APP_PARAGRAPH_OPTIONS_COUNTER)) ||
                      !zero || (what == 2 && text) || (what == 0 && text) || inherit > 1 ||
                      (what == 1 && field >= LITRYN_PRESENTATION_PROPERTY_COUNT) ||
                      (what == 2 && (field >= LITRYN_PUBLISHING_PARAGRAPH_FIELDS ||
@@ -2197,7 +2201,9 @@ static bool step(worker *w, unsigned char *frame, size_t length)
              * style's name and 16 + the option of its paragraph box, 12 inset and 13 box-width
              * among them; 30 a frame's vertical-align, 31 its first-baseline; 32 a
              * frame's column rule; 33 + k corner k of a frame or a rectangle,
-             * top-left, top-right, bottom-right, bottom-left, and 37 + k of a style's box. */
+             * top-left, top-right, bottom-right, bottom-left, and 37 + k of a style's box; 41 + k
+             * side k of a style's box inset, top, right, bottom, left. An empty value takes the
+             * box's own part away. */
             const unsigned char *words = NULL;
             if (count || !(words = payload_named(&body, false, &command.style, 8)))
             {
@@ -2207,8 +2213,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
             {
                 command.furniture_field = (unsigned)decode(words, 8);
                 command.text = payload_rest(&body, &command.length);
-                r = decode(words, 8) > 40 || !command.length ? LITRYN_ERROR_INVALID_ARGUMENT
-                                                             : LITRYN_OK;
+                /* An empty value takes the box's own part away (litryn_publishing_box_edit). */
+                r = decode(words, 8) > 44 ? LITRYN_ERROR_INVALID_ARGUMENT : LITRYN_OK;
             }
         }
         else if (op == LITRYN_APP_OP_COUNTER_STYLE)
@@ -2265,6 +2271,22 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                 r = decode(words, 8) > 1 || decode(words + 8, 8) >= 1u << 10
                         ? LITRYN_ERROR_INVALID_ARGUMENT
                         : LITRYN_OK;
+            }
+        }
+        else if (op == LITRYN_APP_OP_MARGIN_TYPED)
+        {
+            /* The field and the page, then the text typed there, of any length. */
+            if (count || payload_length < 16 || decode(payload, 8) > 1 ||
+                decode(payload + 8, 8) > SIZE_MAX)
+            {
+                r = LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            else
+            {
+                command.furniture_field = (unsigned)decode(payload, 8);
+                command.from = (size_t)decode(payload + 8, 8);
+                command.text = payload + 16;
+                command.length = (size_t)(payload_length - 16);
             }
         }
         else if (op == LITRYN_APP_OP_DOCUMENT_IDENTITY)
@@ -2375,6 +2397,24 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                     v[6], v[7], (size_t)v[8], (size_t)v[9], (size_t)v[10]};
                 command.text = payload + 88;
                 command.length = payload_length - 88;
+            }
+        }
+        else if (op == LITRYN_APP_OP_TEXT_OBJECT_DELETE)
+        {
+            /* Its index among its story's figures, 1 when the last key chose it standing apart
+             * (else 0), its publication, then its story's id. */
+            if (count || payload_length <= 24 || decode(payload, 8) >= SIZE_MAX ||
+                decode(payload + 8, 8) > 1 || !decode(payload + 16, 8))
+            {
+                r = LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            else
+            {
+                command.from = (size_t)decode(payload, 8);
+                command.taking = decode(payload + 8, 8) == 1;
+                command.target.publication = decode(payload + 16, 8);
+                command.text = payload + 24;
+                command.length = payload_length - 24;
             }
         }
         else if (op == LITRYN_APP_OP_TEXT_OBJECT_SET)

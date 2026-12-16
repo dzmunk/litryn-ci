@@ -230,4 +230,72 @@ litryn_authored_profile_measurement litryn_authored_profile_projection_measureme
 litryn_result litryn_authored_profile_project_content(litryn_allocator, litryn_authored_handle,
                                                       const litryn_authored_profile_request *,
                                                       litryn_authored_profile_projection **);
+
+/* Whether `core` holds text a range plans in place, within it: a heading, a list or its item, a
+ * figure or its caption, a table, its row or its cell. A range never leaves such a container and
+ * its options stay untouched (litryn_edit_format_projection_scopes). */
+static inline bool litryn_authored_text_container(litryn_authored_core_form core)
+{
+    return core == LITRYN_AUTHORED_CORE_HEADING || core == LITRYN_AUTHORED_CORE_LIST ||
+           core == LITRYN_AUTHORED_CORE_ITEM || core == LITRYN_AUTHORED_CORE_FIGURE ||
+           core == LITRYN_AUTHORED_CORE_CAPTION || core == LITRYN_AUTHORED_CORE_TABLE ||
+           core == LITRYN_AUTHORED_CORE_ROW || core == LITRYN_AUTHORED_CORE_CELL;
+}
+
+/* What an edit beside a construct written apart in a body, between paragraphs, asks of it. */
+typedef enum litryn_authored_neighbour_purpose
+{
+    /* Whether it stands as a paragraph does: new text beside it is set apart by a blank line,
+     * and a range beside it, parted from it by a separator, never takes it in. Every construct
+     * does but an empty paragraph's marker and a `\break`, which are read as markers, and the
+     * document's own settings. */
+    LITRYN_AUTHORED_STANDS_APART,
+    /* Whether it holds a caret, so an empty paragraph beside it is not the last place to type:
+     * text it holds (a `\verb`'s and a link's included), an empty paragraph's marker or the line
+     * of displayed maths. Generated text (the contents, the endnotes, a note's mark, a field), an
+     * object, a declared command's output and a `\break` take none. */
+    LITRYN_AUTHORED_HOLDS_CARET
+} litryn_authored_neighbour_purpose;
+
+/* Whether a complete `core` written apart in a body answers `purpose`. */
+static inline bool litryn_authored_block_neighbour(litryn_authored_core_form core,
+                                                   litryn_authored_neighbour_purpose purpose)
+{
+    const bool caret = purpose == LITRYN_AUTHORED_HOLDS_CARET;
+    switch (core)
+    {
+        case LITRYN_AUTHORED_CORE_HEADING:
+        case LITRYN_AUTHORED_CORE_LIST:
+        case LITRYN_AUTHORED_CORE_ITEM:
+        case LITRYN_AUTHORED_CORE_FIGURE:
+        case LITRYN_AUTHORED_CORE_CAPTION:
+        case LITRYN_AUTHORED_CORE_TABLE:
+        case LITRYN_AUTHORED_CORE_ROW:
+        case LITRYN_AUTHORED_CORE_CELL:
+        case LITRYN_AUTHORED_CORE_BLOCK:
+        case LITRYN_AUTHORED_CORE_LISTING:
+        case LITRYN_AUTHORED_CORE_EQUATION:
+        case LITRYN_AUTHORED_CORE_CODE:
+        case LITRYN_AUTHORED_CORE_LINK:
+            return true;
+        case LITRYN_AUTHORED_CORE_NONE:
+        case LITRYN_AUTHORED_CORE_STYLE:
+        case LITRYN_AUTHORED_CORE_CONTENTS:
+        case LITRYN_AUTHORED_CORE_ENDNOTES:
+        case LITRYN_AUTHORED_CORE_NOTE:
+        case LITRYN_AUTHORED_CORE_REF:
+        case LITRYN_AUTHORED_CORE_PAGE_NUMBER:
+        case LITRYN_AUTHORED_CORE_PAGE_COUNT:
+        case LITRYN_AUTHORED_CORE_TODAY:
+        case LITRYN_AUTHORED_CORE_ANCHORED:
+        case LITRYN_AUTHORED_CORE_FIGURE_VISUAL:
+            return !caret;
+        case LITRYN_AUTHORED_CORE_BLANKLINE:
+            return caret;
+        case LITRYN_AUTHORED_CORE_BREAK:
+        case LITRYN_AUTHORED_CORE_DOCUMENT:
+            return false;
+    }
+    return false;
+}
 #endif

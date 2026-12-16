@@ -80,7 +80,7 @@ test('a command whose turn never comes is not run, and is said', async () => {
     const c = await completing(commandsOver);
     c.type('a');
     const made = c.commands.run('edit.undo');
-    c.input.interrupt('pointer');
+    c.input.interrupt('cancelled');
     assert.equal((await made).kind, 'refused');
     await c.end();
     assert.deepEqual(c.landed, []);

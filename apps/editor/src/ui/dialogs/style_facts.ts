@@ -11,7 +11,7 @@ import {
     styleLabel,
     styleSource,
 } from '../../edits/styles';
-import { STROKE_PARTS, strokePart } from '../../edits/stroke_parts';
+import { boxPart, isBoxPart } from '../../edits/stroke_parts';
 import { say } from '../../messages/say';
 import type { CompositionState, PublishingState } from '../../protocol';
 import type { EditorState, StyleReading } from '../../state/slices';
@@ -67,28 +67,36 @@ function shown(field: StyleField, text: string) {
     return field.choices?.some((c) => c.value === compact) ? compact : text;
 }
 
-/** A part of the style's stroke and its rules, as its `stroke:` writes them. */
-function strokeField(reading: StyleReading, name: string) {
-    const value = strokePart(reading.written[reading.style]?.stroke, name);
-    return value
-        ? { value, origin: { origin: 'overridden', source: 'this style' } as const }
-        : { value: '', origin: DEFAULT };
+/** A part of the style's stroke and its rules, or a side of its inset, from the nearest of the
+ * style and its bases that writes it: they merge by name (LANGUAGE "Records and lines"). */
+function partField(reading: StyleReading, name: string) {
+    for (const [style, options] of Object.entries(reading.written)) {
+        const value = boxPart(options, name);
+        if (!value) continue;
+        return {
+            value,
+            origin:
+                style === reading.style
+                    ? ({ origin: 'overridden', source: 'this style' } as const)
+                    : ({ origin: 'inherited', source: styleSource(style) } as const),
+        };
+    }
+    return { value: '', origin: DEFAULT };
 }
 
-/** The style writing an option, the style itself or its nearest base (a box never inherits),
- * and the option's value as written there; null when none writes it. */
+/** The style writing an option, the style itself or its nearest base, and the option's value as
+ * written there; null when none writes it. */
 function writer(reading: StyleReading, field: StyleField) {
     for (const [style, options] of Object.entries(reading.written)) {
         const text = options[field.name];
         if (text !== undefined) return { style, text };
-        if (field.target === 'box') break;
     }
     return null;
 }
 
 /** An option written by the style or the nearest base writing it. */
 function writtenField(reading: StyleReading, field: StyleField) {
-    if (field.name in STROKE_PARTS) return strokeField(reading, field.name);
+    if (isBoxPart(field.name)) return partField(reading, field.name);
     const written = writer(reading, field);
     if (!written) return { value: '', origin: DEFAULT };
     return {
@@ -105,7 +113,7 @@ function expressions(reading: StyleReading) {
     const texts: Record<string, string> = {};
     const computed: Record<string, Computed> = {};
     for (const field of STYLE_FIELDS) {
-        const written = field.name in STROKE_PARTS ? null : writer(reading, field);
+        const written = isBoxPart(field.name) ? null : writer(reading, field);
         if (!written) continue;
         texts[field.name] = written.text;
         const start = reading.starts[written.style]?.[field.name];

@@ -1946,7 +1946,7 @@ static litryn_result figure_paint(paint_stream *t, const litryn_native_figure *f
          * where its own options size it (litryn_text_paragraph.object_sized): not a path, which
          * its points do, or a call, which takes no option. */
         const bool sized = figure->sized;
-        scope.object = figure->anchored && own != SIZE_MAX ? own + 1 : 0;
+        scope.object = own != SIZE_MAX ? own + 1 : 0;
         scope.free = !scope.object || !figure->free ? LITRYN_TEXT_SVG_FREE_NONE
                      : sized                        ? LITRYN_TEXT_SVG_FREE_SIZE
                                                     : LITRYN_TEXT_SVG_FREE_MOVE;
@@ -1998,8 +1998,8 @@ static litryn_result figure_paint(paint_stream *t, const litryn_native_figure *f
                                     .opacity = LITRYN_AFFINE_ONE,
                                     .figure_story = story,
                                     .figure = index == SIZE_MAX ? 0 : index + 1};
-    /* A bare \\image in text, named for the editor; a free one Select moves and sizes. */
-    tagged.object = figure->anchored && own != SIZE_MAX ? own + 1 : 0;
+    /* A figure or bare image in text, named for the editor. Only a free image moves and sizes. */
+    tagged.object = own != SIZE_MAX ? own + 1 : 0;
     tagged.free =
         tagged.object && figure->free ? LITRYN_TEXT_SVG_FREE_SIZE : LITRYN_TEXT_SVG_FREE_NONE;
     figure_story_named(&tagged, model->stories[story].id);

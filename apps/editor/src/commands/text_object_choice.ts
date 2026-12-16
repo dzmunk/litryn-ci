@@ -57,10 +57,58 @@ export function setInText(context: CommandContext, arg: unknown): Promise<Outcom
         const o = objects(context)?.find((each) => textObjectKey(each) === key);
         const live = session.current;
         if (!o || !live) throw refusal('editor.still-updating');
+        if (o.command === 'figure') {
+            if (
+                !o.figureFields ||
+                !(
+                    name === 'anchor' ||
+                    name === 'align' ||
+                    name === 'span' ||
+                    name === 'width' ||
+                    name === 'height' ||
+                    name === 'alt'
+                )
+            )
+                throw refusal('editor.still-updating');
+            return void (await session.changePublishing(
+                { kind: 'figure-set', figure: o.figureFields.ordinal, field: name, value },
+                live.document,
+                live.revision,
+            ));
+        }
         await session.changePublishing(
             { kind: 'text-object-set', story: o.story, figure: o.figure, options: [[name, value]] },
             live.document,
             live.revision,
         );
+    });
+}
+
+/** Delete only the object at the key on the publication the key was pressed on. */
+export function deleteInText(
+    context: CommandContext,
+    arg: unknown,
+    document: string,
+    revision: string,
+    publication: string,
+): Promise<Outcome> {
+    const { session, queries } = context.services;
+    return change(context, async () => {
+        await queries.textObjects();
+        const o = objects(context)?.find((each) => textObjectKey(each) === arg);
+        const live = session.current;
+        if (
+            !o ||
+            live?.document !== document ||
+            live.revision !== revision ||
+            live.artifact?.publication !== publication
+        )
+            throw refusal('editor.still-updating');
+        await session.changePublishing(
+            { kind: 'text-object-delete', story: o.story, figure: o.figure, publication },
+            document,
+            revision,
+        );
+        context.services.selectInText(null);
     });
 }

@@ -93,7 +93,16 @@ export function currentTextObjects(
 
 // The native drawing commands' names start capitalized as a kind; an artwork's or a command's
 // stands as written.
-const DRAWN = new Set(['rectangle', 'ellipse', 'line', 'polygon', 'path', 'group', 'image']);
+const DRAWN = new Set([
+    'figure',
+    'rectangle',
+    'ellipse',
+    'line',
+    'polygon',
+    'path',
+    'group',
+    'image',
+]);
 
 /** The object as the selection's subject, read under `publication`. */
 export function inTextSubject(o: TextObject, publication: string): InTextSubject {

@@ -2,6 +2,7 @@
 // text checked and turned into the style's intention, or why it is refused. Reset removes the
 // option the style writes, so it takes its base style's value again. The native planners check
 // every value again.
+import { HYPHENATE_ACROSS } from '../../host/protocol_constants.mjs';
 import { say } from '../messages/say';
 import { compositionValue } from './typography_units';
 import { amountsValue } from './protrusion_amounts';
@@ -102,8 +103,8 @@ function paragraphValue(change: ParagraphChange, field: StyleField, text: string
         if (span === null) return say('edits.span');
         change.count = span;
     } else if (name === 'hyphenate-across') {
-        // 0 true, 1 false, 2 spread (LANGUAGE §6).
-        const across = ['true', 'false', 'spread'].indexOf(text);
+        // The engine's number of `hyphenate-across`'s word (LANGUAGE §6).
+        const across = HYPHENATE_ACROSS.indexOf(text as (typeof HYPHENATE_ACROSS)[number]);
         if (across < 0) return say('edits.listed-value');
         change.count = across;
     } else if (field.kind === 'choice' || field.kind === 'check') {
@@ -176,6 +177,10 @@ const BOX: Record<string, [BoxField, BoxEdge?]> = {
     'rule-bottom-width': ['edge-width', 'bottom'],
     corner: ['corner'],
     inset: ['inset'],
+    'inset-top': ['inset-top'],
+    'inset-right': ['inset-right'],
+    'inset-bottom': ['inset-bottom'],
+    'inset-left': ['inset-left'],
     'box-width': ['box-width'],
 };
 
@@ -232,21 +237,15 @@ export function styleReset(style: string, field: StyleField): Change {
             field: name as Extract<PublishingChange, { kind: 'style-composition' }>['field'],
             inherit: true,
         };
-    return boxChange(style, field, BOX_REMOVAL[name]!);
+    // An empty value takes the style's own part away (litryn_publishing_box_edit); none and 0
+    // are values a style writes, standing over what it is based on.
+    const [box, edge] = BOX[name]!;
+    return {
+        kind: 'box-edit',
+        box: style,
+        field: box,
+        value: '',
+        style: true,
+        ...(edge ? { edge } : {}),
+    };
 }
-
-/** What removes a paragraph box option, as `litryn_publishing_box_edit` reads it (LANGUAGE §6):
- * a paint `none`, a corner or inset `0`, the box's width `column`, and a line's width its
- * default, one point, which removes the width its line writes. */
-export const BOX_REMOVAL: Readonly<Record<string, string>> = {
-    fill: 'none',
-    stroke: 'none',
-    'stroke-width': '1',
-    'rule-top': 'none',
-    'rule-top-width': '1',
-    'rule-bottom': 'none',
-    'rule-bottom-width': '1',
-    corner: '0',
-    inset: '0',
-    'box-width': 'column',
-};

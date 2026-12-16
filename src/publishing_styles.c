@@ -498,12 +498,12 @@ litryn_result litryn_publish_paragraph_style(collector *c, const litryn_authored
         {
             const char *name = "";
             TRY(litryn_publish_symbol(c, value, &name));
-            out->break_before = !strcmp(name, "column")  ? 1U
-                                : !strcmp(name, "frame") ? 2U
-                                : !strcmp(name, "page")  ? 3U
-                                : !strcmp(name, "left")  ? 4U
-                                : !strcmp(name, "right") ? 5U
-                                                         : 0U;
+            /* A word past `none`, which is the sentinel read above. */
+            out->break_before = 0;
+            for (unsigned k = 1; k < PARAGRAPH_BREAKS && !out->break_before; ++k)
+            {
+                out->break_before = strcmp(name, paragraph_break_names[k]) ? 0U : k;
+            }
             if (!out->break_before)
             {
                 return refuse(c, LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_VALUE_KIND);
@@ -549,7 +549,13 @@ litryn_result litryn_publish_paragraph_style(collector *c, const litryn_authored
         {
             TRY(litryn_publish_flag(c, value, &across));
         }
-        out->hyphenate_across = (unsigned char)(!strcmp(name, "spread") ? 2U : across ? 0U : 1U);
+        const char *const written = !strcmp(name, "spread") ? name : across ? "true" : "false";
+        unsigned k = 0;
+        while (strcmp(written, hyphenate_across_names[k]))
+        {
+            ++k; /* Each of the three is one of the table's. */
+        }
+        out->hyphenate_across = (unsigned char)k;
         out->specified |= 1u << LITRYN_PUBLISHING_HYPHENATE_ACROSS;
     }
     for (size_t i = LITRYN_PUBLISHING_ORPHANS; i <= LITRYN_PUBLISHING_WIDOWS; ++i)
@@ -978,7 +984,7 @@ static litryn_result style_box(collector *c, litryn_authored_handle h,
                                const litryn_authored_handle box[LITRYN_PUBLISHING_BOX_PROPERTIES],
                                litryn_publishing_style *s)
 {
-    TRY(litryn_publish_frame_paint(c, h, box, NULL, SIZE_MAX, &s->paint_box));
+    TRY(litryn_publish_frame_paint(c, h, box, NULL, NULL, SIZE_MAX, SIZE_MAX, &s->paint_box, NULL));
     if (litryn_authored_handle_is_valid(box[LITRYN_PUBLISHING_BOX_INSET]))
     {
         litryn_publishing_edges sides;

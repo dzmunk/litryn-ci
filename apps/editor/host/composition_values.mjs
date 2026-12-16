@@ -3,17 +3,16 @@
 // spacing, signed, to 0.01%). The wire carries the part's absolute signed value in its unit: whole
 // percents, parts per million, hundredths of a percent. A value finer than its unit refuses, never
 // rounds; native planners own the admitted ranges.
-const PARTS = Object.freeze({
-    'word-spacing.min': 1n,
-    'word-spacing.desired': 1n,
-    'word-spacing.max': 1n,
-    'glyph-scaling.min': 10000n,
-    'glyph-scaling.desired': 10000n,
-    'glyph-scaling.max': 10000n,
-    'letter-spacing.min': 100n,
-    'letter-spacing.desired': 100n,
-    'letter-spacing.max': 100n,
-});
+import { RANGES } from './protocol_constants.mjs';
+
+// Each part's unit per percent, from the engine's unit per one (RANGES).
+const PARTS = Object.freeze(
+    Object.fromEntries(
+        Object.entries(RANGES).flatMap(([range, { unit }]) =>
+            ['min', 'desired', 'max'].map((part) => [`${range}.${part}`, BigInt(unit / 100)]),
+        ),
+    ),
+);
 const WIRE_MAXIMUM = 2000000n;
 /** The wire integer for one composition value, or null when it is not exactly representable. */
 export function compositionWireValue(field, value) {

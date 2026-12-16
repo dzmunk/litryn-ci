@@ -414,6 +414,94 @@ static litryn_result counted_json(litryn_editor_session *s, litryn_live_edit_tar
     return r;
 }
 
+/* One resolved length as `,"name":"36pt"`; none, all zero, is `0pt`. Nothing for one with a
+ * share of the line (em), which has no one absolute value. */
+static litryn_result effective_length(litryn_vector *out, size_t cap, const char *name,
+                                      litryn_quantity_length length)
+{
+    char spelled[64] = "0pt";
+    if ((length.absolute.denominator || length.absolute.numerator || length.em.numerator) &&
+        litryn_publishing_length_spelling(length, spelled, sizeof(spelled)) != LITRYN_OK)
+    {
+        return LITRYN_OK;
+    }
+    return json_put(out, cap, ",\"%s\":\"%s\"", name, spelled);
+}
+
+/* What the paragraph resolves to (litryn_live_paragraph_resolve), each field by its option's
+ * name as Properties shows it where nothing round the paragraph writes it: `"effective":{…}`,
+ * or null for a target across paragraphs. A family list is its families joined by ", ";
+ * tracking is in ems; leading only where a rule writes it. */
+static litryn_result effective_json(litryn_editor_session *s, litryn_live_edit_target target,
+                                    litryn_vector *out, size_t cap)
+{
+    litryn_live_paragraph_values v;
+    litryn_result r = litryn_live_paragraph_resolve(s->live, target, &v);
+    if (r != LITRYN_OK || !v.known)
+    {
+        return r == LITRYN_OK ? json_put(out, cap, ",\"effective\":null") : r;
+    }
+    r = json_put(out, cap, ",\"effective\":{\"font-family\":\"");
+    for (size_t i = 0; r == LITRYN_OK && i < v.font_family_length; ++i)
+    {
+        const unsigned char c = v.font_family[i];
+        r = c == LITRYN_FONT_FAMILY_SEPARATOR ? json_put(out, cap, ", ")
+            : c == '"' || c == '\\'           ? json_put(out, cap, "\\%c", c)
+            : c < 0x20                        ? json_put(out, cap, "\\u%04x", c)
+                                              : json_put(out, cap, "%c", c);
+    }
+    if (r == LITRYN_OK)
+    {
+        r = json_put(out, cap, "\",\"font-weight\":\"%u\"", v.weight);
+    }
+    /* Tracking is a coefficient of the text's size: spelled as points over 72, then in ems;
+     * none, all zero, is `0em`. */
+    char tracking[64];
+    const litryn_quantity_rational t = v.tracking;
+    if (r == LITRYN_OK && !t.denominator && !t.numerator)
+    {
+        r = json_put(out, cap, ",\"tracking\":\"0em\"");
+    }
+    else if (r == LITRYN_OK && t.denominator && t.denominator <= UINT64_MAX / 72 &&
+             litryn_publishing_length_spelling(
+                 (litryn_quantity_length){
+                     .absolute = {t.numerator, t.denominator * 72, t.negative}},
+                 tracking, sizeof(tracking)) == LITRYN_OK)
+    {
+        const size_t n = strlen(tracking);
+        if (n > 2 && !strcmp(tracking + n - 2, "pt"))
+        {
+            tracking[n - 2] = '\0';
+            r = json_put(out, cap, ",\"tracking\":\"%sem\"", tracking);
+        }
+    }
+
+    const struct
+    {
+        const char *name;
+        litryn_quantity_length length;
+        bool shown;
+    } lengths[] = {
+        {"font-size", v.font_size, true},
+        {"baseline-shift", v.baseline_shift, true},
+        {"leading", v.lengths[LITRYN_PUBLISHING_LEADING], v.leading},
+        {"space-before", v.lengths[LITRYN_PUBLISHING_SPACE_BEFORE], true},
+        {"space-after", v.lengths[LITRYN_PUBLISHING_SPACE_AFTER], true},
+        {"start-indent", v.start_indent, true},
+        {"first-indent", v.first_indent, true},
+        {"end-indent", v.end_indent, true},
+    };
+
+    for (size_t i = 0; r == LITRYN_OK && i < sizeof(lengths) / sizeof(*lengths); ++i)
+    {
+        if (lengths[i].shown)
+        {
+            r = effective_length(out, cap, lengths[i].name, lengths[i].length);
+        }
+    }
+    return r == LITRYN_OK ? json_put(out, cap, "}") : r;
+}
+
 litryn_result litryn_editor_session_paragraph_fields(litryn_editor_session *s,
                                                      litryn_live_edit_target target, size_t cap,
                                                      litryn_vector *out)
@@ -498,6 +586,10 @@ litryn_result litryn_editor_session_paragraph_fields(litryn_editor_session *s,
     if (r == LITRYN_OK)
     {
         r = counted_json(s, target, counted, &options, out, cap);
+    }
+    if (r == LITRYN_OK)
+    {
+        r = effective_json(s, target, out, cap);
     }
     if (r == LITRYN_OK)
     {
@@ -701,6 +793,55 @@ static bool text_object_written(const char *name, bool cell)
     return litryn_editor_session_text_object_option(name);
 }
 
+/* Whether the shape written at `o` draws the default line (LANGUAGE §5): no stroke is written, on
+ * it or by its style, and it is a line or has no fill. */
+static bool default_outline(const litryn_publishing_view *view, const litryn_live_text_object *o)
+{
+    for (size_t i = 0; i < view->graphic_count; ++i)
+    {
+        const litryn_publishing_graphic *g = view->graphics + i;
+        if (!g->declaration.source_entry && g->declaration.start == o->at &&
+            g->declaration.length == o->length)
+        {
+            return (g->paints & LITRYN_PUBLISHING_STROKED) && !g->stroke_value.length &&
+                   !(g->styled_options & LITRYN_PUBLISHING_STYLED_STROKE);
+        }
+    }
+    return false;
+}
+
+/* A \\figure's own settings, as the outline gives them (outline_figure), and its ordinal among
+ * the document's figures, which `figure_set` names it by. */
+static litryn_result figure_fields(litryn_editor_session *s, litryn_u64 revision,
+                                   const litryn_publishing_report *report, litryn_source_id id,
+                                   const litryn_live_text_object *o, litryn_vector *v, size_t cap)
+{
+    const litryn_semantic_index *evaluated = litryn_live_semantics(s->live, revision);
+    const litryn_semantic_index *x =
+        evaluated ? evaluated : litryn_publishing_semantics(report->result);
+    const litryn_semantic_entry *entries = x->entries.data;
+    size_t ordinal = 0;
+    for (size_t i = 0; i < x->entries.length; ++i)
+    {
+        const litryn_semantic_entry *e = &entries[i];
+        if (e->kind != LITRYN_SEMANTIC_FIGURE)
+        {
+            continue;
+        }
+        /* Listed as its paragraph, its call may come with its line's ending. */
+        if (!e->generated && !e->origin.source_entry && e->origin.start == o->at &&
+            e->origin.length <= o->length)
+        {
+            litryn_result r = json_put(v, cap, ",\"figureFields\":{\"ordinal\":%zu", ordinal);
+            r = r == LITRYN_OK ? outline_figure(s, litryn_live_authored(s->live), id, e, v, cap)
+                               : r;
+            return r == LITRYN_OK ? json_put(v, cap, "}") : r;
+        }
+        ++ordinal;
+    }
+    return LITRYN_OK;
+}
+
 litryn_result litryn_editor_session_text_objects(litryn_editor_session *s, litryn_u64 revision,
                                                  size_t cap, litryn_vector *out)
 {
@@ -726,12 +867,12 @@ litryn_result litryn_editor_session_text_objects(litryn_editor_session *s, litry
         const size_t figures = litryn_live_figure_count(s->live, story);
         for (size_t figure = 0; r == LITRYN_OK && figure < figures; ++figure)
         {
-            litryn_live_text_object o;
+            litryn_live_text_object o = {0};
             const litryn_result found =
                 litryn_live_text_object_at(s->live, revision, story, figure, &o);
             if (found == LITRYN_ERROR_INVALID_ARGUMENT)
             {
-                continue; /* A \\figure, another file's object or a generated one. */
+                continue; /* Another file's object or a generated one. */
             }
             r = found;
             /* Its command's name: `rectangle`, `group`, `image`, an artwork's or a command's. */
@@ -751,10 +892,12 @@ litryn_result litryn_editor_session_text_objects(litryn_editor_session *s, litry
                                page == SIZE_MAX ? -1LL : (long long)page)
                     : r;
             r = r == LITRYN_OK ? json_text(&v, cap, head + 1, named) : r;
-            r = r == LITRYN_OK ? json_put(&v, cap, ",\"free\":%s,\"inLine\":%s,\"sized\":%s",
-                                          o.free ? "true" : "false", o.in_line ? "true" : "false",
-                                          o.sized ? "true" : "false")
-                               : r;
+            r = r == LITRYN_OK
+                    ? json_put(&v, cap, ",\"free\":%s,\"inLine\":%s,\"sized\":%s,\"outlined\":%s",
+                               o.free ? "true" : "false", o.in_line ? "true" : "false",
+                               o.sized ? "true" : "false",
+                               default_outline(&view, &o) ? "true" : "false")
+                    : r;
             r = r == LITRYN_OK
                     ? json_origin(s, revision, &v, cap, "source",
                                   (litryn_authored_origin){.start = o.at, .length = o.length})
@@ -763,7 +906,11 @@ litryn_result litryn_editor_session_text_objects(litryn_editor_session *s, litry
             r = r == LITRYN_OK ? written_options_json(s, revision, view.source_id, o.command,
                                                       text_object_written, false, &options, &v, cap)
                                : r;
-            r = r == LITRYN_OK ? json_put(&v, cap, "]}") : r;
+            r = r == LITRYN_OK ? json_put(&v, cap, "]") : r;
+            r = r == LITRYN_OK && o.figure
+                    ? figure_fields(s, revision, &report, view.source_id, &o, &v, cap)
+                    : r;
+            r = r == LITRYN_OK ? json_put(&v, cap, "}") : r;
             comma = ",";
         }
     }

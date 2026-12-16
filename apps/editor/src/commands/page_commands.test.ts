@@ -94,13 +94,36 @@ test('numbering is written on its owner; a book says where its settings are', as
 function marginSetup(margins: unknown[], page: { id: string }) {
     const events: unknown[] = [];
     const notices: unknown[] = [];
+    const asked: unknown[] = [];
     const { context, changes } = setup();
+    // The page's preview, which puts the caret in a page's header or footer.
+    const litrynPreview = {
+        publication: 'p1',
+        marginAt: (...at: unknown[]) => asked.push(at) > 0,
+        observe: () => ({}),
+    };
+    Object.assign(context.services.publication, { frame: { contentWindow: { litrynPreview } } });
     const graph = {
         outcome: 0,
         margins,
+        // The paginate's page shows its footer, the cover what the document writes.
         pages: [
-            { id: 'cover', flow: null, opening: 'page', side: null },
-            { id: 'guide/1', flow: 0, opening: 'flow', side: null },
+            {
+                id: 'cover',
+                flow: null,
+                written: null,
+                opening: null,
+                side: null,
+                shows: { header: null, footer: null },
+            },
+            {
+                id: 'guide/1',
+                flow: 0,
+                written: null,
+                opening: null,
+                side: null,
+                shows: { header: null, footer: { level: 'owner', slot: 0 } },
+            },
         ],
         flows: [{ id: 'guide' }],
         nodes: [],
@@ -115,7 +138,7 @@ function marginSetup(margins: unknown[], page: { id: string }) {
         notify: (text: string) => notices.push(text),
     });
     const run = (id: string) => pagePropertySpecs.find((s) => s.id === id)!.run!(context);
-    return { run, changes, events, notices };
+    return { run, changes, events, notices, asked };
 }
 const slots = (...kinds: [string, string][]) =>
     kinds.map(([kind, text]) => ({ kind, text, start: 0, length: 0 }));
@@ -141,7 +164,7 @@ test('Insert › Page Number writes the footer the page shows, or ends each text
     ]);
 });
 
-test('on a paginate’s page whose footer holds the number, Insert says so; Header is the document’s', async () => {
+test('on a paginate’s page whose footer holds the number, Insert says so; Header and Footer take the page’s caret', async () => {
     const margins = [
         {
             owner: 'flow',
@@ -150,28 +173,75 @@ test('on a paginate’s page whose footer holds the number, Insert says so; Head
             slots: slots(['text', 'Page \\page-number'], unset, unset, unset, unset),
         },
     ];
-    const { run, changes, events, notices } = marginSetup(margins, { id: 'guide/1' });
+    const { run, changes, events, notices, asked } = marginSetup(margins, { id: 'guide/1' });
     const shown = await run('insert.page-number');
     assert.equal((shown as { kind: string }).kind, 'refused');
-    // A footer already written takes Properties' field; an unwritten header is the document's,
-    // written empty.
+    // Insert › Footer and Header put the caret in the current page's, writing nothing yet.
     await run('insert.footer');
     await run('insert.header');
-    assert.deepEqual(changes, [
-        {
-            kind: 'margin-text',
-            owner: '',
-            field: 'header',
-            slots: [{ text: '' }, null, null, null, null],
-        },
+    assert.deepEqual(changes, []);
+    assert.deepEqual(asked, [
+        ['p1', 1, 'footer'],
+        ['p1', 1, 'header'],
     ]);
     assert.deepEqual(notices, [
         "This page's footer already has a page number. It's written in the paginate guide.",
     ]);
-    assert.deepEqual(events, [
-        ['show-document'],
-        ['edit-margin-text', 'footer'],
-        ['show-document'],
-        ['edit-margin-text', 'header'],
+    assert.deepEqual(events, [], 'Document Settings would drop the newly placed caret');
+});
+
+test('text typed where a page shows no header is one change naming the page', async () => {
+    const { context, changes } = setup();
+    const litrynPreview = { publication: 'p1', observe: () => ({}) };
+    Object.assign(context.services.publication, { frame: { contentWindow: { litrynPreview } } });
+    const input = { publication: 'p1', page: 2, field: 'header', text: 'Hi' };
+    await run('page.type-margin', context, input);
+    const delayed = run('page.type-margin', context, input);
+    litrynPreview.publication = 'p2';
+    assert.equal(((await delayed) as { kind: string }).kind, 'refused');
+    assert.deepEqual(changes, [{ kind: 'margin-typed', index: 2, field: 'header', text: 'Hi' }]);
+});
+
+test("a page's decorations are planned on the source as it is now; composing refuses", async () => {
+    const owners = [
+        { kind: 'page', id: 'p' },
+        { kind: 'artwork', id: 'base' },
+        { kind: 'artwork', id: 'band' },
+    ];
+    const instance = { owner: 0, kind: 'instance', id: '', depth: 0, on: 'all', artwork: 1 };
+    const page = { id: 'p', flow: null, inherits: false, written: null };
+    const held = { outcome: 0, pages: [page], flows: [], owners, nodes: [] as unknown[] };
+    // Since the panel read it, the page took `base`.
+    const now = { ...held, nodes: [instance] };
+    const { context, changes } = setup();
+    let model = { key: { document: '1', revision: '3' }, graph: held };
+    Object.assign(context, { state: () => ({ model: { publishing: model } }) });
+    Object.assign(context.services, {
+        queries: {
+            publishing: async () => {
+                model = { key: { document: '1', revision: '4' }, graph: now };
+            },
+        },
+    });
+    const ask = { document: '1', page: 'p', artwork: 'band', action: 'add' };
+    assert.deepEqual(await run('page.decorate', context, ask), { kind: 'ok' });
+    assert.deepEqual(changes, [
+        { kind: 'owner-decorations', owner: 'p', decorations: ['base', 'band'] },
     ]);
+    const removed = await run('page.decorate', context, {
+        ...ask,
+        artwork: '',
+        action: 'remove-last',
+    });
+    assert.deepEqual(changes.at(-1), { kind: 'owner-decorations', owner: 'p', decorations: [] });
+    assert.deepEqual(removed, { kind: 'ok' });
+    (context.services as unknown as { source: { composing: boolean } }).source.composing = true;
+    const composing = await run('page.decorate', context, ask);
+    assert.equal((composing as { kind: string }).kind, 'refused');
+    assert.equal(changes.length, 2);
+    // Another document's ask changes nothing.
+    (context.services as unknown as { source: { composing: boolean } }).source.composing = false;
+    const other = await run('page.decorate', context, { ...ask, document: '2' });
+    assert.equal((other as { kind: string }).kind, 'refused');
+    assert.equal(changes.length, 2);
 });

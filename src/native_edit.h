@@ -589,6 +589,11 @@ litryn_result litryn_native_edit_unit_step(const litryn_native_edit *, litryn_in
  * holding text to its last). O(cells of the target) visits. */
 litryn_result litryn_native_edit_target_edge(const litryn_native_edit *, litryn_inspection_identity,
                                              size_t target, bool end, litryn_native_edit_hit *);
+/* The stop of TARGET at the logical position, its side the wanted one (`after`) where the position
+ * has it; NONE where no caret stands there. O(log n + cells at the position) visits. */
+litryn_result litryn_native_edit_target_place(const litryn_native_edit *,
+                                              litryn_inspection_identity, size_t target,
+                                              size_t logical, bool after, litryn_native_edit_hit *);
 /* Test hook: the word index's bytes and records. */
 size_t litryn_native_edit_word_storage(const litryn_native_edit *);
 size_t litryn_native_edit_word_records(const litryn_native_edit *);

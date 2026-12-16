@@ -5,7 +5,7 @@
 // (Escape, another tool, its wait's ten seconds) or its document is replaced.
 import { ordinalShape, treeShape } from '../../edits/geometry';
 import { say } from '../../messages/say';
-import type { Carrier, Gestures, Installation, Press } from './installation';
+import type { Carrier, Gestures, Installation, ObjectPress, Press } from './installation';
 
 /** A new press's own lifetime, first heard on `page`. */
 export const pressLife = (page: Document) => ({
@@ -45,7 +45,7 @@ export function followPress(gestures: Gestures, press: Press, page: Document) {
                 if ((event as KeyboardEvent).key !== 'Escape' || gestures.waiting !== press) return;
                 event.preventDefault();
                 event.stopImmediatePropagation();
-                gestures.release();
+                gestures.release('', true);
             },
             { capture: true, signal },
         );
@@ -79,11 +79,11 @@ function heard(gestures: Gestures, press: Press, e: PointerEvent, o: { x: number
     }
     if (type === 'pointermove' && !(e.buttons & 1)) {
         press.down = false;
-        return carrier ? cameUp(gestures, press, carrier) : undefined;
+        return carrier ? cameUp(gestures, press, carrier) : cameUpWaiting(press);
     }
     press.to = { x: at.clientX, y: at.clientY };
     if (type === 'pointerup') press.down = false;
-    if (!carrier) return;
+    if (!carrier) return cameUpWaiting(press);
     carrier.move(at);
     if (type !== 'pointerup') return;
     endPress(gestures, press);
@@ -95,6 +95,13 @@ function cameUp(gestures: Gestures, press: Press, carrier: Carrier) {
     const last = press.to ?? { x: press.x, y: press.y };
     endPress(gestures, press);
     carrier.end(seen(null, last.x, last.y, 'pointerup', press.pointer, 0));
+}
+
+/** A press in text that came up while it waits keeps where, as a place in the text. */
+function cameUpWaiting(press: Press) {
+    if (press.kind !== 'text' || press.down) return;
+    const to = press.to ?? { x: press.x, y: press.y };
+    press.released(press.page, to.x, to.y);
 }
 
 /** Ends `press`: nothing hears its pointer any more. */
@@ -115,7 +122,8 @@ export function waitPress(
     const { context } = inst;
     gestures.release();
     layer.setAttribute('aria-busy', 'true');
-    const waiting: Press = {
+    const waiting: ObjectPress = {
+        kind: 'object',
         key,
         shape: treeShape(context.graph),
         ordinals: ordinalShape(context.graph),
@@ -176,7 +184,8 @@ export function carryPress(gestures: Gestures, page: Document, press: Press, car
  * since, waiting, has replaced it. */
 export function waitAgain(gestures: Gestures) {
     const press = gestures.carried;
-    if (!press) return false;
+    // A press in text is carried on whichever page is shown, by no installation.
+    if (press?.kind !== 'object') return false;
     if (gestures.waiting) {
         endPress(gestures, press);
         return false;

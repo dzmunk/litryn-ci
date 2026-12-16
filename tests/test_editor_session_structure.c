@@ -3534,11 +3534,35 @@ static bool empty_block_keys(void)
          "1in, "
          "height: 0.5in)",
          {"", NULL, NULL}},
+        /* And beside a \\break, which takes no caret either. */
+        {"[\\blankline\n\n\\break(column)", {"", NULL, NULL}},
+        {"\\break(column)\n\n[\\blankline", {"", NULL, NULL}},
+        {"\\block{[\\blankline\n\n\\break(column)}", {"", NULL, NULL}},
+        /* Displayed maths' line takes one: the empty paragraph beside it goes, as beside a
+         * heading, and Enter before it writes an empty paragraph's marker. */
+        {"\\equation(e){x}\n\n[\\blankline", {"", "\\equation(e){x}", "\\equation(e){x}"}},
+        {"\\block{One.\n\n\\equation(e){x}\n\n[\\blankline}",
+         {"", "\\block{One.\n\n\\equation(e){x}}", "\\block{One.\n\n\\equation(e){x}}"}},
+        {"\\block{[\\blankline\n\n\\equation(e){x}}",
+         {"", "\\block{\\equation(e){x}}", "\\block{\\equation(e){x}}"}},
+        {"[\\equation(e){x}", {"\\blankline\n\n\\equation(e){x}", "", ""}},
+        /* Likewise before an object standing apart, and the marker after one beside text goes. */
+        {"[\\rectangle(width: 1in, height: 0.5in, fill: red)",
+         {"\\blankline\n\n\\rectangle(width: 1in, height: 0.5in, fill: red)", "", ""}},
+        {"One.\n\n[\\equation(e){x}", {"One.\n\n\\blankline\n\n\\equation(e){x}", "", ""}},
+        {"One.\n\n\\rectangle(width: 1in, height: 0.5in, fill: red)\n\n[\\blankline",
+         {"", "One.\n\n\\rectangle(width: 1in, height: 0.5in, fill: red)",
+          "One.\n\n\\rectangle(width: 1in, height: 0.5in, fill: red)"}},
     };
 
     static const litryn_live_edit_action actions[] = {LITRYN_LIVE_EDIT_PARAGRAPH_BREAK,
                                                       LITRYN_LIVE_EDIT_DELETE_BACKWARD,
                                                       LITRYN_LIVE_EDIT_DELETE_FORWARD};
+    litryn_vector stix;
+    CHECK(read_fixture(LITRYN_TEST_ROOT "/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf",
+                       &stix));
+    const litryn_live_native_policy saved = session_native;
+    session_native.math_font = (litryn_font_resource){.bytes = stix.data, .length = stix.length};
     bool passed = true;
     for (size_t row = 0; row < sizeof(rows) / sizeof(*rows); ++row)
     {
@@ -3593,10 +3617,13 @@ static bool empty_block_keys(void)
             litryn_editor_session_destroy(session);
         }
     }
+    session_native = saved;
+    litryn_vector_destroy(&stix);
     CHECK(passed);
     puts("PASS Enter, Backspace and Delete in an empty heading, caption, item, quote, note and "
-         "cell, Backspace taking a block's last text, each keeping a caret, and the one line left "
-         "beside objects staying");
+         "cell, Backspace taking a block's last text, each keeping a caret, the empty paragraph "
+         "beside displayed maths going as beside a heading, and the one line left beside objects "
+         "or a break staying");
     return true;
 }
 
@@ -3735,6 +3762,214 @@ static bool enter_over_text(void)
     puts("PASS Enter over all the text of a heading, an item, a caption, a quote, a block or a "
          "note, and on an empty paragraph beside any call: as at its end, each refusal with its "
          "reason");
+    return true;
+}
+
+/* A figure without text stops is chosen by its authored span. Only a second key on
+ * that same publication can also remove the gap between it and the original caret. */
+static bool choose_figure_first(void)
+{
+    static const char source[] =
+        "\\paginate(text,width:5in,height:4in,margin:1in){One.\n\n"
+        "\\figure{\\rectangle(width: 1in, height: 0.5in, fill: red)}\n\nTwo.}\n";
+    for (unsigned mode = 0; mode < 2; ++mode)
+    {
+        const char *expected =
+            mode
+                ? "\\paginate(text,width:5in,height:4in,margin:1in){One.\n\nTwo.}\n"
+                : "\\paginate(text,width:5in,height:4in,margin:1in){One.\n\n\\blankline\n\nTwo.}\n";
+        litryn_live_policy policy = session_policy();
+        policy.editable = true;
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 91, &policy,
+                                                      source, strlen(source), NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        litryn_live_edit_target caret;
+        const size_t at = (size_t)(strstr(source, "Two.") - source);
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && byte_stop(session, at, &caret));
+        litryn_editor_command c = {.sequence = 1,
+                                   .revision = caret.revision,
+                                   .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                   .target = caret,
+                                   .action = LITRYN_LIVE_EDIT_DELETE_BACKWARD};
+        litryn_editor_receipt receipt = {0};
+        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && !receipt.update.committed && receipt.has_selection &&
+              !receipt.reveal.epoch &&
+              receipt.selection_from == (size_t)(strstr(source, "\\figure") - source) &&
+              receipt.selection_to == at - 1);
+        c = (litryn_editor_command){.sequence = 2,
+                                    .revision = caret.revision,
+                                    .kind = LITRYN_EDITOR_TEXT_OBJECT_DELETE,
+                                    .text = (const unsigned char *)"text",
+                                    .length = 4,
+                                    .taking = mode != 0,
+                                    .target = {.publication = caret.publication + 1}};
+        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_ERROR_REVISION_MISMATCH && !receipt.update.committed);
+        c.target.publication = caret.publication;
+        c.sequence++;
+        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        size_t length;
+        const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
+        CHECK(length == strlen(expected) && !memcmp(bytes, expected, length) &&
+              litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+        litryn_editor_session_destroy(session);
+    }
+    return true;
+}
+
+/* Backspace after displayed maths or an object standing apart on lines of its own, and Delete
+ * before one, select it first, changing nothing; the next key takes it with the blank line beside
+ * it, the text moving to its place (EDITING "The general edit"). */
+static bool keys_select_apart_first(void)
+{
+    static const char head[] = "\\paginate(t, width: 4in, height: 6in, margin: 0.5in){\n";
+
+    static const struct
+    {
+        /* The caret's byte marked `[`; the bytes after the second key. */
+        const char *source;
+        bool backward;
+        const char *taken;
+    } rows[] = {
+        {"Two.[\n\n\\equation(e){x}", false, "Two."},
+        {"\\equation(e){x}\n\n[Two.", true, "Two."},
+        {"Two.[\n\n\\rectangle(width: 1in, height: 0.5in, fill: red)", false, "Two."},
+        {"\\rectangle(width: 1in, height: 0.5in, fill: red)\n\n[Two.", true, "Two."},
+        {"One.\n\n\\equation(e){x}\n\n[Two.", true, "One.\n\nTwo."},
+        {"One.\n\\equation(e){x}\n[Two.", true, "One.\nTwo."},
+        {"One.[\n\n\\equation(e){x}\n\nTwo.", false, "One.\n\nTwo."},
+    };
+
+    litryn_vector stix;
+    CHECK(read_fixture(LITRYN_TEST_ROOT "/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf",
+                       &stix));
+    const litryn_live_native_policy saved = session_native;
+    session_native.math_font = (litryn_font_resource){.bytes = stix.data, .length = stix.length};
+    bool passed = true;
+    for (size_t row = 0; row < sizeof(rows) / sizeof(*rows) + 2; ++row)
+    {
+        /* Then the maths selected by the first key and deleted by a key that is not the next
+         * (`taking` false: the client saw a press or another key between), and selected as a
+         * drag selects it, its line's ending too, and deleted: each the selection's own
+         * deletion, its paragraph left empty as deleting all of a paragraph's text leaves it (it
+         * read `\\blankline()Two.`, the marker joined to the text after it). */
+        const bool later = row == sizeof(rows) / sizeof(*rows);
+        const bool dragged = row == sizeof(rows) / sizeof(*rows) + 1;
+        const char *given = later || dragged ? "\\equation(e){x}\n\n[Two." : rows[row].source;
+        const char *mark = strrchr(given, '[');
+        const size_t at = (size_t)(mark - given);
+        char source[512], after[512];
+        snprintf(source, sizeof(source), "%s%.*s%s\n}\n", head, (int)at, given, mark + 1);
+        snprintf(after, sizeof(after), "%s%s\n}\n", head,
+                 later || dragged ? "\\blankline\n\nTwo." : rows[row].taken);
+        litryn_live_policy policy = session_policy();
+        policy.editable = true;
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 2420, &policy,
+                                                      source, strlen(source), NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        litryn_live_edit_target caret;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY &&
+              byte_stop(session, sizeof(head) - 1 + at, &caret));
+        const litryn_live_edit_action key = later || dragged || rows[row].backward
+                                                ? LITRYN_LIVE_EDIT_DELETE_BACKWARD
+                                                : LITRYN_LIVE_EDIT_DELETE_FORWARD;
+        litryn_editor_command c = {.sequence = 1,
+                                   .revision = litryn_editor_session_state(session).revision,
+                                   .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                   .target = caret,
+                                   .action = key};
+        litryn_editor_receipt first = {0}, second = {0};
+        size_t length;
+        const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
+        bool ok = true;
+        if (dragged)
+        {
+            litryn_editor_receipt shown;
+            const litryn_editor_command q = {
+                .revision = c.revision, .from = sizeof(head) - 1, .to = sizeof(head) - 1 + at - 1};
+            ok = litryn_editor_session_reveal(session, &q, &shown) == LITRYN_OK &&
+                 shown.status == LITRYN_OK;
+            first.reveal = shown.reveal;
+        }
+        else
+        {
+            CHECK(litryn_editor_session_execute(session, &c, &first) == LITRYN_OK);
+            bytes = (const char *)litryn_editor_session_bytes(session, &length);
+            ok = first.status == LITRYN_OK && !first.update.committed && first.has_selection &&
+                 first.reveal.anchor != first.reveal.focus && length == strlen(source) &&
+                 !memcmp(bytes, source, length);
+        }
+        if (ok)
+        {
+            c.sequence = 2;
+            c.target = first.reveal;
+            c.taking = !later && !dragged;
+            if (c.taking)
+            {
+                /* A reversed range covers the same bytes. Only the exact selection the key
+                 * returned in this publication may also take its surrounding space. */
+                for (unsigned wrong = 0; wrong < 2; ++wrong)
+                {
+                    litryn_editor_command stale = c;
+                    if (wrong)
+                    {
+                        ++stale.target.publication;
+                    }
+                    else
+                    {
+                        stale.target.anchor = c.target.focus;
+                        stale.target.focus = c.target.anchor;
+                    }
+                    litryn_editor_receipt refused = {0};
+                    CHECK(litryn_editor_session_execute(session, &stale, &refused) == LITRYN_OK &&
+                          refused.status == LITRYN_ERROR_REVISION_MISMATCH &&
+                          !refused.update.committed);
+                    bytes = (const char *)litryn_editor_session_bytes(session, &length);
+                    CHECK(length == strlen(source) && !memcmp(bytes, source, length));
+                    ++c.sequence;
+                }
+            }
+            CHECK(litryn_editor_session_execute(session, &c, &second) == LITRYN_OK);
+            /* A lost response replays exactly. A new interpretation of the same key does not. */
+            litryn_editor_receipt replay = {0};
+            CHECK(litryn_editor_session_execute(session, &c, &replay) == LITRYN_OK &&
+                  replay.replayed && replay.status == second.status &&
+                  replay.update.revision == second.update.revision);
+            c.taking = !c.taking;
+            CHECK(litryn_editor_session_execute(session, &c, &replay) ==
+                  LITRYN_ERROR_REVISION_MISMATCH);
+
+            bytes = (const char *)litryn_editor_session_bytes(session, &length);
+            ok = second.status == LITRYN_OK && second.update.committed && length == strlen(after) &&
+                 !memcmp(bytes, after, length) &&
+                 litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                 report.phase == LITRYN_LIVE_READY && equals_cold(session, &report);
+        }
+        if (!ok)
+        {
+            fprintf(stderr,
+                    "select apart: row %zu: first %d committed %d selection %d, second %d: %.*s\n",
+                    row, (int)first.status, (int)first.update.committed, (int)first.has_selection,
+                    (int)second.status, (int)length, bytes);
+            passed = false;
+        }
+        litryn_editor_session_destroy(session);
+    }
+    session_native = saved;
+    litryn_vector_destroy(&stix);
+    CHECK(passed);
+    puts("PASS Backspace after displayed maths or an object standing apart, and Delete before one, "
+         "select it, changing nothing, and the next key takes it with its blank line; deleted "
+         "later or after a drag over it, it leaves its paragraph empty");
     return true;
 }
 
@@ -3952,6 +4187,8 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(empty_block_carets());
     SESSION_CASE(enter_over_text());
     SESSION_CASE(empty_block_keys());
+    SESSION_CASE(keys_select_apart_first());
+    SESSION_CASE(choose_figure_first());
     SESSION_CASE(join_after_split());
     SESSION_CASE(closure_asked_once());
     SESSION_CASE(enter_beside_structure());
@@ -4000,7 +4237,8 @@ int main(int argc, char **argv)
     }
     if (argc == 2 && !strcmp(argv[1], "--empty"))
     {
-        const bool passed = enter_over_text() && empty_block_keys() && empty_block_carets();
+        const bool passed = enter_over_text() && empty_block_keys() && empty_block_carets() &&
+                            keys_select_apart_first() && choose_figure_first();
         litryn_font_opentype_destroy(session_native.fonts);
         return passed ? 0 : 1;
     }

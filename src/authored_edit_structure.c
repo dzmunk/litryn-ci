@@ -1592,9 +1592,7 @@ static litryn_result correction_opaque(const litryn_authored_text_edit_request *
 }
 
 /* Whether a body child other than the one at `skip` takes a caret: a paragraph of text or text a
- * block's body holds directly, an empty paragraph's marker, or a block holding text (a heading, a
- * list, a figure's caption, a block, a table, code). A declared command's output, an object or a
- * field takes none. */
+ * block's body holds directly, or a construct holding one (litryn_authored_block_neighbour). */
 static litryn_result body_other_place(const litryn_authored_text_edit_request *request,
                                       litryn_authored_handle body, size_t skip, bool *out,
                                       litryn_authored_edit_measurement *work)
@@ -1634,11 +1632,7 @@ static litryn_result body_other_place(const litryn_authored_text_edit_request *r
             ++work->authored_records_inspected;
             const litryn_authored_core_form core = construct.core_form;
             *out = status == LITRYN_OK &&
-                   (core == LITRYN_AUTHORED_CORE_BLANKLINE || core == LITRYN_AUTHORED_CORE_BREAK ||
-                    core == LITRYN_AUTHORED_CORE_HEADING || core == LITRYN_AUTHORED_CORE_LIST ||
-                    core == LITRYN_AUTHORED_CORE_FIGURE || core == LITRYN_AUTHORED_CORE_BLOCK ||
-                    core == LITRYN_AUTHORED_CORE_TABLE || core == LITRYN_AUTHORED_CORE_CODE ||
-                    core == LITRYN_AUTHORED_CORE_LISTING);
+                   litryn_authored_block_neighbour(core, LITRYN_AUTHORED_HOLDS_CARET);
         }
         else
         {
@@ -1784,6 +1778,7 @@ litryn_result litryn_authored_paragraph_correction_stage(
     litryn_authored_origin origins[2] = {0};
     bool markers[2] = {false, false};
     bool configuration_edges[2] = {false, false};
+    bool breaks[2] = {false, false};
     size_t right_slot = slot + (remove ? 1u : 0u);
     bool present[2] = {slot != 0, right_slot + 1 < gap.slot_count};
     bool commented[2] = {false, false};
@@ -1870,6 +1865,8 @@ litryn_result litryn_authored_paragraph_correction_stage(
                 ++work.authored_records_inspected;
                 configuration_edges[side] =
                     status == LITRYN_OK && construct.core_form == LITRYN_AUTHORED_CORE_DOCUMENT;
+                breaks[side] =
+                    status == LITRYN_OK && construct.core_form == LITRYN_AUTHORED_CORE_BREAK;
             }
             if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
             {
@@ -2038,9 +2035,10 @@ litryn_result litryn_authored_paragraph_correction_stage(
     }
     const bool selectable[2] = {present[0] && !configuration_edges[0] && !opaque[0],
                                 present[1] && !configuration_edges[1] && !opaque[1]};
+    /* A `\\break` beside it is a marker the caret may stand at, but no place to type. */
     bool other_place = true;
-    if (remove && retained_text == NULL && (present[0] || present[1]) && !selectable[0] &&
-        !selectable[1])
+    if (remove && retained_text == NULL && (present[0] || present[1]) &&
+        !(selectable[0] && !breaks[0]) && !(selectable[1] && !breaks[1]))
     {
         status = body_other_place(request, gap.body, slot, &other_place, &work);
         if (status != LITRYN_OK)
@@ -2257,6 +2255,39 @@ litryn_result litryn_authored_paragraph_correction_stage(
                 }
                 memcpy(bytes + length, ending, width);
                 length += width;
+            }
+        }
+        if (opaque[0] && !length && start == origins[0].start + origins[0].length && start < end)
+        {
+            /* A construct's line ends after it, where its caret stands: the same line ending after
+             * the marker goes instead, the bytes left alike. */
+            litryn_authored_node_info info;
+            status = litryn_authored_result_node(request->result, owners[0], &info);
+            ++work.authored_records_inspected;
+            unsigned char held[2] = {0, 0}, after[2] = {0, 0};
+            const size_t width = end - start >= 2 && body_end - end >= 2 ? 2u : 1u;
+            for (size_t i = 0; status == LITRYN_OK && i < width && end + i < body_end; ++i)
+            {
+                status = litryn_edit_source_byte(request->source, request->expected_revision,
+                                                 start + i, &held[i], &work);
+                if (status == LITRYN_OK)
+                {
+                    status = litryn_edit_source_byte(request->source, request->expected_revision,
+                                                     end + i, &after[i], &work);
+                }
+            }
+            if (status != LITRYN_OK)
+            {
+                goto done;
+            }
+            const size_t ending = held[0] == '\r' && held[1] == '\n'   ? 2u
+                                  : held[0] == '\n' || held[0] == '\r' ? 1u
+                                                                       : 0u;
+            if (info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION && ending &&
+                ending <= body_end - end && !memcmp(held, after, ending))
+            {
+                start += ending;
+                end += ending;
             }
         }
         if (post >= end)

@@ -18,8 +18,9 @@ import { createTypingRest, type TypingRest } from '../core/typing_rest';
 import type { StageTiming } from '../core/stage_timing';
 import { createVisualInputService, type VisualInputService } from '../core/visual_input';
 import type { Hosts } from '../editor_ports';
+import type { PageMargins } from '../native_bridge';
 import type { Events } from '../state/events';
-import type { Formats, ModelState, SourceFormat } from '../state/slices';
+import type { Formats, InTextSubject, ModelState, SourceFormat, TextObject } from '../state/slices';
 import type { Writer } from '../state/store';
 import { ConnectionLost, refusal } from '../messages/say';
 import { tabStorage } from '../state/preferences';
@@ -62,8 +63,13 @@ interface ServiceRoot {
     sourceSubject(): boolean;
     /** Whether an object, on the canvas or in text, is the subject. */
     objectChosen(): boolean;
+    /** Page `page`'s size and margins, from the publishing graph read; null before. */
+    pageMargins(page: number): PageMargins | null;
     /** The object in text chosen, kept that of each reading of the objects. */
-    readonly inText: ChosenInText;
+    readonly inText: ChosenInText & {
+        choose(o: InTextSubject | null): void;
+        objects(): readonly TextObject[] | null;
+    };
 }
 
 function createSource(root: ServiceRoot, parts: Parts) {
@@ -143,11 +149,15 @@ function createInput(root: ServiceRoot, parts: Parts) {
         rest: parts.rest,
         onPage: () => root.ui().activePane === 'document',
         objectChosen: () => root.objectChosen(),
+        inText: { ...root.inText, read: () => parts.queries.textObjects() },
         takePage: () => (root.ui().activePane = 'document'),
         moved: () => parts.caret.moved(),
         shortcut: (event) => root.ui().shortcut(event),
         history: (redo) => void root.commands().run(redo ? 'edit.redo' : 'edit.undo'),
         problem: (invocation, x, y) => parts.marks.open(invocation, x, y),
+        pageMargins: (page) => root.pageMargins(page),
+        marginTyped: (publication, page, field, text) =>
+            root.commands().run('page.type-margin', { publication, page, field, text }),
         post: (route, body) => parts.transport.post(route, body),
         showFormats: (formats, chosen) => root.showFormats(formats, chosen),
         message: (text, kind) => root.ui().message(text, kind),

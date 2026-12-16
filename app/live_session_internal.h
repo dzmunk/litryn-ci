@@ -101,6 +101,14 @@ struct litryn_live_session
     /* The last visual edit's named refusal and its source bytes (litryn_live_edit_refused). */
     litryn_live_edit_refusal refusal;
     size_t refusal_start, refusal_length;
+    /* What the last visual key selected instead of taking it (litryn_live_edit_selected): the
+     * page's selection over a call standing apart and its source bytes. No length for none.
+     * The next key over exactly that selection in the same publication takes
+     * [taken_start, taken_end), the call with the spacing between it and the caret's text. */
+    litryn_live_edit_target selected;
+    size_t selected_start, selected_length, taken_start, taken_end;
+    /* The next visual edit takes what the last one selected (litryn_live_take_selected). */
+    bool taking;
     /* The formatting the last visual deletion took away with all of its text (EDITING "Inside
      * fixed formatting"): its headers then its closers, `kept_open` bytes of them headers, which
      * stood at byte `kept_at` of revision `kept_revision` (0: none), where its caret stays. The
@@ -192,6 +200,9 @@ struct litryn_live_session
     bool growing;
 #endif
     litryn_authored_edit_post_selection post;
+    /* The page of the repeated text last typed in, whose copy keeps the caret (EDITING "Headers
+     * and footers on the page"); SIZE_MAX for none. */
+    size_t typed_page;
     /* The running command's (litryn_live_before). */
     litryn_authored_edit_post_selection before;
     litryn_library_bank *libraries; /* Project library files, each with its own source. */

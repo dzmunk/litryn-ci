@@ -1,6 +1,6 @@
 // The Language lists' datalist (Edit Style, Properties › Composition): the release's languages,
 // each with what it gives, refreshed with their offline marks each time the field is entered
-// (edits/languages.ts).
+// or pressed (edits/languages.ts).
 import { heldLanguages, languageLabel, type ReleaseLanguage } from '../../edits/languages';
 import { make, uid } from '../kit/dom';
 
@@ -17,7 +17,9 @@ export function languageList(control: HTMLElement, languages: () => readonly Rel
             }),
         );
     fill(null);
-    control.addEventListener('focus', () => void heldLanguages().then(fill));
+    // A press on the field while it keeps the focus (after a commit) opens its list too.
+    for (const entered of ['focus', 'pointerdown'])
+        control.addEventListener(entered, () => void heldLanguages().then(fill));
     control.setAttribute('list', list.id);
     return list;
 }

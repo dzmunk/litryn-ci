@@ -41,7 +41,7 @@ function chosenObject(state: EditorState): TextObject | null {
  * line, as Anchor sets it (one Undo step). */
 async function float(context: CommandContext): Promise<Outcome> {
     const o = chosenObject(context.state());
-    if (!o) return refused(say('layers.choose-in-text'));
+    if (!o || o.command === 'figure') return refused(say('layers.choose-in-text'));
     const value = o.free ? 'inline' : 'free';
     const key = `${o.story} ${o.figure}`;
     return (await choice()).setInText(context, { key, name: 'anchor', value });
@@ -70,11 +70,29 @@ export const textObjectSpecs: readonly CommandSpec[] = [
         run: async (context, arg) => (await choice()).setInText(context, arg),
     },
     {
+        id: 'object.delete-in-text',
+        label: 'Delete Object in Text',
+        scope: 'application',
+        shows: false,
+        run: async (context, arg) => {
+            const live = context.services.session.current;
+            if (!live?.artifact) return refused(say('editor.still-updating'));
+            return (await choice()).deleteInText(
+                context,
+                arg,
+                live.document,
+                live.revision,
+                live.artifact.publication,
+            );
+        },
+    },
+    {
         id: 'object.float-in-text',
         label: 'Float',
         scope: 'application',
         shows: false,
-        hidden: (state) => state.selection.subject.kind !== 'in-text',
+        hidden: (state) =>
+            state.selection.subject.kind !== 'in-text' || chosenObject(state)?.command === 'figure',
         enabled: (state) => !!chosenObject(state) || say('layers.choose-in-text'),
         checked: (state) => chosenObject(state)?.free,
         run: float,

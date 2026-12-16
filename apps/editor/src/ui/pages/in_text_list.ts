@@ -43,7 +43,9 @@ function inTextRows(state: EditorState): InTextRow[] {
         .filter((o) => o.page === page)
         .map((o) => {
             const shown = inTextSubject(o, '');
-            const anchor = o.options.find(([name]) => name === 'anchor')?.[1] ?? 'inline';
+            const anchor =
+                o.options.find(([name]) => name === 'anchor')?.[1] ??
+                (o.command === 'figure' ? 'above' : 'inline');
             const label = `${shown.what} · ${STANDS[anchor] ?? 'in its line'}`;
             return {
                 key: shown.key,
@@ -65,6 +67,12 @@ function row(ui: UiContext, r: InTextRow) {
     });
     // Its key, as the canvas names the object it paints (`data-object`).
     pick.dataset.object = r.key;
+    pick.addEventListener('keydown', (event) => {
+        if (event.key !== 'Backspace' && event.key !== 'Delete') return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat && pick.isConnected) void ui.commands.run('object.delete-in-text', r.key);
+    });
     pick.setAttribute('aria-pressed', String(r.selected));
     contextMenu(
         pick,
@@ -94,7 +102,14 @@ export function createInTextList(ui: UiContext) {
         inTextRows,
         (rows) => {
             root.hidden = !rows.length;
+            const focused = list.contains(document.activeElement)
+                ? (document.activeElement as HTMLElement).dataset.object
+                : undefined;
             list.replaceChildren(...rows.map((r) => row(ui, r)));
+            if (focused)
+                list.querySelector<HTMLElement>(`[data-object="${CSS.escape(focused)}"]`)?.focus({
+                    preventScroll: true,
+                });
         },
         sameRows,
     );

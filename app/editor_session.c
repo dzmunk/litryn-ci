@@ -1808,6 +1808,7 @@ static bool object_step(unsigned command)
         case LITRYN_EDITOR_FREE_MOVE:
         case LITRYN_EDITOR_TEXT_OBJECT_SET:
         case LITRYN_EDITOR_TEXT_OBJECT_MOVE:
+        case LITRYN_EDITOR_TEXT_OBJECT_DELETE:
             return true;
         default:
             return false;
@@ -1983,6 +1984,7 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
                                      litryn_source_history_get(s->history).content ==
                                          s->typing_content,
                                  c->formats);
+        litryn_live_take_selected(s->live, c->taking);
         receipt.status = litryn_live_edit(s->live, c->target, c->action, c->text, c->length,
                                           &receipt.update, &work);
         size_t start = 0, length = 0, from = 0, to = 0;
@@ -1995,6 +1997,18 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
                 LITRYN_OK)
         {
             receipt.edit_refusal = (unsigned)refusal;
+            receipt.has_selection = true;
+            receipt.selection_from = from;
+            receipt.selection_to = to;
+        }
+        /* A key that selected a call standing apart instead of taking it: the page's selection
+         * over it and its range in Source. */
+        if (receipt.status == LITRYN_OK && !receipt.update.committed &&
+            litryn_live_edit_selected(s->live, &receipt.reveal, &start, &length) &&
+            litryn_source_projection_to_utf16(s->projection, revision, start, &from) == LITRYN_OK &&
+            litryn_source_projection_to_utf16(s->projection, revision, start + length, &to) ==
+                LITRYN_OK)
+        {
             receipt.has_selection = true;
             receipt.selection_from = from;
             receipt.selection_to = to;
@@ -2072,6 +2086,10 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
     {
         receipt.status = litryn_editor_session_margin_text_command(s, c, &receipt.update);
     }
+    else if (c->kind == LITRYN_EDITOR_MARGIN_TYPED)
+    {
+        receipt.status = litryn_editor_session_margin_typed_command(s, c, &receipt.update);
+    }
     else if (c->kind == LITRYN_EDITOR_COUNTER_STYLE)
     {
         receipt.status = litryn_editor_session_counter_style_command(s, c, &receipt.update);
@@ -2118,6 +2136,10 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
     else if (c->kind == LITRYN_EDITOR_TEXT_OBJECT_MOVE)
     {
         receipt.status = litryn_editor_session_text_object_move_command(s, c, &receipt.update);
+    }
+    else if (c->kind == LITRYN_EDITOR_TEXT_OBJECT_DELETE)
+    {
+        receipt.status = litryn_editor_session_text_object_delete_command(s, c, &receipt.update);
     }
     else if (c->kind == LITRYN_EDITOR_OWNER_DECORATIONS)
     {

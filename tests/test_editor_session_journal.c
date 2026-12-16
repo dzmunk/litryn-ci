@@ -3207,8 +3207,9 @@ static bool text_object_move_journal(unsigned operation)
 
 /* The objects written in text as Layers and Properties read them (EDITOR_APP "Objects in text"):
  * each object with its story, figure index, page, command name, anchor kind, whether its own
- * options size it, whole source and the options Properties writes, as written; a \figure is none of
- * them. Each allocation failure refuses whole, leaking nothing. */
+ * options size it and whether it draws its default outline (one with no fill, its style's counted,
+ * and no stroke written), whole source and the options Properties writes, as written; a \figure is
+ * none of them. Each allocation failure refuses whole, leaking nothing. */
 static bool text_objects_listed(void)
 {
     static const char document[] =
@@ -3216,17 +3217,33 @@ static bool text_objects_listed(void)
         "\\paginate(text,width:5in,height:4in,margin:1in){\\rectangle(anchor: free, x: 1in, "
         "width: 1in, height: 1in, fill: (r: 200, g: 0, b: 0))\\mark(anchor: free, y: 2pt)Words "
         "\\group(width: 10pt, height: 10pt, alt: \"Can\"){\\mark} more.\n\n"
-        "\\figure{\\mark}\n}\n";
+        "\\figure{\\mark}\n"
+        "\\rectangle(anchor: free, width: 1in, height: 1in)"
+        "\\rectangle(anchor: free, width: 1in, height: 1in, style: solid)"
+        "\\ellipse(anchor: free, width: 1in, height: 1in, stroke: none)End.\n}\n"
+        "\\style(solid, fill: black)\n";
     static const char expected[] =
-        "{\"objects\":[{\"story\":\"text\",\"figure\":0,\"page\":0,\"command\":\"rectangle\",\"fr"
-        "ee\":true,\"inLine\":false,\"sized\":true,\"source\":[128,213],\"options\":[[\"anchor\","
-        "\"free\",147],[\"x\",\"1in\",156],[\"width\",\"1in\",168],[\"height\",\"1in\",181],[\"fi"
-        "ll\",\"(r: 200, g: 0, b: 0)\",192]]},{\"story\":\"text\",\"figure\":1,\"page\":0,\"comma"
-        "nd\":\"mark\",\"free\":true,\"inLine\":false,\"sized\":true,\"source\":[213,240],\"opti"
-        "ons\":[[\"anchor\",\"free\",227],[\"y\",\"2pt\",236]]},{\"story\":\"text\",\"figure\":2,"
-        "\"page\":0,\"command\":\"group\",\"free\":false,\"inLine\":true,\"sized\":true,\"source"
-        "\":[246,298],\"options\":[[\"width\",\"10pt\",260],[\"height\",\"10pt\",274],[\"alt\",\""
-        "\\\"Can\\\"\",285]]}]}";
+        "{\"objects\":[{\"story\":\"text\",\"figure\":0,\"page\":0,\"command\":\"rectangle\","
+        "\"free\":true,\"inLine\":false,\"sized\":true,\"outlined\":false,\"source\":[128,213],"
+        "\"options\":[[\"anchor\",\"free\",147],[\"x\",\"1in\",156],[\"width\",\"1in\",168],["
+        "\"height\",\"1in\",181],[\"fill\",\"(r: 200, g: 0, b: "
+        "0)\",192]]},{\"story\":\"text\",\"figure\":1,\"page\":0,\"command\":\"mark\",\"free\":"
+        "true,\"inLine\":false,\"sized\":true,\"outlined\":false,\"source\":[213,240],\"options\":["
+        "[\"anchor\",\"free\",227],[\"y\",\"2pt\",236]]},{\"story\":\"text\",\"figure\":2,\"page\":"
+        "0,\"command\":\"group\",\"free\":false,\"inLine\":true,\"sized\":true,\"outlined\":false,"
+        "\"source\":[246,298],\"options\":[[\"width\",\"10pt\",260],[\"height\",\"10pt\",274],["
+        "\"alt\",\"\\\"Can\\\"\",285]]},{\"story\":\"text\",\"figure\":3,\"page\":0,\"command\":"
+        "\"figure\",\"free\":false,\"inLine\":false,\"sized\":true,\"outlined\":false,\"source\":["
+        "306,321],\"options\":[],\"figureFields\":{\"ordinal\":0}},{\"story\":\"text\",\"figure\":"
+        "4,\"page\":0,\"command\":\"rectangle\",\"free\":true,\"inLine\":false,\"sized\":true,"
+        "\"outlined\":true,\"source\":[321,370],\"options\":[[\"anchor\",\"free\",340],[\"width\","
+        "\"1in\",353],[\"height\",\"1in\",366]]},{\"story\":\"text\",\"figure\":5,\"page\":0,"
+        "\"command\":\"rectangle\",\"free\":true,\"inLine\":false,\"sized\":true,\"outlined\":"
+        "false,\"source\":[370,433],\"options\":[[\"anchor\",\"free\",389],[\"width\",\"1in\",402],"
+        "[\"height\",\"1in\",415]]},{\"story\":\"text\",\"figure\":6,\"page\":0,\"command\":"
+        "\"ellipse\",\"free\":true,\"inLine\":false,\"sized\":true,\"outlined\":false,\"source\":["
+        "433,494],\"options\":[[\"anchor\",\"free\",450],[\"width\",\"1in\",463],[\"height\","
+        "\"1in\",476],[\"stroke\",\"none\",489]]}]}";
     size_t sites = 0;
     for (size_t failure = 0; failure <= sites; ++failure)
     {
@@ -3257,6 +3274,110 @@ static bool text_objects_listed(void)
         CHECK(!memory.live_count && !memory.metadata_error);
     }
     printf("text objects: %zu allocation sites, exact JSON\n", sites);
+    return true;
+}
+
+/* An object in text deleted (EDITOR_APP "Objects in text"), a figure included: one in a line of
+ * text goes with the space that would stand doubled, one standing apart leaves its paragraph
+ * empty, `\blankline`, as Word leaves a picture's, and a free one standing apart, which takes no
+ * room, goes with the blank lines parting it from what follows. One Undo step restores every
+ * byte; under each allocation failure nothing changes. */
+static bool text_object_delete_journal(unsigned operation)
+{
+#define DELETE_PAGE "\\paginate(text,width:5in,height:4in,margin:1in){"
+#define DELETE_BOX "\\rectangle(width: 10pt, height: 10pt, fill: red)"
+#define DELETE_FREE "\\rectangle(anchor: free, x: 9pt, width: 10pt, height: 10pt, fill: red)"
+#define DELETE_ABOVE "\\rectangle(anchor: above, width: 10pt, height: 10pt, fill: red)"
+#define DELETE_FIGURE "\\figure{\\rectangle(width: 1in, height: 0.5in, fill: red)}"
+    static const char *const documents[] = {
+        DELETE_PAGE "Words " DELETE_BOX " more text.}\n",
+        DELETE_PAGE "Words more text " DELETE_BOX "}\n",
+        DELETE_PAGE DELETE_ABOVE "\n\nFirst words.}\n",
+        DELETE_PAGE "First words.\n\n" DELETE_FIGURE "\n\nSecond words.}\n",
+        DELETE_PAGE "First words.\n\n" DELETE_FREE "\n\nSecond words.}\n",
+        DELETE_PAGE DELETE_FREE "First words.}\n",
+        DELETE_PAGE "One." DELETE_BOX " Two.}\n",
+        DELETE_PAGE "One. " DELETE_BOX "Two.}\n",
+        DELETE_PAGE "One.\r\r" DELETE_FIGURE "\r\rTwo.}\n",
+        DELETE_PAGE "One.\r\n\r\n\\figure \r\n{\\caption{A caption}\r\n" DELETE_BOX
+                    "}\r\n\r\nTwo.}\n",
+        DELETE_PAGE "One.\n\n\\figure{" DELETE_BOX "\n\\caption{After}}\n\nTwo.}\n"};
+    static const char *const expected[] = {DELETE_PAGE "Words more text.}\n",
+                                           DELETE_PAGE "Words more text}\n",
+                                           DELETE_PAGE "\\blankline\n\nFirst words.}\n",
+                                           DELETE_PAGE
+                                           "First words.\n\n\\blankline\n\nSecond words.}\n",
+                                           DELETE_PAGE "First words.\n\nSecond words.}\n",
+                                           DELETE_PAGE "First words.}\n",
+                                           DELETE_PAGE "One. Two.}\n",
+                                           DELETE_PAGE "One. Two.}\n",
+                                           DELETE_PAGE "One.\r\r\\blankline\r\rTwo.}\n",
+                                           DELETE_PAGE "One.\r\n\r\n\\blankline\r\n\r\nTwo.}\n",
+                                           DELETE_PAGE "One.\n\n\\blankline\n\nTwo.}\n"};
+#undef DELETE_FIGURE
+#undef DELETE_ABOVE
+#undef DELETE_FREE
+#undef DELETE_BOX
+#undef DELETE_PAGE
+    const char *const document = documents[operation];
+    size_t sites = 0;
+    for (size_t failure = 0; failure <= sites; ++failure)
+    {
+        test_allocator_state memory = {0};
+        litryn_editor_session *session = NULL;
+        litryn_live_policy policy = session_policy();
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 91, &policy,
+                                                      document, strlen(document), NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        litryn_editor_command c = {.sequence = 1,
+                                   .revision = 1,
+                                   .kind = LITRYN_EDITOR_TEXT_OBJECT_DELETE,
+                                   .target = {.publication = report.publication},
+                                   .text = (const unsigned char *)"text",
+                                   .length = 4};
+        litryn_editor_receipt r = {0};
+        const size_t initial = memory.attempts;
+        if (failure)
+            memory.fail_on_attempt = initial + failure;
+        const litryn_result status = litryn_editor_session_execute(session, &c, &r);
+        if (!failure)
+        {
+            sites = memory.attempts - initial;
+            if (!(status == LITRYN_OK && r.status == LITRYN_OK && r.update.committed))
+            {
+                fprintf(stderr, "text object delete %u: %d %d\n", operation, (int)status,
+                        (int)r.status);
+                return false;
+            }
+        }
+        memory.fail_on_attempt = 0;
+        if (litryn_editor_session_state(session).revision == 1)
+        {
+            CHECK(bytes_are(session, document) &&
+                  litryn_editor_session_history(session).steps == 0);
+            c.sequence = 2;
+            CHECK(litryn_editor_session_execute(session, &c, &r) == LITRYN_OK &&
+                  r.status == LITRYN_OK && r.update.committed);
+        }
+        if (!bytes_are(session, expected[operation]))
+        {
+            size_t length;
+            const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
+            fprintf(stderr, "text object delete %u: %.*s\n", operation, (int)length, bytes);
+            return false;
+        }
+        CHECK(litryn_editor_session_history(session).steps == 1);
+        c = (litryn_editor_command){.sequence = 6, .revision = 2, .kind = LITRYN_EDITOR_UNDO};
+        CHECK(litryn_editor_session_execute(session, &c, &r) == LITRYN_OK &&
+              r.status == LITRYN_OK && bytes_are(session, document));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count && !memory.metadata_error);
+    }
+    printf("text object delete journal %u: %zu allocation sites, exact source/history\n", operation,
+           sites);
     return true;
 }
 
@@ -4179,6 +4300,17 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(text_object_move_journal(2));
     SESSION_CASE(text_object_move_journal(3));
     SESSION_CASE(text_objects_listed());
+    SESSION_CASE(text_object_delete_journal(0));
+    SESSION_CASE(text_object_delete_journal(1));
+    SESSION_CASE(text_object_delete_journal(2));
+    SESSION_CASE(text_object_delete_journal(3));
+    SESSION_CASE(text_object_delete_journal(4));
+    SESSION_CASE(text_object_delete_journal(5));
+    SESSION_CASE(text_object_delete_journal(6));
+    SESSION_CASE(text_object_delete_journal(7));
+    SESSION_CASE(text_object_delete_journal(8));
+    SESSION_CASE(text_object_delete_journal(9));
+    SESSION_CASE(text_object_delete_journal(10));
     SESSION_CASE(decorations_journal(0));
     SESSION_CASE(decorations_journal(1));
     SESSION_CASE(decorations_journal(2));

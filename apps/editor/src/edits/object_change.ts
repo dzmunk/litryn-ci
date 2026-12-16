@@ -14,6 +14,7 @@ import {
     fittingGroup,
     grid,
     imageUpdate,
+    inches,
     inchesOf,
     objectKey,
     ownlyTransformed,
@@ -25,6 +26,31 @@ type Graphic = PublishingState['graphics'][number];
 type Image = PublishingState['images'][number];
 export type CanvasObject = CanvasFrame | Graphic | Image;
 type Signed = ExactInches & { negative?: boolean };
+
+/** A newly drawn frame, continuing the selected thread if one was chosen. */
+export function drawnFrame(
+    original: PublishingState,
+    pageId: string,
+    q: ExactInches[],
+    after: string,
+): PublishingChange {
+    const previous = original.frames.find((f) => f.id === after);
+    return {
+        kind: 'frame-auto',
+        pageId,
+        story: previous ? original.stories[previous.story].id : '',
+        after: previous?.id ?? '',
+        values: {
+            x: q[0],
+            y: q[1],
+            width: q[2],
+            height: q[3],
+            inset: inches('0'),
+            gutter: inches('0'),
+        },
+        columns: 1,
+    };
+}
 
 /** The object of a graph that `key` names: its id, or `#N` / `@frameN` of that graph. */
 export const objectByKey = (graph: PublishingState, key: string): CanvasObject | undefined =>

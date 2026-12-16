@@ -250,7 +250,7 @@ typedef struct litryn_text_svg_scope
      * graph that named it) and index, and one past that index in `figure`. */
     char figure_story_id[64];
     size_t figure_story, figure;
-    /* An object written in that story's text (LANGUAGE "Anchored objects"): one past its index
+    /* An object in text, including a figure (EDITOR_APP "Objects in text"): one past its index
      * among the story's figures, of every kind, zero for any other scope and for a repeated
      * row's copy. SVG names it with the story's id, by which the editor selects it (EDITOR_APP
      * "Objects in text"); `free` says Select moves it (`anchor: free`), LITRYN_TEXT_SVG_FREE_*. */

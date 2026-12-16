@@ -781,6 +781,20 @@ litryn_result litryn_authored_anchored_edge(const litryn_authored_text_edit_requ
     bool object = false;
     litryn_authored_origin whole = {0};
     status = litryn_edit_range_anchored_inline(r, r->target, &object, work);
+    if (status == LITRYN_OK && !object)
+    {
+        /* Displayed maths, one object of the lines it stands on. */
+        litryn_authored_node_info info;
+        litryn_authored_construct_info construct = {0};
+        status = litryn_authored_result_node(r->result, r->target, &info);
+        if (status == LITRYN_OK && info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+        {
+            status = litryn_authored_result_construct(r->result, r->target, &construct);
+        }
+        work->authored_records_inspected += 2;
+        object = status == LITRYN_OK && info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION &&
+                 construct.complete && construct.core_form == LITRYN_AUTHORED_CORE_EQUATION;
+    }
     if (status == LITRYN_OK && object)
     {
         status = litryn_edit_node_whole(r->result, r->target, &whole);
@@ -818,6 +832,13 @@ litryn_result litryn_authored_anchored_edge(const litryn_authored_text_edit_requ
             status = litryn_edit_node_whole(r->result, child, &origin);
         }
         work->authored_records_inspected += 2;
+        if (status == LITRYN_OK && litryn_authored_handle_equal(child, r->target))
+        {
+            /* Written apart, as its own paragraph (displayed maths, an object above its lines). */
+            paragraph = origin;
+            edge = true;
+            break;
+        }
         if (status != LITRYN_OK || info.kind != LITRYN_AUTHORED_PARAGRAPH || !info.child_count ||
             origin.source_entry || whole.start < origin.start ||
             whole.start + whole.length > origin.start + origin.length)

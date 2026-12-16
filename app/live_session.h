@@ -277,13 +277,16 @@ litryn_result litryn_live_free_anchor(litryn_live_session *, litryn_u64 revision
                                       litryn_live_free_place *out);
 
 /* An object written in a story's text (LANGUAGE "Anchored objects"): a drawn shape, a group, a
- * bare \\image, an artwork's use or a visual call, as the editor selects, moves and edits it
- * (EDITOR_APP "Objects in text"). */
+ * bare \\image, an artwork's use or a visual call, as the editor selects, moves and edits it, or a
+ * \\figure, which it selects and deletes (EDITOR_APP "Objects in text"). */
 typedef struct litryn_live_text_object
 {
     size_t at, length;              /* Its whole command's bytes in this document's source. */
     litryn_authored_handle command; /* Its command in the current authored result. */
-    bool free;                      /* `anchor: free`. */
+    /* A \\figure: its settings are a figure's (`figure_set`), and it takes no object's option
+     * and no move. */
+    bool figure;
+    bool free;    /* `anchor: free`. */
     bool in_line; /* Written after text of its paragraph, standing in that line. */
     litryn_quantity_length size[2]; /* Its box's width and height as laid out. */
     /* Its own options size what it draws (litryn_text_paragraph.object_sized): Select resizes
@@ -305,8 +308,8 @@ size_t litryn_live_figure_count(const litryn_live_session *, size_t story);
 
 /* Figure `figure` of story `story` of the last good publication, an object written in its text in
  * this document's source: REVISION_MISMATCH when that publication was not composed from
- * `revision`; INVALID_ARGUMENT, *out unchanged, for a figure that is none (a \\figure, another
- * file's object or a generated one). */
+ * `revision`; INVALID_ARGUMENT, *out unchanged, for another file's object, a generated
+ * one or an index outside the story. */
 litryn_result litryn_live_text_object_at(litryn_live_session *, litryn_u64 revision, size_t story,
                                          size_t figure, litryn_live_text_object *out);
 /* The files the last composition from `revision` found missing or differing from their pins,
@@ -385,6 +388,11 @@ void litryn_live_restored_caret(litryn_live_session *session, litryn_u64 revisio
 /* The selection the last committed edit left for its publication to place, as that edit's planner
  * gave it (source_id 0: none). */
 litryn_authored_edit_post_selection litryn_live_post(const litryn_live_session *session);
+/* The caret after text typed where a page showed no header or footer, at source position `at` of
+ * `revision`: the next publication places it in that page's copy (EDITING "Headers and footers on
+ * the page"). */
+void litryn_live_typed_caret(litryn_live_session *session, litryn_u64 revision, size_t at,
+                             size_t page);
 /* After litryn_live_restored_caret: the place beside the step, which the publication takes first
  * where it still has a stop. */
 void litryn_live_restored_place(litryn_live_session *session,
@@ -586,6 +594,29 @@ typedef enum litryn_live_edit_refusal
 litryn_live_edit_refusal litryn_live_edit_refused(const litryn_live_session *, size_t *start,
                                                   size_t *length);
 
+/* Whether the last litryn_live_edit, Backspace or Delete at a caret beside displayed maths or an
+ * object standing apart on lines of its own, selected that call instead of taking it, committing
+ * nothing (EDITING "The general edit"): the page's selection over it, `page`, and its source
+ * bytes. A figure, which the page cannot show selected, is chosen as the object in text its call
+ * writes: `page` is then zero and the bytes are its call's (litryn_live_text_object.at). Replaced
+ * or cleared by the next successful visual edit. */
+bool litryn_live_edit_selected(const litryn_live_session *, litryn_live_edit_target *page,
+                               size_t *start, size_t *length);
+
+/* Whether the next litryn_live_edit, which consumes it, deletes the selection the last one made
+ * (litryn_live_edit_selected) with nothing done since, as the client knows: over exactly that
+ * selection in that publication it takes the call with the spacing up to the caret's text. A
+ * request to take any other selection this way is stale. An ordinary deletion takes only its range.
+ */
+void litryn_live_take_selected(litryn_live_session *, bool taking);
+
+/* Whether a deletion of the object in text written in [at, at + length) in `revision` takes what
+ * the last litryn_live_edit chose by those bytes (litryn_live_edit_selected, `page` zero): then
+ * [*start, *end) is the call with the spacing between it and the caret's text, which moves to its
+ * place; otherwise *start and *end are unchanged. A committed edit invalidates the choice. */
+bool litryn_live_taken(litryn_live_session *, litryn_u64 revision, size_t at, size_t length,
+                       size_t *start, size_t *end);
+
 /* The formats of the next litryn_live_edit's text, typed at a caret (EDITING "Formats at a caret"),
  * which consumes both. With `kept`, the formatting a visual deletion took away with all of its
  * text, when the text is typed at the caret it left in the revision it made: its headers and
@@ -665,6 +696,28 @@ typedef struct litryn_live_paragraph_scope
  * than one paragraph. A scope a script made is none. Source-only; grants no edit authority. */
 litryn_result litryn_live_paragraph_scopes(litryn_live_session *, litryn_live_edit_target,
                                            litryn_source_id *, litryn_vector *out);
+
+/* What the one paragraph the target selects resolves to where it starts (LANGUAGE §6), as the
+ * publication composed it: its text's `font-family` (decoded UTF-8 in the publication's text,
+ * valid until its next edit), size, weight, tracking and baseline shift, and its paragraph's
+ * leading (`leading` false where no rule writes one: it follows the face), spaces and indents.
+ * `known` false where the target selects more than one paragraph. Read-only; grants no edit
+ * authority. */
+typedef struct litryn_live_paragraph_values
+{
+    bool known, leading;
+    const unsigned char *font_family;
+    size_t font_family_length;
+    litryn_quantity_length font_size, baseline_shift;
+    litryn_quantity_rational tracking;
+    unsigned weight;
+    /* By litryn_publishing_paragraph_field: leading, space before, space after. */
+    litryn_quantity_length lengths[LITRYN_PUBLISHING_PARAGRAPH_LENGTHS];
+    litryn_quantity_length start_indent, first_indent, end_indent;
+} litryn_live_paragraph_values;
+
+litryn_result litryn_live_paragraph_resolve(litryn_live_session *, litryn_live_edit_target,
+                                            litryn_live_paragraph_values *);
 
 /* The \\list nearest round the one paragraph the target selects (LANGUAGE §6 "Lists"), and the
  * source it is written in; an invalid handle when the paragraph stands in no list, the target
@@ -823,6 +876,9 @@ typedef struct litryn_live_paragraph_fields
     const unsigned char *spelling;
     size_t length;
     unsigned box;
+    /* SET of `inset`: with 1 + k, side k alone (top, right, bottom, left;
+     * litryn_options_edge_side), its length in points or none to take that side away. */
+    unsigned side;
     /* NEW_STYLE: its name, based on the paragraph's style when it has one of its own. */
     const char *style;
     bool compact; /* NEW_STYLE's declaration, or a text property's \\format, without spaces. */

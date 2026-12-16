@@ -4,6 +4,7 @@
 import type { CanvasFrame, CanvasObject } from '../../edits/object_change';
 import type { PublishingChange, PublishingState } from '../../protocol';
 import type { SvgFactory } from './svg';
+import type { PagePress, TextEnd } from '../../core/visual_text_press';
 
 export type CanvasTool = 'select' | 'frame' | 'image' | 'rectangle' | 'ellipse' | 'line' | 'crop';
 export type CanvasContext = {
@@ -51,6 +52,7 @@ export interface CanvasPorts {
     readInText?: (painted: boolean, wanted?: boolean) => void;
     /** Selects the object in text `story figure`, '' none. */
     selectInText?: (key: string) => void;
+    deleteInText?: (key: string) => void;
     action?: (
         action: 'delete' | 'duplicate' | 'thread',
         object: CanvasObject,
@@ -87,24 +89,13 @@ type Drag = {
     dy: number;
 };
 
-/** A press on an object while the canvas has no current graph (an edit's graph not yet read, or
- * another query in flight, while the handles drawn from the last graph still stand) waits for it,
- * shown as busy on what was pressed: the next installation selects the object of the same key, and
- * takes up the gesture if the pointer is still down. An object without an id is `#N` of its
- * revision, so it is found only in a graph of the same tree shape, and an id-less frame's
- * `@frameN` only in a graph of the same ordinal shape. It is never dropped silently: a press that
- * cannot be taken says why on the canvas line. */
-export type Press = {
-    key: string;
-    shape: string;
-    ordinals: string;
-    document: string;
-    context: CanvasContext;
-    layer: SVGGraphicsElement;
+/** A press made while earlier work is pending (EDITOR_APP "A press that meets pending work"),
+ * held as the canvas's one waiting press: what is common to a press on an object and one in text.
+ * It is shown busy at once and never dropped silently: one that cannot be taken says why. */
+type PressLife = {
     pointer: number;
     x: number;
     y: number;
-    resize: boolean;
     down: boolean;
     /** No focus moved outside the page while the press waited: taken, it takes the keyboard. */
     keyboard: boolean;
@@ -121,6 +112,40 @@ export type Press = {
     /** What a press taken still down moves, commits or gives up; null while it waits. */
     carrier: Carrier | null;
 };
+
+/** A press on an object while the canvas has no current graph (an edit's graph not yet read, or
+ * another query in flight, while the handles drawn from the last graph still stand) waits for it,
+ * shown as busy on what was pressed: the next installation selects the object of the same key, and
+ * takes up the gesture if the pointer is still down. An object without an id is `#N` of its
+ * revision, so it is found only in a graph of the same tree shape, and an id-less frame's
+ * `@frameN` only in a graph of the same ordinal shape. One that cannot be taken says why on the
+ * canvas line. */
+export type ObjectPress = PressLife & {
+    kind: 'object';
+    document: string;
+    key: string;
+    shape: string;
+    ordinals: string;
+    context: CanvasContext;
+    layer: SVGGraphicsElement;
+    resize: boolean;
+};
+
+/** A press in the page's text while what was typed before it lands (text_press.ts): the typing's
+ * continuation takes it in its turn, never an installation. */
+export type TextPress = PressLife & {
+    kind: 'text';
+    /** The page's account of it, which the continuation carries. */
+    described: PagePress;
+    /** The tool it was made with: another chosen gives it up. */
+    tool: string;
+    /** The pages that show it busy. */
+    busy: Set<Document>;
+    released(page: Document, x: number, y: number): void;
+    ends(why: TextEnd): void;
+};
+
+export type Press = ObjectPress | TextPress;
 
 /** The gesture a press taken still down carries on. */
 export type Carrier = {
@@ -142,7 +167,7 @@ export interface Gestures {
     selected: string;
     focusFrame: string;
     /** The current installation's objects by key, each taking a press that waited. */
-    starts: Map<string, (press: Press) => void>;
-    /** Ends a waiting press, saying `message` if there is one. */
-    release(message?: string): void;
+    starts: Map<string, (press: ObjectPress) => void>;
+    /** Ends a waiting press, saying `message` if there is one; Escape gives it up (`escaped`). */
+    release(message?: string, escaped?: boolean): void;
 }

@@ -25,6 +25,7 @@ typedef struct publication_child
     litryn_authored_origin declaration;        /* Its declaration's place in this revision. */
     litryn_i64 shift;                          /* Bytes its source moved by since then. */
     const char *id;                            /* Its story's, held in the publication's names. */
+    size_t page; /* A repeated text's page (one story for each); SIZE_MAX for a source story. */
 } publication_child;
 
 struct litryn_native_publication

@@ -2788,7 +2788,7 @@ static bool paint_reuse(litryn_allocator a, const litryn_publication_retention *
 litryn_result litryn_native_publication_serialize(litryn_native_publication *p, bool sections,
                                                   size_t cap,
                                                   const litryn_authored_edit_post_selection *post,
-                                                  litryn_native_report *report,
+                                                  size_t typed_page, litryn_native_report *report,
                                                   litryn_serialization_profile *profile)
 {
     if (!p || !cap || !report)
@@ -3417,6 +3417,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     litryn_native_html_story *stories = story_list.data;
     const publication_child *children = p->children.data;
     size_t matches = 0;
+    size_t typed = 0;          /* Of them, those on the page typed on. */
     size_t nearest = SIZE_MAX; /* The best rank of a caret's next stops. */
     /* Where each fresh story's chunks land, to keep them for its next capture. */
     litryn_vector *chunk_ranges = NULL;
@@ -3561,11 +3562,15 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
              * rank, the first story's of equal ones; a stop at the position itself always
              * first. */
             const bool exact = !local.relocation_rank;
+            /* Repeated text on several pages has the place on each: the page typed on keeps it
+             * (EDITING "Headers and footers on the page"). */
+            const bool here = typed_page != SIZE_MAX && children[i].page == typed_page;
             bool take = false;
             if (r == LITRYN_OK && range)
             {
                 matches += exact;
-                take = exact || (local.relocation_rank < nearest && !matches);
+                typed += exact && here;
+                take = (exact && (here || !typed)) || (local.relocation_rank < nearest && !matches);
                 nearest =
                     !exact && local.relocation_rank < nearest ? local.relocation_rank : nearest;
             }
@@ -3583,7 +3588,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
             }
         }
     }
-    parts.relocated = matches == 1 || (!matches && nearest != SIZE_MAX);
+    parts.relocated = matches == 1 || typed == 1 || (!matches && nearest != SIZE_MAX);
     parts.relocation_reveal =
         post && (post->kind == LITRYN_AUTHORED_EDIT_POST_RESTORED || post->selected);
     const litryn_evaluated_identity identity = {scene.identity.frame,

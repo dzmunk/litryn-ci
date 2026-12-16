@@ -8,4 +8,5 @@ pages.numbering-format A page's numbering format is its text and then {n} (or {n
 # The Page menu: what it does not do on the page.
 pages.margin-text A header or footer is one line of text whose braces pair, written in this file: another file of the book writes its own.
 pages.margin-text-none Open a document whose pages compose to give it a header or footer.
+pages.margin-typed This page's header or footer already shows text, or is written in another file of the book: double-click its text to type there.
 pages.page-number-shown This page's footer already has a page number. It's written in {owner}.

@@ -334,7 +334,9 @@ and box option, is written on each paragraph the selection touches, among its ow
 in a new `\block` round it, as for one paragraph. Every change is checked together: the result must
 parse as cleanly as the source and a bound value must be of the field's kind, else nothing is
 written; all of it is one transaction and one Undo step. Reset removes the field from each paragraph
-touched. The style bar's style, Clear Overrides, Update Style from Selection and New Style from
+touched; on a box it takes away only the part the paragraph writes (a line's paint or width, an
+edge, a corner), its record with its last part, leaving what the style gives, while `none` and `0`
+are written as values that stand over the style's. The style bar's style, Clear Overrides, Update Style from Selection and New Style from
 Selection act on one paragraph, and refuse a selection of several.
 
 ### Ranges
@@ -421,10 +423,27 @@ between, without joining a paragraph to the table: what is typed goes where the 
 into its cell or its paragraph, and Enter there is a line break in a cell and a paragraph break
 outside one.
 
-Backspace at a text's start after a call standing apart from it with only spacing between (an
-anchored object, a generated block), or Delete at a text's end before one, takes that call whole
-with the spacing after it, the text moving up to its place
-(`litryn_general_edit_lone_call`). A call holding text of its own (a spread or a page written in
+Backspace at a text's start after displayed maths or an object standing apart on lines of its own,
+a line ending between, or Delete at a text's end before one, selects it first and changes nothing
+(`litryn_general_edit_call_apart`). The page shows the selection. A painted figure without a
+caption has no text stops of its own. Its first key returns the exact source range without a page
+target. The editor chooses the unique object at that range in the same publication, then sends
+`text_object_delete` with that publication and the taking flag for a second deletion. A caption
+remains editable text. Backspace or Delete next takes
+what that key chose: the call with the spacing between it and the caret's text, which moves up to
+its place (`Two.⏎⏎\equation(e){x}` → `Two.`), one Undo step. This memory lasts one key: the page
+sends that deletion as taking the selection (`litryn_live_take_selected`, bit 16 of the visual
+edit's action word) only while the selection is still the one shown, so any other key, a press, a
+selection moved or a new publication ends it. The session checks the exact target and the proven
+source range again and includes the choice in the replay receipt. A later deletion of the
+selection, like deleting all of a paragraph's text, leaves its
+paragraph empty (`\equation(e){x}⏎⏎Two.` → `\blankline⏎⏎Two.`), as a drag over the call and Delete
+do; a range ending at displayed maths' end stop, past the line ending that ends its line, ends at
+the maths. An empty paragraph's marker beside the call still goes by itself. Backspace at a text's
+start after another call standing apart from it with only spacing between (a call with no painted
+object or selectable text, a generated block), or Delete at a
+text's end before one, takes that call whole with the spacing after it, the text moving up to its
+place (`litryn_general_edit_lone_call`). A call holding text of its own (a spread or a page written in
 the text, a figure with its caption, a table) is never taken so. Otherwise Backspace or Delete at a
 caret the planners refuse reaches the nearest stop before (after) it in its story's reading order
 whose range holds source, and deletes that range as a selection: an object, field or note's mark
@@ -722,6 +741,39 @@ and same-Text suffix extents, folding ordinary whitespace through Strong/Emphasi
 ([normalization](#normalization)). A whitespace-only Paragraph is unsupported, with no target.
 HardBreak projects one LF and ends an ordinary sequence at each line edge; break-only content is
 populated.
+
+### Headers and footers on the page
+
+A header's or footer's text ([LANGUAGE](LANGUAGE.md#headers-and-footers)) is one value repeated on
+every page showing it, each page's copy an instance story. That copy takes the caret with
+MARGIN_TEXT authority, beside DIRECT_STORY: its targets plan in the value's Content as story text
+does, so an edit there changes the one `header:` or `footer:` value and every page showing it
+follows. The admission (`litryn_visual_targets_create`) takes it only where
+`litryn_publishing_margin_text_written` proves the page shows that value written as text at the
+level and key it reads (`litryn_publishing_margin_shown`: the document, the paginate a page is
+written in, or the page's owner; the value, `first`, `left`, `right` or `rest`), in the session's
+own file. The relocated caret stays on the page typed on (`typed_page` in `app/live_session.c`), the
+copy there preferred among the copies of the same text. `\page-number`, `\page-count` and running
+heads are fields ([Stops](#stops)). The page's target names its field (`header` or `footer`), which
+the page uses to dim the rest of the page and to keep caret keys in that copy.
+
+A copy is read-only, with no caret, where the value is another file's in a book, where it is not
+text as written (a call or a name, `LITRYN_PUBLISHING_MARGIN_OTHER`), and on a blank page, which
+shows none.
+
+A selection across fields can replace an entire field with text. The general edit follows the
+header or footer binding and, where present, its page key. The braces of that value bound a
+separate story even on a page inside a paginate. The paragraph check encloses the rewritten
+region in the same kind of binding.
+
+Where a page shows none or empty text, the first committed text writes it
+(`LITRYN_EDITOR_MARGIN_TYPED`, `litryn_publishing_margin_text_typed`), as typing writes text
+(`litryn_authored_edit_encode_typed`): into the value the page shows, `none` or `{}` taking the
+text; with none shown, into the document's, its key the page's kind (`first` on a page opening its
+text or a break, else `rest`) where the document writes keys. It is one source edit and one Undo
+step, with the caret after the text in that page's copy. It refuses a page showing text (typed
+into in place), a blank page, a value another file writes or one written otherwise than as text or
+`none`, and text holding NUL, CR, LF or malformed UTF-8.
 
 ## Forwarded editing
 
@@ -1221,7 +1273,7 @@ grapheme.
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------- |
 | a marker                                                                          | remove it; caret to the previous Text end or marker, else the next | remove it; caret to the next Text start or marker, else the previous |
 | a marker leaving nothing                                                          | the caret line or the GAP (POST_PARAGRAPH_START)                   | the same                                                             |
-| the body's one place to type, beside objects or a declared command's output alone | no-op                                                              | no-op                                                                |
+| the body's one place to type, beside objects, generated text, a declared command's output or a `\break` alone | no-op | no-op |
 | a GAP                                                                             | no-op                                                              | no-op                                                                |
 | a Text's first stop, marker before                                                | remove it; the Text's start, BEFORE_NEXT                           | —                                                                    |
 | a Text's last stop, marker after                                                  | —                                                                  | remove it; the Text's end, AFTER_PREVIOUS                            |
@@ -1233,8 +1285,16 @@ or heading, none at the body's edge): the side with fewer, else the shorter; bet
 paragraphs the side with more, a line ending past the blank line being a space written as one. So
 it takes back exactly the empty paragraph Enter wrote: `A⏎⏎\blankline⏎⏎B` → `A⏎⏎B`,
 `for⏎⏎⏎\blankline⏎⏎each` → `for⏎⏎⏎each`,
-`A⏎⏎\blankline⏎\quote{…}` → `A⏎\quote{…}`, `A.⏎⏎\blankline⏎}` → `A.⏎}`. One marker per
-event, never with a grapheme or a join. Otherwise removal normalizes only the comment-free boundary
+`A⏎⏎\blankline⏎\quote{…}` → `A⏎\quote{…}`, `A.⏎⏎\blankline⏎}` → `A.⏎}`. Which constructs written
+apart hold a caret, so that a marker beside them is not the body's one place to type, is one rule
+(`litryn_authored_block_neighbour`): a construct holding text, an empty paragraph's marker and
+displayed maths, whose line takes a caret at its edges, do; generated text (the contents, the
+endnotes, a note's mark, a field), an object, a declared command's output and a `\break` do not.
+Beside displayed maths the marker goes as beside a heading, the line ending ending the maths' line
+kept (`\equation(e){x}⏎⏎\blankline⏎}` → `\equation(e){x}⏎}`), and Enter before maths or an object
+standing apart at its body's start writes the marker before it (`\equation(e){x}` →
+`\blankline⏎⏎\equation(e){x}`). One marker per event, never with a grapheme or a join. Otherwise
+removal normalizes only the comment-free boundary
 it touches (the envelope, adjoining ASCII space/tab and line-ending trivia, a neighbour's
 terminating line ending its CST proves): two populated Paragraphs keep two line endings, markers
 need none, CRLF is never split. Both survivors must be markers or

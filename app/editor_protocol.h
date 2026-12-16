@@ -2,7 +2,7 @@
 #ifndef LITRYN_EDITOR_PROTOCOL_H
 #define LITRYN_EDITOR_PROTOCOL_H
 
-#define LITRYN_APP_VERSION 0x06e341c0u
+#define LITRYN_APP_VERSION 0xbb4ddf55u
 #define LITRYN_APP_RESPONSE_WORDS 255u
 #define LITRYN_APP_RESPONSE_HEADER 2040u
 #define LITRYN_APP_REQUEST_HEADER 72u
@@ -360,18 +360,20 @@
 #define LITRYN_APP_OP_TEXT_OBJECT_MOVE 118u
 #define LITRYN_APP_OP_PARAGRAPH_KIND 119u
 #define LITRYN_APP_OP_MARGIN_TEXT 120u
+#define LITRYN_APP_OP_MARGIN_TYPED 121u
+#define LITRYN_APP_OP_TEXT_OBJECT_DELETE 122u
 #define LITRYN_APP_LIMIT_PROBLEMS 4294967295u
 #define LITRYN_APP_LIMIT_LINES 16u
 #define LITRYN_APP_RECORD_PROBLEM 80u
 #define LITRYN_APP_RECORD_ATOM 24u
 #define LITRYN_APP_RECORD_LINE 88u
 #define LITRYN_APP_RECORD_PUBLISHING_HEADER 168u
-#define LITRYN_APP_RECORD_PUBLISHING_PAGE 296u
+#define LITRYN_APP_RECORD_PUBLISHING_PAGE 392u
 #define LITRYN_APP_RECORD_PUBLISHING_STORY 24u
 #define LITRYN_APP_RECORD_PUBLISHING_FRAME 264u
 #define LITRYN_APP_RECORD_PUBLISHING_STYLE 1216u
 #define LITRYN_APP_RECORD_PUBLISHING_INSTANCE 120u
-#define LITRYN_APP_RECORD_PUBLISHING_GRAPHIC 256u
+#define LITRYN_APP_RECORD_PUBLISHING_GRAPHIC 280u
 #define LITRYN_APP_RECORD_PUBLISHING_IMAGE 368u
 #define LITRYN_APP_RECORD_PREFLIGHT_HEADER 32u
 #define LITRYN_APP_RECORD_PREFLIGHT_STORY 8u
@@ -406,6 +408,34 @@
 #define LITRYN_APP_COMPOSITION_FIELD_DIRECTION 18u
 #define LITRYN_APP_COMPOSITION_FIELD_COMPOSER 19u
 #define LITRYN_APP_COMPOSITION_FIELD_PROTRUSION_AMOUNTS 20u
+#define LITRYN_APP_PARAGRAPH_OPTIONS_BOX 14u
+#define LITRYN_APP_PARAGRAPH_OPTIONS_LIST 4u
+#define LITRYN_APP_PARAGRAPH_OPTIONS_COUNTED 4u
+#define LITRYN_APP_PARAGRAPH_OPTIONS_COUNTER 5u
+
+/* Whether operation `operation`'s request may ask for compact declarations. */
+static inline int litryn_app_op_formatted(unsigned operation)
+{
+    switch (operation)
+    {
+        case 28u:
+        case 40u:
+        case 41u:
+        case 48u:
+        case 49u:
+        case 55u:
+        case 59u:
+        case 61u:
+        case 77u:
+        case 95u:
+        case 113u:
+        case 114u:
+        case 119u:
+            return 1;
+        default:
+            return 0;
+    }
+}
 
 /* Whether response field `field` may be nonzero in operation `operation`'s response,
  * answered (status 0) or refused: a field no `carriers` entry names may be in any. */

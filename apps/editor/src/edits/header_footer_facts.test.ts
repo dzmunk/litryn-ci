@@ -27,13 +27,16 @@ test('a field shows what the owners above give its pages, nearer replacing furth
     assert.equal(inherited(owners, 2, 'footer', 0), '');
 });
 
-test('the owner whose field the page shows is the nearest writing it, else the document', () => {
+test('the owner whose field the page shows is the graph’s, else the document', () => {
     const written = owner([{ text: 'Book' }, null, null, null, null]);
     const unset = owner([null, null, null, null, null]);
-    const facts = (...owners: MarginOwner[]) => ({ owners, sides: false });
-    assert.equal(marginOwner(facts(written, unset), 'header'), 0);
-    assert.equal(marginOwner(facts(unset, written), 'header'), 1);
-    assert.equal(marginOwner(facts(unset, unset), 'header'), 0);
-    // A value an editor cannot show is still the one the page shows.
-    assert.equal(marginOwner(facts(written, owner(null)), 'header'), 1);
+    const facts = (shown: { owner: number; slot: number } | null) => ({
+        owners: [written, unset],
+        sides: false,
+        shown: { header: shown, footer: null },
+    });
+    assert.equal(marginOwner(facts({ owner: 1, slot: 1 }), 'header'), 1);
+    assert.equal(marginOwner(facts({ owner: 0, slot: 0 }), 'header'), 0);
+    // None written: the document.
+    assert.equal(marginOwner(facts(null), 'footer'), 0);
 });
