@@ -3762,7 +3762,8 @@ static bool holds(const litryn_glyph_geometry_line *line, size_t position)
 static void lines_at(const litryn_line_compose_view *c, const litryn_glyph_geometry_view *g,
                      size_t position, size_t *here, size_t *at, bool *mark, size_t *held)
 {
-    size_t lo = 0, hi = c->line_count;
+    size_t lo = 0;
+    size_t hi = c->line_count;
     while (lo < hi)
     {
         const size_t mid = lo + (hi - lo) / 2;
@@ -3804,7 +3805,9 @@ static litryn_result lines_at_checked(const litryn_line_compose_view *c,
                                       const litryn_glyph_geometry_view *g, size_t position,
                                       size_t here, size_t at, size_t held)
 {
-    size_t cold_here = 0, cold_at = 0, cold_held = 0;
+    size_t cold_here = 0;
+    size_t cold_at = 0;
+    size_t cold_held = 0;
     for (size_t l = 0; l < g->line_count; ++l)
     {
         const litryn_glyph_geometry_line *line = &g->lines[l];
@@ -4135,7 +4138,8 @@ litryn_result litryn_text_display_capture(litryn_allocator a, const litryn_text_
     /* The exact pages' lines, clusters and draws come before every later pending page's; a page
      * the set leaves pending before them (exact_set) holds none of its own. Geometry stopped by the
      * same rules (litryn_text_display_stop) built the pages made exact, and only those. */
-    size_t exact = 0, sources_exact = 0;
+    size_t exact = 0;
+    size_t sources_exact = 0;
     bool *holes = NULL;
     if (q->exact_set && q->exact_pages && g.page_count)
     {

@@ -978,7 +978,8 @@ static litryn_result part_removal(const litryn_publishing *p, const litryn_sourc
         edges += row->edge[k].binding.length != 0;
     }
     litryn_publishing_graphic_plan plan = {0};
-    litryn_authored_origin option = {0}, whole = {0};
+    litryn_authored_origin option = {0};
+    litryn_authored_origin whole = {0};
     const char *name = field == 0 ? "fill" : field == 3 || field >= 33 ? "corner" : "stroke";
     const litryn_authored_origin written = field == 0                  ? g->color_value
                                            : field == 3 || field >= 33 ? parts.corner->value

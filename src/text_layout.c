@@ -1471,7 +1471,8 @@ static litryn_result frame_vertical_intrinsic(void *user,
 /* The room regions, once (shaped frames, path frames and outline wraps ask them). */
 static litryn_result rooms_open(frame_composition *f)
 {
-    if (!f->flow.region_count)
+    const size_t count = f->flow.region_count;
+    if (!count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1485,22 +1486,22 @@ static litryn_result rooms_open(frame_composition *f)
         r = litryn_vector_init(&f->outline_rings, f->allocator, sizeof(litryn_path_segment),
                                _Alignof(litryn_path_segment));
     }
-    r = r == LITRYN_OK ? frame_allocate(f, f->flow.region_count, sizeof(*f->rooms),
-                                        _Alignof(struct room_region), (void **)&f->rooms)
+    r = r == LITRYN_OK ? frame_allocate(f, count, sizeof(*f->rooms), _Alignof(struct room_region),
+                                        (void **)&f->rooms)
                        : r;
-    r = r == LITRYN_OK ? frame_allocate(f, f->flow.region_count, sizeof(*f->shaped),
-                                        _Alignof(litryn_u64), (void **)&f->shaped)
+    r = r == LITRYN_OK ? frame_allocate(f, count, sizeof(*f->shaped), _Alignof(litryn_u64),
+                                        (void **)&f->shaped)
                        : r;
-    r = r == LITRYN_OK ? frame_allocate(f, f->flow.region_count, sizeof(*f->along), _Alignof(bool),
-                                        (void **)&f->along)
-                       : r;
+    r = r == LITRYN_OK
+            ? frame_allocate(f, count, sizeof(*f->along), _Alignof(bool), (void **)&f->along)
+            : r;
     if (r != LITRYN_OK)
     {
         return r;
     }
-    memset(f->rooms, 0, f->flow.region_count * sizeof(*f->rooms));
-    memset(f->shaped, 0, f->flow.region_count * sizeof(*f->shaped));
-    memset(f->along, 0, f->flow.region_count * sizeof(*f->along));
+    memset(f->rooms, 0, count * sizeof(*f->rooms));
+    memset(f->shaped, 0, count * sizeof(*f->shaped));
+    memset(f->along, 0, count * sizeof(*f->along));
     f->flow.shaped = f->shaped;
     f->flow.along = f->along;
     f->flow.room = frame_room;

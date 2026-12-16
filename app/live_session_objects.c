@@ -6,7 +6,8 @@ static litryn_quantity_length grid_length(litryn_layout_unit value)
     const litryn_u64 step = (litryn_u64)LITRYN_LAYOUT_ONE_INCH / 64u;
     const bool negative = value < 0;
     const litryn_u64 magnitude = negative ? 0u - (litryn_u64)value : (litryn_u64)value;
-    litryn_u64 sixty_fourths = (magnitude + step / 2u) / step, denominator = 64;
+    litryn_u64 sixty_fourths = (magnitude + step / 2u) / step;
+    litryn_u64 denominator = 64;
     /* In lowest terms, as every exact length is. */
     while (sixty_fourths && !(sixty_fourths & 1u) && denominator > 1)
     {
@@ -42,7 +43,8 @@ litryn_result litryn_live_free_anchor(litryn_live_session *s, litryn_u64 revisio
         }
         drawn[k] = point[k].absolute.negative ? -drawn[k] : drawn[k];
     }
-    const litryn_layout_unit x = drawn[0], y = drawn[1];
+    const litryn_layout_unit x = drawn[0];
+    const litryn_layout_unit y = drawn[1];
     if (s->good.info.revision != revision || s->state.revision != revision)
     {
         return LITRYN_ERROR_REVISION_MISMATCH;
@@ -79,8 +81,12 @@ litryn_result litryn_live_free_anchor(litryn_live_session *s, litryn_u64 revisio
     }
     /* The line under the point, or nearest it on the page; on a page with none, the text's
      * first. */
-    size_t best = SIZE_MAX, first = SIZE_MAX, at = 0, first_at = 0;
-    litryn_layout_unit best_down = 0, best_across = 0;
+    size_t best = SIZE_MAX;
+    size_t first = SIZE_MAX;
+    size_t at = 0;
+    size_t first_at = 0;
+    litryn_layout_unit best_down = 0;
+    litryn_layout_unit best_across = 0;
     for (size_t l = 0; l < d.exact_lines; ++l)
     {
         if (!litryn_text_display_line_exact(&d, l))
@@ -378,7 +384,8 @@ static litryn_result read_object(litryn_live_session *s, litryn_u64 revision, si
             break;
         }
     }
-    litryn_layout_unit left = 0, top = 0;
+    litryn_layout_unit left = 0;
+    litryn_layout_unit top = 0;
     const bool placed =
         litryn_native_figure_top_left(f, &display.lines[f->line], &left, &top) == LITRYN_OK;
     *out = (litryn_live_text_object){.at = origin.start,

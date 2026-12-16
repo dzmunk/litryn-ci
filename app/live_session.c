@@ -7611,7 +7611,9 @@ static litryn_result select_apart(litryn_live_session *s, litryn_live_edit_targe
                                   bool *taken)
 {
     *taken = false;
-    size_t start = 0, end = 0, call_end = 0;
+    size_t start = 0;
+    size_t end = 0;
+    size_t call_end = 0;
     bool found = false;
     litryn_result r = litryn_general_edit_call_apart(s->source, s->state.revision, s->syntax,
                                                      proved->source.start, !backward, &start, &end,
@@ -7634,7 +7636,8 @@ static litryn_result select_apart(litryn_live_session *s, litryn_live_edit_targe
         /* A picture or generated list may have no text stops of its own. The object its
          * call writes is chosen instead, by its bytes, and the next key deletes it as that
          * object (litryn_live_taken). */
-        size_t at = 0, listed = 0;
+        size_t at = 0;
+        size_t listed = 0;
         r = written_object(s, proved->owner, start, call_end - start, &at, &listed, &found);
         if (r != LITRYN_OK || !found)
         {

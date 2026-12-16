@@ -149,7 +149,7 @@ try {
         // controls take the replies at once and render in a microtask.
         const installObservations = () =>
             b.evaluate(
-                `(()=>{window.publishingGestures=[];const log=(event)=>{const t=event.target;if(t.closest?.(${jsHook('properties.panel')})||t.matches?.(${jsHook('properties.toggle')})){publishingGestures.push({type:event.type,trusted:event.isTrusted,id:t.id,value:t.value,key:event.key,disabled:t.disabled,active:document.activeElement?.id});if(publishingGestures.length>64)publishingGestures.shift();}};for(const type of ['pointerdown','click','keydown','input','change','submit'])document.addEventListener(type,log,true);const original=window.fetch;window.publishingRequests=[];window.publishingPending=new Set();let sequence=0;window.fetch=async(...args)=>{const route=String(args[0]),id=++sequence,body=args[1]?.body?JSON.parse(args[1].body):null,log=(phase)=>{publishingRequests.push({id,route,phase,body,ms:performance.now()});if(publishingRequests.length>100)publishingRequests.shift();};if(route==='state')return original(...args);publishingPending.add(id);log('start');try{const response=await original(...args);if(route==='render'&&window.holdFrameRender){window.holdFrameRender=false;await new Promise(resolve=>window.releaseFrameUpdate=resolve);}if(route.endsWith('/update.bin')&&window.holdFrameUpdate){window.holdFrameUpdate=false;await new Promise(resolve=>window.releaseFrameUpdate=resolve);}if(route==='format-state'&&body.revision===window.holdFrameFormatRevision){window.holdFrameFormatRevision=null;window.frameFormatHeld={body};await new Promise(resolve=>window.releaseFrameFormat=resolve);}if(route==='format-state'){const json=response.json.bind(response);response.json=async()=>{const value=await json();log('body');if(body.wrapper===1)window.lastConsumedFormat={...body,ms:performance.now()};if(body.wrapper===2)setTimeout(()=>{installedFormats.push({...body,installedMs:performance.now()});if(installedFormats.length>32)installedFormats.shift();});return value;};}return response;}finally{publishingPending.delete(id);log('complete');}};window.installedFormats=[];window.frameEvents=[];window.frameObserved=new WeakSet();})()`,
+                `(()=>{window.publishingGestures=[];const log=(event)=>{const t=event.target;if(t.closest?.(${jsHook('properties.panel')})||t.matches?.(${jsHook('properties.toggle')})){publishingGestures.push({type:event.type,trusted:event.isTrusted,id:t.id,value:t.value,key:event.key,disabled:t.disabled,active:document.activeElement?.id});if(publishingGestures.length>64)publishingGestures.shift();}};for(const type of ['pointerdown','click','keydown','input','change','submit'])document.addEventListener(type,log,true);const original=window.fetch;window.publishingRequests=[];window.publishingPending=new Set();let sequence=0;window.fetch=async(...args)=>{const route=String(args[0]),id=++sequence,body=args[1]?.body?JSON.parse(args[1].body):null,log=(phase)=>{publishingRequests.push({id,route,phase,body,ms:performance.now()});if(publishingRequests.length>100)publishingRequests.shift();};if(route==='state')return original(...args);publishingPending.add(id);log('start');try{const response=await original(...args);if(route==='render'&&window.holdFrameRender===body.revision){window.holdFrameRender=null;await new Promise(resolve=>window.releaseFrameUpdate=resolve);}if(route.endsWith('/update.bin')&&window.holdFrameUpdate&&response.headers.get('X-Litryn-Revision')===window.holdFrameUpdate){window.holdFrameUpdate=null;await new Promise(resolve=>window.releaseFrameUpdate=resolve);}if(route==='format-state'&&body.revision===window.holdFrameFormatRevision){window.holdFrameFormatRevision=null;window.frameFormatHeld={body};await new Promise(resolve=>window.releaseFrameFormat=resolve);}if(route==='format-state'){const json=response.json.bind(response);response.json=async()=>{const value=await json();log('body');if(body.wrapper===1)window.lastConsumedFormat={...body,ms:performance.now()};if(body.wrapper===2)setTimeout(()=>{installedFormats.push({...body,installedMs:performance.now()});if(installedFormats.length>32)installedFormats.shift();});return value;};}return response;}finally{publishingPending.delete(id);log('complete');}};window.installedFormats=[];window.frameEvents=[];window.frameObserved=new WeakSet();})()`,
             );
         let stage = 'startup';
         try {
@@ -458,11 +458,17 @@ try {
                 );
                 await b.evaluate('releaseFrameUpdate()');
             };
+            // A background render can still answer for the old revision after the canvas
+            // drains. Hold only the new edit's own update (or its render for a full page).
+            const holdCanvas = async (work = 'publication') => {
+                const revision = String(BigInt((await state()).revision) + 1n);
+                await b.evaluate(
+                    `(()=>{const revision=${JSON.stringify(revision)};window.frameFormatHeld=window.releaseFrameFormat=window.releaseFrameUpdate=null;window.holdFrameUpdate=${work !== 'page'}?revision:null;window.holdFrameRender=${work === 'page'}?revision:null;window.holdFrameFormatRevision=${work === 'read'}?revision:null;})()`,
+                );
+                return revision;
+            };
             const undoExact = async (bytes, canvas = false) => {
-                if (canvas)
-                    await b.evaluate(
-                        '(window.releaseFrameUpdate=null,window.holdFrameUpdate=true)',
-                    );
+                if (canvas) await holdCanvas();
                 await click(hook('edit.undo'));
                 await b.wait(async () => (await state()).source === bytes);
                 if (canvas) await releaseCanvasUpdate();
@@ -765,10 +771,7 @@ try {
             // Undo selects the exact restored source span. Its real formatting query can
             // outlive current publication adoption; paint alone is not idle admission.
             stage = 'canvas-format-query-ordering';
-            const undoRevision = String(BigInt((await state()).revision) + 1n);
-            await b.evaluate(
-                `(()=>{(window.releaseFrameUpdate=null,window.holdFrameUpdate=true);window.holdFrameFormatRevision=${JSON.stringify(undoRevision)};})()`,
-            );
+            const undoRevision = await holdCanvas('read');
             await click(hook('edit.undo'));
             await b.wait(
                 async () =>
@@ -868,10 +871,8 @@ try {
                 // A case whose Undo restored an empty span leaves a Source caret, with no format
                 // states to read; the Undo below selects the nudge's span, which has them.
                 await canvasReady(true, false);
-                const revision = String(BigInt((await state()).revision) + 1n);
-                await b.evaluate(
-                    `(()=>{window.frameFormatHeld=window.releaseFrameFormat=window.releaseFrameUpdate=null;window.holdFrameUpdate=${work !== 'page'};window.holdFrameRender=${work === 'page'};window.litrynFullPublication=${work === 'page'};window.holdFrameFormatRevision=${work === 'read' ? JSON.stringify(revision) : 'null'};})()`,
-                );
+                await b.evaluate(`window.litrynFullPublication=${work === 'page'}`);
+                const revision = await holdCanvas(work);
                 await click(hook('edit.undo'));
                 await b.wait(async () => (await state()).revision === revision);
                 if (work === 'read') {
@@ -1020,7 +1021,7 @@ try {
             stage = 'canvas-frame-keyboard';
             gesture = await framePoint();
             await b.click(gesture.start.x, gesture.start.y);
-            await b.evaluate('(window.releaseFrameUpdate=null,window.holdFrameUpdate=true)');
+            await holdCanvas();
             await b.key('ArrowRight');
             await b.wait(
                 async () =>

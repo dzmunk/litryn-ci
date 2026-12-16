@@ -829,7 +829,9 @@ static litryn_result visual(const unsigned char *payload, size_t length, litryn_
     }
     /* The action, the formats toggled at a caret above it for typed text, and bit 16: a deletion
      * taking what the last key selected (litryn_live_take_selected). */
-    const litryn_u64 action = v[10] & 0xFF, formats = (v[10] >> 8) & 0xFF, taking = v[10] >> 16;
+    const litryn_u64 action = v[10] & 0xFF;
+    const litryn_u64 formats = (v[10] >> 8) & 0xFF;
+    const litryn_u64 taking = v[10] >> 16;
     if (v[7] > SIZE_MAX || v[8] > SIZE_MAX || v[9] > SIZE_MAX || action > 3 ||
         formats >= 2u << LITRYN_AUTHORED_WRAPPER_UNDERLINE || (formats && action) || taking > 1 ||
         (taking && (formats || action == 1 || (!action && length > 88))))
@@ -947,8 +949,8 @@ typedef struct worker
 static bool same_request(const unsigned char *x, const unsigned char *y, size_t x_length,
                          size_t y_length)
 {
-    const size_t viewport = 8 * LITRYN_APP_REQUEST_VIEWPORT_START;
-    const size_t after = 8 * (LITRYN_APP_REQUEST_VIEWPORT_END + 1);
+    const size_t viewport = (size_t)8 * LITRYN_APP_REQUEST_VIEWPORT_START;
+    const size_t after = (size_t)8 * (LITRYN_APP_REQUEST_VIEWPORT_END + 1);
     return x_length == y_length && !memcmp(x, y, viewport) &&
            !memcmp(x + after, y + after, x_length - after);
 }
@@ -999,8 +1001,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
      * text typed at its caret would have (EDITOR_APP "Typing and Undo"); zero for every other
      * operation. */
     const litryn_u64 typing = decode(frame + 8 * LITRYN_APP_REQUEST_TYPING, 8);
-    w->viewport_start = decode(frame + 8 * LITRYN_APP_REQUEST_VIEWPORT_START, 8);
-    w->viewport_end = decode(frame + 8 * LITRYN_APP_REQUEST_VIEWPORT_END, 8);
+    w->viewport_start = decode(frame + (size_t)8 * LITRYN_APP_REQUEST_VIEWPORT_START, 8);
+    w->viewport_end = decode(frame + (size_t)8 * LITRYN_APP_REQUEST_VIEWPORT_END, 8);
     /* The request's payload, after its header. */
     const unsigned char *payload = frame + LITRYN_APP_REQUEST_HEADER;
     const size_t payload_length = length - LITRYN_APP_REQUEST_HEADER;

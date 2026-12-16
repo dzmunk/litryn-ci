@@ -1884,7 +1884,7 @@ static litryn_result outline_box(const litryn_quantity_length *at,
                                  const litryn_quantity_length *size, const litryn_affine *map,
                                  litryn_vector *points, litryn_vector *runs)
 {
-    int64_t box[4];
+    int64_t box[4] = {0};
     TRY(outline_extent(at, size, box));
     litryn_path_segment ring[5];
     TRY(litryn_path_rectangle_segments(box[0], box[1], box[2], box[3], ring));

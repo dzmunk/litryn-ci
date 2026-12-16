@@ -3012,7 +3012,8 @@ litryn_result litryn_options_edge_side(const litryn_source *source, litryn_sourc
     }
     *out = (litryn_option_change){0};
     record->length = 0;
-    litryn_vector options = {0}, parts = {0};
+    litryn_vector options = {0};
+    litryn_vector parts = {0};
     litryn_result r = litryn_vector_init(&options, record->allocator, sizeof(litryn_option_written),
                                          _Alignof(litryn_option_written));
     r = r == LITRYN_OK
@@ -3037,7 +3038,8 @@ litryn_result litryn_options_edge_side(const litryn_source *source, litryn_sourc
     else if (!edges || value.kind == LITRYN_AUTHORED_RECORD)
     {
         /* Its part, written, added or taken away: the record of that side when none is written. */
-        const litryn_option_written *part = NULL, *read = NULL;
+        const litryn_option_written *part = NULL;
+        const litryn_option_written *read = NULL;
         bool mirrored = false;
         r = edges ? litryn_options_read(source, id, authored, edges->value_node, &parts) : r;
         read = parts.data;

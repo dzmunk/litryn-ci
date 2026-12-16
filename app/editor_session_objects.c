@@ -416,7 +416,8 @@ litryn_result litryn_editor_session_margin_typed_command(litryn_editor_session *
                                                       : LITRYN_ERROR_INVALID_ARGUMENT;
     }
     /* Room for the text as written, and for the value and the declaration it stands in. */
-    litryn_spelling spelled, room;
+    litryn_spelling spelled;
+    litryn_spelling room;
     litryn_spelling_init(&spelled, s->allocator);
     litryn_spelling_init(&room, s->allocator);
     char *text = NULL;
@@ -1805,7 +1806,8 @@ litryn_result litryn_editor_session_text_object_delete_command(litryn_editor_ses
     litryn_result r = text_object_find(s, c->revision, (const char *)c->text, c->length, c->from,
                                        true, &report, &view, &o);
     litryn_publishing_report_destroy(&report);
-    size_t start = o.at, end = o.at + o.length;
+    size_t start = o.at;
+    size_t end = o.at + o.length;
     if (r != LITRYN_OK)
     {
         return r;
@@ -1832,7 +1834,10 @@ litryn_result litryn_editor_session_text_object_delete_command(litryn_editor_ses
         edit.delete_length = o.length;
         /* The blank bytes before and after it, and whether a blank line or its text's edge
          * parts it from the text on either side. */
-        size_t before = o.at, after = o.at + o.length, lines_before = 0, lines_after = 0;
+        size_t before = o.at;
+        size_t after = o.at + o.length;
+        size_t lines_before = 0;
+        size_t lines_after = 0;
         while (before && (b = source_byte(s, c->revision, before - 1, length)) &&
                (b == ' ' || b == '\t' || b == '\n' || b == '\r'))
         {
@@ -1849,7 +1854,8 @@ litryn_result litryn_editor_session_text_object_delete_command(litryn_editor_ses
         }
         const unsigned char prior = before ? source_byte(s, c->revision, before - 1, length) : 0;
         const unsigned char next = source_byte(s, c->revision, after, length);
-        const bool first = !before || prior == '{', last = after == length || next == '}';
+        const bool first = !before || prior == '{';
+        const bool last = after == length || next == '}';
         const bool apart = (first || lines_before > 1) && (last || lines_after > 1);
         if (apart && !o.free)
         {

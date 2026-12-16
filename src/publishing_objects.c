@@ -496,7 +496,8 @@ litryn_result litryn_publish_object_style(collector *c, litryn_authored_handle h
         }
     }
     const litryn_publishing_style *styles = c->model->styles.data;
-    size_t supplier[64], under[64];
+    size_t supplier[64];
+    size_t under[64];
     if (stack)
     {
         stack->own = own;
@@ -648,7 +649,8 @@ static unsigned short styled_parts_of(const litryn_publishing *m,
                                       const litryn_publishing_graphic *written,
                                       const litryn_publishing_graphic *g)
 {
-    const litryn_publishing_part_view had = parts_of(m, written), own = parts_of(m, g);
+    const litryn_publishing_part_view had = parts_of(m, written);
+    const litryn_publishing_part_view own = parts_of(m, g);
     unsigned bits = 0;
     if (written->color_value.length && !g->color_value.length)
     {
@@ -979,7 +981,8 @@ litryn_result litryn_publish_paint_under(collector *c, const litryn_publish_obje
     {
         /* Each from the farthest, the object's (read in g and parts) last. */
         const litryn_publish_layer *under = layers.data;
-        litryn_publishing_stroke_layer acc, next;
+        litryn_publishing_stroke_layer acc;
+        litryn_publishing_stroke_layer next;
         for (size_t i = 0; status == LITRYN_OK && i < layers.length; ++i)
         {
             status = stroke_under(c, &under[i], accepted, line, box, i ? &next : &acc);
@@ -1039,7 +1042,8 @@ litryn_result litryn_publish_paint_under(collector *c, const litryn_publish_obje
     if (status == LITRYN_OK && layers.length)
     {
         const litryn_publish_layer *under = layers.data;
-        litryn_publishing_corner_part acc, next;
+        litryn_publishing_corner_part acc;
+        litryn_publishing_corner_part next;
         for (size_t i = 0; status == LITRYN_OK && i < layers.length; ++i)
         {
             status = corner_under(c, &under[i], i ? &next : &acc);
@@ -2690,7 +2694,8 @@ litryn_result litryn_publish_graphic(collector *c, litryn_authored_handle h, con
     litryn_u64 styled = 0;
     size_t library[3], objects[sizeof(boxed) / sizeof(boxed[0]) + 3], from[SLOTS];
     litryn_publish_object_stack stack;
-    size_t stroke_at = SIZE_MAX, corner_at = SIZE_MAX;
+    size_t stroke_at = SIZE_MAX;
+    size_t corner_at = SIZE_MAX;
     bool covers_fill = false;
     {
         /* A drawn outline is styled as a path is; a boolean by its own name. */

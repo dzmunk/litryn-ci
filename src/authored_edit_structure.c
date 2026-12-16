@@ -2264,7 +2264,8 @@ litryn_result litryn_authored_paragraph_correction_stage(
             litryn_authored_node_info info;
             status = litryn_authored_result_node(request->result, owners[0], &info);
             ++work.authored_records_inspected;
-            unsigned char held[2] = {0, 0}, after[2] = {0, 0};
+            unsigned char held[2] = {0, 0};
+            unsigned char after[2] = {0, 0};
             const size_t width = end - start >= 2 && body_end - end >= 2 ? 2u : 1u;
             for (size_t i = 0; status == LITRYN_OK && i < width && end + i < body_end; ++i)
             {
