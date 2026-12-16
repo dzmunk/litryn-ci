@@ -259,23 +259,48 @@ typedef struct box_scope
     litryn_authored_handle at;
 } box_scope;
 
-static void box_enter(builder *b, const shape *s, unsigned k, box_scope *scope)
+static void box_enter(builder *b, const litryn_typography_box_layer *layer, box_scope *scope)
 {
     scope->saved = b->request;
     scope->library = NULL;
-    if (!(s->box_library & (1u << k)))
+    if (!layer->library)
     {
         return;
     }
-    const litryn_library_view view = litryn_library_module_view(s->box_module[k]);
+    const litryn_library_view view = litryn_library_module_view(layer->module);
     scope->swapped = *b->request;
     scope->swapped.source = view.source;
     scope->swapped.source_id = view.source_id;
     scope->swapped.authored = view.authored;
     scope->swapped.publishing = view.graph;
     scope->library = view.graph;
-    scope->at = s->box_at[k];
+    scope->at = layer->at;
     b->request = &scope->swapped;
+}
+
+/* The shape's value of box property k, the top of what its box merges. */
+static litryn_typography_box_layer box_top(const shape *s, unsigned k)
+{
+    return (litryn_typography_box_layer){.value = s->box[k],
+                                         .at = s->box_at[k],
+                                         .module = s->box_module[k],
+                                         .library = (s->box_library & (1u << k)) != 0,
+                                         .next = s->under[k]};
+}
+
+/* The values under the shape's of box property k, farthest first, into the builder's box_order:
+ * their rows in box_layers, `*count` of them. */
+static litryn_result box_under(builder *b, const shape *s, unsigned k, size_t *count)
+{
+    litryn_vector_clear(&b->box_order);
+    const litryn_typography_box_layer *rows = b->box_layers.data;
+    for (size_t row = s->under[k]; row; row = rows[row - 1].next)
+    {
+        TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, 1));
+        TRY(litryn_vector_append(&b->box_order, &row, 1));
+    }
+    *count = b->box_order.length;
+    return LITRYN_OK;
 }
 
 /* A spot ink read in the library's graph is the document's ink of the same name, which its \use
@@ -395,15 +420,11 @@ static void look_edges(litryn_paragraph_box *box, litryn_typography_box_look loo
     }
 }
 
-litryn_result litryn_typography_box_read(builder *b, const shape *s, const native_box *own,
-                                         litryn_typography_box_look look,
-                                         const litryn_quantity_length inset[4],
-                                         litryn_paragraph_box *out)
+/* A box with nothing written: no paint, the default line's width, no edges, no inset. */
+static void box_blank(litryn_paragraph_box *box)
 {
-    static const char *const corners[4] = {"top-left", "top-right", "bottom-right", "bottom-left"};
-    static const char *const sides[4] = {"top", "right", "bottom", "left"};
     const litryn_quantity_length zero = {.absolute = {0, 1, false}, .em = {0, 1, false}};
-    *out = (litryn_paragraph_box){
+    *box = (litryn_paragraph_box){
         .paint = {.id = "",
                   .page_id = "",
                   .page = SIZE_MAX,
@@ -419,6 +440,162 @@ litryn_result litryn_typography_box_read(builder *b, const shape *s, const nativ
         .parts = {.corner = {.corner = {.radius = {zero, zero, zero, zero}}}},
         .inset = {zero, zero, zero, zero},
         .width = zero};
+}
+
+/* One value of `stroke:` as read into `box`, a layer of the stroke's merge. */
+static void stroke_layer(const litryn_paragraph_box *box, litryn_publishing_stroke_layer *out)
+{
+    *out = (litryn_publishing_stroke_layer){.edged = box->edged, .edges = box->edges};
+    if (box->edged)
+    {
+        return;
+    }
+    litryn_line_value *line = &out->line.line;
+    *line = box->parts.line.line;
+    line->painted = (box->paint.paints & LITRYN_PUBLISHING_STROKED) != 0;
+    line->rgb = (litryn_u32)(box->paint.stroke_rgb[0] << 16 | box->paint.stroke_rgb[1] << 8 |
+                             box->paint.stroke_rgb[2]);
+    line->ink = box->paint.stroke_ink;
+    line->gradient = box->parts.gradients.stroke;
+    line->width = box->paint.lengths[4];
+}
+
+/* Value `layer` of `stroke:` (the element's own native option when `own`), read alone into a
+ * blank box, a library's printing as the document's inks. */
+static litryn_result stroke_read(builder *b, const litryn_typography_box_layer *layer,
+                                 const native_box *own, litryn_paragraph_box *box)
+{
+    box_blank(box);
+    if (own)
+    {
+        const char *key = own->keys[LITRYN_PUBLISHING_BOX_STROKE];
+        TRY(native_edges(b, own->option, key, box, &box->edged));
+        if (!box->edged && !litryn_typography_box_refused(b))
+        {
+            TRY(litryn_typography_native_line(b, own->option, key, &box->paint, &box->parts));
+        }
+        return LITRYN_OK;
+    }
+    box_scope scope;
+    box_enter(b, layer, &scope);
+    litryn_result read = box_edges(b, layer->value, box, &box->edged);
+    if (read == LITRYN_OK && !box->edged && !litryn_typography_box_refused(b))
+    {
+        read = litryn_typography_box_line(b, layer->value, &box->paint, &box->parts);
+    }
+    return box_leave(b, &scope, LITRYN_PUBLISHING_BOX_STROKE, box, read);
+}
+
+/* `stroke:` of the shape's box: each value from the farthest style's to the element's own, written
+ * out and merged by name with the one under it (LANGUAGE "Records and lines"), into `out`. */
+static litryn_result box_stroke(builder *b, const shape *s, const native_box *own,
+                                litryn_paragraph_box *out)
+{
+    const unsigned bit = 1u << LITRYN_PUBLISHING_BOX_STROKE;
+    size_t count = 0;
+    if (s->box_set & bit)
+    {
+        TRY(box_under(b, s, LITRYN_PUBLISHING_BOX_STROKE, &count));
+    }
+    const bool mine = own && (own->set & bit);
+    const size_t layers = count + ((s->box_set & bit) != 0) + mine;
+    litryn_publishing_stroke_layer merged = {0};
+    for (size_t i = 0; i < layers && !litryn_typography_box_refused(b); ++i)
+    {
+        litryn_typography_box_layer layer;
+        if (i < count)
+        {
+            const size_t row = ((const size_t *)b->box_order.data)[count - 1 - i];
+            layer = ((const litryn_typography_box_layer *)b->box_layers.data)[row - 1];
+        }
+        else
+        {
+            layer = box_top(s, LITRYN_PUBLISHING_BOX_STROKE);
+        }
+        litryn_paragraph_box box;
+        TRY(stroke_read(b, &layer, mine && i + 1 == layers ? own : NULL, &box));
+        litryn_publishing_stroke_layer read;
+        stroke_layer(&box, &read);
+        if (i == 0)
+        {
+            merged = read; /* The farthest, over the default line. */
+        }
+        else
+        {
+            litryn_publishing_stroke_over(&merged, &read);
+        }
+    }
+    if (litryn_typography_box_refused(b))
+    {
+        return LITRYN_OK;
+    }
+    out->edged = merged.edged;
+    if (merged.edged)
+    {
+        out->edges = merged.edges;
+        for (size_t k = 0; k < 4; ++k)
+        {
+            const bool drawn =
+                (merged.edges.written & (1u << k)) && merged.edges.edge[k].line.painted;
+            out->paint.paints |= drawn ? LITRYN_PUBLISHING_STROKED : 0u;
+        }
+        return LITRYN_OK;
+    }
+    const litryn_line_value *line = &merged.line.line;
+    out->parts.line.line = *line;
+    for (size_t i = 0; i < 3; ++i)
+    {
+        out->paint.stroke_rgb[i] = (line->rgb >> (16 - 8 * i)) & 0xffu;
+    }
+    out->paint.stroke_ink = line->ink;
+    out->parts.gradients.stroke = line->gradient;
+    out->paint.lengths[4] = line->width;
+    out->paint.paints |= line->painted ? LITRYN_PUBLISHING_STROKED : 0u;
+    return LITRYN_OK;
+}
+
+/* `corner:` or `inset:` of the shape's box, by part (`parts`): each value from the farthest
+ * style's to the element's own merging by name with the ones under it, into `into`. */
+static litryn_result box_sides(builder *b, const shape *s, const native_box *own, unsigned k,
+                               const char *const parts[4], litryn_quantity_length into[4],
+                               litryn_paragraph_box *out)
+{
+    size_t count = 0;
+    if (s->box_set & (1u << k))
+    {
+        TRY(box_under(b, s, k, &count));
+    }
+    for (size_t i = 0; i <= count && (s->box_set & (1u << k)); ++i)
+    {
+        const litryn_typography_box_layer layer =
+            i < count
+                ? ((const litryn_typography_box_layer *)
+                       b->box_layers.data)[((const size_t *)b->box_order.data)[count - 1 - i] - 1]
+                : box_top(s, k);
+        box_scope scope;
+        box_enter(b, &layer, &scope);
+        const litryn_result read = litryn_typography_box_parts(b, layer.value, parts, into);
+        TRY(box_leave(b, &scope, k, out, read));
+        if (litryn_typography_box_refused(b))
+        {
+            return LITRYN_OK;
+        }
+    }
+    if (own && (own->set & (1u << k)))
+    {
+        TRY(litryn_typography_native_parts(b, own->option, own->keys[k], parts, into));
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_typography_box_read(builder *b, const shape *s, const native_box *own,
+                                         litryn_typography_box_look look,
+                                         const litryn_quantity_length inset[4],
+                                         litryn_paragraph_box *out)
+{
+    static const char *const corners[4] = {"top-left", "top-right", "bottom-right", "bottom-left"};
+    static const char *const sides[4] = {"top", "right", "bottom", "left"};
+    box_blank(out);
     if (inset)
     {
         memcpy(out->inset, inset, sizeof(out->inset));
@@ -437,7 +614,8 @@ litryn_result litryn_typography_box_read(builder *b, const shape *s, const nativ
         else
         {
             box_scope scope;
-            box_enter(b, s, LITRYN_PUBLISHING_BOX_FILL, &scope);
+            const litryn_typography_box_layer top = box_top(s, LITRYN_PUBLISHING_BOX_FILL);
+            box_enter(b, &top, &scope);
             const litryn_result read = litryn_typography_box_paint(
                 b, v[LITRYN_PUBLISHING_BOX_FILL], &painted, out->paint.rgb, &out->paint.ink,
                 &out->parts.gradients.fill);
@@ -447,27 +625,7 @@ litryn_result litryn_typography_box_read(builder *b, const shape *s, const nativ
     }
     if (!litryn_typography_box_refused(b) && (set & (1u << LITRYN_PUBLISHING_BOX_STROKE)))
     {
-        if (mine & (1u << LITRYN_PUBLISHING_BOX_STROKE))
-        {
-            const char *key = own->keys[LITRYN_PUBLISHING_BOX_STROKE];
-            TRY(native_edges(b, own->option, key, out, &out->edged));
-            if (!out->edged && !litryn_typography_box_refused(b))
-            {
-                TRY(litryn_typography_native_line(b, own->option, key, &out->paint, &out->parts));
-            }
-        }
-        else
-        {
-            box_scope scope;
-            box_enter(b, s, LITRYN_PUBLISHING_BOX_STROKE, &scope);
-            litryn_result read = box_edges(b, v[LITRYN_PUBLISHING_BOX_STROKE], out, &out->edged);
-            if (read == LITRYN_OK && !out->edged && !litryn_typography_box_refused(b))
-            {
-                read = litryn_typography_box_line(b, v[LITRYN_PUBLISHING_BOX_STROKE], &out->paint,
-                                                  &out->parts);
-            }
-            TRY(box_leave(b, &scope, LITRYN_PUBLISHING_BOX_STROKE, out, read));
-        }
+        TRY(box_stroke(b, s, own, out));
     }
     if (!litryn_typography_box_refused(b))
     {
@@ -476,20 +634,8 @@ litryn_result litryn_typography_box_read(builder *b, const shape *s, const nativ
     if (!litryn_typography_box_refused(b) && (set & (1u << LITRYN_PUBLISHING_BOX_CORNER)))
     {
         out->parts.corner.corner.form = 1;
-        if (mine & (1u << LITRYN_PUBLISHING_BOX_CORNER))
-        {
-            TRY(litryn_typography_native_parts(b, own->option,
-                                               own->keys[LITRYN_PUBLISHING_BOX_CORNER], corners,
-                                               out->parts.corner.corner.radius));
-        }
-        else
-        {
-            box_scope scope;
-            box_enter(b, s, LITRYN_PUBLISHING_BOX_CORNER, &scope);
-            const litryn_result read = litryn_typography_box_parts(
-                b, v[LITRYN_PUBLISHING_BOX_CORNER], corners, out->parts.corner.corner.radius);
-            TRY(box_leave(b, &scope, LITRYN_PUBLISHING_BOX_CORNER, out, read));
-        }
+        TRY(box_sides(b, s, own, LITRYN_PUBLISHING_BOX_CORNER, corners,
+                      out->parts.corner.corner.radius, out));
     }
     for (unsigned k = 0; look == LITRYN_TYPOGRAPHY_BOX_PARAGRAPH && k < 4; ++k)
     {
@@ -505,24 +651,13 @@ litryn_result litryn_typography_box_read(builder *b, const shape *s, const nativ
     }
     if (!litryn_typography_box_refused(b) && (set & (1u << LITRYN_PUBLISHING_BOX_INSET)))
     {
-        if (mine & (1u << LITRYN_PUBLISHING_BOX_INSET))
-        {
-            TRY(litryn_typography_native_parts(
-                b, own->option, own->keys[LITRYN_PUBLISHING_BOX_INSET], sides, out->inset));
-        }
-        else
-        {
-            box_scope scope;
-            box_enter(b, s, LITRYN_PUBLISHING_BOX_INSET, &scope);
-            const litryn_result read =
-                litryn_typography_box_parts(b, v[LITRYN_PUBLISHING_BOX_INSET], sides, out->inset);
-            TRY(box_leave(b, &scope, LITRYN_PUBLISHING_BOX_INSET, out, read));
-        }
+        TRY(box_sides(b, s, own, LITRYN_PUBLISHING_BOX_INSET, sides, out->inset, out));
     }
     if (!litryn_typography_box_refused(b) && (s->box_set & (1u << LITRYN_PUBLISHING_BOX_WIDTH)))
     {
         box_scope scope;
-        box_enter(b, s, LITRYN_PUBLISHING_BOX_WIDTH, &scope);
+        const litryn_typography_box_layer top = box_top(s, LITRYN_PUBLISHING_BOX_WIDTH);
+        box_enter(b, &top, &scope);
         const litryn_result read = box_width(b, v[LITRYN_PUBLISHING_BOX_WIDTH], out);
         TRY(box_leave(b, &scope, LITRYN_PUBLISHING_BOX_WIDTH, out, read));
     }
@@ -1208,13 +1343,58 @@ const litryn_paragraph_box *litryn_typography_box_at(const litryn_typography_res
     return &((const litryn_paragraph_box *)result->boxes.data)[box - 1];
 }
 
-/* The shape's box property k is what the last style chain set (collect_named_id_as). */
+/* The shape's box property k is what the last style chain set (collect_named_id_as), over what
+ * the styles under the nearest set. */
 void litryn_typography_chain_box_take(builder *b, unsigned k)
 {
     shape *s = b->shape;
     s->box[k] = b->chain_box[k];
     s->box_set |= 1u << k;
     s->box_library = (s->box_library & ~(1u << k)) | (b->chain_box_library & (1u << k));
+    s->box_own &= ~(1u << k);
     s->box_module[k] = b->chain_box_module[k];
     s->box_at[k] = b->chain_box_at[k];
+    const litryn_typography_box_layer *rows = b->box_layers.data;
+    s->under[k] = b->chain_layers[k] ? rows[b->chain_layers[k] - 1].next : 0;
+}
+
+void litryn_typography_chain_box_under(builder *b, unsigned k)
+{
+    shape *s = b->shape;
+    if (!(s->box_set & (1u << k)))
+    {
+        litryn_typography_chain_box_take(b, k);
+        return;
+    }
+    litryn_typography_box_layer *rows = b->box_layers.data;
+    size_t *tail = &s->under[k];
+    while (*tail)
+    {
+        tail = &rows[*tail - 1].next;
+    }
+    *tail = b->chain_layers[k];
+}
+
+litryn_result litryn_typography_box_own(builder *b, shape *s, unsigned k,
+                                        litryn_authored_handle value)
+{
+    if (s->box_set & (1u << k))
+    {
+        const litryn_typography_box_layer layer = {.value = s->box[k],
+                                                   .at = s->box_at[k],
+                                                   .module = s->box_module[k],
+                                                   .library = (s->box_library & (1u << k)) != 0,
+                                                   .next = s->under[k]};
+        TRY(litryn_vector_append(&b->box_layers, &layer, 1));
+        s->under[k] = b->box_layers.length;
+    }
+    else
+    {
+        s->under[k] = 0;
+    }
+    s->box[k] = value;
+    s->box_set |= 1u << k;
+    s->box_library &= ~(1u << k);
+    s->box_own |= 1u << k;
+    return LITRYN_OK;
 }

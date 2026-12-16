@@ -300,6 +300,14 @@ pages install lazily, only under a separately designed authority rule. What
   completes the rest when the session is quiet ([PUBLISHING](PUBLISHING.md#pending-pages)). Not
   built: composition stopped with the display rather than kept whole; a completion batch given up
   for input rather than finished before it.
+- *A key after a stopped capture* reads the story's last whole capture, since the stopped one holds
+  no records past its stop ([PUBLISHING](PUBLISHING.md#pending-pages)). Once a key has moved the
+  later pages, that whole capture differs from the next key's in the typed paragraph's lines, so the
+  paragraph-local proof refuses it and every page before the edit has its display made and signed
+  again: in 100 pages, a letter on page 49 after such a key takes 155 M against 124 M with every page
+  exact, and 121 M before it. The design taken: a capture reads the stopped result for its exact
+  pages and the whole one past its stop, in every stage that reads the last capture, each equal to
+  the full build under verify.
 - *Mark units.* Kind 5, one per page with marks: each problem's code, severity, page-relative box
   and source range relative to the page. Marks grant no authority.
 - *Whole-story stages:* [a letter's cost free of the document's length](#a-letters-cost-free-of-the-documents-length).
@@ -348,7 +356,7 @@ measured at 16, 100 and 256 pages before and after it.
 | 1. The place a source position has in the text is read from the end, past every paragraph whose reach rules it out, not from every mapping (`litryn_text_source_position`) | — | Landed: 31.0, 182.9 and 366.4 to 29.1, 170.8 and 335.7 M (−6, −7 and −8 %) | mappings out of source order: held to the reading of every mapping in `test_text_itemize.c` |
 | 2. The loops of the line composer's results that read every paragraph or line: composition, justification, scaling, tracking, protrusion | 28.6 M left, about 13 M of it the copies that stay | Landed: 29.1, 138.2 and 335.7 to 28.4, 133.8 and 324.4 M (−2, −3 and −3 %) | a check narrowed past a line it must read |
 | 3. The questions asked of the whole document's fonts and maths, answered once for what they depend on; then shaping, itemization, breaks, hyphenation and realized text | 57 M (17 %): the font questions 20, shaping 18, the layout's own loops 8, analysis 5, hyphenation 4 | In part, the font questions: 29.1, 138.5 and 336.2 to 27.3, 126.3 and 304.8 M (−6, −9 and −9 %) | an answer kept past a change to a font or a maths construct: held to the whole document's under verification, and in `test_editor_session_typography.c` |
-| 4. After exact pages land: the page sequence, under the reply's directory and the units kept between replies | 90 M (28 %): serialization 48, the sections reply 42 | — | a page's state changes while its records do not |
+| 4. After exact pages land: the page sequence, under the reply's directory and the units kept between replies | 90 M (28 %): serialization 48, the sections reply 42; in 100 pages a letter mid-text also makes again the released units of the pages it is asked for, 12 M, which a unit still held would not need | — | a page's state changes while its records do not |
 | 5. Line and glyph geometry, flow and display | 56 M (17 %): flow 16, line geometry 15, glyph geometry 15, display 6 | Stopped at 17 M: 27.3, 126.3 and 304.8 to 26.5, 119.8 and 287.8 M (−3, −5 and −6 %); a letter that wraps a line at the end, 426.4 to 311.4 M | a number left absolute is wrong only after an edit before it |
 | 6. The scene, and the capture's own tables | 25 M (8 %) | — | paint order |
 | 7. Regions, cells, targets and semantic lists | 43 M (13 %): edit capture 15, visual targets 12, inspection bands 9, page semantics 8 | Landed with the edit capture's word edges read for the edited paragraphs alone (about 8 M): 26.5, 119.8 and 287.7 to 26.0, 115.2 and 267.7 M (−2, −4 and −7 %) before them | records that name each other across paragraphs: a note and its mark, a link over two |
@@ -379,14 +387,17 @@ replace.
 **A story with footnotes is the next work.** A letter in such a story is taken as its paragraph's
 since the paragraph-local proof admits notes: the marks are spans the edit moves, a footnote body of
 an earlier mark is a later paragraph whose source does not move, and a page holding such bodies is
-proved line by line. Yet in 16 pages with a note every third paragraph a letter takes 183 M where a
-story without notes takes 32 M, since every stage after the proof still refuses a story with notes and
-makes it again whole: the composer's splice (a flow with notes places them, `notes_from`,
-`note_count`), realization (a note's mark, its call and its area's box are not plain, and its splice
-moves every later supplier's source alike), the evaluated view, the editing targets, the pages'
-items and the display, which matches no page holding bodies of earlier marks, their logical places
-having moved. Each is taken in that order, the composer first (a third of the letter), each equal to
-the full build under verify.
+proved line by line. The composer places the paragraphs after it as they were when the notes'
+bodies set the lines they did. Yet in 16 pages with a note every third paragraph, "and the " typed a
+letter at a time in the middle takes 213 M a letter (223 M before the composer took it) where a story
+without notes takes 32 M, since the stages after it still refuse a story with notes and make it again
+whole: realization (a note's mark, its call and its area's box are not plain, and its splice moves
+every later supplier's source alike, 24 M), the evaluated view, the editing targets and cells (56 M,
+most of it assembling every page's cells), the pages' items and the display, which matches no page
+holding bodies of earlier marks, their logical places having moved; the display's paragraph-local
+statement is not given for such a story, whose taking pages whole at their index paints them again.
+Each is taken in that order, each equal to the full build under verify. Apart from these, the units
+made again for the pieces the reply asks for take 56 M (the sending pages step).
 
 **Step 2 keeps copied arrays.** Of a letter's growth in the line composer's stages at 256 pages,
 copying kept paragraphs' records and moving their numbers is about 13 M instructions, 4 % of the
@@ -483,14 +494,10 @@ returns to it from any document. **Owner:** `apps/editor`. **Acceptance:** a bro
 drags to each target and reads the written source; the starting view by the walkthrough's first
 step.
 
-### Typing in a header or footer on the page
+Pages' thumbnails greek each page's text from the paint the preview holds. A raster thumbnail, the
+page's own pixels at that size, is a possible later choice, not a commitment: it would cost a page's
+paint per row drawn.
 
-**Design:** as in Word, a double-click on a header or footer puts the caret in that page's copy and
-dims the page's text; Escape or a click in the text goes back. Typing changes the one `header:` or
-`footer:` value that page shows, as one Undo step, and every page showing it follows;
-`\page-number` and running heads stay read-only atoms. **Owner:** `apps/editor` and the editor
-session. **Until then:** the text is written in Properties › Header and footer or in Source
-([STATUS](STATUS.md)).
 
 ### PSD and AI placement
 

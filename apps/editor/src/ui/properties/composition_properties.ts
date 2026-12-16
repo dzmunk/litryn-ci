@@ -5,11 +5,12 @@
 // Right-click the section for Show in Source.
 import { say } from '../../messages/say';
 import { make } from '../kit/dom';
-import { type KitField, type KitTextField, textField } from '../kit/field';
+import { type KitField, type KitTextField, textField, typingIn } from '../kit/field';
 import { contextMenu, menuButton } from '../kit/menu';
 import { numberField } from '../kit/number_field';
 import { panelSection } from '../kit/section';
-import { selectField } from '../kit/select_field';
+import type { KitChoice } from '../kit/dropdown';
+import { type KitSelectField, selectField } from '../kit/select_field';
 import { sliderNumber } from '../kit/slider_number';
 import { type UiContext, runCommand } from '../shell/context';
 import {
@@ -20,21 +21,21 @@ import {
 } from './composition_facts';
 import { type Commit, committer, type Marked, refusal, showValue } from './field_commit';
 import type { ReleaseLanguage } from '../../edits/languages';
+import { ALIGNMENT_CHOICES } from '../../edits/typography_units';
 import { languageList } from './language_list';
 import { amountsField } from './protrusion_amounts';
 
-type Field = KitField<HTMLInputElement | HTMLSelectElement> & { value?: string };
+type Field = KitField<HTMLInputElement | KitChoice> & {
+    value?: string;
+    setChoices?: KitSelectField['setChoices'];
+};
 type Bound = { name: CompositionField; field: Field };
 
-export const ALIGNMENTS = [
-    'Start',
-    'Justify',
-    'Centre',
-    'End',
-    'Justify, last line centred',
-    'Justify all lines',
-    'Justify, last line at the end',
-].map((label, i) => ({ value: String(i), label }));
+/** Hyphenation's choices; Auto is disabled where the language has no patterns. */
+const HYPHENATION = [
+    { value: '0', label: 'Off' },
+    { value: '1', label: 'Auto' },
+];
 export const OFF_ON = (on: string) => [
     { value: '0', label: 'Off' },
     { value: '1', label: on },
@@ -162,13 +163,13 @@ function createFields(
     const align = choice('align', {
         label: 'Alignment',
         test: 'typography.alignment',
-        choices: ALIGNMENTS,
+        choices: ALIGNMENT_CHOICES,
     });
     const language = add('language', (commit) => languageField(commit, languages));
     const hyphenate = choice('hyphenate', {
         label: 'Hyphenation',
         test: 'typography.hyphenation',
-        choices: OFF_ON('Auto'),
+        choices: HYPHENATION,
     });
     return { bound, add, choice, align, language, hyphenate };
 }
@@ -284,7 +285,7 @@ function statusLines() {
 /** Writes the facts into the section; a field being edited keeps what is typed. */
 function show(
     view: { bound: Bound[]; lines: ReturnType<typeof statusLines>; glyphDesired: HTMLElement },
-    hyphenate: KitField<HTMLSelectElement>,
+    hyphenate: KitSelectField,
     facts: CompositionFacts | null,
 ) {
     const { refused, availability } = view.lines;
@@ -295,12 +296,17 @@ function show(
         field.setDisabled(!editable || (name === 'language' && facts!.languageLocked));
         const value = facts?.values[name] ?? '';
         if (field.value !== undefined) showValue(field as KitTextField, value);
-        else if (document.activeElement !== field.control) field.control.value = value;
+        else if (!typingIn(field.control)) field.control.value = value;
     }
     view.glyphDesired.textContent = facts?.glyphDesired ? `${facts.glyphDesired}%` : '';
-    const auto = hyphenate.control.options[1]!;
-    auto.disabled = !!facts && !facts.hyphenation;
-    auto.title = auto.disabled ? say('properties.no-auto-hyphenation') : '';
+    const none = !!facts && !facts.hyphenation;
+    hyphenate.setChoices(
+        HYPHENATION.map((c) =>
+            c.value === '1' && none
+                ? { ...c, disabled: true, reason: say('properties.no-auto-hyphenation') }
+                : c,
+        ),
+    );
     const missing = !facts?.refused && facts && !facts.optimizer;
     availability.textContent = missing ? say('properties.no-paragraph-composer') : '';
     availability.hidden = !missing;

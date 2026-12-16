@@ -4,7 +4,7 @@ import { createQueriesService } from '../core/queries';
 import type { CompositionState } from '../protocol';
 import { initialState } from '../state/slices';
 import { createStore } from '../state/store';
-import { compositionValue } from '../edits/typography_units';
+import { ALIGNMENT_CHOICES, compositionValue } from '../edits/typography_units';
 import { compositionSpecs, rangeOrder } from './composition_commands';
 import type { CommandContext } from './registry';
 
@@ -118,8 +118,13 @@ test('a value is checked as the field spells it, before the session', () => {
     assert.deepEqual(compositionValue('letter-spacing.min', '-0.4%'), { value: '-0.4%' });
     assert.equal(typeof compositionValue('word-spacing.max', '150.5'), 'string', 'whole percents');
     assert.equal(typeof compositionValue('glyph-scaling.min', '97'), 'string', 'out of range');
-    assert.deepEqual(compositionValue('align', '1'), { value: 1 });
-    assert.equal(typeof compositionValue('align', '9'), 'string');
+    // Every alignment a list offers is one the engine numbers, and none past them.
+    for (const { value } of ALIGNMENT_CHOICES)
+        assert.deepEqual(compositionValue('align', value), { value: Number(value) });
+    assert.equal(ALIGNMENT_CHOICES.length, 7);
+    assert.equal(typeof compositionValue('align', '7'), 'string');
+    assert.deepEqual(compositionValue('direction', '2'), { value: 2 });
+    assert.equal(typeof compositionValue('direction', '0'), 'string', 'from its text is unwritten');
     assert.deepEqual(compositionValue('scoring.line-penalty', '1000000'), { value: 1000000 });
     assert.equal(typeof compositionValue('scoring.line-penalty', '-1'), 'string');
     assert.deepEqual(compositionValue('language', ' da '), { value: 'da' });

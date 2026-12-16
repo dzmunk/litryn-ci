@@ -172,7 +172,7 @@ input = false;
     document.activeElement = ports.frame;
     owner.continuation.begin('1', '1');
     operation = copy();
-    owner.interrupt('pointer');
+    owner.interrupt('cancelled');
     await operation;
     document.activeElement = null;
     assert.equal(queries.length, count);

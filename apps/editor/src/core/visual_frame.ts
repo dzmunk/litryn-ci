@@ -9,6 +9,7 @@ import { refreshFormats } from './visual_formats';
 import { caretAt } from './caret_formats';
 import { type PendingKind, awaitPages, pendingInput } from './visual_pending';
 import { inTurn } from './visual_turns';
+import type { MarginField } from '../edits/header_footer_facts';
 import {
     type VisualInput,
     interrupt,
@@ -18,6 +19,7 @@ import {
     settling,
     shown,
 } from './visual_input_state';
+import { shellHoldsKeyboard } from './shell_keyboard';
 
 /** Whether a page target names the session's current document, revision and publication. */
 function currentTarget({ deps }: VisualInput, target: string[]) {
@@ -192,7 +194,7 @@ function defer(v: VisualInput, win: Window, action: number, word = false) {
 }
 
 /** The page's selection moved: typing in flight ends, the page takes the keyboard unless the
- * person is in a field of the shell, and the format states follow. */
+ * person is in an editing control of the shell, and the format states follow. */
 function selection(v: VisualInput, win: Window) {
     const { deps } = v;
     if (!shown(v, win)) return true;
@@ -207,10 +209,9 @@ function selection(v: VisualInput, win: Window) {
     const p = preview(v);
     if (!deps.publication.adoptingFrame) caretAt(v, p?.commandSelection(p.publication) ?? null);
     // A selection the page moves by itself (its caret settling after a click, a publication
-    // restoring it) never takes the keyboard from a field or list of the shell the person has
+    // restoring it) never takes the keyboard from an editing control of the shell the person has
     // gone to since: their keys go where they put them.
-    const active = document.activeElement,
-        keyboard = !(active instanceof HTMLElement && active.matches('input, select, textarea'));
+    const keyboard = !shellHoldsKeyboard(document.activeElement);
     if (keyboard) deps.publication.frame.focus({ preventScroll: true });
     deps.status();
     queueMicrotask(() => void refreshFormats(v));
@@ -227,6 +228,28 @@ function pageKey({ state, deps }: VisualInput, event: KeyboardEvent) {
     }
 }
 
+/** A page's header and footer (EDITING "Headers and footers on the page"): its margins, for the
+ * caret held where it shows none, and the first key typed there, written in its turn, the keys
+ * typed after it going on at the caret it leaves in that page's copy. */
+function marginBridge(v: VisualInput) {
+    const { deps } = v;
+    return {
+        margins: (win: Window, page: number) => (shown(v, win) ? deps.pageMargins(page) : null),
+        marginTyped: (win: Window, page: number, field: MarginField, text: string) => {
+            if (!shown(v, win)) return;
+            const publication = preview(v)?.publication,
+                document = deps.session.current?.document;
+            if (!publication || !document || !deps.publication.upToDate())
+                return deps.message(say('input.retype'));
+            deps.takePage();
+            void inTurn(v, async () => {
+                const result = await deps.marginTyped(publication, page, field, text);
+                if (result.kind !== 'ok') notTaken(v, 'edit-refused', text, document);
+            });
+        },
+    };
+}
+
 export function installFrameBridge(v: VisualInput) {
     const { state, deps } = v;
     window.litrynEditorFrame = {
@@ -237,10 +260,10 @@ export function installFrameBridge(v: VisualInput) {
         readerVerify: /(^#|&)reader-verify=1(&|$)/.test(globalThis.location?.hash ?? ''),
         pointer: (win) => {
             if (!shown(v, win)) return;
-            deps.session.sourceBoundary++;
+            // What is typed before the press still lands, in its typing run; the press follows.
+            if (!state.continuation.open) deps.session.sourceBoundary++;
             // A press places the caret: typing rests at once, as a move of the caret does.
             deps.rest.typed('move');
-            interrupt(v, 'pointer');
             // The person went to the page: it holds the keyboard from here, a field of the shell
             // they left included (the page's press takes no focus of its own).
             deps.publication.frame.focus({ preventScroll: true });
@@ -266,10 +289,11 @@ export function installFrameBridge(v: VisualInput) {
             if (shown(v, win) && deps.publication.upToDate()) deps.problem(invocation, x, y);
         },
         defer: (win, action, word) => defer(v, win, action, word),
+        ...marginBridge(v),
         continuing: (win) => shown(v, win) && state.continuation.open,
         settling: (win) => shown(v, win) && settling(v),
         pending: (win, kind, value) => {
-            if (shown(v, win)) pendingInput(v, kind as PendingKind, value);
+            if (shown(v, win)) pendingInput(v, kind as PendingKind, value, win);
         },
         complete: (win, move) => {
             if (shown(v, win)) awaitPages(v, move);

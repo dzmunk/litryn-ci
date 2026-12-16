@@ -5,6 +5,8 @@ import type {
     BOX_PROPERTIES,
     FITS,
     PARAGRAPH_FIELDS,
+    BREAKS,
+    PARAGRAPH_OPTIONS,
     TEXT_PROPERTIES,
     TREE_ACTIONS,
     TREE_FIELDS,
@@ -197,23 +199,19 @@ type ParagraphFieldChange = {
     unit?: LengthUnit;
     /** A first-line indent's sign: it hangs the first line back toward the start edge. */
     negative?: boolean;
-    breakBefore?: 'none' | 'column' | 'frame' | 'page' | 'left' | 'right';
+    breakBefore?: (typeof BREAKS)[number];
     keepWithNext?: number;
     count?: number;
 };
 
 /** A paragraph's own box option Properties for text writes (operation 95's box options). */
-export type ParagraphBoxField =
-    | 'fill'
-    | 'corner'
-    | 'inset'
-    | 'box-width'
-    | 'stroke'
-    | 'stroke-width'
-    | 'rule-top'
-    | 'rule-top-width'
-    | 'rule-bottom'
-    | 'rule-bottom-width';
+export type ParagraphBoxField = (typeof PARAGRAPH_OPTIONS.box)[number];
+/** An option of the numbered element's kind, in its `for:` style. */
+export type CounterField = (typeof PARAGRAPH_OPTIONS.counter)[number];
+/** A box inset's side, written alone (LANGUAGE §6). */
+type InsetSide = Extract<ParagraphBoxField, `inset-${string}`>;
+/** Where a page's header or footer is written: a level and its slot. */
+type MarginShown = { level: 'document' | 'paginate' | 'owner'; slot: number };
 export type PublishingChange =
     | {
           kind: 'style-create';
@@ -256,16 +254,13 @@ export type PublishingChange =
           box?: { field: ParagraphBoxField; value: string };
           /** An option of the list round the paragraph, spelled as Source writes it ('' removes
            * it), written on that `\list`. */
-          list?: { field: 'marker' | 'marker-gap' | 'numbering' | 'label-style'; value: string };
+          list?: { field: (typeof PARAGRAPH_OPTIONS.list)[number]; value: string };
           /** The numbering, start or style of the numbered element round the paragraph (a
            * heading, a caption's figure, a cell's table, a note, an equation), written on it. */
-          counted?: { field: 'numbering' | 'start' | 'style' | 'label-style'; value: string };
+          counted?: { field: (typeof PARAGRAPH_OPTIONS.counted)[number]; value: string };
           /** An option of the numbered element's kind, in its `for:` style (or a new one); a
            * caption's `label-separator` in its `for: \caption` style. */
-          countedKind?: {
-              field: 'numbering' | 'reset-at' | 'mark-style' | 'label-style' | 'label-separator';
-              value: string;
-          };
+          countedKind?: { field: CounterField; value: string };
           /** An option bound to a shared value: `field` written as `value`, an expression
            * reading a `\let` value. */
           bound?: { field: string; value: string };
@@ -389,6 +384,9 @@ export type PublishingChange =
           /** The value, then first, left, right and rest: null unwritten. */
           slots: MarginSlot[];
       }
+    // Text typed on the page at `index` whose header or footer shows none or nothing: written
+    // into the value that page shows, the caret after it there.
+    | { kind: 'margin-typed'; index: number; field: 'header' | 'footer'; text: string }
     // A running head or the page count at the end of an artwork frame's text (LANGUAGE §8);
     // frame '' is the artwork's first text frame, level 0 any heading.
     | {
@@ -406,7 +404,7 @@ export type PublishingChange =
           level: number;
           /** A figure's kind: '' (or 'figure') every figure. */
           figureKind?: string;
-          field?: 'numbering' | 'reset-at' | 'mark-style' | 'label-style';
+          field?: Exclude<CounterField, 'label-separator'>;
           /** An empty value removes the option. */
           value: string;
       }
@@ -424,7 +422,7 @@ export type PublishingChange =
     | { kind: 'page-create'; pageId: string };
 /** A part of a drawn shape's stroke the inspector writes (LANGUAGE §5). */
 // A shape's stroke part, its overprint, or its paint as CMYK, `80 10 0 20` (LANGUAGE §5).
-type StrokePart =
+export type StrokePart =
     | 'width'
     | 'dash'
     | 'cap'
@@ -524,6 +522,8 @@ export type PublishingState = {
         // Each edge from the trim, top, right, bottom, left (LANGUAGE §7).
         bleed: ExactInches[];
         slug: ExactInches[];
+        // Its margins, top, right, bottom, left, each on its side.
+        margins: ExactInches[];
         // Generated occurrence `occurrence` of `flow`; null/0 for declared pages.
         flow: number | null;
         occurrence: number;
@@ -539,6 +539,11 @@ export type PublishingState = {
         // A page of a spread (LANGUAGE §7): its first, or one after it; the canvas shows a
         // spread's pages side by side.
         spread: 'first' | 'next' | null;
+        // The header and the footer it shows (LANGUAGE "Headers and footers"): the level
+        // writing it, the document, the paginate a page is written in or its owner (its own
+        // \page, or the paginate making it), and the slot there (MarginSlot's order); null where
+        // none writes one.
+        shows: Record<'header' | 'footer', MarginShown | null>;
         // Its label (LANGUAGE §7), and its producer's numbering: and start: as written.
         label: string;
         numbering: string | null;
@@ -583,11 +588,20 @@ export type PublishingState = {
         rgb: number[];
         paint: number;
         node: number;
+        // What `rgb` holds, a fill or a line's stroke, and whether the shape itself writes it.
+        fill: BoxPaint;
+        fillWritten: boolean;
         // Its stroke: whether it paints one, how it is written, its width and its parts' words.
         stroke: {
             painted: boolean;
             form: 'none' | 'paint' | 'record' | 'named' | 'edges';
             width: SignedInches;
+            // Any shape's but a line's: its paint and colour; then whether the shape writes the
+            // paint and the width, which are otherwise the default line's or a style's.
+            paint: BoxPaint;
+            rgb: number[];
+            paintWritten: boolean;
+            widthWritten: boolean;
             cap: 'butt' | 'round' | 'square';
             join: 'miter' | 'round' | 'bevel';
             position: 'center' | 'inside' | 'outside';
@@ -626,7 +640,7 @@ export type PublishingState = {
             specified: number;
             // A relative leading (LANGUAGE §6) is `relative`, its em written in Source.
             lengths: (ExactInches & { relative?: boolean })[];
-            breakBefore: 'none' | 'column' | 'frame' | 'page' | 'left' | 'right';
+            breakBefore: (typeof BREAKS)[number];
             keepWithNext: number;
             orphans: number;
             widows: number;
@@ -845,10 +859,21 @@ export type BoxValues = {
     corner: 'none' | 'length' | 'record';
     radius: SignedInches | null;
     // Each corner's radius, top-left, top-right, bottom-right, bottom-left, when one is written,
-    // and what the box takes from its object style (§6), not written on it.
+    // and each part the box takes from its object style (§6), not written on it: its fill, its
+    // stroke's paint and width, each edge's paint and width and each corner, in that order.
     radii: SignedInches[] | null;
-    styled: { fill: boolean; stroke: boolean; corner: boolean };
+    fromStyle: BoxFromStyle;
     edges: EdgeValues[] | null;
+};
+/** Which parts of a box its object style gives (LANGUAGE §6): edges top, right, bottom, left;
+ * corners clockwise from the top left. */
+type BoxFromStyle = {
+    fill: boolean;
+    paint: boolean;
+    width: boolean;
+    edgePaint: boolean[];
+    edgeWidth: boolean[];
+    corners: boolean[];
 };
 /** A box's corners, clockwise from the top left (LANGUAGE §5). */
 export type BoxCorner = 'top-left' | 'top-right' | 'bottom-right' | 'bottom-left';
@@ -862,6 +887,7 @@ export type BoxField =
     | 'edge-paint'
     | 'edge-width'
     | 'inset'
+    | InsetSide
     | 'box-width'
     | 'shape'
     | 'path-side'
@@ -872,12 +898,12 @@ export type BoxField =
     // A frame's `column-rule:` as a colour's name, or none.
     | 'column-rule';
 /** How a group fits its children into its box (LANGUAGE §5), as the engine names it. */
-export type GroupFit = Exclude<(typeof FITS)[number], null>;
+type GroupFit = Exclude<(typeof FITS)[number], null>;
 /** A group's blend mode (LANGUAGE §5), normal aside: the modes PDF and CSS share. */
 type BlendMode = Exclude<(typeof BLENDS)[number], null>;
 // The names a refused visual edit gives, past its null.
 const EDIT_REFUSAL_NAMES: ReadonlySet<unknown> = new Set(EDIT_REFUSALS.slice(1));
-export type ContentAlign =
+type ContentAlign =
     | 'top-left'
     | 'top'
     | 'top-right'
@@ -995,6 +1021,9 @@ export type Snapshot = {
     /** paragraph-settings: the numbered element round the paragraph, null when it
      * stands in none. */
     counted?: CountedReading | null;
+    /** paragraph-settings: what the one paragraph resolves to, by option name, each spelled as
+     * Properties shows it (`"font-size": "12pt"`); null for several paragraphs. */
+    effective?: Readonly<Record<string, string>> | null;
     usage: {
         packetBytes: number;
         svgBytes: number;

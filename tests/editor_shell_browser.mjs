@@ -83,23 +83,48 @@ try {
         await b.viewport(1024, 768);
         check(await fits(), '1024 layout fits');
         await snap('1024');
-        const pageWidth = await b.evaluate(
-            `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector("svg.page").getBoundingClientRect().width`,
-        );
+        const pageWidthNow = () =>
+            b.evaluate(
+                `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector("svg.page").getBoundingClientRect().width`,
+            );
         await click(hook('view.fit-width'));
         await b.evaluate(`document.querySelector(${jsHook('view.zoom')}).focus()`);
         await b.key('Home');
-        for (let i = 0; i < 8; i++) await b.key('ArrowDown');
-
-        await b.wait(() =>
-            b.evaluate(`document.querySelector(${jsHook('view.zoom')}).value==="2"`),
-        );
-        const zoomed = await b.evaluate(
-            `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector("svg.page").getBoundingClientRect().width`,
-        );
+        // Down the list to 100%, then to 200%: each key is one zoom.
+        const zoomTo = async (value) => {
+            for (
+                let i = 0;
+                i < 12 &&
+                (await b.evaluate(`document.querySelector(${jsHook('view.zoom')}).value`)) !==
+                    value;
+                i++
+            )
+                await b.key('ArrowDown');
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${jsHook('view.zoom')}).value===${JSON.stringify(value)}`,
+                ),
+            );
+        };
+        // The page's width once a zoom has painted: the same in two frames.
+        const settledWidth = async () => {
+            let last = -1,
+                width = 0;
+            await b.wait(async () => {
+                width = await pageWidthNow();
+                const same = width > 0 && width === last;
+                last = width;
+                return same;
+            });
+            return width;
+        };
+        await zoomTo('1');
+        const pageWidth = await settledWidth();
+        await zoomTo('2');
+        const zoomed = await settledWidth();
         check(
             Math.abs(zoomed - pageWidth * 2) < 1,
-            'Document 200% zoom scales native viewport only',
+            `Document 200% zoom scales native viewport only: ${pageWidth} at 100%, ${zoomed} at 200%`,
         );
         await snap('document-200-percent');
         check(await fits(), 'Document zoom keeps shell usable');

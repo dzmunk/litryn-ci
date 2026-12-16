@@ -17,6 +17,9 @@ import {
     TREE_REFUSALS,
     FIT_OUTCOMES,
     FLOW_OUTCOMES,
+    ALIGNMENTS,
+    DIRECTIONS,
+    COMPOSERS,
 } from './protocol_constants.mjs';
 const COMPOSITION_FIELDS = Object.keys(COMPOSITION_FIELD).length;
 // One justification range from its three two's-complement words, each its exact source value.
@@ -444,10 +447,13 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
     const problem = fields[FIELD.refusal_problem];
     if (problem && (fields[FIELD.status] === 0n || problem <= 3000n || problem >= 4000n))
         throw Error('Invalid refusal problem');
-    // 0 from its text, 1 ltr, 2 rtl (LANGUAGE §6).
-    if (fields[FIELD.composition_direction] > 2n) throw Error('Invalid composition direction');
-    // 0 paragraph, 1 line (LANGUAGE §6).
-    if (fields[FIELD.composition_composer] > 1n) throw Error('Invalid composition composer');
+    // Each the engine's value of `align`, `direction` and `composer` (LANGUAGE §6).
+    if (fields[FIELD.composition_justify] >= BigInt(ALIGNMENTS.length))
+        throw Error('Invalid composition alignment');
+    if (fields[FIELD.composition_direction] >= BigInt(DIRECTIONS.length))
+        throw Error('Invalid composition direction');
+    if (fields[FIELD.composition_composer] >= BigInt(COMPOSERS.length))
+        throw Error('Invalid composition composer');
     // A refused file is one more than its index in the request.
     if (fields[FIELD.refused_file] > BigInt(Number.MAX_SAFE_INTEGER))
         throw Error('Invalid refused file');
@@ -485,10 +491,8 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
               },
               present: fields[FIELD.composition_present] === 1n,
               optimized: fields[FIELD.composition_optimized] === 1n,
-              // 1 justify, 4 center-justify (its last line centred).
-              justify:
-                  fields[FIELD.composition_justify] === 1n ||
-                  fields[FIELD.composition_justify] === 4n,
+              // Each alignment whose word ends in justify justifies (LANGUAGE §6).
+              justify: ALIGNMENTS[Number(fields[FIELD.composition_justify])].endsWith('justify'),
               alignment: Number(fields[FIELD.composition_justify]),
               hyphenation: fields[FIELD.composition_hyphenation] === 1n,
               // Each range's min, desired and max: absolute signed parts, as exact source values.
@@ -497,7 +501,7 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
               letterSpacing: range(fields, 'letter_spacing', 'letter-spacing'),
               protrusion: fields[FIELD.composition_protrusion] === 1n,
               direction: Number(fields[FIELD.composition_direction]),
-              composer: fields[FIELD.composition_composer] === 1n ? 'line' : 'paragraph',
+              composer: COMPOSERS[Number(fields[FIELD.composition_composer])],
               outcome: Number(fields[FIELD.composition_outcome]),
               specified: Number(fields[FIELD.composition_specified]),
               revealable: Number(fields[FIELD.composition_revealable]),

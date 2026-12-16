@@ -1015,6 +1015,7 @@ litryn_result litryn_live_create(litryn_allocator allocator, litryn_u64 epoch,
     /* Emptied whole, then given its fields: a compound literal of the whole session with fields
      * is built in this frame first (docs/VALIDATION.md "Stack"). */
     *s = (litryn_live_session){0};
+    s->typed_page = SIZE_MAX;
     s->caller = allocator;
     s->policy = *policy;
     s->state = (litryn_live_state){.epoch = epoch,
@@ -2237,6 +2238,18 @@ void litryn_live_restored_caret(litryn_live_session *s, litryn_u64 revision, siz
 litryn_authored_edit_post_selection litryn_live_post(const litryn_live_session *s)
 {
     return s->post;
+}
+
+void litryn_live_typed_caret(litryn_live_session *s, litryn_u64 revision, size_t at, size_t page)
+{
+    s->post =
+        (litryn_authored_edit_post_selection){.source_id = {11103},
+                                              .revision = revision,
+                                              .start = at,
+                                              .start_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
+                                              .end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
+                                              .kind = LITRYN_AUTHORED_EDIT_POST_TEXT};
+    s->typed_page = page;
 }
 
 void litryn_live_restored_place(litryn_live_session *s, litryn_authored_edit_post_selection place)
@@ -4309,8 +4322,8 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
     if (r == LITRYN_OK)
     {
         r = litryn_native_publication_serialize(p->complete, s->policy.native->update_sections,
-                                                s->policy.html_bytes, &s->post, &produced->total,
-                                                s->policy.native->serialization);
+                                                s->policy.html_bytes, &s->post, s->typed_page,
+                                                &produced->total, s->policy.native->serialization);
         native_report_copy(s, report, &produced->total);
     }
     if (r == LITRYN_OK)
@@ -5308,6 +5321,9 @@ litryn_result litryn_live_selection_get(litryn_live_session *s, litryn_live_edit
         {
             return r;
         }
+#ifdef LITRYN_TEXT_OPTIMIZER
+        s->typed_page = litryn_native_publication_story_page(s->good.complete, target.story);
+#endif
         id.target = target.local;
         id.anchor = anchor.local;
         id.focus = focus.local;
@@ -5913,6 +5929,55 @@ static bool core_counted(litryn_authored_core_form form)
     return form == LITRYN_AUTHORED_CORE_HEADING || form == LITRYN_AUTHORED_CORE_FIGURE ||
            form == LITRYN_AUTHORED_CORE_TABLE || form == LITRYN_AUTHORED_CORE_NOTE ||
            form == LITRYN_AUTHORED_CORE_EQUATION;
+}
+
+litryn_result litryn_live_paragraph_resolve(litryn_live_session *s, litryn_live_edit_target id,
+                                            litryn_live_paragraph_values *out)
+{
+    if (!out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out = (litryn_live_paragraph_values){0};
+    native_selection proof;
+    litryn_result r = litryn_live_selection_get(s, id, &proof);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    const size_t index = litryn_live_selection_paragraph(&proof, proof.first_target);
+    if (index != litryn_live_selection_paragraph(&proof, proof.last_target))
+    {
+        return LITRYN_OK;
+    }
+    const size_t context =
+        index < proof.view.paragraph_count ? proof.view.paragraphs[index].context : SIZE_MAX;
+    if (context >= proof.view.context_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_typography_context *c = &proof.view.contexts[context];
+    const litryn_typography_values *v = c->values;
+    const litryn_publishing_paragraph *p = c->paragraph_defaults;
+    if (!v || !p || v->font_family.offset > proof.view.context_text_length ||
+        v->font_family.length > proof.view.context_text_length - v->font_family.offset)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    out->known = true;
+    out->font_family = proof.view.context_text + v->font_family.offset;
+    out->font_family_length = v->font_family.length;
+    out->font_size = v->font_size;
+    out->baseline_shift = v->baseline_shift;
+    out->tracking = v->tracking;
+    /* The regular weight is kept as zero (litryn_typography_weight). */
+    out->weight = v->weight ? v->weight : 400;
+    out->leading = (p->specified >> LITRYN_PUBLISHING_LEADING) & 1;
+    memcpy(out->lengths, p->lengths, sizeof(out->lengths));
+    out->start_indent = p->start_indent;
+    out->first_indent = p->first_indent;
+    out->end_indent = p->end_indent;
+    return LITRYN_OK;
 }
 
 litryn_result litryn_live_paragraph_list(litryn_live_session *s, litryn_live_edit_target id,

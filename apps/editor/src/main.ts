@@ -5,14 +5,14 @@
 // owns its state; the view reads it live, never a copy of snapshots, queues or publication
 // lifecycle state. The tokens and element rules first, then the legacy stylesheet; the kit's
 // stylesheets follow through their modules, and the build emits them all as the one style.css.
+// A lazily loaded part's own stylesheet comes with its code (ui/kit/adopt_sheet.ts).
 import './ui/styles/tokens.css';
 import './ui/styles/base.css';
 import './style.css';
-// Lazily loaded parts' stylesheets load with the shell's, so a part never paints unstyled.
-import './ui/gallery/gallery.css';
+// The kit's dialogs, which lazily loaded parts open too (a part's own sheet comes with it).
 import './ui/kit/dialog.css';
-import './ui/dialogs/recovery_panel.css';
 import { createPublishing } from './publishing';
+import { pageMargins } from './edits/page_margins';
 import { editorPorts, type Hosts, type RootPorts } from './editor_ports';
 import { createUi } from './ui';
 import { createRegistry, type Registry } from './commands/registry';
@@ -31,10 +31,11 @@ import { createEvents, type DialogName, type Events } from './state/events';
 import { initialState } from './state/slices';
 import { browserStorage, loadPreferences, savePreferences } from './state/preferences';
 import { createStore } from './state/store';
+import { createRulers } from './ui/canvas/rulers';
 import { createDock } from './ui/dock/dock';
 import { createLeftPanel } from './ui/shell/left_panel';
 import { watchReleaseGone } from './ui/release_gone';
-import { problemTexts } from './problem_text';
+import { releaseGone } from './problem_kept';
 import { prepareInspectionReader } from './inspection_reader';
 import { createProperties } from './ui/properties/properties_sections';
 import type { UiContext } from './ui/shell/context';
@@ -42,7 +43,7 @@ import { createPageFind } from './ui/canvas/page_find';
 import { createShell, type Shell } from './ui/shell/shell';
 import { mountRecoveryItem } from './ui/shell/recovery_item';
 import { unsentText } from './ui/shell/unsent_text';
-import { createCompletion } from './ui/source/completion';
+import { completionOnInput } from './ui/source/completion_loader';
 import { findBar, openReplace } from './ui/source/find_bar';
 import { sourceBlink, sourceHighlight, sourceTheme } from './ui/source/highlight';
 import { createSourcePane } from './ui/source/source_pane';
@@ -116,11 +117,13 @@ function mountShell(mounted: Shell, source: ReturnType<typeof createSourcePane>)
 // Properties' frame: its header and sections take the places of the panel's slots, and the dock
 // its own.
 function mountProperties(ui: UiContext) {
-    const frame = createProperties(ui);
+    const why = ['semantic-why', 'semantic-why-result'].map(element);
+    const frame = createProperties(ui, why);
     element('properties-header-slot').replaceWith(frame.header);
     element('properties-slot').replaceWith(frame.root);
-    // The dock stands at the foot of the Properties column.
-    element('dock-slot').replaceWith(createDock(ui).root);
+    createRulers(ui, element('document-pane'));
+    // Properties, Styles and Swatches are the right column's tabs.
+    element('dock-slot').replaceWith(createDock(ui, element('properties-body')).root);
 }
 
 // The left panel's Pages, Layers and Outline stand in its tabs. Layers' In text list loads when
@@ -228,7 +231,7 @@ function createRoot(): RootPorts {
 // The source pane's views the projection renders with: the completion list, the find bar and
 // the highlighting.
 function sourceViews(): SourceViews {
-    const completion = createCompletion({
+    const completion = completionOnInput({
         view: () => (parts.source.ready ? parts.source.view : null),
         composing: () => parts.source.composing,
         identity: () => {
@@ -240,7 +243,9 @@ function sourceViews(): SourceViews {
         query: () => parts.session.queryCommandSchema(),
     });
     return {
-        extensions: [...completion.extensions, sourceTheme, sourceBlink],
+        get extensions() {
+            return [...completion.extensions, sourceTheme, sourceBlink];
+        },
         findBar,
         openReplace,
         highlight: sourceHighlight,
@@ -293,6 +298,7 @@ function composeServices(root: RootPorts) {
                 return subject.kind === 'text' && !subject.page;
             },
             objectChosen: () => ['object', 'in-text'].includes(store.get().selection.subject.kind),
+            pageMargins: (page) => pageMargins(store.get(), page),
             inText: {
                 key: () => {
                     const { subject } = store.get().selection;
@@ -354,14 +360,18 @@ function compose(): Promise<void> {
         () => void root.commands.run('file.save'),
         () => parts.session.current && parts.recovery.checkpoint(parts.session.current),
     );
-    owners.publishing = createPublishing(ports);
+    const publishing = createPublishing(ports);
+    owners.publishing = publishing;
+    // A press in the page's text waits as the canvas's one waiting press (EDITOR_APP "A press
+    // that meets pending work").
+    parts.input.holdPresses(publishing.presses);
     return parts.session.connect();
 }
 
 /** The release gone from its host: one message offering Save and Reload. */
 function watchRelease(save: () => void, checkpoint: () => void) {
     watchReleaseGone({
-        text: problemTexts[4068]!,
+        text: releaseGone,
         save,
         checkpoint,
         mount: (bar) => document.getElementById('notice')?.after(bar),

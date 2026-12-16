@@ -20,7 +20,7 @@ format.refused.10 The selection starts or ends at a comment or line break: selec
 format.refused.11 Select whole words to format them.
 format.refused.12 This kind of text cannot be formatted here.
 format.refused.13 A format cannot start or end exactly here: select a little more or less.
-text.figure-needs-image Place a PNG, JPEG, TIFF, PDF or SVG with the image tool first, then add a figure.
+text.figure-image-path Choose a PNG, JPEG, TIFF, PDF or SVG in this project for the figure.
 text.inline-needs-image Place a PNG, JPEG, PDF or SVG with the image tool first, then show it in text.
 text.no-artwork This document has no artwork to show: an artwork is declared in Source, with \artwork.
 text.reference-none Nothing here can be referred to yet: a heading, a figure, a table or an equation can.

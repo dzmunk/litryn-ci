@@ -1733,6 +1733,8 @@ static litryn_result realize(litryn_allocator allocator,
     }
     litryn_vector_destroy(&b.typography.candidates);
     litryn_vector_destroy(&b.typography.matching);
+    litryn_vector_destroy(&b.typography.box_layers);
+    litryn_vector_destroy(&b.typography.box_order);
     litryn_vector_destroy(&b.typography.separators);
     litryn_vector_destroy(&b.typography.spanned[0]);
     litryn_vector_destroy(&b.typography.spanned[1]);

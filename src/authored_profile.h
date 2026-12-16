@@ -230,4 +230,15 @@ litryn_authored_profile_measurement litryn_authored_profile_projection_measureme
 litryn_result litryn_authored_profile_project_content(litryn_allocator, litryn_authored_handle,
                                                       const litryn_authored_profile_request *,
                                                       litryn_authored_profile_projection **);
+
+/* Whether `core` holds text a range plans in place, within it: a heading, a list or its item, a
+ * figure or its caption, a table, its row or its cell. A range never leaves such a container and
+ * its options stay untouched (litryn_edit_format_projection_scopes). */
+static inline bool litryn_authored_text_container(litryn_authored_core_form core)
+{
+    return core == LITRYN_AUTHORED_CORE_HEADING || core == LITRYN_AUTHORED_CORE_LIST ||
+           core == LITRYN_AUTHORED_CORE_ITEM || core == LITRYN_AUTHORED_CORE_FIGURE ||
+           core == LITRYN_AUTHORED_CORE_CAPTION || core == LITRYN_AUTHORED_CORE_TABLE ||
+           core == LITRYN_AUTHORED_CORE_ROW || core == LITRYN_AUTHORED_CORE_CELL;
+}
 #endif

@@ -43,7 +43,7 @@ Another paragraph.
 
 \block(align:end){\table(stroke:none){\row{Tabled | Celled}}}
 }
-\style(Body,hyphenate:true,stroke:(top:black),box-width:0.5in)
+\style(Body,hyphenate:true,stroke:(top:black),box-width:0.5in,inset:(top:2pt))
 \artwork(dot){\rectangle(x:0in,y:0in,width:0.5in,height:0.25in,fill:(r:1,g:2,b:3))}
 \style(Lead,caps:small)
 `;
@@ -65,19 +65,21 @@ try {
                     return false;
                 }
             });
-        // An opened document is authorized, or shows 'Trust and run'. The page may still show the
-        // document before it: it is waited for until Trust shows exactly while the session's
-        // document is not authorized.
-        const authorize = async () => {
-            const trustShown = () =>
-                b.evaluate(`!document.querySelector(${jsHook('scripts.trust')}).hidden`);
-            await b.wait(async () => (await state()).authorized !== (await trustShown()));
-            if (!(await state()).authorized) await click(hook('scripts.trust'));
-            await b.wait(async () => (await state()).authorized);
-        };
         const click = async (selector) => {
             await b.reveal(selector);
             await b.clickElement(selector);
+        };
+        // Examples opens the document and then authorizes it. Wait for both operations
+        // before reading its publication, even if the previous document was trusted.
+        const openExample = async (name) => {
+            const previous = (await state()).document;
+            await click(hook('file.examples'));
+            await clickExample(b, name);
+            await b.wait(async () => {
+                const s = await state();
+                return s.document !== previous && s.authorized;
+            });
+            await ready();
         };
         // Properties for text shows the caret's paragraph as read now: its reading (the text's
         // data-revision) names the page's selection, and its fields are writable. The last reading
@@ -94,6 +96,14 @@ try {
             await b.evaluate(
                 `(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.value=${JSON.stringify(String(v))};e.dispatchEvent(new Event('change',{bubbles:true}));})()`,
             );
+        };
+        // An alignment's icon, clicked once enabled likewise.
+        const align = async (v) => {
+            const icon = `${hook('paragraph.alignment')} [data-value="${v}"]`;
+            await b.wait(() =>
+                b.evaluate(`!document.querySelector(${JSON.stringify(icon)})?.disabled`),
+            );
+            await click(icon);
         };
         // A section's Enabled switch, pressed once enabled likewise.
         const flip = async (selector) => {
@@ -119,7 +129,15 @@ try {
         await b.evaluate('window.confirm=()=>true');
         await b.files(hook('file.open-input'), [file]);
         await b.wait(async () => (await state()).document === '2');
-        await authorize();
+        // The script-free fixture may already be authorized. Otherwise wait for the
+        // new document's Trust control before using it.
+        await b.wait(
+            async () =>
+                (await state()).authorized !==
+                (await b.evaluate(`!document.querySelector(${jsHook('scripts.trust')}).hidden`)),
+        );
+        if (!(await state()).authorized) await click(hook('scripts.trust'));
+        await b.wait(async () => (await state()).authorized);
         await ready();
         const first = async () => {
             const p = await b.evaluate(
@@ -214,12 +232,21 @@ try {
         // Reset removes it.
         stage = 'alignment';
         const justified = await state();
-        await choose(fieldControl('paragraph.alignment'), 5);
+        await align(5);
         await b.wait(async () => (await state()).revision !== justified.revision);
         await ready();
         assert.equal(
             (await state()).projection,
             source.replace('\\block(Body', '\\block(Body,align:full-justify'),
+        );
+        await b.wait(async () => b.evaluate(shown));
+        const beforeEnd = await state();
+        await align(6);
+        await b.wait(async () => (await state()).revision !== beforeEnd.revision);
+        await ready();
+        assert.equal(
+            (await state()).projection,
+            source.replace('\\block(Body', '\\block(Body,align:end-justify'),
         );
         await b.wait(async () => b.evaluate(shown));
         const full = await state();
@@ -269,7 +296,17 @@ try {
                 `(()=>{const e=document.querySelector(${JSON.stringify(own(name))});e.focus();e.value=${JSON.stringify(value)}})()`,
             );
             await b.key('Enter');
-            await b.wait(async () => (await state()).revision !== from.revision);
+            // Not written: what the field and the panel showed says why.
+            await b
+                .wait(async () => (await state()).revision !== from.revision)
+                .catch(async (error) => {
+                    const seen = await b.evaluate(
+                        `(()=>{const e=document.querySelector(${JSON.stringify(own(name))});return JSON.stringify({disabled:e?.disabled,focused:document.activeElement===e,value:e?.value,errors:[...document.querySelectorAll(${jsHook('paragraph.error')})].map((x)=>x.textContent).join('|'),notice:document.querySelector(${jsHook('status.notice')})?.textContent})})()`,
+                    );
+                    throw Error(`${name} typed ${value} was not written: ${seen}`, {
+                        cause: error,
+                    });
+                });
             await ready();
             await b.wait(async () => b.evaluate(shown));
         };
@@ -281,7 +318,7 @@ try {
         );
         assert.equal(await origin('font-size'), 'Written on this paragraph');
         const sized = await state();
-        await choose(own('keep-together', 'select'), 'true');
+        await choose(own('keep-together', '.kit-dropdown__trigger'), 'true');
         await b.wait(async () => (await state()).revision !== sized.revision);
         await ready();
         await b.wait(async () => b.evaluate(shown));
@@ -308,13 +345,13 @@ try {
         // A rule below and its width: the paragraph's own stroke, one Undo step each.
         await type('rule-bottom', 'black');
         await type('rule-bottom-width', '2pt');
-        // Body draws the rule above: the paragraph's stroke is a copy of Body's with the rule
-        // below, the list's own spacing followed.
+        // Body draws the rule above: the paragraph's stroke writes the rule below alone, which
+        // merges with Body's, the list's own spacing followed.
         assert.equal(
             (await state()).projection,
             source.replace(
                 '\\block(Body',
-                '\\block(Body,stroke:(top:black,bottom:(paint:black,width:2pt)),font-size:0.2in,keep-together:true,fill:white',
+                '\\block(Body,stroke:(bottom:(paint:black,width:2pt)),font-size:0.2in,keep-together:true,fill:white',
             ),
         );
         assert.equal(
@@ -329,9 +366,7 @@ try {
         await reset('rule-bottom-width');
         await b.wait(async () => (await state()).revision !== wide.revision);
         await ready();
-        assert(
-            (await state()).projection.includes('\\block(Body,stroke:(top:black,bottom:black),'),
-        );
+        assert((await state()).projection.includes('\\block(Body,stroke:(bottom:black),'));
         for (let i = 0; i < 6; i++) {
             const old = (await state()).revision;
             await click(hook('edit.undo'));
@@ -339,16 +374,48 @@ try {
             await ready();
         }
         assert.equal((await state()).projection, source);
+        // The inset by side (LANGUAGE §6): Top shows Body's side, as Body's; Left, typed, is the
+        // paragraph's own side, written alone, which merges with Body's; one Undo step.
+        stage = 'inset-sides';
+        const visible = (name) =>
+            b.evaluate(
+                `!document.querySelector(${JSON.stringify(hookKey('paragraph.field', name))}).hidden`,
+            );
+        assert(await visible('inset'));
+        assert(!(await visible('inset-top')));
+        await choose(hook('paragraph.inset-side'), 'inset-top');
+        assert(await visible('inset-top'));
+        assert(!(await visible('inset')));
+        assert.equal(
+            await b.evaluate(`document.querySelector(${JSON.stringify(own('inset-top'))}).value`),
+            '2pt',
+        );
+        assert.equal(await origin('inset-top'), 'From the style Body');
+        await choose(hook('paragraph.inset-side'), 'inset-left');
+        assert.equal(await origin('inset-left'), "Default: the document's or the engine's");
+        await type('inset-left', '3pt');
+        assert.equal(
+            (await state()).projection,
+            source.replace('\\block(Body', '\\block(Body,inset:(left:3pt)'),
+        );
+        assert.equal(await origin('inset-left'), 'Written on this paragraph');
+        assert.equal(await origin('inset-top'), 'From the style Body');
+        const sided = (await state()).revision;
+        await click(hook('edit.undo'));
+        await b.wait(async () => (await state()).revision !== sided);
+        await ready();
+        assert.equal((await state()).projection, source);
+        await choose(hook('paragraph.inset-side'), 'inset');
         // The first line's style, chosen among the named styles: one the line cannot take (Body,
         // which sets the paragraph's box) is refused, Lead is written on the paragraph.
         // Undo left the caret where its last change was: it is placed in this paragraph.
         await first();
         const plain = await state();
-        await b.reveal(own('first-line-style', 'select'));
+        await b.reveal(own('first-line-style', '.kit-dropdown__trigger'));
         await b.evaluate(
-            `document.querySelector(${JSON.stringify(own('first-line-style', 'select'))}).focus()`,
+            `document.querySelector(${JSON.stringify(own('first-line-style', '.kit-dropdown__trigger'))}).focus()`,
         );
-        await choose(own('first-line-style', 'select'), 'Body');
+        await choose(own('first-line-style', '.kit-dropdown__trigger'), 'Body');
         const paragraphRefusal = `[...document.querySelectorAll(${jsHook('paragraph.error')})].map((e)=>e.textContent).join('')`;
         await b.wait(async () =>
             /First line style Body: .*first line's style sets/.test(
@@ -358,7 +425,7 @@ try {
         assert.equal((await state()).revision, plain.revision);
         // A refused field leaves the page without its caret: it is placed again.
         await first();
-        await choose(own('first-line-style', 'select'), 'Lead');
+        await choose(own('first-line-style', '.kit-dropdown__trigger'), 'Lead');
         await b.wait(async () => (await state()).revision !== plain.revision);
         await ready();
         assert.equal(
@@ -458,7 +525,7 @@ try {
         await b.viewport(1440, 1000);
         await clickLine('item');
         let was = await state();
-        await choose(fieldControl('paragraph.alignment'), 2);
+        await align(2);
         await changed(was, source.replace('\\item{Listed', '\\item(align:center){Listed'));
         assert.equal(await origin('align'), 'Written on this paragraph');
         was = await state();
@@ -575,7 +642,7 @@ try {
         await changed(was, source, false);
         // Its Style names one of the document's styles; one that sets nothing a figure takes (its
         // counter and its wrap) is refused, saying so, and nothing changes.
-        const countedStyle = `${hookKey('paragraph.numbering-field', 'style')} select`;
+        const countedStyle = `${hookKey('paragraph.numbering-field', 'style')} .kit-dropdown__trigger`;
         const numberingRefusal = `document.querySelector(${jsHook('paragraph.numbering-error')}).textContent`;
         await clickLine('caption');
         was = await state();
@@ -592,7 +659,7 @@ try {
         // enclosing block's until the cell sets its own.
         assert.equal(await origin('align'), 'From an enclosing block');
         was = await state();
-        await choose(fieldControl('paragraph.alignment'), 2);
+        await align(2);
         const celled = source.replace('| Celled}', '| \\cell(align:center){Celled}}');
         await changed(was, celled);
         assert.equal(await origin('align'), 'Written on this paragraph');
@@ -662,10 +729,7 @@ try {
         // and committing it asks; Change for All Readers writes the value's definition, one Undo
         // step.
         stage = 'shared-value';
-        await click(hook('file.examples'));
-        await clickExample(b, 'Shared values');
-        await authorize();
-        await ready();
+        await openExample('Shared values');
         const shared = (await state()).projection;
         await openSourcePane(b);
         const lead = shared.indexOf('Two columns from') + 4;
@@ -700,7 +764,7 @@ try {
         const sizeLink = JSON.stringify(hookKey('properties.link', 'font-size'));
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector(${JSON.stringify(own('font-size'))})?.value==='16.5pt'&&!document.querySelector(${sizeLink}).hidden`,
+                `document.querySelector(${JSON.stringify(own('font-size'))})?.value==='16.5'&&!document.querySelector(${sizeLink}).hidden`,
             ),
         );
         was = await state();
@@ -763,10 +827,7 @@ try {
         assert.equal((await state()).projection, shared, 'a string where a length belongs');
         await closeSourcePane(b);
         stage = 'bundled-typography';
-        await click(hook('file.examples'));
-        await clickExample(b, 'Paragraph typography');
-        await authorize();
-        await ready();
+        await openExample('Paragraph typography');
         await first();
         for (const [width, height] of [
             [1440, 1000],

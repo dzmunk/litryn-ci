@@ -1,11 +1,13 @@
 /* Commands on the document's objects: pages, frames, threads, graphics, images, free objects and
  * objects in text, tables, figures, values, fonts and the page tree. */
+#include "authored_edit.h"
 #include "document_config.h"
 #include "editor_session_internal.h"
 #include "library.h"
 #include "litryn/vector.h"
 #include "preview_policy.h"
 #include "table_edit.h"
+#include "utf8.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -385,6 +387,72 @@ litryn_result litryn_editor_session_margin_text_command(litryn_editor_session *s
     return r;
 }
 
+/* Text typed on a page whose header or footer shows none or nothing (EDITING "Headers and footers
+ * on the page"): written as typing writes it into the value that page shows, one source edit and
+ * one Undo step, and the caret after it in that page's copy. */
+litryn_result litryn_editor_session_margin_typed_command(litryn_editor_session *s,
+                                                         const litryn_editor_command *c,
+                                                         litryn_live_update *out)
+{
+    const unsigned char *typed = c->text;
+    litryn_utf8_decoder decoder = {.valid = true};
+    for (size_t i = 0; typed && i < c->length && decoder.valid; ++i)
+    {
+        decoder.valid = typed[i] && typed[i] != '\r' && typed[i] != '\n';
+        (void)litryn_utf8_decode_byte(&decoder, typed[i]);
+    }
+    size_t width = 0;
+    if (!typed || !c->length || c->furniture_field > 1 || !decoder.valid || decoder.need ||
+        !litryn_authored_edit_encode_typed(NULL, &width, typed, c->length, false, false, false))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_publishing_report report = {0};
+    litryn_result r = litryn_editor_session_publishing(s, c->revision, &report);
+    litryn_publishing_view view;
+    if (r == LITRYN_OK)
+    {
+        r = report.outcome == LITRYN_PUBLISHING_READY ? litryn_publishing_get(report.result, &view)
+                                                      : LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    /* Room for the text as written, and for the value and the declaration it stands in. */
+    litryn_spelling spelled, room;
+    litryn_spelling_init(&spelled, s->allocator);
+    litryn_spelling_init(&room, s->allocator);
+    char *text = NULL;
+    r = r == LITRYN_OK ? litryn_spelling_extend(&spelled, width, &text) : r;
+    size_t written = 0;
+    if (r == LITRYN_OK)
+    {
+        (void)litryn_authored_edit_encode_typed((unsigned char *)text, &written, typed, c->length,
+                                                false, false, false);
+    }
+    char *bytes = NULL;
+    size_t capacity = 0;
+    r = r == LITRYN_OK ? litryn_editor_session_edit_room(&room, width, 256, &bytes, &capacity) : r;
+    litryn_source_edit edit = {0};
+    size_t at = SIZE_MAX;
+    if (r == LITRYN_OK)
+    {
+        r = litryn_publishing_margin_text_typed(
+            report.result, litryn_live_source(s->live), view.source_id, c->revision, c->from,
+            c->furniture_field, text, width, bytes, capacity, &edit, &at);
+    }
+    litryn_publishing_report_destroy(&report);
+    if (r == LITRYN_OK)
+    {
+        const litryn_live_state state = litryn_live_get(s->live);
+        r = litryn_live_apply_structural(s->live, state.epoch, c->revision, &edit, 1, out);
+    }
+    if (r == LITRYN_OK && out->committed)
+    {
+        litryn_live_typed_caret(s->live, out->revision, at, c->from);
+    }
+    litryn_spelling_destroy(&room);
+    litryn_spelling_destroy(&spelled);
+    return r;
+}
+
 /* A running head or the page count at the end of an artwork frame's text: one source edit, one
  * Undo step. */
 litryn_result litryn_editor_session_decoration_field_command(litryn_editor_session *s,
@@ -594,7 +662,8 @@ litryn_result litryn_editor_session_graphic_line_command(litryn_editor_session *
 }
 
 /* One option of a box's own paint or corners (LANGUAGE §5): one transaction, one Undo step; a
- * fill naming no paint is refused with its problem in *problem. */
+ * fill naming no paint is refused with its problem in *problem. An empty value takes the box's own
+ * part away (litryn_publishing_box_edit); the frame's other options need one. */
 litryn_result litryn_editor_session_box_edit_command(litryn_editor_session *s,
                                                      const litryn_editor_command *c,
                                                      litryn_live_update *out, unsigned *problem)
@@ -607,7 +676,9 @@ litryn_result litryn_editor_session_box_edit_command(litryn_editor_session *s,
         r = report.outcome == LITRYN_PUBLISHING_READY ? litryn_publishing_get(report.result, &view)
                                                       : LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if (r == LITRYN_OK && !c->length)
+    if (r == LITRYN_OK && !c->length &&
+        ((c->furniture_field >= 12 && c->furniture_field <= 15) || c->furniture_field == 30 ||
+         c->furniture_field == 31))
     {
         r = LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -623,6 +694,7 @@ litryn_result litryn_editor_session_box_edit_command(litryn_editor_session *s,
             ? litryn_editor_session_edit_room(&room, 4 * c->length, 1024, &bytes, &capacity)
             : r;
     litryn_publishing_graphic_plan plan = {0};
+    litryn_vector planned = {0};
     if (r == LITRYN_OK && (c->furniture_field == 30 || c->furniture_field == 31))
     {
         /* A frame's vertical-align or first-baseline. */
@@ -637,6 +709,44 @@ litryn_result litryn_editor_session_box_edit_command(litryn_editor_session *s,
             report.result, litryn_live_source(s->live), view.source_id, c->revision, c->style,
             c->furniture_field - 13, value.bytes, bytes, capacity, plan.edits, &plan.count);
     }
+    else if (r == LITRYN_OK && c->furniture_field >= 41)
+    {
+        /* Side k of a style's box inset, 41 + k (litryn_options_edge_side): a length in points or
+         * `0`, written `0pt`; empty, the style's own side taken away. */
+        const char *name = NULL;
+        const litryn_publishing_style *style = NULL;
+        for (size_t i = 0; i < view.style_count && !style; ++i)
+        {
+            style = !strcmp(view.styles[i].id, c->style) ? &view.styles[i] : NULL;
+        }
+        litryn_spelling spelled;
+        litryn_spelling_init(&spelled, s->allocator);
+        litryn_vector record = {0};
+        litryn_option_change change = {0};
+        r = !style || style->library || style->whole.source_entry ||
+                    !litryn_authored_handle_is_valid(style->call) || c->furniture_field > 44
+                ? LITRYN_ERROR_INVALID_ARGUMENT
+                : litryn_publishing_box_spelling(report.result, 2, value.bytes, &name, &spelled);
+        r = r == LITRYN_OK ? litryn_vector_init(&record, s->allocator, 1, 1) : r;
+        r = r == LITRYN_OK ? litryn_vector_init(&planned, s->allocator, 1, 1) : r;
+        r = r == LITRYN_OK ? litryn_options_edge_side(litryn_live_source(s->live), view.source_id,
+                                                      c->revision, litryn_live_authored(s->live),
+                                                      style->call, name, c->furniture_field - 41,
+                                                      c->length ? spelled.bytes : NULL,
+                                                      c->compact_source, &record, &change)
+                           : r;
+        litryn_source_edit edit = {0};
+        r = r == LITRYN_OK && change.name
+                ? litryn_options_plan(s->allocator, litryn_live_source(s->live), view.source_id,
+                                      c->revision, litryn_live_authored(s->live), style->call, NULL,
+                                      &change, 1, &planned, &edit)
+                : r;
+        /* Its bytes in `planned`, kept until it is applied. */
+        plan.edits[0] = edit;
+        plan.count = r == LITRYN_OK && (edit.delete_length || edit.insert_length);
+        litryn_vector_destroy(&record);
+        litryn_spelling_destroy(&spelled);
+    }
     else if (r == LITRYN_OK && c->furniture_field == 12)
     {
         /* A frame's shape (LANGUAGE §5): rectangle, ellipse or a declared outline's name. */
@@ -647,9 +757,10 @@ litryn_result litryn_editor_session_box_edit_command(litryn_editor_session *s,
     else if (r == LITRYN_OK)
     {
         r = litryn_publishing_box_edit(report.result, litryn_live_source(s->live), view.source_id,
-                                       c->revision, c->style, c->furniture_field, value.bytes,
-                                       bytes, capacity, &plan, c->compact_source);
-        if (r != LITRYN_OK)
+                                       c->revision, c->style, c->furniture_field,
+                                       c->length ? value.bytes : "", bytes, capacity, &plan,
+                                       c->compact_source);
+        if (r != LITRYN_OK && c->length)
         {
             *problem = litryn_editor_session_fill_problem(report.result, c->furniture_field == 0,
                                                           value.bytes);
@@ -662,6 +773,7 @@ litryn_result litryn_editor_session_box_edit_command(litryn_editor_session *s,
         r = litryn_live_apply_structural(s->live, state.epoch, c->revision, plan.edits, plan.count,
                                          out);
     }
+    litryn_vector_destroy(&planned);
     litryn_spelling_destroy(&room);
     litryn_spelling_destroy(&value);
     return r;

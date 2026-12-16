@@ -916,6 +916,14 @@ void litryn_story_store_mark_release(litryn_story_store *store, litryn_story_sto
 /* Where each `\\page-number` the story's own text read was set: its generated text's first
  * logical byte, found by its context's owner, the reading invocation, in a local display line. One
  * not set (overset) records no line, and its key is in no table. */
+/* The page a repeated text's story is set on; SIZE_MAX for a source story. */
+static size_t story_page(const litryn_publishing_view *graph, size_t story)
+{
+    const size_t instance = graph->stories[story].instance;
+    return instance && instance <= graph->instance_count ? graph->instances[instance - 1].page
+                                                         : SIZE_MAX;
+}
+
 static litryn_result place_fields(const litryn_vector *reads,
                                   const litryn_authored_result *authored,
                                   const litryn_text_itemization_view *items,
@@ -1378,6 +1386,7 @@ static litryn_result produce(litryn_native_publication *p,
                                            .shift = (litryn_i64)declared - (litryn_i64)kept->start};
                 ++kept->references;
                 owned.declaration = graph->stories[i].declaration;
+                owned.page = story_page(graph, i);
                 litryn_result appended =
                     litryn_held_text_copy(&p->names, graph->stories[i].id, &owned.id);
                 if (appended == LITRYN_OK)
@@ -1656,7 +1665,8 @@ static litryn_result produce(litryn_native_publication *p,
         }
         if (r == LITRYN_OK)
         {
-            publication_child owned = {.declaration = graph->stories[i].declaration};
+            publication_child owned = {.declaration = graph->stories[i].declaration,
+                                       .page = story_page(graph, i)};
             r = litryn_held_text_copy(&p->names, graph->stories[i].id, &owned.id);
             if (r == LITRYN_OK && made)
             {
@@ -2169,6 +2179,13 @@ litryn_result litryn_native_publication_story_current(litryn_native_publication 
     c->retained = false;
     c->shift = 0;
     return LITRYN_OK;
+}
+
+size_t litryn_native_publication_story_page(const litryn_native_publication *p, size_t story)
+{
+    return p && story < p->children.length
+               ? ((const publication_child *)p->children.data)[story].page
+               : SIZE_MAX;
 }
 
 bool litryn_native_publication_story_holds(const litryn_native_publication *p, size_t story,

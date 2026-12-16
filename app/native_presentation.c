@@ -6645,20 +6645,19 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                                               .was_count = edit.was_count,
                                               .logical = edit.logical};
             }
+            /* Repeated text is read-only, but for the header or footer a page shows written at
+             * its option (EDITING "Headers and footers on the page"). */
+            const bool repeated = policy->publishing && model.stories[policy->story].instance &&
+                                  !litryn_publishing_margin_text_written(&model, policy->story);
+            const bool own = !book && !repeated && policy->direct_story;
             s = litryn_visual_targets_create(
                 a, litryn_render_frame_semantics(p.frame), source, syntax, authored, limits.targets,
                 (litryn_visual_admission){
-                    .kind = book || (policy->publishing && model.stories[policy->story].instance)
-                                ? LITRYN_VISUAL_ADMIT_READ_ONLY
+                    .kind = book || repeated       ? LITRYN_VISUAL_ADMIT_READ_ONLY
                             : policy->direct_story ? LITRYN_VISUAL_ADMIT_STORY
                                                    : LITRYN_VISUAL_ADMIT_FORWARDED,
-                    .publishing =
-                        !book && policy->direct_story && !model.stories[policy->story].instance
-                            ? policy->publishing
-                            : NULL,
-                    .story = !book && policy->direct_story && !model.stories[policy->story].instance
-                                 ? policy->story
-                                 : 0,
+                    .publishing = own ? policy->publishing : NULL,
+                    .story = own ? policy->story : 0,
                     .previous = policy->previous ? &policy->previous->answers : NULL,
                     .answers = &p.answers,
                     .lineage = policy->authored_lineage,

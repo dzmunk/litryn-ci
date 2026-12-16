@@ -124,6 +124,9 @@ litryn_result litryn_editor_session_page_numbering_command(litryn_editor_session
 litryn_result litryn_editor_session_margin_text_command(litryn_editor_session *s,
                                                         const litryn_editor_command *c,
                                                         litryn_live_update *out);
+litryn_result litryn_editor_session_margin_typed_command(litryn_editor_session *s,
+                                                         const litryn_editor_command *c,
+                                                         litryn_live_update *out);
 
 litryn_result litryn_editor_session_decoration_field_command(litryn_editor_session *s,
                                                              const litryn_editor_command *c,
@@ -140,6 +143,11 @@ litryn_result litryn_editor_session_graphic_paint_command(litryn_editor_session 
 litryn_result litryn_editor_session_graphic_line_command(litryn_editor_session *s,
                                                          const litryn_editor_command *c,
                                                          litryn_live_update *out);
+
+/* How many options a paragraph change of kind `what` names by number (litryn_editor_command's
+ * frame_fields 3 a box's, 4 a list's, 5 a numbered element's, 6 its kind's counter), 0 for any
+ * other kind. */
+unsigned litryn_editor_session_paragraph_options(unsigned what);
 
 unsigned litryn_editor_session_fill_problem(const litryn_publishing *p, bool fill,
                                             const char *value);

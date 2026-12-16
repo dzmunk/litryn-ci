@@ -1,6 +1,7 @@
 // The selection a format command applies to, on the page or in the source, and its format
 // states: Strong, Emphasis, Strike and Underline read from the worker for the shell's format
 // buttons.
+import { WRAPPERS } from '../../host/protocol_constants.mjs';
 import { MESSAGES } from '../messages/catalogue';
 import type { FormatInfo } from '../protocol';
 import { type MessageKey, say, shown } from '../messages/say';
@@ -63,7 +64,9 @@ const fact = (f: FormatInfo): FormatFact => {
 };
 
 /** The wrappers the shell's format buttons show: Strong, Emphasis, Strike and Underline. */
-const WRAPPERS = [0, 1, 2, 5] as const;
+const SHOWN = (['strong', 'emphasis', 'strike', 'underline'] as const).map((name) =>
+    WRAPPERS.indexOf(name),
+);
 
 /** The state of one wrapper at the selection, as the worker answers it: at a caret, of the text
  * typed there next, the formats turned there included. Null when it refuses. */
@@ -89,7 +92,7 @@ export async function readFormat(v: VisualInput, wrapper: number) {
 /** The states of each wrapper by its number, or null once the selection has moved on. */
 async function readFormats(v: VisualInput, key: string) {
     const values: FormatInfo[] = [];
-    for (const wrapper of WRAPPERS) {
+    for (const wrapper of SHOWN) {
         if (key !== selectionKey(v)) return null;
         values[wrapper] = await readFormat(v, wrapper);
     }
@@ -99,7 +102,7 @@ async function readFormats(v: VisualInput, key: string) {
 /** Shows the states read, or turned, at the selection. */
 function showRead(v: VisualInput) {
     const { state, deps } = v;
-    const [strong, emphasis, strike, underline] = WRAPPERS.map((w) => fact(state.formats[w]!));
+    const [strong, emphasis, strike, underline] = SHOWN.map((w) => fact(state.formats[w]!));
     deps.showFormats(
         {
             state: 'ready',
@@ -113,8 +116,8 @@ function showRead(v: VisualInput) {
     );
 }
 
-const SUPERSCRIPT = 3,
-    SUBSCRIPT = 4;
+const SUPERSCRIPT = WRAPPERS.indexOf('superscript'),
+    SUBSCRIPT = WRAPPERS.indexOf('subscript');
 
 /** Turns `wrapper`, whose state was read as `shown`, on or off for the text typed next, and
  * whether the selection is the page's caret, where it can be turned. A script takes the other

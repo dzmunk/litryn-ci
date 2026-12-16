@@ -7,7 +7,8 @@
 // session refuses one giving a kind the field does not take.
 import { say } from '../messages/say';
 import type { ParagraphBoxField, PublishingChange } from '../protocol';
-import { BOX_REMOVAL, styleChange, styleReset } from './style_change';
+import { styleChange, styleField, styleReset } from './style_change';
+import { INSET_SIDES } from './stroke_parts';
 import type { StyleField } from './style_fields';
 import { bindsValues } from './value_reads';
 
@@ -25,9 +26,16 @@ const LINE_PARTS = new Set([
     'rule-bottom',
     'rule-bottom-width',
 ]);
-/** The box options a paragraph writes itself: its fill, corner, inset and width, removed by an
- * empty value, and its lines' parts. */
-const PARAGRAPH_BOX = new Set(['fill', 'corner', 'inset', 'box-width', ...LINE_PARTS]);
+/** The box options a paragraph writes itself: its fill, corner, inset (whole or by side) and
+ * width, removed by an empty value, and its lines' parts. */
+const PARAGRAPH_BOX = new Set([
+    'fill',
+    'corner',
+    'inset',
+    ...Object.keys(INSET_SIDES),
+    'box-width',
+    ...LINE_PARTS,
+]);
 
 /** Whether Properties for text writes `field` on the paragraph through the operation. */
 export const paragraphWrites = (field: StyleField) =>
@@ -68,15 +76,22 @@ export function paragraphSet(
 }
 
 /** What resetting `field` removes from the paragraph, or why it cannot: a box option's empty
- * value removes it. */
-export const paragraphReset = (field: StyleField): FieldSet | string =>
+ * value takes the paragraph's own part away, a line's paint or width alone. */
+const paragraphReset = (field: StyleField): FieldSet | string =>
     !paragraphWrites(field)
         ? say('edits.paragraph-style-only')
         : field.target === 'box'
-          ? {
-                box: {
-                    field: field.name as ParagraphBoxField,
-                    value: LINE_PARTS.has(field.name) ? BOX_REMOVAL[field.name]! : '',
-                },
-            }
+          ? { box: { field: field.name as ParagraphBoxField, value: '' } }
           : asSet(styleReset('', field));
+
+/** Resolve the setting by its native name. Reset is distinct from an empty field. */
+export function paragraphSetting(
+    name: string,
+    reset: boolean,
+    value: string,
+    values: ReadonlySet<string>,
+) {
+    const field = styleField(name);
+    if (!field) return say('paragraph.not-a-setting', { field: name });
+    return reset ? paragraphReset(field) : paragraphSet(field, value, values);
+}

@@ -57,15 +57,17 @@ export const ALLOWED = {
     legacy: '*',
     testing: '*',
     test: '*',
-    wire: ['package'],
+    wire: ['names', 'package'],
     // The message catalogue and its reader: every layer that shows a message reads it.
     messages: [],
     state: [],
-    edits: ['messages', 'package'],
-    core: ['edits', 'state', 'wire', 'messages', 'package'],
-    commands: ['core', 'edits', 'state', 'messages'],
+    // `names`: the engine's names the protocol generator writes (host/protocol_constants.mjs),
+    // data importing nothing, read where a choice is numbered as the engine numbers it.
+    edits: ['messages', 'names', 'package'],
+    core: ['edits', 'state', 'wire', 'names', 'messages', 'package'],
+    commands: ['core', 'edits', 'state', 'names', 'messages'],
     kit: [],
-    ui: ['kit', 'commands', 'state', 'edits', 'messages', 'package'],
+    ui: ['kit', 'commands', 'state', 'edits', 'names', 'messages', 'package'],
 };
 const LOOKUPS = new Set([
     'getElementById',
@@ -142,6 +144,8 @@ async function importGraph(src, files) {
                 '.ttf',
                 '.ttc',
                 '.woff2',
+                // A native test's fixture a unit test compares with (tests/fixtures).
+                '.inc',
             ].map((extension) => [extension, 'empty']),
         ),
     });
@@ -204,9 +208,11 @@ function layerViolations(file, edges) {
         // The host's codecs the app shares (apps/editor/host: the project archive) are wire.
         const target = edge.package
             ? 'package'
-            : edge.file.startsWith('../host/')
-              ? 'wire'
-              : layerOf(edge.file);
+            : edge.file === '../host/protocol_constants.mjs'
+              ? 'names'
+              : edge.file.startsWith('../host/')
+                ? 'wire'
+                : layerOf(edge.file);
         if (target === layer || allowed.includes(target)) continue;
         // A stylesheet a component imports is its own; the checker reads stylesheets apart.
         if (edge.file?.endsWith('.css') && (layer === 'ui' || layer === 'kit')) continue;
@@ -317,7 +323,9 @@ function measureStyle(file, text) {
     }
     if (file.startsWith('ui/') && base !== 'base.css' && base !== 'tokens.css') {
         // A kit control's classes are its name after `kit-` (`.kit-button`, `.kit-button--quiet`).
-        const name = base.replace(/\.css$/, '').replaceAll('_', '-');
+        // A component's sheet for what only lazily loaded parts show, `<component>.<part>.css`,
+        // styles the component's classes.
+        const name = base.replace(/(\.[a-z_]+)?\.css$/, '').replaceAll('_', '-');
         const prefix = file.startsWith('ui/kit/') ? 'kit-' + name : name;
         const selectors = body.replace(/\{[^{}]*\}/g, '{}');
         counts.selectors = [...selectors.matchAll(/\.([a-zA-Z][\w-]*)/g)].filter(

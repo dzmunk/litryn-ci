@@ -369,10 +369,14 @@ static bool write_publishing(const litryn_publishing_report *graph,
          * inserted. */
         /* Its side, what a break made of it, and (bits 16 and 17) whether it is a page of a
          * spread and the first one (LANGUAGE §7). */
+        /* Bits 24 to 27 and 28 to 31 the header and the footer it shows
+         * (litryn_publishing_margin_shown). */
         encode(record + 64, 8,
                (litryn_u64)page->side | (litryn_u64)page->opening << 8 |
                    (page->in_spread ? 1u << 16 : 0u) |
-                   (page->in_spread && page->spread.length ? 1u << 17 : 0u));
+                   (page->in_spread && page->spread.length ? 1u << 17 : 0u) |
+                   (litryn_u64)litryn_publishing_margin_shown(view, i, 0) << 24 |
+                   (litryn_u64)litryn_publishing_margin_shown(view, i, 1) << 28);
         quantity(record + 72, page->bleed[0]);
         encode(record + 96, 8, page->sequence == SIZE_MAX ? UINT64_MAX : page->sequence);
         encode(record + 104, 8, page->occurrence);
@@ -388,6 +392,11 @@ static bool write_publishing(const litryn_publishing_report *graph,
         for (size_t k = 0; k < 4; ++k)
         {
             quantity(record + 200 + k * 24, page->slug[k]);
+        }
+        /* Its margins, top to left, each from the trim on its side (LANGUAGE §7). */
+        for (size_t k = 0; k < 4; ++k)
+        {
+            quantity(record + 296 + k * 24, page->margins[k]);
         }
         if (!write(user, record, LITRYN_APP_RECORD_PUBLISHING_PAGE))
         {
@@ -686,6 +695,31 @@ static bool write_publishing(const litryn_publishing_report *graph,
         encode(record + 248, 8,
                (litryn_u64)g->ink.value[0] << 48 | (litryn_u64)g->ink.value[1] << 32 |
                    (litryn_u64)g->ink.value[2] << 16 | g->ink.value[3]);
+        /* Its paints as its fields show them: at 256 the one `rgb` holds, a fill's or a line's
+         * stroke's, at 264 any other shape's stroke's, each as a frame's below (0 none, 1
+         * painted but not by a name, 2 the built-in black, the default line's too); at 272 that
+         * stroke's colour in bits 0 to 23, then whether the shape itself writes the paint at 256
+         * (bit 24), the stroke's (25) and its width (26), the rest being what it comes to. */
+        const bool styled_stroke = (g->styled_options & LITRYN_PUBLISHING_STYLED_STROKE) != 0;
+        const bool stroke_written = !g->edges && (stroke->named || stroke->parts[0].length ||
+                                                  (!parts && g->stroke_value.length));
+        const size_t stroke_paint = !(g->paints & LITRYN_PUBLISHING_STROKED) ? 0u
+                                    : g->edges                               ? 1u
+                                    : !stroke_written && !styled_stroke      ? 2u
+                                                                             : g->stroke_name + 1;
+        const bool outlined = !line && stroke_paint && !g->edges;
+        encode(record + 256, 8,
+               line                                      ? stroke_paint
+               : !(g->paints & LITRYN_PUBLISHING_FILLED) ? 0u
+                                                         : g->fill_name + 1);
+        encode(record + 264, 8, line ? 0u : stroke_paint);
+        encode(record + 272, 8,
+               (outlined
+                    ? (litryn_u64)g->stroke_rgb[0] << 16 | g->stroke_rgb[1] << 8 | g->stroke_rgb[2]
+                    : 0u) |
+                   (litryn_u64)(line ? stroke_written : g->color_value.length != 0) << 24 |
+                   (litryn_u64)(!line && stroke_written) << 25 |
+                   (litryn_u64)(stroke->named || g->origins[4].length) << 26);
         if (!write(user, record, LITRYN_APP_RECORD_PUBLISHING_GRAPHIC))
         {
             return false;
@@ -1007,8 +1041,10 @@ static bool write_publishing(const litryn_publishing_report *graph,
         if (box)
         {
             /* Its corners: top-left at 608, then top-right, bottom-right and
-             * bottom-left from 832, 24 bytes each, when a corner is written; at 904, what it
-             * takes from its object style: bit 0 its fill, 1 its stroke, 2 its corner. */
+             * bottom-left from 832, 24 bytes each, when a corner is written; at 904, each part
+             * it takes from its object style (LITRYN_PUBLISHING_STYLED_PART_*): bit 0 its fill,
+             * 1 and 2 its stroke's paint and width, 3 + k and 7 + k edge k's paint and width,
+             * 11 + k corner k's radius. */
             const litryn_publishing_corner *corner = &box_parts.corner->corner;
             encode(record + 600, 8, corner->form);
             if (corner->form)
@@ -1019,7 +1055,7 @@ static bool write_publishing(const litryn_publishing_report *graph,
                     quantity(record + 832 + 24 * (k - 1), corner->radius[k]);
                 }
             }
-            encode(record + 904, 8, box->styled_options);
+            encode(record + 904, 8, box->styled_parts);
         }
         if (box && box->edges && box->edges <= view->box_edge_count)
         {

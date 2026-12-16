@@ -2280,9 +2280,15 @@ litryn_result litryn_publish_frame_id(collector *c, litryn_authored_handle subje
  * that is resolved. */
 litryn_result litryn_publish_frame_paint(collector *c, litryn_authored_handle h,
                                          const litryn_authored_handle given[3],
-                                         const size_t library[3], size_t node, size_t *out)
+                                         const size_t library[3],
+                                         const litryn_publish_object_stack *stack, size_t stroke,
+                                         size_t node, size_t *out, bool *merged)
 {
     *out = 0;
+    if (merged)
+    {
+        *merged = false;
+    }
     if (!litryn_authored_handle_is_valid(given[0]) && !litryn_authored_handle_is_valid(given[1]) &&
         !litryn_authored_handle_is_valid(given[2]) &&
         (!library || !(library[0] | library[1] | library[2])))
@@ -2313,6 +2319,11 @@ litryn_result litryn_publish_frame_paint(collector *c, litryn_authored_handle h,
     if (library)
     {
         TRY(litryn_publish_library_paint(c, h, library, true, &g, &parts));
+    }
+    if (stack)
+    {
+        TRY(litryn_publish_paint_under(c, stack, stroke, stroke + 1, BOX_LINE, false, true, &g,
+                                       &parts, merged));
     }
     TRY(litryn_publish_declaration_origins(c, h, &g.whole, &g.declaration));
     TRY(litryn_publish_part_rows(c->model, &parts, &g));
@@ -2447,7 +2458,9 @@ litryn_result litryn_publish_furniture_record(collector *c, litryn_authored_hand
     TRY(litryn_publish_fields(c, h, names, 21, 0, v));
     litryn_u64 styled = 0;
     size_t library[3], objects[21];
-    TRY(litryn_publish_object_style(c, h, "frame", names, 21, 6, v, &styled, library, objects));
+    litryn_publish_object_stack stack;
+    TRY(litryn_publish_object_style(c, h, "frame", names, 21, 6, v, &styled, library, objects,
+                                    &stack));
     /* An artwork's frame is composed afresh for each place it is used: it is not auto-sized, so
      * `grow` and an omitted width or height refuse. */
     if (litryn_authored_handle_is_valid(v[18]))
@@ -2539,8 +2552,10 @@ litryn_result litryn_publish_furniture_record(collector *c, litryn_authored_hand
         TRY(litryn_publish_qualified_symbol(c, v[19], &style));
     }
     /* Its node is the next one: its text is read before its row is added. */
-    TRY(litryn_publish_frame_paint(c, h, v + 8, library, c->model->nodes.length, &item.paint_box));
-    if (styled && item.paint_box)
+    bool merged = false;
+    TRY(litryn_publish_frame_paint(c, h, v + 8, library, &stack, 9, c->model->nodes.length,
+                                   &item.paint_box, &merged));
+    if ((styled || merged) && item.paint_box)
     {
         /* What its style gives is the style's: an editor writes the frame's own option. */
         TRY(litryn_publish_unstyle_graphic(
@@ -3925,21 +3940,12 @@ static litryn_result sequence_geometry(collector *c, const litryn_publishing_seq
                : refuse(c, LITRYN_PUBLISHING_GEOMETRY, LITRYN_PUBLISHING_HINT_OBJECT_BOX);
 }
 
-/* A named paper (LANGUAGE §7), exact: a millimetre is 5/127 inch, so 210mm is 1050/127. */
+/* A named paper (LANGUAGE §7), exact (named_papers). */
 static bool named_paper(const char *name, litryn_quantity_length *width,
                         litryn_quantity_length *height)
 {
-    /* Reduced fractions of an inch, as exact quantities require. */
-    static const struct
-    {
-        const char *name;
-        unsigned long long w, wd, h, hd;
-    } papers[] = {{"a3", 1485, 127, 2100, 127}, {"a4", 1050, 127, 1485, 127},
-                  {"a5", 740, 127, 1050, 127},  {"a6", 525, 127, 740, 127},
-                  {"b5", 880, 127, 1250, 127},  {"letter", 17, 2, 11, 1},
-                  {"legal", 17, 2, 14, 1},      {"tabloid", 11, 1, 17, 1}};
-
-    for (size_t i = 0; i < sizeof(papers) / sizeof(*papers); ++i)
+    const struct named_paper *papers = named_papers;
+    for (size_t i = 0; i < NAMED_PAPERS; ++i)
     {
         if (!strcmp(name, papers[i].name))
         {
