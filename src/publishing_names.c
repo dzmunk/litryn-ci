@@ -2413,6 +2413,16 @@ static litryn_result figure_site_collect(collector *c, litryn_authored_handle h)
             TRY(figure_group_drawn(c, body, 0, &drawn));
             if (litryn_authored_handle_is_valid(drawn))
             {
+                /* It stands in the group's line or figure, drawn as an artwork only by
+                 * construction: its own wrap wraps nothing (3120), as the group's would not
+                 * (3308, 3351). */
+                litryn_authored_origin wrap;
+                litryn_authored_origin binding;
+                TRY(litryn_publish_field_binding(c, drawn, "wrap", &wrap, &binding));
+                if (binding.length)
+                {
+                    return hinted(c, wrap, LITRYN_PUBLISHING_HINT_WRAP_OBJECT);
+                }
                 TRY(litryn_vector_append(&c->drawn_sites, &drawn, 1));
             }
         }

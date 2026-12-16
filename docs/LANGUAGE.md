@@ -556,6 +556,7 @@ where no wrap meets a moved line, where it was set or where it moves to.
 | A wrap of a geometry (not implemented) | 3121 | <!-- refused 3121: \page(p, width: 4in, height: 4in){\rectangle(x: 0in, y: 0in, width: 1in, height: 1in, wrap: \ellipse(width: 1in, height: 1in))} --> |
 | `wrap: outline` it cannot follow (not implemented) | 3158 | a PDF's or SVG's drawing, a line, an artwork's use, a decoration, an object written in text, under or holding a clip or a mask, inside an artwork <!-- refused 3158: \page(p, width: 4in, height: 4in){\line(x: 0in, y: 0in, to: (x: 1in, y: 1in), wrap: outline)} --> |
 | A wrap on an object in its line | 3308 | |
+| A wrap on a shape that a group in its line or a figure holds | 3120 | at the wrap |
 | A wrap on a figure or a table | 3351 | |
 | A wrapping object last in its text | 3352 | it stands in |
 | A wrap not settled (warning) | 4061 | after four passes, at the first wrap whose box moved |
@@ -3257,7 +3258,7 @@ rows, rules, caption and repeated rows move together with their glyphs, carets a
 figure's shape or group takes no `x` or `y` of its own.
 
 **Wraps.** An object anchored off its line takes the wrap options ([Text wrap](#text-wrap)); an
-object in its line, a figure and a table take none.
+object in its line, a figure and a table take none, nor does a shape that a group there holds.
 
 **Shapes, visual calls and uses in text.** A drawn shape written in text, as a figure's picture or
 in a `\group` there, is drawn as an `\artwork` holding that shape alone and used in its place, at
@@ -3285,7 +3286,7 @@ Each is refused where written, at the option or value unless the table says othe
 | An anchor that places nothing | 3303 | a word its object does not take (`inline` or `free` on a figure; anything but `above` on a table) |
 | A page position in text | 3304 | `area` or `layer` on an anchored object, `x` or `y` on a figure's drawn shape; on a figure's group or image they are unknown options |
 | A block out of its site | 3320 | an object anchored off its line inside a formatting command |
-| A wrap where none stands | 3308, 3351 | on an object in its line, a figure or a table: [Text wrap](#text-wrap) lists every wrap refusal |
+| A wrap where none stands | 3120, 3308, 3351 | on an object in its line or a shape a group there holds, a figure or a table: [Text wrap](#text-wrap) lists every wrap refusal |
 | At a column's edge from a note | 3305 | `top` or `bottom` written in a footnote: set at its anchor line |
 | **Not implemented**: at a column's edge from a cell | 3419 | <!-- refused 3419: \paginate(a){\table{\row{\cell{a\n\n\rectangle(width: 1in, height: 1in, fill: black, anchor: top)\n\nb} \| c}}} --> `top` or `bottom` written in a table's cell: set at its anchor line |
 | **Not implemented**: top or bottom here | 3096 | <!-- refused 3096: \paginate(a){x\footnote{n}\n\n\rectangle(width: 1in, height: 1in, fill: black, anchor: top)\n\ny} --> in text with footnotes, a table's header or footer rows, split or spanning paragraphs or the baseline grid, or in balanced columns: at the object, set at its anchor line |

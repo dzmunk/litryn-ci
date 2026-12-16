@@ -862,6 +862,16 @@ static bool notes(void)
                        "height:3in)}\n\\story(s,through:[a]){A.\n\n\\figure(anchor:top,"
                        "wrap:jump){\\tag}\n\nB.}\n",
                        3351, "jump"));
+    /* What a group in a line or a figure holds stands there with it: its own wrap is 3120. */
+    CHECK(refused_with("\\page(p,width:4in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:3in,"
+                       "height:3in)}\n\\story(s,through:[a]){A \\group(width:1in,height:1in)"
+                       "{\\rectangle(width:0.5in,height:0.5in,wrap:bounds)} B.}\n",
+                       3120, "bounds"));
+    CHECK(refused_with("\\page(p,width:4in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:3in,"
+                       "height:3in)}\n\\story(s,through:[a]){\\figure{\\group(width:1in,"
+                       "height:1in){\\ellipse(width:0.5in,height:0.5in,wrap:jump)}\n"
+                       "\\caption{C}}}\n",
+                       3120, "jump"));
 #define WRAP_LAST \
     "\\artwork(tag){\\rectangle(x:0in,y:0in,width:1in,height:1in)}\n" \
     "\\page(p,width:4in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:3in,height:3in)}\n" \

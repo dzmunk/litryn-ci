@@ -168,7 +168,6 @@ Objects anchored in text, text wrap, shaped, aligned, growing and path frames, t
 ### Open defects
 
 - After a bottom block first in its column, its anchor paragraph keeps its space-before below the column's top.
-- Problem 3120 (`WRAP_OBJECT`) is reached by no source.
 
 ## Styles, typography and document structure
 
