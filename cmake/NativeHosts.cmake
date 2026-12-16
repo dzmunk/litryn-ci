@@ -198,6 +198,12 @@ if(LITRYN_BUILD_EDITOR)
         set_tests_properties(litryn.editor_paragraph_edits PROPERTIES
             LABELS "editor;runtime;integration"
             TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+        add_test(NAME litryn.editor_page_foot_edits COMMAND "${LITRYN_NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor_page_foot_edits.mjs"
+            "$<TARGET_FILE:litryn_editor_worker>")
+        set_tests_properties(litryn.editor_page_foot_edits PROPERTIES
+            LABELS "editor;runtime;integration"
+            TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
         endif()
     endif()
     if(LITRYN_BUILD_TESTS AND LITRYN_BUILD_HYPHENATION_LIANG AND LITRYN_BUILD_PARAGRAPH_OPTIMIZER AND NOT EMSCRIPTEN)

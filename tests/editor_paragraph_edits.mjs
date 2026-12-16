@@ -6,142 +6,7 @@
 // cold route paint, inspect and snapshot the same bytes. An edit the proof cannot take names why.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import path from 'node:path';
-import { EditorWorker, encodeChanges } from '../apps/editor/host/worker.mjs';
-import { sections } from '../apps/editor/host/sections.mjs';
-
-const worker = path.resolve(process.argv[2]);
-const fonts = ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-    path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
-);
-// litryn_paragraph_edit_outcome, in order.
-const OUTCOMES = [
-    'none',
-    'taken',
-    'paragraphs',
-    'records',
-    'contexts',
-    'content',
-    'lines',
-    'placement',
-];
-// litryn_paragraph_splice, in order: how the story's composition took the edit, after them.
-const SPLICES = ['none', 'taken', 'store', 'flow', 'placement'];
-// litryn_paragraph_stage, in order: the stages that took the rest of the story, after them; then
-// the face selection taken, and the compile composing with the graph at the last counts alone
-// (no minimum graph built).
-const STAGES = [
-    'targets',
-    'pages',
-    'display',
-    'realization',
-    'view',
-    'semantics',
-    'faces',
-    'graph',
-];
-
-function start(environment) {
-    const saved = Object.keys(environment).map((name) => [name, process.env[name]]);
-    Object.assign(process.env, environment);
-    const w = new EditorWorker(worker, ['Tinos', ...fonts]);
-    for (const [name, value] of saved)
-        if (value === undefined) delete process.env[name];
-        else process.env[name] = value;
-    return w;
-}
-
-// The snapshot's facts: everything but the diagnostic counters, which differ by design.
-function facts(snapshot) {
-    const data = JSON.parse(snapshot.toString());
-    for (const name of ['planReuse', 'storyReuse', 'pageReuse', 'paragraphEdits', 'optimizerCpu'])
-        delete data[name];
-    return JSON.stringify(data);
-}
-
-// Opens `source`, then applies each edit and renders: per render, how the story took its edit
-// and the sections it published.
-async function typed(source, edits, environment) {
-    const w = start(environment);
-    try {
-        assert.equal((await w.request(1, 1, 0, 0, source)).status, 0);
-        assert.equal((await w.request(8, 1, 1, 1)).status, 0);
-        assert.equal((await w.request(19, 1, 0, 1)).status, 0);
-        const renders = [];
-        for (const [k, change] of edits.entries()) {
-            const edited = await w.request(2, 1, 2 + k, 1 + k, encodeChanges([change]), 1);
-            assert.equal(edited.status, 0, `edit ${k}`);
-            const r = await w.request(19, 1, 0, 2 + k);
-            assert.equal(r.status, 0, `render ${k}`);
-            const s = sections(Buffer.from(r.sections));
-            const snapshot = JSON.parse(s.snapshot.toString());
-            const counts = snapshot.paragraphEdits.slice(1);
-            assert.equal(r.renderStatus ?? 0, 0, `render ${k} verified`);
-            renders.push({
-                // The plain units (header, section tags, the snapshot's frame) that arrived.
-                plain: r.sectionUnits
-                    .filter((u) => u.kind === 0 && !u.referenced && u.end > u.start)
-                    .map((u) => Buffer.from(u.bytes).subarray(0, 40).toString()),
-                outcome: OUTCOMES.filter((_, i) => counts[i]).join(','),
-                composed: SPLICES.filter((_, i) => counts[OUTCOMES.length + i]).join(','),
-                stages: STAGES.filter((_, i) => counts[OUTCOMES.length + SPLICES.length + i]).join(
-                    ',',
-                ),
-                pageReuse: snapshot.pageReuse,
-                body: s.body,
-                packet: s.packet,
-                facts: facts(s.snapshot),
-            });
-        }
-        return renders;
-    } finally {
-        w.close?.();
-    }
-}
-
-async function compare(label, source, edits, expected, composed, stages) {
-    const verify = await typed(source, edits, { LITRYN_PUBLICATION_REUSE: 'verify' });
-    const full = await typed(source, edits, {
-        LITRYN_PUBLICATION_REUSE: 'verify',
-        LITRYN_PARAGRAPH_EDITS: 'full',
-    });
-    const cold = await typed(source, edits, { LITRYN_PUBLICATION_REUSE: 'off' });
-    assert.deepEqual(
-        verify.map((r) => r.outcome),
-        expected,
-        `${label}: how each edit was taken`,
-    );
-    assert.deepEqual(
-        verify.map((r) => r.composed),
-        composed,
-        `${label}: how each edit's composition was taken`,
-    );
-    assert.deepEqual(
-        verify.map((r) => r.stages),
-        stages,
-        `${label}: which stages took the rest of the story`,
-    );
-    // A taken edit sends of the plain units only its page's section tag, if that changed, and the
-    // snapshot's frame around its units (before the edit targets, between them and the source
-    // chunks, between those and the stories' bindings): every other page's tag is the last one's.
-    for (const [k, r] of verify.entries())
-        if (r.outcome === 'taken')
-            assert(
-                r.plain.filter((t) => t.startsWith('</section>')).length <= 1 &&
-                    r.plain.length <= 4,
-                `${label}: edit ${k} sends only its page's plain units: ${r.plain}`,
-            );
-    for (const r of full) assert.equal(r.outcome, 'none', `${label}: the control takes none`);
-    for (const r of full) assert.equal(r.stages, '', `${label}: the control's stages take none`);
-    for (const r of full) assert.equal(r.composed, 'none', `${label}: the control splices none`);
-    for (const r of cold) assert.equal(r.outcome, 'none', `${label}: the cold route takes none`);
-    for (const [k, r] of verify.entries())
-        for (const other of [full[k], cold[k]]) {
-            assert(r.body.equals(other.body), `${label}: edit ${k} paints the full build's body`);
-            assert(r.packet.equals(other.packet), `${label}: edit ${k} inspects as the full build`);
-            assert.equal(r.facts, other.facts, `${label}: edit ${k} snapshots as the full build`);
-        }
-}
+import { compare, typed } from './paragraph_edit_journeys.mjs';
 
 // Plain paragraphs on several pages, each its own length: a letter typed mid-paragraph, a space
 // (a word more), a second space beside it and that space deleted (the paragraph's bytes change and
@@ -406,8 +271,9 @@ console.log(
     assert.equal(r.pageReuse[7], r.pageReuse[4], 'each taken line takes its items piece');
     // A paragraph with no note of its own is taken as in a story without notes: the bodies of
     // marks before it are later paragraphs whose source did not move, and the pages holding them
-    // are proved line by line, and the composer places the paragraphs after it as they were. One
-    // holding a mark is made again with its story.
+    // are proved line by line, and the composer places the paragraphs after it as they were; its
+    // realization, view and editing targets are the last ones but for it. One holding a mark is made again with its
+    // story.
     const noted = source.indexOf('Paragraph 4 runs') + 3;
     await compare(
         'a story with footnotes',
@@ -419,7 +285,11 @@ console.log(
         ],
         ['taken', 'taken', 'content'],
         ['taken', 'taken', 'none'],
-        ['semantics,faces,graph', 'semantics,faces,graph', 'faces,graph'],
+        [
+            'targets,realization,view,semantics,faces,graph',
+            'targets,realization,view,semantics,faces,graph',
+            'faces,graph',
+        ],
     );
 }
 console.log("PASS a page's notes are a run of their own: its lines take their pieces");
@@ -446,32 +316,3 @@ await compare(
     ],
 );
 console.log("PASS typing into a bundled example takes the edit as its paragraph's");
-
-// A paragraph at a page's foot that a typed word makes one line longer moves whole to the next page
-// under its widow rule. Typed into again, it is moved there as the last build moved it, with the same
-// floor and cut: the composer takes the edit as its paragraph's, not placing every later paragraph.
-{
-    const report = Array.from(
-        { length: 335 },
-        (_, i) =>
-            `Unrelated paragraph ${i} has enough words in it to wrap across several lines of the ` +
-            'page body it is set in, as the ordinary paragraphs of a report or a book chapter do, and ' +
-            'then it ends a few words later.',
-    );
-    const source = Buffer.from(
-        `\\paginate(text, margin: 0.75in){${report.join('\n\n')}\n\nLast words here.\n\n}\n`,
-    );
-    let at = source.lastIndexOf('paragraph 167 has enough');
-    const edits = [...'and the '].map((text) => ({ from: at, to: at++, text }));
-    const all = 'targets,pages,display,realization,view,semantics,faces,graph';
-    // The word that wraps changes the paragraph's lines, which the flow then places itself.
-    await compare(
-        'a paragraph its widow rule moved whole',
-        source,
-        edits,
-        ['taken', 'taken', 'taken', 'lines', 'taken', 'taken', 'taken', 'taken'],
-        ['taken', 'taken', 'taken', 'flow', 'taken', 'taken', 'taken', 'taken'],
-        [all, all, all, 'targets,pages,realization,view,semantics,faces,graph', all, all, all, all],
-    );
-}
-console.log('PASS a paragraph its widow rule moved whole is taken as its paragraph again');

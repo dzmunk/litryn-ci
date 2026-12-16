@@ -5,7 +5,8 @@
 
 struct litryn_block
 {
-    size_t references, count, allocation_size;
+    size_t references, count, allocation_size, entry_size;
+    litryn_block_entry_hook let_go; /* Given each entry when the block is reclaimed. */
     max_align_t alignment;
     unsigned char data[];
 };
@@ -39,8 +40,9 @@ typedef struct block_index_internal
 static litryn_block_metric empty_metric(void)
 {
     const litryn_block_metric metric = {
-        .sum = {0, 0, 0},
+        .sum = {0},
         .minimum = SIZE_MAX,
+        .flags = 0,
     };
     return metric;
 }
@@ -67,12 +69,13 @@ static bool add_metric(litryn_block_metric *left, litryn_block_metric right)
     {
         left->minimum = right.minimum;
     }
+    left->flags |= right.flags;
     return true;
 }
 
 static bool equal_metric(litryn_block_metric left, litryn_block_metric right)
 {
-    if (left.minimum != right.minimum)
+    if (left.minimum != right.minimum || left.flags != right.flags)
     {
         return false;
     }
@@ -136,6 +139,10 @@ static void block_release(litryn_allocator allocator, litryn_block *block, litry
     if (block->references == 0)
     {
         count_work(&work->payload_blocks_reclaimed, 1);
+        for (size_t index = 0; block->let_go && index < block->count; ++index)
+        {
+            block->let_go(block->data + index * block->entry_size);
+        }
         litryn_deallocate(allocator, block, block->allocation_size, _Alignof(litryn_block));
     }
 }
@@ -675,7 +682,14 @@ static litryn_result slice_node(litryn_blocks *blocks, litryn_block_index *node,
 litryn_result litryn_blocks_init(litryn_blocks *blocks, litryn_allocator allocator,
                                  size_t entry_size, litryn_block_measure measure)
 {
-    if (blocks == NULL)
+    return litryn_blocks_init_held(blocks, allocator, entry_size, measure, NULL, NULL);
+}
+
+litryn_result litryn_blocks_init_held(litryn_blocks *blocks, litryn_allocator allocator,
+                                      size_t entry_size, litryn_block_measure measure,
+                                      litryn_block_entry_hook hold, litryn_block_entry_hook let_go)
+{
+    if (blocks == NULL || !hold != !let_go)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -683,6 +697,8 @@ litryn_result litryn_blocks_init(litryn_blocks *blocks, litryn_allocator allocat
     blocks->allocator = allocator;
     blocks->entry_size = entry_size;
     blocks->measure = measure;
+    blocks->hold = hold;
+    blocks->let_go = let_go;
     if (entry_size == 0 || measure == NULL ||
         entry_size > (SIZE_MAX - sizeof(litryn_block)) / LITRYN_BLOCK_CAPACITY)
     {
@@ -704,6 +720,7 @@ void litryn_blocks_destroy(litryn_blocks *blocks)
     litryn_vector_destroy(&blocks->pending);
     blocks->count = 0;
     memset(blocks->total, 0, sizeof(blocks->total));
+    blocks->flags = 0;
 }
 
 litryn_result litryn_blocks_finish(litryn_blocks *blocks)
@@ -765,7 +782,12 @@ litryn_result litryn_blocks_append(litryn_blocks *blocks, const void *entry)
         last->block->references == 1 && last->block->count < LITRYN_BLOCK_CAPACITY)
     {
         litryn_block *block = last->block;
-        memcpy(block->data + block->count * blocks->entry_size, entry, blocks->entry_size);
+        void *copy = block->data + block->count * blocks->entry_size;
+        memcpy(copy, entry, blocks->entry_size);
+        if (blocks->hold)
+        {
+            blocks->hold(copy);
+        }
         ++block->count;
         ++last->count;
         ++blocks->count;
@@ -778,6 +800,7 @@ litryn_result litryn_blocks_append(litryn_blocks *blocks, const void *entry)
         {
             blocks->total[index] += metric.sum[index];
         }
+        blocks->flags |= metric.flags;
         count_work(&blocks->work.payload_records_appended, 1);
         return LITRYN_OK;
     }
@@ -793,8 +816,10 @@ litryn_result litryn_blocks_append(litryn_blocks *blocks, const void *entry)
             return status;
         }
         block->references = 1;
-        block->count = 1;
+        block->count = 0; /* Held below, once the view is pending. */
         block->allocation_size = allocation_size;
+        block->entry_size = blocks->entry_size;
+        block->let_go = blocks->let_go;
         memcpy(block->data, entry, blocks->entry_size);
         view.block = block;
         view.count = 1;
@@ -805,6 +830,11 @@ litryn_result litryn_blocks_append(litryn_blocks *blocks, const void *entry)
             litryn_deallocate(blocks->allocator, block, allocation_size, _Alignof(litryn_block));
             return status;
         }
+        block->count = 1;
+        if (blocks->hold)
+        {
+            blocks->hold(block->data);
+        }
     }
     ++blocks->count;
     count_work(&blocks->work.payload_records_appended, 1);
@@ -812,6 +842,7 @@ litryn_result litryn_blocks_append(litryn_blocks *blocks, const void *entry)
     {
         blocks->total[index] += metric.sum[index];
     }
+    blocks->flags |= metric.flags;
     return LITRYN_OK;
 }
 
@@ -819,7 +850,8 @@ bool litryn_blocks_can_share(const litryn_blocks *blocks, const litryn_blocks *o
 {
     return blocks != NULL && old != NULL && blocks != old &&
            same_allocator(blocks->allocator, old->allocator) &&
-           blocks->entry_size == old->entry_size && blocks->measure == old->measure;
+           blocks->entry_size == old->entry_size && blocks->measure == old->measure &&
+           blocks->hold == old->hold && blocks->let_go == old->let_go;
 }
 
 litryn_result litryn_blocks_share(litryn_blocks *blocks, const litryn_blocks *old, size_t first,
@@ -828,10 +860,8 @@ litryn_result litryn_blocks_share(litryn_blocks *blocks, const litryn_blocks *ol
     litryn_block_index *piece = NULL;
     litryn_block_index *combined = NULL;
     litryn_result status;
-    if (blocks == NULL || old == NULL || blocks == old ||
-        !same_allocator(blocks->allocator, old->allocator) ||
-        blocks->entry_size != old->entry_size || blocks->measure != old->measure ||
-        old->pending.length != 0 || first > old->count || count > old->count - first)
+    if (!litryn_blocks_can_share(blocks, old) || old->pending.length != 0 || first > old->count ||
+        count > old->count - first)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -852,6 +882,7 @@ litryn_result litryn_blocks_share(litryn_blocks *blocks, const litryn_blocks *ol
         combined = NULL;
         blocks->count = blocks->root->records;
         memcpy(blocks->total, blocks->root->total.sum, sizeof(blocks->total));
+        blocks->flags = blocks->root->total.flags;
     }
     node_release(blocks->allocator, combined, &blocks->work);
     node_release(blocks->allocator, piece, &blocks->work);
@@ -1295,7 +1326,8 @@ litryn_result litryn_blocks_copy(litryn_blocks *blocks, const litryn_blocks *old
     litryn_blocks_cursor cursor;
     litryn_result status;
     if (blocks == NULL || old == NULL || blocks == old || blocks->entry_size != old->entry_size ||
-        old->pending.length != 0 || first > old->count || count > old->count - first)
+        blocks->hold != old->hold || old->pending.length != 0 || first > old->count ||
+        count > old->count - first)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1469,14 +1501,15 @@ litryn_result litryn_blocks_check_counted(const litryn_blocks *blocks, litryn_bl
     }
     if (blocks->root == NULL)
     {
-        return blocks->count == 0 && blocks->total[0] == 0 && blocks->total[1] == 0 &&
-                       blocks->total[2] == 0
+        const size_t none[LITRYN_BLOCK_METRICS] = {0};
+        return blocks->count == 0 && !blocks->flags &&
+                       !memcmp(blocks->total, none, sizeof(blocks->total))
                    ? LITRYN_OK
                    : LITRYN_ERROR_INVALID_ARGUMENT;
     }
     status =
         check_node(blocks, blocks->root, &total, &records, &views, &leaves, &nodes, &height, work);
-    if (status != LITRYN_OK || records != blocks->count ||
+    if (status != LITRYN_OK || records != blocks->count || total.flags != blocks->flags ||
         memcmp(total.sum, blocks->total, sizeof(blocks->total)) != 0)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;

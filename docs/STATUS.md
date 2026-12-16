@@ -25,14 +25,12 @@ refused or broken. Git history keeps how it got here; the contracts keep the det
 ## Next task
 
 1. Continue the workspace rebuild with remaining object verbs and fields, left panels, tools, Review, dialogs and a second review in the editor ([EDITOR_APP](EDITOR_APP.md#workspace-rebuild)).
-2. Meet the responsiveness targets: change-only installation and in-story reuse for the report and Wasm route ([EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md)).
+2. Meet the responsiveness targets: change-only installation for the report and Wasm route, and a letter's cost following the edit by [one incremental design](ROADMAP.md#one-incremental-design) (relative numbers, shared sequences, declared inputs, one driver) in place of each stage's patch; then the [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) targets, notes and spans included.
 3. Finish unifying the composition forms by owner ([ROADMAP](ROADMAP.md#simplifications)).
 4. Composition capacity: reduce unequal-measure placement states before the last measure change, quotas unchanged ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md)).
-5. Proportionate publication: per-paragraph identity so each stage's cost follows the edit ([PUBLISHING](PUBLISHING.md#proportionate-updates)).
-6. Qualify the same explicit project and profile on another operating system ([VALIDATION](VALIDATION.md)).
-7. Span and footnote reuse: reusable band regions and per-run page bases, then measure ([PUBLISHING](PUBLISHING.md#paragraph-flow)).
-8. Block content the paragraph search places: a table in a table, a column-edge object in a cell and a table in a footnote; each needs the search to set rows inside a cell or note, or an edge block outside its row ([LANGUAGE](LANGUAGE.md) "Where blocks stand", [PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md)).
-9. Typing where a tolerance pass fails: it searches from the parting to the end each keystroke, its paragraph start staying open; let it converge on its kept search as a reaching pass does, and skip the attempt with retirement when the kept restart lies before the edit, each with its soundness argument ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md) "Resumed search").
+5. Qualify the same explicit project and profile on another operating system ([VALIDATION](VALIDATION.md)).
+6. Block content the paragraph search places: a table in a table, a column-edge object in a cell and a table in a footnote; each needs the search to set rows inside a cell or note, or an edge block outside its row ([LANGUAGE](LANGUAGE.md) "Where blocks stand", [PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md)).
+7. Typing where a tolerance pass fails: it searches from the parting to the end each keystroke, its paragraph start staying open; let it converge on its kept search as a reaching pass does, and skip the attempt with retirement when the kept restart lies before the edit, each with its soundness argument ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md) "Resumed search").
 
 ## Language not implemented
 

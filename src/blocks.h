@@ -6,18 +6,24 @@
 /* Private fixed-capacity immutable AoS payload blocks. Persistent index leaves
  * own dense ranges of these descriptors; internal nodes own only child nodes. */
 #define LITRYN_BLOCK_CAPACITY 128u
-#define LITRYN_BLOCK_METRICS 3u
+#define LITRYN_BLOCK_METRICS 6u
 #define LITRYN_BLOCK_VIEW_LEAF_CAPACITY 16u
 #define LITRYN_BLOCK_CURSOR_DEPTH 128u
 
-/* Metrics: byte widths, syntax nodes (or tokens), diagnostics. */
+/* An entry's measure, summed over a range: up to six counts the sequence chooses (the syntax
+ * records': byte widths, syntax nodes or tokens, diagnostics), the least of one more, and flags
+ * folded by OR, so a range's summary tells whether some entry in it has one. */
 typedef struct litryn_block_metric
 {
     size_t sum[LITRYN_BLOCK_METRICS];
     size_t minimum;
+    uint64_t flags;
 } litryn_block_metric;
 
 typedef litryn_block_metric (*litryn_block_measure)(const void *entry);
+/* An entry that holds references: `hold` takes one more of each when a block takes a copy of the
+ * entry, `let_go` gives them back when the block holding it is reclaimed. Neither may fail. */
+typedef void (*litryn_block_entry_hook)(void *entry);
 typedef struct litryn_block litryn_block;
 typedef struct litryn_block_index litryn_block_index;
 
@@ -52,8 +58,10 @@ typedef struct litryn_blocks
     litryn_allocator allocator;
     size_t entry_size;
     litryn_block_measure measure;
+    litryn_block_entry_hook hold, let_go;
     size_t count;
     size_t total[LITRYN_BLOCK_METRICS];
+    uint64_t flags; /* Every entry's, folded. */
     litryn_blocks_work work;
     size_t fail_retain_countdown; /* Private deterministic failure injection. */
 } litryn_blocks;
@@ -69,6 +77,11 @@ typedef struct litryn_blocks_cursor
 
 litryn_result litryn_blocks_init(litryn_blocks *blocks, litryn_allocator allocator,
                                  size_t entry_size, litryn_block_measure measure);
+/* As litryn_blocks_init, for entries holding references (litryn_block_entry_hook): both hooks or
+ * neither. */
+litryn_result litryn_blocks_init_held(litryn_blocks *blocks, litryn_allocator allocator,
+                                      size_t entry_size, litryn_block_measure measure,
+                                      litryn_block_entry_hook hold, litryn_block_entry_hook let_go);
 void litryn_blocks_destroy(litryn_blocks *blocks);
 litryn_result litryn_blocks_finish(litryn_blocks *blocks);
 litryn_result litryn_blocks_append(litryn_blocks *blocks, const void *entry);

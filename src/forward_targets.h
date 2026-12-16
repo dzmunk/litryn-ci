@@ -1,6 +1,7 @@
 #ifndef LITRYN_FORWARD_TARGETS_H
 #define LITRYN_FORWARD_TARGETS_H
 #include "authored_edit.h"
+#include "edit_map.h"
 #include "evaluated_view.h"
 #include "litryn/vector.h"
 #include "publishing.h"
@@ -73,6 +74,10 @@ typedef struct litryn_forward_targets
     /* Every target a direct Text's, planned in the story's own Content: such targets of
      * paragraphs a paragraph-local edit kept are their last targets moved. */
     bool texts_only;
+    /* Not texts_only, but every target a direct Text, a footnote's mark before the first body
+     * collected after the text, or a Text of such a body (scoped): kept paragraphs' targets are
+     * their last ones moved too, a mark's origin by the edit's source. */
+    bool notes_apart;
     size_t taken; /* Targets taken from the story's last targets by a paragraph-local edit. */
 } litryn_forward_targets;
 
@@ -152,6 +157,9 @@ typedef struct litryn_visual_local
      * count) of this one; every later position moved by `logical`. */
     size_t paragraph, count, was_count;
     litryn_i64 logical;
+    /* The edit in the source (litryn_edit_map), or NULL: a footnote's mark moves its construct's
+     * origin through it. Unknown, a story with marks is captured in full. */
+    const litryn_edit_map *map;
 } litryn_visual_local;
 
 typedef struct litryn_visual_admission

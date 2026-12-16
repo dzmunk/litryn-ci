@@ -48,11 +48,23 @@ static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t rete
     litryn_live_native_policy native = session_native;
     native.reuse_plans = true;
     native.retention_allocator = litryn_allocator_system();
-    native.publication_reuse = LITRYN_PUBLICATION_REUSE_ON;
+    /* LITRYN_PROFILE_VERIFY: every reuse compared with the full build, as a session's verify. */
+    native.publication_reuse = getenv("LITRYN_PROFILE_VERIFY") ? LITRYN_PUBLICATION_REUSE_VERIFY
+                                                               : LITRYN_PUBLICATION_REUSE_ON;
     litryn_serialization_profile serialization = {0};
     native.serialization = &serialization;
     native.update_sections = true;
     native.story_retention_bytes = retention;
+    /* The pages in view, as the editor states them: LITRYN_PROFILE_VIEW "FROM,END" makes those
+     * exact with the edit's, every other page pending; unset, every page is exact. */
+    const char *view = getenv("LITRYN_PROFILE_VIEW");
+    unsigned long view_from = 0, view_end = 0;
+    if (view && sscanf(view, "%lu,%lu", &view_from, &view_end) == 2 && view_from < view_end)
+    {
+        native.exact_set = true;
+        native.exact_from = view_from;
+        native.exact_pages = view_end;
+    }
     litryn_live_policy policy = session_policy();
     policy.native = &native;
     size_t at;
@@ -109,6 +121,9 @@ static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t rete
                     (unsigned)report.flow_speculation, report.flow_failed);
         CHECK(report.phase == LITRYN_LIVE_READY);
         total += now_ms() - t;
+        if (getenv("LITRYN_PROFILE_FLOW"))
+            printf("  edit %zu: flow speculation %u passes %zu\n", e,
+                   (unsigned)report.flow_speculation, report.flow_passes);
         for (size_t i = 0; i < 10; ++i)
             cpu[i] += report.cpu_us[i];
     }
@@ -121,8 +136,9 @@ static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t rete
         snapshot_whole(&snap, &whole))
     {
         const char *html = whole.data;
-        static const char *const tuples[] = {"\"planReuse\":[", "\"pageReuse\":["};
-        for (size_t k = 0; k < 2; ++k)
+        static const char *const tuples[] = {"\"planReuse\":[", "\"pageReuse\":[",
+                                             "\"paragraphEdits\":["};
+        for (size_t k = 0; k < 3; ++k)
         {
             const size_t n = strlen(tuples[k]);
             for (size_t i = 0; i + n <= whole.length; ++i)
@@ -5590,6 +5606,67 @@ static bool notes_keep_their_lines(void)
     return true;
 }
 
+/* A letter in a paragraph of a story whose other paragraphs hold footnotes: the bodies collected
+ * after the text change with no edit of one paragraph's Texts, so its realization is the last one's
+ * but for that paragraph, a body written before the edit keeping its source where it was, and so is
+ * its evaluated view, each later chunk's bases moved only where its source moved, and so are its
+ * editing targets, a later mark's construct origin moved by the edit. A letter
+ * in a paragraph holding a note, or in a note, is realized in full. Three sessions (open_three)
+ * agree with each other and with cold, the verifying one comparing each taken realization with the
+ * full one, boxes included. */
+static bool notes_apart_take_the_realization(void)
+{
+    static char text[64 * 1024];
+    size_t n = (size_t)snprintf(text, sizeof(text), "\\paginate(s){");
+    for (int p = 0; p < 24; ++p)
+    {
+        n += (size_t)snprintf(text + n, sizeof(text) - n,
+                              "Paragraph %d has enough words to wrap across several lines of the "
+                              "page%s, and then some more words.\n\n",
+                              p, p % 3 == 1 ? "\\footnote{A note on it.}" : "");
+    }
+    n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
+    session t[3];
+    CHECK(open_three(t, text, n, true));
+
+    static const struct
+    {
+        const char *from, *to, *name;
+        size_t taken;
+    } edits[] = {
+        {"Paragraph 0 has", "Paragraph 0z has", "a letter before every note", 1},
+        {"Paragraph 11 has", "Paragraph 11z has", "a letter after notes", 1},
+        {"Paragraph 23 has", "Paragraph 23z has", "a letter in the last paragraph", 1},
+        {"Paragraph 13 has", "Paragraph 13z has", "a letter in a paragraph holding a note", 0},
+        {"A note on", "A notez on", "a letter in a note", 0},
+        {"Paragraph 12 has", "Paragraph 12 hasz", "a letter after a changed note", 1},
+    };
+
+    for (size_t e = 0; e < sizeof(edits) / sizeof(*edits); ++e)
+    {
+        CHECK(edit_all(t, 3, edits[e].from, edits[e].to, edits[e].name));
+        for (size_t i = 0; i < 2; ++i)
+        {
+            size_t taken[19] = {0};
+            CHECK(reuse_tuple(t[i].s, "paragraphEdits", taken, 19) == 19);
+            if (taken[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION] != edits[e].taken ||
+                taken[13 + LITRYN_PARAGRAPH_STAGE_VIEW] != edits[e].taken ||
+                taken[13 + LITRYN_PARAGRAPH_STAGE_TARGETS] != edits[e].taken)
+                fprintf(stderr, "%s: realization taken %zu, view %zu, targets %zu in session %zu\n",
+                        edits[e].name, taken[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION],
+                        taken[13 + LITRYN_PARAGRAPH_STAGE_VIEW],
+                        taken[13 + LITRYN_PARAGRAPH_STAGE_TARGETS], i);
+            CHECK(taken[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION] == edits[e].taken);
+            CHECK(taken[13 + LITRYN_PARAGRAPH_STAGE_VIEW] == edits[e].taken);
+            CHECK(taken[13 + LITRYN_PARAGRAPH_STAGE_TARGETS] == edits[e].taken);
+        }
+    }
+    CHECK(close_three(t));
+    puts("PASS a letter beside footnoted paragraphs takes the last realization, view and targets "
+         "but for its paragraph, a note's body keeping its source");
+    return true;
+}
+
 /* Many footnoted paragraphs over several pages: each body's plan is kept until an edit reaches it
  * and the text's plans are placed afresh under the notes (position-free), each page's signature
  * copied while its items only moved. Three sessions (open_three) agree with each other and with
@@ -7378,7 +7455,8 @@ int main(int argc, char **argv)
                     retained_story_edits() && sections_refer_to_retained_units() &&
                     unit_read_encodes_its_page() && an_edit_collects_its_paragraphs() &&
                     moved_lines_keep_their_paint_units() && notes_keep_their_lines() &&
-                    margin_on_mixed_paper() && margin_story_order() && margin_moves_body() &&
+                    notes_apart_take_the_realization() && margin_on_mixed_paper() &&
+                    margin_story_order() && margin_moves_body() &&
                     snapshot_chunks_keep_their_bytes() &&
                     inserted_paragraph_keeps_other_context_units() &&
                     pending_pages_keep_their_paint() && pending_pages_copy_no_line() &&

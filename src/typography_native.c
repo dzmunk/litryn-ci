@@ -1336,11 +1336,16 @@ bool litryn_typography_title_end(const litryn_typography_result *result, size_t 
 const litryn_paragraph_box *litryn_typography_box_at(const litryn_typography_result *result,
                                                      size_t box)
 {
-    if (!result || !box || box > result->boxes.length)
+    if (!result || !result->store || !box || box > result->store->boxes.length)
     {
         return NULL;
     }
-    return &((const litryn_paragraph_box *)result->boxes.data)[box - 1];
+    return &((const litryn_paragraph_box *)result->store->boxes.data)[box - 1];
+}
+
+size_t litryn_typography_box_count(const litryn_typography_result *result)
+{
+    return result && result->store ? result->store->boxes.length : 0;
 }
 
 /* The shape's box property k is what the last style chain set (collect_named_id_as), over what

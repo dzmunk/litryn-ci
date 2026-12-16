@@ -34,6 +34,10 @@ struct litryn_typography_store
     litryn_allocator allocator;
     size_t references;
     litryn_vector contexts, text;
+    /* litryn_paragraph_box, the block scopes' that have one, each named by its contexts'
+     * paragraph defaults (litryn_typography_box_at): with them, so a store taken whole keeps them.
+     */
+    litryn_vector boxes;
     litryn_typography_pool properties, paragraphs, values;
     /* The tab stop lists its paragraph records name (litryn_publishing_paragraph.tab_stops): its
      * graph's, copied, so a handle names the same list in both. */
@@ -60,7 +64,6 @@ struct litryn_typography_result
     litryn_authored_source_entry source;
     litryn_typography_store *store;
     litryn_vector fragments;
-    litryn_vector boxes;               /* litryn_paragraph_box, the block scopes' that have one. */
     litryn_vector tables, table_parts; /* litryn_table and litryn_table_part (LANGUAGE §8). */
     litryn_vector table_widths;        /* litryn_table_width, each table's columns in order. */
     litryn_vector table_cells;         /* litryn_table_cell, each row's cells in order. */

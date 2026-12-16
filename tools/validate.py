@@ -2527,6 +2527,7 @@ def module_check() -> None:
         "native_gap.c": {"native_gap.h"},
         "forward_targets.h": {
             "authored_edit.h",
+            "edit_map.h",
             "evaluated_view.h",
             "litryn/vector.h",
             "publishing.h",

@@ -1,4 +1,5 @@
 #include "authored_reuse.h"
+#include "edit_map.h"
 #include "hash_slot.h"
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
@@ -1287,11 +1288,38 @@ static bool hash_slots(void)
     return true;
 }
 
+/* The edit map: a number before the range stays, one inside it is the edit's, one at or past its
+ * end moves by the growth (modular, shrinking too); an empty range is an insertion, a number at it
+ * after it; an unstated space says nothing. */
+static bool edit_maps(void)
+{
+    litryn_edit_map m = {0};
+    size_t now = 0;
+    CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_SOURCE, 5, &now) == LITRYN_EDIT_UNKNOWN);
+    CHECK(litryn_edit_map_side(NULL, LITRYN_EDIT_SOURCE, 5, &now) == LITRYN_EDIT_UNKNOWN);
+    litryn_edit_map_state(&m, LITRYN_EDIT_SOURCE, 10, 20, 13);
+    CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_SOURCE, 9, &now) == LITRYN_EDIT_BEFORE && now == 9);
+    CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_SOURCE, 10, &now) == LITRYN_EDIT_INSIDE);
+    CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_SOURCE, 19, &now) == LITRYN_EDIT_INSIDE);
+    CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_SOURCE, 20, &now) == LITRYN_EDIT_AFTER && now == 23);
+    CHECK(litryn_edit_map_growth(&m, LITRYN_EDIT_SOURCE) == 3);
+    litryn_edit_map_state(&m, LITRYN_EDIT_LOGICAL, 10, 20, 4);
+    CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_LOGICAL, 25, &now) == LITRYN_EDIT_AFTER &&
+          now == 19);
+    CHECK(litryn_edit_map_growth(&m, LITRYN_EDIT_LOGICAL) == (size_t)-6);
+    litryn_edit_map_state(&m, LITRYN_EDIT_ITEMS, 7, 7, 2);
+    CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_ITEMS, 6, &now) == LITRYN_EDIT_BEFORE && now == 6);
+    CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_ITEMS, 7, &now) == LITRYN_EDIT_AFTER && now == 9);
+    CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_MAPPINGS, 7, &now) == LITRYN_EDIT_UNKNOWN);
+    return true;
+}
+
 int main(void)
 {
     if (!hash_slots() || !presentation_flow() || !block_style_paragraphs() || !cases() ||
         !exact_maps() || !invalid_utf8() || !suppliers() || !lifetime_failures() || !work() ||
-        !full_body_failures() || !depth_and_partial() || !document_defaults() || !packed_records())
+        !full_body_failures() || !depth_and_partial() || !document_defaults() ||
+        !packed_records() || !edit_maps())
     {
         return 1;
     }

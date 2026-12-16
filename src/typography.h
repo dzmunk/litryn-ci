@@ -800,6 +800,8 @@ litryn_result litryn_typography_get_context(const litryn_typography_result *resu
  * invalid index. Per-item readers use this. */
 /* A paragraph's box: `box` as litryn_publishing_paragraph.box holds it; NULL for zero. */
 const litryn_paragraph_box *litryn_typography_box_at(const litryn_typography_result *, size_t box);
+/* How many boxes its store holds: litryn_typography_box_at takes 1 to this. */
+size_t litryn_typography_box_count(const litryn_typography_result *);
 const litryn_typography_context *litryn_typography_context_at(const litryn_typography_result *,
                                                               size_t);
 /* Whether text in context `before` and text in context `after` beside it are inside the same

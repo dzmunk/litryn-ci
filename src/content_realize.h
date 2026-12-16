@@ -1,6 +1,7 @@
 #ifndef LITRYN_CONTENT_REALIZE_H
 #define LITRYN_CONTENT_REALIZE_H
 #include "content_value.h"
+#include "edit_map.h"
 #include "publishing.h"
 #include "text_itemize.h"
 
@@ -148,6 +149,9 @@ typedef struct litryn_content_realized
     const unsigned char *occurrences;
     size_t occurrence_count, stride;
     bool plain; /* litryn_content_realization_plain of the realization it holds. */
+    /* litryn_content_realization_takeable of it, and its paragraphs before collected notes. */
+    bool takeable;
+    size_t text_paragraphs;
 } litryn_content_realized;
 
 /* How a realization took the last one (litryn_content_realize_splice), or the first reason it did
@@ -156,7 +160,7 @@ typedef enum litryn_content_splice_outcome
 {
     LITRYN_CONTENT_SPLICE_NONE,  /* Not asked: no statement, or no last realization to take. */
     LITRYN_CONTENT_SPLICE_TAKEN, /* Every other item's records taken from the last. */
-    LITRYN_CONTENT_SPLICE_STORY, /* The last realization is not a plain story's. */
+    LITRYN_CONTENT_SPLICE_STORY, /* The last realization is not a takeable story's. */
     LITRYN_CONTENT_SPLICE_ITEM,  /* The item is not a plain paragraph of the same nodes. */
     LITRYN_CONTENT_SPLICE_TEXT,  /* Its text makes no paragraph of its own alone. */
     LITRYN_CONTENT_SPLICE_OUTCOMES
@@ -192,11 +196,17 @@ litryn_result litryn_content_realize_splice(litryn_allocator allocator,
  * occurrence authored outside any call, every paragraph a text paragraph of its own chunk, and no
  * inline object, maths, paragraph box, table or gradient. */
 bool litryn_content_realization_plain(const litryn_content_realization *result);
+/* Whether a realization is plain but for paragraph boxes and footnotes collected after its text,
+ * which no edit of one paragraph of Texts changes: litryn_content_realize_splice takes such a one.
+ * `text_paragraphs`: its paragraphs before the collected notes, every one for a plain one. */
+bool litryn_content_realization_takeable(const litryn_content_realization *result,
+                                         size_t *text_paragraphs);
 /* For a realization that took the last one but for one paragraph (litryn_content_realize_splice):
- * that paragraph's index, every other paragraph's chunk the last one's at its index, and how far
- * every source byte past it moved. False for a realization made in full. */
+ * that paragraph's index, every other paragraph's chunk the last one's at its index, and the edit
+ * in every numbering (litryn_edit_map: its source, text, items, mappings, suppliers and chunks).
+ * False for a realization made in full. */
 bool litryn_content_realization_spliced(const litryn_content_realization *result, size_t *paragraph,
-                                        litryn_i64 *source_difference);
+                                        litryn_edit_map *map);
 void litryn_content_realization_destroy(litryn_content_realization *result);
 const litryn_text_itemization *
 litryn_content_realization_items(const litryn_content_realization *result);

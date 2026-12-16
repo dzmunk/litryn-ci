@@ -1324,8 +1324,8 @@ difference; `LITRYN_NATIVE_PLAN_REUSE=off` has no plan store and shapes and comp
 `LITRYN_PARAGRAPH_EDITS=full` takes the full build for every edit. Each shortcut has a negative
 control in which a wrong base or difference refuses under verify. A failed proof, refusal or
 allocation discards what it built, and the full build runs from the same inputs, unobservably.
-`litryn.editor_reuse_oracle`, `tests/editor_paragraph_edits.mjs` and
-`tests/editor_publication_reuse.mjs` drive edits under verify against the control and cold routes.
+`litryn.editor_reuse_oracle`, `tests/editor_paragraph_edits.mjs`,
+`tests/editor_page_foot_edits.mjs` and `tests/editor_publication_reuse.mjs` drive edits under verify against the control and cold routes.
 In `litryn.publication_locality` each allocation of a paragraph's edit in a paginate's story fails
 in turn: nothing leaks, the next publication equals cold, and the next edit in that paragraph takes
 the paragraph-local edit again.
@@ -1492,7 +1492,13 @@ moves with the edit while its source stands),
 inspection targets, page semantics, the face selection's fallback marks and the sections take that
 statement. With m = n = 1 realization and the evaluated view take it too, and the semantic lists are
 the last ones (moved, when a footnote's mark is a span); a split or join realizes the story again.
-Realization and the evaluated view take only a story with no footnotes, and page semantics move
+Realization, the evaluated view and the editing targets take a story whose footnotes stand in
+paragraphs other than the edited one: their bodies, collected after the text, keep their records,
+and a body written before the edit its source. The realization states the edit once in every
+numbering, as an edit map (`src/edit_map.h`: in each space the range the edit replaced and its new
+length), and each of the three moves its kept records through it: a number before the range stays,
+one past it moves, and one inside it, or a chunk whose suppliers stand on both sides, refuses. Page
+semantics move
 pages after the range whole only when every later paragraph's source moved; otherwise each such
 page is proved by its own items.
 

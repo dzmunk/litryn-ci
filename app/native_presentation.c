@@ -6540,6 +6540,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             /* With the proof, the story's last targets for every other paragraph. */
             litryn_evaluated_snapshot was_view;
             litryn_visual_local moved = {0};
+            litryn_edit_map edit_map = {0};
             const bool taking =
                 records_local && recent->frame &&
                 recent->edits.view == litryn_render_frame_semantics(recent->frame) &&
@@ -6553,6 +6554,15 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                                               .count = edit.count,
                                               .was_count = edit.was_count,
                                               .logical = edit.logical};
+                /* The edit in the source: the realization's map, which took the last one but
+                 * for this one paragraph. */
+                size_t spliced = SIZE_MAX;
+                moved.map =
+                    litryn_content_realization_spliced(litryn_document_realization(document),
+                                                       &spliced, &edit_map) &&
+                            spliced == edit.paragraph && edit.count == 1 && edit.was_count == 1
+                        ? &edit_map
+                        : NULL;
             }
             /* Repeated text is read-only, but for the header or footer a page shows written at
              * its option (EDITING "Headers and footers on the page"). */

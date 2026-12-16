@@ -17,12 +17,18 @@ static litryn_block_metric measure_record(const void *entry)
 
 static test_record make_record(size_t id)
 {
-    test_record record;
+    test_record record = {0};
     record.id = id;
     record.metric.sum[0] = id % 7 == 0 ? 0 : id % 5 + 1;
     record.metric.sum[1] = id % 3 == 0 ? 0 : 1;
     record.metric.sum[2] = id % 11 == 0 ? 1 : 0;
+    record.metric.sum[3] = id % 4;
+    record.metric.sum[4] = id % 19 == 0 ? 3 : 0;
+    record.metric.sum[5] = id % 2;
     record.metric.minimum = id % 13;
+    /* Flags of every density: often, rarely, and one entry alone. */
+    record.metric.flags =
+        (id % 17 == 0 ? 1u : 0u) | (id % 1009 == 3 ? 2u : 0u) | (id == 4321 ? 4u : 0u);
     return record;
 }
 
@@ -133,6 +139,7 @@ static bool metric_queries(void)
             CHECK(litryn_blocks_find_previous_minimum(&blocks, before, ceiling) ==
                   expected_previous(records, before, ceiling));
     }
+    CHECK(blocks.flags == 7);
     {
         litryn_blocks_work work = {0};
         size_t prefix[LITRYN_BLOCK_METRICS];
@@ -393,6 +400,110 @@ static bool failures(void)
     return true;
 }
 
+/* Entries holding references: each record names a counter that its copies in blocks hold. */
+typedef struct held_record
+{
+    size_t *count;
+    size_t id;
+} held_record;
+
+static litryn_block_metric measure_held(const void *entry)
+{
+    const held_record *r = entry;
+    return (litryn_block_metric){.sum = {1, r->id}, .minimum = SIZE_MAX, .flags = r->id & 1};
+}
+
+static void hold_held(void *entry)
+{
+    ++*((held_record *)entry)->count;
+}
+
+static void let_go_held(void *entry)
+{
+    --*((held_record *)entry)->count;
+}
+
+static bool held_entries(void)
+{
+    enum
+    {
+        COUNT = 3000
+    };
+
+    static size_t counts[COUNT];
+    test_allocator_state state = {0};
+    const litryn_allocator allocator = test_allocator_make(&state);
+    litryn_blocks one = {0};
+    CHECK(litryn_blocks_init_held(&one, allocator, sizeof(held_record), measure_held, hold_held,
+                                  NULL) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_blocks_init_held(&one, allocator, sizeof(held_record), measure_held, hold_held,
+                                  let_go_held) == LITRYN_OK);
+    for (size_t i = 0; i < COUNT; ++i)
+    {
+        const held_record r = {&counts[i], i};
+        CHECK(litryn_blocks_append(&one, &r) == LITRYN_OK);
+        CHECK(counts[i] == 1);
+    }
+    CHECK(litryn_blocks_finish(&one) == LITRYN_OK);
+    CHECK(litryn_blocks_check(&one) == LITRYN_OK);
+    /* Sharing holds the blocks, not the entries again; a copy holds each entry it copies. */
+    litryn_blocks two = {0};
+    CHECK(litryn_blocks_init_held(&two, allocator, sizeof(held_record), measure_held, hold_held,
+                                  let_go_held) == LITRYN_OK);
+    CHECK(litryn_blocks_share(&two, &one, 0, 1000) == LITRYN_OK);
+    CHECK(litryn_blocks_copy(&two, &one, 1000, 10) == LITRYN_OK);
+    CHECK(litryn_blocks_share(&two, &one, 1500, 1500) == LITRYN_OK);
+    CHECK(litryn_blocks_finish(&two) == LITRYN_OK);
+    CHECK(litryn_blocks_check(&two) == LITRYN_OK && two.count == 2510);
+    for (size_t i = 0; i < COUNT; ++i)
+        CHECK(counts[i] == (i >= 1000 && i < 1010 ? 2u : 1u));
+    /* A sequence of other hooks shares nothing. */
+    litryn_blocks plain = {0};
+    CHECK(litryn_blocks_init(&plain, allocator, sizeof(held_record), measure_held) == LITRYN_OK);
+    CHECK(!litryn_blocks_can_share(&plain, &one));
+    CHECK(litryn_blocks_share(&plain, &one, 0, 1) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_blocks_copy(&plain, &one, 0, 1) == LITRYN_ERROR_INVALID_ARGUMENT);
+    litryn_blocks_destroy(&plain);
+    /* The first sequence gone, a block it shares with the second stays, whole: an entry is held
+     * by each block left holding it, the copied ones by their copy as well. */
+    litryn_blocks_destroy(&one);
+    for (size_t i = 0; i < COUNT; ++i)
+    {
+        const size_t block = i / LITRYN_BLOCK_CAPACITY;
+        const bool shared =
+            block * LITRYN_BLOCK_CAPACITY < 1000 || (block + 1) * LITRYN_BLOCK_CAPACITY > 1500;
+        CHECK(counts[i] == (shared ? 1u : 0u) + (i >= 1000 && i < 1010 ? 1u : 0u));
+    }
+    /* Each allocation failing in turn while copying and appending: nothing held is lost. */
+    static size_t before[COUNT];
+    memcpy(before, counts, sizeof(before));
+    size_t failed = 0;
+    for (size_t ordinal = 1; ordinal < 64; ++ordinal)
+    {
+        litryn_blocks staged = {0};
+        CHECK(litryn_blocks_init_held(&staged, allocator, sizeof(held_record), measure_held,
+                                      hold_held, let_go_held) == LITRYN_OK);
+        state.fail_on_attempt = state.attempts + ordinal;
+        litryn_result s = litryn_blocks_copy(&staged, &two, 990, 300);
+        if (s == LITRYN_OK)
+            s = litryn_blocks_finish(&staged);
+        state.fail_on_attempt = 0;
+        CHECK(s == LITRYN_OK || s == LITRYN_ERROR_OUT_OF_MEMORY);
+        litryn_blocks_destroy(&staged);
+        CHECK(!memcmp(before, counts, sizeof(before)));
+        if (s == LITRYN_OK)
+            break;
+        ++failed;
+    }
+    CHECK(failed >= 3);
+    litryn_blocks_destroy(&two);
+    for (size_t i = 0; i < COUNT; ++i)
+        CHECK(counts[i] == 0);
+    CHECK(state.live_count == 0 && state.allocations == state.deallocations &&
+          !state.metadata_error);
+    return true;
+}
+
 static bool test_blocks(void)
 {
     CHECK(empty_sequence());
@@ -402,6 +513,7 @@ static bool test_blocks(void)
     CHECK(locality_scaling());
     CHECK(locality_and_history());
     CHECK(failures());
+    CHECK(held_entries());
     return true;
 }
 

@@ -3612,8 +3612,8 @@ static litryn_result finish_context(builder *b, litryn_authored_handle node, siz
                 litryn_typography_note_rule(&view.stories[b->request->story].notes, &box);
             }
             TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_RECORDS, 1));
-            TRY(litryn_vector_append(&b->result->boxes, &box, 1));
-            out_shape->paragraph_defaults.box = b->result->boxes.length;
+            TRY(litryn_vector_append(&b->result->store->boxes, &box, 1));
+            out_shape->paragraph_defaults.box = b->result->store->boxes.length;
             out_shape->paragraph_defaults.box_painted = box.paint.paints != 0;
         }
     }
@@ -4446,10 +4446,14 @@ static litryn_result store_create(litryn_allocator allocator, bool distinct,
     {
         return made;
     }
-    const litryn_result contexts =
-        litryn_vector_init(&store->contexts, allocator, sizeof(litryn_typography_context),
-                           _Alignof(litryn_typography_context));
-    return contexts != LITRYN_OK ? contexts : litryn_vector_init(&store->text, allocator, 1, 1);
+    made = litryn_vector_init(&store->contexts, allocator, sizeof(litryn_typography_context),
+                              _Alignof(litryn_typography_context));
+    if (made == LITRYN_OK)
+    {
+        made = litryn_vector_init(&store->boxes, allocator, sizeof(litryn_paragraph_box),
+                                  _Alignof(litryn_paragraph_box));
+    }
+    return made != LITRYN_OK ? made : litryn_vector_init(&store->text, allocator, 1, 1);
 }
 
 size_t litryn_typography_basis(const litryn_typography_context *contexts, size_t count, size_t at,
@@ -4471,9 +4475,10 @@ size_t litryn_typography_basis(const litryn_typography_context *contexts, size_t
 size_t litryn_typography_store_bytes(const litryn_typography_store *s)
 {
     return s ? sizeof(*s) + s->contexts.capacity * s->contexts.element_size + s->text.capacity +
-                   pool_bytes(&s->properties) + pool_bytes(&s->paragraphs) +
-                   pool_bytes(&s->values) + litryn_held_names_bytes(&s->names) +
-                   litryn_tab_table_bytes(&s->tab_lists) + litryn_stop_table_bytes(&s->stop_lists) +
+                   s->boxes.capacity * s->boxes.element_size + pool_bytes(&s->properties) +
+                   pool_bytes(&s->paragraphs) + pool_bytes(&s->values) +
+                   litryn_held_names_bytes(&s->names) + litryn_tab_table_bytes(&s->tab_lists) +
+                   litryn_stop_table_bytes(&s->stop_lists) +
                    litryn_protrusion_tables_bytes(&s->protrusion)
              : 0;
 }
@@ -4537,6 +4542,7 @@ void litryn_typography_store_drop(const litryn_typography_store *store)
         return;
     }
     litryn_vector_destroy(&s->contexts);
+    litryn_vector_destroy(&s->boxes);
     litryn_vector_destroy(&s->text);
     pool_destroy(&s->properties);
     pool_destroy(&s->paragraphs);
@@ -4622,11 +4628,6 @@ litryn_result litryn_typography_resolve(litryn_allocator allocator,
         status =
             litryn_vector_init(&result->fragments, allocator, sizeof(litryn_typography_fragment),
                                _Alignof(litryn_typography_fragment));
-    }
-    if (status == LITRYN_OK)
-    {
-        status = litryn_vector_init(&result->boxes, allocator, sizeof(litryn_paragraph_box),
-                                    _Alignof(litryn_paragraph_box));
     }
     if (status == LITRYN_OK)
     {
@@ -4721,7 +4722,6 @@ void litryn_typography_destroy(litryn_typography_result *result)
     }
     litryn_typography_store_drop(result->store);
     litryn_vector_destroy(&result->fragments);
-    litryn_vector_destroy(&result->boxes);
     litryn_vector_destroy(&result->tables);
     litryn_vector_destroy(&result->table_parts);
     litryn_vector_destroy(&result->table_widths);
@@ -4862,8 +4862,6 @@ litryn_result litryn_typography_build_init(builder *b, litryn_allocator allocato
     TRY(store_create(contexts, b->request->distinct_records, b->request->publishing, &r->store));
     TRY(litryn_vector_init(&r->fragments, allocator, sizeof(litryn_typography_fragment),
                            _Alignof(litryn_typography_fragment)));
-    TRY(litryn_vector_init(&r->boxes, allocator, sizeof(litryn_paragraph_box),
-                           _Alignof(litryn_paragraph_box)));
     TRY(litryn_vector_init(&r->tables, allocator, sizeof(litryn_table), _Alignof(litryn_table)));
     TRY(litryn_vector_init(&r->table_parts, allocator, sizeof(litryn_table_part),
                            _Alignof(litryn_table_part)));

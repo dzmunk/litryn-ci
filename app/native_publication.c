@@ -521,9 +521,18 @@ static bool same_realized(const litryn_content_realization *x, const litryn_cont
         litryn_typography_store_contexts(litryn_typography_store_of(u.typography), &n);
     const litryn_typography_context *d =
         litryn_typography_store_contexts(litryn_typography_store_of(v.typography), &m);
-    if (n != m)
+    const size_t boxes = litryn_typography_box_count(u.typography);
+    if (n != m || boxes != litryn_typography_box_count(v.typography))
     {
         return false;
+    }
+    for (size_t i = 1; i <= boxes; ++i)
+    {
+        if (!litryn_paragraph_box_equal(litryn_typography_box_at(u.typography, i),
+                                        litryn_typography_box_at(v.typography, i)))
+        {
+            return false;
+        }
     }
     for (size_t i = 0; i < n; ++i)
     {

@@ -309,7 +309,7 @@ pages install lazily, only under a separately designed authority rule. What
   verify, including a completion and a change of window.
 - *Mark units.* Kind 5, one per page with marks: each problem's code, severity, page-relative box
   and source range relative to the page. Marks grant no authority.
-- *Whole-story stages:* [a letter's cost free of the document's length](#a-letters-cost-free-of-the-documents-length).
+- *Whole-story stages:* [one incremental design](#one-incremental-design).
 
 **Owner:**
 `app/publication_compile.c`, `app/native_publication.c`, `app/native_publication_output.c`,
@@ -317,137 +317,89 @@ pages install lazily, only under a separately designed authority rule. What
 the [visual-first targets](EDITOR_PERFORMANCE.md#visual-first-endpoint-definitions) on the frozen
 fixtures, with cold equality kept.
 
-### A letter's cost free of the document's length
+### One incremental design
 
-A letter that keeps its lines is proved to change one paragraph and one page
-([PUBLISHING](PUBLISHING.md#the-paragraph-local-edit)), but each stage then makes its tables for the
-whole story again. At 256 pages with two in view, one letter takes the native worker 366 M
-instructions and about 180 ms, and allocates 223 MB; at 16 pages 31 M, 9 ms and 19 MB. The growth is
-about a hundred loops, the largest a twentieth of it, so it is the tables that must go. The
-[targets](EDITOR_PERFORMANCE.md#responsiveness) are in time on the screen; these figures are the
-worker's processor time alone.
+A letter's cost must follow the edit and what truly reads it, for every construct, not only for
+plain prose. Today one proof (`litryn_native_edit_records` and `_lines`, and before evaluation
+`litryn_document_local_edit`) states that a letter changed one paragraph, and each stage then takes
+its last result but for that paragraph by a patch of its own: realization (`splice_items`), the
+evaluated view (`splice`), shaping (`sign_all`, `join`), the plan store (`splice_range`), display
+(`local_page`), semantic lists (`semantics_taken`), editing targets (`take_targets`) and page
+semantics. Each patch copies story-wide arrays whose records hold absolute numbers, moves the later
+ones, and refuses by flags of its own (`plain`, `takeable`, `texts_only`, `notes_apart`, `uniform`)
+whatever reads across paragraphs: notes, tables, keeps, labels, headings, spans, objects, calls.
+Footnotes had to be taught to each patch in turn, and tables, spans and floats would be again.
 
-**Design:** two persistent sequences replace the story-wide arrays. An edit makes new leaves for what
-it changed and the path above them; the rest is the last publication's, shared. A node is never
-written once published and points to no request, graph or realization: readers are given those.
+Measured with two pages in view, a letter mid-text takes 64, 136 and 257 M instructions in plain
+prose of 17, 103 and 264 pages (at 264 pages, of about 143 M cycles, 35 M are copying records
+whole), and 121 and 285 M with a note every third paragraph at 19 and 119
+pages (461 M before realization, view and targets learned notes). The growth is every stage's walk
+over every paragraph and its copies: at 119 pages with notes, signing every paragraph for shaping
+12 M cycles a letter, `memmove` 30 M, the page signatures and decisions of pages no patch took 18 M.
 
-- *Paragraphs.* An entry per paragraph refers to its records of each stage, numbered from the
-  paragraph's own start, as most stages keep them already. A node sums its entries' bytes, items,
-  glyphs, clusters and lines, so a record's number in the story is the sums before it plus its own.
-  It also sums what is asked of the whole story: whether it holds maths, a decoration, a soft hyphen,
-  a reference, or text needing a release family.
-- *Pages.* An entry per page has its state (exact, pending with paint, or blank); its *placement*,
-  always this revision's: lines, frames and boxes; its *records*, absent while pending: display,
-  regions, cells and signatures; and its *shown units*, which a pending page has from an earlier
-  publication. Nodes sum placed lines and held records apart.
-- `src/blocks.h` is such a sequence, used by the syntax tree. It sums three numbers and needs more.
+**Design.** One model replaces the patches; each stage keeps its full computation as the oracle.
 
-**Steps.** Each lands alone, equal to the full recomputation, and makes a letter cheaper by itself.
-A letter is one at the end of numbered prose, counted in the worker's instructions; the prose's
-paginate writes a 0.75in margin, so that its pages hold what they did before the default became
-1in (at 1in, each paragraph takes a third line and 256 pages become 384). A step's growth
-is what of a letter at 256 pages grows with the document's length, from a profile of 14 letters at
-16 and 256 pages after step 2: about 311 M of 324 M. A step that has landed shows what a letter
-measured at 16, 100 and 256 pages before and after it.
+- *Chunks.* Every stage's output is a sequence of chunks: a paragraph of a story's flow (a note's
+  body and a cell's paragraph are paragraphs of their own), or a page. A chunk's records are
+  immutable, reference-counted and shared by every publication that has them.
+- *Relative numbers.* No record holds an absolute number. Source positions count from the chunk's
+  own authored node, which the authored rope already places by relative widths, so a note's body,
+  wherever it is collected, keeps its source when an edit before it moves its mark. Logical
+  offsets, items, mappings, occurrences, glyphs, clusters, lines and targets count from the
+  chunk's start; page geometry from its page, as it already does. An absolute number is its
+  chunk's base plus its own. The story's text is its chunks' bytes, never one copied buffer.
+- *Descriptors.* Each stage has one descriptor per chunk: the chunk, its counts, and its bases in
+  every space, the absolute numbers of its first records. Bases are derived, never stored in a
+  record: logical, item, glyph and line bases are the counts before the chunk, summed again from
+  the edit on; a source base is the position of the chunk's own node, which the authored rope
+  gives, not a sum in reading order. Copying a descriptor array costs a few bytes a chunk (at 264
+  pages about 0.2 M instructions of a letter's 257 M), so readers keep indexing chunks directly.
+  Where a document's chunk count makes that copy measurable, the descriptors move into the
+  persistent `src/blocks.h` sequence, whose sums give the same bases. A chunk is known by its
+  authored node's identity, not its index, so which chunks an edit replaced is read from the
+  authored update, not proved.
+- *Declared inputs.* A stage computes a chunk from what it declares it reads: the chunk's own
+  node and upstream records; story values by identity (fonts, settings, typography contexts);
+  prefix values, a fold over the chunks before it (note, list, heading and figure numbers, an open
+  span or list, and in layout the flow cursor: region, height used, notes pending, keeps); and
+  named values through a table with the readers of each name (a label's number or page,
+  `\page-count`, contents entries). A page reads its lines' identities, its entry state and the
+  named values it shows.
+- *One driver.* A chunk is made again only when an input it declares changed. Past a changed
+  chunk the driver compares the prefix values it hands on with the last ones and stops once they
+  are equal: the composer's placing of later paragraphs as they were, now one rule for every
+  stage and every construct. A footnote is then no special case: its number is a prefix value,
+  its body a chunk of its own node and that number, the notes pending part of the flow cursor.
+- *One oracle.* Under `LITRYN_PUBLICATION_REUSE=verify` the driver also computes every stage cold
+  and compares each chunk with the stage's equality (`litryn_typesetting_equal`,
+  `litryn_text_display_equal` and the rest), and each sequence's sums. A stage that reads an input
+  it did not declare is found by a test that changes each kind of input in turn under verify,
+  over fixtures holding notes, tables, lists, references, spans and objects.
+  `LITRYN_PARAGRAPH_EDITS=full` makes every chunk dirty; `off` keeps no sequence.
+- *Transactions.* A publication builds its descriptors beside the last ones and commits by
+  replacing them; a failure releases what it built, unobservably.
 
-| Step | Growth at 256 pages | Measured | Main risk |
-| --- | --- | --- | --- |
-| 1. The place a source position has in the text is read from the end, past every paragraph whose reach rules it out, not from every mapping (`litryn_text_source_position`) | — | Landed: 31.0, 182.9 and 366.4 to 29.1, 170.8 and 335.7 M (−6, −7 and −8 %) | mappings out of source order: held to the reading of every mapping in `test_text_itemize.c` |
-| 2. The loops of the line composer's results that read every paragraph or line: composition, justification, scaling, tracking, protrusion | 28.6 M left, about 13 M of it the copies that stay | Landed: 29.1, 138.2 and 335.7 to 28.4, 133.8 and 324.4 M (−2, −3 and −3 %) | a check narrowed past a line it must read |
-| 3. The questions asked of the whole document's fonts and maths, answered once for what they depend on; then shaping, itemization, breaks, hyphenation and realized text | 57 M (17 %): the font questions 20, shaping 18, the layout's own loops 8, analysis 5, hyphenation 4 | In part, the font questions: 29.1, 138.5 and 336.2 to 27.3, 126.3 and 304.8 M (−6, −9 and −9 %) | an answer kept past a change to a font or a maths construct: held to the whole document's under verification, and in `test_editor_session_typography.c` |
-| 4. After exact pages land: the page sequence, under the reply's directory and the units kept between replies | 90 M (28 %): serialization 48, the sections reply 42; in 100 pages a letter mid-text also makes again the released units of the pages it is asked for, 12 M, which a unit still held would not need | — | a page's state changes while its records do not |
-| 5. Line and glyph geometry, flow and display | 56 M (17 %): flow 16, line geometry 15, glyph geometry 15, display 6 | Stopped at 17 M: 27.3, 126.3 and 304.8 to 26.5, 119.8 and 287.8 M (−3, −5 and −6 %); a letter that wraps a line at the end, 426.4 to 311.4 M | a number left absolute is wrong only after an edit before it |
-| 6. The scene, and the capture's own tables | 25 M (8 %) | — | paint order |
-| 7. Regions, cells, targets and semantic lists | 43 M (13 %): edit capture 15, visual targets 12, inspection bands 9, page semantics 8 | Landed with the edit capture's word edges read for the edited paragraphs alone (about 8 M): 26.5, 119.8 and 287.7 to 26.0, 115.2 and 267.7 M (−2, −4 and −7 %) before them | records that name each other across paragraphs: a note and its mark, a link over two |
+The proof (`litryn_native_edit_records`, `_lines`, `litryn_document_local_edit`), the patches and
+their flags go: the driver is the one route, the full build its control.
 
-The rest, about 20 M, is the preview graph (12 M) and loops too small to list. The order is 3, 5
-and 7; 4 follows exact pages.
+**Steps.** Each lands alone, equal to the full build under verify, and is measured on a letter
+mid-text at 17, 103 and 264 pages of plain prose and at 19 and 119 pages with notes.
 
-**Step 5 stops at 17 M of its 56.** The flow reads its frames once, line geometry asks a font's
-metrics once for a run of the same identity and takes a kept paragraph's records from the last
-layout, its fragments no longer repeating their runs' identity, and glyph geometry finds a frame's
-columns by a chain. A letter that wraps a line at the text's end is taken by the composer, and the
-pages before it copy their items part. What is left is each stage's walk over every line: glyph
-geometry's check of every placed line against flow, blocks and line geometry (3 to 5 M), the flow's
-placing of every paragraph (6.5 M), display capture (6.2 M), and placing lines and signing pages
-(3 M). Taking them stage by stage needs a checkpoint of each walk's state at every paragraph and a
-proof that the frames are unchanged, for about 2 % of a letter each: work the paragraph and page
-sequences replace, so they are left for them.
-
-**Step 7 has landed.** Inspection checks a cluster's line against its own page's clusters, not an array
-over the document's; every table keyed by a locator token or a face and glyph places its keys by the
-folded product, where the low bits sent every page's keys to the same few places; a story with no
-table or figure reads none of its paragraphs for their first lines; and page semantics sorts line
-starts only when they are out of order; the edit capture reads word and sentence edges only for
-the paragraphs its new cells stand in. Left to the sequences: the labels' and semantic lists' walks
-over every paragraph, the visual targets' walk over every target, and the copies the page sequences
-replace.
-
-**A story with footnotes is the next work.** A letter in such a story is taken as its paragraph's
-since the paragraph-local proof admits notes: the marks are spans the edit moves, a footnote body of
-an earlier mark is a later paragraph whose source does not move, and a page holding such bodies is
-proved line by line. The composer places the paragraphs after it as they were when the notes'
-bodies set the lines they did. Yet in 16 pages with a note every third paragraph, "and the " typed a
-letter at a time in the middle takes 213 M a letter (223 M before the composer took it) where a story
-without notes takes 32 M, since the stages after it still refuse a story with notes and make it again
-whole: realization (a note's mark, its call and its area's box are not plain, and its splice moves
-every later supplier's source alike, 24 M), the evaluated view, the editing targets and cells (56 M,
-most of it assembling every page's cells), the pages' items and the display, which matches no page
-holding bodies of earlier marks, their logical places having moved; the display's paragraph-local
-statement is not given for such a story, whose taking pages whole at their index paints them again.
-Each is taken in that order, each equal to the full build under verify. Apart from these, the units
-made again for the pieces the reply asks for take 56 M (the sending pages step).
-
-**Step 2 keeps copied arrays.** Of a letter's growth in the line composer's stages at 256 pages,
-copying kept paragraphs' records and moving their numbers is about 13 M instructions, 4 % of the
-letter; loops that read every paragraph or line are the rest, which a sequence would not remove by
-itself. A sequence would save at most the copies and change every reader that indexes lines, so
-the arrays stay, copied with their tail moved, and step 2 removes the loops: the fast search's
-check of its spaces reads its own paragraph's lines, and a lazy search measures a paragraph's runs
-when it comes to them, their distances counted from the paragraph's start. The loops left are
-each small and are not pursued: the optimizer's renumbering in its build (2.8 M at 256 pages),
-the check of kept paragraphs' bases and lines (2.9 M), restoring kept plans (1.7 M), protrusion
-(1.7 M), expansion's line bodies (1.4 M), the spacing view (1.2 M) and tracking (1.1 M); about
-8 M of them could go.
+| Step | Replaces, or measured | Main risk |
+| --- | --- | --- |
+| 1. The container: `src/blocks.h` with chosen metrics and fold summaries, its oracle against flat arrays | Landed: six sums, flags folded by OR into every range, and entries holding references (`litryn_blocks_init_held`); opening 103 pages and a letter there within 0.4 % | a fold that is not associative |
+| 2. Descriptors for realization, itemization and the evaluated view: the text, suppliers and boundaries in their chunks, source relative to the node; the driver with identity and prefix values | `splice_items`, the view's `splice`, `takeable`, `plain`. In part: the edit map, stated once by realization, through which realization, the view (in place of `chunk_moved`) and the targets move their kept records | a generated number read but not declared |
+| 3. Shaping, line breaks and hyphenation as entries, each paragraph's signature kept with it | `sign_all`, `join`, the analyses' renumbering | a font question asked of the story |
+| 4. The plan store and composer: an entry's plan with its cursor in and out, convergence by the prefix cursor | `splice_range`, `splice_refusal` | a keep, note or span carried past the converged paragraph |
+| 5. Line and glyph geometry and display in the page sequence; a page made again only when its inputs changed | `local_page`, `litryn_native_edit_lines` | a page reading a value it did not declare |
+| 6. Semantic lists, editing targets, page semantics and inspection per chunk | `semantics_taken`, `take_targets`, `notes_apart`, the page semantics' local route | records naming each other across chunks: a note and its mark, a link over two |
+| 7. Serialization: the reply's directory over the page sequence | the copies of unit tables | a page's state changing while its records do not |
+| 8. The proof and flags removed; the driver the only route | `litryn_native_edit_records`, `litryn_document_local_edit` | none left uncovered by verify |
 
 **Memory at 256 pages:** the session holds 678 MB idle, and a letter's peak is 85 MB above that. The
 records are most of it and stay as they are. The nodes add about 2 MB. A letter's allocation and peak
 should fall to a few megabytes, which the [capacity requirement](EDITOR_PERFORMANCE.md#capacity) asks
-of every edit; the last whole publication, kept beside a stopped one, goes with step 4.
-
-**A step is stopped, and the plan reconsidered before the next,** when it gives less than half its
-share; when idle memory at 256 pages rises by more than 2 %, or compiling takes more than 1 % longer;
-when a key at 16 pages is dearer; or when an oracle would have to be weakened.
-
-**Objections, and what they changed:**
-
-- *A pending page is placed but shows another publication's paint.* The entry has the parts and the
-  state above, and two entries are compared by the state too.
-- *The number of a region or cell depends on which pages are exact.* Placed and held sums are apart,
-  and a held number never passes between publications without its page.
-- *A page's lines are not one range: columns, notes, repeated rows.* The entry lists its line ranges,
-  each from the page's first line, with notes counted by a sum of their own. A letter changes none. A
-  line added moves later pages in any case; in a table it also changes the pages repeating its rows.
-- *Reading order is a rank over the whole story.* It becomes a rank in the page plus a sum.
-- *A page reads past its own lines: its first line's signature takes the end of the paragraph before.*
-  The proof names the page after a changed paragraph's last one too, and its lines are proved against
-  their old places.
-- *A shared node proves equality, an unshared one nothing.* The reply compares the contents of every
-  entry that differs.
-- *A completion writes in place today.* It makes new entries and a new root; the old root stays until
-  the page has installed the new one, and a cancelled completion drops its own. A pending entry refers
-  to the last records its page had, which only matching may read.
-- *Exact pages stop records, not composition.* Accepted: a key that adds a page still places every
-  later one, about 3 M instructions a page, and no step here shortens that: that is
-  [its own design](#the-page-in-view-before-the-rest-is-placed). Nor does any shorten a key in one very
-  long paragraph, which is the line composer's.
-- *The costliest readers should come last, and PDF and facts need no sequence.* The order above; those
-  two read every page and get an iterator.
-
-**Acceptance:** per step, records visited for a letter equal at two document lengths in a permanent
-test; every sequence equal to the cold build's, record by record, under verify and over the edit
-sweep, with pending pages before, between and after exact ones, through a completion and a cancelled
-one; each allocation failing in turn while nodes are shared with the publication on screen.
+of every edit; the last whole publication, kept beside a stopped one, goes with step 7.
 
 ### The page in view before the rest is placed
 
