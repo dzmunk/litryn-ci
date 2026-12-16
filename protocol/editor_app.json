@@ -1,5 +1,5 @@
 {
-  "payloadLayouts": "9156994d97d20d18",
+  "payloadLayouts": "1bcac2408cf5f81e",
   "identities": {
     "languageVersion": 1,
     "languageMinimum": 1,
@@ -17,7 +17,8 @@
     "count",
     "source_format",
     "typing",
-    "viewport"
+    "viewport_start",
+    "viewport_end"
   ],
   "response": [
     "version",
@@ -363,7 +364,8 @@
     "text_objects": 117,
     "text_object_move": 118,
     "paragraph_kind": 119,
-    "margin_text": 120
+    "margin_text": 120,
+    "margin_typed": 121
   },
   "limits": {
     "problems": 4294967295,
@@ -374,12 +376,12 @@
     "atom": 24,
     "line": 88,
     "publishing_header": 168,
-    "publishing_page": 296,
+    "publishing_page": 392,
     "publishing_story": 24,
     "publishing_frame": 264,
     "publishing_style": 1216,
     "publishing_instance": 120,
-    "publishing_graphic": 256,
+    "publishing_graphic": 280,
     "publishing_image": 368,
     "preflight_header": 32,
     "preflight_story": 8,
@@ -421,6 +423,21 @@
     "on": 1,
     "off": 2
   },
+  "formatted": [
+    "frame_create",
+    "frame_auto",
+    "page_create",
+    "graphic_edit",
+    "image_edit",
+    "style_create",
+    "flow_set",
+    "frame_fit",
+    "page_tree",
+    "paragraph_fields",
+    "table_join",
+    "use_place",
+    "paragraph_kind"
+  ],
   "carriers": [
     {
       "fields": [

@@ -4,6 +4,7 @@
 import type { CanvasFrame, CanvasObject } from '../../edits/object_change';
 import type { PublishingChange, PublishingState } from '../../protocol';
 import type { SvgFactory } from './svg';
+import type { PagePress, TextEnd } from '../../core/visual_text_press';
 
 export type CanvasTool = 'select' | 'frame' | 'image' | 'rectangle' | 'ellipse' | 'line' | 'crop';
 export type CanvasContext = {
@@ -44,7 +45,9 @@ export interface CanvasPorts {
     report: (text: string, context: CanvasContext) => void;
     /** A click where a frame refused visual text paints: its text is edited in Source. */
     refusedText?: (frame: CanvasFrame, context: CanvasContext) => void;
-    create?: (page: number, bounds: number[], context: CanvasContext) => void;
+    /** Proposes a new object drawn on `context`'s page; `handed` is called once the session has
+     * the change, or once it is refused. */
+    create?: (page: number, bounds: number[], context: CanvasContext, handed: () => void) => void;
     /** Whether the pages installed on paint an object written in text (EDITOR_APP "Objects in
      * text"): only then are their options read; `wanted` reads them whether or not they were wanted
      * before, as the handles of free ones are drawn by their commands. */
@@ -76,6 +79,10 @@ export interface Installation {
     add(layer: SVGGElement): void;
 }
 
+/** A gesture a new publication would end or refuse: a drag, crop or drawing under way, or a
+ * drawing's proposal the session does not have yet. A completion is not adopted meanwhile. */
+export const holding = (g: Gestures) => !!g.drag || !!g.crop || g.drawing || g.proposing > 0;
+
 /** An object gesture under way: where the press started and the steps it has moved. */
 type Drag = {
     pointer: number;
@@ -87,24 +94,13 @@ type Drag = {
     dy: number;
 };
 
-/** A press on an object while the canvas has no current graph (an edit's graph not yet read, or
- * another query in flight, while the handles drawn from the last graph still stand) waits for it,
- * shown as busy on what was pressed: the next installation selects the object of the same key, and
- * takes up the gesture if the pointer is still down. An object without an id is `#N` of its
- * revision, so it is found only in a graph of the same tree shape, and an id-less frame's
- * `@frameN` only in a graph of the same ordinal shape. It is never dropped silently: a press that
- * cannot be taken says why on the canvas line. */
-export type Press = {
-    key: string;
-    shape: string;
-    ordinals: string;
-    document: string;
-    context: CanvasContext;
-    layer: SVGGraphicsElement;
+/** A press made while earlier work is pending (EDITOR_APP "A press that meets pending work"),
+ * held as the canvas's one waiting press: what is common to a press on an object and one in text.
+ * It is shown busy at once and never dropped silently: one that cannot be taken says why. */
+type PressLife = {
     pointer: number;
     x: number;
     y: number;
-    resize: boolean;
     down: boolean;
     /** No focus moved outside the page while the press waited: taken, it takes the keyboard. */
     keyboard: boolean;
@@ -122,6 +118,40 @@ export type Press = {
     carrier: Carrier | null;
 };
 
+/** A press on an object while the canvas has no current graph (an edit's graph not yet read, or
+ * another query in flight, while the handles drawn from the last graph still stand) waits for it,
+ * shown as busy on what was pressed: the next installation selects the object of the same key, and
+ * takes up the gesture if the pointer is still down. An object without an id is `#N` of its
+ * revision, so it is found only in a graph of the same tree shape, and an id-less frame's
+ * `@frameN` only in a graph of the same ordinal shape. One that cannot be taken says why on the
+ * canvas line. */
+export type ObjectPress = PressLife & {
+    kind: 'object';
+    document: string;
+    key: string;
+    shape: string;
+    ordinals: string;
+    context: CanvasContext;
+    layer: SVGGraphicsElement;
+    resize: boolean;
+};
+
+/** A press in the page's text while what was typed before it lands (text_press.ts): the typing's
+ * continuation takes it in its turn, never an installation. */
+export type TextPress = PressLife & {
+    kind: 'text';
+    /** The page's account of it, which the continuation carries. */
+    described: PagePress;
+    /** The tool it was made with: another chosen gives it up. */
+    tool: string;
+    /** The pages that show it busy. */
+    busy: Set<Document>;
+    released(page: Document, x: number, y: number): void;
+    ends(why: TextEnd): void;
+};
+
+export type Press = ObjectPress | TextPress;
+
 /** The gesture a press taken still down carries on. */
 export type Carrier = {
     /** Whether the gesture still runs. */
@@ -138,11 +168,16 @@ export interface Gestures {
     waiting: Press | null;
     /** A press taken still down, carried by the current installation, which a new one adopts. */
     carried: Press | null;
+    /** A drawing tool's drag is under way. */
+    drawing: boolean;
+    /** Finished drawings whose proposals the session has not yet taken: a publication adopted
+     * meanwhile would refuse them. */
+    proposing: number;
     /** The selected object's key, and the one to focus again after the next installation. */
     selected: string;
     focusFrame: string;
     /** The current installation's objects by key, each taking a press that waited. */
-    starts: Map<string, (press: Press) => void>;
-    /** Ends a waiting press, saying `message` if there is one. */
-    release(message?: string): void;
+    starts: Map<string, (press: ObjectPress) => void>;
+    /** Ends a waiting press, saying `message` if there is one; Escape gives it up (`escaped`). */
+    release(message?: string, escaped?: boolean): void;
 }

@@ -12,6 +12,7 @@ import {
     preview,
     settling,
 } from './visual_input_state';
+import { type PagePress, pressLost, takeText } from './visual_text_press';
 
 /** A visual command at `target`; typed text or a typed deletion names the typing run it extends
  * (Enter, action 1, is never typed). Text of one line, typed, composed or pasted, takes the formats
@@ -97,8 +98,8 @@ function freshTarget(v: VisualInput) {
 }
 
 /** Holds `intention`, which reaches a page still pending, before everything typed after it until
- * every page is exact (PUBLISHING "Pending pages"), then goes on: its caret is placed on an exact
- * page only. What ends the continuation meanwhile (a press, a move) drops it. */
+ * every page is exact (PUBLISHING "Pending pages"), then goes on: its caret or deletion is found
+ * on exact pages only. What ends the continuation meanwhile (a press, a move) drops it. */
 export async function afterCompletion(v: VisualInput, intention: Intention) {
     const { state, deps } = v;
     const { continuation } = state;
@@ -130,18 +131,37 @@ export async function continueWhenSettled(v: VisualInput) {
     if (continuation.open) await continueVisual(v);
 }
 
-/** A carried caret key moves the page's caret, as it would have had the page taken it; the
- * continuation goes on with what follows it. */
+/** The presses that wait stand where their text now is, on the page shown. */
+function followPresses(v: VisualInput) {
+    const { presses } = v.state.continuation,
+        p = preview(v);
+    if (presses.length) p?.carryPresses?.(p.publication, presses, v.state.anywhere);
+    v.state.anywhere = false;
+    // A waiting press is heard on the page that replaced the one it was made on.
+    const page = v.deps.publication.frame.contentDocument;
+    if (page) v.state.presses?.follow(page);
+}
+
+/** A carried caret key or press moves the page's caret, as it would have had the page taken it;
+ * the continuation goes on with what follows it. A press on text that has gone, or given up, is
+ * said, and what is typed after it is written nowhere else (`pressLost`). */
 function carryMove(v: VisualInput, move: CaretMove) {
-    const p = preview(v);
+    const p = preview(v),
+        press = move.press as PagePress | undefined;
     v.state.moving = true;
+    let moved;
     try {
-        if (!p?.moveCaret?.(p.publication, move)) return interrupt(v, 'no-caret');
+        moved = !press?.ended && !!p?.moveCaret?.(p.publication, move);
+        if (!moved && (!press || pressLost(v, move))) return interrupt(v, 'no-caret');
     } finally {
         v.state.moving = false;
     }
     // It waits for a page still pending, and what follows it with it.
     if (v.state.completing) return;
+    if (moved) takeText(v, move);
+    // A press on no text took the caret away.
+    if (!v.state.continuation.pending && !p?.selectionState().nativeSelection)
+        return v.state.continuation.finish();
     v.state.continuation.moved = true;
     v.state.again = true;
 }
@@ -179,6 +199,7 @@ export async function takeTurn(v: VisualInput, turn: Turn) {
     continuation.document = current.document;
     continuation.revision = current.revision;
     continuation.moved = preview(v)?.selectionState().nativeSelection?.collapsed === false;
+    state.anywhere = true;
     await continueVisual(v);
 }
 
@@ -203,20 +224,25 @@ async function apart(v: VisualInput, target: string[]) {
     return true;
 }
 
+/** Whether the continuation goes on later, or not at all: it ended, or a command having its turn
+ * or the pages being completed go on with what follows when they end. */
+const stopped = ({ state }: VisualInput) =>
+    !state.continuation.open || state.continuation.commanding || state.completing;
+
 async function continueOnce(v: VisualInput) {
     const { continuation } = v.state;
-    // A command having its turn goes on with what follows when it ends.
-    if (!continuation.open || continuation.commanding || v.state.completing) return;
-    if (!v.deps.session.current) return;
+    if (stopped(v) || !v.deps.session.current) return;
     // What is typed is taken only once the session is free to land it: a reading ends first, and
     // other work on the text shown that took the session then.
     if (v.deps.session.querying) {
         await v.deps.session.waitSlot();
-        if (!continuation.open || continuation.commanding || v.state.completing) return;
+        if (stopped(v)) return;
     }
     if (settling(v)) return void continueWhenSettled(v);
     // A command finds its own selection; it is not awaited, for it may wait for the installation
     // that asked for this.
+    const pressing = continuation.pressNext && v.deps.publication.upToDate();
+    if (freshTarget(v) || pressing) followPresses(v);
     const turn = continuation.takeTurn();
     if (turn) return void takeTurn(v, turn);
     const p = preview(v);
@@ -224,7 +250,8 @@ async function continueOnce(v: VisualInput) {
     // neighbour may stand in a frame it has not placed: the input waits for the page to be ready
     // (litrynEditorFrame.ready), as the page's own Backspace does.
     if (p?.inputReady?.(p.publication) === false) return;
-    let target = freshTarget(v);
+    if (pressing) return carryMove(v, continuation.takeCommand()!.move!);
+    const target = freshTarget(v);
     if (!target) return interrupt(v, 'no-caret');
     const { following } = v.deps.session;
     if (following.length && continuation.pending && !(await apart(v, target))) return;
@@ -235,6 +262,13 @@ async function continueOnce(v: VisualInput) {
         return;
     }
     if (intention.move) return carryMove(v, intention.move);
+    return carryEdit(v, intention, target);
+}
+
+/** Apply a waiting key to the selection at its turn, once its page is exact. */
+async function carryEdit(v: VisualInput, intention: Intention, target: string[]) {
+    const { continuation } = v.state;
+    const p = preview(v);
     const { text, paste, word = false } = intention;
     let action = intention.action;
     // Text typed over a range the caret keys made replaces it; Backspace or Delete deletes it.
@@ -242,6 +276,8 @@ async function continueOnce(v: VisualInput) {
     continuation.moved = false;
     if (range && (action === 2 || action === 3)) action = 0;
     else if (action === 2 || action === 3) {
+        if (p?.deletionWaits?.(p.publication, action === 3, word))
+            return void afterCompletion(v, intention);
         const deletion = p?.deletionSelection(
             p.publication,
             action === 3,

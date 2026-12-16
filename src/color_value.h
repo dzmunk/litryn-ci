@@ -218,6 +218,10 @@ typedef struct litryn_line_evaluation
 /* The name of part `index` (0 to LITRYN_LINE_PARTS - 1) as written. */
 const char *litryn_line_part_name(size_t index);
 
+/* `over`'s written parts laid on `under` (LANGUAGE "Records and lines": a line merges by part with
+ * the one it overrides); a part `over` does not write keeps `under`'s. */
+void litryn_line_over(litryn_line_value *under, const litryn_line_value *over);
+
 /* A written dash, `[3pt, 2pt]` at `sequence` of `authored`: positive lengths, any number of
  * them, read with `numbers` and held in `stops` (line->dash); *valid false otherwise. */
 litryn_result litryn_line_dash_read(litryn_allocator allocator, const litryn_source *source,

@@ -2891,10 +2891,10 @@ static bool rounded_edges_editing(void)
 /* One corner at a time and a frame's paint through its object style (LANGUAGE §5, §6) under
  * edits: a rectangle's one radius becomes the record of its four corners with one changed (box
  * edit field 34), a frame's corner record loses a corner (33), a frame's stroke width and its top
- * left corner, which it takes from its style, are written on it as the style's values with that
- * change (2, 33), and the style's own box changes one corner (38). Each proof is byte-identical
- * to a cold open of the same bytes, with plans and pages reused and verified and without reuse,
- * and each edit changes it. */
+ * left corner, which it takes from its style, are written on it as the part changed alone, which
+ * merges with the style's (2, 33), and the style's own box changes one corner (38). Each proof is
+ * byte-identical to a cold open of the same bytes, with plans and pages reused and verified and
+ * without reuse, and each edit changes it. */
 static bool corner_and_styled_editing(void)
 {
     static const char source[] =
@@ -2932,21 +2932,18 @@ static bool corner_and_styled_editing(void)
         {
             const char *box, *value, *holds;
             unsigned field;
-        } edits[5] = {
-            {"#0", "3",
-             "corner:(top-left: 12pt, top-right: 3pt, bottom-right: 12pt, "
-             "bottom-left: 12pt))",
-             34},
-            {"f", "0", "corner:(bottom-right:6pt),fill", 33},
-            {"g", "2", "\\frame(g,stroke: (paint:(r:40,g:70,b:120),width:2pt), x:2.2in", 2},
-            {"g", "16",
-             "\\frame(g,corner: (top-left: 16pt, top-right: 8pt, bottom-right: 8pt, "
-             "bottom-left: 8pt), stroke:",
-             33},
-            {"boxed", "0",
-             "width:1pt),corner:(top-left: 8pt, bottom-right: 8pt, bottom-left: "
-             "8pt))\n",
-             38}};
+        } edits[5] = {{"#0", "3",
+                       "corner:(top-left: 12pt, top-right: 3pt, bottom-right: 12pt, "
+                       "bottom-left: 12pt))",
+                       34},
+                      /* Empty takes a corner the box writes away. */
+                      {"f", "", "corner:(bottom-right:6pt),fill", 33},
+                      {"g", "2", "\\frame(g,stroke: (width: 2pt), x:2.2in", 2},
+                      {"g", "16", "\\frame(g,corner: (top-left: 16pt), stroke:", 33},
+                      {"boxed", "",
+                       "width:1pt),corner:(top-left: 8pt, bottom-right: 8pt, bottom-left: "
+                       "8pt))\n",
+                       38}};
 
         for (size_t k = 0; k < 5; ++k)
         {

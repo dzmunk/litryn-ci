@@ -522,6 +522,17 @@ typedef struct range_units
     long unit, desired, lowest, highest;
 } range_units;
 
+/* Each range by its option (the editor reads the names and units from this table). */
+static const struct
+{
+    const char *name;
+    litryn_composition_field group;
+    range_units units;
+} ranges[] = {
+    {"word-spacing", LITRYN_COMPOSITION_WORD_SPACING, {100, 100, 50, 200}},
+    {"glyph-scaling", LITRYN_COMPOSITION_GLYPH_SCALING, {1000000, 1000000, 980000, 1020000}},
+    {"letter-spacing", LITRYN_COMPOSITION_LETTER_SPACING, {10000, 0, -500, 500}}};
+
 /* The range record a part belongs to. */
 static size_t range_owner(size_t key)
 {
@@ -532,10 +543,12 @@ static size_t range_owner(size_t key)
 
 static range_units range_of(size_t group)
 {
-    return group == LITRYN_COMPOSITION_WORD_SPACING ? (range_units){100, 100, 50, 200}
-           : group == LITRYN_COMPOSITION_GLYPH_SCALING
-               ? (range_units){1000000, 1000000, 980000, 1020000}
-               : (range_units){10000, 0, -500, 500};
+    size_t i = 0;
+    while (i + 1 < sizeof(ranges) / sizeof(*ranges) && (size_t)ranges[i].group != group)
+    {
+        ++i;
+    }
+    return ranges[i].units;
 }
 
 /* An exact Ratio as its range's absolute unit; a finer or larger value is refused, never
@@ -673,35 +686,44 @@ static litryn_result composition_boolean(composition_reader *b, litryn_authored_
     return LITRYN_OK;
 }
 
-/* An `align` word over one bool and one placement (LANGUAGE §6): `justify` sets its last line
- * at the start; `center-justify` centres a justified paragraph's unjustified lines (its last, and
- * each before a `\newline`) and `end-justify` sets them at the end; `full-justify` justifies them;
- * center and end do not justify; an unwritten hyphen penalty follows (litryn_composition_settle).
- * True for a word this reads as none. */
+/* The `align` words over one bool and one placement (LANGUAGE §6), numbered by their order here
+ * (LITRYN_COMPOSITION_ALIGNMENT's values; the editor names them from this table): `justify` sets
+ * its last line at the start; `center-justify` centres a justified paragraph's unjustified lines
+ * (its last, and each before a `\newline`) and `end-justify` sets them at the end; `full-justify`
+ * justifies them; center and end do not justify. */
+static const struct
+{
+    const char *word;
+    bool justify;
+    litryn_composition_placement placement;
+} alignments[] = {{"start", false, LITRYN_COMPOSITION_PLACE_START},
+                  {"justify", true, LITRYN_COMPOSITION_PLACE_START},
+                  {"center", false, LITRYN_COMPOSITION_PLACE_CENTER},
+                  {"end", false, LITRYN_COMPOSITION_PLACE_END},
+                  {"center-justify", true, LITRYN_COMPOSITION_PLACE_CENTER},
+                  {"full-justify", true, LITRYN_COMPOSITION_PLACE_JUSTIFIED},
+                  {"end-justify", true, LITRYN_COMPOSITION_PLACE_END},
+                  {"outside", false, LITRYN_COMPOSITION_PLACE_OUTSIDE},
+                  {"inside", false, LITRYN_COMPOSITION_PLACE_INSIDE}};
+
+#define ALIGNMENTS (sizeof(alignments) / sizeof(*alignments))
+
+/* Alignment `i` set; an unwritten hyphen penalty follows (litryn_composition_settle). */
+static void align(litryn_composition_spec *s, size_t i)
+{
+    s->justify = alignments[i].justify;
+    s->placement = alignments[i].placement;
+    litryn_composition_settle(s);
+}
+
+/* An `align` word read; true for a word this reads as none. */
 static bool alignment(const char *word, litryn_composition_spec *s)
 {
-    static const struct
+    for (size_t i = 0; i < ALIGNMENTS; ++i)
     {
-        const char *word;
-        bool justify;
-        litryn_composition_placement placement;
-    } words[] = {{"start", false, LITRYN_COMPOSITION_PLACE_START},
-                 {"justify", true, LITRYN_COMPOSITION_PLACE_START},
-                 {"center", false, LITRYN_COMPOSITION_PLACE_CENTER},
-                 {"end", false, LITRYN_COMPOSITION_PLACE_END},
-                 {"center-justify", true, LITRYN_COMPOSITION_PLACE_CENTER},
-                 {"full-justify", true, LITRYN_COMPOSITION_PLACE_JUSTIFIED},
-                 {"end-justify", true, LITRYN_COMPOSITION_PLACE_END},
-                 {"outside", false, LITRYN_COMPOSITION_PLACE_OUTSIDE},
-                 {"inside", false, LITRYN_COMPOSITION_PLACE_INSIDE}};
-
-    for (size_t i = 0; i < sizeof(words) / sizeof(*words); ++i)
-    {
-        if (!strcmp(word, words[i].word))
+        if (!strcmp(word, alignments[i].word))
         {
-            s->justify = words[i].justify;
-            s->placement = words[i].placement;
-            litryn_composition_settle(s);
+            align(s, i);
             return false;
         }
     }
@@ -2322,16 +2344,11 @@ litryn_result litryn_composition_value_text(litryn_composition_field key, long v
     switch (key)
     {
         case LITRYN_COMPOSITION_ALIGNMENT:
-            if (value < 0 || value > 8)
+            if (value < 0 || (unsigned long)value >= ALIGNMENTS)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            {
-                static const char *const names[] = {"start",       "justify",        "center",
-                                                    "end",         "center-justify", "full-justify",
-                                                    "end-justify", "outside",        "inside"};
-                snprintf(out, 64, "%s", names[value]);
-            }
+            snprintf(out, 64, "%s", alignments[value].word);
             return LITRYN_OK;
         case LITRYN_COMPOSITION_HYPHENATION:
         case LITRYN_COMPOSITION_PROTRUSION:
@@ -2374,15 +2391,14 @@ long litryn_composition_value(const litryn_composition_spec *s, litryn_compositi
     switch (key)
     {
         case LITRYN_COMPOSITION_ALIGNMENT:
-            return s->justify ? (s->placement == LITRYN_COMPOSITION_PLACE_CENTER      ? 4
-                                 : s->placement == LITRYN_COMPOSITION_PLACE_JUSTIFIED ? 5
-                                 : s->placement == LITRYN_COMPOSITION_PLACE_END       ? 6
-                                                                                      : 1)
-                   : s->placement == LITRYN_COMPOSITION_PLACE_OUTSIDE ? 7
-                   : s->placement == LITRYN_COMPOSITION_PLACE_INSIDE  ? 8
-                   : s->placement == LITRYN_COMPOSITION_PLACE_PARTS   ? 2
-                   : s->placement                                     ? (long)s->placement + 1
-                                                                      : 0;
+            for (size_t i = 0; i < ALIGNMENTS; ++i)
+            {
+                if (alignments[i].justify == s->justify && alignments[i].placement == s->placement)
+                {
+                    return (long)i;
+                }
+            }
+            return 0;
         case LITRYN_COMPOSITION_HYPHENATION:
             return s->hyphenation;
         case LITRYN_COMPOSITION_PROTRUSION:
@@ -2412,15 +2428,7 @@ litryn_document_config_outcome litryn_composition_set(litryn_composition_spec *s
     switch (key)
     {
         case LITRYN_COMPOSITION_ALIGNMENT:
-            s->justify = value == 1 || (value >= 4 && value <= 6);
-            s->placement = value == 5   ? LITRYN_COMPOSITION_PLACE_JUSTIFIED
-                           : value == 7 ? LITRYN_COMPOSITION_PLACE_OUTSIDE
-                           : value == 8 ? LITRYN_COMPOSITION_PLACE_INSIDE
-                           : value == 4 ? LITRYN_COMPOSITION_PLACE_CENTER
-                           : value == 6 ? LITRYN_COMPOSITION_PLACE_END
-                           : value > 1  ? (litryn_composition_placement)(value - 1)
-                                        : LITRYN_COMPOSITION_PLACE_START;
-            litryn_composition_settle(s);
+            align(s, (size_t)value);
             break;
         case LITRYN_COMPOSITION_HYPHENATION:
             s->hyphenation = value != 0;
@@ -2987,6 +2995,133 @@ litryn_result litryn_options_read(const litryn_source *source, litryn_source_id 
         r = litryn_vector_append(out, &written, 1);
     }
     litryn_vector_destroy(&entries);
+    return r;
+}
+
+litryn_result litryn_options_edge_side(const litryn_source *source, litryn_source_id id,
+                                       litryn_u64 revision, const litryn_authored_result *authored,
+                                       litryn_authored_handle call, const char *name, unsigned side,
+                                       const char *spelled, bool compact, litryn_vector *record,
+                                       litryn_option_change *out)
+{
+    static const char *const sides[] = {"top", "right", "bottom", "left"};
+    if (!source || !authored || !name || side > 3 || !record || record->element_size != 1 || !out ||
+        (spelled && !*spelled))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out = (litryn_option_change){0};
+    record->length = 0;
+    litryn_vector options = {0}, parts = {0};
+    litryn_result r = litryn_vector_init(&options, record->allocator, sizeof(litryn_option_written),
+                                         _Alignof(litryn_option_written));
+    r = r == LITRYN_OK
+            ? litryn_vector_init(&parts, record->allocator, sizeof(litryn_option_written),
+                                 _Alignof(litryn_option_written))
+            : r;
+    r = r == LITRYN_OK ? litryn_options_read(source, id, authored, call, &options) : r;
+    const litryn_option_written *own = options.data;
+    const litryn_option_written *edges = NULL;
+    for (size_t i = 0; r == LITRYN_OK && i < options.length; ++i)
+    {
+        edges = !strcmp(own[i].name, name) ? &own[i] : edges;
+    }
+    litryn_authored_node_info value = {0};
+    r = r == LITRYN_OK && edges ? litryn_authored_result_node(authored, edges->value_node, &value)
+                                : r;
+    const size_t length = spelled ? strlen(spelled) : 0;
+    if (r != LITRYN_OK)
+    {
+        /* Refused as read. */
+    }
+    else if (!edges || value.kind == LITRYN_AUTHORED_RECORD)
+    {
+        /* Its part, written, added or taken away: the record of that side when none is written. */
+        const litryn_option_written *part = NULL, *read = NULL;
+        bool mirrored = false;
+        r = edges ? litryn_options_read(source, id, authored, edges->value_node, &parts) : r;
+        read = parts.data;
+        for (size_t i = 0; r == LITRYN_OK && i < parts.length; ++i)
+        {
+            part = !strcmp(read[i].name, sides[side]) ? &read[i] : part;
+            mirrored |= !strcmp(read[i].name, "inside") || !strcmp(read[i].name, "outside");
+        }
+        bool same = false;
+        if (r == LITRYN_OK && ((!spelled && !part) || (mirrored && side % 2)))
+        {
+            r = LITRYN_ERROR_INVALID_ARGUMENT; /* Not written here, or no side of this record. */
+        }
+        else if (r == LITRYN_OK && spelled && part && part->value.length == length)
+        {
+            r = litryn_vector_reserve(record, length);
+            r = r == LITRYN_OK
+                    ? litryn_source_copy(source, revision, part->value.start, length, record->data)
+                    : r;
+            same = r == LITRYN_OK && !memcmp(record->data, spelled, length);
+        }
+        if (r == LITRYN_OK && !same)
+        {
+            *out =
+                (litryn_option_change){name, sides[side], (const unsigned char *)spelled, length};
+        }
+    }
+    else if (value.kind != LITRYN_AUTHORED_NUMBER_LITERAL)
+    {
+        /* A name or an expression: edited where the value it reads is. */
+        r = value.kind == LITRYN_AUTHORED_STRING_LITERAL ||
+                    value.kind == LITRYN_AUTHORED_BOOLEAN_LITERAL ||
+                    value.kind == LITRYN_AUTHORED_SENTINEL_LITERAL ||
+                    value.kind == LITRYN_AUTHORED_SEQUENCE
+                ? LITRYN_ERROR_INVALID_ARGUMENT
+                : LITRYN_ERROR_RELATIONSHIP;
+    }
+    else
+    {
+        /* One length: the record of the four sides, the others as written. */
+        const litryn_authored_origin all = edges->value;
+        unsigned char *written = NULL;
+        r = length > SIZE_MAX - 64 || all.length > (SIZE_MAX - 64 - length) / 8
+                ? LITRYN_ERROR_OVERFLOW
+                : litryn_vector_reserve(record, 8 * all.length + length + 64);
+        if (r == LITRYN_OK)
+        {
+            written = (unsigned char *)record->data + 7 * all.length + length + 64;
+            r = litryn_source_copy(source, revision, all.start, all.length, written);
+        }
+        const bool same =
+            r == LITRYN_OK && spelled && all.length == length && !memcmp(written, spelled, length);
+        /* The record is written before the length copied, in room for `(`, four sides with their
+         * names and three separators, and `)`. */
+        unsigned char *at = record->data;
+        size_t used = 0;
+        const char *colon = compact ? ":" : ": ";
+        for (size_t k = 0; r == LITRYN_OK && !same && k < 5; ++k)
+        {
+            if (k == 4)
+            {
+                at[used++] = ')';
+                record->length = used;
+                *out = (litryn_option_change){name, NULL, record->data, used};
+                break;
+            }
+            if (k == side && !spelled)
+            {
+                continue;
+            }
+            const char *before = used ? (compact ? "," : ", ") : "(";
+            const char *const pieces[] = {before, sides[k], colon};
+            for (size_t i = 0; i < 3; ++i)
+            {
+                memcpy(at + used, pieces[i], strlen(pieces[i]));
+                used += strlen(pieces[i]);
+            }
+            memcpy(at + used, k == side ? (const unsigned char *)spelled : written,
+                   k == side ? length : all.length);
+            used += k == side ? length : all.length;
+        }
+    }
+    litryn_vector_destroy(&parts);
+    litryn_vector_destroy(&options);
     return r;
 }
 

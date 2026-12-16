@@ -920,10 +920,10 @@ typedef struct worker
     litryn_editor_receipt open_receipt;
     litryn_u64 request;
     size_t serialization_count;
-    /* The last page in the viewport plus one, as the last request stated it (header word
-     * LITRYN_APP_REQUEST_VIEWPORT); 0 when not stated. The page states where it is looking: it
-     * names no identity and is outside every replay. */
-    litryn_u64 viewport_end;
+    /* The viewport's first page and its last plus one, as the last request stated them (header
+     * words LITRYN_APP_REQUEST_VIEWPORT_START and _END); 0 when not stated. The page states where
+     * it is looking: it names no identity and is outside every replay. */
+    litryn_u64 viewport_start, viewport_end;
     /* The release's maths face (LANGUAGE §7), read the first time a document holding maths needs
      * it; NULL without one. Once read it is held for the worker's life. */
     const char *math_font_path;
@@ -938,14 +938,28 @@ typedef struct worker
     bool serialization;
 } worker;
 
-/* Whether two request frames are the same request: every byte but the viewport word, which says
- * where the page looks and is outside replay identity. */
+/* Whether two request frames are the same request: every byte but the viewport words, which say
+ * where the page looks and are outside replay identity. */
 static bool same_request(const unsigned char *x, const unsigned char *y, size_t x_length,
                          size_t y_length)
 {
-    const size_t viewport = 8 * LITRYN_APP_REQUEST_VIEWPORT;
+    const size_t viewport = 8 * LITRYN_APP_REQUEST_VIEWPORT_START;
+    const size_t after = 8 * (LITRYN_APP_REQUEST_VIEWPORT_END + 1);
     return x_length == y_length && !memcmp(x, y, viewport) &&
-           !memcmp(x + viewport + 8, y + viewport + 8, x_length - viewport - 8);
+           !memcmp(x + after, y + after, x_length - after);
+}
+
+/* Asks the next sections publication to be exact on the viewport's pages and pages [0, `prefix`)
+ * besides the edit's and the caret's, every other page pending (PUBLISHING "Pending pages");
+ * `stops` false: every page. Without a viewport stated, the prefix alone. */
+static void exact_window(worker *w, bool stops, litryn_u64 prefix)
+{
+    const bool viewport = w->viewport_start < w->viewport_end && w->viewport_end <= SIZE_MAX;
+    stops = stops && prefix <= SIZE_MAX && (viewport || prefix);
+    w->native.exact_set = stops;
+    w->native.exact_pages = !stops ? 0 : viewport ? (size_t)w->viewport_end : (size_t)prefix;
+    w->native.exact_from = stops && viewport ? (size_t)w->viewport_start : 0;
+    w->native.exact_prefix = stops && viewport ? (size_t)prefix : 0;
 }
 
 /* One request frame, owned by the worker's allocator: the frame becomes the open receipt or is
@@ -981,17 +995,12 @@ static bool step(worker *w, unsigned char *frame, size_t length)
      * text typed at its caret would have (EDITOR_APP "Typing and Undo"); zero for every other
      * operation. */
     const litryn_u64 typing = decode(frame + 8 * LITRYN_APP_REQUEST_TYPING, 8);
-    w->viewport_end = decode(frame + 8 * LITRYN_APP_REQUEST_VIEWPORT, 8);
+    w->viewport_start = decode(frame + 8 * LITRYN_APP_REQUEST_VIEWPORT_START, 8);
+    w->viewport_end = decode(frame + 8 * LITRYN_APP_REQUEST_VIEWPORT_END, 8);
     /* The request's payload, after its header. */
     const unsigned char *payload = frame + LITRYN_APP_REQUEST_HEADER;
     const size_t payload_length = length - LITRYN_APP_REQUEST_HEADER;
-    const bool can_format = op == LITRYN_APP_OP_FRAME_CREATE || op == LITRYN_APP_OP_FRAME_AUTO ||
-                            op == LITRYN_APP_OP_PAGE_CREATE || op == LITRYN_APP_OP_GRAPHIC_EDIT ||
-                            op == LITRYN_APP_OP_IMAGE_EDIT || op == LITRYN_APP_OP_STYLE_CREATE ||
-                            op == LITRYN_APP_OP_FLOW_SET || op == LITRYN_APP_OP_FRAME_FIT ||
-                            op == LITRYN_APP_OP_PAGE_TREE || op == LITRYN_APP_OP_PARAGRAPH_FIELDS ||
-                            op == LITRYN_APP_OP_TABLE_JOIN || op == LITRYN_APP_OP_USE_PLACE ||
-                            op == LITRYN_APP_OP_PARAGRAPH_KIND;
+    const bool can_format = op <= UINT_MAX && litryn_app_op_formatted((unsigned)op);
     litryn_result r = LITRYN_OK;
     litryn_editor_receipt receipt = {.sequence = sequence};
     litryn_editor_composition_state scope_state = {0};
@@ -1013,7 +1022,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
          op != LITRYN_APP_OP_USE_PLACE && op != LITRYN_APP_OP_FREE_MOVE &&
          op != LITRYN_APP_OP_TEXT_OBJECT_SET && op != LITRYN_APP_OP_TEXT_OBJECTS &&
          op != LITRYN_APP_OP_TEXT_OBJECT_MOVE && op != LITRYN_APP_OP_PARAGRAPH_KIND &&
-         op != LITRYN_APP_OP_MARGIN_TEXT) ||
+         op != LITRYN_APP_OP_MARGIN_TEXT && op != LITRYN_APP_OP_MARGIN_TYPED) ||
         !id || count > SIZE_MAX || source_format > 1 || (source_format && !can_format) ||
         (typing && op != LITRYN_APP_OP_SOURCE_EDIT && op != LITRYN_APP_OP_VISUAL_EDIT &&
          op != LITRYN_APP_OP_FORMAT_STATE))
@@ -1467,9 +1476,9 @@ static bool step(worker *w, unsigned char *frame, size_t length)
     }
     else if (op == LITRYN_APP_OP_COMPLETE)
     {
-        /* A sections publication of the current revision exact through `stop` pages, at least the
-         * viewport's, the edit's and the caret's; 0, every page (PUBLISHING "Pending pages"). The
-         * page asks for one batch at a time while no input waits, the last one whole. */
+        /* A sections publication of the current revision exact on its first `stop` pages besides
+         * the viewport's, the edit's and the caret's; 0, every page (PUBLISHING "Pending pages").
+         * The page asks for one batch at a time while no input waits, the last one whole. */
         const litryn_u64 stop = payload_length == 8 ? decode(payload, 8) : 0;
         if (payload_length != 8 || count || sequence || stop > SIZE_MAX ||
             revision != litryn_editor_session_state(session).revision)
@@ -1478,12 +1487,11 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         }
         else
         {
-            const litryn_u64 exact = !stop ? 0 : stop > w->viewport_end ? stop : w->viewport_end;
             w->native.update_sections = true;
-            w->native.exact_pages = exact <= SIZE_MAX ? (size_t)exact : 0;
+            exact_window(w, stop != 0, stop);
             r = litryn_editor_session_prepare(session, &report);
             w->native.update_sections = false;
-            w->native.exact_pages = 0;
+            exact_window(w, false, 0);
             paint =
                 r == LITRYN_OK && report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK;
         }
@@ -1502,14 +1510,12 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         else if (op == LITRYN_APP_OP_PREPARE || op == LITRYN_APP_OP_PREPARE_SECTIONS)
         {
             w->native.update_sections = op == LITRYN_APP_OP_PREPARE_SECTIONS;
-            /* Sections are exact through the viewport's last page, the edit's and the caret's;
-             * every later page is pending (PUBLISHING "Pending pages"). */
-            w->native.exact_pages = w->native.update_sections && w->viewport_end <= SIZE_MAX
-                                        ? (size_t)w->viewport_end
-                                        : 0;
+            /* Sections are exact on the viewport's pages, the edit's and the caret's; every other
+             * page is pending (PUBLISHING "Pending pages"). */
+            exact_window(w, w->native.update_sections, 0);
             r = litryn_editor_session_prepare(session, &report);
             w->native.update_sections = false;
-            w->native.exact_pages = 0;
+            exact_window(w, false, 0);
             paint =
                 r == LITRYN_OK && report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK;
         }
@@ -1550,6 +1556,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                     : op == LITRYN_APP_OP_DOCUMENT_IDENTITY ? LITRYN_EDITOR_DOCUMENT_IDENTITY
                     : op == LITRYN_APP_OP_PAGE_NUMBERING    ? LITRYN_EDITOR_PAGE_NUMBERING
                     : op == LITRYN_APP_OP_MARGIN_TEXT       ? LITRYN_EDITOR_MARGIN_TEXT
+                    : op == LITRYN_APP_OP_MARGIN_TYPED      ? LITRYN_EDITOR_MARGIN_TYPED
                     : op == LITRYN_APP_OP_COUNTER_STYLE     ? LITRYN_EDITOR_COUNTER_STYLE
                     : op == LITRYN_APP_OP_GRAPHIC_PAINT     ? LITRYN_EDITOR_GRAPHIC_PAINT
                     : op == LITRYN_APP_OP_GRAPHIC_LINE      ? LITRYN_EDITOR_GRAPHIC_LINE
@@ -1653,7 +1660,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
             /* Flow ID, field, exact inches numerator/denominator, columns; the field after the
              * column count is `column-balance`, its columns word 0 off or 1 on, the four after it
              * the edges of its own `bleed:`, top to left, and the last its `size:`,
-             * its columns word a named paper 1 to 8 or 0 for none. */
+             * its columns word a named paper numbered from 1 or 0 for none. */
             const char *sequence_id = NULL;
             const unsigned char *words = NULL;
             if (count || !(words = payload_named(&body, false, &sequence_id, 32)) ||
@@ -1830,7 +1837,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
              * shared value (its name, `:` and the value's name) or 8 its `protrusion-amounts`
              * list (the entries litryn_protrusion_amounts_spell reads), and which box
              * option (0 fill, 1 corner, 2 inset, 3 box-width; 4 the stroke's paint, 5 its width, 6
-             * and 7 the top edge's, 8 and 9 the bottom edge's), list option (0 marker, 1
+             * and 7 the top edge's, 8 and 9 the bottom edge's; 10 + k inset side k, top, right,
+             * bottom, left), list option (0 marker, 1
              * marker-gap, 2 numbering, 3 label-style), numbered element's option (0 numbering, 1
              * start, 2 style, 3 label-style) or kind's (0 numbering, 1 reset-at, 2 mark-style, 3
              * label-style, 4 a caption's label-separator); the 40-byte tail of a
@@ -1884,9 +1892,11 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                      target[9] > SIZE_MAX || action > 4 ||
                      (action ? what != 0 : what < 1 || what > 8) || (what < 3 && option) ||
                      (what >= 7 && (option || !text)) ||
-                     option > (what == 3   ? 9
-                               : what == 6 ? 4
-                                           : 3) ||
+                     (what >= 3 && what <= 6 &&
+                      option >= (what == 3   ? LITRYN_APP_PARAGRAPH_OPTIONS_BOX
+                                 : what == 4 ? LITRYN_APP_PARAGRAPH_OPTIONS_LIST
+                                 : what == 5 ? LITRYN_APP_PARAGRAPH_OPTIONS_COUNTED
+                                             : LITRYN_APP_PARAGRAPH_OPTIONS_COUNTER)) ||
                      !zero || (what == 2 && text) || (what == 0 && text) || inherit > 1 ||
                      (what == 1 && field >= LITRYN_PRESENTATION_PROPERTY_COUNT) ||
                      (what == 2 && (field >= LITRYN_PUBLISHING_PARAGRAPH_FIELDS ||
@@ -2197,7 +2207,9 @@ static bool step(worker *w, unsigned char *frame, size_t length)
              * style's name and 16 + the option of its paragraph box, 12 inset and 13 box-width
              * among them; 30 a frame's vertical-align, 31 its first-baseline; 32 a
              * frame's column rule; 33 + k corner k of a frame or a rectangle,
-             * top-left, top-right, bottom-right, bottom-left, and 37 + k of a style's box. */
+             * top-left, top-right, bottom-right, bottom-left, and 37 + k of a style's box; 41 + k
+             * side k of a style's box inset, top, right, bottom, left. An empty value takes the
+             * box's own part away. */
             const unsigned char *words = NULL;
             if (count || !(words = payload_named(&body, false, &command.style, 8)))
             {
@@ -2207,8 +2219,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
             {
                 command.furniture_field = (unsigned)decode(words, 8);
                 command.text = payload_rest(&body, &command.length);
-                r = decode(words, 8) > 40 || !command.length ? LITRYN_ERROR_INVALID_ARGUMENT
-                                                             : LITRYN_OK;
+                /* An empty value takes the box's own part away (litryn_publishing_box_edit). */
+                r = decode(words, 8) > 44 ? LITRYN_ERROR_INVALID_ARGUMENT : LITRYN_OK;
             }
         }
         else if (op == LITRYN_APP_OP_COUNTER_STYLE)
@@ -2265,6 +2277,22 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                 r = decode(words, 8) > 1 || decode(words + 8, 8) >= 1u << 10
                         ? LITRYN_ERROR_INVALID_ARGUMENT
                         : LITRYN_OK;
+            }
+        }
+        else if (op == LITRYN_APP_OP_MARGIN_TYPED)
+        {
+            /* The field and the page, then the text typed there, of any length. */
+            if (count || payload_length < 16 || decode(payload, 8) > 1 ||
+                decode(payload + 8, 8) > SIZE_MAX)
+            {
+                r = LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            else
+            {
+                command.furniture_field = (unsigned)decode(payload, 8);
+                command.from = (size_t)decode(payload + 8, 8);
+                command.text = payload + 16;
+                command.length = (size_t)(payload_length - 16);
             }
         }
         else if (op == LITRYN_APP_OP_DOCUMENT_IDENTITY)

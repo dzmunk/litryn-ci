@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { decodeResponse } from '../apps/editor/host/protocol.mjs';
 import { Pieces } from '../apps/editor/host/source_pieces.mjs';
-import { decodePublishing } from '../apps/editor/host/publishing.mjs';
+import { BUILT_IN_PAINTS, decodePublishing } from '../apps/editor/host/publishing.mjs';
 import { imagePayload, treePayload } from '../apps/editor/host/session.mjs';
 import { parseSnapshot, decimalIdentity, elementTarget } from '../apps/editor/src/protocol.ts';
 import { BLENDS, FIT_OUTCOMES, FLOW_OUTCOMES } from '../apps/editor/host/protocol_constants.mjs';
@@ -326,10 +326,10 @@ const withContinuation = (old, placed) => {
     // (a name on the wire), numbering unset, no prefix (a name on the wire).
     const label = Buffer.alloc(128);
     label.write('1', 0);
-    // Then its bleed's right, bottom and left and its slug by edge: seven exact
+    // Then its bleed's right, bottom and left, its slug and its margins by edge: eleven exact
     // zeros (zero over one).
-    const edges = Buffer.alloc(168);
-    for (let k = 0; k < 7; ++k) edges.writeBigUInt64BE(1n, k * 24 + 8);
+    const edges = Buffer.alloc(264);
+    for (let k = 0; k < 11; ++k) edges.writeBigUInt64BE(1n, k * 24 + 8);
     return old.length >= 104 + 176
         ? Buffer.concat([b.subarray(0, 344), label, edges, b.subarray(344)])
         : b;
@@ -410,14 +410,14 @@ const NAMED_RECORDS = [
     // generated), flows, styles, furniture, instances, graphics, images, owners, nodes, layers,
     // shapes, fonts, values, bindings. A page's are its id, its label and its format's prefix
     // (48 bytes as authored).
-    [[32], 472, [0, 176, [256, 48]]],
+    [[32], 568, [0, 176, [256, 48]]],
     [[40], 88, [0]],
     [[48, 104], 328, [0]],
     [[96], 376, [0]],
     [[56], 280 + STYLE_VALUES, [0, 208]],
     [[64], 64, [0]],
     [[72], 120, []],
-    [[80], 384, [0, 256]],
+    [[80], 408, [0, 256]],
     [[88], 432, [0]],
     [[112], 120, [0]],
     [[120], 1168, [0, 384, 448, 624]],
@@ -693,7 +693,7 @@ assert.deepEqual(graph.styles, [
     // and box-width; no sixth.
     const boxed = (bits) => {
         const b = graphResponse(graphFixture());
-        b.writeBigUInt64BE(BigInt(bits), 2040 + 1056 + 272);
+        b.writeBigUInt64BE(BigInt(bits), 2040 + 1152 + 272);
         return b;
     };
     assert.deepEqual(graphDecode(boxed(25)).publishing.styles[0].box, [
@@ -714,7 +714,7 @@ assert.deepEqual(graph.styles, [
             Buffer.alloc(48 + 8),
             gridTail(),
         ]);
-        for (const [word, value] of writes) b.writeBigUInt64BE(BigInt(value), 1056 + 280 + word);
+        for (const [word, value] of writes) b.writeBigUInt64BE(BigInt(value), 1152 + 280 + word);
         return decodePublishing(namedGraph(b), 4).styles[0].written;
     };
     assert.deepEqual(spans([]), {});
@@ -750,9 +750,9 @@ assert.deepEqual(graph.styles, [
     // authored as a 64-byte field, which `namedGraph` moves among the style's names.
     const selected = (command, level, kind) => {
         const b = graphResponse(graphFixture());
-        b.write(command, 2040 + 1056 + 184, 'latin1');
-        b.writeBigUInt64BE(BigInt(level), 2040 + 1056 + 200);
-        b.write(kind, 2040 + 1056 + 208, 'latin1');
+        b.write(command, 2040 + 1152 + 184, 'latin1');
+        b.writeBigUInt64BE(BigInt(level), 2040 + 1152 + 200);
+        b.write(kind, 2040 + 1152 + 208, 'latin1');
         return b;
     };
     assert.deepEqual(graphDecode(selected('list', 2, 'numbered')).publishing.styles[0].for, {
@@ -778,7 +778,7 @@ assert.deepEqual(graph.styles, [
     // no word, and a frame with a shape does not grow.
     const grown = (bits) => {
         const b = graphResponse(graphFixture());
-        b.writeBigUInt64BE(bits, 2040 + 728 + 280);
+        b.writeBigUInt64BE(bits, 2040 + 824 + 280);
         return b;
     };
     assert.equal(graphDecode(grown(0n)).publishing.frames[0].grow, null);
@@ -1060,14 +1060,16 @@ const putTree = (b, at, kind, id) => {
     put(120 + 88, 1); // end
     put(120 + 104, 1); // leaves
 };
-// Native shape records: independent 384-byte values after all text records; 72 is the kind (0
+// Native shape records: independent 408-byte values after all text records; 72 is the kind (0
 // rectangle, 1 line, 2 ellipse, 3 path), 240 the derived-extent flag, 248 the outline drawn (0
 // none, 1 a declared one named at 256, 2 union, 3 intersect, 4 subtract); 320 whether it strokes,
 // 328 how its stroke is written (0 not, 1 a paint, 2 a record, 3 a line's name), 336 its width,
-// 360 its cap, join, align, start, end and dash, a byte each from the low one. A drawn shape has
-// no id.
+// 360 its cap, join, align, start, end and dash, a byte each from the low one; 384 the paint of
+// its fill or a line's stroke and 392 another shape's stroke's (0 none, 1 written, then the built-in
+// colours and the shared ones), 400 that stroke's colour and whether the shape writes the paint at
+// 384, the one at 392 and the width, bits 24 to 26. A drawn shape has no id.
 const graphicFixture = () => {
-    const b = Buffer.alloc(808 + 384 + 120 + NODE);
+    const b = Buffer.alloc(808 + 408 + 120 + NODE);
     graphFixture().copy(b);
     b.writeBigUInt64BE(1n, 88);
     const put = (at, n) => b.writeBigUInt64BE(BigInt(n), 808 + at);
@@ -1090,13 +1092,19 @@ const graphicFixture = () => {
     put(320, 1);
     put(336, 1);
     put(344, 72);
-    putTree(b, 1192, 2, '');
+    put(384, 1);
+    put(400, 5 << 24);
+    putTree(b, 1216, 2, '');
     return b;
 };
 const plainStroke = {
     painted: true,
     form: 'none',
     width: { numerator: '1', denominator: '72', negative: false },
+    paint: { kind: 'none' },
+    rgb: [0, 0, 0],
+    paintWritten: true,
+    widthWritten: true,
     cap: 'butt',
     join: 'miter',
     position: 'center',
@@ -1120,6 +1128,8 @@ assert.deepEqual(graphic, {
     rgb: [10, 20, 30],
     paint: 4,
     node: 0,
+    fill: { kind: 'written' },
+    fillWritten: true,
     stroke: plainStroke,
     overprint: 'none',
     ink: 'rgb',
@@ -1230,12 +1240,47 @@ for (const [offset, n] of [
 const namedShape = graphicFixture();
 namedShape.write('rule', 808);
 assert.throws(() => graphDecode(placedResponse(namedShape)), /publishing graph/, 'a named shape');
-const rect = graphicFixture();
+// Any shape but a line has a stroke's paint of its own beside its fill's: here paper, written, in
+// the default width.
+const ownStroke = (b) => {
+    b.writeBigUInt64BE(4n, 808 + 392);
+    b.writeBigUInt64BE((3n << 24n) | 0x0a141en, 808 + 400);
+    return b;
+};
+const rect = ownStroke(graphicFixture());
 rect.writeBigUInt64BE(0n, 880);
 rect.writeBigUInt64BE(0n, 952);
 rect.writeBigUInt64BE(0n, 984);
 rect.writeBigUInt64BE(1n, 992);
-assert.equal(graphDecode(placedResponse(rect)).publishing.graphics[0].shape, 'rectangle');
+const drawnRect = graphDecode(placedResponse(rect)).publishing.graphics[0];
+assert.equal(drawnRect.shape, 'rectangle');
+assert.deepEqual(drawnRect.stroke.paint, { kind: 'named', name: 'paper' });
+assert.deepEqual(drawnRect.stroke.rgb, [10, 20, 30]);
+assert.deepEqual([drawnRect.stroke.paintWritten, drawnRect.stroke.widthWritten], [true, false]);
+// No fill, black, a shared colour there is none of; a painted stroke of no paint; a line with two.
+const filled = (n) => {
+    const b = Buffer.from(rect);
+    b.writeBigUInt64BE(n, 808 + 384);
+    return graphDecode(placedResponse(b)).publishing.graphics[0].fill;
+};
+assert.deepEqual(filled(0n), { kind: 'none' });
+assert.deepEqual(filled(2n), { kind: 'named', name: 'black' });
+// Past none, a paint not by name and the built-in names, the document's shared paints: it has none.
+assert.throws(
+    () => filled(BigInt(2 + BUILT_IN_PAINTS.length)),
+    /publishing graph/,
+    "a shared paint past the document's",
+);
+for (const [record, at, n] of [
+    [rect, 392, 0n],
+    [rect, 320, 0n],
+    [rect, 400, 1n << 27n],
+    [graphicFixture(), 392, 2n],
+]) {
+    const bad = Buffer.from(record);
+    bad.writeBigUInt64BE(n, 808 + at);
+    assert.throws(() => graphDecode(placedResponse(bad)), /publishing graph/, `paint ${at} ${n}`);
+}
 // An ellipse is a box as a rectangle is; a derived shape is no ellipse.
 const ellipse = Buffer.from(rect);
 ellipse.writeBigUInt64BE(2n, 808 + 72);
@@ -1254,7 +1299,7 @@ assert.deepEqual(graphDecode(placedResponse(offPage)).publishing.graphics[0].len
 });
 // A drawn outline's extent is derived: its row holds a placement and no width or height, and
 // says which outline it draws.
-const shaped = graphicFixture();
+const shaped = ownStroke(graphicFixture());
 shaped.writeBigUInt64BE(0n, 808 + 72);
 shaped.writeBigUInt64BE(1n, 808 + 240);
 shaped.writeBigUInt64BE(4n, 808 + 248);
@@ -1873,8 +1918,9 @@ for (const [mode, name] of BLENDS.entries()) {
 // A frame node's own paint and corner (LANGUAGE §5), literal offsets 808 fill and 816 stroke
 // paint (0 none, 1 written but not as a name, 2 to 12 the built-in colours, 13 + k shared value k),
 // 824 the stroke's form, 832 its width, 856 the corner's form, 864 its top-left radius
-// and, from 1088, the other three, 1160 what it takes from its object style (bit 0
-// fill, 1 stroke, 2 corner). A group carries none of it.
+// and, from 1088, the other three, 1160 the parts it takes from its object style (bit 0
+// fill, 1 the stroke's paint, 2 its width, 3 + k edge k's paint, 7 + k its width, 11 + k corner
+// k). A group carries none of it.
 {
     const framed = (words) => {
         const bytes = groupFixture();
@@ -1900,7 +1946,7 @@ for (const [mode, name] of BLENDS.entries()) {
         [1120, 18],
         [1136, 1],
         [1144, 9],
-        [1160, 5],
+        [1160, 1 | 4 | (1 << 12)],
     ];
     // A frame has no wrap of its own: its word at 1048 stays zero.
     assert.throws(() => graphDecode(framed([[1048, 1 << 16]])), /publishing graph/);
@@ -1917,7 +1963,14 @@ for (const [mode, name] of BLENDS.entries()) {
             { numerator: '1', denominator: '18', negative: false },
             { numerator: '1', denominator: '9', negative: false },
         ],
-        styled: { fill: true, stroke: false, corner: true },
+        fromStyle: {
+            fill: true,
+            paint: false,
+            width: true,
+            edgePaint: [false, false, false, false],
+            edgeWidth: [false, false, false, false],
+            corners: [false, true, false, false],
+        },
         edges: null,
     });
     assert.deepEqual(graphDecode(framed([])).publishing.nodes[0].box, {
@@ -1928,12 +1981,26 @@ for (const [mode, name] of BLENDS.entries()) {
         corner: 'none',
         radius: null,
         radii: null,
-        styled: { fill: false, stroke: false, corner: false },
+        fromStyle: {
+            fill: false,
+            paint: false,
+            width: false,
+            edgePaint: [false, false, false, false],
+            edgeWidth: [false, false, false, false],
+            corners: [false, false, false, false],
+        },
         edges: null,
     });
     // No shared value 0 here, no fifth stroke form or third corner form, and a stroke has a width;
-    // no radius past the first without a corner, no fourth style bit.
-    for (const words of [[[808, 13]], [[824, 5]], [[856, 3]], [[816, 2]], [[1096, 1]], [[1160, 8]]])
+    // no radius past the first without a corner, no sixteenth style bit.
+    for (const words of [
+        [[808, 13]],
+        [[824, 5]],
+        [[856, 3]],
+        [[816, 2]],
+        [[1096, 1]],
+        [[1160, 1 << 15]],
+    ])
         assert.throws(() => graphDecode(framed(words)), /publishing graph/);
     // A stroke by edge (LANGUAGE §12): form 4 at 824, then each edge, top, right, bottom and
     // left, 40 bytes from 888: its form (0 not written, 1 a paint, 2 a record, 3 a line's name),

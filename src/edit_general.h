@@ -26,10 +26,11 @@ typedef enum litryn_general_edit_kind
  * table cell to another of one table, or from a cell to text outside its table, clears the cells
  * instead (EDITING "Clearing cells"); literal text a join moves is written for the body it comes
  * into. *out is NULL when the source holds no form the general edit rewrites (the selection's ends
- * in different root declarations, a range into a declaration's header, both ends in one literal
- * body, maths, typed text holding a carriage return or what its literal body cannot hold); a typed
- * line feed is written `\newline`. The edits are ascending and disjoint, and the plan owns their
- * bytes; there are none when a deletion's range, kept to a note's text, holds nothing. */
+ * in different stories, a range into options outside a header's or footer's Content, both ends in
+ * one literal body, maths, typed text holding a carriage return or what its literal body cannot
+ * hold); a typed line feed is written `\newline`. The edits are ascending and disjoint, and the
+ * plan owns their bytes; there are none when a deletion's range, kept to a note's text, holds
+ * nothing. */
 litryn_result litryn_general_edit_plan(litryn_allocator, const litryn_source *source,
                                        litryn_u64 revision, const litryn_syntax_tree *syntax,
                                        size_t start, size_t end, const void *text, size_t length,

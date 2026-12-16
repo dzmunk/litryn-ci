@@ -1,5 +1,6 @@
 // The text commands: formats and inserts at the caret, in the page or the source pane (the
 // keyboard map of the workspace design, Word and Google Docs keys first).
+import { WRAPPERS } from '../../host/protocol_constants.mjs';
 import { say } from '../messages/say';
 import { loadPart } from '../state/code_parts';
 import type { EditorState, FormatFact } from '../state/slices';
@@ -31,15 +32,9 @@ const formatAvailable =
         if (!found) return say('text.format-needs-selection');
         return found.disabled ? found.reason : true;
     };
-const format = (
-    id: string,
-    wrapper: number,
-    label: string,
-    keys: string[],
-    name: FormatName,
-): CommandSpec => ({
+const format = (id: string, label: string, keys: string[], name: FormatName): CommandSpec => ({
     id,
-    run: guarded((context) => toggleFormat(context, wrapper)),
+    run: guarded((context) => toggleFormat(context, WRAPPERS.indexOf(name))),
     label,
     scope: text,
     turn: 'waits',
@@ -127,10 +122,10 @@ const insert = atCaret(true);
 const turnInto = atCaret(false);
 
 export const textSpecs: readonly CommandSpec[] = [
-    format('format.strong', 0, 'Strong', ['Ctrl+B'], 'strong'),
-    format('format.emphasis', 1, 'Emphasis', ['Ctrl+I'], 'emphasis'),
-    format('format.underline', 5, 'Underline', ['Ctrl+U'], 'underline'),
-    format('format.strike', 2, 'Strike', ['Alt+Shift+5', 'Ctrl+Shift+X'], 'strike'),
+    format('format.strong', 'Strong', ['Ctrl+B'], 'strong'),
+    format('format.emphasis', 'Emphasis', ['Ctrl+I'], 'emphasis'),
+    format('format.underline', 'Underline', ['Ctrl+U'], 'underline'),
+    format('format.strike', 'Strike', ['Alt+Shift+5', 'Ctrl+Shift+X'], 'strike'),
     turnInto('format.superscript', 'superscript', 'Superscript', {
         menuTest: 'menu.superscript',
         keys: ['Ctrl+.'],

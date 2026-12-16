@@ -254,10 +254,10 @@ await compare(
 );
 // Paragraphs added whole replace none, and paragraphs taken away whole leave none: before another,
 // after the last and before the first, then each taken away again, the one beside them standing on
-// both sides of the range. Every later line moves, and the records alone prove the rest of the
-// story's editing targets and semantic lists, and the items of the pages before the range. The composer takes a range that ends the story,
-// which places no line after it. The first paragraph's range begins with the story's own contexts,
-// which no range replaces: the full build takes it.
+// both sides of the range. A change in the middle moves the lines that follow. The composer
+// takes a range ending the story, with no lines following it, and the display takes the pages
+// before it. The first paragraph's range begins with the story's own contexts, which no range
+// replaces, so the full build takes it.
 const whole = 'A paragraph of its own.';
 const last = prose.indexOf(paragraph(39)) + paragraph(39).length;
 const first = prose.indexOf(paragraph(0));
@@ -276,12 +276,12 @@ await compare(
     ['lines', 'lines', 'contexts', 'contexts', 'lines', 'lines'],
     ['taken', 'placement', 'none', 'none', 'placement', 'taken'],
     [
-        'targets,pages,semantics,faces,graph',
+        'targets,pages,display,semantics,faces,graph',
         'targets,pages,semantics,faces,graph',
         'faces,graph',
         'faces,graph',
         'targets,pages,semantics,faces,graph',
-        'targets,pages,semantics,faces,graph',
+        'targets,pages,display,semantics,faces,graph',
     ],
 );
 // The compile builds the minimum graph when the graph at the last counts cannot stand for it: a
@@ -406,7 +406,8 @@ console.log(
     assert.equal(r.pageReuse[7], r.pageReuse[4], 'each taken line takes its items piece');
     // A paragraph with no note of its own is taken as in a story without notes: the bodies of
     // marks before it are later paragraphs whose source did not move, and the pages holding them
-    // are proved line by line. One holding a mark is made again with its story.
+    // are proved line by line, and the composer places the paragraphs after it as they were. One
+    // holding a mark is made again with its story.
     const noted = source.indexOf('Paragraph 4 runs') + 3;
     await compare(
         'a story with footnotes',
@@ -417,7 +418,7 @@ console.log(
             { from: noted, to: noted, text: 'x' },
         ],
         ['taken', 'taken', 'content'],
-        ['none', 'none', 'none'],
+        ['taken', 'taken', 'none'],
         ['semantics,faces,graph', 'semantics,faces,graph', 'faces,graph'],
     );
 }

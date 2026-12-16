@@ -75,26 +75,20 @@ typedef struct litryn_live_native_policy
      * matched to the new ones by signature; with verify_pages, a matched page whose records
      * differ refuses the capture (the independent check behind every page it lets be reused). */
     const struct litryn_native_presentation *previous;
+    /* Optional, borrowed for the call: this story's last capture where it stopped short of
+     * `previous` (one with pending pages, whose last whole one `previous` is). Its composition is
+     * the one the reuse store holds. The evaluated view, composition, editing targets and
+     * snapshot chunks take their records from it even when its display has pending pages.
+     * NULL selects `previous` for both records and pages. */
+    const struct litryn_native_presentation *composed;
     litryn_allocator retention_allocator; /* Its own bound: exhausting it only reuses less. */
     /* Page chunks of inspection and editing records, which the story's next capture may share
      * instead of copying: it must outlive every presentation that may reference them (a story's
      * own allocator ends with its result). Zero: chunks use the capture's allocator and are never
      * shared. Their bytes are not charged to a story result. */
     litryn_allocator records_allocator;
-    int publication_reuse; /* litryn_publication_reuse of complete sections; session owns it. */
     /* The session's authored lineage (litryn_visual_admission.lineage); zero keeps no answers. */
     litryn_u64 authored_lineage;
-    bool direct_story;
-    bool update_sections; /* Private app render operation. */
-    bool reuse_plans;     /* Opt-in immutable product backend; session owns the store. */
-    bool flat_snapshot;   /* Snapshot 3 of a publication: same-build control. */
-    /* A complete publication's output in one buffer, not by reference: same-build control. */
-    bool one_buffer;
-    bool glyph_runs; /* The editor's paint form: glyph runs, not one `<use>` per glyph. */
-    /* Retained packet bytes kept between outputs, not made again from records when next needed
-     * (litryn_native_publication_release_units): the same-build control. */
-    bool keep_retained;
-    bool layout_only; /* Capture only: layout report, no frame/outline/inspection/edit. */
     /* Called once with the laid-out display before a layout-only capture releases it, with each
      * paragraph's break before it (litryn_text_layout_frames.break_before; none without) and
      * whether a page that break opens is a `first` page: a `break-before:`'s, not a `\\break`'s
@@ -106,13 +100,43 @@ typedef struct litryn_live_native_policy
      * When it stops the layout the capture fails, its report's layout.placement_stopped set. */
     bool (*placed)(void *user, const litryn_text_layout_report *);
     void *placed_user;
+    litryn_layout_unit hold_measure;
+    /* A capture's pages [0, exact_pages) are exact and every later page is pending (PUBLISHING
+     * "Pending pages"): composition and placement stay whole, while display, capture and
+     * inspection stop at the last line of the last exact page. Zero: every page. A presentation
+     * that serializes itself captures every page. */
+    size_t exact_pages;
+    size_t exact_from;
+    size_t exact_prefix; /* See litryn_text_display_request.exact_prefix. */
+    /* Optional, with exact_pages, borrowed for the call: byte offsets of the session's Source whose
+     * pages are exact too (litryn_text_display_request.exact_sources), so the capture may stop
+     * later than exact_pages. */
+    const size_t *exact_sources;
+    size_t exact_source_count;
+    size_t exact_spans; /* See litryn_text_display_request.exact_spans. */
+    /* Optional: the layout continuation of a capture of this story with the same inputs, stopped
+     * before the pages this one wants (litryn_native_presentation.continuation), borrowed for
+     * the call. When the layout request may continue it, the capture continues it instead of
+     * laying the text out again. Its display reads `previous`, the one its capture read. */
+    litryn_text_layout_continuation *continuation;
+    int publication_reuse; /* litryn_publication_reuse of complete sections; session owns it. */
+    bool direct_story;
+    bool update_sections; /* Private app render operation. */
+    bool reuse_plans;     /* Opt-in immutable product backend; session owns the store. */
+    bool flat_snapshot;   /* Snapshot 3 of a publication: same-build control. */
+    /* A complete publication's output in one buffer, not by reference: same-build control. */
+    bool one_buffer;
+    bool glyph_runs; /* The editor's paint form: glyph runs, not one `<use>` per glyph. */
+    /* Retained packet bytes kept between outputs, not made again from records when next needed
+     * (litryn_native_publication_release_units): the same-build control. */
+    bool keep_retained;
+    bool layout_only; /* Capture only: layout report, no frame/outline/inspection/edit. */
     /* With publishing, optional: the capture is of use only where it changes no line's place in
      * any composition of the story that reads other page values (PUBLISHING "The first pass's
      * pages"): one plain paragraph's records changed since `previous`, no target in it, and its
      * lines stand as they did at `hold_measure` (litryn_text_layout_request.hold). Otherwise it
      * fails as a stopped one does, before layout or once its lines are chosen. */
     bool hold_lines;
-    litryn_layout_unit hold_measure;
     /* The host moves no caret and hit-tests nothing on this presentation's indexes (the editor
      * worker: the inspection module does both from the packet), so the arrow and word indexes
      * and the inspection bounding tree are not built. */
@@ -123,27 +147,12 @@ typedef struct litryn_live_native_policy
     /* The same-build control of the paragraph-local fast path (LITRYN_PARAGRAPH_EDITS=full): no
      * capture takes an edit as one paragraph's (litryn_paragraph_edit_outcome). */
     bool paragraph_edits_full;
-    /* A capture's pages [0, exact_pages) are exact and every later page is pending (PUBLISHING
-     * "Pending pages"): composition and placement stay whole, while display, capture and
-     * inspection stop at the last line of the last exact page. Zero: every page. A presentation
-     * that serializes itself captures every page. */
-    size_t exact_pages;
-    /* Optional, with exact_pages, borrowed for the call: byte offsets of the session's Source whose
-     * pages are exact too (litryn_text_display_request.exact_sources), so the capture may stop
-     * later than exact_pages. */
-    const size_t *exact_sources;
-    size_t exact_source_count;
+    /* With exact_pages: the exact pages are a set (litryn_text_display_request.exact_set), the
+     * window [exact_from, exact_pages), for a story whose publication holds no other. */
+    bool exact_set;
     /* With exact_sources: a later story's stop reads this one's
      * (litryn_text_display_request.sources_read_later). */
     bool sources_read_later;
-    /* With exact_pages: the pages the session holds a last paint of
-     * (litryn_text_display_request.painted_pages). */
-    size_t painted_pages;
-    /* Optional: the layout continuation of a capture of this story with the same inputs, stopped
-     * before the pages this one wants (litryn_native_presentation.continuation), borrowed for
-     * the call. When the layout request may continue it, the capture continues it instead of
-     * laying the text out again. Its display reads `previous`, the one its capture read. */
-    litryn_text_layout_continuation *continuation;
     /* A stopped capture keeps its layout's continuation (litryn_native_presentation
      * .continuation), for a caller that holds it for the captures past its stop. */
     bool keep_continuation;
@@ -197,9 +206,6 @@ typedef enum litryn_native_stop_refusal
     LITRYN_NATIVE_STOP_TAKEN = 0,
     /* A table's footer rows repeated on an exact page stand on a pending one. */
     LITRYN_NATIVE_STOP_REPEATED_ROWS,
-    /* A pending page would have no last paint to keep: the session shows none of it yet, or the
-     * text runs to more pages than it last did (litryn_text_display_request.painted_pages). */
-    LITRYN_NATIVE_STOP_UNPAINTED,
     LITRYN_NATIVE_STOP_CAUSES
 } litryn_native_stop_refusal;
 

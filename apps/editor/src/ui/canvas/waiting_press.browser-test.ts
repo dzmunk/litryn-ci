@@ -1,5 +1,6 @@
 import { assert, test } from '../../testing/browser_harness';
 import type { CanvasContext, Carrier, Gestures, Press } from './installation';
+import { textPresses } from './text_press';
 import { carryPress, endPress, followPress, pressLife, waitAgain } from './waiting_press';
 
 const POINTER = 7;
@@ -15,6 +16,8 @@ function gestures(): Gestures {
     const g: Gestures = {
         drag: null,
         crop: null,
+        drawing: false,
+        proposing: 0,
         waiting: null,
         carried: null,
         selected: '',
@@ -33,6 +36,7 @@ function gestures(): Gestures {
 /** A press made on `on` while its publication was on its way, waiting as an object's does. */
 function waiting(g: Gestures, on: Document): Press {
     const press: Press = {
+        kind: 'object',
         key: 'lead',
         shape: '',
         ordinals: '',
@@ -158,4 +162,120 @@ test('a carried press ends where it went at another press, and gives up at a can
     pointer(on, 'pointerup', 15, 12, 0);
     assert.equal(stopped.seen.length, 0, 'a gesture that no longer runs hears nothing');
     assert.ok(press.ended.signal.aborted, 'and its press ends');
+});
+
+/** Presses in text held as the canvas holds them, what became of them recorded in `heard`. */
+function inText(g: Gestures) {
+    const heard: string[] = [];
+    // As the overlay's release: a press in text is told why it ended.
+    g.release = (message, escaped) => {
+        const press = g.waiting;
+        if (press?.kind !== 'text') return;
+        g.waiting = null;
+        clearTimeout(press.timer);
+        press.restore();
+        endPress(g, press);
+        press.ends(escaped ? 'escape' : message ? 'late' : 'replaced');
+    };
+    const presses = textPresses(g, () => 'guides');
+    const press = (on: Document, down = true) => {
+        const described = { pointer: POINTER, client: [10, 10] as [number, number], down };
+        presses.wait(described, on, {
+            released: (page, x, y) =>
+                void heard.push(`up ${page === on ? 'on its page' : 'on another'} ${x},${y}`),
+            ended: (why) => void heard.push(why),
+        });
+        return described;
+    };
+    return { heard, presses, press };
+}
+
+const busy = (on: Document) => on.documentElement.getAttribute('aria-busy') === 'true';
+
+test('a press in text, busy at once, comes up on the page that replaced its own', (root) => {
+    const g = gestures(),
+        old = page(root);
+    const { heard, presses, press } = inText(g);
+    const described = press(old);
+    assert.ok(busy(old), 'busy at once');
+    pointer(old, 'pointermove', 20, 20, 1);
+    const fresh = page(root);
+    presses.follow(fresh);
+    assert.ok(busy(fresh), 'busy on the page that replaced it');
+    pointer(fresh, 'pointerup', 30, 25, 0);
+    assert.equal(
+        heard.join('; '),
+        'up on another 30,25',
+        'its release, on the page that replaced its own',
+    );
+    const taken = presses.take(described)!;
+    assert.equal(JSON.stringify([taken.down, taken.to]), '[false,{"x":30,"y":25}]', 'came up');
+    assert.ok(!busy(old) && !busy(fresh), 'taken, busy nowhere');
+    assert.equal(g.waiting, null, 'it waits no longer');
+    assert.equal(presses.take(described), null, 'taken once');
+});
+
+test('a press in text taken still down drags on; Escape gives one up; a newer replaces it', (root) => {
+    const g = gestures(),
+        on = page(root);
+    const { heard, presses, press } = inText(g);
+    const down = press(on);
+    const seen: string[] = [];
+    presses.take(down)!.carry({
+        live: () => true,
+        move: (x, y) => void seen.push(`move ${x},${y}`),
+        end: (x, y) => void seen.push(`end ${x},${y}`),
+    });
+    assert.equal(g.carried?.kind, 'text', 'carried by no installation');
+    assert.ok(!waitAgain(g), 'an installation ending leaves it carried');
+    pointer(on, 'pointermove', 15, 12, 1);
+    pointer(on, 'pointerup', 18, 14, 0);
+    assert.equal(seen.join('; '), 'move 15,12; move 18,14; end 18,14', 'it drags on');
+    assert.equal(g.carried, null, 'released, it ends');
+    press(on);
+    on.dispatchEvent(
+        new (on.defaultView as unknown as typeof window).KeyboardEvent('keydown', {
+            key: 'Escape',
+        }),
+    );
+    assert.ok(!busy(on), 'given up');
+    const first = press(on);
+    press(on);
+    assert.equal(heard.join('; '), 'escape; replaced', 'Escape, then the newer press');
+    assert.equal(presses.take(first), null, 'the one replaced waits no longer');
+    presses.drop();
+    assert.equal(g.waiting, null, 'its continuation ended, it ends without a word');
+    assert.equal(heard.length, 2, 'nothing more is heard');
+});
+
+test('a press in text carried ends once its document is replaced', (root) => {
+    const g = gestures(),
+        on = page(root);
+    const { presses, press } = inText(g);
+    const described = press(on);
+    let document = 'd';
+    const seen: string[] = [];
+    presses.take(described)!.carry({
+        live: () => document === 'd',
+        move: (x, y) => void seen.push(`move ${x},${y}`),
+        end: (x, y) => void seen.push(`end ${x},${y}`),
+    });
+    pointer(on, 'pointermove', 15, 12, 1);
+    document = 'e';
+    pointer(on, 'pointermove', 16, 13, 1);
+    pointer(on, 'pointerup', 18, 14, 0);
+    assert.equal(seen.join('; '), 'move 15,12', 'nothing moves in another document');
+    assert.equal(g.carried, null, 'it ended');
+});
+
+test('a press in text taken still down but given no carrier ends', async (root) => {
+    const g = gestures(),
+        on = page(root);
+    const { presses, press } = inText(g);
+    const described = press(on),
+        held = g.waiting!;
+    presses.take(described);
+    await Promise.resolve();
+    assert.ok(held.ended.signal.aborted, 'nothing hears its pointer any more');
+    assert.ok(!busy(on) && !g.carried, 'neither busy nor carried');
 });

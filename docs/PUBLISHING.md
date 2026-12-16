@@ -346,25 +346,29 @@ leaves, in the box each use resolves, its text over all the leaves; a `\body` fr
 a body still paints. Generated body frames of a paginate have none. With no fill and no painted
 stroke a frame paints nothing.
 
-The frame inspector's **Fill** and **Stroke** choose none, a built-in colour or one of the
-document's colours or gradients; **Stroke width** merges into the stroke and is off until it strokes
-or while it is a line's name; **Corner** writes one radius. Each is one checked edit and one Undo
-step: added after the id, replaced where written, a record without a paint gaining it, `None`
-removing the option; an equal value changes nothing, and a comment in what changes, a line's name or
-a corner reading a shared value refuses. Paint written otherwise (a record, a tint) is shown as
-written and edited in Source. **Corners** chooses All or one corner: one corner's change turns a
-one-length corner into the four-corner record (the others copied as written), replaces, adds after
-the last part or, at 0, removes a part; a corner reading a shared value or named with `\let` refuses.
-**Edge**, **Edge stroke** and **Edge width** change one edge: on an edge record that edge's line
-changes as a whole stroke's does (None removing it, the stroke with its last edge); on a stroke of
-one line the line is written out as its four edges with the change spliced into one (`stroke: rust`
-with the bottom made black becomes `(top: rust, right: rust, bottom: black, left: rust)`); on a box
-stroking nothing a paint writes `stroke: (top: rust)`. An edge's width needs it painted; an edge or
-stroke written as a line's name, a width reading a shared value, or a comment anywhere in the stroke
-refuses. A fill, stroke or corner taken from the object's `style:` is
-[no value of its own](LANGUAGE.md#named-styles) (*From its style: …*): a change writes the style's
-value with the change on the object (records do not merge), whitespace runs collapsed, and a removal
-writes `none` or `corner: 0pt`. **Hide** in Layers takes a frame's paint with its text, and Extend
+The frame inspector's **Fill** and **Stroke** choose Clear, none, a built-in colour or one of the
+document's colours or gradients; **Stroke width** merges into the stroke and is off while it is a
+line's name; **Corner** writes one radius. Each is one checked edit and one Undo step: added after
+the id, replaced where written, a record without a paint gaining it. `None`, `0` and every other
+value are written as typed, standing over what a style gives; **Clear**, or an emptied width or
+corner field, takes the frame's own part away (a record's part, the record with its last part),
+and is refused with a reason where the frame does not write that part. An equal value changes
+nothing, and a comment in what changes, a line's name or a corner reading a shared value refuses.
+Paint written otherwise (a record, a tint) is shown as written and edited in Source. **Corners**
+chooses All or one corner: one corner's change turns a one-length corner into the four-corner
+record (the others copied as written), replaces, or adds after the last part; cleared, it takes
+that corner away (one length becoming the record of the other three); a corner reading a shared
+value or named with `\let` refuses. **Edge**, **Edge stroke** and **Edge width** change one edge:
+on an edge record that edge's line changes as a whole stroke's does, `None` writing `none`; on a
+stroke of one line the line is written out as its four edges with the change spliced into one
+(`stroke: rust` with the bottom made black becomes `(top: rust, right: rust, bottom: black, left:
+rust)`); on a box stroking nothing a paint writes `stroke: (top: rust)` and a width `stroke: (top:
+(width: 2pt))`. An edge or stroke written as a line's name, a width reading a shared value, or a
+comment anywhere in the stroke refuses. A part taken from the object's `style:` is
+[no value of its own](LANGUAGE.md#named-styles): the box record carries each part's origin (its
+fill, its stroke's paint and width, each edge's paint and width, each corner), the inspector shows
+those parts in grey italics (*From its style: …*), and a change writes only that part on the
+object, which merges by name with the style's (LANGUAGE "Records and lines"). **Hide** in Layers takes a frame's paint with its text, and Extend
 copies it to the frames it adds.
 
 ### Spreads, sides and numbering
@@ -399,7 +403,7 @@ copies it to the frames it adds.
   Undo step, keywords typed `river, survey` written as a list.
 - **Print colour.** Text in the built-in `black` overprints its fill; a K100 record, sRGB black and a
   tint of black do not; text's `overprint:` (Edit Style's **Overprint**) overprints any colour or
-  knocks out even built-in black. A shape's **Use CMYK** writes the four shares as its whole fill and
+  knocks out even built-in black. A shape's **CMYK** field writes the four shares as its whole fill and
   **Overprint** its `overprint:`. `\document(cmyk-profile:)` names a project file (3074, 3076), chosen
   in **Properties › Paper and output › CMYK profile**; with it transparency blends in CMYK in the PDF,
   without it in RGB ([OUTPUT](OUTPUT.md#print-colour)). Not implemented: spot inks in Lua, removing
@@ -1451,7 +1455,10 @@ Every record past the range then equals the last build's moved by one difference
 composer (earlier paragraphs restored unkeyed, the range searched from its cursor, later ones
 restored at their index moved when the range leaves the same cursor; a paragraph a widow or orphan
 rule moved whole to the next region is the range when the last build moved it alike, with the same
-floor and cut), geometry and display,
+floor and cut; with footnotes, a range of the text whose notes' bodies set the lines they did, with
+the same gap and measure, the notes' places made again from the lines), geometry and display (in a
+story without notes: one with notes matches its pages by their records, since a body's logical place
+moves with the edit while its source stands),
 inspection targets, page semantics, the face selection's fallback marks and the sections take that
 statement. With m = n = 1 realization and the evaluated view take it too, and the semantic lists are
 the last ones (moved, when a footnote's mark is a span); a split or join realizes the story again.
@@ -1605,20 +1612,24 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
 - **Page table** (`app/evaluated_html.c`): a big-endian u64 page count and base generation,
   then per page a big-endian u64 state word and the 32-byte digest of the page's mark unit (zero: no
   marks). Bit 0 is *exact* (set) or *pending* (clear); bit 1 says the page's generated read-only
-  fields (a folio's page count) are pending while its story text is exact; any other bit, or bit 1
-  alone, refuses. The host checks the count against the length; the worker's reply refers to an
+  fields (a folio's page count) are pending while its story text is exact; bit 2 alone says the
+  page is pending with no last paint, drawn blank ([Pending pages](#pending-pages)); any other bit,
+  bit 1 alone or bit 2 beside another refuses. The host checks the count against the length; the worker's reply refers to an
   unchanged table as to a plain unit. A page is pending when the publication left it so
   ([Pending pages](#pending-pages)).
 - **Pending pages on the page.** The installer reads the states (`section_head.ts`) over a body
   holding every page; a table of another page count refuses. A pending page keeps the shown
-  publication's section, svg and paint as they stand, marked (`data-pending`), or, when the shown
-  publication was loaded whole into its frame, lacks the page or drew it under other outlines,
+  publication's section, svg and paint as they stand, marked (`data-pending`), or, when it has
+  no last paint (bit 2, the shown page is another document's) or the shown publication was loaded
+  whole into its frame, lacks the page or drew it under other outlines,
   shows what this publication carries, marked alike. The geometry answers a point on a pending page `pending` without a native query,
   refuses a range with a stop on it, offers no stop on it and draws no hit region, mark or match
-  there: caret, selection and hover stand on exact pages only. A press on a pending page waits in
-  that page's own coordinates, the pointer shown busy, and the first publication in which the page
-  is exact takes it as it is adopted; a newer press replaces it, and a key pressed meanwhile acts at
-  the caret shown, the editor saying the press was not taken. `tests/native_packet.mjs` runs the
+  there: caret, selection and hover stand on exact pages only. In the editor a press on a pending page
+  is its waiting press ([EDITOR_APP](EDITOR_APP.md#a-press-that-meets-pending-work)): kept in that
+  page's own coordinates, the page shown busy, it has the pages completed and is taken there once
+  the page is exact, before any key pressed after it; a newer press replaces it. A page shown alone
+  holds such a press itself until a publication makes the page exact, a key pressed meanwhile
+  acting at the caret shown. `tests/native_packet.mjs` runs the
   geometry over a pending page; `editor_publication_reuse_browser` installs a synthetic page table
   with completion held (`window.litrynCompletionHeld`), then lets the quiet session complete it and
   take the waiting press; `editor_sections_native.mjs` completes a stopped publication through
@@ -1697,9 +1708,14 @@ A publication may be made exact up to a page (`litryn_native_publication_request
 from the session's `litryn_live_native_policy.exact_pages`; 0 makes every page exact) and leave
 every later page *pending*. Composition and placement stay whole: the page count and every keep,
 widow, break and anchored placement are the whole story's. Only what is read off the lines stops at
-the last line of the last exact page: display records, outlines, gaps, inspection regions, editing
-cells, page semantics and paint. A pending page holds no records and blank page and line
-signatures, so no later capture takes anything from it; its packet head has no lines; its paint is
+the last line of the last exact page: glyph geometry (its pages decided first, so that a page taken
+whole counts, then built through the stop alone: `litryn_text_display_stop`,
+`litryn_glyph_geometry_view.built_pages`), display records,
+outlines, gaps, inspection regions, editing cells, page semantics and paint. A pending page holds no records, so no later capture takes records
+from it, but keeps its page and line signatures, which a later capture takes for a page unchanged
+there rather than signing it again; its packet head states its lines before the last exact page and
+none past it, and the retention keeps a copy of it, so that the next publication refers to one the
+same instead of sending it again; its paint is
 the paint, frames and key it was last painted with, referred to, with the outlines that paint used
 kept defined first; the page table marks it pending. A pending page
 never paints less than it last did: the publication keeps the pictures the last one defined (each
@@ -1712,10 +1728,20 @@ none pending and needs no completion. When the pages an edit changed end before 
 every page after them is taken whole, as when a typed character's paragraph runs on to the next page,
 every page is exact: the capture builds the changed pages alone, as a whole one would, and leaves
 none for a completion to build again. A kept story
-result serves a request only when it is whole or stopped no earlier. A stopped result keeps the
-story's last whole one beside it, and every capture after it (the next edit's, a completion, a stop
-raised for another text) takes its pages and lines from that whole one, since the stopped one has no
-records past its stop. Its composition keeps a patch from the whole one's composed across the
+result serves a request only when it is whole or stopped no earlier. A stopped result holds the whole story and only its exact pages' geometry.
+The next edit takes the latest story's realization, view, paragraph proof, composition, semantic
+lists, placement sources, logical targets and snapshot chunks. The first-pass check for holding
+lines still proves that the edited paragraph stands alone against the whole capture it reads.
+An exact page outside the changed paragraphs can supply its page and line signatures from
+the stopped display of the same plan generation, with its line range and box checked. Under
+verify the signer rebuilds both signatures and compares them. Page semantics checks the
+stopped display's exact page at the same index against the new display, including framing,
+measure, resources and the nonempty page signature. The story's paragraph proof applies
+only to that capture. If the page does not match, the whole display's match and line moves
+remain available, without that proof. Geometry and line moves still use the last whole
+capture when available. Its physical indices never name records in the stopped display.
+The continuation keeps only the whole display in that case.
+Its composition keeps a patch from the whole one's composed across the
 stopped ones' builds between (`litryn_line_compose_reach_get`), which proves what it takes as its own
 patch would: a burst of keys after one that left pages pending captures each like the first.
 Serialization keeps the units alike: the first
@@ -1729,25 +1755,30 @@ that read the story's last whole capture (or none) keeps its layout past the sto
 display read), held by the story's stopped result with the result it read and counted in the story
 store's retained bytes; a capture of the same story key, reads and plan store wanting more pages
 continues it, reading the graph and realization made again from the same source and the
-presentation the stopped capture read, and only its display is captured (`pageReuse`'s eighth
+presentation the stopped capture read; its glyph geometry builds the pending pages the new stop
+makes exact (`litryn_glyph_geometry_complete`), and only its display is captured (`pageReuse`'s eighth
 count): after a burst of keys, the last one's. A layout that has since changed the plan
 store's shaping or kept lines leaves it unread; a capture that does not continue it, one that leaves
 the story whole, a change of page key and a publication that neither makes nor takes it (a newer
 revision, a cancelled completion) drop it. A pending page's paint
-stays the last publication's. Output (PDF, a standalone
+stays the last publication's, or is blank. Output (PDF, a standalone
 page, facts) is of whole stories and refuses a stopped one.
 
 Pending pages are completed by operation 101 `complete`: a sections publication of the current
-revision exact through the pages it states (at least the viewport's, the edit's and the caret's), or
-through every page when it states 0, each one a new publication identity. Once the session has been
+revision exact on the first pages it states (`exact_prefix`) besides the viewport's, the edit's and
+the caret's, or on every page when it states 0, each one a new publication identity. Once the session has been
 quiet for 250 ms (no input, request, render or query waiting, no press, drag or crop under way on
 the canvas, which a new publication would end, and no field of the publishing controls in use, whose
 fieldset work in flight disables, taking its focus), the page asks for the next batch (while pages
 are pending and the session is not yet quiet, it looks again 250 ms later, since not every end of
 activity starts the wait again),
-which doubles the exact pages, the last one whole (`core/session_queue.ts`). A batch runs between
-requests, so input waits at most for the one in flight, none of it refused (EDITOR_APP "One keyboard
-owner"); a batch answered while a gesture begun after
+which doubles the exact pages before the first pending one, the last batch whole
+(`core/session_queue.ts`). A page left pending that the view holds does not wait for the quiet:
+the person sees it and may press it, so once the view has stood still a frame after an
+installation, a scroll or a change of scale, the page tells the editor, which asks for the batch as
+soon as nothing else waits on the session; the publication that batch brings states the view
+again, and a view of exact pages waits for the quiet as before. A batch runs between requests, so input waits at most for the one in
+flight, none of it refused (EDITOR_APP "One keyboard owner"); a batch answered while a gesture begun after
 it was asked is under way is installed when the gesture ends, so the gesture keeps its publication;
 and a completion the page no longer shows is never installed. A publication of the revision shown
 keeps the caret where it stands when each of its stops holds the same place, rather than taking the
@@ -1763,9 +1794,23 @@ it. Show on Page waits for the publication its place was found in to reach the p
 and going to a place on the page wait only for the revision; when the place is on a page still
 pending, they complete every page and ask again. Saving reads no page and does not wait.
 
-The exact pages run to the furthest of the last page in the viewport (the request's viewport word,
-which the worker gives every sections publication as `exact_pages`), the page of the edit's end and
-the pages of the caret's ends. The last two are byte offsets of the session's Source
+The exact pages are a set, and a key makes no other page exact. For a publication of one story
+(`exact_set`, which every sections publication the worker asks for has) they are:
+
+- the viewport's pages, [first, last] (the request's viewport words, which the worker gives as
+  `exact_from` and `exact_pages`), and a completion's first pages;
+- the page of the edit's end and of each caret end (both pages where it is one paragraph's end and
+  the next one's start), and the page after it where that end stands on its page's last line, from
+  which the next key may reach it;
+- every page between a selection's ends, so a multi-page selection or a Find hit (a selection) is
+  exact whole (`exact_spans`);
+- every page taken whole from an exact page of the last capture, at no cost.
+
+The pages between them stay pending (`litryn_text_display_view.pending`, the pending pages before
+the last exact one; `litryn_glyph_geometry_view.pending` holds their geometry unbuilt), so a key far
+from the viewport makes exact the viewport and the edit's page, not every page between. A
+publication of several stories and a capture not asked for a set keep the exact pages a prefix: every page through the furthest of those. The edit's and
+the caret's offsets are byte offsets of the session's Source
 (`litryn_native_publication_request.exact_sources`): a story's display finds the furthest line
 holding each one's logical position through its mappings of that Source (an offset in markup takes
 the text before it; one outside the story's own origins adds none) and stops no earlier than that
@@ -1778,30 +1823,48 @@ A line past the stop may be read before an exact one: a note set at an exact pag
 after its paragraph, which runs on to a pending page. The exact lines then keep their reading order
 by rank: each exact line's order (`litryn_line_box.order`) is its rank among the exact lines'
 orders, so they run over the exact lines alone, as every reader of a stopped display requires, and
-the stop stands.
+the stop stands. A line of a pending page between exact ones takes an order after every exact
+line's.
 
-A capture asked to stop is made whole instead where an exact page would read past the stop, each
-case counted by cause (`litryn_native_report.stops_refused`, summed over the publication's stories):
-a table's footer rows repeated on an exact page that stand on a pending one (the capture is made
-again whole). A page with no last paint to keep is never pending: a capture whose text runs past
-the pages the session last painted with the same font resources
-(`litryn_publication_retention_painted`), as on a document's first publication or an edit that adds
-a page, is made whole at once, the second cause. The snapshot's `pendingPages` states the pages
-left pending, the compositions made again for a raised stop, the two causes' counts, and the
-pending pages' lines whose geometry was taken from an earlier capture rather than built.
+A capture asked to stop is made whole instead where an exact page would read past the stop,
+counted (`litryn_native_report.stops_refused`, summed over the publication's stories): a table's
+footer rows repeated on an exact page that stand on a pending one (the capture is made again
+whole). A pending page with no last paint to keep, as on a document's first publication, past the
+pages an edit adds, or after the font resources changed, is *blank*: its section and an empty page
+of its paper's size (`litryn_text_svg_paging.states`, page state bit 2), and the session keeps no
+paint for it, so it stays blank until it is exact. The snapshot's
+`pendingPages` states the pages left pending, the compositions made again for a raised stop, the
+stops made whole, the blank pages, and the pending pages' lines glyph geometry left unbuilt.
 
 Oracles: under verify, a stopped capture equals a whole cold one on every exact page (display
 records, with the cold one's exact-line orders ranked the same way, `litryn_text_display_prefix_equal`;
 page semantics, regions, cells), and the cold serialization copies each pending page's last paint where the warm one
-refers to it. `pending_pages_keep_their_paint` (`test_publication_locality`) checks exact pages
+refers to it. `stopped_equals_whole` (`test_glyph_geometry`) builds glyph geometry stopped at every
+page and completed in two steps, each step's every allocation failure leaving it as it was: it numbers
+every cluster as the whole build does, builds its pages as it does, and completed it is the whole
+build. `pending_pages_keep_their_paint` (`test_publication_locality`) checks exact pages
 against an always-whole session, pending pages against their last paint, and the publication made
 whole again against a cold open; `pending_pages_keep_their_pictures` checks that every picture a
 pending page's paint places is defined after the only other use is deleted;
 `exact_pages_follow_the_edit` holds the stop to the edit's page past the viewport and to a second
-text's edit, `taken_pages_stay_exact` leaves no page pending after a character typed in place, keeps
+text's edit, `exact_pages_are_a_set` makes exact only the window and an edit's page far past
+it, for a first key and a second, and completes the set equal to a cold open, `taken_pages_stay_exact` leaves no page pending after a character typed in place, keeps
 pages pending past a typed character while they are, and completes them from the last whole capture
-equal to a cold open, and `stops_refused_by_cause` counts each cause and holds the stop of a note read after
-its paragraph.
+equal to a cold open. `burst_then_completion` compares a split, individual keystrokes and a replacement
+across the break with a whole session and a cold completion, and checks when realization, view
+and targets are reused. The test `stops_refused_by_cause` counts a stop made whole, holds the stop of a note
+read after its paragraph, and leaves the pages after a first publication's stop blank, the stop
+standing when an edit adds pages.
+
+`tests/editor_pending_examples.mjs` runs every example but the capacity one through two worker
+sessions sent the same edits, one stating a viewport that moves and the other never stopping: each
+exact page is painted as the whole session paints it, the pages in view are exact, and a completed
+publication's packet bytes are the whole one's. `tests/editor_sections_native.mjs` counts the units a
+key sends with pages pending, far from the view and in it: the changed line's and what every
+publication sends anew, never a page that stands as it was nor a pending page's packet head again;
+and that a key which brings a new last page leaves it blank and sends no more than other keys that
+move pages. `tests/editor_pending_pages_browser.mjs` holds the completion while keys, presses and
+another document meet pending pages in the browser.
 
 ## Images and project bytes
 
@@ -1900,7 +1963,8 @@ using it, so an unchanged file is never sent again; every other output embeds ea
 **Ownership and acquisition.** The publication borrows the resource bank during construction and keeps
 each used resource for the scene's life; missing or ambiguous identities refuse, as do builds without
 the optional image provider. Image paint has no text-edit authority. The image planner stages exact
-create and update transactions (Crop, Fit and Fit once act on the group; Delete is the page tree's),
+create and update transactions (Crop, Fit and Fit once act on the group; Delete is the page tree's, a picture's taking the group
+that holds it alone),
 changing only unequal values. The live session stages a file with its mutation, checking identity and
 placement before the journal reservation; there is no bound on pixels, sides, memory or size (an
 allocation failure is 3217, size arithmetic checked), nothing external is fetched, and resources stay

@@ -1,6 +1,10 @@
 // A panel: a titled region with its actions, and an empty, loading or error state.
-import './panel.css';
+import panelCss from './panel.css?text';
+import { adoptSheet } from './adopt_sheet';
 import { type Hooked, flag, hooked, make, uid } from './dom';
+
+// Only lazily loaded parts use this, so the shell's style.css does not carry its sheet.
+adoptSheet(panelCss);
 
 type KitPanel = HTMLElement & {
     body: HTMLElement;

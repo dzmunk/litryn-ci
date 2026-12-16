@@ -54,6 +54,29 @@ try {
             });
         }
         assert(stops.length > 2);
+        // Each place in the text finds a stop standing there, on its own side.
+        for (const s of stops) {
+            const placed = [Number(s.target), Number(s.logical), Number(s.after)];
+            assert.equal(engine._litryn_edit_target_place(...placed), 0);
+            assert.equal(engine._litryn_edit_outcome(), 1);
+            const found = engine._litryn_edit_stop();
+            assert.deepEqual(
+                [0, 7, 8].map((f) => Number(engine._litryn_edit_stop_field(found, f))),
+                placed,
+            );
+            // Carrying a stop between exact pages requires the same page and side.
+            assert.equal(engine._litryn_edit_stop_find(...placed, Number(s.page)), 0);
+            assert.equal(engine._litryn_edit_outcome(), 1);
+            const exact = engine._litryn_edit_stop();
+            assert.deepEqual(
+                [0, 7, 8, 1].map((f) => Number(engine._litryn_edit_stop_field(exact, f))),
+                [...placed, Number(s.page)],
+            );
+            assert.equal(engine._litryn_edit_stop_find(...placed, 0xffffffff), 0);
+            assert.equal(engine._litryn_edit_outcome(), 0);
+            assert.equal(engine._litryn_edit_target_place(placed[0], 2 ** 31, 0), 0);
+            assert.equal(engine._litryn_edit_outcome(), 0);
+        }
         for (const s of stops)
             for (const end of [0, 1]) {
                 const line = stops.filter((o) => o.page === s.page && o.line === s.line);
@@ -141,7 +164,7 @@ try {
     console.log(
         JSON.stringify({
             framedReadingParity: true,
-            packet: 14,
+            packet: frameBytes[3],
             instances: 2,
             corruptions: 8,
             native: frameNative.stdout.trim(),
@@ -243,8 +266,8 @@ try {
             wordMoves: wordRows.length,
             lineEdges,
             parityPasses: 4,
-            abi: 12,
-            packet: 14,
+            abi: inspectionAbi(),
+            packet: wordBytes[3],
             native: wordNative.stdout.trim(),
         }),
     );
@@ -438,7 +461,7 @@ try {
         JSON.stringify({
             navigationMoves: rows.length,
             parityPasses: 4,
-            abi: 12,
+            abi: inspectionAbi(),
             native: native.stdout.trim(),
         }),
     );
@@ -502,8 +525,8 @@ try {
         JSON.stringify({
             blankNavigationMoves: crossRows.length,
             parityPasses: 4,
-            abi: 12,
-            packet: 14,
+            abi: inspectionAbi(),
+            packet: crossBytes[3],
             native: crossNative.stdout.trim(),
         }),
     );
@@ -715,8 +738,8 @@ try {
             gapParityPasses: 4,
             gapStops: 4,
             gapCorruptions: mutations.length,
-            abi: 12,
-            packet: 14,
+            abi: inspectionAbi(),
+            packet: gapBytes[3],
             native: gapNative.stdout.trim(),
         }),
     );

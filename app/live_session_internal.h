@@ -97,6 +97,10 @@ struct litryn_live_session
     /* What the edits since the last publication's revision did, stated to the next one
      * (litryn_document_local_edit). */
     litryn_document_local_edit local;
+    /* Where the last edit of the Source ended, at the revision it made: the end `local` leaves
+     * unstated when an edit splits or joins paragraphs. */
+    size_t edit_end;
+    litryn_u64 edit_revision;
     bool limited;
     /* The last visual edit's named refusal and its source bytes (litryn_live_edit_refused). */
     litryn_live_edit_refusal refusal;
@@ -192,6 +196,9 @@ struct litryn_live_session
     bool growing;
 #endif
     litryn_authored_edit_post_selection post;
+    /* The page of the repeated text last typed in, whose copy keeps the caret (EDITING "Headers
+     * and footers on the page"); SIZE_MAX for none. */
+    size_t typed_page;
     /* The running command's (litryn_live_before). */
     litryn_authored_edit_post_selection before;
     litryn_library_bank *libraries; /* Project library files, each with its own source. */

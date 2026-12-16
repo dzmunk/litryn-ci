@@ -225,7 +225,20 @@ test('a text property, a paragraph field and a box option are set or removed on 
     });
 });
 
-test('a rule is set, its width written in points, and Reset removes its paint or its width', async () => {
+test('an inset side is set and reset alone', async () => {
+    const { context, changes } = setup();
+    await run('paragraph.set', context, { field: 'inset-top', value: '0pt', document: '1' });
+    await run('paragraph.reset', context, { field: 'inset-left', document: '1' });
+    assert.deepEqual(
+        changes.map((c) => c.change),
+        [
+            { box: { field: 'inset-top', value: '0' } },
+            { box: { field: 'inset-left', value: '' } },
+        ].map((part) => ({ kind: 'paragraph-fields', target: ['t'], action: 'set', ...part })),
+    );
+});
+
+test('a rule is set, its width written in points, and Reset takes its paint or its width away', async () => {
     const { context, changes } = setup();
     await run('paragraph.set', context, { field: 'rule-top', value: 'black', document: '1' });
     await run('paragraph.set', context, { field: 'rule-top-width', value: '0.5pt', document: '1' });
@@ -236,8 +249,8 @@ test('a rule is set, its width written in points, and Reset removes its paint or
         [
             { field: 'rule-top', value: 'black' },
             { field: 'rule-top-width', value: '0.5' },
-            { field: 'rule-top', value: 'none' },
-            { field: 'rule-top-width', value: '1' },
+            { field: 'rule-top', value: '' },
+            { field: 'rule-top-width', value: '' },
         ],
     );
 });

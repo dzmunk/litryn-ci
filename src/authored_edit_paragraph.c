@@ -3100,11 +3100,7 @@ static litryn_result structure_plan(
                 goto done;
             }
             const litryn_authored_core_form core = construct.core_form;
-            const bool container =
-                core == LITRYN_AUTHORED_CORE_HEADING || core == LITRYN_AUTHORED_CORE_LIST ||
-                core == LITRYN_AUTHORED_CORE_ITEM || core == LITRYN_AUTHORED_CORE_FIGURE ||
-                core == LITRYN_AUTHORED_CORE_CAPTION || core == LITRYN_AUTHORED_CORE_TABLE ||
-                core == LITRYN_AUTHORED_CORE_ROW || core == LITRYN_AUTHORED_CORE_CELL;
+            const bool container = litryn_authored_text_container(core);
             if (!container)
             {
                 continue;

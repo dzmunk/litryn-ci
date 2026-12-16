@@ -13,8 +13,14 @@ static inline litryn_result litryn_turn_product(int64_t t, int64_t u, int64_t *o
 {
     const uint64_t a = t < 0 ? 0 - (uint64_t)t : (uint64_t)t;
     const uint64_t b = u < 0 ? 0 - (uint64_t)u : (uint64_t)u;
-    const uint64_t a0 = a & 0xFFFFFFFFu, a1 = a >> 32, b0 = b & 0xFFFFFFFFu, b1 = b >> 32;
-    const uint64_t p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0, p11 = a1 * b1;
+    const uint64_t a0 = a & 0xFFFFFFFFu;
+    const uint64_t a1 = a >> 32;
+    const uint64_t b0 = b & 0xFFFFFFFFu;
+    const uint64_t b1 = b >> 32;
+    const uint64_t p00 = a0 * b0;
+    const uint64_t p01 = a0 * b1;
+    const uint64_t p10 = a1 * b0;
+    const uint64_t p11 = a1 * b1;
     const uint64_t middle = (p00 >> 32) + (p01 & 0xFFFFFFFFu) + (p10 & 0xFFFFFFFFu);
     const uint64_t low = (p00 & 0xFFFFFFFFu) | (middle << 32);
     const uint64_t high = p11 + (p01 >> 32) + (p10 >> 32) + (middle >> 32);
@@ -32,7 +38,10 @@ static inline litryn_result litryn_turn_product(int64_t t, int64_t u, int64_t *o
 static inline litryn_result litryn_turn_apply(const int64_t axes[4], int64_t u, int64_t v,
                                               int64_t out[2])
 {
-    int64_t a, b, c, d;
+    int64_t a;
+    int64_t b;
+    int64_t c;
+    int64_t d;
     litryn_result r = litryn_turn_product(axes[0], u, &a);
     r = r == LITRYN_OK ? litryn_turn_product(axes[2], v, &b) : r;
     r = r == LITRYN_OK ? litryn_turn_product(axes[1], u, &c) : r;
@@ -89,7 +98,8 @@ static inline litryn_result litryn_turn_bounds(const int64_t axes[4], const int6
                                                const int64_t anchor[2], int64_t left, int64_t top,
                                                int64_t right, int64_t bottom, int64_t out[4])
 {
-    const int64_t xs[2] = {left, right}, ys[2] = {top, bottom};
+    const int64_t xs[2] = {left, right};
+    const int64_t ys[2] = {top, bottom};
     int64_t box[4] = {INT64_MAX, INT64_MAX, INT64_MIN, INT64_MIN};
     for (unsigned k = 0; k < 4; ++k)
     {

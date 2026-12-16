@@ -5,6 +5,7 @@ input.retype The document is still updating, so that was not typed: type it agai
 input.paste-again The document is still updating, so that was not pasted: paste it again.
 input.place-caret Click in the text to place the caret: that key had no caret to act at.
 input.move-again Too many keys were pressed while the document updated: move the caret again.
+input.press-again The text you clicked in changed meanwhile: click there again.
 input.command-again What was typed before that could not be placed, so it was not done: do it again.
 input.command-waits What was typed before that is still being placed: it is done once that lands.
 input.text-kept Some of what you typed could not be placed. It is kept in Problems: copy it from there, or dismiss it.

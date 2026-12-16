@@ -1,4 +1,4 @@
-import { base64Text, base64Decode, base64Encode } from './project.mjs';
+import { base64Text, base64Decode as decodeBytes, base64Encode } from './project.mjs';
 import { writeProjectEntries, encodeProject } from './project.mjs';
 import { compareProjectProfile, projectLibraryPathAllowed } from './project.mjs';
 import { projectProfile } from './project_profile.mjs';
@@ -7,10 +7,15 @@ import {
     OP,
     COMPOSITION_FIELD,
     PARAGRAPH_FIELDS,
+    PARAGRAPH_OPTIONS,
     TEXT_PROPERTIES,
     TREE_ACTIONS,
     TREE_FIELDS,
     IMAGE_OPERATIONS,
+    WRAPPERS,
+    BREAKS,
+    PAPERS,
+    FORMATTED,
 } from './protocol_constants.mjs';
 import { MOST_COLUMNS } from './publishing.mjs';
 // Session metadata and request mapping shared by process and browser hosts.
@@ -20,6 +25,12 @@ import { shell, verifySections, snapshotVersion } from './sections.mjs';
 import { encodeChanges } from './protocol.mjs';
 import { SOURCE_PIECES, copyReply } from './source_delta.mjs';
 import { compositionWireValue } from './composition_values.mjs';
+// Canonical base64 text's bytes as a Buffer, which the protocol stream frames and copies: a
+// browser's decoder gives a Uint8Array (project.mjs), viewed here without a copy.
+const base64Decode = (text) => {
+    const bytes = decodeBytes(text);
+    return bytes && Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+};
 // The numbered kinds a counter style selects, in protocol order (operation 84).
 const COUNTED = ['heading', 'figure', 'list', 'table', 'footnote', 'endnote', 'equation'];
 const UINT64 = (1n << 64n) - 1n;
@@ -31,6 +42,8 @@ const id = (value) => {
 const frameFields = ['x', 'y', 'width', 'height', 'inset', 'gutter'];
 // Composition intentions name one settable source field; records are not values.
 const COMPOSITION_RECORDS = ['word-spacing', 'glyph-scaling', 'letter-spacing', 'scoring'];
+// A box inset's sides, each written alone (LANGUAGE §6).
+const INSET_SIDES = ['inset-top', 'inset-right', 'inset-bottom', 'inset-left'];
 const compositionField = (name) => {
     if (
         typeof name !== 'string' ||
@@ -664,7 +677,7 @@ const paragraphChange = (body) => {
           ? body.keepWithNext
           : body.count;
     const choice = is('break-before')
-        ? ['none', 'column', 'frame', 'page', 'left', 'right'].indexOf(supplied)
+        ? BREAKS.indexOf(supplied)
         : Number.isInteger(supplied)
           ? supplied
           : -1;
@@ -733,10 +746,11 @@ const paragraphChange = (body) => {
 // a cell, its style, and the paragraph fields it writes, each value as written or null and the
 // byte where it starts; the options the list round it writes itself, null when it is in none;
 // and the numbered element round it, its kind, label and the counter options it and its kind's
-// `for:` style write, null when it is in none.
+// `for:` style write, null when it is in none; and what the paragraph resolves to, each value
+// spelled as Properties shows it by its option's name, null for several paragraphs.
 const COUNTED_ELEMENTS = ['heading', 'figure', 'table', 'footnote', 'endnote', 'equation'];
 const paragraphScopes = (json) => {
-    const { scopes, list, counted } = JSON.parse(json);
+    const { scopes, list, counted, effective } = JSON.parse(json);
     const text = (v) => typeof v === 'string';
     const pairs = (fields) =>
         Array.isArray(fields) &&
@@ -767,10 +781,16 @@ const paragraphScopes = (json) => {
                 typeof scope.cell === 'boolean' &&
                 text(scope.style) &&
                 pairs(scope.fields),
+        ) ||
+        !(
+            effective === null ||
+            (typeof effective === 'object' &&
+                !Array.isArray(effective) &&
+                Object.values(effective).every(text))
         )
     )
         throw Error('Invalid paragraph scopes');
-    return { scopes, list, counted };
+    return { scopes, list, counted, effective };
 };
 
 const refuse = (status, message) => {
@@ -1034,13 +1054,20 @@ export async function createEditorHost({
                       : 'untrusted',
         });
 
-    // Where the writer's page looks (EDITOR_APP "Protocol"): the last page in its viewport
-    // plus one, carried to every worker request after it; 0 when not stated.
+    // Where the writer's page looks (EDITOR_APP "Protocol"): its viewport's first page and its
+    // last plus one, carried to every worker request after it; [0, 0] when not stated.
     function viewportOf(body) {
         if (body.viewport === undefined) return;
-        if (!Number.isSafeInteger(body.viewport) || body.viewport < 0)
+        const [start, end] = Array.isArray(body.viewport) ? body.viewport : [];
+        if (
+            body.viewport.length !== 2 ||
+            !Number.isSafeInteger(start) ||
+            !Number.isSafeInteger(end) ||
+            start < 0 ||
+            end < start
+        )
             throw Error('Invalid viewport');
-        worker.viewport = body.viewport;
+        worker.viewport = [start, end];
     }
 
     // Dispatch is one at a time (EDITOR_APP "Protocol"): a request made while another is served
@@ -1081,7 +1108,7 @@ export async function createEditorHost({
                 );
             writer = body.writer;
             writerPage = body.page;
-            worker.viewport = 0;
+            worker.viewport = [0, 0];
             viewportOf(body);
             // A new page instance gets a fresh native publication, never the stops
             // retained by the page it replaced. Document consent remains session-owned; an
@@ -1371,7 +1398,6 @@ export async function createEditorHost({
                     Object.keys(values).some((key) => !names.includes(key))
                 )
                     throw Error('Invalid new style values');
-                const breaks = ['none', 'column', 'frame', 'page', 'left', 'right'];
                 const count = (v, max) => {
                     if (!Number.isInteger(v) || v < 0 || v > max)
                         throw Error('Invalid new style value');
@@ -1395,7 +1421,7 @@ export async function createEditorHost({
                 const breakBefore =
                     values['break-before'] === undefined
                         ? 0
-                        : breaks.indexOf(values['break-before']);
+                        : BREAKS.indexOf(values['break-before']);
                 if (breakBefore < 0) throw Error('Invalid new style value');
                 [
                     values['font-weight'] === undefined ? 0n : count(values['font-weight'], 1000),
@@ -1443,12 +1469,12 @@ export async function createEditorHost({
                 ].indexOf(body.field);
                 if (
                     field < 0 ||
-                    // `size:`: a named paper 1 to 8 (a3 … tabloid) or 0 for none, in the
-                    // columns word.
+                    // `size:`: a named paper numbered from 1 as the engine's PAPERS, or 0 for
+                    // none, in the columns word.
                     (field === 13
                         ? !Number.isInteger(body.columns) ||
                           body.columns < 0 ||
-                          body.columns > 8 ||
+                          body.columns > PAPERS.length ||
                           body.value !== undefined ||
                           body.balance !== undefined
                         : field === 8
@@ -1652,33 +1678,12 @@ export async function createEditorHost({
                 const owned = body.list ?? body.counted ?? body.countedKind;
                 const option =
                     body.list !== undefined
-                        ? ['marker', 'marker-gap', 'numbering', 'label-style'].indexOf(
-                              body.list.field,
-                          )
+                        ? PARAGRAPH_OPTIONS.list.indexOf(body.list.field)
                         : body.counted !== undefined
-                          ? ['numbering', 'start', 'style', 'label-style'].indexOf(
-                                body.counted.field,
-                            )
+                          ? PARAGRAPH_OPTIONS.counted.indexOf(body.counted.field)
                           : body.countedKind !== undefined
-                            ? [
-                                  'numbering',
-                                  'reset-at',
-                                  'mark-style',
-                                  'label-style',
-                                  'label-separator',
-                              ].indexOf(body.countedKind.field)
-                            : [
-                                  'fill',
-                                  'corner',
-                                  'inset',
-                                  'box-width',
-                                  'stroke',
-                                  'stroke-width',
-                                  'rule-top',
-                                  'rule-top-width',
-                                  'rule-bottom',
-                                  'rule-bottom-width',
-                              ].indexOf(body.box?.field);
+                            ? PARAGRAPH_OPTIONS.counter.indexOf(body.countedKind.field)
+                            : PARAGRAPH_OPTIONS.box.indexOf(body.box?.field);
                 if (
                     !Array.isArray(body.target) ||
                     body.target.length !== 10 ||
@@ -2054,7 +2059,8 @@ export async function createEditorHost({
                                     ...(style ? ['inset', 'box-width'] : []),
                                 ].indexOf(body.field);
                 // One corner: 33 + k of a frame or rectangle, 37 + k of a
-                // style's box, k clockwise from the top left.
+                // style's box, k clockwise from the top left; 41 + k side k of a style's box
+                // inset, top, right, bottom, left.
                 const corner = ['top-left', 'top-right', 'bottom-right', 'bottom-left'].indexOf(
                     body.corner,
                 );
@@ -2063,16 +2069,21 @@ export async function createEditorHost({
                         ? body.field !== 'corner' || corner < 0 || body.edge !== undefined
                             ? -1
                             : (style ? 37 : 33) + corner
-                        : own < 0
-                          ? -1
-                          : style
-                            ? own + 16
-                            : own;
+                        : INSET_SIDES.includes(body.field)
+                          ? style && body.edge === undefined
+                              ? 41 + INSET_SIDES.indexOf(body.field)
+                              : -1
+                          : own < 0
+                            ? -1
+                            : style
+                              ? own + 16
+                              : own;
                 if (
                     field < 0 ||
                     typeof body.value !== 'string' ||
-                    // A frame's shape may be `along:` a declared outline (text on a path).
-                    !/^(?:along:[A-Za-z_][A-Za-z0-9_-]{0,56}|[A-Za-z_][A-Za-z0-9_-]{0,62}|[0-9]{1,4}(?:\.[0-9]{1,4})?)$/.test(
+                    // A frame's shape may be `along:` a declared outline (text on a path);
+                    // empty takes the box's own part away.
+                    !/^(?:along:[A-Za-z_][A-Za-z0-9_-]{0,56}|[A-Za-z_][A-Za-z0-9_-]{0,62}|[0-9]{1,4}(?:\.[0-9]{1,4})?)?$/.test(
                         body.value,
                     )
                 )
@@ -2090,9 +2101,7 @@ export async function createEditorHost({
             } else if (body.kind === 'counter-style' && route === 'command') {
                 // A numbered kind's counter option in its `for:` style (LANGUAGE §8).
                 const element = COUNTED.indexOf(body.element) + 1;
-                const field = ['numbering', 'reset-at', 'mark-style', 'label-style'].indexOf(
-                    body.field ?? 'numbering',
-                );
+                const field = PARAGRAPH_OPTIONS.counter.indexOf(body.field ?? 'numbering');
                 const kind = body.figureKind ?? '';
                 if (
                     !element ||
@@ -2155,6 +2164,23 @@ export async function createEditorHost({
                     head,
                     Buffer.from(texts.join('\0'), 'utf8'),
                 ]);
+            } else if (body.kind === 'margin-typed' && route === 'command') {
+                // Text typed on a page whose header or footer shows none or nothing: the field,
+                // the page's index, then the text.
+                const field = ['header', 'footer'].indexOf(body.field);
+                if (
+                    field < 0 ||
+                    !Number.isSafeInteger(body.index) ||
+                    body.index < 0 ||
+                    typeof body.text !== 'string' ||
+                    !body.text
+                )
+                    throw Error('Invalid typed header or footer');
+                const head = Buffer.alloc(16);
+                head.writeBigUInt64BE(BigInt(field));
+                head.writeBigUInt64BE(BigInt(body.index), 8);
+                op = OP.margin_typed;
+                payload = Buffer.concat([head, Buffer.from(body.text, 'utf8')]);
             } else if (body.kind === 'decoration-field' && route === 'command') {
                 // A running head or the page count at the end of an artwork frame's text
                 // (LANGUAGE §8): its heading level (0 any), which and what it shows.
@@ -2238,14 +2264,16 @@ export async function createEditorHost({
                 op =
                     route === 'reveal'
                         ? body.component === true
-                            ? 14
-                            : 13
+                            ? OP.reveal_component
+                            : OP.reveal_source
                         : route === 'format-state'
-                          ? 9
-                          : 10;
+                          ? OP.format_state
+                          : OP.set_format;
                 if (
                     typeof body.visual !== 'boolean' ||
-                    ![0, 1, 2, 3, 4, 5].includes(body.wrapper) ||
+                    !Number.isInteger(body.wrapper) ||
+                    body.wrapper < 0 ||
+                    body.wrapper >= WRAPPERS.length ||
                     ![0, 1].includes(body.state) ||
                     !Array.isArray(body.target) ||
                     body.target.length !== 10
@@ -2349,7 +2377,8 @@ export async function createEditorHost({
                 revision,
                 payload,
                 count,
-                body.sourceFormat === 'compact' ? 1 : 0,
+                // Asked of every change; the operations that write declarations take it.
+                body.sourceFormat === 'compact' && FORMATTED.includes(op) ? 1 : 0,
                 body.typing ?? 0,
             );
             if (route !== 'command') {

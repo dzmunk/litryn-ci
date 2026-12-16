@@ -3,12 +3,14 @@
 // and Justification's word, letter and glyph ranges, optical margins with their protrusion amounts
 // and line penalty ("Better spacing ↔ Fewer lines"). Each has a provenance mark saying where its value comes from; its
 // menu's Reset removes what this paragraph writes.
-import { type KitField, type KitTextField } from '../kit/field';
+import { setAttribute } from '../kit/dom';
+import { type KitField, type KitTextField, typingIn } from '../kit/field';
 import { type KitProvenance, provenance } from '../kit/provenance';
-import { selectField } from '../kit/select_field';
+import { type KitSelectField, selectField } from '../kit/select_field';
+import type { KitPaintField } from '../kit/paint_field';
+import { segmentedField } from '../kit/segmented';
 import { sliderNumber } from '../kit/slider_number';
 import {
-    ALIGNMENTS,
     HYPHEN_PENALTY_ENDS,
     LINE_PENALTY_ENDS,
     OFF_ON,
@@ -19,8 +21,15 @@ import {
 import type { Marked } from './field_commit';
 import type { ParagraphField } from './paragraph_facts';
 import { amountsField } from './protrusion_amounts';
+import { alignmentButtons } from './alignment_buttons';
+import { DIRECTION_CHOICES } from '../../edits/typography_units';
 
-type Field = KitField<HTMLInputElement | HTMLSelectElement> & { value?: string };
+type Field = KitField<HTMLElement & { value: string | null; disabled: boolean }> & {
+    value?: string;
+    setChoices?: KitSelectField['setChoices'];
+    setInForce?: KitSelectField['setInForce'];
+    setSwatches?: KitPaintField['setSwatches'];
+};
 export interface Bound {
     /** A composition field's name, or an option's. */
     readonly name: string;
@@ -33,11 +42,7 @@ export interface FieldActions {
     reset(name: string, field: Marked): void;
 }
 
-const DIRECTIONS = [
-    { value: '0', label: 'From its text' },
-    { value: '1', label: 'Left to right' },
-    { value: '2', label: 'Right to left' },
-];
+const DIRECTIONS = [{ value: '0', label: 'From its text', disabled: true }, ...DIRECTION_CHOICES];
 
 /** A field's provenance mark, tied to it by the field's name. */
 function originOf(name: string, label: string, reset: () => void) {
@@ -72,10 +77,11 @@ export function binder(actions: FieldActions, bound: Bound[]) {
 export function paragraphFields(actions: FieldActions, bound: Bound[]) {
     const add = binder(actions, bound);
     const align = add('align', 'Alignment', (onChange) =>
-        selectField({
+        segmentedField({
             label: 'Alignment',
             test: 'paragraph.alignment',
-            choices: ALIGNMENTS,
+            choices: alignmentButtons,
+            value: null,
             onChange,
         }),
     );
@@ -87,8 +93,6 @@ export function paragraphFields(actions: FieldActions, bound: Bound[]) {
             onChange,
         }),
     );
-    // Written only as left to right or right to left (LANGUAGE §6).
-    direction.control.options[0]!.disabled = true;
     return [align.element, direction.element];
 }
 
@@ -159,12 +163,24 @@ export function justificationFields(actions: FieldActions, bound: Bound[]) {
 /** Shows a field's value, mixed state and provenance; a field being edited keeps its text. */
 const isCheck = (e: HTMLElement) => e instanceof HTMLInputElement && e.type === 'checkbox';
 
-export function showField(bound: Bound, value: string, mixed: boolean) {
+export function showField(bound: Bound, value: string, mixed: boolean, inForce = '') {
     const { field } = bound;
-    // A checkbox holds no typing in progress: it shows the value read even while focused.
-    if (document.activeElement !== field.control || isCheck(field.control)) {
+    if (!typingIn(field.control)) {
         if (field.value !== undefined) (field as KitTextField).value = value;
-        else field.control.value = value;
+        else if (field.control.value !== value) field.control.value = value;
     }
     field.setMixed(mixed);
+    // Empty, a field shows the value the document gives it, muted (a number in its unit bare).
+    field.setInForce?.(inForce);
+    const control = field.control;
+    if (!mixed && inForce && control instanceof HTMLInputElement && !isCheck(control)) {
+        const unit = control.parentElement?.querySelector('.kit-field__unit')?.textContent;
+        // A name written quoted (a font family) shows without its quotes.
+        const plain = inForce.replace(/^"(.*)"$/, '$1');
+        setAttribute(
+            control,
+            'placeholder',
+            unit && plain.endsWith(unit) ? plain.slice(0, -unit.length) : plain,
+        );
+    }
 }

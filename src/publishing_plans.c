@@ -650,7 +650,7 @@ static litryn_result paper_replacement(const litryn_source *source, litryn_u64 r
 }
 
 /* A paginate's `size:` from Properties (LANGUAGE §7): named paper `paper` (1 to 8, in
- * named_paper's order) replaces its own or is added; 0 removes it, its pages then the document's
+ * named_papers' order) replaces its own or is added; 0 removes it, its pages then the document's
  * paper. On a paginate writing `width:` or `height:` (which stand beside no `size:`) choosing a
  * paper replaces them in one edit (paper_replacement); removing the paper there changes
  * nothing. */
@@ -659,9 +659,7 @@ static litryn_result paper_size_edit(const litryn_publishing *p, const litryn_so
                                      unsigned paper, char *bytes, size_t capacity,
                                      litryn_source_edit *out)
 {
-    static const char *const papers[] = {"a3", "a4",     "a5",    "a6",
-                                         "b5", "letter", "legal", "tabloid"};
-    if (paper > sizeof(papers) / sizeof(*papers))
+    if (paper > NAMED_PAPERS)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -673,9 +671,9 @@ static litryn_result paper_size_edit(const litryn_publishing *p, const litryn_so
         {
             *out = (litryn_source_edit){0};
         }
-        return paper
-                   ? paper_replacement(source, revision, t, papers[paper - 1], bytes, capacity, out)
-                   : LITRYN_OK;
+        return paper ? paper_replacement(source, revision, t, named_papers[paper - 1].name, bytes,
+                                         capacity, out)
+                     : LITRYN_OK;
     }
     if (t->size_binding.length)
     {
@@ -705,7 +703,7 @@ static litryn_result paper_size_edit(const litryn_publishing *p, const litryn_so
         *out = edit;
         return LITRYN_OK;
     }
-    const char *name = papers[paper - 1];
+    const char *name = named_papers[paper - 1].name;
     if (t->size_origin.length == strlen(name))
     {
         char written[16] = {0};
@@ -1380,13 +1378,14 @@ litryn_result litryn_publishing_paragraph_spelling(const litryn_publishing *p,
         (field == LITRYN_PUBLISHING_SPAN &&
          (choice == 1 || choice > LITRYN_PUBLISHING_COLUMNS_MAX)) ||
         /* A side break needs pages with sides (LANGUAGE §4 rule 7). */
-        (field == LITRYN_PUBLISHING_BREAK_BEFORE && (choice > 5 || (choice >= 4 && !p->binding))) ||
+        (field == LITRYN_PUBLISHING_BREAK_BEFORE &&
+         (choice >= PARAGRAPH_BREAKS || (choice >= 4 && !p->binding))) ||
         ((field == LITRYN_PUBLISHING_BASELINE_GRID_ALIGN ||
           field == LITRYN_PUBLISHING_KEEP_TOGETHER || field == LITRYN_PUBLISHING_INDENT_AFTER ||
           field == LITRYN_PUBLISHING_BALANCE_LINES ||
           field == LITRYN_PUBLISHING_HYPHENATE_CAPITALIZED) &&
          choice > 1) ||
-        (field == LITRYN_PUBLISHING_HYPHENATE_ACROSS && choice > 2) ||
+        (field == LITRYN_PUBLISHING_HYPHENATE_ACROSS && choice >= HYPHENATE_ACROSS_VALUES) ||
         (field >= LITRYN_PUBLISHING_ORPHANS && field < LITRYN_PUBLISHING_DROP_CAP && choice > 8) ||
         /* Hyphenation's word rules (LANGUAGE §6): counts, and capitals as a Boolean (a zone is
          * a length, below). Keep-with-next is any count of lines. */
@@ -1413,11 +1412,11 @@ litryn_result litryn_publishing_paragraph_spelling(const litryn_publishing *p,
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
     }
-    static const char *const breaks[] = {"none", "column", "frame", "page", "left", "right"};
-    static const char *const across[] = {"true", "false", "spread"};
     const int written =
-        field == LITRYN_PUBLISHING_BREAK_BEFORE       ? snprintf(spelling, 64, "%s", breaks[choice])
-        : field == LITRYN_PUBLISHING_HYPHENATE_ACROSS ? snprintf(spelling, 64, "%s", across[choice])
+        field == LITRYN_PUBLISHING_BREAK_BEFORE
+            ? snprintf(spelling, 64, "%s", paragraph_break_names[choice])
+        : field == LITRYN_PUBLISHING_HYPHENATE_ACROSS
+            ? snprintf(spelling, 64, "%s", hyphenate_across_names[choice])
         : field == LITRYN_PUBLISHING_BASELINE_GRID_ALIGN ||
                 field == LITRYN_PUBLISHING_HYPHENATE_CAPITALIZED ||
                 field == LITRYN_PUBLISHING_KEEP_TOGETHER ||

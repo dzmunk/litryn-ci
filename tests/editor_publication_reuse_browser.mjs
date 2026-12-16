@@ -355,7 +355,7 @@ try {
         await b.click(pendingAt.x, pendingAt.y);
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector(${frameQuery}).contentDocument.documentElement.hasAttribute('data-press-waiting')`,
+                `document.querySelector(${frameQuery}).contentDocument.documentElement.getAttribute('aria-busy')==='true'`,
             ),
         );
         check(
@@ -370,7 +370,7 @@ try {
         await b.evaluate('(delete window.litrynCompletionHeld,delete window.__partial)');
         await ready();
         const completed = await b.evaluate(
-            `(()=>{const w=document.querySelector(${frameQuery}).contentWindow,d=w.document;return {pending:d.querySelectorAll('#document > section[data-pending]').length,waiting:d.documentElement.hasAttribute('data-press-waiting'),focusPage:w.litrynPreview.selectionState().focusPage};})()`,
+            `(()=>{const w=document.querySelector(${frameQuery}).contentWindow,d=w.document;return {pending:d.querySelectorAll('#document > section[data-pending]').length,waiting:d.documentElement.getAttribute('aria-busy')==='true',focusPage:w.litrynPreview.selectionState().focusPage};})()`,
         );
         check(
             completed.pending === 0 && !completed.waiting && completed.focusPage === pendingFrom,

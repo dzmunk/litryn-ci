@@ -869,6 +869,15 @@ static bool composed_bent_boxes(litryn_font_opentype *fonts)
         CHECK(cut[0].x[0] == 0 && cut[0].y[0] == 0 && cut[1].verb == LITRYN_PATH_LINE &&
               cut[1].x[0] == inch && cut[1].y[0] == (int64_t)q && cut[2].x[0] == 3 * inch &&
               cut[2].y[0] == 5 * inch);
+        /* The first move is appended before the next point's y - anchor overflows.
+         * Failure rolls back just that append, preserving the earlier outline. */
+        const litryn_path_segment extreme[] = {{.verb = LITRYN_PATH_MOVE},
+                                               {.verb = LITRYN_PATH_QUAD, .y = {1, INT64_MAX}}};
+        CHECK(litryn_glyph_geometry_path_outline(&path, chords, 2, 0, -1, extreme, 2, &out) ==
+                  LITRYN_ERROR_LIMIT &&
+              out.length == 3);
+        cut = out.data;
+        CHECK(cut[1].x[0] == inch && cut[1].y[0] == (int64_t)q && cut[2].y[0] == 5 * inch);
         litryn_vector_destroy(&out);
     }
     /* Level: the ordinary frame's box, its extent, and the path's, a rectangle as wide and deep. */

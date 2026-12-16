@@ -1182,6 +1182,56 @@ litryn_result litryn_gradient_evaluate(litryn_allocator allocator, const litryn_
 static const char *const line_parts[LITRYN_LINE_PARTS] = {
     "paint", "width", "dash", "cap", "join", "position", "start", "end", "offset", "skip"};
 
+void litryn_line_over(litryn_line_value *under, const litryn_line_value *over)
+{
+    const unsigned w = over->written;
+    if (w & LITRYN_LINE_PAINT)
+    {
+        under->painted = over->painted;
+        under->rgb = over->rgb;
+        under->ink = over->ink;
+        under->gradient = over->gradient;
+    }
+    if (w & LITRYN_LINE_WIDTH)
+    {
+        under->width = over->width;
+    }
+    if (w & LITRYN_LINE_DASH)
+    {
+        under->dash = over->dash;
+        under->dash_count = over->dash_count;
+    }
+    if (w & LITRYN_LINE_CAP)
+    {
+        under->cap = over->cap;
+    }
+    if (w & LITRYN_LINE_JOIN)
+    {
+        under->join = over->join;
+    }
+    if (w & LITRYN_LINE_ALIGN)
+    {
+        under->align = over->align;
+    }
+    if (w & LITRYN_LINE_START)
+    {
+        under->start = over->start;
+    }
+    if (w & LITRYN_LINE_END)
+    {
+        under->end = over->end;
+    }
+    if (w & LITRYN_LINE_OFFSET)
+    {
+        under->offset = over->offset;
+    }
+    if (w & LITRYN_LINE_SKIP)
+    {
+        under->skip = over->skip;
+    }
+    under->written |= w;
+}
+
 const char *litryn_line_part_name(size_t index)
 {
     return index < LITRYN_LINE_PARTS ? line_parts[index] : NULL;

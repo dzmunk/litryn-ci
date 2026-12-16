@@ -9,23 +9,6 @@ import { problemText } from './session_queries';
 import { fitRefusal, refusedValue, treeRefusal } from './session_refusals';
 import { type Session, inputPending, phase, sectioned } from './session_state';
 
-// The changes that create declarations, written in the editor's declaration format.
-const CREATES = [
-    'frame-create',
-    'frame-auto',
-    'page-create',
-    'graphic-edit',
-    'image-edit',
-    'style-create',
-    'flow-set',
-    'frame-fit',
-    'page-tree',
-    'paragraph-fields',
-    'table-join',
-    'paragraph-kind',
-    'use-place',
-];
-
 function validProof(request: ProofRequest) {
     const { kind } = request,
         page = kind === 'svg' ? request.page : undefined,
@@ -131,12 +114,13 @@ export async function changePublishing(
     const next = await command(
         s,
         kind,
-        CREATES.includes(kind) ? { ...payload, sourceFormat } : payload,
+        // Declarations a change writes take the editor's format; the host asks it of each.
+        { ...payload, sourceFormat },
     );
     if (kind === 'frame-fit' && next?.status && next.fit) throw fitRefusal(next.fit.outcome);
     if (next?.status && next.treeRefusal) throw treeRefusal(next.treeRefusal);
     if (next?.status && next.refusalProblem)
-        throw refusedValue(intention, problemText(next.refusalProblem)!);
+        throw refusedValue(intention, (await problemText(next.refusalProblem))!);
     if (!next || next.status) throw new ChangeRefused(say('session.change-refused'));
 }
 

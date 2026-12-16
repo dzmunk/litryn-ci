@@ -269,6 +269,41 @@ litryn_result litryn_native_scene_record_gradient(paint_stream *t, const litryn_
     return hold_stops(t->s, stops, count, gr);
 }
 
+/* Translate a segment into line space or back to the bent box's local coordinates.
+ * Only the points carried by the verb are coordinates. */
+static litryn_result bend_shift(litryn_path_segment *s, int64_t x, int64_t y, bool relative)
+{
+    REQUIRE((unsigned)s->verb <= LITRYN_PATH_CLOSE);
+    const size_t count = s->verb == LITRYN_PATH_CLOSE   ? 0
+                         : s->verb == LITRYN_PATH_CUBIC ? 3
+                         : s->verb == LITRYN_PATH_QUAD  ? 2
+                                                        : 1;
+    for (size_t k = 0; k < count; ++k)
+    {
+        if (relative)
+        {
+            if ((x > 0 && s->x[k] < INT64_MIN + x) || (x < 0 && s->x[k] > INT64_MAX + x) ||
+                (y > 0 && s->y[k] < INT64_MIN + y) || (y < 0 && s->y[k] > INT64_MAX + y))
+            {
+                return LITRYN_ERROR_LIMIT;
+            }
+            s->x[k] -= x;
+            s->y[k] -= y;
+        }
+        else
+        {
+            if ((x > 0 && s->x[k] > INT64_MAX - x) || (x < 0 && s->x[k] < INT64_MIN - x) ||
+                (y > 0 && s->y[k] > INT64_MAX - y) || (y < 0 && s->y[k] < INT64_MIN - y))
+            {
+                return LITRYN_ERROR_LIMIT;
+            }
+            s->x[k] += x;
+            s->y[k] += y;
+        }
+    }
+    return LITRYN_OK;
+}
+
 /* A record of a paragraph box on a path (paint_bent_box), drawn in line space, bent onto the path
  * (litryn_glyph_geometry_path_outline) and kept for the scene's life
  * (litryn_native_scene.outlines): its outline, or its box when it holds none, held relative to the
@@ -291,8 +326,8 @@ static litryn_result bend_add(paint_stream *t, const litryn_text_svg_graphic *pa
         in = square;
         count = 5;
     }
-    static const size_t points[] = {1, 1, 2, 3, 0};
-    litryn_vector line = {0}, kept = {0};
+    litryn_vector line = {0};
+    litryn_vector kept = {0};
     litryn_result r = litryn_vector_init(&line, s->allocator, sizeof(litryn_path_segment),
                                          _Alignof(litryn_path_segment));
     r = r == LITRYN_OK ? litryn_vector_init(&kept, s->allocator, sizeof(litryn_path_segment),
@@ -301,13 +336,8 @@ static litryn_result bend_add(paint_stream *t, const litryn_text_svg_graphic *pa
     for (size_t i = 0; r == LITRYN_OK && i < count; ++i)
     {
         litryn_path_segment at = in[i];
-        REQUIRE((unsigned)at.verb <= LITRYN_PATH_CLOSE);
-        for (size_t k = 0; k < points[at.verb]; ++k)
-        {
-            at.x[k] += paint->left;
-            at.y[k] += paint->top;
-        }
-        r = litryn_vector_append(&line, &at, 1);
+        r = bend_shift(&at, paint->left, paint->top, false);
+        r = r == LITRYN_OK ? litryn_vector_append(&line, &at, 1) : r;
     }
     r = r == LITRYN_OK
             ? litryn_glyph_geometry_path_outline(&b->path, b->chords, b->chord_count, b->left,
@@ -318,17 +348,13 @@ static litryn_result bend_add(paint_stream *t, const litryn_text_svg_graphic *pa
             ? LITRYN_ERROR_INVALID_ARGUMENT
             : r;
     litryn_text_svg_graphic bent = *paint;
+    litryn_path_segment *p = kept.data;
+    for (size_t i = 0; r == LITRYN_OK && i < kept.length; ++i)
+    {
+        r = bend_shift(&p[i], extent[0], extent[1], true);
+    }
     if (r == LITRYN_OK)
     {
-        litryn_path_segment *p = kept.data;
-        for (size_t i = 0; i < kept.length; ++i)
-        {
-            for (size_t k = 0; k < points[p[i].verb]; ++k)
-            {
-                p[i].x[k] -= extent[0];
-                p[i].y[k] -= extent[1];
-            }
-        }
         bent.path = kept.data;
         bent.path_count = kept.length;
         bent.outline_count = 0;
@@ -345,7 +371,8 @@ static litryn_result bend_add(paint_stream *t, const litryn_text_svg_graphic *pa
             }
             else
             {
-                const int64_t dx = paint->left - bent.left, dy = paint->top - bent.top;
+                const int64_t dx = paint->left - bent.left;
+                const int64_t dy = paint->top - bent.top;
                 bent.gradient.geometry[0] += dx;
                 bent.gradient.geometry[1] += dy;
                 if (!bent.gradient.radial)
@@ -359,7 +386,11 @@ static litryn_result bend_add(paint_stream *t, const litryn_text_svg_graphic *pa
     }
     if (r == LITRYN_OK)
     {
-        r = litryn_vector_append(&s->outlines, &kept, 1); /* Reserved: it owns the segments now. */
+        r = litryn_vector_append(&s->outlines, &kept, 1);
+    }
+    if (r == LITRYN_OK)
+    {
+        /* Only the scene now owns the segments. */
         kept = (litryn_vector){0};
         t->bend = NULL;
         r = litryn_native_scene_stream_add(t, &bent);
@@ -545,7 +576,7 @@ bool litryn_native_scene_stopped(const litryn_native_scene *s)
     for (size_t i = 0; i < s->children.length; ++i)
     {
         const child *c = &((const child *)s->children.data)[i];
-        if (c->display.exact_pages < c->display.page_count)
+        if (c->display.exact_pages < c->display.page_count || c->display.pending)
         {
             return true;
         }

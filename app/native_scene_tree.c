@@ -1135,7 +1135,10 @@ static litryn_result paint_paragraph_boxes(paint_stream *t, size_t page, unsigne
              * an empty line's is its baseline, as it has no face to move it by. */
             litryn_layout_unit anchor = d->lines[ref.local].baseline;
             const litryn_glyph_geometry_line *on = &d->lines[ref.local];
-            for (size_t q = on->first_cluster; q < on->first_cluster + on->cluster_count; ++q)
+            /* A pending page's line has no records, and the page keeps its last paint. */
+            const size_t held =
+                litryn_text_display_line_exact(d, ref.local) ? on->cluster_count : 0;
+            for (size_t q = on->first_cluster; q < on->first_cluster + held; ++q)
             {
                 TRY(charge(s, 1));
                 const litryn_text_display_page_records *pr = litryn_text_display_page_of(d, q, 0);

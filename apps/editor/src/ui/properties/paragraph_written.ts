@@ -2,12 +2,15 @@
 // paragraph's text properties, paragraph fields and box options, each with its value as written
 // and where it comes from. The nearest writer wins: the paragraph's own scope, then each scope
 // round it, nearest first, then the style it names and that style's bases; a box is the
-// paragraph's own or its style's, never inherited. Values come from the paragraph-settings reading
+// paragraph's own or its style's, with that style's bases, never an enclosing block's. A box's
+// parts merge by name (LANGUAGE "Records and lines"): each part of its stroke comes from its nearest
+// writer, a stroke of one line gives each edge its line, and each side of the inset comes from its
+// nearest writer, one length giving every side. Values come from the paragraph-settings reading
 // (the scopes' own options) and the publishing graph (the styles' own options), both as written.
 import type { ParagraphScope } from '../../protocol';
 import { paragraphWrites } from '../../edits/paragraph_change';
 import { STYLE_FIELDS, type StyleField } from '../../edits/style_fields';
-import { STROKE_PARTS, strokePart } from '../../edits/stroke_parts';
+import { boxPart, isBoxPart } from '../../edits/stroke_parts';
 import { styleSource } from '../../edits/styles';
 import type { EditorState } from '../../state/slices';
 import type { Origin } from '../kit/provenance';
@@ -34,7 +37,8 @@ interface Writer {
     /** Where each option's value starts in the source. */
     starts: Readonly<Record<string, number>>;
     origin: FieldOrigin;
-    /** The paragraph's own scope, or the style it takes itself: what a box comes from. */
+    /** The paragraph's own scope, or the style it takes itself or one of that style's bases: what
+     * a box comes from. */
     box: boolean;
 }
 
@@ -45,6 +49,10 @@ function writers(state: EditorState, scopes: readonly ParagraphScope[], style: s
     const styles = graph?.graph.styles ?? [];
     const out: Writer[] = [];
     const seen = new Set<string>();
+    // The paragraph's own style and its bases: the styles its box merges with.
+    const boxed = new Set<string>();
+    for (let at = styles.findIndex((s) => s.id === style); at >= 0 && !boxed.has(styles[at]!.id); )
+        (boxed.add(styles[at]!.id), (at = styles[at]!.base ?? -1));
     const chain = (name: string) => {
         let at = styles.findIndex((s) => s.id === name);
         for (let depth = 0; at >= 0 && depth < 16; ++depth) {
@@ -57,7 +65,7 @@ function writers(state: EditorState, scopes: readonly ParagraphScope[], style: s
                     Object.entries(declared.written ?? {}).map(([name, at]) => [name, at.start]),
                 ),
                 origin: { origin: 'inherited', source: styleSource(declared.id) },
-                box: declared.id === style,
+                box: boxed.has(declared.id),
             });
             at = declared.base ?? -1;
         }
@@ -95,12 +103,12 @@ export function writtenFields(
     const starts: Record<string, number> = {};
     const all = writers(state, scopes, style);
     for (const field of OWN_FIELDS) {
-        // A part of the stroke (its width, a rule's paint or width) is read in the box's stroke.
-        if (field.name in STROKE_PARTS) {
-            const box = all.find((w) => w.box && w.options.stroke !== undefined);
-            const value = strokePart(box?.options.stroke ?? undefined, field.name);
-            values[field.name] = value;
-            origins[field.name] = value && box ? box.origin : DEFAULT;
+        // A part of the stroke (its width, a rule's paint or width) is read in the box's stroke,
+        // a side of the inset in its inset.
+        if (isBoxPart(field.name)) {
+            const box = all.find((w) => w.box && boxPart(w.options, field.name) !== '');
+            values[field.name] = box ? boxPart(box.options, field.name) : '';
+            origins[field.name] = box ? box.origin : DEFAULT;
             continue;
         }
         const from = all.find(

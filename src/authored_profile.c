@@ -582,11 +582,7 @@ static litryn_result read_profile_shape(litryn_authored_profile_projection *proj
      * plans that text in place: the scope is its container, its options untouched, and a range
      * never leaves it (litryn_edit_format_projection_scopes). */
     const litryn_authored_core_form core = construct_info.core_form;
-    if (projection->windowed &&
-        (core == LITRYN_AUTHORED_CORE_HEADING || core == LITRYN_AUTHORED_CORE_LIST ||
-         core == LITRYN_AUTHORED_CORE_ITEM || core == LITRYN_AUTHORED_CORE_FIGURE ||
-         core == LITRYN_AUTHORED_CORE_CAPTION || core == LITRYN_AUTHORED_CORE_TABLE ||
-         core == LITRYN_AUTHORED_CORE_ROW || core == LITRYN_AUTHORED_CORE_CELL))
+    if (projection->windowed && litryn_authored_text_container(core))
     {
         if (!construct_info.complete || node_has_profile_issue(&info))
         {
