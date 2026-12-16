@@ -325,10 +325,12 @@ try {
             return !!projectName;
         });
         const projectPath = path.join(b.downloadDir, projectName);
+        // Firefox replaces its placeholder with the finished file: briefly gone means not yet.
+        const size = async () => (await fs.stat(projectPath).catch(() => null))?.size ?? 0;
         await b.wait(async () => {
-            const a = (await fs.stat(projectPath)).size;
+            const a = await size();
             await new Promise((resolve) => setTimeout(resolve, 150));
-            return a > 0 && a === (await fs.stat(projectPath)).size;
+            return a > 0 && a === (await size());
         });
         const document_ = (await state()).document;
         await b.files(hook('file.open-input'), [projectPath]);

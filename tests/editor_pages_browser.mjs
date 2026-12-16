@@ -415,19 +415,17 @@ try {
             stage = 'retained-project';
             const beforeOpen = await state();
             await click(hook('file.save-project'));
-            await b.wait(async () =>
-                (await fs.readdir(b.downloadDir)).some((n) => n.endsWith('.litryn-project')),
-            );
-            const saved = path.join(
-                b.downloadDir,
-                (await fs.readdir(b.downloadDir)).find((n) => n.endsWith('.litryn-project')),
-            );
+            // Firefox replaces its placeholder with the finished file: the project is the one
+            // the same listing shows complete, with no download still being written.
+            let saved;
             await b.wait(async () => {
-                try {
-                    return (await fs.stat(saved)).size > 1000;
-                } catch {
-                    return false;
-                }
+                const names = await fs.readdir(b.downloadDir);
+                const name = names.find((n) => n.endsWith('.litryn-project'));
+                if (!name || names.some((n) => /\.(part|crdownload)$/.test(n))) return false;
+                const at = path.join(b.downloadDir, name);
+                if (((await fs.stat(at).catch(() => null))?.size ?? 0) <= 1000) return false;
+                saved = at;
+                return true;
             });
             await b.evaluate('window.confirm=()=>true');
             await b.files(hook('file.open-input'), [saved]);
