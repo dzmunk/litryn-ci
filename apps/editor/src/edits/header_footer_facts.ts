@@ -110,12 +110,20 @@ export function inherited(owners: MarginOwner[], upto: number, field: MarginFiel
 export const sameHeaderFooter = (a: HeaderFooterFacts | null, b: HeaderFooterFacts | null) =>
     JSON.stringify(a) === JSON.stringify(b);
 
-/** A header or footer too tall for its margin, whose text is set in the frame `@headerN` or
- * `@footerN`; undefined for any other story. */
-export function marginOverset(report: { id: string; overset: boolean | null }) {
+/** Read-only text repeated by a page. An overset header or footer needs more room in the
+ * margin. For other artwork, show the frame that owns the text. */
+export function repeatedTextStatus(report: { id: string; overset: boolean | null }) {
     const margin = /(?:^|\/)@(header|footer)\d+$/.exec(report.id)?.[1];
-    if (!margin || report.overset !== true) return undefined;
-    return say('publishing.margin-overset', {
-        story: margin === 'header' ? 'A header' : 'A footer',
-    });
+    if (margin && report.overset === true)
+        return say('publishing.margin-overset', {
+            story: margin === 'header' ? 'A header' : 'A footer',
+        });
+    return say(
+        report.overset === true
+            ? 'publishing.repeat-overset'
+            : report.overset === false
+              ? 'publishing.repeat-fits'
+              : 'publishing.repeat-composing',
+        { story: report.id },
+    );
 }

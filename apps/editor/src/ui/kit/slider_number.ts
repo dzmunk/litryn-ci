@@ -3,8 +3,9 @@
 // a value past `max` stands at the high end and the field keeps it exactly. Dragging shows the
 // value in the field as a preview, releasing commits it once; the field itself keeps the number field's typing,
 // stepping and refusals.
+import { writeDisabled } from './steady';
 import './slider_number.css';
-import { make } from './dom';
+import { focusSafeDisable, make, setAttribute, setValue } from './dom';
 import { type KitNumberField, numberField } from './number_field';
 
 type SliderOptions = Parameters<typeof numberField>[0] & {
@@ -33,8 +34,8 @@ function rangeInput(options: SliderOptions) {
             !value.trim() || !Number.isFinite(n) || n <= 0
                 ? 0
                 : Math.min(POSITIONS, Math.round(POSITIONS * Math.sqrt(n / options.max)));
-        slider.value = String(position);
-        slider.setAttribute('aria-valuetext', value);
+        setValue(slider, String(position));
+        setAttribute(slider, 'aria-valuetext', value);
     };
     return { slider, toValue, show };
 }
@@ -43,18 +44,19 @@ function rangeInput(options: SliderOptions) {
 function follow(field: KitNumberField, slider: HTMLInputElement, show: (v: string) => void) {
     const { setDisabled, setLoading, setMixed } = field;
     const value = Object.getOwnPropertyDescriptor(field, 'value')!;
+    const disableSlider = focusSafeDisable(slider, (disabled) => writeDisabled(slider, disabled));
     Object.assign(field, {
         setDisabled(disabled: boolean) {
             setDisabled(disabled);
-            slider.disabled = disabled;
+            disableSlider(disabled);
         },
         setLoading(loading: boolean) {
             setLoading(loading);
-            slider.disabled = loading;
+            writeDisabled(slider, loading);
         },
         setMixed(mixed: boolean) {
             setMixed(mixed);
-            if (mixed) slider.value = '0';
+            if (mixed) setValue(slider, '0');
         },
     });
     return Object.defineProperty(field, 'value', {
@@ -76,7 +78,8 @@ export function sliderNumber(options: SliderOptions): KitNumberField {
         },
     });
     field.element.classList.add('kit-slider-number');
-    field.control.classList.add('kit-slider-number__number');
+    // The number's box keeps its width; the slider takes the rest of the row.
+    field.control.parentElement!.classList.add('kit-slider-number__number');
     const ends = make('div', 'kit-slider-number__ends');
     ends.append(make('span', '', options.low), make('span', '', options.high));
     ends.setAttribute('aria-hidden', 'true');

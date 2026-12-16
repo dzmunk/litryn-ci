@@ -4,7 +4,7 @@ import type { PublishingChange } from '../protocol';
 import { problemText } from './session_queries';
 import { refusedValue } from './session_refusals';
 
-const reason = problemText(3014)!;
+const reason = (await problemText(3014))!;
 const said = (intention: PublishingChange) => refusedValue(intention, reason).message;
 const inText = (name: string, value: string): PublishingChange => ({
     kind: 'text-object-set',

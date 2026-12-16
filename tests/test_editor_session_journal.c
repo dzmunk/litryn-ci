@@ -3207,8 +3207,9 @@ static bool text_object_move_journal(unsigned operation)
 
 /* The objects written in text as Layers and Properties read them (EDITOR_APP "Objects in text"):
  * each object with its story, figure index, page, command name, anchor kind, whether its own
- * options size it, whole source and the options Properties writes, as written; a \figure is none of
- * them. Each allocation failure refuses whole, leaking nothing. */
+ * options size it and whether it draws its default outline (one with no fill, its style's counted,
+ * and no stroke written), whole source and the options Properties writes, as written; a \figure is
+ * none of them. Each allocation failure refuses whole, leaking nothing. */
 static bool text_objects_listed(void)
 {
     static const char document[] =
@@ -3216,17 +3217,30 @@ static bool text_objects_listed(void)
         "\\paginate(text,width:5in,height:4in,margin:1in){\\rectangle(anchor: free, x: 1in, "
         "width: 1in, height: 1in, fill: (r: 200, g: 0, b: 0))\\mark(anchor: free, y: 2pt)Words "
         "\\group(width: 10pt, height: 10pt, alt: \"Can\"){\\mark} more.\n\n"
-        "\\figure{\\mark}\n}\n";
+        "\\figure{\\mark}\n"
+        "\\rectangle(anchor: free, width: 1in, height: 1in)"
+        "\\rectangle(anchor: free, width: 1in, height: 1in, style: solid)"
+        "\\ellipse(anchor: free, width: 1in, height: 1in, stroke: none)End.\n}\n"
+        "\\style(solid, fill: black)\n";
     static const char expected[] =
-        "{\"objects\":[{\"story\":\"text\",\"figure\":0,\"page\":0,\"command\":\"rectangle\",\"fr"
-        "ee\":true,\"inLine\":false,\"sized\":true,\"source\":[128,213],\"options\":[[\"anchor\","
-        "\"free\",147],[\"x\",\"1in\",156],[\"width\",\"1in\",168],[\"height\",\"1in\",181],[\"fi"
-        "ll\",\"(r: 200, g: 0, b: 0)\",192]]},{\"story\":\"text\",\"figure\":1,\"page\":0,\"comma"
-        "nd\":\"mark\",\"free\":true,\"inLine\":false,\"sized\":true,\"source\":[213,240],\"opti"
-        "ons\":[[\"anchor\",\"free\",227],[\"y\",\"2pt\",236]]},{\"story\":\"text\",\"figure\":2,"
-        "\"page\":0,\"command\":\"group\",\"free\":false,\"inLine\":true,\"sized\":true,\"source"
-        "\":[246,298],\"options\":[[\"width\",\"10pt\",260],[\"height\",\"10pt\",274],[\"alt\",\""
-        "\\\"Can\\\"\",285]]}]}";
+        "{\"objects\":[{\"story\":\"text\",\"figure\":0,\"page\":0,\"command\":\"rectangle\",\""
+        "free\":true,\"inLine\":false,\"sized\":true,\"outlined\":false,\"source\":[128,213],\""
+        "options\":[[\"anchor\",\"free\",147],[\"x\",\"1in\",156],[\"width\",\"1in\",168],[\"he"
+        "ight\",\"1in\",181],[\"fill\",\"(r: 200, g: 0, b: 0)\",192]]},{\"story\":\"text\",\"fi"
+        "gure\":1,\"page\":0,\"command\":\"mark\",\"free\":true,\"inLine\":false,\"sized\":true"
+        ",\"outlined\":false,\"source\":[213,240],\"options\":[[\"anchor\",\"free\",227],[\"y\""
+        ",\"2pt\",236]]},{\"story\":\"text\",\"figure\":2,\"page\":0,\"command\":\"group\",\"fr"
+        "ee\":false,\"inLine\":true,\"sized\":true,\"outlined\":false,\"source\":[246,298],\"op"
+        "tions\":[[\"width\",\"10pt\",260],[\"height\",\"10pt\",274],[\"alt\",\"\\\"Can\\\"\",2"
+        "85]]},{\"story\":\"text\",\"figure\":4,\"page\":0,\"command\":\"rectangle\",\"free\":t"
+        "rue,\"inLine\":false,\"sized\":true,\"outlined\":true,\"source\":[321,370],\"options\""
+        ":[[\"anchor\",\"free\",340],[\"width\",\"1in\",353],[\"height\",\"1in\",366]]},{\"stor"
+        "y\":\"text\",\"figure\":5,\"page\":0,\"command\":\"rectangle\",\"free\":true,\"inLine\""
+        ":false,\"sized\":true,\"outlined\":false,\"source\":[370,433],\"options\":[[\"anchor\""
+        ",\"free\",389],[\"width\",\"1in\",402],[\"height\",\"1in\",415]]},{\"story\":\"text\","
+        "\"figure\":6,\"page\":0,\"command\":\"ellipse\",\"free\":true,\"inLine\":false,\"sized"
+        "\":true,\"outlined\":false,\"source\":[433,494],\"options\":[[\"anchor\",\"free\",450]"
+        ",[\"width\",\"1in\",463],[\"height\",\"1in\",476],[\"stroke\",\"none\",489]]}]}";
     size_t sites = 0;
     for (size_t failure = 0; failure <= sites; ++failure)
     {

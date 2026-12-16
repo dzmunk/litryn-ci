@@ -686,6 +686,31 @@ static bool write_publishing(const litryn_publishing_report *graph,
         encode(record + 248, 8,
                (litryn_u64)g->ink.value[0] << 48 | (litryn_u64)g->ink.value[1] << 32 |
                    (litryn_u64)g->ink.value[2] << 16 | g->ink.value[3]);
+        /* Its paints as its fields show them: at 256 the one `rgb` holds, a fill's or a line's
+         * stroke's, at 264 any other shape's stroke's, each as a frame's below (0 none, 1
+         * painted but not by a name, 2 the built-in black, the default line's too); at 272 that
+         * stroke's colour in bits 0 to 23, then whether the shape itself writes the paint at 256
+         * (bit 24), the stroke's (25) and its width (26), the rest being what it comes to. */
+        const bool styled_stroke = (g->styled_options & LITRYN_PUBLISHING_STYLED_STROKE) != 0;
+        const bool stroke_written = !g->edges && (stroke->named || stroke->parts[0].length ||
+                                                  (!parts && g->stroke_value.length));
+        const size_t stroke_paint = !(g->paints & LITRYN_PUBLISHING_STROKED) ? 0u
+                                    : g->edges                               ? 1u
+                                    : !stroke_written && !styled_stroke      ? 2u
+                                                                             : g->stroke_name + 1;
+        const bool outlined = !line && stroke_paint && !g->edges;
+        encode(record + 256, 8,
+               line                                      ? stroke_paint
+               : !(g->paints & LITRYN_PUBLISHING_FILLED) ? 0u
+                                                         : g->fill_name + 1);
+        encode(record + 264, 8, line ? 0u : stroke_paint);
+        encode(record + 272, 8,
+               (outlined
+                    ? (litryn_u64)g->stroke_rgb[0] << 16 | g->stroke_rgb[1] << 8 | g->stroke_rgb[2]
+                    : 0u) |
+                   (litryn_u64)(line ? stroke_written : g->color_value.length != 0) << 24 |
+                   (litryn_u64)(!line && stroke_written) << 25 |
+                   (litryn_u64)(stroke->named || g->origins[4].length) << 26);
         if (!write(user, record, LITRYN_APP_RECORD_PUBLISHING_GRAPHIC))
         {
             return false;
@@ -1019,7 +1044,7 @@ static bool write_publishing(const litryn_publishing_report *graph,
                     quantity(record + 832 + 24 * (k - 1), corner->radius[k]);
                 }
             }
-            encode(record + 904, 8, box->styled_options);
+            encode(record + 904, 8, box->styled_options & LITRYN_PUBLISHING_STYLED);
         }
         if (box && box->edges && box->edges <= view->box_edge_count)
         {

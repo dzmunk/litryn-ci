@@ -406,7 +406,8 @@ console.log(
     assert.equal(r.pageReuse[7], r.pageReuse[4], 'each taken line takes its items piece');
     // A paragraph with no note of its own is taken as in a story without notes: the bodies of
     // marks before it are later paragraphs whose source did not move, and the pages holding them
-    // are proved line by line. One holding a mark is made again with its story.
+    // are proved line by line, and the composer places the paragraphs after it as they were. One
+    // holding a mark is made again with its story.
     const noted = source.indexOf('Paragraph 4 runs') + 3;
     await compare(
         'a story with footnotes',
@@ -417,7 +418,7 @@ console.log(
             { from: noted, to: noted, text: 'x' },
         ],
         ['taken', 'taken', 'content'],
-        ['none', 'none', 'none'],
+        ['taken', 'taken', 'none'],
         ['semantics,faces,graph', 'semantics,faces,graph', 'faces,graph'],
     );
 }

@@ -2,7 +2,7 @@
 // lands on the revision the one before it made, one Undo step each), and a refusal shows in the
 // section's alert line, moved under the field that failed and tied to it.
 import './properties.css';
-import { uid } from '../kit/dom';
+import { make, uid } from '../kit/dom';
 import type { UiContext } from '../shell/context';
 
 /** A field that can be marked as refused. */
@@ -53,9 +53,32 @@ export type Commit = ReturnType<typeof committer>;
 
 /** A text field's value from the model, unless it is being edited. */
 export function showValue(
-    field: { control: HTMLInputElement | HTMLSelectElement; value: string },
+    field: { control: HTMLElement & { value: string }; value: string },
     value: string,
 ) {
     const editing = document.activeElement === field.control && field.control.value !== field.value;
     if (!editing) field.value = value;
+}
+
+/** Two fields on one row. */
+export function pairRow(first: HTMLElement, second: HTMLElement) {
+    const row = make('div', 'properties__pair');
+    row.append(first, second);
+    return row;
+}
+
+/** A section's renderer whose last reading stands while the next is read: no facts for the
+ * document last shown, its graph not refused, leave the section as it is (its rows, values and
+ * height, so nothing moves or goes under the person, and the panel does not scroll); facts, another
+ * document or a refusal replace it. */
+export function keepLastReading<T>(ui: UiContext, render: (facts: T | null) => void) {
+    let shown: string | null = null;
+    return (facts: T | null) => {
+        const { session, model } = ui.store.get();
+        const read = model.publishing;
+        const refused = read?.key.document === session.document && read.graph.outcome !== 0;
+        if (!facts && !refused && shown !== null && shown === session.document) return;
+        shown = facts ? session.document : null;
+        render(facts);
+    };
 }
