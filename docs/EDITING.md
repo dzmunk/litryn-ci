@@ -730,7 +730,10 @@ it with its target when it takes all its text, joins pair it with nothing, Enter
 refuses, and formatting treats it as a container (`container` in `litryn_edit_format_scope`). Block
 structure a separator (a blank line, or a row's `|`) parts from the range (heading, list, figure,
 table, `\verbatim`, note, `\endnotes`, nested block, anchored object, `\blankline`) is an opaque
-neighbour; structure the range reaches stays unsupported, never entered or deleted. Headings, items,
+neighbour; so is an object anchored off its line outside the window with no separator after it
+(`\ellipse(anchor: free, …)Words`), since the text after it is a paragraph of its own: an empty
+paragraph beside that text goes as beside any other, and a join keeps the object. Structure the
+range reaches stays unsupported, never entered or deleted. Headings, items,
 captions and cells (and their list, figure, table and row) contain their text: only the paragraph
 holding the window projects, and a flow separator reads as its paragraph's edge, so an emptied side
 takes `\blankline`. Formatting and other caret projections are not windowed.

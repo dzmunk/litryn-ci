@@ -11,7 +11,7 @@ import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import { clickExample, withEditorBrowser } from './editor_browser_driver.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
+import { hook, hookKey, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -107,11 +107,20 @@ try {
         await click(hook('tool.select'));
         const back = () =>
             b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),e=[...f.contentDocument.querySelectorAll('[data-publishing-object] rect')].find(r=>r.getAttribute('y')==='4'&&r.getAttribute('width')==='3');if(!e)return null;e.scrollIntoView({block:'nearest'});const o=f.getBoundingClientRect(),r=e.getBoundingClientRect();return{x:o.x+r.x+r.width/2,y:o.y+r.y+r.height/2}})()`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),e=[...f.contentDocument.querySelectorAll('[data-publishing-object] rect')].find(r=>r.getAttribute('y')==='4'&&r.getAttribute('width')==='3');if(!e)return null;e.scrollIntoView({block:'nearest'});const o=f.getBoundingClientRect(),r=e.getBoundingClientRect();return{id:e.closest('[data-publishing-object]').getAttribute('data-publishing-object'),x:o.x+r.x+r.width/2,y:o.y+r.y+r.height/2}})()`,
             );
-        await b.wait(back);
-        const point = await back();
-        await b.click(point.x, point.y);
+        if (await b.evaluate(`document.querySelector(${jsHook('properties.panel')}).hidden`))
+            await click(hook('properties.toggle'));
+        // The picture is selected once its Properties show; a click landing while the page is
+        // still being installed selects nothing, so it is clicked again until then.
+        await b.wait(async () => {
+            const point = await back();
+            if (!point) return false;
+            await b.click(point.x, point.y);
+            return b.evaluate(
+                `!!document.querySelector(${JSON.stringify(hookKey('properties.image', point.id))}+':not([hidden])')`,
+            );
+        });
         await click(hook('object.duplicate'));
         await b.wait(async () => (await source()).match(/\\image\(/g)?.length === 4);
         await ready();

@@ -5984,6 +5984,96 @@ static bool undo_returns_selections_and_runs(void)
 
 /* The publication session's cases (ctest's litryn.publication_session.<subject>.K), in order:
  * editing composed with the native publication stack, each against a cold open. */
+/* Delete and Backspace beside an object anchored off its line written before text (`anchor:
+ * free`): it stands apart, the text after it a paragraph of its own (LANGUAGE "Anchored objects"),
+ * so an empty paragraph beside that text goes as beside any other, and two paragraphs join keeping
+ * the object, never taking it. */
+static bool deletions_beside_objects_apart(void)
+{
+#define FREE "\\ellipse(anchor: free, x: 117pt, y: 54pt, width: 118.125pt, height: 118.125pt)"
+
+    static const struct
+    {
+        const char *source;
+        size_t line, logical;
+        bool after, backward;
+        const char *expected;
+    } cases[] = {
+        /* After the text, and on the empty paragraph after it, either key. */
+        {"\\paginate(text){" FREE "test\n\n\\blankline\n\ntest\n\ntest}", 1, 4, true, false,
+         "\\paginate(text){" FREE "test\n\ntest\n\ntest}"},
+        {"\\paginate(text){" FREE "test\n\n\\blankline\n\ntest\n\ntest}", 2, 4, false, false,
+         "\\paginate(text){" FREE "test\n\ntest\n\ntest}"},
+        {"\\paginate(text){" FREE "test\n\n\\blankline\n\ntest\n\ntest}", 2, 4, false, true,
+         "\\paginate(text){" FREE "test\n\ntest\n\ntest}"},
+        /* The empty paragraph last in the text. */
+        {"\\paginate(text){" FREE "B\n\n\\blankline}", 1, 1, true, false,
+         "\\paginate(text){" FREE "B}"},
+        {"\\paginate(text){" FREE "B\n\n\\blankline}", 2, 1, false, true,
+         "\\paginate(text){" FREE "B}"},
+        /* A paragraph before it joins the text after it; the object stays. */
+        {"\\paginate(text){A\n\n" FREE "B\n\nC}", 0, 1, true, false,
+         "\\paginate(text){A" FREE "B\n\nC}"},
+        {"\\paginate(text){A\n\n" FREE "B\n\nC}", 2, 1, false, true,
+         "\\paginate(text){A" FREE "B\n\nC}"},
+    };
+
+#undef FREE
+    for (size_t k = 0; k < sizeof(cases) / sizeof(*cases); ++k)
+    {
+        case_line = (int)k;
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        policy.editable = true;
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2245, &policy,
+                                                      cases[k].source, strlen(cases[k].source),
+                                                      NULL, 0, NULL, &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        litryn_live_snapshot snap;
+        litryn_native_edit_view geometry;
+        litryn_native_edit_stop at;
+        CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+              litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+        const size_t caret = stop_at(&snap, cases[k].line, cases[k].logical, cases[k].after);
+        CHECK(caret != SIZE_MAX && litryn_native_edit_stop_get(snap.interaction, geometry.identity,
+                                                               caret, &at) == LITRYN_OK);
+        const litryn_editor_command c = {.sequence = 1,
+                                         .revision = litryn_editor_session_state(session).revision,
+                                         .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                         .target = {.epoch = snap.epoch,
+                                                    .generation = snap.generation,
+                                                    .revision = snap.revision,
+                                                    .attempt = snap.attempt,
+                                                    .publication = snap.publication,
+                                                    .evaluation = geometry.identity.evaluation,
+                                                    .resources = geometry.identity.resources,
+                                                    .target = at.target,
+                                                    .anchor = caret,
+                                                    .focus = caret},
+                                         .action = cases[k].backward
+                                                       ? LITRYN_LIVE_EDIT_DELETE_BACKWARD
+                                                       : LITRYN_LIVE_EDIT_DELETE_FORWARD};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        size_t length = 0;
+        const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
+        if (length != strlen(cases[k].expected) || memcmp(bytes, cases[k].expected, length))
+        {
+            fprintf(stderr, "case %zu: %.*s\n", k, (int)length, (const char *)bytes);
+            CHECK(false);
+        }
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    puts("PASS Delete and Backspace beside an object anchored off its line take the empty "
+         "paragraph beside and join paragraphs, keeping the object");
+    return true;
+}
+
 static bool publication_cases(case_selection *selection)
 {
     bool passed = true;
@@ -6014,6 +6104,7 @@ static bool publication_cases(case_selection *selection)
     SESSION_CASE(zero_width_space_editing());
     SESSION_CASE(undo_leaves_a_caret());
     SESSION_CASE(deletions_beside_edge_objects());
+    SESSION_CASE(deletions_beside_objects_apart());
     SESSION_CASE(wrapped_line_end());
     SESSION_CASE(vertical_moves());
     SESSION_CASE(wrapped_line_ends_in_the_page());

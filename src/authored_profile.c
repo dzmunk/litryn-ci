@@ -39,6 +39,7 @@ struct litryn_authored_profile_projection
     litryn_authored_profile_measurement measurement;
     bool windowed;
     size_t window_start, window_end;
+    const litryn_authored_profile_request *request; /* Borrowed while projecting. */
 };
 
 static bool add_size(size_t left, size_t right, size_t *out)
@@ -957,6 +958,47 @@ static litryn_result figure_picture(litryn_authored_profile_projection *projecti
     return status;
 }
 
+static litryn_result anchored_block(litryn_authored_profile_projection *projection,
+                                    const litryn_authored_profile_request *request,
+                                    litryn_authored_handle node, bool *out);
+
+/* An object anchored off its line beside a window, wholly outside it: it stands alone on its
+ * lines, the text after it a paragraph of its own (LANGUAGE "Anchored objects"), so it is an
+ * opaque neighbour of the text beside it, never projected, as structure a separator parts is.
+ * One the publication realized as an object of its line (a free object or a margin note written
+ * after text) is an atom of that line instead. */
+static litryn_result object_apart(litryn_authored_profile_projection *projection,
+                                  litryn_authored_handle child, bool *out)
+{
+    *out = false;
+    litryn_authored_node_info info;
+    litryn_result status = node_info(projection, child, &info);
+    if (status != LITRYN_OK || info.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION ||
+        node_has_profile_issue(&info))
+    {
+        return status;
+    }
+    litryn_authored_construct_info construct;
+    status = litryn_authored_result_construct(projection->result, child, &construct);
+    ++projection->measurement.authored_records_inspected;
+    if (status != LITRYN_OK || !construct.complete ||
+        construct.core_form != LITRYN_AUTHORED_CORE_ANCHORED ||
+        litryn_authored_realized_object(projection->request->realized, child))
+    {
+        return status;
+    }
+    litryn_authored_origin whole;
+    status = origin_with_role(projection->result, child, LITRYN_AUTHORED_ORIGIN_WHOLE, &whole);
+    ++projection->measurement.authored_records_inspected;
+    if (status != LITRYN_OK || whole.source_entry ||
+        (whole.start + whole.length > projection->window_start &&
+         whole.start < projection->window_end))
+    {
+        return status;
+    }
+    return anchored_block(projection, projection->request, child, out);
+}
+
 /* Whether child `index` of `owner` is an empty paragraph's marker, a complete `\\blankline` with a
  * paragraph separator or the body's edge on each side: a paragraph of its own holding no text,
  * never projected as text of the paragraphs beside it. */
@@ -1094,6 +1136,10 @@ static litryn_result push_owned_children(litryn_authored_profile_projection *pro
         else if (projection->windowed)
         {
             status = figure_picture(projection, child, &opaque);
+        }
+        if (status == LITRYN_OK && !opaque && projection->windowed)
+        {
+            status = object_apart(projection, child, &opaque);
         }
         if (status == LITRYN_OK && !opaque)
         {
@@ -1712,6 +1758,7 @@ litryn_authored_profile_project_content(litryn_allocator allocator, litryn_autho
     projection->disposition = LITRYN_AUTHORED_PROFILE_VALID;
     projection->reason = LITRYN_AUTHORED_PROFILE_REASON_NONE;
     projection->windowed = request->windowed && request->window_start <= request->window_end;
+    projection->request = request;
     projection->window_start = request->window_start;
     projection->window_end = request->window_end;
     projection->measurement.allocation_calls = 1;
