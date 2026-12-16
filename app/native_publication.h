@@ -83,14 +83,17 @@ typedef struct litryn_native_publication_request
     /* Pages from the first made exact; every later one is pending (PUBLISHING "Pending pages"):
      * composed and placed, carrying its last paint, with no records. 0: every page. */
     size_t exact_pages;
+    /* With exact_pages, for a publication of one story: its exact pages are a set
+     * (litryn_text_display_request.exact_set), the window [exact_from, exact_pages). */
+    bool exact_set;
+    size_t exact_from;
+    size_t exact_prefix; /* See litryn_text_display_request.exact_prefix. */
     /* Optional, with exact_pages, borrowed for the call: byte offsets of the session's Source whose
      * pages are exact too (litryn_live_native_policy.exact_sources). A story they stop later
      * raises the stop of every story captured after it (litryn_native_publication_stops). */
     const size_t *exact_sources;
     size_t exact_source_count;
-    /* With exact_pages: the pages the session holds a last paint of
-     * (litryn_publication_retention_painted); a story running to more is captured whole. */
-    size_t painted_pages;
+    size_t exact_spans; /* See litryn_text_display_request.exact_spans. */
     /* Compositions of this revision made before this one that stopped a story at fewer pages than
      * another's sources asked for (litryn_native_publication_stops), stated in its snapshot. */
     size_t stop_passes;
@@ -192,11 +195,6 @@ void litryn_native_publication_glyph_runs(litryn_native_publication *, bool);
  * otherwise a sections output's new packet units are made without them, a writer getting them
  * as it reaches each (litryn_native_publication_piece_bytes). */
 void litryn_native_publication_keep_retained(litryn_native_publication *, bool);
-/* The pages, from the first, whose last paint, key and outline definitions it holds for font
- * resources `resources`: what a later publication drawn with them may leave pending (PUBLISHING
- * "Pending pages"). */
-size_t litryn_publication_retention_painted(const litryn_publication_retention *,
-                                            litryn_u64 resources);
 /* Test hook: pages and packet units reused by the last serialization. */
 void litryn_publication_retention_reused(const litryn_publication_retention *, size_t *paint,
                                          size_t *packet);
@@ -391,6 +389,9 @@ litryn_result litryn_native_publication_stand_ins(const litryn_native_publicatio
  * and no authority, so the first request evaluates and captures it from the current source, proves
  * the same display, and installs that in the scene. Everything a planner reads comes from this. */
 bool litryn_native_publication_story_retained(const litryn_native_publication *, size_t story);
+/* The page a repeated text's story is set on (one story for each page); SIZE_MAX for a source
+ * story, or none. */
+size_t litryn_native_publication_story_page(const litryn_native_publication *, size_t story);
 /* Whether this source position falls in the story's declaration, at this revision. */
 bool litryn_native_publication_story_holds(const litryn_native_publication *, size_t story,
                                            size_t position);
@@ -406,10 +407,12 @@ litryn_result litryn_native_publication_source(const litryn_native_publication *
  * HTML remains valid until the next successful serialization or destruction.
  * The optional request-local profile observes packet, SVG, parts, HTML and
  * temporaries; the source was copied once at creation and is not re-entered. */
+/* `page`: the page the edit was typed on, whose story a caret placed in repeated text on several
+ * pages is left in (SIZE_MAX for none). */
 litryn_result litryn_native_publication_serialize(litryn_native_publication *, bool sections,
                                                   size_t html_cap,
                                                   const litryn_authored_edit_post_selection *,
-                                                  litryn_native_report *,
+                                                  size_t page, litryn_native_report *,
                                                   litryn_serialization_profile *);
 /* The output's buffer: the whole output when it has no pieces (litryn_native_publication_pieces).
  */

@@ -18,7 +18,8 @@ import { make, uid } from '../kit/dom';
 import { type KitField, textField } from '../kit/field';
 import { type KitProvenance, provenance } from '../kit/provenance';
 import { panelSection } from '../kit/section';
-import { selectField } from '../kit/select_field';
+import type { KitChoice } from '../kit/dropdown';
+import { type KitSelectField, selectField } from '../kit/select_field';
 import type { UiContext } from '../shell/context';
 import {
     committer,
@@ -29,9 +30,13 @@ import {
 } from '../properties/field_commit';
 import { type LinkMark, linkMark } from '../properties/shared_links';
 import { amountsField } from '../properties/protrusion_amounts';
+import { type InsetSides, insetSides } from '../properties/inset_sides';
 import { type StyleFacts, type StyleView, sameStyleView, styleView } from './style_facts';
 
-type Field = KitField<HTMLInputElement | HTMLSelectElement> & { value?: string };
+type Field = KitField<HTMLInputElement | KitChoice> & {
+    value?: string;
+    setChoices?: KitSelectField['setChoices'];
+};
 interface Bound {
     readonly spec: StyleField;
     readonly field: Field;
@@ -56,23 +61,6 @@ function linkFor(spec: StyleField, field: Field, act: Act) {
     });
 }
 
-/** Gives a select these choices, unless it has them; true when it was given them. */
-function replaceOptions(
-    select: HTMLSelectElement,
-    choices: readonly { value: string; label: string }[],
-): boolean {
-    const now = [...select.options].map((o) => `${o.value}\t${o.text}`).join('\n');
-    if (now === choices.map((c) => `${c.value}\t${c.label}`).join('\n')) return false;
-    select.replaceChildren(
-        ...choices.map((c) => {
-            const option = make('option', undefined, c.label);
-            option.value = c.value;
-            return option;
-        }),
-    );
-    return true;
-}
-
 /** A field's control: a choice when chosen, any other when committed. */
 function control(spec: StyleField, commit: (value: string) => void): Field {
     if (spec.kind === 'check')
@@ -84,6 +72,7 @@ function control(spec: StyleField, commit: (value: string) => void): Field {
             label: spec.label,
             test: 'edit-style.field',
             choices: [...spec.choices],
+            placeholder: spec.placeholder,
             onChange: commit,
         });
     return textField({
@@ -101,6 +90,7 @@ function bindFields(
     act: Act,
     languages: () => readonly ReleaseLanguage[],
     shown: () => StyleFacts | null,
+    sides: InsetSides,
 ): Bound[] {
     return STYLE_FIELDS.map((spec) => {
         // A field reading a value writes nothing at once: it shows its value again, and its
@@ -134,15 +124,18 @@ function bindFields(
         }
         if (spec.name === 'language') field.row.append(languageList(field.control, languages));
         sections.get(spec.section)!.append(field.element);
+        sides.add(spec.name, field);
         return { spec, field, origin, link };
     });
 }
 
 /** Shows one field's value and mark; a field being edited keeps its text. */
-function showBound(bound: Bound, facts: StyleFacts | null, style: string) {
+function showBound(bound: Bound, facts: StyleFacts | null, style: string, sides: InsetSides) {
     const { field, spec } = bound;
-    // The document writes no `indent-after` (LANGUAGE §4): a heading or block does.
-    field.element.hidden = spec.name === 'indent-after' && style === DOCUMENT_STYLE;
+    // The document writes no `indent-after` (LANGUAGE §4): a heading or block does. The inset
+    // shows the side chosen.
+    field.element.hidden =
+        (spec.name === 'indent-after' && style === DOCUMENT_STYLE) || sides.hides(spec.name);
     field.setDisabled(!facts || !!facts.blocked);
     if (!facts) return bound.link.set(undefined);
     if (spec.name === 'first-line-style') {
@@ -150,7 +143,7 @@ function showBound(bound: Bound, facts: StyleFacts | null, style: string) {
             { value: '', label: 'None' },
             ...facts.named.map((n) => ({ value: n, label: n })),
         ];
-        replaceOptions(field.control as HTMLSelectElement, names);
+        field.setChoices?.(names);
     }
     const list = field.control instanceof HTMLInputElement ? field.control.list : null;
     if (list) {
@@ -188,11 +181,8 @@ function styleChooser(ui: UiContext) {
     });
     const show = (styles: readonly { id: string; label: string }[], style: string) => {
         const select = field.control;
-        // New choices select their first, so the style shown is chosen again even while focused.
-        const replaced = replaceOptions(
-            select,
-            styles.map((s) => ({ value: s.id, label: s.label })),
-        );
+        // New choices are shown with the style chosen again, even while focused.
+        const replaced = field.setChoices(styles.map((s) => ({ value: s.id, label: s.label })));
         if (replaced || document.activeElement !== select) select.value = style;
     };
     return { element: field.element, show };
@@ -244,11 +234,13 @@ interface EditStyle {
 export function createEditStyle(ui: UiContext): EditStyle {
     let facts: StyleFacts | null = null;
     const { sections, lines, elements } = sectionsOf();
+    const sides = insetSides({ test: 'edit-style.inset-side' });
     const bound = bindFields(
         sections,
         actions(ui, () => facts, lines),
         () => ui.store.get().session.languages,
         () => facts,
+        sides,
     );
     for (const [title, body] of sections) body.append(lines.get(title)!.element);
     const chooser = styleChooser(ui);
@@ -282,7 +274,7 @@ export function createEditStyle(ui: UiContext): EditStyle {
         for (const section of elements)
             section.hidden =
                 section.dataset.testKey === 'Paragraph rules and box' && style === DOCUMENT_STYLE;
-        for (const b of bound) showBound(b, facts, style);
+        for (const b of bound) showBound(b, facts, style, sides);
     };
     const unwatch = [
         ui.store.watch(styleView, show, sameStyleView),

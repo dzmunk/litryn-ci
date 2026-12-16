@@ -2,10 +2,11 @@
 // still records a mutation and may restyle, so each is made only when the value differs.
 
 /** Sets a select's options, replacing them only when they differ: typing never rebuilds an
- * unchanged list. */
+ * unchanged list. Preserve its choice when offered, unless the session asks for another. */
 export function keepOptions(
     select: HTMLSelectElement,
     entries: readonly (readonly [string, string])[],
+    selected = select.value,
 ) {
     const same =
         select.options.length === entries.length &&
@@ -13,15 +14,17 @@ export function keepOptions(
             ([value, label], i) =>
                 select.options[i]!.value === value && select.options[i]!.textContent === label,
         );
-    if (same) return;
-    select.replaceChildren(
-        ...entries.map(([value, label]) => {
-            const option = document.createElement('option');
-            option.value = value;
-            option.textContent = label;
-            return option;
-        }),
-    );
+    if (!same)
+        select.replaceChildren(
+            ...entries.map(([value, label]) => {
+                const option = document.createElement('option');
+                option.value = value;
+                option.textContent = label;
+                return option;
+            }),
+        );
+    if (select.value !== selected && entries.some(([value]) => value === selected))
+        select.value = selected;
 }
 
 /** Sets controls' disabled state, writing only those that change. The last argument is the state;

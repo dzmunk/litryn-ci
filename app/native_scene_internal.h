@@ -162,15 +162,10 @@ typedef struct paint_stream
      * presentation's while its paragraph boxes and tables paint. */
     const litryn_stop_table *stops;
     size_t page, before, next_source;
-    unsigned masks; /* Mask definitions on this page, so far. */
-    bool figure;    /* What is added now paints a story's figure. */
-    /* And that figure is an object in its line's text, at this logical byte of its display
+    /* A figure in a line's text (in_text) stands at this logical byte of its display
      * (litryn_text_svg_graphic.in_text). */
-    bool in_text;
     size_t in_text_logical;
-    bool non_printing; /* What is added now is on a non-printing layer: shown, never output. */
-    bool boxes;        /* Some story has a paragraph box (LANGUAGE §6) or a table (§8). */
-    size_t frame;      /* The paint position plus one of the frame whose own paint is added now. */
+    size_t frame; /* The paint position plus one of the frame whose own paint is added now. */
     /* While a table's rule paints (LANGUAGE §8): the table's box, left, top, right and bottom,
      * which a gradient rule spans (edge_gradient); NULL otherwise. */
     const litryn_layout_unit *edge_span;
@@ -178,30 +173,35 @@ typedef struct paint_stream
      * definition, the map of the scope it masks, whose coordinates its body paints in. */
     size_t open[4 * LITRYN_PUBLISHING_GROUP_DEPTH + 8];
     litryn_affine mask_maps[4 * LITRYN_PUBLISHING_GROUP_DEPTH + 8];
-    unsigned open_count;
     /* While collect_figures paints a figure set in text: the product of the scopes open where its
      * records will stand in the sorted stream (figure_scopes), which this stream has closed, and
      * whether a mask's body is among them. */
     litryn_affine figure_map;
-    bool figure_masked;
     /* The innermost shaded group open now, if any: its effects' image records, waiting for its
      * content, and its inner scope's record (its own mask's definition's, when it has one). */
     size_t shade_images[LITRYN_PUBLISHING_SHADES + 1], shade_inner; /* The last a feather's. */
-    bool shading;
     const litryn_publishing_effect *shade_effect; /* Its effects, while `shading`. */
     /* A shaded group drawn in page space (litryn_publishing_effect.shade_device): the map from
      * its parent's coordinates to the page, the product of the scopes open around it. */
-    bool shade_device;
     litryn_affine shade_map;
-    /* The refusal paint makes at the group open now, if any (open_group's, which only
-     * close_group's reports). */
-    litryn_publishing_hint shade_refused;
     /* The shaded groups open around the innermost, outermost first: each one's state above, kept
      * while a group inside it paints its own effects (which its records then hold), restored when
      * that group closes. Their records all stand before the inner group's, so nothing the inner
      * one moves shifts them. */
     shade_level outer[2 * LITRYN_PUBLISHING_GROUP_DEPTH + 4];
     unsigned outer_count;
+    unsigned masks; /* Mask definitions on this page, so far. */
+    unsigned open_count;
+    /* The refusal paint makes at the group open now, if any (open_group's, which only
+     * close_group's reports). */
+    litryn_publishing_hint shade_refused;
+    bool figure; /* What is added now paints a story's figure. */
+    bool in_text;
+    bool non_printing; /* What is added now is on a non-printing layer: shown, never output. */
+    bool boxes;        /* Some story has a paragraph box (LANGUAGE §6) or a table (§8). */
+    bool figure_masked;
+    bool shading;
+    bool shade_device;
 } paint_stream;
 
 #if LITRYN_NATIVE_RASTER

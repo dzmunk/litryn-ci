@@ -250,7 +250,7 @@ typedef struct litryn_text_svg_scope
      * graph that named it) and index, and one past that index in `figure`. */
     char figure_story_id[64];
     size_t figure_story, figure;
-    /* An object written in that story's text (LANGUAGE "Anchored objects"): one past its index
+    /* An object in text, including a figure (EDITOR_APP "Objects in text"): one past its index
      * among the story's figures, of every kind, zero for any other scope and for a repeated
      * row's copy. SVG names it with the story's id, by which the editor selects it (EDITOR_APP
      * "Objects in text"); `free` says Select moves it (`anchor: free`), LITRYN_TEXT_SVG_FREE_*. */
@@ -289,22 +289,14 @@ void litryn_text_svg_gradient_span(litryn_text_svg_gradient *, const int64_t box
 
 typedef struct litryn_text_svg_graphic
 {
-    litryn_text_svg_op op;
     size_t source, page, before_line;
-    bool line;
     litryn_layout_unit left, top, right, bottom, stroke;
-    unsigned rgb[3];
-    /* What rgb previews (LANGUAGE §5), and whether this record's paint overprints: it prints
-     * over what is under it instead of knocking it out, in the PDF; the screen does not show it. */
-    litryn_ink ink;
-    bool overprint;
+    /* The paint position plus one of the frame (a region, an artwork's text) whose own box,
+     * column rules or paragraph boxes this record paints, else 0: the editor's page section lists
+     * these sources by frame, so Layers' Hide takes a frame's paint with its text. No output
+     * reads it. */
+    size_t frame;
     litryn_text_svg_image image; /* encoded != NULL selects an image, not a shape. */
-    bool figure; /* Paints a story's figure, the one on before_line; otherwise decoration. */
-    /* A figure that is an object in its line's text (LANGUAGE §5): its object's first logical
-     * byte in before_line's display, where a Figure span of the structure may hold it; otherwise
-     * its line's element holds it. */
-    bool in_text;
-    size_t in_text_logical;
     /* A filled shape: `path` translated by left, top, with right, bottom its extent. An ellipse,
      * a rounded rectangle, a stroked rectangle or a run of a box's edges holds its own outline
      * instead, `outline`, when `path` is NULL. */
@@ -312,12 +304,28 @@ typedef struct litryn_text_svg_graphic
     size_t path_count;
     litryn_path_segment outline[LITRYN_TEXT_SVG_OUTLINE];
     size_t outline_count;
+    litryn_text_svg_scope scope;       /* OPEN only. */
+    litryn_text_svg_gradient gradient; /* A filled shape's, instead of rgb. */
+    litryn_layout_unit miter;
+    size_t dash_count;
+    const litryn_layout_unit *dash;
+    size_t in_text_logical;
+    litryn_text_svg_op op;
+    unsigned rgb[3];
+    /* What rgb previews (LANGUAGE §5), and whether this record's paint overprints: it prints
+     * over what is under it instead of knocking it out, in the PDF; the screen does not show it. */
+    litryn_ink ink;
+    bool overprint;
+    bool line;
+    bool figure; /* Paints a story's figure, the one on before_line; otherwise decoration. */
+    /* A figure that is an object in its line's text (LANGUAGE §5): its object's first logical
+     * byte in before_line's display, where a Figure span of the structure may hold it; otherwise
+     * its line's element holds it. */
+    bool in_text;
     /* Strokes its outline, `stroke` wide in `rgb`, instead of filling it: a rectangle's or an
      * ellipse's closed one, a path's, whose outlines may be open, or a run of a box's edges, open
      * and drawn along the edges' own lines. */
     bool outlined;
-    litryn_text_svg_scope scope;       /* OPEN only. */
-    litryn_text_svg_gradient gradient; /* A filled shape's, instead of rgb. */
     /* A stroke's line (LANGUAGE §5), zero for butt caps, mitred joins, solid and centred: cap
      * and join as PDF numbers them; `align` 1 inside or 2 outside a closed outline, drawn twice
      * as wide and clipped to the outline (inside, non-zero) or to its outside (even-odd, within
@@ -328,9 +336,6 @@ typedef struct litryn_text_svg_graphic
     /* A filled outline's rule is even-odd, else non-zero; a stroke's miter limit, Q31.32, zero
      * for the writer's own (4 for an outline). Both a placed SVG's. */
     bool even_odd;
-    litryn_layout_unit miter;
-    size_t dash_count;
-    const litryn_layout_unit *dash;
     /* An arrowhead: its own closed outline, filled in its stroke's paint right after it (kind 4
      * in the editor's tuple, painted as a fill). */
     bool head;
@@ -338,11 +343,6 @@ typedef struct litryn_text_svg_graphic
      * omitted OPEN or MASK_OPEN takes everything up to its CLOSE with it, which the producer marks
      * too; the editor's fragment paints it. */
     bool omitted;
-    /* The paint position plus one of the frame (a region, an artwork's text) whose own box,
-     * column rules or paragraph boxes this record paints, else 0: the editor's page section lists
-     * these sources by frame, so Layers' Hide takes a frame's paint with its text. No output
-     * reads it. */
-    size_t frame;
 } litryn_text_svg_graphic;
 
 /* A stroke record's gradient (a line's, or a stroked outline's, its width, cap and alignment set)
@@ -369,6 +369,7 @@ litryn_text_svg_publication_fragment(litryn_allocator, const litryn_text_display
  * be the same immutable bundle the retained bytes were painted with. */
 typedef struct litryn_text_svg_page_retained
 {
+    /* A blank page's paint has no key: a pending page drawn blank as it is reuses it. */
     const unsigned char *paint, *key;
     size_t paint_length, key_length;
     /* Optional: its section's frame attributes as written (`data-frames`, `data-frame-paints`),
@@ -423,7 +424,13 @@ typedef struct litryn_text_svg_paging
     size_t *frames_ends;
     size_t reused_pages;  /* Output. */
     size_t pending_pages; /* Output: pages pending (PUBLISHING "Pending pages"), reused or blank. */
-    bool *reused;         /* Optional output, one per page: its retained paint was copied. */
+    /* Output: of those, the pending pages with no last paint to keep, each drawn blank: its
+     * section and an empty page of its paper's size. */
+    size_t blank_pages;
+    /* Optional output, one per page, zeroed by the caller: bit 0 set for a pending page, bit 1
+     * for a blank one. */
+    unsigned char *states;
+    bool *reused; /* Optional output, one per page: its retained paint was copied. */
     /* With reused: a reused page's paint and key are left out instead of copied, so its span
      * is empty and its key ends where the previous page's does; the retained bytes stand for
      * them, and the caller places them. */

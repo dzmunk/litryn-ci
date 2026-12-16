@@ -2353,10 +2353,10 @@ litryn_result litryn_edit_position_child(const litryn_authored_text_edit_request
         *marker = (construct.core_form == LITRYN_AUTHORED_CORE_BLANKLINE && info.child_count == 0 &&
                    info.entry_count == 0) ||
                   (construct.core_form == LITRYN_AUTHORED_CORE_BREAK && info.child_count == 0);
-        /* A block, and in a body any other complete construct (an object on its own, a
-         * document's own command) but a marker's, stands as a paragraph does: new text beside it is
-         * set apart by a blank line, and its own text keeps its own rules. The file's root holds
-         * declarations, which only the gap's own reading admits (position_gap_child). */
+        /* A complete construct standing apart (litryn_authored_block_neighbour) stands as a
+         * paragraph does: new text beside it is set apart by a blank line, and its own text keeps
+         * its own rules. The file's root holds declarations, which only the gap's own reading
+         * admits (position_gap_child). */
         const litryn_authored_core_form core = construct.core_form;
         litryn_authored_handle root;
         status = litryn_authored_result_root_content(request->result, &root);
@@ -2364,13 +2364,8 @@ litryn_result litryn_edit_position_child(const litryn_authored_text_edit_request
         {
             return status;
         }
-        block = core == LITRYN_AUTHORED_CORE_LIST || core == LITRYN_AUTHORED_CORE_TABLE ||
-                core == LITRYN_AUTHORED_CORE_FIGURE || core == LITRYN_AUTHORED_CORE_HEADING ||
-                core == LITRYN_AUTHORED_CORE_BLOCK || core == LITRYN_AUTHORED_CORE_CONTENTS ||
-                core == LITRYN_AUTHORED_CORE_ENDNOTES ||
-                (construct.complete && core != LITRYN_AUTHORED_CORE_DOCUMENT &&
-                 core != LITRYN_AUTHORED_CORE_BLANKLINE && core != LITRYN_AUTHORED_CORE_BREAK &&
-                 !litryn_authored_handle_equal(root, body));
+        block = construct.complete && !litryn_authored_handle_equal(root, body) &&
+                litryn_authored_block_neighbour(core, LITRYN_AUTHORED_STANDS_APART);
     }
     if (block && info.issue_count == 0 &&
         (info.flags & (LITRYN_AUTHORED_NODE_ERROR | LITRYN_AUTHORED_NODE_INCOMPLETE)) == 0)

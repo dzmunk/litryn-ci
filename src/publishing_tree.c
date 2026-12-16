@@ -717,8 +717,9 @@ static litryn_result group_blend(collector *c, litryn_authored_handle h,
     return hinted(c, spelled, LITRYN_PUBLISHING_HINT_BLEND);
 }
 
-/* `shadow:` or `glow:` (LANGUAGE §5): a paint, or a record of parts merged over the defaults.
- * Each part is located where it is refused. */
+/* `shadow:` or `glow:` (LANGUAGE §5): a paint, or a record of parts merged over the defaults, or
+ * over the shade already present, a style's under it (LANGUAGE "Records and lines"). Each part is
+ * located where it is refused. */
 static litryn_result group_shade(collector *c, litryn_authored_handle h,
                                  litryn_authored_handle value, unsigned which,
                                  litryn_publishing_effect *e)
@@ -729,7 +730,10 @@ static litryn_result group_shade(collector *c, litryn_authored_handle h,
     }
     const bool glow = which == LITRYN_PUBLISHING_GLOW;
     litryn_publishing_shade *s = &e->shade[which];
-    *s = litryn_publishing_shade_default(which);
+    if (!s->present)
+    {
+        *s = litryn_publishing_shade_default(which);
+    }
     s->present = true;
     TRY(litryn_publish_field_binding(c, h, glow ? "glow" : "shadow", &s->value, &s->binding));
     static const char *const parts[4] = {"paint", "offset", "blur", "opacity"};
@@ -798,6 +802,7 @@ static litryn_result group_shade(collector *c, litryn_authored_handle h,
         else
         {
             col = (litryn_color_evaluation){0};
+            s->gradient = (litryn_gradient){0}; /* A colour over a gradient under it. */
             litryn_authored_node_info shape;
             TRY(node(c, given[0], &shape));
             if (shape.kind == LITRYN_AUTHORED_RECORD)
@@ -879,6 +884,38 @@ static litryn_result group_shade(collector *c, litryn_authored_handle h,
         return hinted(c, s->paint_at, LITRYN_PUBLISHING_HINT_EFFECT_PAINT);
     }
     return litryn_publish_fixed_ratio(s->opacity, &s->opacity_fixed);
+}
+
+/* What a group's styles give its shadow or glow (`which`, option `at` of `stack`'s) under the value
+ * it takes (litryn_publish_object_layers): each merged by name over the one under it, a library's
+ * whole as its library read it. */
+static litryn_result group_shade_under(collector *c, litryn_authored_handle h,
+                                       const litryn_publish_object_stack *stack, size_t at,
+                                       const char *name, unsigned which,
+                                       litryn_publishing_effect *e)
+{
+    litryn_vector layers;
+    TRY(litryn_vector_init(&layers, c->model->allocator, sizeof(litryn_publish_layer),
+                           _Alignof(litryn_publish_layer)));
+    litryn_result status = litryn_publish_object_layers(c, stack, at, name, &layers);
+    const litryn_publish_layer *under = layers.data;
+    for (size_t i = 0; status == LITRYN_OK && i < layers.length; ++i)
+    {
+        if (under[i].library != SIZE_MAX)
+        {
+            const litryn_publishing_style *style =
+                (const litryn_publishing_style *)c->model->styles.data + under[i].library;
+            e->shade[which] = ((const litryn_publishing_style_object *)
+                                   c->model->style_objects.data)[style->object - 1]
+                                  .effect.shade[which];
+        }
+        else
+        {
+            status = group_shade(c, h, under[i].value, which, e);
+        }
+    }
+    litryn_vector_destroy(&layers);
+    return status;
 }
 
 /* `feather:` (LANGUAGE §5): a positive length, materialized once. */
@@ -1081,11 +1118,13 @@ static litryn_result tree_group(collector *c, litryn_authored_handle h)
     /* Its effects' bindings are read from its own options: what its style gives has none. */
     litryn_u64 styled = 0;
     size_t objects[27];
-    TRY(litryn_publish_object_style(c, h, "group", names, 27, 22, v, &styled, NULL, objects));
+    litryn_publish_object_stack stack;
+    TRY(litryn_publish_object_style(c, h, "group", names, 27, 22, v, &styled, NULL, objects,
+                                    &stack));
     /* A group on a page wraps what its children show. */
     litryn_publishing_wrap wrapped;
     TRY(litryn_publish_styled_wrap_options(c, h, v[15], v[16], v[17], objects + 15,
-                                           litryn_publish_wrap_reaches(c), &wrapped));
+                                           litryn_publish_wrap_reaches(c), &stack, 16, &wrapped));
     litryn_authored_handle body;
     TRY(litryn_publish_declaration_body(c, h, &body));
     if (!litryn_authored_handle_is_valid(body))
@@ -1109,8 +1148,11 @@ static litryn_result tree_group(collector *c, litryn_authored_handle h)
     TRY(group_box(c, h, v + 10, &effect));
     TRY(group_effect(c, h, v, v[9], &effect));
     TRY(group_blend(c, h, v[14], &effect));
-    TRY(group_shade(c, h, v[18], LITRYN_PUBLISHING_SHADOW, &effect));
-    TRY(group_shade(c, h, v[19], LITRYN_PUBLISHING_GLOW, &effect));
+    for (unsigned k = 0; k < LITRYN_PUBLISHING_SHADES; ++k)
+    {
+        TRY(group_shade_under(c, h, &stack, 18 + k, names[18 + k], k, &effect));
+        TRY(group_shade(c, h, v[18 + k], k, &effect));
+    }
     TRY(group_feather(c, h, v[20], &effect));
     library_effect(c, objects, &effect);
     size_t at;
@@ -1289,12 +1331,14 @@ static litryn_result tree_use(collector *c, litryn_authored_handle h, const char
         const litryn_publishing_report held = c->report;
         litryn_u64 styled = 0;
         size_t objects[8];
-        litryn_result read_wrap =
-            litryn_publish_object_style(c, h, artwork, names, 8, 7, v, &styled, NULL, objects);
+        litryn_publish_object_stack stack;
+        litryn_result read_wrap = litryn_publish_object_style(c, h, artwork, names, 8, 7, v,
+                                                              &styled, NULL, objects, &stack);
         if (read_wrap == LITRYN_OK)
         {
-            read_wrap = litryn_publish_styled_wrap_options(
-                c, h, v[4], v[5], v[6], objects + 4, litryn_publish_wrap_reaches(c), &wrapped);
+            read_wrap = litryn_publish_styled_wrap_options(c, h, v[4], v[5], v[6], objects + 4,
+                                                           litryn_publish_wrap_reaches(c), &stack,
+                                                           5, &wrapped);
         }
         if (read_wrap == LITRYN_ERROR_INVALID_ARGUMENT && c->report.outcome != held.outcome)
         {
@@ -1998,8 +2042,9 @@ static litryn_result margin_slot(collector *c, litryn_authored_handle value, uns
     {
         return LITRYN_ERROR_OVERFLOW;
     }
+    const size_t size = text->length + 1;
     char *bytes = NULL;
-    TRY(litryn_allocate(m->allocator, text->length + 1, 1, (void **)&bytes));
+    TRY(litryn_allocate(m->allocator, size, 1, (void **)&bytes));
     litryn_result r =
         litryn_authored_result_copy_origin(c->authored, text, m->id, m->source, bytes);
     bytes[text->length] = 0;
@@ -2013,7 +2058,7 @@ static litryn_result margin_slot(collector *c, litryn_authored_handle value, uns
         const char *parts[] = {bytes};
         r = litryn_publish_held_join(m, parts, 1, spelled);
     }
-    litryn_deallocate(m->allocator, bytes, text->length + 1, 1);
+    litryn_deallocate(m->allocator, bytes, size, 1);
     return r;
 }
 
@@ -2064,18 +2109,32 @@ litryn_result litryn_publish_margin_written(collector *c, litryn_authored_handle
  * at the others. `own` says the last level is written on this owner. */
 static litryn_result keyed_pages(collector *c, const litryn_authored_handle *levels, size_t count,
                                  bool own, bool text, litryn_authored_handle keys[KEY_COUNT],
-                                 unsigned on[KEY_COUNT])
+                                 unsigned on[KEY_COUNT], unsigned char from[KEY_COUNT])
 {
     for (size_t k = 0; k < KEY_COUNT; ++k)
     {
         keys[k] = litryn_authored_handle_null();
         on[k] = 0;
+        from[k] = 0;
     }
     for (size_t level = 0; level < count; ++level)
     {
-        if (litryn_authored_handle_is_valid(levels[level]))
+        if (!litryn_authored_handle_is_valid(levels[level]))
         {
-            TRY(decoration_keys(c, levels[level], own && level + 1 == count, text, keys));
+            continue;
+        }
+        litryn_authored_handle before[KEY_COUNT];
+        memcpy(before, keys, sizeof(before));
+        TRY(decoration_keys(c, levels[level], own && level + 1 == count, text, keys));
+        /* Where each key's value is written: its level, and the value whole or its key. */
+        litryn_authored_node_info n;
+        TRY(node(c, levels[level], &n));
+        for (size_t k = 0; k < KEY_COUNT; ++k)
+        {
+            from[k] = litryn_authored_handle_equal(before[k], keys[k])
+                          ? from[k]
+                          : (unsigned char)(1u + level * LITRYN_PUBLISHING_MARGIN_SLOTS +
+                                            (n.kind == LITRYN_AUTHORED_RECORD ? 1u + k : 0u));
         }
     }
     /* Each key, most specific first, takes the page classes no earlier key took. */
@@ -2108,7 +2167,8 @@ static litryn_result decorate(collector *c, litryn_authored_handle own,
     const litryn_authored_handle levels[] = {inherited, own};
     litryn_authored_handle keys[KEY_COUNT];
     unsigned on[KEY_COUNT];
-    TRY(keyed_pages(c, levels, 2, !c->borrowed_decorations, false, keys, on));
+    unsigned char from[KEY_COUNT];
+    TRY(keyed_pages(c, levels, 2, !c->borrowed_decorations, false, keys, on, from));
     for (size_t k = 0; k < KEY_COUNT; ++k)
     {
         if (on[k])
@@ -2127,7 +2187,24 @@ static litryn_result margin_text(collector *c, const litryn_authored_handle *lev
     litryn_publishing *m = c->model;
     litryn_authored_handle keys[KEY_COUNT];
     unsigned on[KEY_COUNT];
-    TRY(keyed_pages(c, levels, LITRYN_MARGIN_TEXT_LEVELS, true, true, keys, on));
+    unsigned char from[KEY_COUNT];
+    TRY(keyed_pages(c, levels, LITRYN_MARGIN_TEXT_LEVELS, true, true, keys, on, from));
+    /* Which level and slot each class of the owner's pages shows, `none` among them, each key
+     * taking the classes no more specific key took (keyed_pages). */
+    static const unsigned classes[KEY_COUNT] = {
+        LITRYN_PUBLISHING_PAGES_FIRST, LITRYN_PUBLISHING_PAGES_LEFT, LITRYN_PUBLISHING_PAGES_RIGHT,
+        LITRYN_PUBLISHING_PAGES_ALL};
+    unsigned char *classed =
+        ((litryn_publishing_owner *)m->owners.data)[c->tree_owner].margin_shown[footer];
+    unsigned taken = 0;
+    for (size_t k = 0; k < KEY_COUNT; ++k)
+    {
+        for (unsigned bit = 0; from[k] && bit < 6; ++bit)
+        {
+            classed[bit] = (classes[k] & ~taken) >> bit & 1u ? from[k] : classed[bit];
+        }
+        taken |= from[k] ? classes[k] : 0u;
+    }
     for (size_t k = 0; k < KEY_COUNT; ++k)
     {
         if (!on[k])
@@ -2473,6 +2550,61 @@ bool litryn_publish_decoration_on(const litryn_publishing_node *row,
     const bool first = page->occurrence == 1 || page->opening == LITRYN_PUBLISHING_PAGE_OPENED;
     const unsigned class_bit = (first ? 0u : 3u) + page->side;
     return page->opening != LITRYN_PUBLISHING_PAGE_BLANK && ((row->on >> class_bit) & 1u);
+}
+
+unsigned litryn_publishing_margin_shown(const litryn_publishing_view *v, size_t page,
+                                        unsigned field)
+{
+    if (!v || page >= v->page_count || field > 1)
+    {
+        return 0;
+    }
+    const litryn_publishing_page *at = &v->pages[page];
+    if (at->opening == LITRYN_PUBLISHING_PAGE_BLANK || at->owner >= v->owner_count)
+    {
+        return 0;
+    }
+    /* Its class, as litryn_publish_decoration_on reads it. */
+    const bool first = at->occurrence == 1 || at->opening == LITRYN_PUBLISHING_PAGE_OPENED;
+    const unsigned class_bit = (first ? 0u : 3u) + at->side;
+    return v->owners[at->owner].margin_shown[field][class_bit];
+}
+
+bool litryn_publishing_margin_text_written(const litryn_publishing_view *v, size_t story)
+{
+    const litryn_publishing_story *s = v && story < v->story_count ? &v->stories[story] : NULL;
+    if (!s || !s->margin_text || !s->instance || s->instance > v->instance_count)
+    {
+        return false;
+    }
+    const size_t at = v->instances[s->instance - 1].page;
+    const unsigned field = s->margin_text == LITRYN_PUBLISHING_FOOTER_TEXT ? 1u : 0u;
+    const unsigned shown = litryn_publishing_margin_shown(v, at, field);
+    if (!shown)
+    {
+        return false;
+    }
+    /* The level writing it: the document, the paginate a page is written in, or the page's own
+     * owner (its \page, or the paginate making it). */
+    const unsigned level = (shown - 1u) / LITRYN_PUBLISHING_MARGIN_SLOTS;
+    const unsigned slot = (shown - 1u) % LITRYN_PUBLISHING_MARGIN_SLOTS;
+    const litryn_publishing_page *page = &v->pages[at];
+    const litryn_publishing_margin_written *w =
+        level == 0 ? &v->document_margins[field]
+        : level == 2 && page->sequence != SIZE_MAX
+            ? &v->sequences[page->sequence].margin_written[field]
+        : level == 2 ? &page->margin_written[field]
+        : page->inserted && page->inserted <= v->sequence_count
+            ? &v->sequences[page->inserted - 1].margin_written[field]
+            : NULL;
+    if (!w || w->kinds[slot] != LITRYN_PUBLISHING_MARGIN_TEXT)
+    {
+        return false;
+    }
+    const litryn_authored_origin text = w->texts[slot];
+    return s->whole.source_entry == text.source_entry && s->whole.start <= text.start &&
+           text.start - s->whole.start <= s->whole.length &&
+           text.length <= s->whole.length - (text.start - s->whole.start);
 }
 
 bool litryn_publish_node_on_page(const litryn_publishing *m, size_t node, size_t page)

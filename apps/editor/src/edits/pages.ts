@@ -1,6 +1,6 @@
-// Pages as Properties names and writes them: a page producer's display name, its decorations,
-// the named paper a size is, and exact lengths spelled in a unit (LANGUAGE §5, §7). Pure: no DOM,
-// no session.
+// Pages as Properties names and writes them: a page producer's display name, the named paper a
+// size is, and exact lengths spelled in a unit (LANGUAGE §5, §7). Pure: no DOM, no session.
+import { PAPERS } from '../../host/protocol_constants.mjs';
 import { say } from '../messages/say';
 import type { ExactInches, LengthUnit, PublishingState } from '../protocol';
 
@@ -16,55 +16,13 @@ export function producerName(graph: PublishingState, id: string) {
     return id;
 }
 
-/** What decorates a page: itself when declared, else the flow that generated it. */
-export function decorationOwnerOf(graph: PublishingState, pageId: string) {
-    const page = graph.pages.find((row) => row.id === pageId);
-    return !page ? '' : page.flow === null ? page.id : graph.flows[page.flow].id;
-}
-
-/** A declared page's or a flow's decorations, artwork names in paint order: its top-level
- * instance nodes with no id of their own, other than its headers and footers (`@headerN`,
- * `@footerN`, which `header:` and `footer:` write). Null when they are by page (`first:`,
- * `rest:`): those are edited in source. */
-export function decorationsOf(graph: PublishingState | null, ownerId: string): string[] | null {
-    if (!graph || graph.outcome !== 0) return [];
-    const owner = graph.owners.findIndex(
-        (row) => (row.kind === 'page' || row.kind === 'flow') && row.id === ownerId,
-    );
-    if (owner < 0) return [];
-    const margin = (artwork: number | undefined) =>
-        artwork !== undefined &&
-        /^@(?:header|footer)[1-9][0-9]*$/.test(graph.owners[artwork]?.id ?? '');
-    const rows = graph.nodes.filter(
-        (node) =>
-            node.owner === owner &&
-            node.kind === 'instance' &&
-            !node.id &&
-            node.depth === 0 &&
-            !margin(node.artwork),
-    );
-    if (rows.some((node) => node.on !== 'all')) return null;
-    return rows.map((node) => (node.artwork === undefined ? '' : graph.owners[node.artwork].id));
-}
-
-/** The exact width and height of each named paper `size:` takes, in the wire's order 1 to 8
- * (A3, A4, A5, A6, B5, Letter, Legal, Tabloid), as reduced inches. */
-const PAPERS = [
-    ['1485/127', '2100/127'],
-    ['1050/127', '1485/127'],
-    ['740/127', '1050/127'],
-    ['525/127', '740/127'],
-    ['880/127', '1250/127'],
-    ['17/2', '11'],
-    ['17/2', '14'],
-    ['11', '17'],
-];
 const fraction = (q: ExactInches) =>
     `${q.numerator}${q.denominator === '1' ? '' : '/' + q.denominator}`;
 
-/** The named paper (1 to 8) whose exact size this is; 0 for none. */
+/** The named paper (numbered from 1, as the engine's PAPERS) whose exact size this is; 0 for
+ * none. */
 export function paperIndex(width: ExactInches, height: ExactInches) {
-    return PAPERS.findIndex(([w, h]) => fraction(width) === w && fraction(height) === h) + 1;
+    return PAPERS.findIndex(([, w, h]) => fraction(width) === w && fraction(height) === h) + 1;
 }
 
 /** Inches per unit, as a fraction. */
@@ -148,4 +106,38 @@ export function lengthText(q: ExactInches): string {
         if (text !== null) return `${text}${unit}`;
     }
     return `${fraction(q)}in`;
+}
+
+// Display numbers follow resolved page order. Generated pages also name their
+// flow occurrence (`@flow/N`), which is their identity.
+function pageLabel(state: PublishingState, index: number) {
+    const page = state.pages[index];
+    return page.flow === null
+        ? `Page ${index + 1}`
+        : `Page ${index + 1} · ${producerName(state, state.flows[page.flow].id)} · ${page.occurrence}`;
+}
+// Page order moves declaration units: declared pages and declared flows, a
+// flow with all its generated pages and the pages written in its text.
+export function pageUnits(state: PublishingState) {
+    const units: { id: string; label: string }[] = [];
+    for (const [index, page] of state.pages.entries()) {
+        // The blank page before a root spread is no unit: it follows the spread.
+        if (page.opening === 'blank' && page.flow === null) continue;
+        const owner = page.flow ?? page.written;
+        const flow = owner == null ? null : state.flows[owner];
+        const id = flow ? flow.id : page.id;
+        if (units.at(-1)?.id === id) continue;
+        units.push({
+            id,
+            label: flow
+                ? `${/^@/.test(id) ? producerName(state, id) : `Paginate ${id}`} (from page ${index + 1})`
+                : pageLabel(state, index),
+        });
+    }
+    return units;
+}
+export function pageUnit(state: PublishingState, id: string) {
+    const page = state.pages.find((page) => page.id === id);
+    const owner = page ? (page.flow ?? page.written) : null;
+    return owner == null ? id : state.flows[owner].id;
 }

@@ -1,6 +1,7 @@
 import type { CaretMove } from './core/visual_continuation';
 import type { TypedKind } from './core/typing_rest';
 import type { FrameTextState } from './edits/geometry';
+import type { MarginField } from './edits/header_footer_facts';
 import type { ProblemMark } from './protocol';
 // Private native preview bridge. Dynamic Wasm observations stay at this boundary.
 export type NativePreview = {
@@ -24,8 +25,18 @@ export type NativePreview = {
     positionInput: (token: string) => boolean;
     /** Moves the caret by a caret key carried while an edit landed, or one that waited for
      * pending pages (an arrow, Home, End, PageUp, PageDown, or Ctrl+A as `a` with `unit`); false
-     * with no caret. */
+     * with no caret. Or takes a carried press in its turn; false when the text it was on has gone. */
     moveCaret?: (token: string, move: CaretMove) => boolean;
+    /** Moves the presses still waiting with the text of the page shown (`CaretMove.press`);
+     * `anywhere` after a command that need not act at the caret. */
+    carryPresses?: (token: string, presses: object[], anywhere?: boolean) => void;
+    /** The place in the text at a point of the window, on this page's paint or on what it last
+     * showed; null on no text. */
+    placeAt?: (x: number, y: number) => object | null;
+    /** A press taken still down drags its selection's end to a point of the window. */
+    dragTo?: (token: string, x: number, y: number) => void;
+    /** Whether a deletion from the caret (`forward`: Delete) reaches a page still pending. */
+    deletionWaits?: (token: string, forward: boolean, word?: boolean) => boolean;
     inspectionSelection: (token: string) => string[] | null;
     /** Moves the selection to native stops, in view; the keyboard comes too unless `take` is
      * false. */
@@ -43,6 +54,9 @@ export type NativePreview = {
     /** The keyboard to the page's caret, or a caret placed at the first editable text when
      * there is none; with `take` false the caret shows without the keyboard. */
     focusOwner: (token: string, take?: boolean) => boolean;
+    /** The caret at the start of page `page`'s header or footer text, or held in its margin
+     * where the page shows none (EDITING "Headers and footers on the page"). */
+    marginAt?: (token: string, page: number, field: MarginField) => boolean;
     /** The text position under client point (x, y) as a collapsed edit target of this
      * publication, with the drop caret drawn there and the selection left as it is; null (no
      * point, or no editable text there) takes the drop caret away. */
@@ -71,6 +85,15 @@ export type NativePreview = {
         sourceCaret: () => number | null,
         boxes?: readonly MarkBox[],
     ) => number;
+};
+/** A page's width and height and its margins, inches. */
+export type PageMargins = {
+    width: number;
+    height: number;
+    top: number;
+    right: number;
+    bottom: number;
+    left: number;
 };
 /** A problem's box on the page (protocol's ProblemMark), with the UTF-8 range of the source its
  * problem names, [start, length], which a click on it offers. */
@@ -108,6 +131,9 @@ declare global {
                 commit: () => unknown;
             }>;
         };
+        /** A page's text lines for its Pages thumbnail, [start, end, baseline, height] in page
+         * inches, from the paint the page holds; null while that publication is not painted. */
+        litrynPageLines?: (publication: string, page: number) => number[][] | null;
         litrynPreview?: NativePreview;
         litrynPreviewReady?: Promise<void>;
         litrynPreviewLifecycle?: { retire: () => void };
@@ -124,6 +150,7 @@ declare global {
                 text: string,
                 typed?: boolean,
                 word?: boolean,
+                release?: () => void,
             ) => Promise<{ committed: boolean; continuing?: boolean }>;
             /** Copy, or Cut, of the selection, in its turn among the keys typed. */
             clipboard: (frame: Window, cut: boolean) => Promise<void>;
@@ -135,19 +162,27 @@ declare global {
             defer: (frame: Window, action: number, word?: boolean) => void;
             /** Whether the continuation holds input typed while an edit lands. */
             continuing: (frame: Window) => boolean;
-            /** Input typed while an edit lands: text, a paste, an action, a deletion by word or a
-             * cancel. */
+            /** Input given while an edit lands: text, a paste, an action, a deletion by word, a
+             * caret key or press, or a cancel. */
             pending: (frame: Window, kind: string, value?: unknown) => void;
-            /** A caret key whose move reaches a page still pending: made once every page is. */
-            complete: (frame: Window, move: CaretMove) => void;
             /** Whether the session answers work (a render, a completion of pages) that leaves the
              * text shown as it is: an edit made meanwhile waits for the page it brings. */
             settling: (frame: Window) => boolean;
+            /** A caret key (`move`) or a deletion (`action`, 0 for none) that reaches a page
+             * still pending: made once every page is exact, before what is typed after it. */
+            complete: (frame: Window, kind: string, value: unknown) => void;
+            /** Whether the view, still, holds a page left pending: told after each installation
+             * and each still view (PUBLISHING "Pending pages"). */
+            viewed?: (frame: Window, pending: boolean) => void;
             ready: (frame: Window) => void;
             /** A key typed on the page, for the editor's typing rest (core/typing_rest.ts). */
             typed: (frame: Window, kind: TypedKind) => void;
             /** A problem's mark clicked at a client point: its UTF-8 source range. */
             problem: (frame: Window, invocation: [number, number], x: number, y: number) => void;
+            /** Page `page`'s size and margins, inches; null before the editor read them. */
+            margins: (frame: Window, page: number) => PageMargins | null;
+            /** Text typed on page `page` whose header or footer shows none or nothing. */
+            marginTyped: (frame: Window, page: number, field: MarginField, text: string) => void;
         };
         showSaveFilePicker?: (options: unknown) => Promise<{
             name?: string;
@@ -165,9 +200,9 @@ declare global {
         /** Pages left pending stay so until the next turn of the session's queue: no completion
          * is asked for meanwhile (core/session_queue.ts), so a check can see them. */
         litrynCompletionHeld?: boolean;
-        /** The last page in the preview's viewport plus one, 0 before a page is shown
-         * (app/evaluated_preview.js). */
-        litrynViewportEnd?: () => number;
+        /** The preview's viewport: its first page and its last plus one, 0 before a page is
+         * shown (app/evaluated_preview.js). */
+        litrynViewport?: () => readonly [number, number];
         /** Whether the view still owes the person their caret: each thing they do asks for it, a
          * scroll or zoom after that ends it (app/evaluated_preview.js). */
         litrynView?: {

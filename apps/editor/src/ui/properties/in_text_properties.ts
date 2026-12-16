@@ -1,15 +1,17 @@
 // Properties for an object written in text (EDITOR_APP "Objects in text"): where it stands (its
 // anchor; its place when free), its size, its paints and its wrap, each field showing the option
-// as the object writes it, or empty where it writes none. A committed field writes that one option,
+// as the object writes it, or empty where it writes none; a shape drawing its default outline shows
+// that paint muted. A committed field writes that one option,
 // one Undo step; a new anchor converts the options the old one read and the new one does not.
 import { colorOf } from '../../edits/paint_values';
 import { LENGTH_UNITS } from '../../edits/pages';
 import { colourWell } from '../kit/colour_well';
+import '../kit/colour_well_in_force';
 import { make } from '../kit/dom';
-import type { KitField } from '../kit/field';
+import { textField, type KitTextField } from '../kit/field';
 import { type KitNumberField, numberField } from '../kit/number_field';
 import { type KitSection, panelSection } from '../kit/section';
-import { selectField } from '../kit/select_field';
+import { type KitSelectField, selectField } from '../kit/select_field';
 import type { UiContext } from '../shell/context';
 import { type Commit, type Marked, committer, refusal, showValue } from './field_commit';
 import { type InTextFacts, inTextFacts, sameInText } from './in_text_facts';
@@ -22,6 +24,19 @@ const ANCHORS = [
     ['outside', 'Outside margin'],
     ['inside', 'Inside margin'],
     ['free', 'Free on its page'],
+] as const;
+const FIGURE_ANCHORS = ANCHORS.filter(([name]) => name !== 'inline' && name !== 'free');
+const ALIGN = [
+    ['start', 'Start'],
+    ['center', 'Centre'],
+    ['end', 'End'],
+] as const;
+const SPAN = [
+    ['', 'Its column'],
+    ['all', 'All columns'],
+    ['2', '2 columns'],
+    ['3', '3 columns'],
+    ['4', '4 columns'],
 ] as const;
 const WRAPS = [
     ['', 'As its style says'],
@@ -53,14 +68,17 @@ export function writtenPaint(value: string | null): string {
 
 type KitColourWell = ReturnType<typeof colourWell>;
 type Fields = {
-    anchor: KitField<HTMLSelectElement>;
+    anchor: KitSelectField;
     x: KitNumberField;
     y: KitNumberField;
     width: KitNumberField;
     height: KitNumberField;
     fill: KitColourWell;
     stroke: KitColourWell;
-    wrap: KitField<HTMLSelectElement>;
+    wrap: KitSelectField;
+    align: KitSelectField;
+    span: KitSelectField;
+    alt: KitTextField;
 };
 
 /** A field's name, its label and its hook. */
@@ -88,7 +106,10 @@ function createFields(write: (name: keyof Fields, field: Marked, value: string) 
         });
         return well;
     };
-    const select = (o: Spec<'anchor' | 'wrap'>, list: typeof ANCHORS | typeof WRAPS) => {
+    const select = (
+        o: Spec<'anchor' | 'wrap' | 'align' | 'span'>,
+        list: Parameters<typeof choices>[0],
+    ) => {
         const field = selectField({
             label: o.label,
             choices: choices(list),
@@ -97,7 +118,15 @@ function createFields(write: (name: keyof Fields, field: Marked, value: string) 
         });
         return field;
     };
+    const alt: KitTextField = textField({
+        label: 'Alternative text',
+        test: 'in-text.alt',
+        onCommit: (value) => write('alt', alt, value),
+    });
     return {
+        alt,
+        align: select({ name: 'align', label: 'Align', test: 'in-text.align' }, ALIGN),
+        span: select({ name: 'span', label: 'Span', test: 'in-text.span' }, SPAN),
         anchor: select({ name: 'anchor', label: 'Anchor', test: 'in-text.anchor' }, ANCHORS),
         x: length({ name: 'x', label: 'X', test: 'in-text.x' }),
         y: length({ name: 'y', label: 'Y', test: 'in-text.y' }),
@@ -112,13 +141,21 @@ function createFields(write: (name: keyof Fields, field: Marked, value: string) 
 /** Shows the facts' values in the fields and the sections that apply. */
 function show(facts: InTextFacts, f: Fields, sections: Record<string, KitSection>) {
     const w = facts.written;
+    f.anchor.setChoices(choices(facts.figure ? FIGURE_ANCHORS : ANCHORS));
     f.anchor.control.value = facts.anchor;
+    f.align.element.hidden = f.span.element.hidden = f.alt.element.hidden = !facts.figure;
+    if (facts.figure) {
+        f.align.control.value = w.align ?? 'center';
+        f.span.control.value = w.span ?? '';
+        showValue(f.alt, w.alt ?? '');
+    }
     for (const name of ['x', 'y', 'width', 'height'] as const) showValue(f[name], w[name] ?? '');
     for (const name of ['fill', 'stroke'] as const) {
         f[name].setSwatches([...facts.swatches]);
         f[name].value = shownPaint(w[name]);
         f[name].hidden = !facts[name];
     }
+    f.stroke.setInForce(facts.outline);
     f.wrap.control.value = w.wrap ?? '';
     f.x.element.hidden = f.y.element.hidden = !facts.place;
     sections.size!.hidden = !facts.size;
@@ -128,6 +165,7 @@ function show(facts: InTextFacts, f: Fields, sections: Record<string, KitSection
 
 export function createInTextProperties(ui: UiContext) {
     const root = make('div', 'properties');
+    root.dataset.test = 'properties.in-text';
     const commit: Commit = committer(ui);
     const error = refusal(make('p'));
     error.element.dataset.test = 'in-text.error';
@@ -144,12 +182,13 @@ export function createInTextProperties(ui: UiContext) {
     const sections = {
         place: section(
             panelSection({ title: 'Position', test: 'in-text.position' }),
-            ...[anchor, x, y].map((field) => field.element),
+            ...[anchor, x, y, f.align, f.span].map((field) => field.element),
         ),
         size: section(
             panelSection({ title: 'Size', test: 'in-text.size' }),
             width.element,
             height.element,
+            f.alt.element,
         ),
         paint: section(
             panelSection({ title: 'Fill and stroke', test: 'in-text.paint' }),
@@ -167,6 +206,7 @@ export function createInTextProperties(ui: UiContext) {
         (facts) => {
             root.hidden = !facts;
             key = facts?.key ?? '';
+            root.dataset.testKey = key;
             if (facts) show(facts, f, sections);
         },
         sameInText,

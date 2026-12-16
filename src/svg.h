@@ -143,24 +143,19 @@ bool litryn_svg_gradient_place(const litryn_svg_box_gradient *g, const litryn_sv
 
 typedef struct litryn_svg_item
 {
-    litryn_svg_item_kind kind;
     size_t offset; /* The element's first byte in the file. */
     /* OPEN: the scope's map from its children's units to its parent's, its opacity (Q31.32, one
      * opaque), and a clip in its children's units (clip_count segments from clip_first). */
     litryn_affine matrix;
     int64_t opacity;
     size_t clip_first, clip_count;
-    bool clip_even_odd;
     /* FILL and STROKE: the outline, `count` segments from `first`, in user units, Q31.32. */
     size_t first, count;
-    bool even_odd; /* FILL: the even-odd rule, else nonzero. */
-    unsigned char rgb[3];
     litryn_svg_gradient gradient; /* FILL only; count zero for a colour. */
     /* STROKE: width, the miter limit (Q31.32; 4 is SVG's default), caps and joins as PDF numbers
      * them (butt, round, square; miter, round, bevel) and dashes: an even count of the drawing's
      * `dashes` from dash_first. */
     int64_t width, miter;
-    unsigned char cap, join;
     size_t dash_first, dash_count;
     /* TEXT_RUN: a `text`'s or a `tspan`'s characters, which its document sets in one line, filled
      * with rgb: text_length bytes of UTF-8 from text_first of the drawing's `text`, white space
@@ -171,9 +166,6 @@ typedef struct litryn_svg_item
      * start, 1 middle, 2 end). */
     size_t text_first, text_length, family_first, family_length;
     int64_t x, y, size;
-    unsigned weight;
-    bool italic;
-    unsigned char anchor;
     /* TEXT_RUN of a positioned `text` (one whose characters take their own places, SVG 2
      * §11.5.1, or whose runs go on from where the one before ends): every run of it has
      * place_count, one place a character (Unicode scalar) of its text from place_first of the
@@ -181,7 +173,6 @@ typedef struct litryn_svg_item
      * (`start`) on. A run that paints nothing (`unpainted`: no fill, hidden or transparent) still
      * advances the runs after it. Zero for a text whose every run stands at its own x and y. */
     size_t place_first, place_count;
-    bool start, unpainted;
     /* TEXT_RUN of a positioned text inside a `textPath`: its path, one past its index in the
      * drawing's `paths`; zero for none. Its places are along the path (x) and across it (y). */
     size_t path;
@@ -193,8 +184,6 @@ typedef struct litryn_svg_item
      * (unless `unfilled`), as a shape's are, in stroke_rgb with width, miter, cap, join and dashes
      * above; each paint then at its own opacity, fill_opacity and stroke_opacity (Q31.32), not in
      * a scope of the run's. */
-    bool stroked, unfilled;
-    unsigned char stroke_rgb[3];
     int64_t fill_opacity, stroke_opacity;
     /* TEXT_RUN of a positioned text: letter-spacing after each of its clusters and word-spacing
      * after each space, Q31.32 user units (CSS Text 3 §8). */
@@ -213,12 +202,23 @@ typedef struct litryn_svg_item
      * (Q31.32 user units, a percentage resolved against its font size) where one was given
      * (`thick`), else the face's; its element's text-decoration-skip-ink (litryn_svg_skip_ink),
      * inherited, which governs every line it draws whatever the text under it says. */
-    unsigned char decoration;
     size_t decorated[2];
+    int64_t thickness;
+    litryn_svg_item_kind kind;
+    unsigned weight;
+    bool clip_even_odd;
+    bool even_odd; /* FILL: the even-odd rule, else nonzero. */
+    unsigned char cap, join;
+    bool italic;
+    unsigned char anchor;
+    bool start, unpainted;
+    bool stroked, unfilled;
+    unsigned char decoration;
     unsigned char decoration_style;
     bool thick;
-    int64_t thickness;
     unsigned char skip_ink;
+    unsigned char rgb[3];
+    unsigned char stroke_rgb[3];
 } litryn_svg_item;
 
 /* A text content element's `textLength` (Q31.32 user units, not negative) and whether its

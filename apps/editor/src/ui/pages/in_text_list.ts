@@ -1,7 +1,7 @@
 // Layers › In text (EDITOR_APP "Objects in text"): the objects written in text whose lines stand on
 // the page Layers shows, each named by its command and where it stands. Choosing one makes it the
 // selection's subject, which Properties shows; its menu (Shift+F10) shows its command in Source.
-import { inTextSubject, shownTextObjects } from '../../commands/text_object_choice';
+import { generatedList, inTextSubject, shownTextObjects } from '../../commands/text_object_choice';
 import type { EditorState } from '../../state/slices';
 import { button } from '../kit/button';
 import { make } from '../kit/dom';
@@ -43,8 +43,12 @@ function inTextRows(state: EditorState): InTextRow[] {
         .filter((o) => o.page === page)
         .map((o) => {
             const shown = inTextSubject(o, '');
-            const anchor = o.options.find(([name]) => name === 'anchor')?.[1] ?? 'inline';
-            const label = `${shown.what} · ${STANDS[anchor] ?? 'in its line'}`;
+            const anchor =
+                o.options.find(([name]) => name === 'anchor')?.[1] ??
+                (o.command === 'figure' ? 'above' : 'inline');
+            const label = generatedList(o)
+                ? shown.what
+                : `${shown.what} · ${STANDS[anchor] ?? 'in its line'}`;
             return {
                 key: shown.key,
                 label,
@@ -65,6 +69,12 @@ function row(ui: UiContext, r: InTextRow) {
     });
     // Its key, as the canvas names the object it paints (`data-object`).
     pick.dataset.object = r.key;
+    pick.addEventListener('keydown', (event) => {
+        if (event.key !== 'Backspace' && event.key !== 'Delete') return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat && pick.isConnected) void ui.commands.run('object.delete-in-text', r.key);
+    });
     pick.setAttribute('aria-pressed', String(r.selected));
     contextMenu(
         pick,
@@ -94,7 +104,14 @@ export function createInTextList(ui: UiContext) {
         inTextRows,
         (rows) => {
             root.hidden = !rows.length;
+            const focused = list.contains(document.activeElement)
+                ? (document.activeElement as HTMLElement).dataset.object
+                : undefined;
             list.replaceChildren(...rows.map((r) => row(ui, r)));
+            if (focused)
+                list.querySelector<HTMLElement>(`[data-object="${CSS.escape(focused)}"]`)?.focus({
+                    preventScroll: true,
+                });
         },
         sameRows,
     );

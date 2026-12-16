@@ -1,12 +1,18 @@
-// The commands Properties' page fields run (LANGUAGE §7): a paginate's page box, and a page
-// producer's numbering. Each committed field is one checked source edit and one Undo step,
-// refused with a reason the field shows under itself.
+// The commands Properties' page fields run (LANGUAGE §7): a paginate's page box, a page
+// producer's numbering, and the page's decorations. Each committed field is one checked source
+// edit and one Undo step, refused with a reason the field shows under itself.
+import {
+    type DecorationAction,
+    type DecorationField,
+    decorationChange,
+    decorationFieldChange,
+} from '../edits/decorations';
 import { MOST_COLUMNS, parseLength, typedUnit } from '../edits/pages';
-import { refusal, say } from '../messages/say';
+import { Refusal, refusal, say } from '../messages/say';
 import type { FlowField, PublishingChange } from '../protocol';
 import type { EditorState } from '../state/slices';
 import { loadPart } from '../state/code_parts';
-import { change, refused } from './property_commands';
+import { change, currentGraph, refused } from './property_commands';
 import type { Availability, CommandContext, CommandSpec } from './registry';
 
 /** A paginate field as Properties writes it: a length spelled with its unit, the named paper
@@ -80,6 +86,29 @@ const margins = () => loadPart(() => import('./margin_text_commands'));
 const hasDocument = (state: EditorState): Availability =>
     state.model.publishing?.graph.outcome === 0 || say('pages.margin-text-none');
 
+/** A page's decorations as Properties asks them changed: planned on the graph of the document
+ * the page was read in. */
+type DecorationAsk = { document: string; page: string; artwork: string } & (
+    | { action: DecorationAction }
+    | { action: 'field'; field: DecorationField }
+);
+
+function decorate(context: CommandContext, arg: unknown) {
+    const asked = arg as DecorationAsk;
+    const { session } = context.services;
+    return change(context, async () => {
+        // A list is rewritten whole: planned on what the source now says.
+        const graph = await currentGraph(context, asked.document);
+        const planned =
+            asked.action === 'field'
+                ? decorationFieldChange(graph, asked.field)
+                : decorationChange(graph, asked.page, asked.action, asked.artwork);
+        if (typeof planned === 'string') throw new Refusal(planned);
+        const live = session.current!;
+        await session.changePublishing(planned, live.document, live.revision);
+    });
+}
+
 export const pagePropertySpecs: readonly CommandSpec[] = [
     {
         id: 'page.set-margin-text',
@@ -87,6 +116,13 @@ export const pagePropertySpecs: readonly CommandSpec[] = [
         scope: 'application',
         shows: false,
         run: (context, arg) => margins().then((m) => m.setMarginText(context, arg)),
+    },
+    {
+        id: 'page.type-margin',
+        label: 'Type in Header or Footer',
+        scope: 'application',
+        shows: false,
+        run: (context, arg) => margins().then((m) => m.typeMarginText(context, arg)),
     },
     {
         id: 'insert.page-number',
@@ -114,6 +150,13 @@ export const pagePropertySpecs: readonly CommandSpec[] = [
         shows: false,
         available: hasDocument,
         run: (context) => margins().then((m) => m.insertMarginText(context, 'footer')),
+    },
+    {
+        id: 'page.decorate',
+        label: 'Change Decorations',
+        scope: 'application',
+        shows: false,
+        run: decorate,
     },
     {
         id: 'paginate.set',

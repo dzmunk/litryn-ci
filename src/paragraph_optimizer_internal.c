@@ -1079,12 +1079,18 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
             }
             TRY(litryn_optimizer_notes_heights(b));
             TRY(litryn_optimizer_reuse_bodies(b, false));
+            TRY(litryn_optimizer_reuse_notes(b));
             rewind_group(b, 0, 0);
             litryn_optimizer_fast_rewind(b, 0);
             note_phase = false;
             pi = group = 0;
             automatic = 0;
             b->cursor = (litryn_optimizer_cursor){0};
+            TRY(litryn_optimizer_splice_begin(b, &spliced, &automatic));
+            if (spliced != SIZE_MAX)
+            {
+                pi = group = spliced;
+            }
             continue;
         }
         if (pi == b->notes_from && !note_phase)

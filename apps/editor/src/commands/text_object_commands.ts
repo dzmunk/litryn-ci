@@ -1,6 +1,7 @@
 // Objects written in text (EDITOR_APP "Objects in text"): their options read for a publication
 // when first wanted, and again at each paint after; the commands on one load with the first one
 // chosen (text_object_choice.ts).
+import { generatedList } from '../core/text_objects_reading';
 import { say, shown } from '../messages/say';
 import type { EditorState, Outcome, TextObject } from '../state/slices';
 import { refused } from './property_commands';
@@ -13,7 +14,13 @@ const choice = () => loadPart(() => import('./text_object_choice'));
  * them again once wanted (`painted`, false when its pages paint none). */
 async function readInText(context: CommandContext, arg?: unknown): Promise<Outcome> {
     try {
-        await context.services.queries.textObjects(typeof arg === 'boolean' ? arg : undefined);
+        // A generated list has no drawing. Ask for the publication when Layers or a
+        // selection needs its commands, even on a page with no painted objects.
+        const { workspace, selection } = context.state();
+        const wanted = workspace.leftTab === 'layers' || selection.subject.kind === 'in-text';
+        await context.services.queries.textObjects(
+            !wanted && typeof arg === 'boolean' ? arg : undefined,
+        );
         return { kind: 'ok' };
     } catch (error) {
         return refused(shown(error));
@@ -41,7 +48,8 @@ function chosenObject(state: EditorState): TextObject | null {
  * line, as Anchor sets it (one Undo step). */
 async function float(context: CommandContext): Promise<Outcome> {
     const o = chosenObject(context.state());
-    if (!o) return refused(say('layers.choose-in-text'));
+    if (!o || o.command === 'figure' || generatedList(o))
+        return refused(say('layers.choose-in-text'));
     const value = o.free ? 'inline' : 'free';
     const key = `${o.story} ${o.figure}`;
     return (await choice()).setInText(context, { key, name: 'anchor', value });
@@ -70,11 +78,31 @@ export const textObjectSpecs: readonly CommandSpec[] = [
         run: async (context, arg) => (await choice()).setInText(context, arg),
     },
     {
+        id: 'object.delete-in-text',
+        label: 'Delete Object in Text',
+        scope: 'application',
+        shows: false,
+        run: async (context, arg) => {
+            const live = context.services.session.current;
+            if (!live?.artifact) return refused(say('editor.still-updating'));
+            return (await choice()).deleteInText(
+                context,
+                arg,
+                live.document,
+                live.revision,
+                live.artifact.publication,
+            );
+        },
+    },
+    {
         id: 'object.float-in-text',
         label: 'Float',
         scope: 'application',
         shows: false,
-        hidden: (state) => state.selection.subject.kind !== 'in-text',
+        hidden: (state) => {
+            const o = chosenObject(state);
+            return !o || o.command === 'figure' || generatedList(o);
+        },
         enabled: (state) => !!chosenObject(state) || say('layers.choose-in-text'),
         checked: (state) => chosenObject(state)?.free,
         run: float,

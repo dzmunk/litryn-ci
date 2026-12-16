@@ -2,13 +2,16 @@
 // (its continuation), which the page hands what is typed meanwhile, and the format states of the
 // selection (EDITOR_APP "Typing and Undo").
 import type { FormatInfo } from '../protocol';
-import type { Formats } from '../state/slices';
+import type { PageMargins } from '../native_bridge';
+import type { MarginField } from '../edits/header_footer_facts';
+import type { Formats, InTextSubject, ModelKey, Outcome, TextObject } from '../state/slices';
 import type { PublicationService } from './publication';
 import type { TypingRest } from './typing_rest';
 import type { CaretFormats } from './caret_formats';
 import type { SessionDeps, SessionService, SessionSource } from './session';
 import { VisualContinuation } from './visual_continuation';
 import { keyboardOnFrame } from './publication_state';
+import type { TextPresses } from './visual_text_press';
 import { type MessageKind, say } from '../messages/say';
 
 export interface VisualInputDeps {
@@ -29,6 +32,7 @@ export interface VisualInputDeps {
         | 'following'
         | 'follow'
         | 'typedOver'
+        | 'pendingInView'
     >;
     publication: Pick<PublicationService, 'frame' | 'adoptingFrame' | 'upToDate'>;
     source: Pick<SessionSource, 'ready' | 'composing' | 'selection'>;
@@ -38,6 +42,12 @@ export interface VisualInputDeps {
     onPage(): boolean;
     /** Whether an object, not text, is what the person works on. */
     objectChosen(): boolean;
+    inText: {
+        read(): Promise<void>;
+        objects(): readonly TextObject[] | null;
+        key(): string | null;
+        choose(subject: InTextSubject | null): void;
+    };
     /** The page takes the keyboard: the person acted there. */
     takePage(): void;
     /** The person placed the page's caret or selection (an adoption's relocation is not). */
@@ -46,6 +56,16 @@ export interface VisualInputDeps {
     shortcut(event: KeyboardEvent): boolean;
     /** Undo, or Redo, as the page asks. */
     history(redo: boolean): void;
+    /** Page `page`'s size and margins, from the publishing graph read; null before. */
+    pageMargins(page: number): PageMargins | null;
+    /** Text typed on page `page` whose header or footer shows none or nothing: written there
+     * (EDITING "Headers and footers on the page"). */
+    marginTyped(
+        publication: string,
+        page: number,
+        field: MarginField,
+        text: string,
+    ): Promise<Outcome>;
     /** A problem's mark was clicked on the page (core/problem_marks.ts). */
     problem(invocation: readonly [number, number], x: number, y: number): void;
     post: SessionDeps['post'];
@@ -65,6 +85,9 @@ interface Running {
 
 interface VisualInputState {
     readonly continuation: VisualContinuation;
+    /** A command that need not act at the caret has run since the waiting presses were last
+     * followed (visual_continue.ts `followPresses`). */
+    anywhere: boolean;
     /** Commands pressed in Source behind source that waits for the continuation: run once it has
      * ended and that source is queued. */
     readonly after: (() => void)[];
@@ -93,6 +116,15 @@ interface VisualInputState {
     running: Running | null;
     /** A key pressed on the page is being taken: the command it runs was given there. */
     key: boolean;
+    /** What holds a press in text until its turn, once the canvas is made. */
+    presses: TextPresses | null;
+    /** The selection the last key made over a call standing apart instead of taking it, by its
+     * exact native target: Backspace or Delete over it next takes what that key chose. Any other key, a
+     * press, or a selection or publication it no longer is ends it. */
+    apart: readonly string[] | null;
+    /** A key chose a block without text stops. Resolve its exact source span once in this
+     * publication, before dispatching the next key. */
+    block: (ModelKey & { from: number; to: number; selected?: TextObject }) | null;
 }
 
 export interface VisualInput {
@@ -103,14 +135,19 @@ export interface VisualInput {
 export function createVisualInputState(deps: VisualInputDeps): VisualInput {
     const after: (() => void)[] = [];
     const ended = () => {
+        // A command such as Undo can finish with no waiting press to follow. Its unknown
+        // edit position says nothing about where the next typing run edits the story.
+        v.state.anywhere = false;
+        v.state.presses?.drop();
         deps.session.follow();
         for (const run of after.splice(0)) run();
     };
-    return {
+    const v: VisualInput = {
         deps,
         state: {
             continuation: new VisualContinuation(ended),
             after,
+            anywhere: false,
             reason: '',
             formatKey: '',
             formats: [],
@@ -124,8 +161,12 @@ export function createVisualInputState(deps: VisualInputDeps): VisualInput {
             completing: false,
             running: null,
             key: false,
+            presses: null,
+            apart: null,
+            block: null,
         },
     };
+    return v;
 }
 
 /** The preview's page, when it is loaded. */
@@ -181,6 +222,7 @@ export function interrupt(v: VisualInput, reason: string, uncertain = '') {
     // A command having its turn moves the selection and edits the source itself.
     if (!continuation.open || (continuation.commanding && OWN.includes(reason))) return;
     v.state.reason = reason;
+    if (!v.state.block?.selected) v.state.block = null;
     const dropped = continuation.interrupt(uncertain);
     // Retired paint may keep its caret while the continuation owns input.
     // Once that ownership ends, remove it without cancelling the replacement.

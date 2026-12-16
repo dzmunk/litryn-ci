@@ -1,6 +1,6 @@
 // The objects written in text (the `model` slice's `textObjects`, EDITOR_APP "Objects in text"):
 // each drawn shape, group, bare image, artwork use or visual call standing in a story's text, with
-// its page and the options Properties writes. Read through the session's slot from the last
+// its page and the options Properties writes, and direct Contents and Endnotes commands. Read through the session's slot from the last
 // publication of the current revision, once per document, revision and publication, and written
 // only while all three are still current. Loaded when the objects are first wanted (queries.ts).
 import type { EditorState, InTextSubject, ModelKey, ModelState, TextObject } from '../state/slices';
@@ -23,8 +23,8 @@ const sameKey = (a: ModelKey, b: ModelKey) =>
     a.document === b.document && a.revision === b.revision && a.publication === b.publication;
 
 /** Reads the objects of the publication now, unless read for it already; a read under way for it
- * is the one awaited. A publication painting none (as far as its pages are painted) has none, and
- * is asked once a page paints one. */
+ * is the one awaited. Without an explicit request from Layers or a selection a page
+ * painting no drawings needs no reading. */
 export function textObjectsReader(deps: TextObjectsDeps) {
     // The key last written, and whether it was asked (or held none, unasked).
     let held: { key: ModelKey; asked: boolean } | null = null;
@@ -46,14 +46,22 @@ export function textObjectsReader(deps: TextObjectsDeps) {
         held = { key, asked: true };
         write(key, (JSON.parse(reply.objects) as { objects: TextObject[] }).objects);
     }
-    // The object chosen stays that of each new reading: the same `story figure` read again, or none
-    // when that reading has no such object.
+    // A drawing follows its box. A list has no box, and its occurrence number can
+    // name a drawing after completion. Never carry that choice to a new publication.
+    let previous: readonly TextObject[] = [];
     function write(key: ModelKey, objects: TextObject[]) {
+        const before = previous;
+        previous = objects;
         deps.model.set({ textObjects: { key, objects } });
         const chosen = deps.chosen.key();
         if (chosen === null) return;
+        const prior = before.find((each) => textObjectKey(each) === chosen);
         const o = objects.find((each) => textObjectKey(each) === chosen);
-        deps.chosen.follow(o ? inTextSubject(o, key.publication) : null);
+        deps.chosen.follow(
+            o && !generatedList(o) && !(prior && generatedList(prior))
+                ? inTextSubject(o, key.publication)
+                : null,
+        );
     }
     return function textObjects(painted = true): Promise<void> {
         const key = now();
@@ -93,11 +101,27 @@ export function currentTextObjects(
 
 // The native drawing commands' names start capitalized as a kind; an artwork's or a command's
 // stands as written.
-const DRAWN = new Set(['rectangle', 'ellipse', 'line', 'polygon', 'path', 'group', 'image']);
+const NATIVE = new Set([
+    'contents',
+    'endnotes',
+    'figure',
+    'rectangle',
+    'ellipse',
+    'line',
+    'polygon',
+    'path',
+    'group',
+    'image',
+]);
+
+/** Only the list's command is a subject. Its generated entries have no object fields. */
+export function generatedList(o: TextObject) {
+    return o.command === 'contents' || o.command === 'endnotes';
+}
 
 /** The object as the selection's subject, read under `publication`. */
 export function inTextSubject(o: TextObject, publication: string): InTextSubject {
-    const what = DRAWN.has(o.command)
+    const what = NATIVE.has(o.command)
         ? o.command.charAt(0).toUpperCase() + o.command.slice(1)
         : o.command;
     return { kind: 'in-text', key: textObjectKey(o), what, page: o.page + 1, publication };

@@ -765,6 +765,8 @@ DISPLAY_CONSUMERS = {
     "native_page_targets.h",
     "native_paragraph_edit.c",
     "native_paragraph_edit.h",
+    "native_table_grid.c",
+    "native_table_grid.h",
     "native_scene.c",
     "native_scene.h",
     "native_scene_internal.h",
@@ -784,8 +786,10 @@ DISPLAY_CONSUMERS = {
     "native_policy.h",
     "font_catalogue.c",
     "font_catalogue.h",
+    "font_catalogue_faces.h",
     "live_session.c",
     "live_session_format.c",
+    "live_session_objects.c",
     "live_session_typing.c",
     "live_session_internal.h",
     "editor_worker.c",
@@ -2736,6 +2740,13 @@ def module_check() -> None:
         (ROOT / "src/text_layout.c").read_text(),
     ):
         raise SystemExit("native coordinator acquired source configuration authority")
+    for name, allowed in {
+        "native_table_grid.c": {"native_table_grid.h"},
+        "native_table_grid.h": {"layout_unit.h", "typography.h"},
+    }.items():
+        actual = {p.name for p in dependencies(ROOT / "app" / name)}
+        if actual != allowed:
+            raise SystemExit(f"unexpected table grid dependency in {name}: {actual ^ allowed}")
     for name, allowed in exact.items():
         path = ROOT / "src" / name
         actual = {
@@ -3207,6 +3218,12 @@ def header_check(compiler: str, build_root: Path, private: bool = False) -> None
                 encoding="utf-8",
                 newline="\n",
             )
+            # The SVG writer's private helpers call the pinned provider inline.
+            provider = (
+                ["-I", str(ROOT / "dependencies/harfbuzz/src")]
+                if name == "src/text_svg_internal.h"
+                else []
+            )
             run(
                 [
                     cc,
@@ -3225,6 +3242,7 @@ def header_check(compiler: str, build_root: Path, private: bool = False) -> None
                     str(ROOT / "app"),
                     "-I",
                     str(ROOT / "cli"),
+                    *provider,
                     "-fsyntax-only",
                     str(source),
                 ]

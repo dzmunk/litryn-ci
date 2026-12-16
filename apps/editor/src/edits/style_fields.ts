@@ -2,7 +2,9 @@
 // field's name (the option's, or the composition field's), its label, what it takes, and which
 // change writes it. Literal data only.
 import type { ParagraphField, TextStyleField } from '../protocol';
+import { BREAKS, HYPHENATE_ACROSS } from '../../host/protocol_constants.mjs';
 import { MOST_COLUMNS } from './pages';
+import { ALIGNMENT_CHOICES, COMPOSER_CHOICES, DIRECTION_CHOICES } from './typography_units';
 
 /** What a field takes: an exact length, a whole number in a range, one of its choices, true or
  * false as a checkbox, the option's spelling as text, a composition value, or a list of
@@ -29,6 +31,28 @@ const OFF_ON = [
     { value: 'false', label: 'Off' },
     { value: 'true', label: 'On' },
 ];
+/** A character property one of a closed set: the field lists it (`choices`) as a dropdown; a
+ * value written otherwise shows as written. */
+const pick = (field: StyleField, choices: readonly (readonly [string, string])[]): StyleField => ({
+    ...field,
+    kind: 'choice',
+    choices: choices.map(([value, label]) => ({ value, label })),
+});
+const WEIGHTS = [
+    ['100', '100 Thin'],
+    ['200', '200 Extra Light'],
+    ['300', '300 Light'],
+    ['400', '400 Regular'],
+    ['500', '500 Medium'],
+    ['600', '600 Semibold'],
+    ['700', '700 Bold'],
+    ['800', '800 Extra Bold'],
+    ['900', '900 Black'],
+] as const;
+const ON_OFF = [
+    ['false', 'Off'],
+    ['true', 'On'],
+] as const;
 const NUMBERED_OFF_ON = [
     { value: '0', label: 'Off' },
     { value: '1', label: 'On' },
@@ -38,15 +62,6 @@ const LINE = [
     { value: 'true', label: 'On' },
     { value: '(skip: false)', label: 'Through descenders' },
 ];
-const ALIGNMENTS = [
-    'Start',
-    'Justify',
-    'Centre',
-    'End',
-    'Justify, last line centred',
-    'Justify all lines',
-    'Justify, last line at the end',
-].map((label, i) => ({ value: String(i), label }));
 
 const text = (
     name: TextStyleField,
@@ -108,7 +123,7 @@ export const STYLE_SECTIONS = [
 
 export const STYLE_FIELDS: readonly StyleField[] = [
     text('font-family', 'Font family', 'Tinos, or several: Tinos, Noto Serif Thai'),
-    text('font-weight', 'Weight', 'true, false or 1 to 1000'),
+    pick(text('font-weight', 'Weight', '400 Regular'), WEIGHTS),
     {
         ...text('italic', 'Italic'),
         kind: 'choice',
@@ -117,9 +132,18 @@ export const STYLE_FIELDS: readonly StyleField[] = [
     { ...text('font-size', 'Size'), kind: 'length', placeholder: '11pt' },
     text('tracking', 'Tracking', '0.05em'),
     text('baseline-shift', 'Baseline shift', '2pt'),
-    text('caps', 'Capitals', 'small, all-small or all'),
+    pick(text('caps', 'Capitals', 'Default'), [
+        ['default', 'Default'],
+        ['small', 'Small capitals'],
+        ['all-small', 'All small capitals'],
+        ['all', 'All capitals'],
+    ]),
     text('color', 'Colour', '#1e3c5a or a colour name'),
-    text('kerning', 'Kerning', 'metrics, none or optical'),
+    pick(text('kerning', 'Kerning', 'Metrics'), [
+        ['metrics', 'Metrics'],
+        ['optical', 'Optical'],
+        ['none', 'None'],
+    ]),
     {
         ...text('underline', 'Underline', '', 'Underline and strike'),
         kind: 'choice',
@@ -133,24 +157,27 @@ export const STYLE_FIELDS: readonly StyleField[] = [
     text('vertical-scale', 'Vertical scale', '110%', 'Scale and slant'),
     text('slant', 'Slant', '12deg', 'Scale and slant'),
     text('font-width', 'Font width', '87.5%', 'Scale and slant'),
-    text('ligatures', 'Ligatures', 'true or false', 'OpenType'),
-    text('discretionary-ligatures', 'Discretionary ligatures', 'true or false', 'OpenType'),
-    text('fractions', 'Fractions', 'true or false', 'OpenType'),
-    text('ordinals', 'Ordinals', 'true or false', 'OpenType'),
-    text('swash', 'Swash', 'true or false', 'OpenType'),
-    text('figures', 'Figures', 'lining or oldstyle', 'OpenType'),
-    text('figure-spacing', 'Figure spacing', 'tabular or proportional', 'OpenType'),
+    pick(text('ligatures', 'Ligatures', 'On', 'OpenType'), ON_OFF),
+    pick(text('discretionary-ligatures', 'Discretionary ligatures', 'Off', 'OpenType'), ON_OFF),
+    pick(text('fractions', 'Fractions', 'Off', 'OpenType'), ON_OFF),
+    pick(text('ordinals', 'Ordinals', 'Off', 'OpenType'), ON_OFF),
+    pick(text('swash', 'Swash', 'Off', 'OpenType'), ON_OFF),
+    pick(text('figures', 'Figures', 'Default', 'OpenType'), [
+        ['default', 'Default'],
+        ['lining', 'Lining'],
+        ['oldstyle', 'Oldstyle'],
+    ]),
+    pick(text('figure-spacing', 'Figure spacing', 'Default', 'OpenType'), [
+        ['default', 'Default'],
+        ['proportional', 'Proportional'],
+        ['tabular', 'Tabular'],
+    ]),
     text('stylistic-sets', 'Stylistic sets', '[1, 3]', 'OpenType'),
     text('features', 'OpenType features', '["zero", "-calt"]', 'OpenType'),
     text('math-font', 'Maths font', 'Latin Modern Math', 'OpenType'),
     text('language', 'Language', 'en', 'Language'),
-    composition('Paragraph', 'align', 'Alignment', { choices: ALIGNMENTS }),
-    composition('Paragraph', 'direction', 'Direction', {
-        choices: [
-            { value: '1', label: 'Left to right' },
-            { value: '2', label: 'Right to left' },
-        ],
-    }),
+    composition('Paragraph', 'align', 'Alignment', { choices: ALIGNMENT_CHOICES }),
+    composition('Paragraph', 'direction', 'Direction', { choices: DIRECTION_CHOICES }),
     paragraph('Paragraph', 'start-indent', 'Start indent', 'length'),
     paragraph('Paragraph', 'end-indent', 'End indent', 'length'),
     paragraph('Paragraph', 'first-indent', 'First-line indent', 'length', {
@@ -160,7 +187,7 @@ export const STYLE_FIELDS: readonly StyleField[] = [
     paragraph('Paragraph', 'space-before', 'Space before', 'length'),
     paragraph('Paragraph', 'space-after', 'Space after', 'length'),
     paragraph('Keeps and breaks', 'break-before', 'Break before', 'choice', {
-        choices: ['none', 'column', 'frame', 'page', 'left', 'right'].map((value) => ({
+        choices: BREAKS.map((value) => ({
             value,
             label: value === 'none' ? 'None' : value[0]!.toUpperCase() + value.slice(1),
         })),
@@ -197,11 +224,14 @@ export const STYLE_FIELDS: readonly StyleField[] = [
         choices: OFF_ON,
     }),
     paragraph('Hyphenation', 'hyphenate-across', 'Hyphenate across', 'choice', {
-        choices: [
-            { value: 'true', label: 'Columns and pages' },
-            { value: 'spread', label: 'Columns, not a page turn' },
-            { value: 'false', label: 'Neither' },
-        ],
+        choices: Object.entries({
+            true: 'Columns and pages',
+            spread: 'Columns, not a page turn',
+            false: 'Neither',
+        } satisfies Record<(typeof HYPHENATE_ACROSS)[number], string>).map(([value, label]) => ({
+            value,
+            label,
+        })),
     }),
     composition('Hyphenation', 'scoring.auto-hyphen-penalty', 'Hyphen penalty'),
     composition('Justification', 'word-spacing.min', 'Word spacing min (%)'),
@@ -220,12 +250,7 @@ export const STYLE_FIELDS: readonly StyleField[] = [
     paragraph('Justification', 'balance-lines', 'Balance ragged lines', 'choice', {
         choices: OFF_ON,
     }),
-    composition('Justification', 'composer', 'Composer', {
-        choices: [
-            { value: '0', label: 'Paragraph' },
-            { value: '1', label: 'Line' },
-        ],
-    }),
+    composition('Justification', 'composer', 'Composer', { choices: COMPOSER_CHOICES }),
     composition('Justification', 'scoring.line-penalty', 'Line penalty'),
     box('fill', 'Fill', 'text', 'none or a colour name'),
     box('stroke', 'Stroke', 'text', 'none or a colour name'),
@@ -236,6 +261,10 @@ export const STYLE_FIELDS: readonly StyleField[] = [
     box('rule-bottom-width', 'Rule below width', 'length', '1pt'),
     box('corner', 'Corner', 'length', '4pt'),
     box('inset', 'Inset', 'length', '6pt'),
+    box('inset-top', 'Top inset', 'length', '6pt'),
+    box('inset-right', 'Right inset', 'length', '6pt'),
+    box('inset-bottom', 'Bottom inset', 'length', '6pt'),
+    box('inset-left', 'Left inset', 'length', '6pt'),
     box('box-width', 'Box width', 'text', 'column, text or a length'),
     paragraph('Baseline grid', 'baseline-grid-align', 'Align to baseline grid', 'choice', {
         choices: OFF_ON,

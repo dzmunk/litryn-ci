@@ -106,10 +106,11 @@ static inline litryn_result litryn_native_edit_source_read(litryn_native_edit_so
     return LITRYN_OK;
 }
 
-/* Whether two captures' first `count` stop sources are equal, stop by stop, each holding at least
- * that many. */
-bool litryn_native_edit_sources_equal(const litryn_native_edit_capture *,
-                                      const litryn_native_edit_capture *, size_t count);
+/* Whether two edit captures hold equal cells and stop sources on the pages x's display `view`
+ * makes exact (NULL: every page, and as many of each), x holding none on another page. */
+bool litryn_native_edit_captures_equal(const litryn_native_edit_capture *x,
+                                       const litryn_native_edit_capture *y,
+                                       const litryn_text_display_view *view);
 
 /* What a page's inspection regions and editing cells read beyond its display records: the items
  * and mappings over its bytes (with their components, forwards, targets, authorities and source
@@ -163,6 +164,11 @@ typedef struct litryn_page_semantics_previous
     const size_t *matches;
     size_t match_count;
     const litryn_page_semantics_local *local; /* NULL for none. */
+    /* When the matches and line moves name the last whole capture, a more recent
+     * stopped capture can still supply an exact page at the same index. Its display
+     * and story are borrowed only during creation. */
+    const struct litryn_page_semantics_previous *stopped;
+    const litryn_text_display_view *stopped_display;
     /* Per display line, its move from the last display (litryn_line_moves_create), proved over
      * its own items: its piece takes that line's, its items either side proved too. */
     const litryn_line_move *moves;

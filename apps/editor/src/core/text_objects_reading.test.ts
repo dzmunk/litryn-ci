@@ -13,6 +13,7 @@ const rect: TextObject = {
     free: true,
     inLine: false,
     sized: true,
+    outlined: false,
     source: [6, 40],
     options: [['anchor', 'free', 18]],
 };
@@ -107,4 +108,24 @@ test('the object in text selected follows each reading', async () => {
     session.current = { document: 'd', revision: 'r1', artifact: { publication: 'p3' } };
     await read();
     assert.equal(chosen.at(-1), null, 'no longer there');
+});
+
+test('a list and a drawing never inherit the other selection when their indices coincide', async () => {
+    const list = { ...rect, command: 'contents' };
+    for (const [first, next] of [
+        [list, rect],
+        [rect, list],
+        [list, list],
+    ]) {
+        const { writers, session, read, chosen } = fixture();
+        session.reply = JSON.stringify({ objects: [first] });
+        await read();
+        writers.selection.set({
+            subject: { kind: 'in-text', key: 'body 0', what: 'Object', page: 1, publication: 'p1' },
+        });
+        session.current = { document: 'd', revision: 'r1', artifact: { publication: 'p2' } };
+        session.reply = JSON.stringify({ objects: [next] });
+        await read();
+        assert.equal(chosen.at(-1), null);
+    }
 });

@@ -329,6 +329,24 @@ static litryn_result shared_key_holes(const litryn_native_publication_request *q
     const litryn_source *source = q->document.document.source;
     const litryn_u64 revision = q->document.revision;
     size_t count = 0;
+    /* The text between a document header's or footer's braces belongs to the
+     * repeated stories that show it. Their keys include the written value.
+     * Keep the option, record keys and delimiters among the shared inputs. */
+    for (size_t i = 0; i < 2; ++i)
+    {
+        const litryn_publishing_margin_written *margin = &graph->document_margins[i];
+        for (size_t k = 0; k < LITRYN_PUBLISHING_MARGIN_SLOTS; ++k)
+        {
+            if (margin->kinds[k] == LITRYN_PUBLISHING_MARGIN_TEXT)
+            {
+                if (count == capacity)
+                {
+                    return LITRYN_ERROR_INVALID_ARGUMENT;
+                }
+                holes[count++] = margin->texts[k];
+            }
+        }
+    }
     for (size_t i = 0; i < graph->story_count; ++i)
     {
         if (!graph->stories[i].instance)
@@ -494,7 +512,10 @@ litryn_result litryn_native_publication_shared_key(const litryn_native_publicati
                                                    litryn_vector *key)
 {
     size_t total = 0;
-    const size_t counts[] = {graph->story_count, graph->owner_count, graph->value_count};
+    const size_t counts[] = {
+        graph->story_count, graph->owner_count, graph->value_count,
+        graph->document_margins[0].value.length ? LITRYN_PUBLISHING_MARGIN_SLOTS : 0,
+        graph->document_margins[1].value.length ? LITRYN_PUBLISHING_MARGIN_SLOTS : 0};
     for (size_t i = 0; i < sizeof(counts) / sizeof(counts[0]); ++i)
     {
         if (counts[i] > SIZE_MAX / sizeof(litryn_authored_origin) - total)

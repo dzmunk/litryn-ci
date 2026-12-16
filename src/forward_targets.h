@@ -22,13 +22,17 @@ typedef enum litryn_forward_target_kind
 typedef enum litryn_visual_authority_kind
 {
     LITRYN_VISUAL_FORWARD_INPUT,
-    LITRYN_VISUAL_DIRECT_STORY
+    LITRYN_VISUAL_DIRECT_STORY,
+    /* A header's or footer's text on one page (LANGUAGE "Headers and footers"): the value's
+     * Content in this session's own file, which every page showing that value repeats. */
+    LITRYN_VISUAL_MARGIN_TEXT
 } litryn_visual_authority_kind;
 
 /* Current native permission association. A direct root is never a fake forward. */
 typedef struct litryn_visual_authority
 {
     litryn_visual_authority_kind kind;
+    unsigned char footer; /* MARGIN_TEXT: a footer's text, else a header's. */
 
     union
     {

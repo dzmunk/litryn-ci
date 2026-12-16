@@ -2118,6 +2118,122 @@ static bool defaults_proved(void)
     return true;
 }
 
+/* A record merges by name with the style's under it (LANGUAGE "Records and lines"): each short
+ * form written over a style lowers as its written-out form over the same style, and otherwise than
+ * the short form alone, so the style's parts are what it keeps. `@` is where each goes. */
+static bool records_merge(void)
+{
+    static const char *const kinds[][2] = {
+        {"\\style(s, @)\n\\paginate(a){\\block(s, #){Words in a box.}}\n", "block"},
+        {"\\style(s, @)\n\\paginate(a){\\table(style: s, #){\\row{A | B}\\row{C | D}}}\n", "table"},
+        {"\\style(s, @)\n\\paginate(a){\\table{\\row{\\cell(style: s, #){A} | B}}}\n", "cell"},
+        {"\\style(s, @)\n\\page(p){\\frame(x: 1in, y: 1in, width: 2in, height: 1in, style: s, #)"
+         "{Words in a frame.}}\n",
+         "frame"},
+        {"\\style(s, @)\n\\page(p){\\rectangle(x: 1in, y: 1in, width: 2in, height: 1in, style: s, "
+         "#)}\n",
+         "rectangle"},
+    };
+    static const char *const rows[][3] = {
+        /* The style's, the short form written over it, and what that stands for. */
+        {"stroke: (paint: black, width: 2pt)", "stroke: red", "stroke: (paint: red, width: 2pt)"},
+        {"stroke: (paint: black, width: 2pt)", "stroke: (top: red)",
+         "stroke: (top: (paint: red, width: 2pt), right: (paint: black, width: 2pt), bottom: "
+         "(paint: black, width: 2pt), left: (paint: black, width: 2pt))"},
+        {"stroke: (bottom: (paint: black, width: 2pt))", "stroke: red",
+         "stroke: (top: red, right: red, bottom: (paint: red, width: 2pt), left: red)"},
+        {"stroke: (bottom: blue)", "stroke: (width: 2pt)",
+         "stroke: (top: (width: 2pt), right: (width: 2pt), bottom: (paint: blue, width: 2pt), "
+         "left: (width: 2pt))"},
+        {"fill: yellow, corner: (bottom-right: 6pt)", "corner: (top-left: 3pt)",
+         "corner: (top-left: 3pt, bottom-right: 6pt)"},
+    };
+    static const char *const others[][4] = {
+        /* The document, the style's value, the short form and what it stands for. */
+        {"\\style(s, @)\n\\paginate(a){\\block(s, #){Words in a box.}}\n",
+         "fill: yellow, inset: (left: 12pt)", "inset: (top: 9pt)",
+         "inset: (top: 9pt, right: 4pt, bottom: 4pt, left: 12pt)"},
+        {"\\style(for: \\cell, @)\n\\paginate(a){\\table{\\row{\\cell(#){A} | B}}}\n",
+         "inset: (left: 12pt)", "inset: (top: 9pt)",
+         "inset: (top: 9pt, right: 4pt, bottom: 2pt, left: 12pt)"},
+        {"\\style(s, @)\n\\page(p){\\frame(x: 1in, y: 1in, width: 2in, height: 2in){Words round a "
+         "shape, words round a shape, words round a shape.}\\rectangle(style: s, x: 1.5in, y: "
+         "1.2in, width: 0.5in, height: 0.5in, wrap: bounds, wrap-side: both, #)}\n",
+         "wrap-gap: (left: 14mm)", "wrap-gap: (right: 2mm)", "wrap-gap: (left: 14mm, right: 2mm)"},
+        {"\\style(s, @)\n\\page(p){\\group(style: s, #){\\rectangle(x: 1in, y: 1in, width: 2in, "
+         "height: 1in, fill: blue)}}\n",
+         "shadow: (blur: 3mm)", "shadow: (paint: red)", "shadow: (blur: 3mm, paint: red)"},
+    };
+
+    enum
+    {
+        KINDS = sizeof(kinds) / sizeof(kinds[0]),
+        ROWS = sizeof(rows) / sizeof(rows[0]),
+        OTHERS = sizeof(others) / sizeof(others[0])
+    };
+
+    size_t proved = 0;
+    bool consistent = true;
+    for (size_t i = 0; i < KINDS * ROWS + OTHERS; ++i)
+    {
+        const bool grid = i < KINDS * ROWS;
+        const char *frame = grid ? kinds[i / ROWS][0] : others[i - KINDS * ROWS][0];
+        const char *const *row = grid ? rows[i % ROWS] : others[i - KINDS * ROWS] + 1;
+        const char *style = row[0], *written = row[1], *full = row[2];
+        char base[512], source[3][2048];
+        const char *const forms[3] = {written, full, written};
+        lowered out[3];
+        test_allocator_state memory = {0};
+        for (size_t k = 0; k < 3; ++k)
+        {
+            /* The short form over the style, the written-out form over it, the short form alone
+             * (its style setting nothing the element reads but a fill). */
+            CHECK(snprintf(base, sizeof(base), "\\document(size: a6)\n%s", frame) <
+                  (int)sizeof(base));
+            const char *own = k < 2                      ? style
+                              : strstr(frame, "\\group") ? "blend: multiply"
+                                                         : "fill: yellow";
+            char *hole = strchr(base, '@');
+            CHECK(hole != NULL);
+            *hole = '\0';
+            char *mark = strchr(hole + 1, '#');
+            CHECK(mark != NULL);
+            *mark = '\0';
+            CHECK(snprintf(source[k], sizeof(source[k]), "%s%s%s%s%s", base, own, hole + 1,
+                           forms[k], mark + 1) < (int)sizeof(source[k]));
+            CHECK(lower(source[k], &memory, &out[k]));
+        }
+        const char *wrong = NULL;
+        if (!out[0].admitted || !out[1].admitted || !out[2].admitted)
+        {
+            wrong = "is refused";
+        }
+        else if (out[0].digest.length != out[1].digest.length ||
+                 memcmp(out[0].digest.data, out[1].digest.data, out[0].digest.length))
+        {
+            wrong = "lowers otherwise than written out";
+        }
+        else if (out[0].digest.length == out[2].digest.length &&
+                 !memcmp(out[0].digest.data, out[2].digest.data, out[0].digest.length))
+        {
+            wrong = "keeps nothing of its style";
+        }
+        for (size_t k = 0; k < 3; ++k)
+        {
+            litryn_vector_destroy(&out[k].digest);
+        }
+        if (wrong)
+        {
+            fprintf(stderr, "`%s` over `%s` %s:\n%s\n", written, style, wrong, source[0]);
+            consistent = false;
+        }
+        ++proved;
+    }
+    CHECK(consistent);
+    printf("PASS %zu records written short over a style lower as written out\n", proved);
+    return true;
+}
+
 /* What `litryn compile` and the editor say a refused value's option takes fits the note its
  * caller holds (litryn_scope_option_takes): the longest is a nested option, `field` in `record`. */
 static bool notes_fit(void)
@@ -2151,7 +2267,7 @@ int main(int argc, char **argv)
     }
     if (!documented(argv[1], write) || !options_documented(argv[2], write) || !executable() ||
         !named_values() || !notes_fit() || !words_complete(false) || !words_beside_names() ||
-        !defaults_proved() || !diagnostics_name_expectation())
+        !defaults_proved() || !records_merge() || !diagnostics_name_expectation())
     {
         return 1;
     }

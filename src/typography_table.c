@@ -1029,9 +1029,7 @@ litryn_result litryn_typography_collect_table(builder *b, litryn_authored_handle
     {
         if (litryn_authored_handle_is_valid(own[k]))
         {
-            out->box[k] = own[k];
-            out->box_set |= 1u << k;
-            out->box_library &= ~(1u << k);
+            TRY(litryn_typography_box_own(b, out, (unsigned)k, own[k]));
         }
     }
     out->box_set &= (1u << LITRYN_PUBLISHING_BOX_FILL) | (1u << LITRYN_PUBLISHING_BOX_STROKE) |
@@ -1205,9 +1203,7 @@ litryn_result litryn_typography_collect_row(builder *b, litryn_authored_handle n
     {
         if (litryn_authored_handle_is_valid(values[k]))
         {
-            out->box[k] = values[k];
-            out->box_set |= 1u << k;
-            out->box_library &= ~(1u << k);
+            TRY(litryn_typography_box_own(b, out, (unsigned)k, values[k]));
         }
     }
     out->box_set &= (1u << LITRYN_PUBLISHING_BOX_FILL) | (1u << LITRYN_PUBLISHING_BOX_STROKE);
@@ -1324,9 +1320,7 @@ litryn_result litryn_typography_collect_cell(builder *b, litryn_authored_handle 
     {
         if (litryn_authored_handle_is_valid(values[1 + k]))
         {
-            out->box[k] = values[1 + k];
-            out->box_set |= 1u << k;
-            out->box_library &= ~(1u << k);
+            TRY(litryn_typography_box_own(b, out, (unsigned)k, values[1 + k]));
         }
     }
     out->box_set &= (1u << LITRYN_PUBLISHING_BOX_FILL) | (1u << LITRYN_PUBLISHING_BOX_STROKE) |

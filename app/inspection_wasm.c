@@ -1,6 +1,6 @@
 #include "inspection_abi.h"
 #include "native_inspection_packet.h"
-#include <emscripten/emscripten.h>
+#include <emscripten/em_macros.h>
 #include <limits.h>
 #include <string.h>
 
@@ -13,21 +13,21 @@
  * state; these are the host's. */
 typedef struct reader
 {
+    litryn_inspection_identity identity;
+    litryn_native_edit_hit edit_hit;
     unsigned generation; /* Zero: this entry is free. */
     litryn_native_inspection *view;
     litryn_native_edit *edit;
-    litryn_inspection_identity identity;
     /* Query scratch and results, sized at load to what a query can return: every region or
      * component of this inspection (DEVELOPMENT "No artificial limits": no fixed table). */
     size_t *scratch, *output;
     size_t capacity;
     size_t count, visits;
     litryn_inspection_outcome outcome;
-    litryn_inspection_hit hit;
-    litryn_native_edit_hit edit_hit;
     size_t unit_end; /* The last unit query's end stop, beside edit_hit's start. */
     /* A publication packet's pages, for the next load of changed pages; NULL for a flat one. */
     litryn_native_inspection_pages *pages;
+    litryn_inspection_hit hit;
     bool retired; /* Kept only as a base: no query reads it. */
 } reader;
 
@@ -797,6 +797,44 @@ EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_target_edge(unsigned generation, 
     }
     litryn_result result =
         litryn_native_edit_target_edge(rd->edit, rd->identity, target, end != 0, &rd->edit_hit);
+    if (result == LITRYN_OK)
+    {
+        rd->visits = rd->edit_hit.visits;
+    }
+    return result;
+}
+
+/* The stop of a target at a logical position, after it where it has that side. */
+EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_target_place(unsigned generation, size_t target,
+                                                            size_t logical, unsigned after)
+{
+    reader *rd = reader_of(generation);
+    if (!rd || !rd->edit || after > 1)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_result result = litryn_native_edit_target_place(rd->edit, rd->identity, target, logical,
+                                                           after != 0, &rd->edit_hit);
+    if (result == LITRYN_OK)
+    {
+        rd->visits = rd->edit_hit.visits;
+    }
+    return result;
+}
+
+/* The stop at a place another publication of the same text named: text position `logical` of
+ * `target`, after its character (1) or before it (0), on `page`. */
+EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_stop_find(unsigned generation, size_t target,
+                                                         size_t logical, unsigned after,
+                                                         size_t page)
+{
+    reader *rd = reader_of(generation);
+    if (!rd || !rd->edit || after > 1)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_result result = litryn_native_edit_stop_find(rd->edit, rd->identity, target, logical,
+                                                        after != 0, page, &rd->edit_hit);
     if (result == LITRYN_OK)
     {
         rd->visits = rd->edit_hit.visits;

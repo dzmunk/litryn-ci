@@ -3,35 +3,57 @@
 // range are refused here instead of being rounded and written back; the native owner checks
 // again.
 import { say } from '../messages/say';
+import { ALIGNMENTS, COMPOSERS, DIRECTIONS, RANGES } from '../../host/protocol_constants.mjs';
 
-type RangePart =
-    | 'word-spacing.min'
-    | 'word-spacing.desired'
-    | 'word-spacing.max'
-    | 'glyph-scaling.min'
-    | 'glyph-scaling.desired'
-    | 'glyph-scaling.max'
-    | 'letter-spacing.min'
-    | 'letter-spacing.desired'
-    | 'letter-spacing.max';
+/** A choice of a composition setting: its engine number, as the field's value, and its label. */
+type Choice = { value: string; label: string };
+const choices = <T extends string | null>(
+    names: readonly T[],
+    labels: Record<Exclude<T, null>, string>,
+): Choice[] =>
+    names.flatMap((name, i) =>
+        name === null ? [] : [{ value: String(i), label: labels[name as Exclude<T, null>] }],
+    );
 
-/** Each part's decimals and bounds in percent. Every part of a range shares its bounds; the native
- * owner also keeps min <= desired <= max in the merged record. */
-const WORD = { decimals: 0, low: 50, high: 200 },
-    GLYPH = { decimals: 4, low: 98, high: 102 },
-    LETTER = { decimals: 2, low: -5, high: 5 };
-const RANGE_PARTS: Record<RangePart, { decimals: number; low: number; high: number }> = {
-    'word-spacing.min': WORD,
-    'word-spacing.desired': WORD,
-    'word-spacing.max': WORD,
-    'glyph-scaling.min': GLYPH,
-    // Desired glyph scaling other than 100% is not available yet.
-    'glyph-scaling.desired': { decimals: 4, low: 100, high: 100 },
-    'glyph-scaling.max': GLYPH,
-    'letter-spacing.min': LETTER,
-    'letter-spacing.desired': LETTER,
-    'letter-spacing.max': LETTER,
-};
+// The page-relative words take a known side (LANGUAGE §6, #inside-outside). Running
+// paragraphs do not admit them yet. The numbers stay those of the complete engine table.
+export const ALIGNMENT_CHOICES = choices(ALIGNMENTS, {
+    start: 'Start',
+    justify: 'Justify',
+    center: 'Centre',
+    end: 'End',
+    'center-justify': 'Justify, last line centred',
+    'full-justify': 'Justify all lines',
+    'end-justify': 'Justify, last line at the end',
+    outside: 'Outside',
+    inside: 'Inside',
+}).filter(({ value }) => !['outside', 'inside'].includes(ALIGNMENTS[Number(value)]!));
+/** `direction`'s written values; from its text is the default, never written (LANGUAGE §6). */
+export const DIRECTION_CHOICES = choices(DIRECTIONS, {
+    ltr: 'Left to right',
+    rtl: 'Right to left',
+});
+/** `composer`'s values (LANGUAGE §6). */
+export const COMPOSER_CHOICES = choices(COMPOSERS, { paragraph: 'Paragraph', line: 'Line' });
+
+type RangePart = `${keyof typeof RANGES}.${'min' | 'desired' | 'max'}`;
+
+/** Each part's decimals and bounds in percent, from the engine's range (RANGES): its unit's
+ * decimals of a percent and its bounds. Every part of a range shares its bounds, but desired glyph
+ * scaling, which takes only its default; the native owner also keeps min <= desired <= max in the
+ * merged record. */
+const RANGE_PARTS = Object.fromEntries(
+    Object.entries(RANGES).flatMap(([range, { unit, desired, lowest, highest }]) => {
+        const perPercent = unit / 100,
+            decimals = Math.round(Math.log10(perPercent)),
+            bounds = { decimals, low: lowest / perPercent, high: highest / perPercent },
+            fixed = { decimals, low: desired / perPercent, high: desired / perPercent };
+        return (['min', 'desired', 'max'] as const).map((part) => [
+            `${range}.${part}`,
+            range === 'glyph-scaling' && part === 'desired' ? fixed : bounds,
+        ]);
+    }),
+) as Record<RangePart, { decimals: number; low: number; high: number }>;
 
 export const isRangePart = (field: string): field is RangePart => Object.hasOwn(RANGE_PARTS, field);
 
@@ -120,13 +142,12 @@ export const STYLE_SHORTCUTS = [
     newStyle(24, 28, true, false),
 ];
 
+const values = (list: readonly Choice[]) => list.map((choice) => choice.value);
 const CHOICES: Record<string, readonly string[]> = {
-    align: ['0', '1', '2', '3', '4', '5'],
+    align: values(ALIGNMENT_CHOICES),
     hyphenate: ['0', '1'],
     protrusion: ['0', '1'],
-    // A paragraph's direction is written left to right or right to left; from its text is the
-    // default, never written (LANGUAGE §6).
-    direction: ['1', '2'],
+    direction: values(DIRECTION_CHOICES),
 };
 const SCORING = ['scoring.line-penalty', 'scoring.auto-hyphen-penalty'];
 

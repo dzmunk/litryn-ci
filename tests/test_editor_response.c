@@ -321,7 +321,8 @@ static bool publishing_contract(void)
     const char source[] =
         "\\style(body-style,font-size:12pt,leading:18pt,break-before:page,keep-with-next:1,"
         "orphans:2,widows:3,composer:line)\n"
-        "\\page(page,width:8in,height:10in,bleed:0in){\n"
+        "\\page(page,width:8in,height:10in,bleed:0in,margin:(top:1in,right:2in,bottom:3in,left:4in)"
+        "){\n"
         "  \\frame(frame,x:1in / 3,y:1in,width:3in,height:5in,inset:0in,gutter:0in,columns:1)\n"
         "}\n"
         "\\story(body,text-style:body-style,through:[frame]){\\block(composer:line){Exact "
@@ -346,7 +347,7 @@ static bool publishing_contract(void)
      * `page`, the story `body`, the frame `frame`, the style `body-style` and its empty kind, the
      * page's owner `page`, the frame's node `frame` with no clip, mask or document layer; the
      * paper's colour has no name. */
-    const size_t graph_size = 168 + (16 + 16 + 8 + 296) + (16 + 24) + (16 + 264) + (24 + 8 + 1216) +
+    const size_t graph_size = 168 + (16 + 16 + 8 + 392) + (16 + 24) + (16 + 264) + (24 + 8 + 1216) +
                               (16 + 56) + (16 + 3 * 8 + 912) + 64 + 48 + 8 + 32 + 32 + (8 + 16) +
                               16 + 8;
     CHECK(word(&c, 179) == graph_size);
@@ -381,74 +382,80 @@ static bool publishing_contract(void)
     {
         CHECK(word(&graph, i) == 0 && word(&graph, i + 1) == 1 && word(&graph, i + 2) == 0);
     }
-    /* The story at byte 504: first frame, style, flow. */
-    CHECK(word(&graph, 63) == 4 && !memcmp(graph.bytes + 4 + 512, "body\0\0\0\0", 8));
-    CHECK(word(&graph, 65) == 0);
-    CHECK(word(&graph, 7) == 1 && word(&graph, 66) == 0);
-    CHECK(word(&graph, 67) == UINT64_MAX);
-    /* The frame at byte 544, then the style at byte 824: its name and its empty kind. */
-    CHECK(word(&graph, 68) == 5 && !memcmp(graph.bytes + 4 + 552, "frame\0\0\0", 8));
-    CHECK(word(&graph, 103) == 10 && !memcmp(graph.bytes + 4 + 832, "body-style\0\0\0\0\0\0", 16));
-    CHECK(word(&graph, 106) == 0 && word(&graph, 107) == UINT64_MAX);
-    CHECK(word(&graph, 108) == 121 && word(&graph, 109) == 1 && word(&graph, 110) == 4 &&
-          word(&graph, 111) == 0 && word(&graph, 112) == 0 && word(&graph, 113) == 1 &&
-          word(&graph, 114) == 0 && word(&graph, 115) == 0 && word(&graph, 116) == 1 &&
-          word(&graph, 117) == 0 && word(&graph, 118) == 3 && word(&graph, 119) == 1 &&
-          word(&graph, 120) == 2 && word(&graph, 121) == 3);
+    /* Each page margin in inches, clockwise from the top. */
+    for (size_t edge = 0; edge < 4; ++edge)
+    {
+        const size_t i = 63 + 3 * edge;
+        CHECK(word(&graph, i) == edge + 1 && word(&graph, i + 1) == 1 && word(&graph, i + 2) == 0);
+    }
+    /* The story at byte 600: first frame, style, flow. */
+    CHECK(word(&graph, 75) == 4 && !memcmp(graph.bytes + 4 + 608, "body\0\0\0\0", 8));
+    CHECK(word(&graph, 77) == 0);
+    CHECK(word(&graph, 7) == 1 && word(&graph, 78) == 0);
+    CHECK(word(&graph, 79) == UINT64_MAX);
+    /* The frame at byte 640, then the style at byte 920: its name and its empty kind. */
+    CHECK(word(&graph, 80) == 5 && !memcmp(graph.bytes + 4 + 648, "frame\0\0\0", 8));
+    CHECK(word(&graph, 115) == 10 && !memcmp(graph.bytes + 4 + 928, "body-style\0\0\0\0\0\0", 16));
+    CHECK(word(&graph, 118) == 0 && word(&graph, 119) == UINT64_MAX);
+    CHECK(word(&graph, 120) == 121 && word(&graph, 121) == 1 && word(&graph, 122) == 4 &&
+          word(&graph, 123) == 0 && word(&graph, 124) == 0 && word(&graph, 125) == 1 &&
+          word(&graph, 126) == 0 && word(&graph, 127) == 0 && word(&graph, 128) == 1 &&
+          word(&graph, 129) == 0 && word(&graph, 130) == 3 && word(&graph, 131) == 1 &&
+          word(&graph, 132) == 2 && word(&graph, 133) == 3);
     /* Frame fields: page, story, next, columns, derived paint, then the x length. */
-    CHECK(word(&graph, 70) == 0 && word(&graph, 71) == 0 && word(&graph, 72) == UINT64_MAX);
-    CHECK(word(&graph, 73) == 1 && word(&graph, 74) == 0);
-    CHECK(word(&graph, 75) == 1 && word(&graph, 76) == 3 && word(&graph, 77) == 0);
+    CHECK(word(&graph, 82) == 0 && word(&graph, 83) == 0 && word(&graph, 84) == UINT64_MAX);
+    CHECK(word(&graph, 85) == 1 && word(&graph, 86) == 0);
+    CHECK(word(&graph, 87) == 1 && word(&graph, 88) == 3 && word(&graph, 89) == 0);
     /* Generated, flow, occurrence, the tree node and column-balance, not written. */
-    CHECK(word(&graph, 93) == 0 && word(&graph, 94) == UINT64_MAX && word(&graph, 95) == 0);
-    CHECK(word(&graph, 96) == 0 && word(&graph, 97) == 0);
+    CHECK(word(&graph, 105) == 0 && word(&graph, 106) == UINT64_MAX && word(&graph, 107) == 0);
+    CHECK(word(&graph, 108) == 0 && word(&graph, 109) == 0);
     /* A rectangle's bounds start nowhere but at its x and y. */
-    CHECK(word(&graph, 98) == 0 && word(&graph, 99) == 0);
+    CHECK(word(&graph, 110) == 0 && word(&graph, 111) == 0);
     /* Its first-baseline's length, none: zero inches. */
-    CHECK(word(&graph, 100) == 0 && word(&graph, 101) == 1 && word(&graph, 102) == 0);
+    CHECK(word(&graph, 112) == 0 && word(&graph, 113) == 1 && word(&graph, 114) == 0);
     /* The style's `for:` selector: none, so command and level are zero (its kind empty). */
-    for (size_t i = 122; i < 125; ++i)
+    for (size_t i = 134; i < 137; ++i)
     {
         CHECK(word(&graph, i) == 0);
     }
     /* No paragraph box (LANGUAGE §6): none of its five properties set. */
-    CHECK(word(&graph, 125) == 0);
+    CHECK(word(&graph, 137) == 0);
     /* Then the presentation properties it writes (`font-size`), and the source spans of what it
-     * writes, to byte 2072. */
-    CHECK(word(&graph, 126) != 0);
-    /* The owner at byte 2072, the node at byte 2144 (its id, then no clip, mask or document
-     * layer: none declared), the layer row at byte 3096. */
-    CHECK(word(&graph, 259) == 4 && !memcmp(graph.bytes + 4 + 2080, "page\0\0\0\0", 8) &&
-          word(&graph, 261) == 0);
-    CHECK(word(&graph, 268) == 5 && !memcmp(graph.bytes + 4 + 2152, "frame\0\0\0", 8) &&
-          word(&graph, 270) == 0 && word(&graph, 271) == 0 && word(&graph, 272) == 0 &&
-          word(&graph, 273) == LITRYN_PUBLISHING_NODE_FRAME);
+     * writes, to byte 2168. */
+    CHECK(word(&graph, 138) != 0);
+    /* The owner at byte 2168, the node at byte 2240 (its id, then no clip, mask or document
+     * layer: none declared), the layer row at byte 3192. */
+    CHECK(word(&graph, 271) == 4 && !memcmp(graph.bytes + 4 + 2176, "page\0\0\0\0", 8) &&
+          word(&graph, 273) == 0);
+    CHECK(word(&graph, 280) == 5 && !memcmp(graph.bytes + 4 + 2248, "frame\0\0\0", 8) &&
+          word(&graph, 282) == 0 && word(&graph, 283) == 0 && word(&graph, 284) == 0 &&
+          word(&graph, 285) == LITRYN_PUBLISHING_NODE_FRAME);
     /* The node's effect flags, its output, then its accumulated map: the identity. */
-    CHECK(word(&graph, 281) == 0 && word(&graph, 282) == 0);
-    CHECK(word(&graph, 283) == UINT64_C(4294967296) && word(&graph, 284) == 0 &&
-          word(&graph, 285) == 0 && word(&graph, 286) == UINT64_C(4294967296) &&
-          word(&graph, 287) == 0 && word(&graph, 288) == 0);
+    CHECK(word(&graph, 293) == 0 && word(&graph, 294) == 0);
+    CHECK(word(&graph, 295) == UINT64_C(4294967296) && word(&graph, 296) == 0 &&
+          word(&graph, 297) == 0 && word(&graph, 298) == UINT64_C(4294967296) &&
+          word(&graph, 299) == 0 && word(&graph, 300) == 0);
     /* Its pages: every one. */
-    CHECK(word(&graph, 326) == 0); /* On every page. */
+    CHECK(word(&graph, 338) == 0); /* On every page. */
     /* Its children's map, the identity too; no box, no fit, centred, no clip to the box. */
-    CHECK(word(&graph, 327) == UINT64_C(4294967296) && word(&graph, 328) == 0 &&
-          word(&graph, 329) == 0 && word(&graph, 330) == UINT64_C(4294967296) &&
-          word(&graph, 331) == 0 && word(&graph, 332) == 0);
-    for (size_t i = 333; i < 340; ++i)
+    CHECK(word(&graph, 339) == UINT64_C(4294967296) && word(&graph, 340) == 0 &&
+          word(&graph, 341) == 0 && word(&graph, 342) == UINT64_C(4294967296) &&
+          word(&graph, 343) == 0 && word(&graph, 344) == 0);
+    for (size_t i = 345; i < 352; ++i)
     {
         CHECK(word(&graph, i) == 0);
     }
-    CHECK(word(&graph, 340) == 4 && word(&graph, 341) == 0);
+    CHECK(word(&graph, 352) == 4 && word(&graph, 353) == 0);
     /* No paint of its own, no corner and no stroke by edge, no wrap (a group's or a use's), no
      * arrangement, no corners past the first and nothing from a style:
      * forty-five zero words. */
-    for (size_t i = 342; i < 387; ++i)
+    for (size_t i = 354; i < 399; ++i)
     {
         CHECK(word(&graph, i) == 0);
     }
-    CHECK(word(&graph, 387) == 0 && word(&graph, 388) == 0 && word(&graph, 389) == 0 &&
-          word(&graph, 390) == 0 && word(&graph, 391) == LITRYN_PUBLISHING_LAYER_FRAME &&
-          word(&graph, 392) == 0 && word(&graph, 393) == 0 && word(&graph, 394) == UINT64_MAX);
+    CHECK(word(&graph, 399) == 0 && word(&graph, 400) == 0 && word(&graph, 401) == 0 &&
+          word(&graph, 402) == 0 && word(&graph, 403) == LITRYN_PUBLISHING_LAYER_FRAME &&
+          word(&graph, 404) == 0 && word(&graph, 405) == 0 && word(&graph, 406) == UINT64_MAX);
     const size_t live = memory.live_count;
     for (size_t limit = 0; limit < c.length; ++limit)
     {

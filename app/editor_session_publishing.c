@@ -55,19 +55,26 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
          c->kind != LITRYN_EDITOR_FLOW_SET && c->kind != LITRYN_EDITOR_FRAME_FIT &&
          c->kind != LITRYN_EDITOR_LABEL_RENAME && c->kind != LITRYN_EDITOR_FIGURE_SET &&
          c->kind != LITRYN_EDITOR_DOCUMENT_IDENTITY && c->kind != LITRYN_EDITOR_PAGE_NUMBERING &&
-         c->kind != LITRYN_EDITOR_MARGIN_TEXT && c->kind != LITRYN_EDITOR_COUNTER_STYLE &&
-         c->kind != LITRYN_EDITOR_GRAPHIC_PAINT && c->kind != LITRYN_EDITOR_GRAPHIC_LINE &&
-         c->kind != LITRYN_EDITOR_BOX_EDIT && c->kind != LITRYN_EDITOR_DECORATION_FIELD &&
-         c->kind != LITRYN_EDITOR_VALUE_SET && c->kind != LITRYN_EDITOR_VALUE_FIX &&
-         c->kind != LITRYN_EDITOR_FONT_ADD && c->kind != LITRYN_EDITOR_USE_INPUT &&
-         c->kind != LITRYN_EDITOR_USE_PLACE && c->kind != LITRYN_EDITOR_FREE_MOVE &&
-         c->kind != LITRYN_EDITOR_TEXT_OBJECT_SET && c->kind != LITRYN_EDITOR_TEXT_OBJECT_MOVE &&
+         c->kind != LITRYN_EDITOR_MARGIN_TEXT && c->kind != LITRYN_EDITOR_MARGIN_TYPED &&
+         c->kind != LITRYN_EDITOR_COUNTER_STYLE && c->kind != LITRYN_EDITOR_GRAPHIC_PAINT &&
+         c->kind != LITRYN_EDITOR_GRAPHIC_LINE && c->kind != LITRYN_EDITOR_BOX_EDIT &&
+         c->kind != LITRYN_EDITOR_DECORATION_FIELD && c->kind != LITRYN_EDITOR_VALUE_SET &&
+         c->kind != LITRYN_EDITOR_VALUE_FIX && c->kind != LITRYN_EDITOR_FONT_ADD &&
+         c->kind != LITRYN_EDITOR_USE_INPUT && c->kind != LITRYN_EDITOR_USE_PLACE &&
+         c->kind != LITRYN_EDITOR_FREE_MOVE && c->kind != LITRYN_EDITOR_TEXT_OBJECT_SET &&
+         c->kind != LITRYN_EDITOR_TEXT_OBJECT_MOVE && c->kind != LITRYN_EDITOR_TEXT_OBJECT_DELETE &&
          c->kind != LITRYN_EDITOR_PARAGRAPH_FIELDS && c->kind != LITRYN_EDITOR_STYLE_COMPOSITION &&
          c->length))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     if (c->kind == LITRYN_EDITOR_REPLACE_DOCUMENT && c->from > LITRYN_ERROR_REVISION_MISMATCH)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (c->taking && c->kind != LITRYN_EDITOR_TEXT_OBJECT_DELETE &&
+        (c->kind != LITRYN_EDITOR_VISUAL_EDIT || c->length || c->formats ||
+         c->action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -116,13 +123,15 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
         if (!c->format_visual || c->furniture_field > LITRYN_LIVE_PARAGRAPH_NO_STYLE ||
             (set ? c->frame_fields < 1 || c->frame_fields > 8 : c->frame_fields) ||
             (c->frame_fields >= 7 && (c->frame_columns || !c->length)) ||
-            (c->frame_fields == 3 ? c->frame_columns > 9 || (c->length && !c->text) ||
-                                        (c->length && memchr(c->text, 0, c->length))
+            (c->frame_fields == 3
+                 ? c->frame_columns >= litryn_editor_session_paragraph_options(3) ||
+                       (c->length && !c->text) || (c->length && memchr(c->text, 0, c->length))
              /* A `protrusion-amounts` list's entries are words and bytes, NULs among them. */
              : c->frame_fields == 8 ? !c->text
              : c->frame_fields >= 4
-                 ? c->frame_columns > (c->frame_fields == 6 ? 4u : 3u) || (c->length && !c->text) ||
-                       (c->length && memchr(c->text, 0, c->length))
+                 ? (c->frame_fields <= 6 &&
+                    c->frame_columns >= litryn_editor_session_paragraph_options(c->frame_fields)) ||
+                       (c->length && !c->text) || (c->length && memchr(c->text, 0, c->length))
                  : c->length != 0) ||
             (c->frame_fields == 1 && (c->property.length && !c->property.text)) ||
             named != (c->style[0] != 0))
@@ -211,8 +220,45 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    const litryn_u64 fields[] = {c->sequence,
+                                 c->revision,
+                                 (litryn_u64)c->kind,
+                                 c->count,
+                                 c->target.epoch,
+                                 c->target.generation,
+                                 c->target.revision,
+                                 c->target.attempt,
+                                 c->target.publication,
+                                 c->target.evaluation,
+                                 c->target.resources,
+                                 c->target.target,
+                                 c->target.anchor,
+                                 c->target.focus,
+                                 (litryn_u64)c->action,
+                                 c->length,
+                                 c->format_visual,
+                                 c->from,
+                                 c->to,
+                                 (litryn_u64)c->wrapper,
+                                 (litryn_u64)c->wrapper_state,
+                                 (litryn_u64)c->paragraph_kind,
+                                 c->level,
+                                 c->snapshot,
+                                 c->saved,
+                                 c->composition_field,
+                                 c->composition_value,
+                                 (litryn_u64)c->composition_amount,
+                                 c->compact_source,
+                                 c->typing,
+                                 c->formats,
+                                 c->taking,
+                                 c->source_places,
+                                 c->places[0][0],
+                                 c->places[0][1],
+                                 c->places[1][0],
+                                 c->places[1][1]};
     size_t size =
-        256 +
+        sizeof(fields) +
         (c->kind == LITRYN_EDITOR_FRAME_GEOMETRY ? 8 + 48 * LITRYN_PUBLISHING_FRAME_LENGTHS : 0);
     if (fielded)
     {
@@ -230,7 +276,7 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
     {
         size += 32;
     }
-    if (c->kind == LITRYN_EDITOR_MARGIN_TEXT)
+    if (c->kind == LITRYN_EDITOR_MARGIN_TEXT || c->kind == LITRYN_EDITOR_MARGIN_TYPED)
     {
         size += 16;
     }
@@ -346,42 +392,6 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
     {
         r = litryn_vector_reserve(&v, size);
     }
-    const litryn_u64 fields[] = {c->sequence,
-                                 c->revision,
-                                 (litryn_u64)c->kind,
-                                 c->count,
-                                 c->target.epoch,
-                                 c->target.generation,
-                                 c->target.revision,
-                                 c->target.attempt,
-                                 c->target.publication,
-                                 c->target.evaluation,
-                                 c->target.resources,
-                                 c->target.target,
-                                 c->target.anchor,
-                                 c->target.focus,
-                                 (litryn_u64)c->action,
-                                 c->length,
-                                 c->format_visual,
-                                 c->from,
-                                 c->to,
-                                 (litryn_u64)c->wrapper,
-                                 (litryn_u64)c->wrapper_state,
-                                 (litryn_u64)c->paragraph_kind,
-                                 c->level,
-                                 c->snapshot,
-                                 c->saved,
-                                 c->composition_field,
-                                 c->composition_value,
-                                 (litryn_u64)c->composition_amount,
-                                 c->compact_source,
-                                 c->typing,
-                                 c->formats,
-                                 c->source_places,
-                                 c->places[0][0],
-                                 c->places[0][1],
-                                 c->places[1][0],
-                                 c->places[1][1]};
     for (size_t i = 0; r == LITRYN_OK && i < sizeof(fields) / sizeof(fields[0]); ++i)
     {
         r = number(&v, fields[i]);
@@ -569,6 +579,11 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
     {
         r = number(&v, c->furniture_field);
         r = r == LITRYN_OK ? number(&v, c->composition_value) : r;
+    }
+    if (r == LITRYN_OK && c->kind == LITRYN_EDITOR_MARGIN_TYPED)
+    {
+        r = number(&v, c->furniture_field);
+        r = r == LITRYN_OK ? number(&v, c->from) : r;
     }
     if (r == LITRYN_OK && c->kind == LITRYN_EDITOR_DECORATION_FIELD)
     {

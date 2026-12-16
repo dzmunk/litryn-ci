@@ -76,6 +76,8 @@ typedef enum litryn_editor_command_kind
                                       * slot's litryn_publishing_margin_kind in two bits, slot 0
                                       * lowest; text the slots' texts, a NUL after each but the
                                       * last. */
+    LITRYN_EDITOR_MARGIN_TYPED,      /* furniture_field 0 header, 1 footer; from the page; text
+                                      * the UTF-8 typed there, where it shows none or nothing. */
     LITRYN_EDITOR_COUNTER_STYLE,     /* furniture_field 1 heading, 2 figure, 3 numbered list;
                                       * frame_columns the level; text the numbering. */
     LITRYN_EDITOR_GRAPHIC_PAINT,     /* style: the graphic; text the colour's name. */
@@ -124,6 +126,10 @@ typedef enum litryn_editor_command_kind
      * story's figures; target the position, a collapsed visual target of the current publication;
      * text the story's id. One source edit. */
     LITRYN_EDITOR_TEXT_OBJECT_MOVE,
+    /* An object written in a story's text, a \\figure included, deleted: from its index among its
+     * story's figures; text the story's id; `taking` when the last key chose it standing apart
+     * (litryn_live_taken). One source edit. */
+    LITRYN_EDITOR_TEXT_OBJECT_DELETE,
     /* Every paragraph a selection touches made a heading of `level` (1 to 6), or all of them one
      * list or one quote (`paragraph_kind`, litryn_live_paragraph_kind_apply); a selection as
      * SET_FORMAT's. One source edit. */
@@ -154,6 +160,10 @@ typedef struct litryn_editor_command
     /* A VISUAL_EDIT's text at a caret: the marks turned on or off from those it would have there, a
      * set of `1u << litryn_authored_wrapper_kind` (litryn_live_typing_style). */
     unsigned formats;
+    /* A VISUAL_EDIT deleting the selection the last key made over a call standing apart, or a
+     * TEXT_OBJECT_DELETE of the object it chose, nothing done since: it takes what that key chose
+     * (litryn_live_take_selected, litryn_live_taken). */
+    bool taking;
     bool format_visual;
     bool compact_source; /* Spelling of newly generated declarations only. */
     bool reveal_component;

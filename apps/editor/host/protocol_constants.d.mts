@@ -15,7 +15,16 @@ export const TREE_ACTIONS: readonly ["move","group","ungroup","rename","translat
 export const TREE_FIELDS: readonly ["position","rotation","scale","origin","clip","mask","opacity","matrix","box","fit","content-align","blend","shadow","glow","feather","wrap","wrap-gap","wrap-side","skew","arrange","columns","rows","gap"];
 export const IMAGE_OPERATIONS: readonly ["create","update","fit-once","crop","fit"];
 export const LAYER_KINDS: readonly ["group","frame","graphic","image","region","item","instance"];
+export const DIRECTIONS: readonly [null,"ltr","rtl"];
+export const COMPOSERS: readonly ["paragraph","line"];
+export const WRAPPERS: readonly ["strong","emphasis","strike","superscript","subscript","underline"];
 export const COMPOSITION_FIELDS: readonly ["align","hyphenate","word-spacing","word-spacing.min","word-spacing.desired","word-spacing.max","glyph-scaling","glyph-scaling.min","glyph-scaling.desired","glyph-scaling.max","letter-spacing","letter-spacing.min","letter-spacing.desired","letter-spacing.max","protrusion","scoring","scoring.line-penalty","scoring.auto-hyphen-penalty","direction","composer","protrusion-amounts"];
 export const TEXT_PROPERTIES: readonly ["font-family","font-size","language","font-weight","italic","underline","overline","color","caps","figures","figure-spacing","ligatures","discretionary-ligatures","kerning","fractions","ordinals","swash","stylistic-sets","tracking","math-font","strike","overprint","text-stroke","baseline-shift","horizontal-scale","vertical-scale","slant","font-width","features"];
 export const PARAGRAPH_FIELDS: readonly ["leading","space-before","space-after","break-before","keep-with-next","orphans","widows","start-indent","tab-size","tab-stops","drop-cap","drop-cap-letters","drop-cap-style","first-indent","end-indent","split","split-gutter","span","first-line-style","baseline-grid-align","marker","marker-gap","hyphenate-min-word","hyphenate-before","hyphenate-after","hyphenate-limit","hyphenate-capitalized","hyphenate-zone","keep-together","indent-after","balance-lines","hyphenate-across"];
 export const BOX_PROPERTIES: readonly ["fill","stroke","corner","inset","box-width"];
+export const ALIGNMENTS: readonly ["start","justify","center","end","center-justify","full-justify","end-justify","outside","inside"];
+export const BREAKS: readonly ["none","column","frame","page","left","right"];
+export const HYPHENATE_ACROSS: readonly ["true","false","spread"];
+export const RANGES: { readonly [K in "word-spacing"|"glyph-scaling"|"letter-spacing"]: { readonly unit: number; readonly desired: number; readonly lowest: number; readonly highest: number } };
+export const PAPERS: readonly (readonly ["a3"|"a4"|"a5"|"a6"|"b5"|"letter"|"legal"|"tabloid", string, string])[];
+export const PARAGRAPH_OPTIONS: {readonly box:readonly ["fill","corner","inset","box-width","stroke","stroke-width","rule-top","rule-top-width","rule-bottom","rule-bottom-width","inset-top","inset-right","inset-bottom","inset-left"];readonly list:readonly ["marker","marker-gap","numbering","label-style"];readonly counted:readonly ["numbering","start","style","label-style"];readonly counter:readonly ["numbering","reset-at","mark-style","label-style","label-separator"]};

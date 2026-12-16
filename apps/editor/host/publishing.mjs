@@ -14,6 +14,7 @@ import {
     ARRANGES,
     LINE_HEADS,
     NUMBERING_STYLES,
+    BREAKS,
 } from './protocol_constants.mjs';
 
 // The most columns a frame, a paginate, a span or a split holds: any count an unsigned 32-bit
@@ -253,8 +254,10 @@ export function decodePublishing(bytes, sourceLength) {
         if ((sequence !== null && written) || (inherits && !written)) invalid();
         // Its side, then what a break made of it: opened by a `break-before` page
         // break, or a blank page a side break (a generated page) or a spread (no flow) inserted;
-        // bit 16 a page of a spread, bit 17 its first.
-        const sided = bounded(at + 64, 0x302ff),
+        // bit 16 a page of a spread, bit 17 its first; bits 24 to 27 and 28 to 31 the header and
+        // the footer it shows: the level writing it (document, the paginate it is written in, its
+        // owner) and its slot, zero where none writes one.
+        const sided = bounded(at + 64, 0xff0302ff),
             side = [null, 'left', 'right'][sided & 0xff],
             opening = [null, 'opened', 'blank'][(sided >> 8) & 0xff],
             spread = sided & 0x20000 ? 'first' : sided & 0x10000 ? 'next' : null;
@@ -262,9 +265,17 @@ export function decodePublishing(bytes, sourceLength) {
             (sided & 0xff) > 2 ||
             ((sided >> 8) & 0xff) > 2 ||
             (sided & 0x30000) === 0x20000 ||
-            (opening === 'opened' && sequence === null)
+            (opening === 'opened' && sequence === null) ||
+            sided & 0xfc0000
         )
             invalid();
+        const shown = (v) =>
+            v
+                ? {
+                      level: ['document', 'paginate', 'owner'][Math.floor((v - 1) / 5)],
+                      slot: (v - 1) % 5,
+                  }
+                : null;
         // Its producer's numbering as written (LANGUAGE §7): a style, or a format of a prefix and
         // a style, and start: (zero for none).
         const written_style = bounded(at + 112, 15),
@@ -290,6 +301,7 @@ export function decodePublishing(bytes, sourceLength) {
             height: quantity(at + 24),
             bleed: [72, 128, 152, 176].map((k) => quantity(at + k)),
             slug: [200, 224, 248, 272].map((k) => quantity(at + k)),
+            margins: [296, 320, 344, 368].map((k) => quantity(at + k)),
             flow: sequence,
             occurrence,
             written: written ? written - 1 : null,
@@ -297,6 +309,7 @@ export function decodePublishing(bytes, sourceLength) {
             side,
             opening,
             spread,
+            shows: { header: shown((sided >>> 24) & 0xf), footer: shown(sided >>> 28) },
             label,
             numbering,
             start: bounded(at + 120, 4294967295) || null,
@@ -448,7 +461,7 @@ export function decodePublishing(bytes, sourceLength) {
                 ? { numerator: '0', denominator: '1', negative: false, relative: true }
                 : quantity(at + 16 + field * 24),
         );
-        const transition = bounded(at + 88, 5);
+        const transition = bounded(at + 88, BREAKS.length - 1);
         const keepWithNext = bounded(at + 96, 2 ** 32 - 1);
         const orphans = bounded(at + 104, 8);
         const widows = bounded(at + 112, 8);
@@ -470,7 +483,7 @@ export function decodePublishing(bytes, sourceLength) {
             paragraph: {
                 specified,
                 lengths,
-                breakBefore: ['none', 'column', 'frame', 'page', 'left', 'right'][transition],
+                breakBefore: BREAKS[transition],
                 keepWithNext,
                 orphans,
                 widows,
@@ -518,6 +531,17 @@ export function decodePublishing(bytes, sourceLength) {
             paint: bounded(at + 112, 0xffffffff),
         });
     }
+    // A paint as a field shows it: none, one not written as a name, or a built-in or shared name.
+    const nodePaint = (at) => {
+        const n = bounded(at, 1 + BUILT_IN_PAINTS.length + values);
+        return n === 0
+            ? { kind: 'none' }
+            : n === 1
+              ? { kind: 'written' }
+              : n < 2 + BUILT_IN_PAINTS.length
+                ? { kind: 'named', name: BUILT_IN_PAINTS[n - 2] }
+                : { kind: 'named', value: n - 2 - BUILT_IN_PAINTS.length };
+    };
     // A drawn shape's stroke (LANGUAGE §5): whether it paints, how it is written (none, a
     // paint, a record, a line's name or by edge), its width, and its parts' words; its dash as
     // the editor's presets name it, `custom` for any other pattern.
@@ -534,10 +558,17 @@ export function decodePublishing(bytes, sourceLength) {
         if (parts >> 48n || width.numerator === '0' || (line && !painted && form === 'none'))
             invalid();
         const heads = LINE_HEADS;
+        // Its paint and colour (a line's are the shape's own, `fill` and `rgb`), and whether the
+        // shape writes that paint and the width, or they are the default line's or a style's.
+        const said = bounded(at + 272, 0x7ffffff);
         const stroke = {
             painted,
             form,
             width,
+            paint: nodePaint(at + 264),
+            rgb: [(said >> 16) & 255, (said >> 8) & 255, said & 255],
+            paintWritten: !!(said & (line ? 1 << 24 : 1 << 25)),
+            widthWritten: !!(said & (1 << 26)),
             cap: part(0, ['butt', 'round', 'square']),
             join: part(1, ['miter', 'round', 'bevel']),
             position: part(2, ['center', 'inside', 'outside']),
@@ -545,7 +576,8 @@ export function decodePublishing(bytes, sourceLength) {
             end: part(4, heads),
             dash: part(5, ['solid', 'dashed', 'dotted', 'custom']),
         };
-        if (line && stroke.position !== 'center') invalid();
+        if (line && (stroke.position !== 'center' || stroke.paint.kind !== 'none')) invalid();
+        if (!line && painted !== (stroke.paint.kind !== 'none')) invalid();
         return stroke;
     };
     // Print colour (LANGUAGE §5): which paints overprint, its fill's ink space (a line's
@@ -634,6 +666,9 @@ export function decodePublishing(bytes, sourceLength) {
             rgb: Array.from({ length: 3 }, (_, j) => bounded(at + 136 + 8 * j, 255)),
             paint: bounded(at + 160, 0xffffffff),
             node: index(at + 168, nodes),
+            // What `rgb` holds, a fill or a line's stroke, and whether the shape writes it.
+            fill: nodePaint(at + 256),
+            fillWritten: !!(bounded(at + 272, 0x7ffffff) & (1 << 24)),
             stroke: graphicStroke(at, line),
             ...graphicInk(at),
         });
@@ -707,16 +742,6 @@ export function decodePublishing(bytes, sourceLength) {
             },
         });
     }
-    const nodePaint = (at) => {
-        const n = bounded(at, 1 + BUILT_IN_PAINTS.length + values);
-        return n === 0
-            ? { kind: 'none' }
-            : n === 1
-              ? { kind: 'written' }
-              : n < 2 + BUILT_IN_PAINTS.length
-                ? { kind: 'named', name: BUILT_IN_PAINTS[n - 2] }
-                : { kind: 'named', value: n - 2 - BUILT_IN_PAINTS.length };
-    };
     // A box's stroke by edge (LANGUAGE §12), top, right, bottom and left: how each edge is
     // written, its paint, and its width when it paints; null when its stroke is not by edge.
     const nodeEdges = (at) => {
@@ -745,10 +770,11 @@ export function decodePublishing(bytes, sourceLength) {
         )
             invalid();
         // Its four corners, top-left at 608 and the others from 832, when a
-        // corner is written; at 904 what it takes from its object style.
+        // corner is written; at 904 each part it takes from its object style: its fill, its
+        // stroke's paint and width, each edge's paint, each edge's width, each corner.
         const styled = word(at + 904);
         if (
-            styled > 7n ||
+            styled >= 1n << 15n ||
             (corner === 'none' && bytes.subarray(at + 832, at + 904).some((n) => n !== 0))
         )
             invalid();
@@ -764,10 +790,13 @@ export function decodePublishing(bytes, sourceLength) {
             corner,
             radius: radii ? radii[0] : null,
             radii,
-            styled: {
+            fromStyle: {
                 fill: (styled & 1n) !== 0n,
-                stroke: (styled & 2n) !== 0n,
-                corner: (styled & 4n) !== 0n,
+                paint: (styled & 2n) !== 0n,
+                width: (styled & 4n) !== 0n,
+                edgePaint: [0, 1, 2, 3].map((k) => ((styled >> BigInt(3 + k)) & 1n) !== 0n),
+                edgeWidth: [0, 1, 2, 3].map((k) => ((styled >> BigInt(7 + k)) & 1n) !== 0n),
+                corners: [0, 1, 2, 3].map((k) => ((styled >> BigInt(11 + k)) & 1n) !== 0n),
             },
             edges,
         };

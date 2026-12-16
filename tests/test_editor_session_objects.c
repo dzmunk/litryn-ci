@@ -189,7 +189,8 @@ static bool captions_follow_their_figures(void)
 /* Anchored objects (LANGUAGE §5): a sized group written in text, anchored above and aligned,
  * stands on its own lines and moves with its text. Typing before it, enough to push it onto the
  * next page and back, equals a cold compile each time; its line has no caret; Backspace at the
- * paragraph after it takes it whole, and deletion in that paragraph works. */
+ * paragraph after it selects it, a second key takes it whole, and deletion in that paragraph works.
+ */
 static bool anchored_objects_follow_edits(void)
 {
 #define AO_HEAD \
@@ -242,9 +243,33 @@ static bool anchored_objects_follow_edits(void)
     /* "Lead." 0-4, "One." 5-8, "Two." 9-12, "Three." 13-18, "Four." 19-23, "After it." 24 on:
      * the object's line takes no logical byte and no stop. */
     bool committed;
-    /* Backspace there takes the object whole, the text moving up (EDITING "The general
-     * edit"); Undo brings it back. */
-    CHECK(caret_delete(session, 24, false, 0, false, 40, &committed) && committed &&
+    /* The first Backspace selects the group without touching the source. Only a
+     * second key on that selection takes it with the gap. */
+    litryn_live_edit_target caret;
+    CHECK(caret_at(session, 24, &caret));
+    litryn_editor_command key = {.sequence = 39,
+                                 .revision = caret.revision,
+                                 .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                 .target = caret,
+                                 .action = LITRYN_LIVE_EDIT_DELETE_BACKWARD};
+    litryn_editor_receipt chosen, taken;
+    CHECK(litryn_editor_session_execute(session, &key, &chosen) == LITRYN_OK);
+    CHECK(chosen.status == LITRYN_OK && chosen.has_selection && !chosen.update.committed &&
+          !chosen.reveal.epoch && bytes_are(session, source));
+    CHECK(chosen.selection_from == (size_t)(strstr(source, "\\group") - source) &&
+          chosen.selection_to == (size_t)(strstr(source, "\n\nAfter") - source) + 1);
+    /* With no text stops on the group's line the page chooses the sole object
+     * listed for s in this publication. */
+    key = (litryn_editor_command){.sequence = 40,
+                                  .revision = caret.revision,
+                                  .kind = LITRYN_EDITOR_TEXT_OBJECT_DELETE,
+                                  .target = {.publication = caret.publication},
+                                  .from = 0,
+                                  .text = (const unsigned char *)"s",
+                                  .length = 1,
+                                  .taking = true};
+    CHECK(litryn_editor_session_execute(session, &key, &taken) == LITRYN_OK &&
+          taken.status == LITRYN_OK && taken.update.committed &&
           bytes_are(session, AO_HEAD "Lead.\n\nOne.\n\nTwo.\n\nThree.\n\nFour.\n\nAfter it.}\n"));
     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
           report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
@@ -260,7 +285,7 @@ static bool anchored_objects_follow_edits(void)
 #undef AO_HEAD
 #undef AO_TAIL
     puts("PASS anchored objects follow their text, equal to cold; no caret on them, Backspace "
-         "after one taking it whole");
+         "selects the group and the next key takes it whole");
     return true;
 }
 
