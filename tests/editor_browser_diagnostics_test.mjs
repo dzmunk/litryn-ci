@@ -276,3 +276,17 @@ assert.equal(dragAttempts, 2, 'No automatic retry or later gesture after transpo
 console.log(
     'PASS Chrome drag: explicit origin move, held-button transfer, exact release, unchanged failure',
 );
+
+const { stillScroll } = await import('./editor_browser_driver.mjs');
+// Firefox can deliver a wheel before the compositor moves the view. A quiet
+// starting position cannot count, nor can the first step of a moving scroll.
+const positions = [5500, 5500, 5500, 4000, 3999, 3999, 3999];
+assert.equal(
+    await stillScroll(
+        async () => positions.shift(),
+        (at) => at < 5000,
+    ),
+    3999,
+);
+assert.equal(positions.length, 0);
+console.log('PASS wheel scroll moves before two quiet polls count');

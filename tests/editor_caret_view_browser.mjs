@@ -149,11 +149,15 @@ try {
         const wheelAt = await b.evaluate(
             `(()=>{const r=${frame}.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`,
         );
-        const still = await view();
-        await b.wheel(wheelAt.x, wheelAt.y, 1500);
-        await b.wait(async () => (await view()).scroll > still.scroll + 500);
-        // The scroll settles; then nothing moves it.
-        const settled = await stillScroll(async () => (await view()).scroll);
+        const scrollAway = async (delta = 1500) => {
+            const from = (await view()).scroll;
+            await b.wheel(wheelAt.x, wheelAt.y, delta);
+            return stillScroll(
+                async () => (await view()).scroll,
+                (now) => (now - from) * Math.sign(delta) > 500,
+            );
+        };
+        const settled = await scrollAway();
         await pause(1500);
         v = await view();
         assert.equal(v.scroll, settled, `${stage}: the view stays where the wheel put it`);
@@ -250,12 +254,6 @@ try {
             await ready();
             return kept;
         };
-        const scrollAway = async () => {
-            const from = (await view()).scroll;
-            await b.wheel(wheelAt.x, wheelAt.y, 1500);
-            await b.wait(async () => (await view()).scroll > from + 500);
-            return stillScroll(async () => (await view()).scroll);
-        };
         stage = 'typed, then scrolled away, before the page with the caret lands';
         await key('Home', [ctrl], 'Ctrl+Home');
         let put = await late(() => b.type('Y'), scrollAway);
@@ -278,8 +276,7 @@ try {
         await b.key('c', [ctrl]);
         await pause(500);
         await key('End', [ctrl], 'Ctrl+End');
-        await b.wheel(wheelAt.x, wheelAt.y, -1500);
-        await stillScroll(async () => (await view()).scroll);
+        await scrollAway(-1500);
         assert(!inside(await view()), `${stage}: the caret is out of the view`);
         const unpasted = (await bytes()).length;
         await late(() => b.key('v', [ctrl]));
@@ -421,7 +418,8 @@ try {
                     () => b.type('U'),
                     async () => {
                         const was = await width();
-                        await b.key('=', [ctrl]);
+                        await b.reveal(hook('menu.zoom-in'));
+                        await b.clickElement(hook('menu.zoom-in'));
                         await b.wait(async () => (await width()) !== was);
                     },
                 );
@@ -469,10 +467,7 @@ try {
         await b.wait(() => b.evaluate('window.__held>0'));
         await ready();
         assert.equal((await view()).top, null, `${stage}: the caret is not drawn yet`);
-        const top0 = (await view()).scroll;
-        await b.wheel(wheelAt.x, wheelAt.y, 1500);
-        await b.wait(async () => (await view()).scroll > top0 + 500);
-        put = await stillScroll(async () => (await view()).scroll);
+        put = await scrollAway();
         await b.evaluate('window.__hold=false');
         await b.wait(async () => (await view()).top !== null);
         await pause(500);

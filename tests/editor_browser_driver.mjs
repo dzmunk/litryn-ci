@@ -1366,18 +1366,19 @@ export const examplesShown = (browser) =>
         browser.evaluate(`document.querySelector(${jsHook('examples.dialog')})?.open===true`),
     );
 
-/** The scroll `read` gives once it has settled: two quiet polls in a row, three reads 100 ms apart
- * the same. A wheel the driver turns has been heard by the page by then (`heardWheel`). */
-export async function stillScroll(read) {
+/** Two quiet polls in a row at an accepted position. The page hearing the wheel
+ * (heardWheel) can precede its first scroll by several frames. */
+export async function stillScroll(read, accepted = () => true) {
     let at = await read(),
         quiet = 0;
-    for (let i = 0; i < 20 && quiet < 2; ++i) {
+    for (let i = 0; i < 20; ++i) {
         await pause(100);
         const now = await read();
-        quiet = now === at ? quiet + 1 : 0;
+        quiet = now === at && accepted(now) ? quiet + 1 : 0;
+        if (quiet === 2) return now;
         at = now;
     }
-    return at;
+    throw Error(`Scroll did not settle at an accepted position (last ${at})`);
 }
 
 // Gallery order is presentation, not fixture identity. Deliver a real gesture to
