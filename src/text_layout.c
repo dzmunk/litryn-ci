@@ -107,12 +107,58 @@ static litryn_result hyphenation_off(void *user, const litryn_hyphenation_provid
 
 #endif
 
+/* A paragraph whose aligned edge can affect fitting takes its page sides
+ * from the last placement, by line start in that paragraph. Only changes
+ * from the preceding line's side need to be recorded. */
+typedef struct optical_edge
+{
+    size_t paragraph, start;
+    bool left;
+} optical_edge;
+
+typedef struct optical_pages
+{
+    litryn_vector changes;
+    unsigned pass;
+    bool retry;
+} optical_pages;
+
+static bool spine_fitting(const litryn_composition_spec *p)
+{
+    return p->protrusion && (p->placement == LITRYN_COMPOSITION_PLACE_INSIDE ||
+                             p->placement == LITRYN_COMPOSITION_PLACE_OUTSIDE);
+}
+
+/* Find the last change at or before this candidate start. The first
+ * composition assumes a right page wherever the side is unknown. */
+static bool optical_left(const optical_pages *pages, size_t paragraph, size_t start)
+{
+    const optical_edge *edges = pages->changes.data;
+    size_t low = 0;
+    size_t high = pages->changes.length;
+    while (low < high)
+    {
+        const size_t mid = low + (high - low) / 2;
+        if (edges[mid].paragraph < paragraph ||
+            (edges[mid].paragraph == paragraph && edges[mid].start <= start))
+        {
+            low = mid + 1;
+        }
+        else
+        {
+            high = mid;
+        }
+    }
+    return low && edges[low - 1].paragraph == paragraph && edges[low - 1].left;
+}
+
 /* Immutable per-operation resolution. Native callbacks consume the exact
  * paragraph policy; they never infer paragraph identity from a font/style key. */
 typedef struct composition_context
 {
     litryn_text_itemization_view items;
     const litryn_composition_spec *defaults;
+    const optical_pages *optical;
     /* With drop caps (LANGUAGE §4), the shaping: a cap's letters take no glyph scaling,
      * letter spacing or protrusion, so its next lines stand exactly after it. */
     bool caps;
@@ -241,7 +287,21 @@ static bool justifies_last(const litryn_composition_spec *p)
 static unsigned char line_placement(const composition_context *c, const litryn_composition_spec *p,
                                     size_t pi)
 {
-    return p ? (unsigned char)litryn_composition_line_placement(p, right_to_left(c, pi)) : 0;
+    if (!p)
+    {
+        return 0;
+    }
+    const bool rtl = right_to_left(c, pi);
+    if ((c->optical || !p->protrusion) && (p->placement == LITRYN_COMPOSITION_PLACE_INSIDE ||
+                                           p->placement == LITRYN_COMPOSITION_PLACE_OUTSIDE))
+    {
+        /* Encode the edge on a right page. Lines in one paragraph can land on both sides. */
+        const bool right = p->placement == LITRYN_COMPOSITION_PLACE_OUTSIDE;
+        return (unsigned char)(LITRYN_GLYPH_PLACEMENT_BY_SIDE |
+                               (right != rtl ? LITRYN_COMPOSITION_PLACE_END
+                                             : LITRYN_COMPOSITION_PLACE_START));
+    }
+    return (unsigned char)litryn_composition_line_placement(p, rtl);
 }
 
 /* The `protrusion-amounts` table a digest names, from whichever store holds it; false for one
@@ -436,9 +496,17 @@ static litryn_result scoped_fitting(void *user, const litryn_optical_fitting_req
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_result s = litryn_prose_fitting(&margins, q, out);
     const litryn_line_compose_view *v = q->composition;
     const litryn_line_compose_line *line = &v->lines[q->line];
+    litryn_result s = litryn_prose_fitting(&margins, q, out);
+    const composition_context *context = user;
+    if (s == LITRYN_OK && context->optical && spine_fitting(p) &&
+        optical_left(context->optical, line->paragraph, line->logical_start))
+    {
+        out->placement = out->placement == LITRYN_OPTICAL_FITTING_START
+                             ? LITRYN_OPTICAL_FITTING_END
+                             : LITRYN_OPTICAL_FITTING_START;
+    }
     if (beside_cap(user, line->paragraph, q->line_in_paragraph))
     {
         *(right_to_left(user, line->paragraph) ? &out->right : &out->left) = 0;
@@ -626,6 +694,13 @@ static litryn_result scoped_fitting_intrinsic(void *user, const litryn_fitting_i
         return LITRYN_OK;
     }
     const composition_context *c = user;
+    /* An edge-only certificate has no candidate line start. If this
+     * paragraph can change sides, measure the complete candidate. */
+    if (c->optical && c->optical->changes.length && spine_fitting(p))
+    {
+        *out = (litryn_fitting_intrinsic_certificate){0};
+        return LITRYN_OK;
+    }
     litryn_prose_margins margins;
     if (!margins_of(c, p, q->paragraph, &margins))
     {
@@ -2181,6 +2256,10 @@ static litryn_result frame_setup(frame_composition *f, const litryn_linebreak_re
     litryn_typesetting_view shaped;
     FRAME_TRY(litryn_publishing_get(input->publishing, &model));
     FRAME_TRY(litryn_typesetting_get(shape, &shaped));
+    if (f->context->optical)
+    {
+        f->storage = f->context->optical->changes.capacity * sizeof(optical_edge);
+    }
     if (model.page_count > q->limits.pages)
     {
         return LITRYN_ERROR_LIMIT;
@@ -2345,7 +2424,9 @@ static litryn_result frame_setup(frame_composition *f, const litryn_linebreak_re
     if ((input->anchor_count != 0) != (input->anchors != NULL) ||
         (input->anchor_count && input->anchor_count != f->paragraphs) ||
         (input->nudge_count != 0) != (input->nudges != NULL) ||
-        (input->nudge_count && input->nudge_count != f->paragraphs))
+        (input->nudge_count && input->nudge_count != f->paragraphs) ||
+        (input->side_count != 0) != (input->side_offsets != NULL) ||
+        (input->side_count && input->side_count != f->paragraphs))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -4397,6 +4478,7 @@ static void geometry_frames(litryn_glyph_geometry_request *g, const litryn_text_
     g->cell_edges = q->frames ? q->frames->cell_edges : NULL;
     g->anchors = q->frames && q->frames->anchor_count ? q->frames->anchors : NULL;
     g->nudges = q->frames && q->frames->nudge_count ? q->frames->nudges : NULL;
+    g->side_offsets = q->frames && q->frames->side_count ? q->frames->side_offsets : NULL;
 }
 
 struct litryn_text_layout_continuation
@@ -4852,8 +4934,131 @@ litryn_result litryn_text_layout(litryn_allocator a, const litryn_text_layout_re
     return s == LITRYN_OK ? kept_appended(q, stood, placed, out) : s;
 }
 
+#ifdef LITRYN_TEXT_OPTIMIZER
+/* The flow and composition have the same line order, including notes.
+ * Refit only when a chosen line stood on the other side. The last pass
+ * keeps its breaks and reports the first affected paragraph. */
+static litryn_result optical_placement(optical_pages *pages, const frame_composition *frames,
+                                       const litryn_line_compose_view *lines,
+                                       const litryn_publishing_flow_view *flow,
+                                       litryn_text_layout_report *report)
+{
+    const composition_context *context = frames->context;
+    if (flow->line_count != lines->line_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    size_t count = 0;
+    optical_edge previous = {0};
+    for (size_t i = 0; i < flow->line_count; ++i)
+    {
+        const size_t column = flow->lines[i].column;
+        const litryn_line_compose_line *line = &lines->lines[i];
+        if (column == SIZE_MAX)
+        {
+            continue;
+        }
+        const litryn_composition_spec *policy = paragraph_policy(context, line->paragraph);
+        if (!policy || column >= flow->column_count)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        if (!spine_fitting(policy))
+        {
+            continue;
+        }
+        const bool left = flow->columns[column].box.side == LITRYN_PUBLISHING_SIDE_LEFT;
+        if (left != (previous.paragraph == line->paragraph && previous.left))
+        {
+            ++count;
+            previous = (optical_edge){line->paragraph, line->logical_start, left};
+        }
+        if (!pages->retry && left != optical_left(pages, line->paragraph, line->logical_start))
+        {
+            if (pages->pass == 4)
+            {
+                const litryn_text_paragraph *p = &context->items.paragraphs[line->paragraph];
+                report->unsettled_alignment = text_origin(&context->items, p->logical_start,
+                                                          p->logical_start + p->logical_length);
+                return LITRYN_OK;
+            }
+            pages->retry = true;
+        }
+    }
+    if (!pages->retry)
+    {
+        return LITRYN_OK;
+    }
+    /* The old map is part of this pass's frame storage. Charge any new allocation
+     * alongside it, and reserve exactly the number of changes we will write. */
+    if (count > pages->changes.capacity)
+    {
+        const size_t limit = frames->request->limits.storage_bytes;
+        if (frames->storage > limit || count > (limit - frames->storage) / sizeof(optical_edge))
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        const litryn_result s = litryn_vector_reserve_exact(&pages->changes, count);
+        if (s != LITRYN_OK)
+        {
+            return s;
+        }
+    }
+    litryn_vector_clear(&pages->changes);
+    previous = (optical_edge){0};
+    for (size_t i = 0; i < flow->line_count; ++i)
+    {
+        const size_t column = flow->lines[i].column;
+        const litryn_line_compose_line *line = &lines->lines[i];
+        if (column == SIZE_MAX || !spine_fitting(paragraph_policy(context, line->paragraph)))
+        {
+            continue;
+        }
+        const bool left = flow->columns[column].box.side == LITRYN_PUBLISHING_SIDE_LEFT;
+        if (left != (previous.paragraph == line->paragraph && previous.left))
+        {
+            previous = (optical_edge){line->paragraph, line->logical_start, left};
+            const litryn_result s = litryn_vector_append(&pages->changes, &previous, 1);
+            if (s != LITRYN_OK)
+            {
+                return s;
+            }
+        }
+    }
+    return LITRYN_OK;
+}
+#endif
+
+static litryn_result layout_pass(litryn_allocator a, const litryn_text_layout_request *q,
+                                 litryn_text_layout_report *out, optical_pages *optical);
+
 static litryn_result text_layout(litryn_allocator a, const litryn_text_layout_request *q,
                                  litryn_text_layout_report *out)
+{
+    optical_pages optical = {.pass = 1};
+    const size_t stood = q->stand_ins ? q->stand_ins->length : 0;
+    const size_t placed = q->placements ? q->placements->length : 0;
+    litryn_result s = layout_pass(a, q, out, &optical);
+    while (s == LITRYN_OK && optical.retry)
+    {
+        if (q->stand_ins)
+        {
+            q->stand_ins->length = stood;
+        }
+        if (q->placements)
+        {
+            q->placements->length = placed;
+        }
+        ++optical.pass;
+        optical.retry = false;
+        s = layout_pass(a, q, out, &optical);
+    }
+    litryn_vector_destroy(&optical.changes);
+    return s;
+}
+
+static litryn_result layout_pass(litryn_allocator a, const litryn_text_layout_request *q,
+                                 litryn_text_layout_report *out, optical_pages *optical)
 {
     litryn_text_layout_request effective;
     if (q->page)
@@ -5045,6 +5250,52 @@ static litryn_result text_layout(litryn_allocator a, const litryn_text_layout_re
             return LITRYN_OK;
         }
 #endif
+    }
+    /* Only a bound thread with this particular optical policy depends on
+     * the page map. Its provisional breaks have no ordinary plan key. */
+    if (q->frames && policy.protrusion)
+    {
+        for (size_t i = 0; i < items.paragraph_count; ++i)
+        {
+            if (!spine_fitting(paragraph_policy(&context, i)))
+            {
+                continue;
+            }
+            litryn_publishing_view model;
+            s = litryn_publishing_get(q->frames->publishing, &model);
+            if (s != LITRYN_OK)
+            {
+                return s;
+            }
+            if (litryn_publishing_alignment_side(&model, q->frames->story) ==
+                LITRYN_PUBLISHING_SIDE_NONE)
+            {
+                if (optical->pass == 1)
+                {
+                    s = litryn_vector_init(&optical->changes, a, sizeof(optical_edge),
+                                           _Alignof(optical_edge));
+                    if (s != LITRYN_OK)
+                    {
+                        return s;
+                    }
+                }
+                context.optical = optical;
+                if (q->hold)
+                {
+                    r.placement_stopped = true;
+                    *out = r;
+                    return LITRYN_OK;
+                }
+                effective = *q;
+                effective.reuse = NULL;
+                effective.previous = NULL;
+                effective.signature_source = NULL;
+                effective.local_edit = false;
+                effective.keep_continuation = false;
+                q = &effective;
+            }
+            break;
+        }
     }
     /* A hyphenate limit and zone (LANGUAGE §6) are a paragraph's own search settings, and so are
      * balanced lines and a hyphen kept from a column's end. */
@@ -6280,6 +6531,14 @@ shaping:
         if (r.refusal)
         {
             goto cleanup;
+        }
+        if (context.optical)
+        {
+            RUN(optical_placement(optical, &frames, &composed_view, &view, &r));
+            if (optical->retry)
+            {
+                goto cleanup;
+            }
         }
         r.overset = view.overset;
         r.placed_lines = view.placed_lines;

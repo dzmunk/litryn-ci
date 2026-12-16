@@ -302,7 +302,7 @@ static const struct
     {3424u, "matrix: is a list of six numbers, [a, b, c, d, e, f], the last two lengths: write all six", LITRYN_PROBLEM_CLASS_OPTION},
     {3430u, "this \\command declaration is not of its form: a name, then inputs, subject, takes, returns or value, and its Lua in braces or a value:, as its section shows", LITRYN_PROBLEM_CLASS_DECLARATION},
     {3431u, "a header or footer is text in braces, none, or a record of them by page: header: {Draft}, or header: (first: none, rest: {Draft}); the keys are first, left, right and rest, with first: on \\document and \\paginate alone, and left: and right: in a document with a binding", LITRYN_PROBLEM_CLASS_OPTION},
-    {3432u, "align: outside and inside are not implemented in running text, or for a figure, table, equation or object standing in it, which is set at its default: use them in a header, a footer or an artwork's text, or write start, center or end", LITRYN_PROBLEM_CLASS_OPTION},
+    {3432u, "a numbered equation needs the page side before composition for this alignment: use start or center", LITRYN_PROBLEM_CLASS_OPTION},
     {3433u, "date: is a year, month and day written \"YYYY-MM-DD\", a real day: \\document(date: \"2026-12-14\")", LITRYN_PROBLEM_CLASS_OPTION},
     {3600u, "a numbering format takes {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*} for this counter, {1} to {6} for the heading numbers and {tab} for a tab, and {{ or }} writes a brace: write one of these", LITRYN_PROBLEM_CLASS_OPTION},
     {3601u, "a list's numbering format takes {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*} for this counter, {1} to {6} for the heading numbers, {p} for the parent item's label and {tab} for a tab, and {{ or }} writes a brace: write one of these", LITRYN_PROBLEM_CLASS_OPTION},
@@ -327,6 +327,7 @@ static const struct
     {4066u, "this text's words could not be found, because its script's word list (Thai, Lao, Khmer or Burmese) could not be had, so it breaks only at its spaces until it can: the list is asked for again when the editor is back online", LITRYN_PROBLEM_CLASS_NONE},
     {4067u, "this Han text's language names no region, so it is set in the Simplified Chinese face by default: give it a language (ja, ko, zh-Hans, zh-Hant or zh-HK) so its characters take their region's forms", LITRYN_PROBLEM_CLASS_NONE},
     {4068u, "this editor has been updated: save, then reload to continue with the new version", LITRYN_PROBLEM_CLASS_NONE},
+    {4069u, "this paragraph changed page sides as its punctuation was fitted: the fourth composition is shown. Change its alignment or turn off protrusion", LITRYN_PROBLEM_CLASS_NONE},
     {4600u, "this formats nothing, since nothing is written in its braces: remove it", LITRYN_PROBLEM_CLASS_NONE},
     {4601u, "this figure has no picture: add a picture or keep the figure as a draft", LITRYN_PROBLEM_CLASS_NONE},
 };

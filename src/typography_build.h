@@ -67,23 +67,6 @@ struct litryn_typography_result
     litryn_vector gradients;           /* litryn_gradient, text colours' and lines', distinct. */
 };
 
-/* With an anchored object's `align` (shape.object_place): an anchored visual, no \\figure. Equal to
- * LITRYN_TEXT_OBJECT_ANCHORED, which its paragraph record carries. */
-#define LITRYN_TYPOGRAPHY_OBJECT_ANCHORED 4u
-/* With an object at the top or bottom of its column (`anchor: top`, `bottom`, LANGUAGE §5):
- * equal to LITRYN_TEXT_OBJECT_TOP and LITRYN_TEXT_OBJECT_BOTTOM. */
-#define LITRYN_TYPOGRAPHY_OBJECT_TOP 8u
-#define LITRYN_TYPOGRAPHY_OBJECT_BOTTOM 16u
-/* In a page margin beside its anchor line (`anchor: outside`, `inside`): equal to
- * LITRYN_TEXT_OBJECT_OUTSIDE and LITRYN_TEXT_OBJECT_INSIDE. */
-#define LITRYN_TYPOGRAPHY_OBJECT_OUTSIDE 32u
-#define LITRYN_TYPOGRAPHY_OBJECT_INSIDE 64u
-#define LITRYN_TYPOGRAPHY_OBJECT_MARGIN 96u
-/* Free beside its anchor line (`anchor: free`): equal to LITRYN_TEXT_OBJECT_FREE. */
-#define LITRYN_TYPOGRAPHY_OBJECT_FREE 128u
-/* Standing beside its anchor line, taking no room there: a margin note or a free object. */
-#define LITRYN_TYPOGRAPHY_OBJECT_BESIDE 224u
-
 /* A cell spanning rows below its own while its table is read: its columns and the row its span
  * ends before (rows counted from zero). */
 typedef struct litryn_table_spanned
@@ -247,10 +230,10 @@ typedef struct litryn_typography_shape
      * (0 to 8, 4 the centre) and `clip: bounds`. */
     unsigned char object_fit, object_align;
     bool object_clip;
-    /* An anchored object's `align` in its column (LANGUAGE §5): 0 start, 1 center, 2 end, with
-     * LITRYN_TYPOGRAPHY_OBJECT_ANCHORED for an anchored visual and LITRYN_TYPOGRAPHY_OBJECT_TOP or
-     * _BOTTOM at its column's top or bottom. */
-    unsigned char object_place;
+    /* An anchored object's `align` in its column (LANGUAGE §5): 0 start, 1 center, 2 end, 3
+     * outside, 4 inside, with LITRYN_TYPOGRAPHY_OBJECT_ANCHORED for an anchored visual and
+     * LITRYN_TYPOGRAPHY_OBJECT_TOP or _BOTTOM at its column's top or bottom. */
+    unsigned short object_place;
     /* An anchored object's `span` (LANGUAGE §5): 0 none, 2 or more columns, or
      * LITRYN_PUBLISHING_SPAN_ALL. */
     unsigned object_span;

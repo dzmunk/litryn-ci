@@ -443,6 +443,26 @@ static size_t signature_start(const litryn_text_display_view *d, size_t page)
     return page ? d->signature_ends[page - 1] : 0;
 }
 
+/* Find the first exact page with these bytes, or its empty slot. In particular a
+ * running story paints only its own page. Indexing all its identical empty pages
+ * separately would make quadratic work for every copy of the story. */
+static size_t page_slot(const litryn_text_display_signer *g, const litryn_text_display_view *o,
+                        const unsigned char *bytes, size_t n)
+{
+    size_t k = (size_t)signature_hash(bytes, n) & (g->slots - 1);
+    while (g->table[k])
+    {
+        const size_t i = g->table[k] - 1;
+        const size_t at = signature_start(o, i);
+        if (o->signature_ends[i] - at == n && !memcmp(o->signatures + at, bytes, n))
+        {
+            break;
+        }
+        k = (k + 1) & (g->slots - 1);
+    }
+    return k;
+}
+
 static size_t line_signature_start(const litryn_text_display_view *d, size_t line)
 {
     return line ? d->line_signature_ends[line - 1] : 0;
@@ -551,12 +571,11 @@ litryn_result litryn_text_display_signer_create(litryn_allocator a,
             {
                 continue;
             }
-            size_t k = (size_t)signature_hash(o->signatures + at, n) & (g->slots - 1);
-            while (g->table[k])
+            const size_t k = page_slot(g, o, o->signatures + at, n);
+            if (!g->table[k])
             {
-                k = (k + 1) & (g->slots - 1);
+                g->table[k] = i + 1;
             }
-            g->table[k] = i + 1;
         }
         if (s != LITRYN_OK)
         {
@@ -911,20 +930,15 @@ litryn_result litryn_text_display_sign_page(void *user, size_t page,
         }
         return LITRYN_OK;
     }
-    for (size_t k = (size_t)signature_hash(g->bytes + start, n) & (g->slots - 1); g->table[k];
-         k = (k + 1) & (g->slots - 1))
+    const size_t k = page_slot(g, o, g->bytes + start, n);
+    if (g->table[k])
     {
         const size_t i = g->table[k] - 1;
-        const size_t at = signature_start(o, i);
-        if (o->signature_ends[i] - at == n && !memcmp(o->signatures + at, g->bytes + start, n))
-        {
-            g->matches[page] = i;
-            ++g->matched;
-            g->taken += local;
-            *previous_page = i;
-            *previous_lines = o->lines + o->pages[i].first_line;
-            break;
-        }
+        g->matches[page] = i;
+        ++g->matched;
+        g->taken += local;
+        *previous_page = i;
+        *previous_lines = o->lines + o->pages[i].first_line;
     }
     return LITRYN_OK;
 }

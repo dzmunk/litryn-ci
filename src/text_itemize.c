@@ -1528,7 +1528,7 @@ static bool unindented(const builder *b, size_t context)
         const litryn_text_paragraph *p = &paragraphs[k];
         /* A marker belongs to the paragraph after it; an anchored object stands aside. */
         bool passed =
-            p->list_marker || (p->object && (p->object_place & LITRYN_TEXT_OBJECT_ANCHORED));
+            p->list_marker || (p->object && (p->object_place & LITRYN_TYPOGRAPHY_OBJECT_ANCHORED));
         /* Each context's parent comes before it: the walk meets at their nearest common one. */
         size_t before = p->context, at = context;
         while (before != at)
@@ -2486,7 +2486,7 @@ litryn_result litryn_text_flow_object(builder *b, litryn_flow_owner identity,
     p->object_fit = (unsigned char)fit;
     p->object_align = (unsigned char)align;
     p->object_clip = clip;
-    p->object_place = (unsigned char)place;
+    p->object_place = (unsigned short)place;
     /* Its `x` and `y` nudge, none when NULL. */
     p->object_nudged = nudge != NULL;
     if (nudge)

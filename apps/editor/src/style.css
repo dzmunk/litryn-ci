@@ -501,41 +501,6 @@ body[data-workspace='write'] #publishing-tools {
     display: none;
 }
 
-#relationships h3 {
-    font-size: var(--fs-sm);
-    margin: var(--s-4) 0 var(--s-2);
-}
-#relationships ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-}
-#relationships li {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--s-2);
-    margin-bottom: var(--s-2);
-}
-#relationships li input {
-    flex: 1 1 8rem;
-    min-width: 0;
-    font-family: var(--font-mono);
-}
-#relationship-prompt {
-    border-left: 3px solid var(--c-warn);
-    padding-left: var(--s-4);
-}
-
-.swatch-chip {
-    display: inline-block;
-    width: 0.9em;
-    height: 0.9em;
-    margin-inline-end: var(--s-2);
-    vertical-align: -0.1em;
-    border: 1px solid currentColor;
-}
-
 /* A short window (or a high zoom) has no height for one column of canvas tools: they wrap
    into two columns, so every tool stays reachable without scrolling. */
 @media (max-height: 600px) {

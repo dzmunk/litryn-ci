@@ -13,7 +13,7 @@
 }
 
 \style(folio-end, align: end)
-\style(chapter, for: \heading(level: 1), break-before: right, space-before: 30mm)
+\style(chapter, for: \heading(level: 1), break-before: right, space-before: 30mm, align: outside)
 
 \paginate(book, decorations: (first: [])){
 \heading{Sides}
@@ -50,9 +50,18 @@ Inside and outside are not left and right. On a right page the inside edge is th
 
 The folios stand at the outer corner of each page: the left pages and the right pages name different artworks in the decorations, each placed for its own side.
 
-A bound book has sides. Page one is a right page, the next a left, and so on, and the spine runs between the two pages of every spread. The margins of this book are written for that: twenty-two millimetres at the spine, fourteen at the outer edge.
+\block(break-before: page, align: outside, protrusion: true){Measuring the margins.}
 
-Inside and outside are not left and right. On a right page the inside edge is the left one; on a left page it is the right one. The text area moves with them, so every spread is symmetrical about its spine.
+The table stands at the outer edge. The black rule marks the inner edge. Both follow the page if an edit moves them to the other side of a spread.
 
-The folios stand at the outer corner of each page: the left pages and the right pages name different artworks in the decorations, each placed for its own side.
+\table(width: 55mm, align: outside, header-rows: 1){
+  \row{Edge | Margin}
+  \row{Inside | 22 mm}
+  \row{Outside | 14 mm}
+}
+
+\figure(align: inside, numbering: none){
+  \rectangle(width: 18mm, height: 1pt, fill: black)
+  \caption{At the spine}
+}
 }

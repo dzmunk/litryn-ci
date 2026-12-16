@@ -15,8 +15,6 @@ const choices = <T extends string | null>(
         name === null ? [] : [{ value: String(i), label: labels[name as Exclude<T, null>] }],
     );
 
-// The page-relative words take a known side (LANGUAGE §6, #inside-outside). Running
-// paragraphs do not admit them yet. The numbers stay those of the complete engine table.
 export const ALIGNMENT_CHOICES = choices(ALIGNMENTS, {
     start: 'Start',
     justify: 'Justify',
@@ -27,7 +25,7 @@ export const ALIGNMENT_CHOICES = choices(ALIGNMENTS, {
     'end-justify': 'Justify, last line at the end',
     outside: 'Outside',
     inside: 'Inside',
-}).filter(({ value }) => !['outside', 'inside'].includes(ALIGNMENTS[Number(value)]!));
+});
 /** `direction`'s written values; from its text is the default, never written (LANGUAGE §6). */
 export const DIRECTION_CHOICES = choices(DIRECTIONS, {
     ltr: 'Left to right',
@@ -145,6 +143,7 @@ export const STYLE_SHORTCUTS = [
 const values = (list: readonly Choice[]) => list.map((choice) => choice.value);
 const CHOICES: Record<string, readonly string[]> = {
     align: values(ALIGNMENT_CHOICES),
+    composer: values(COMPOSER_CHOICES),
     hyphenate: ['0', '1'],
     protrusion: ['0', '1'],
     direction: values(DIRECTION_CHOICES),

@@ -17,11 +17,12 @@ import {
     type CompositionFacts,
     type CompositionField,
     compositionFacts,
+    editableComposition,
     sameComposition,
 } from './composition_facts';
 import { type Commit, committer, type Marked, refusal, showValue } from './field_commit';
 import type { ReleaseLanguage } from '../../edits/languages';
-import { ALIGNMENT_CHOICES } from '../../edits/typography_units';
+import { ALIGNMENT_CHOICES, COMPOSER_CHOICES } from '../../edits/typography_units';
 import { languageList } from './language_list';
 import { amountsField } from './protrusion_amounts';
 
@@ -160,6 +161,11 @@ function createFields(
     type Choice = { label: string; test: string; choices: { value: string; label: string }[] };
     const choice = (name: CompositionField, options: Choice) =>
         add(name, (onChange) => selectField({ ...options, onChange }));
+    const composer = choice('composer', {
+        label: 'Composer',
+        test: 'typography.composer',
+        choices: COMPOSER_CHOICES,
+    });
     const align = choice('align', {
         label: 'Alignment',
         test: 'typography.alignment',
@@ -171,7 +177,7 @@ function createFields(
         test: 'typography.hyphenation',
         choices: HYPHENATION,
     });
-    return { bound, add, choice, align, language, hyphenate };
+    return { bound, add, choice, align, language, hyphenate, composer };
 }
 
 /** The hyphen penalty's slider: a low penalty spaces better, a high one hyphenates less (100 is
@@ -291,9 +297,8 @@ function show(
     const { refused, availability } = view.lines;
     refused.textContent = facts?.refused ?? '';
     refused.hidden = !facts?.refused;
-    const editable = !!facts && !facts.refused;
     for (const { name, field } of view.bound) {
-        field.setDisabled(!editable || (name === 'language' && facts!.languageLocked));
+        field.setDisabled(!editableComposition(facts, name));
         const value = facts?.values[name] ?? '';
         if (field.value !== undefined) showValue(field as KitTextField, value);
         else if (!typingIn(field.control)) field.control.value = value;
@@ -351,6 +356,7 @@ export function createCompositionProperties(ui: UiContext): CompositionPropertie
     section.body.append(
         lines.refused,
         fields.align.element,
+        fields.composer.element,
         fields.language.element,
         fields.hyphenate.element,
         ...ranges.rows,

@@ -3787,6 +3787,12 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
                         .origin = laid->regional_origins[i]};
                 }
             }
+            if (laid->unsettled_alignment.length && report->warning_count < 16)
+            {
+                report->warnings[report->warning_count++] = (litryn_publishing_warning){
+                    .kind = LITRYN_PUBLISHING_WARNING_ALIGNMENT_UNSETTLED,
+                    .origin = laid->unsettled_alignment};
+            }
             /* Paragraphs set with lines beyond their tolerance, at each first such line. */
             for (size_t i = 0; i < laid->tolerance_origin_count && report->warning_count < 16; ++i)
             {

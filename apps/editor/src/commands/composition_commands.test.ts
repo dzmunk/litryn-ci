@@ -121,8 +121,8 @@ test('a value is checked as the field spells it, before the session', () => {
     // Every alignment a list offers is one the engine numbers, and none past them.
     for (const { value } of ALIGNMENT_CHOICES)
         assert.deepEqual(compositionValue('align', value), { value: Number(value) });
-    assert.equal(ALIGNMENT_CHOICES.length, 7);
-    assert.equal(typeof compositionValue('align', '7'), 'string');
+    assert.equal(ALIGNMENT_CHOICES.length, 9);
+    assert.equal(typeof compositionValue('align', '9'), 'string');
     assert.deepEqual(compositionValue('direction', '2'), { value: 2 });
     assert.equal(typeof compositionValue('direction', '0'), 'string', 'from its text is unwritten');
     assert.deepEqual(compositionValue('scoring.line-penalty', '1000000'), { value: 1000000 });

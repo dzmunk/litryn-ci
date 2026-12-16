@@ -18,8 +18,6 @@ enum
     /* A displayed equation's: its maths centred on half the measure, its number ending at the
      * end. */
     LITRYN_TAB_LIST_EQUATION,
-    /* An equation set at the end: its maths ending at the measure, then its number's stop. */
-    LITRYN_TAB_LIST_EQUATION_END,
     LITRYN_TAB_LIST_BUILT_IN
 };
 

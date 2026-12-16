@@ -21,6 +21,8 @@ export const GLYPHS: Record<string, string> = {
     alJustify: '<path d="M2.5 3.5h11M2.5 6.5h11M2.5 9.5h11M2.5 12.5h6"/>',
     alCJustify: '<path d="M2.5 3.5h11M2.5 6.5h11M2.5 9.5h11M5 12.5h6"/>',
     alEJustify: '<path d="M2.5 3.5h11M2.5 6.5h11M2.5 9.5h11M7.5 12.5h6"/>',
+    alOutside: '<path d="M8 2v12M1.5 4h4M1.5 8h2.5M1.5 12h4M10.5 4h4M12 8h2.5M10.5 12h4"/>',
+    alInside: '<path d="M8 2v12M1.5 4h4M3 8h2.5M1.5 12h4M10.5 4h4M10.5 8H13M10.5 12h4"/>',
     alFull: '<path d="M2.5 3.5h11M2.5 6.5h11M2.5 9.5h11M2.5 12.5h11"/>',
     bullets:
         '<circle cx="3.4" cy="4" r=".9" fill="currentColor"/><circle cx="3.4" cy="8" r=".9" fill="currentColor"/><circle cx="3.4" cy="12" r=".9" fill="currentColor"/><path d="M6.5 4h7M6.5 8h7M6.5 12h7"/>',

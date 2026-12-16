@@ -17,7 +17,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import { chooseValue, clickExample, withEditorBrowser } from './editor_browser_driver.mjs';
+import {
+    chooseValue,
+    clickExample,
+    compositionReady,
+    withEditorBrowser,
+} from './editor_browser_driver.mjs';
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
 import { fieldControl, hook, jsFieldControl, jsHook } from './editor_hooks.mjs';
 
@@ -169,6 +174,16 @@ try {
             await until(example);
             await shape((last, summary) => even(last) && summary.length === 3);
             console.log(`PASS ${stage}`);
+
+            stage = 'Document Settings changes the default composer in one edit';
+            const defaultComposer = fieldControl('typography.composer');
+            await compositionReady(b, defaultComposer);
+            const beforeComposer = (await state()).cursor;
+            await chooseValue(b, defaultComposer, '1');
+            await until(example.replace('\\document(', '\\document(composer: line, '));
+            assert.equal((await state()).cursor, beforeComposer + 1);
+            await click(hook('edit.undo'));
+            await until(example);
 
             stage = 'Properties clears Balance the last page on the paginate';
             const opened = (await state()).cursor;

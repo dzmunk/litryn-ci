@@ -743,6 +743,28 @@ static litryn_result table_edge(const litryn_native_table_grid *g, unsigned k,
     return litryn_native_table_walk_edges(g, k, NULL, out);
 }
 
+/* Only paragraphs whose position depends on the eventual page need this array.
+ * Allocate once for the whole flow so that frames can borrow it until layout ends. */
+static litryn_result side_offset(litryn_allocator a, litryn_text_layout_frames *frames,
+                                 litryn_glyph_side_offset **offsets, size_t count, size_t index,
+                                 litryn_glyph_side_offset offset)
+{
+    if (!*offsets)
+    {
+        if (count > SIZE_MAX / sizeof(**offsets))
+        {
+            return LITRYN_ERROR_OVERFLOW;
+        }
+        const size_t bytes = count * sizeof(**offsets);
+        TRY(litryn_allocate(a, bytes, _Alignof(litryn_glyph_side_offset), (void **)offsets));
+        memset(*offsets, 0, bytes);
+        frames->side_count = count;
+        frames->side_offsets = *offsets;
+    }
+    (*offsets)[index] = offset;
+    return LITRYN_OK;
+}
+
 /* One paragraph's place in a table, or none (table NULL): its table, row and cell, its
  * cell's edges from the column's left, its insets (top, right, bottom, left) and alignment. */
 typedef struct table_place
@@ -750,7 +772,7 @@ typedef struct table_place
     const litryn_table *table;
     const litryn_table_part *row, *cell;
     size_t table_index, row_part, ordinal;
-    litryn_layout_unit left, right, inset[4], measure;
+    litryn_layout_unit left, right, inset[4], measure, side_offset;
     unsigned char align;
     bool fits;
 } table_place;
@@ -807,6 +829,7 @@ static litryn_result table_place_of(const litryn_text_itemization_view *iv, size
                          .row_part = place.row,
                          .ordinal = place.ordinal,
                          .left = grid.left + start,
+                         .side_offset = grid.side_offset,
                          .right = grid.left + end,
                          .align = cell ? cell->vertical_align : 0,
                          .measure = measure,
@@ -1133,7 +1156,8 @@ static bool in_column(const litryn_line_box *line, const litryn_line_box *column
  * column's top, below the objects with a wrap there before it (each its bottom gap apart);
  * `bottom`: at its column's foot, above those there before it. Neither reads its anchor line's
  * place, which its own wrap may move. */
-static litryn_result stand_place(const litryn_text_display_view *display,
+static litryn_result stand_place(const litryn_publishing *publishing,
+                                 const litryn_text_display_view *display,
                                  const litryn_text_itemization_view *items, size_t line,
                                  const litryn_text_paragraph *q, litryn_vector *reaches,
                                  litryn_native_figure *figure)
@@ -1151,7 +1175,18 @@ static litryn_result stand_place(const litryn_text_display_view *display,
     TRY(litryn_layout_from_length(q->object_height, &height));
     TRY(wrap_gap_edge(&q->object_wrap, 0, &above));
     TRY(wrap_gap_edge(&q->object_wrap, 2, &below));
-    const unsigned align = q->object_place & 3u;
+    unsigned align = q->object_place & LITRYN_TYPOGRAPHY_ALIGN_MASK;
+    if (align >= LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE)
+    {
+        litryn_publishing_view model;
+        TRY(litryn_publishing_get(publishing, &model));
+        if (column.page >= model.page_count)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        const bool left = model.pages[column.page].side == LITRYN_PUBLISHING_SIDE_LEFT;
+        align = (align == LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE) != left ? 2 : 0;
+    }
     litryn_layout_unit x = column.left;
     if (align && width < column.right - column.left)
     {
@@ -1159,7 +1194,7 @@ static litryn_result stand_place(const litryn_text_display_view *display,
                         : column.right - column.left - width;
     }
     litryn_layout_unit y = column.top + above;
-    if (q->object_place & (LITRYN_TEXT_OBJECT_TOP | LITRYN_TEXT_OBJECT_BOTTOM))
+    if (q->object_place & (LITRYN_TYPOGRAPHY_OBJECT_TOP | LITRYN_TYPOGRAPHY_OBJECT_BOTTOM))
     {
         column_reach *r = reaches->data;
         size_t at = 0;
@@ -1179,7 +1214,7 @@ static litryn_result stand_place(const litryn_text_display_view *display,
             TRY(litryn_vector_append(reaches, &fresh, 1));
             r = reaches->data;
         }
-        if (q->object_place & LITRYN_TEXT_OBJECT_TOP)
+        if (q->object_place & LITRYN_TYPOGRAPHY_OBJECT_TOP)
         {
             y = r[at].top_reach;
             r[at].top_reach = y + height + below;
@@ -1286,7 +1321,7 @@ static litryn_result collect_figures(litryn_allocator a, litryn_native_presentat
                 .fit = q->object_fit,
                 .align = q->object_align,
                 .clip = q->object_clip,
-                .anchored = (q->object_place & LITRYN_TEXT_OBJECT_ANCHORED) != 0};
+                .anchored = (q->object_place & LITRYN_TYPOGRAPHY_OBJECT_ANCHORED) != 0};
             memcpy(figure.digest, q->object_digest, sizeof(figure.digest));
             s = litryn_held_text_copy(&p->names, q->object_resource, &figure.resource);
             s = s == LITRYN_OK && q->object_nudged ? figure_nudge(q->object_nudge, figure.nudge)
@@ -1297,7 +1332,7 @@ static litryn_result collect_figures(litryn_allocator a, litryn_native_presentat
             {
                 if (paragraph + 1 < items.paragraph_count)
                 {
-                    s = stand_place(&display, &items, i, q, &columns, &figure);
+                    s = stand_place(publishing, &display, &items, i, q, &columns, &figure);
                 }
                 else
                 {
@@ -1862,7 +1897,6 @@ static litryn_result paint_table(litryn_native_presentation *p,
                                  litryn_vector *written)
 {
     const litryn_stop_table *from = litryn_typography_stop_lists(iv->typography);
-    const litryn_line_box column = placed_box(d, anchor);
     /* Resolved as layout resolved it: against the thread's narrowest column, or its span's, from
      * this column's left. */
     const litryn_vector *measure = &p->table_spans;
@@ -1878,13 +1912,9 @@ static litryn_result paint_table(litryn_native_presentation *p,
     const litryn_layout_unit left = grid.left;
     litryn_layout_unit right;
     TRY(table_edge(&grid, t->columns, &right));
-    /* Its `x` nudge (LANGUAGE §5); `rows` already stand moved by its `y` (collect_table). */
-    litryn_layout_unit nudge[2] = {0, 0};
-    if (t->nudged)
-    {
-        TRY(figure_nudge(t->nudge, nudge));
-    }
-    const litryn_layout_unit x0 = column.left + left + nudge[0];
+    /* The cell line includes the table's horizontal nudge and its page side.
+     * Its rows already include the vertical nudge (collect_table). */
+    const litryn_layout_unit x0 = d->line_boxes[anchor].left + left;
     const litryn_layout_unit x1 = x0 + right;
     const litryn_layout_unit whole[4] = {x0, rows[0].top, x1, rows[count - 1].bottom};
     TRY(table_part(p, from, anchor, &t->box, 1, whole));
@@ -2202,7 +2232,7 @@ static litryn_result collect_table(litryn_allocator a, litryn_native_presentatio
             {
                 continue;
             }
-            const litryn_line_box at = placed_box(d, lines[from[0].first][0]);
+            const litryn_line_box at = d->line_boxes[lines[from[0].first][0]];
             /* The band they stand in, read-only for a point there. */
             const litryn_inspection_band band = {
                 .line = side ? last : anchor,
@@ -2211,13 +2241,13 @@ static litryn_result collect_table(litryn_allocator a, litryn_native_presentatio
                                 : rows[r].top) +
                           nudge[1]};
             s = litryn_vector_append(&p->table_bands, &band, 1);
-            const litryn_native_table_repeat base = {.anchor = side ? last : anchor,
-                                                     .page = column.page,
-                                                     .inline_offset = column.left - at.left,
-                                                     .block_offset =
-                                                         side ? rows[e - 1].bottom - from[0].top
-                                                              : rows[r].top - header - from[0].top,
-                                                     .after = side != 0};
+            const litryn_native_table_repeat base = {
+                .anchor = side ? last : anchor,
+                .page = column.page,
+                .inline_offset = d->line_boxes[anchor].left - at.left,
+                .block_offset =
+                    side ? rows[e - 1].bottom - from[0].top : rows[r].top - header - from[0].top,
+                .after = side != 0};
             for (size_t i = from[0].first; s == LITRYN_OK && i < from[rows_count - 1].end; ++i)
             {
                 for (size_t l = lines[i][0]; s == LITRYN_OK && l <= lines[i][1]; ++l)
@@ -4833,9 +4863,10 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     litryn_vector frame_turns = {0};      /* Per paragraph: its cell's quarter turns. */
     litryn_vector frame_cell_edges = {0}; /* Per paragraph: its cell's content edges, two. */
     litryn_vector frame_anchors = {0};    /* Per paragraph: its column edge (LITRYN_TEXT_EDGE_*). */
-    litryn_vector frame_nudges = {0};     /* Per paragraph: a captioned figure's nudge, two. */
-    litryn_vector frame_spans = {0};      /* Per paragraph: the columns it spans (`span`). */
-    litryn_vector frame_grid = {0};       /* Per paragraph: on the baseline grid. */
+    litryn_glyph_side_offset *side_offsets = NULL;
+    litryn_vector frame_nudges = {0}; /* Per paragraph: a captioned figure's nudge, two. */
+    litryn_vector frame_spans = {0};  /* Per paragraph: the columns it spans (`span`). */
+    litryn_vector frame_grid = {0};   /* Per paragraph: on the baseline grid. */
     bool has_indents = false, has_insets = false, has_kept = false, has_lines = false,
          has_lanes = false, has_cells = false, has_spans = false, has_grid = false,
          has_roles = false, has_row_spans = false, has_anchors = false, has_turns = false,
@@ -5423,7 +5454,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             }
             /* An anchored object's `align` in its column (LANGUAGE §5): the left inset moves
              * its line, and so its paint, within the narrowest column's measure. */
-            const unsigned place = iv.paragraphs[i].object_place & 3u;
+            litryn_glyph_side_offset offset = {.table = here.side_offset};
+            const unsigned place = iv.paragraphs[i].object_place & LITRYN_TYPOGRAPHY_ALIGN_MASK;
             if (s == LITRYN_OK && iv.paragraphs[i].object && place)
             {
                 litryn_layout_unit width = 0;
@@ -5434,8 +5466,22 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                 const litryn_layout_unit column = span_measure(&p.table_spans, spanned);
                 if (s == LITRYN_OK && width < column)
                 {
-                    sides[3] += place == 1 ? (column - width) / 2 : column - width;
+                    const litryn_layout_unit room = column - width;
+                    if (place < LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE)
+                    {
+                        sides[3] += place == 1 ? room / 2 : room;
+                    }
+                    else
+                    {
+                        /* Its empty line breaks the same on either side. Move it
+                         * when the flow gives it a page, with its ink and tag. */
+                        offset.object = place == LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE ? room : -room;
+                    }
                 }
+            }
+            if (s == LITRYN_OK && (offset.object || offset.table))
+            {
+                s = side_offset(a, &frames, &side_offsets, iv.paragraph_count, i, offset);
             }
             /* A table's paragraphs span as it does (LANGUAGE §8): a cell's own other span stands
              * in set without it, at its text (problem 3086). */
@@ -7103,6 +7149,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     litryn_vector_destroy(&frame_cell_edges);
     litryn_vector_destroy(&frame_anchors);
     litryn_vector_destroy(&frame_nudges);
+    litryn_deallocate(a, side_offsets, frames.side_count * sizeof(*side_offsets),
+                      _Alignof(litryn_glyph_side_offset));
     litryn_vector_destroy(&frame_kept);
     litryn_vector_destroy(&frame_lines);
     litryn_vector_destroy(&frame_lanes);

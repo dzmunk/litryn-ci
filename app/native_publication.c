@@ -397,6 +397,10 @@ static litryn_result report_add(litryn_native_report *total, const litryn_native
     {
         a->regional_origins[a->regional_origin_count++] = b->regional_origins[i];
     }
+    if (!a->unsettled_alignment.length)
+    {
+        a->unsettled_alignment = b->unsettled_alignment;
+    }
     TRY(add_size(&a->tolerance_paragraphs, b->tolerance_paragraphs));
     for (size_t i = 0; i < b->tolerance_origin_count &&
                        a->tolerance_origin_count < LITRYN_COMPOSITION_DIAGNOSTIC_LINES;

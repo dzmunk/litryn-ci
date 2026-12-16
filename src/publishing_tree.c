@@ -2552,6 +2552,33 @@ bool litryn_publish_decoration_on(const litryn_publishing_node *row,
     return page->opening != LITRYN_PUBLISHING_PAGE_BLANK && ((row->on >> class_bit) & 1u);
 }
 
+litryn_publishing_side litryn_publishing_alignment_side(const litryn_publishing_view *v,
+                                                        size_t story)
+{
+    if (!v || story >= v->story_count)
+    {
+        return LITRYN_PUBLISHING_SIDE_NONE;
+    }
+    if (!v->page_count || v->pages[0].side == LITRYN_PUBLISHING_SIDE_NONE)
+    {
+        return LITRYN_PUBLISHING_SIDE_RIGHT;
+    }
+    const litryn_publishing_story *text = &v->stories[story];
+    if (text->instance)
+    {
+        return (litryn_publishing_side)v->pages[v->instances[text->instance - 1].page].side;
+    }
+    /* A paginate can grow even when the graph so far has a single page. A story
+     * confined to one frame cannot move to another page during composition. */
+    const size_t frame = text->first_frame;
+    if (!text->paginated && frame < v->frame_count && v->frames[frame].next == SIZE_MAX &&
+        v->frames[frame].page < v->page_count)
+    {
+        return (litryn_publishing_side)v->pages[v->frames[frame].page].side;
+    }
+    return LITRYN_PUBLISHING_SIDE_NONE;
+}
+
 unsigned litryn_publishing_margin_shown(const litryn_publishing_view *v, size_t page,
                                         unsigned field)
 {

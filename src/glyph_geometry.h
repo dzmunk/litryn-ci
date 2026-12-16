@@ -4,6 +4,19 @@
 
 /* Private immutable page-local Q31.32-inch geometry: +x right, +y down.
  * No drawing, clipping, ink bounds, resource tokens or policy callbacks. */
+enum
+{
+    LITRYN_GLYPH_PLACEMENT_BY_SIDE = 32
+};
+
+/* Room at the right of a block placed at the left. Positive moves the block on
+ * a right page (outside), negative on a left page (inside). A table moves the
+ * entire cell, independently of any object in it. */
+typedef struct litryn_glyph_side_offset
+{
+    litryn_layout_unit object, table;
+} litryn_glyph_side_offset;
+
 typedef struct litryn_glyph_geometry_line litryn_glyph_geometry_line;
 typedef struct litryn_glyph_geometry_page litryn_glyph_geometry_page;
 typedef struct litryn_glyph_geometry_view litryn_glyph_geometry_view;
@@ -52,8 +65,9 @@ typedef struct litryn_glyph_geometry_request
      * which its indent holds and which moves a right-to-left paragraph's lines. NULL: none. */
     const litryn_layout_unit *line_indents;
     /* Optional per-input-paragraph placement of unjustified lines in its two low bits: 0 start,
-     * 1 center, 2 end; above them, 1 + the placement of a paragraph's line when it is its only
-     * line (a caption's, LANGUAGE §8), zero for none. */
+     * 1 center, 2 end. Bits 2 to 4 hold 1 + the placement of a paragraph's only line
+     * (a caption's, LANGUAGE §8), also 3 outside and 4 inside; zero for none. BY_SIDE swaps start
+     * and end on a left page, except where that single-line override applies. */
     const unsigned char *placements;
     size_t placement_count;
     /* Optional per-input-paragraph drop caps (LANGUAGE §4, litryn_paragraph_flow.cap_lines),
@@ -93,6 +107,8 @@ typedef struct litryn_glyph_geometry_request
      * by the figure's `x` and `y`, LANGUAGE §5); its lines' blocks, baselines, origins, glyphs
      * and carets all move. NULL: none. */
     const litryn_layout_unit *nudges;
+    /* Optional per input paragraph, applied at placement before any authored nudge. */
+    const litryn_glyph_side_offset *side_offsets;
     litryn_glyph_geometry_reuse_fn reuse;           /* Optional. */
     litryn_glyph_geometry_line_reuse_fn reuse_line; /* Optional, with reuse. */
     void *reuse_user;
@@ -132,7 +148,7 @@ struct litryn_glyph_geometry_line
     bool right_to_left;
     /* How far right and down it stands from the place the flow gave it
      * (litryn_glyph_geometry_request.nudges), already in its origin, block and baseline: its
-     * place in its column is those less this. Zero unless nudged. */
+     * place in its column is those less this. Includes a table moved to the opposite edge. */
     litryn_layout_unit nudge[2];
 };
 

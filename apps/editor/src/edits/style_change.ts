@@ -158,10 +158,6 @@ function compositionChange(style: string, name: string, text: string): Change {
             value: entries.length ? entries : 0,
         };
     }
-    if (name === 'composer') {
-        if (text !== '0' && text !== '1') return say('edits.listed-value');
-        return { kind: 'style-composition', style, field, inherit: false, value: Number(text) };
-    }
     const checked = compositionValue(name, text);
     if (typeof checked === 'string') return checked;
     return { kind: 'style-composition', style, field, inherit: false, value: checked.value };

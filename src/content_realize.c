@@ -6,9 +6,6 @@
 #include <stdio.h>
 #include <string.h>
 
-_Static_assert(LITRYN_TYPOGRAPHY_OBJECT_ANCHORED == LITRYN_TEXT_OBJECT_ANCHORED,
-               "an anchored visual's flag passes unchanged into its paragraph record");
-
 typedef struct command_copy
 {
     litryn_content_command *value;
@@ -1001,8 +998,8 @@ static litryn_result enter(builder *b, frame *f)
         }
         const unsigned place = f->shape.object_place;
         bool in_line = false;
-        if (place &
-            (LITRYN_TEXT_OBJECT_OUTSIDE | LITRYN_TEXT_OBJECT_INSIDE | LITRYN_TEXT_OBJECT_FREE))
+        if (place & (LITRYN_TYPOGRAPHY_OBJECT_OUTSIDE | LITRYN_TYPOGRAPHY_OBJECT_INSIDE |
+                     LITRYN_TYPOGRAPHY_OBJECT_FREE))
         {
             TRY(litryn_text_flow_holds_text(&b->flow, &in_line));
         }
@@ -1027,9 +1024,9 @@ static litryn_result enter(builder *b, frame *f)
                 .clip = f->shape.object_clip,
                 .nudged = f->shape.object_nudged,
                 .nudge = {f->shape.object_nudge[0], f->shape.object_nudge[1]},
-                .margin = place & LITRYN_TEXT_OBJECT_OUTSIDE  ? LITRYN_TEXT_EDGE_OUTSIDE
-                          : place & LITRYN_TEXT_OBJECT_INSIDE ? LITRYN_TEXT_EDGE_INSIDE
-                                                              : LITRYN_TEXT_EDGE_FREE,
+                .margin = place & LITRYN_TYPOGRAPHY_OBJECT_OUTSIDE  ? LITRYN_TEXT_EDGE_OUTSIDE
+                          : place & LITRYN_TYPOGRAPHY_OBJECT_INSIDE ? LITRYN_TEXT_EDGE_INSIDE
+                                                                    : LITRYN_TEXT_EDGE_FREE,
                 .margin_origin = whole_origin,
                 .wrap = f->shape.object_wrap};
             object.resource = f->shape.object_resource;
@@ -1214,7 +1211,7 @@ static litryn_result mark_edges(builder *b)
             }
         }
         if (ps[i].object && ps[i].object_nudged &&
-            !(ps[i].object_place & LITRYN_TEXT_OBJECT_ANCHORED))
+            !(ps[i].object_place & LITRYN_TYPOGRAPHY_OBJECT_ANCHORED))
         {
             /* A figure's `x` and `y` move its caption's lines with its picture (LANGUAGE §5):
              * each paragraph of its caption, written before or after its picture, takes them. */
@@ -1235,20 +1232,22 @@ static litryn_result mark_edges(builder *b)
         const unsigned place = ps[i].object_place;
         /* One at its column's top or bottom with a wrap takes no room in its text: no block of
          * its lines moves there, its box stands there (LANGUAGE "Text wrap"). */
-        const bool wrapped = ps[i].object_wrap.kind != LITRYN_PUBLISHING_WRAP_NONE &&
-                             (place & (LITRYN_TEXT_OBJECT_TOP | LITRYN_TEXT_OBJECT_BOTTOM));
+        const bool wrapped =
+            ps[i].object_wrap.kind != LITRYN_PUBLISHING_WRAP_NONE &&
+            (place & (LITRYN_TYPOGRAPHY_OBJECT_TOP | LITRYN_TYPOGRAPHY_OBJECT_BOTTOM));
         if (!ps[i].object || wrapped ||
-            !(place &
-              (LITRYN_TEXT_OBJECT_TOP | LITRYN_TEXT_OBJECT_BOTTOM | LITRYN_TEXT_OBJECT_OUTSIDE |
-               LITRYN_TEXT_OBJECT_INSIDE | LITRYN_TEXT_OBJECT_FREE)))
+            !(place & (LITRYN_TYPOGRAPHY_OBJECT_TOP | LITRYN_TYPOGRAPHY_OBJECT_BOTTOM |
+                       LITRYN_TYPOGRAPHY_OBJECT_OUTSIDE | LITRYN_TYPOGRAPHY_OBJECT_INSIDE |
+                       LITRYN_TYPOGRAPHY_OBJECT_FREE)))
         {
             continue;
         }
-        const unsigned char edge = place & LITRYN_TEXT_OBJECT_TOP       ? LITRYN_TEXT_EDGE_TOP
-                                   : place & LITRYN_TEXT_OBJECT_BOTTOM  ? LITRYN_TEXT_EDGE_BOTTOM
-                                   : place & LITRYN_TEXT_OBJECT_OUTSIDE ? LITRYN_TEXT_EDGE_OUTSIDE
-                                   : place & LITRYN_TEXT_OBJECT_INSIDE  ? LITRYN_TEXT_EDGE_INSIDE
-                                                                        : LITRYN_TEXT_EDGE_FREE;
+        const unsigned char edge =
+            place & LITRYN_TYPOGRAPHY_OBJECT_TOP       ? LITRYN_TEXT_EDGE_TOP
+            : place & LITRYN_TYPOGRAPHY_OBJECT_BOTTOM  ? LITRYN_TEXT_EDGE_BOTTOM
+            : place & LITRYN_TYPOGRAPHY_OBJECT_OUTSIDE ? LITRYN_TEXT_EDGE_OUTSIDE
+            : place & LITRYN_TYPOGRAPHY_OBJECT_INSIDE  ? LITRYN_TEXT_EDGE_INSIDE
+                                                       : LITRYN_TEXT_EDGE_FREE;
         const size_t context = ps[i].context;
         ps[i].edge = edge;
         for (size_t j = i;

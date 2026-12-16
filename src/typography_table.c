@@ -49,18 +49,16 @@ static litryn_result table_word(builder *b, litryn_authored_handle value, const 
 
 static const char *const object_aligns[] = {"start", "center", "end", "outside", "inside", NULL};
 
-litryn_result litryn_typography_align_word(builder *b, litryn_authored_handle value,
-                                           unsigned char *align)
+litryn_result litryn_typography_align_value(builder *b, litryn_authored_handle value,
+                                            unsigned char *align)
 {
-    TRY(table_word(b, value, object_aligns, align));
-    return litryn_typography_spine_align(b, value, align);
+    return table_word(b, value, object_aligns, align);
 }
 
 litryn_result litryn_typography_native_align(builder *b, const litryn_content_setting *s,
                                              unsigned char *align)
 {
-    TRY(litryn_typography_native_choice(b, s, object_aligns, align));
-    return litryn_typography_spine_align(b, litryn_authored_handle_null(), align);
+    return litryn_typography_native_choice(b, s, object_aligns, align);
 }
 
 /* An anchored object's `anchor:` (LANGUAGE §5), one of the words below in that order: those
@@ -113,11 +111,11 @@ litryn_result litryn_typography_edge_site(builder *b, litryn_authored_handle val
         }
         at = c->parent;
     }
-    static const unsigned char places[] = {[ANCHOR_TOP] = LITRYN_TYPOGRAPHY_OBJECT_TOP,
-                                           [ANCHOR_BOTTOM] = LITRYN_TYPOGRAPHY_OBJECT_BOTTOM,
-                                           [ANCHOR_OUTSIDE] = LITRYN_TYPOGRAPHY_OBJECT_OUTSIDE,
-                                           [ANCHOR_INSIDE] = LITRYN_TYPOGRAPHY_OBJECT_INSIDE,
-                                           [ANCHOR_FREE] = LITRYN_TYPOGRAPHY_OBJECT_FREE};
+    static const unsigned short places[] = {[ANCHOR_TOP] = LITRYN_TYPOGRAPHY_OBJECT_TOP,
+                                            [ANCHOR_BOTTOM] = LITRYN_TYPOGRAPHY_OBJECT_BOTTOM,
+                                            [ANCHOR_OUTSIDE] = LITRYN_TYPOGRAPHY_OBJECT_OUTSIDE,
+                                            [ANCHOR_INSIDE] = LITRYN_TYPOGRAPHY_OBJECT_INSIDE,
+                                            [ANCHOR_FREE] = LITRYN_TYPOGRAPHY_OBJECT_FREE};
     out->object_place |= places[anchor];
     return LITRYN_OK;
 }
@@ -859,7 +857,7 @@ litryn_result litryn_typography_collect_table(builder *b, litryn_authored_handle
     }
     if (litryn_authored_handle_is_valid(values[ALIGN]))
     {
-        TRY(litryn_typography_align_word(b, values[ALIGN], &table.align));
+        TRY(litryn_typography_align_value(b, values[ALIGN], &table.align));
     }
     if (litryn_authored_handle_is_valid(values[SPAN]))
     {

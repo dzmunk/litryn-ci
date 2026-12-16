@@ -11,6 +11,7 @@ const settings = {
     capabilities: 3,
     outcome: 0,
     alignment: 1,
+    composer: 'line',
     hyphenation: false,
     protrusion: true,
     scoring: [10, 50],
@@ -58,6 +59,9 @@ test('the fields show the settings read at the current revision', async (root) =
     await settle();
     assert.equal(form.dataset.revision, '1:4', 'the revision shown');
     assert.equal(align.value, '1', 'justified');
+    const composer = control<KitChoice>(form, 'typography.composer', '.kit-dropdown__trigger');
+    assert.equal(composer.value, '1', 'line composer');
+    assert.ok(!composer.disabled, 'can choose either composer');
     assert.equal(control<HTMLInputElement>(form, 'typography.language').value, 'en-us', 'language');
     const max = form.querySelector<HTMLInputElement>('[aria-label="Word spacing max (%)"]')!;
     assert.equal(max.value, '150', 'a range part in percent');

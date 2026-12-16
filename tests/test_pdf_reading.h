@@ -5868,11 +5868,97 @@ static bool spine_words(void)
     "))\n\\paginate(a){" SPINE_TEXT SPINE_TEXT SPINE_TEXT SPINE_TEXT SPINE_TEXT SPINE_TEXT \
         SPINE_TEXT SPINE_TEXT SPINE_TEXT "}\n"
 
+#define SPINE_ALIGN(at) \
+    "\\document(align: " at ", width: 4in, height: 3in, margin: 0.25in)\n" \
+    "\\paginate(a){First.\n\n" SPINE_TEXT SPINE_TEXT SPINE_TEXT SPINE_TEXT SPINE_TEXT \
+    "\n\nLast.}\n"
+#define SPINE_BLOCKS(at) \
+    "\\paginate(a){\\block(align: " at "){A short paragraph.}\n\n" \
+    "\\group(anchor: above, align: " at "){\\rectangle(width: 8pt, height: 8pt, fill: black)}\n\n" \
+    "\\figure(align: " at "){\\rectangle(width: 12pt, height: 12pt, fill: black)}\n\n" \
+    "\\table(width: 2in, align: " at "){\\row{a | b}}\n\n" \
+    "\\equation(e, align: " at "){a+b}\n\nAfter.}\n"
+
+#define SPINE_FRAME(side, at) \
+    "\\document(binding: left, first-page: " side ", align: " at ")\n" \
+    "\\page(p){\\frame(f, area: margins){On one page.\n\n\\block(align: " at "){A block.}}}\n"
+
+#define SPINE_PAGES(binding, first, second) \
+    "\\document(binding: " binding ", align: " first ")\n" \
+    "\\paginate(a){First page.\n\n\\block(break-before: page, align: " second "){Second page.}}\n"
+#define SPINE_HANG(first, second) \
+    "\\document(binding:left,font-size:12pt,leading:16pt,align:" first \
+    ",protrusion:true,protrusion-amounts:[(characters:\".\",right:100%)])\n" \
+    "\\paginate(a,width:121pt,height:3in,margin:36pt){Ends here.\n\n" \
+    "\\block(break-before:page,align:" second "){Ends here.}}\n"
+#define SPINE_FIGURES(at) \
+    "\\group(anchor: above, align: " at "){\\rectangle(width: 8pt, height: 8pt, fill: black)}\n\n" \
+    "\\figure(align: " at \
+    "){\\rectangle(width: 12pt, height: 12pt, fill: black)\\caption{The quay.}}\n\n" \
+    "\\group(width:0.3in,height:0.3in,anchor:bottom,align:" at ",wrap:bounds)" \
+    "{\\rectangle(width:0.3in,height:0.3in,fill:black)}\n\nDock."
+#define SPINE_PICTURES(first, second) \
+    "\\document(binding:left)\n\\paginate(a){Start.\n\n" SPINE_FIGURES( \
+        first) "\n\n\\block(break-before:page){Here.}\n\n" SPINE_FIGURES(second) "}\n"
+#define SPINE_TABLE(at) \
+    "\\table(width:2in,align:" at ",stroke:(paint:black,width:1pt),x:3pt){" \
+    "\\row(fill:(r:250,g:248,b:240)){\\cell(rotation:270deg){Basin} | Near}" \
+    "\\row{\\cell(rotation:90deg){Pier} | \\link(\"https://example.org/a\"){Far}}" \
+    "\\caption{The port.}}"
+#define SPINE_TABLES(first, second) \
+    "\\document(binding:left)\n\\paginate(a){Start.\n\n" SPINE_TABLE( \
+        first) "\n\n\\block(break-before:page){Here.}\n\n" SPINE_TABLE(second) "}\n"
+#define SPINE_EQUATIONS(first, second) \
+    "\\document(binding: left)\n" \
+    "\\paginate(a){\\equation(one, align: " first "){a+b}\n\n" \
+    "\\block(break-before: page){Next.}\n\n\\equation(two, align: " second "){c+d}}\n"
+#define SPINE_THREADS(first, second) \
+    "\\document(binding: left)\n" \
+    "\\story(t, through: [a,b]){\\block(align: " first "){First.}\n\n" \
+    "\\block(align: " second ", break-before: frame){Second.}}\n" \
+    "\\page(p){\\frame(a, area: margins)}\n\\page(q){\\frame(b, area: margins)}\n"
+
     static const struct
     {
         const char *name, *spoken, *edge;
         bool same;
     } pairs[] = {
+        {"text-in", SPINE_ALIGN("inside"), SPINE_ALIGN("start"), true},
+        {"text-out", SPINE_ALIGN("outside"), SPINE_ALIGN("end"), true},
+        {"text-opposite", SPINE_ALIGN("outside"), SPINE_ALIGN("start"), false},
+        {"blocks-in", SPINE_BLOCKS("inside"), SPINE_BLOCKS("start"), true},
+        {"blocks-out", SPINE_BLOCKS("outside"), SPINE_BLOCKS("end"), true},
+        {"blocks-opposite", SPINE_BLOCKS("outside"), SPINE_BLOCKS("start"), false},
+        {"frame-out", SPINE_FRAME("left", "outside"), SPINE_FRAME("left", "start"), true},
+        {"frame-in", SPINE_FRAME("left", "inside"), SPINE_FRAME("left", "end"), true},
+        {"frame-turned", SPINE_FRAME("right", "outside"), SPINE_FRAME("right", "end"), true},
+        {"frame-opposite", SPINE_FRAME("left", "outside"), SPINE_FRAME("left", "end"), false},
+        {"pages-out", SPINE_PAGES("left", "outside", "outside"),
+         SPINE_PAGES("left", "end", "start"), true},
+        {"pages-in", SPINE_PAGES("left", "inside", "inside"), SPINE_PAGES("left", "start", "end"),
+         true},
+        {"pages-right", SPINE_PAGES("right, first-page: left", "outside", "outside"),
+         SPINE_PAGES("right, first-page: left", "start", "end"), true},
+        {"pages-opposite", SPINE_PAGES("left", "outside", "outside"),
+         SPINE_PAGES("left", "end", "end"), false},
+        {"equations-out", SPINE_EQUATIONS("outside", "outside"), SPINE_EQUATIONS("end", "start"),
+         true},
+        {"equations-in", SPINE_EQUATIONS("inside", "inside"), SPINE_EQUATIONS("start", "end"),
+         true},
+        {"equations-opposite", SPINE_EQUATIONS("inside", "inside"), SPINE_EQUATIONS("end", "start"),
+         false},
+        {"hanging-out", SPINE_HANG("outside", "outside"), SPINE_HANG("end", "start"), true},
+        {"hanging-in", SPINE_HANG("inside", "inside"), SPINE_HANG("start", "end"), true},
+        {"hanging-opposite", SPINE_HANG("outside", "outside"), SPINE_HANG("end", "end"), false},
+        {"tables-out", SPINE_TABLES("outside", "outside"), SPINE_TABLES("end", "start"), true},
+        {"tables-in", SPINE_TABLES("inside", "inside"), SPINE_TABLES("start", "end"), true},
+        {"tables-opposite", SPINE_TABLES("inside", "inside"), SPINE_TABLES("end", "start"), false},
+        {"pictures-out", SPINE_PICTURES("outside", "outside"), SPINE_PICTURES("end", "start"),
+         true},
+        {"pictures-in", SPINE_PICTURES("inside", "inside"), SPINE_PICTURES("start", "end"), true},
+        {"pictures-opposite", SPINE_PICTURES("inside", "inside"), SPINE_PICTURES("end", "start"),
+         false},
+        {"thread", SPINE_THREADS("inside", "inside"), SPINE_THREADS("start", "end"), true},
         {"side-in", SPINE_PAGE("", "wrap: bounds, wrap-side: inside"),
          SPINE_PAGE("", "wrap: bounds, wrap-side: left"), true},
         {"side-out", SPINE_PAGE("", "wrap: bounds, wrap-side: outside"),
@@ -5910,12 +5996,140 @@ static bool spine_words(void)
         bytes_free(&a);
         bytes_free(&b);
     }
+    /* The right page has room for only one more line. Kept together,
+     * these words need two at the left edge and move to the left page.
+     * Its inside edge allows a hanging period, fitting them back on the
+     * right. Stop after four with one located warning and a stable PDF. */
+    {
+        static const char cycle[] =
+            "\\document(binding:left,font-size:12pt,leading:16pt,space-after:0pt,protrusion:true,"
+            "protrusion-amounts:[(characters:\".\",right:100%)])\n\\story(f,through:[a,b]){First."
+            "\n\n\\block(keep-together:true,align:inside){Ends "
+            "here.}}\n\\page(p){\\frame(a,x:1in,y:1in,width:49pt,height:34pt)}\n\\page(q){\\frame("
+            "b,x:1in,y:1in,width:49pt,height:1in)}\n";
+        bytes first = {0}, second = {0}, message = {0};
+        CHECK(output_of(cycle, "spine-cycle", ".pdf", "", &first));
+        CHECK(output_of(cycle, "spine-cycle-repeat", ".pdf", "", &second));
+        CHECK(first.length == second.length && !memcmp(first.data, second.data, first.length));
+        char path[1024];
+        snprintf(path, sizeof(path), "%s/spine-cycle.err", work);
+        CHECK(read_file(path, &message));
+        CHECK(count(&message, ":4:41: warning: this paragraph changed page sides") == 1);
+        CHECK(count(&message, "fourth composition") == 1);
+        bytes_free(&message);
+        bytes_free(&first);
+        bytes_free(&second);
+    }
+    /* The period can hang at the right. The second frame fits these
+     * words together only if that edge is aligned. One paragraph crosses
+     * both frames, so the first line cannot decide for the second. */
+    if (tool_available("pdftotext", "pdftotext -v"))
+    {
+        static const char *const modes[] = {"start", "end", "outside", "inside"};
+        word_box heads[4], tails[4];
+        for (size_t i = 0; i < 4; ++i)
+        {
+            char source[512], name[64];
+            snprintf(source, sizeof(source),
+                     "\\document(binding:left,font-size:12pt,leading:16pt,align:%s,protrusion:true,"
+                     "protrusion-amounts:[(characters:\".\",right:100%%)])\n"
+                     "\\story(f,through:[a,b]){Ends here.\\newline()Ends here.}\n"
+                     "\\page(p){\\frame(a,x:1in,y:1in,width:2in,height:0.3in)}\n"
+                     "\\page(q){\\frame(b,x:1in,y:1in,width:49pt,height:1in)}\n",
+                     modes[i]);
+            snprintf(name, sizeof(name), "spine-optical-%s", modes[i]);
+            bytes pdf = {0}, boxes = {0};
+            CHECK(output_of(source, name, ".pdf", "", &pdf));
+            bytes_free(&pdf);
+            CHECK(pdftotext_read("-bbox -f 1 -l 1", name, &boxes) &&
+                  word_at(&boxes, "Ends", &heads[i]));
+            bytes_free(&boxes);
+            CHECK(pdftotext_read("-bbox -f 2 -l 2", name, &boxes) &&
+                  word_at(&boxes, "here.", &tails[i]));
+            bytes_free(&boxes);
+        }
+        CHECK(heads[1].left - heads[0].left > 70 && tails[0].top - tails[1].top > 10);
+        CHECK(close_to(heads[2].left, heads[1].left, 0.001) &&
+              close_to(heads[3].left, heads[0].left, 0.001));
+        CHECK(close_to(tails[2].top, tails[0].top, 0.001) &&
+              close_to(tails[3].top, tails[1].top, 0.001));
+    }
+    /* The header is copied from page one and the footer from page two.
+     * Each must move the same two inches as its own part of the table. */
+    if (tool_available("pdftotext", "pdftotext -v"))
+    {
+        static const char repeated[] =
+            "\\document(binding:left,width:5in,height:3in,margin:0.5in,font-size:12pt,leading:14pt)"
+            "\n"
+            "\\paginate(a){\\table(align:outside,width:2in,header-rows:1,footer-rows:1){"
+            "\\row{Harbour | Mast}\\row{North | One}\\row{South | Two}\\row{East | Three}"
+            "\\row{West | Four}\\row{Up | Five}\\row{Down | Six}\\row{Above | Seven}"
+            "\\row{Across | Eight}\\row{Below | Nine}\\row{Next | Ten}\\row{Pier | Finish}}}\n";
+        bytes pdf = {0};
+        CHECK(output_of(repeated, "spine-repeat", ".pdf", "", &pdf));
+        bytes_free(&pdf);
+        for (size_t page = 0; page < 2; ++page)
+        {
+            bytes boxes = {0};
+            CHECK(pdftotext_read(page ? "-bbox -f 2 -l 2" : "-bbox -f 1 -l 1", "spine-repeat",
+                                 &boxes));
+            word_box head, foot, row;
+            CHECK(word_at(&boxes, "Harbour", &head) && word_at(&boxes, "Pier", &foot) &&
+                  word_at(&boxes, page ? "Next" : "North", &row));
+            CHECK(close_to(head.left, row.left, 0.001) && close_to(foot.left, row.left, 0.001));
+            CHECK(close_to(row.left, page ? 40 : 184, 0.001));
+            bytes_free(&boxes);
+        }
+    }
+    /* The two links in one paragraph fall into frames on opposite pages. Their
+     * click targets use the same origins as their ink. Compare each to that line
+     * at the explicit edge, without relying on a particular font's advances. */
+#define SPINE_ACROSS(at) \
+    "\\document(binding:left,font-size:12pt,leading:16pt,align:" at ")\n" \
+    "\\story(t,through:[a,b]){\\link(\"https://example.org/a\"){Head}\\newline()" \
+    "\\link(\"https://example.org/b\"){Tail}}\n" \
+    "\\page(p){\\frame(a,x:1in,y:1in,width:3in,height:0.3in)}\n" \
+    "\\page(q){\\frame(b,x:1in,y:1in,width:3in,height:1in)}\n"
+    const char *const positions[] = {SPINE_ACROSS("start"), SPINE_ACROSS("end"),
+                                     SPINE_ACROSS("outside"), SPINE_ACROSS("inside")};
+    annotation marks[4][3];
+    for (size_t i = 0; i < 4; ++i)
+    {
+        bytes pdf = {0};
+        char name[64];
+        snprintf(name, sizeof(name), "spine-lines-%zu", i);
+        CHECK(output_of(positions[i], name, ".pdf", "", &pdf));
+        CHECK(annotations_of(&pdf, marks[i], 3) == 2);
+        bytes_free(&pdf);
+    }
+    for (size_t i = 0; i < 2; ++i)
+    {
+        CHECK(marks[1][i].rect[0] > marks[0][i].rect[0] + 100);
+        for (size_t k = 0; k < 4; ++k)
+        {
+            CHECK(close_to(marks[2][i].rect[k], marks[1 - i][i].rect[k], 0.001));
+            CHECK(close_to(marks[3][i].rect[k], marks[i][i].rect[k], 0.001));
+        }
+    }
+#undef SPINE_ACROSS
+#undef SPINE_FIGURES
+#undef SPINE_PICTURES
+#undef SPINE_HANG
+#undef SPINE_TABLE
+#undef SPINE_TABLES
+#undef SPINE_EQUATIONS
+#undef SPINE_THREADS
+#undef SPINE_PAGES
+#undef SPINE_FRAME
+#undef SPINE_BLOCKS
+#undef SPINE_ALIGN
 #undef SPINE_MARGIN
 #undef SPINE_OBJECT
 #undef SPINE_PAGE
 #undef SPINE_TEXT
     CHECK(good);
-    puts("PASS inside and outside without a binding are a right page's left and right edges");
+    puts("PASS inside and outside follow each line across bound pages and use right-page edges "
+         "without a binding");
     return true;
 }
 

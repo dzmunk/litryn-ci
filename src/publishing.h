@@ -529,9 +529,8 @@ typedef enum litryn_publishing_hint
     /* A `header:` or `footer:` that is not text in braces, `none` or a record of them by page
      * (LANGUAGE §7 "Headers and footers"; 3431), at the value or the record's key. */
     LITRYN_PUBLISHING_HINT_MARGIN_TEXT,
-    /* `align: outside` or `inside` in running text or on what stands in it, a figure, a table, an
-     * equation or an object (LANGUAGE "Inside and outside"; 3432), at the value: not implemented,
-     * so it is left out. */
+    /* An edge alignment that needs the page side before composition (LANGUAGE
+     * "Inside and outside"; 3432): at the value, which is left out. */
     LITRYN_PUBLISHING_HINT_ALIGN_SPINE,
     /* A `date:` that is not a year, month and day as "YYYY-MM-DD" naming a real day (LANGUAGE
      * "\\today"; 3433), at the value. */
@@ -644,6 +643,9 @@ typedef enum litryn_publishing_warning_kind
      * keeps its document and asks for a save, then a reload (EDITOR_APP "Serving the browser
      * app"). The app's own; composition never reports it (4068). */
     LITRYN_PUBLISHING_WARNING_RELEASE_GONE = 68,
+    /* A paragraph whose closing fit still changed its page side on the
+     * fourth pass. The last composition stands (4069). */
+    LITRYN_PUBLISHING_WARNING_ALIGNMENT_UNSETTLED = 69,
     /* An inline format written with nothing in it: `\\emph{}`, `\\strong{}`, `\\strike{}`,
      * `\\underline{}`, `\\color(…){}`, `\\format(…){}`, `\\nobreak{}` or `\\link(…){}` (LANGUAGE
      * "Inline and paragraph scope"), which formats nothing: at the whole command, whose removal
@@ -2926,6 +2928,11 @@ typedef struct litryn_publishing_view
     litryn_source_id source_id;
     litryn_u64 revision;
 } litryn_publishing_view;
+
+/* The physical side for inside and outside alignment when known before composition.
+ * Unbound pages all align like right pages. NONE means the line's page must decide. */
+litryn_publishing_side litryn_publishing_alignment_side(const litryn_publishing_view *,
+                                                        size_t story);
 
 /* The header (field 0) or footer (1) page `page` shows (LANGUAGE "Headers and footers"), as
  * litryn_publishing_owner's margin_shown: the level writing it and its slot, a slot holding `none`

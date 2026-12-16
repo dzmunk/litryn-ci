@@ -975,7 +975,7 @@ litryn_result litryn_typography_collect_figure_visual(builder *b, litryn_authore
             litryn_authored_handle_is_valid(values[7]))
         {
             unsigned char align = 0;
-            TRY(litryn_typography_align_word(b, values[7], &align));
+            TRY(litryn_typography_align_value(b, values[7], &align));
             out->object_place |= align; /* Beside its edge, if any. */
         }
         else if (!out->inline_object && !(out->object_place & LITRYN_TYPOGRAPHY_OBJECT_BESIDE))
@@ -1386,7 +1386,7 @@ litryn_result litryn_typography_collect_figure(builder *b, litryn_authored_handl
                           LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
         }
         unsigned char align = 0;
-        TRY(litryn_typography_align_word(b, values[4], &align));
+        TRY(litryn_typography_align_value(b, values[4], &align));
         out->object_place |= align; /* Beside its edge, if any. */
     }
     else if (!(out->object_place & LITRYN_TYPOGRAPHY_OBJECT_MARGIN))
@@ -1495,11 +1495,11 @@ static litryn_result caption_owner(builder *b, const litryn_semantic_index *inde
 }
 
 /* Where a caption's only line sits (LANGUAGE §8): its figure's or table's `align` as written,
- * centred unless written, as the element itself is; 1 + start, center or end. */
+ * centred unless written, as the element itself is; 1 + its alignment. */
 static litryn_result caption_placement(builder *b, const litryn_semantic_index *index,
                                        const litryn_semantic_entry *entry, unsigned char *out)
 {
-    static const char *const aligns[] = {"start", "center", "end"};
+    static const char *const aligns[] = {"start", "center", "end", "outside", "inside"};
     *out = 2;
     const litryn_semantic_entry *owner = NULL;
     TRY(caption_owner(b, index, entry, &owner));
@@ -1514,17 +1514,13 @@ static litryn_result caption_placement(builder *b, const litryn_semantic_index *
     }
     const char *word = "";
     TRY(litryn_typography_value_symbol(b, written, &word));
-    for (unsigned char k = 0; k < 3; ++k)
+    for (unsigned char k = 0; k < sizeof(aligns) / sizeof(aligns[0]); ++k)
     {
-        *out = !strcmp(word, aligns[k]) ? (unsigned char)(k + 1) : *out;
-    }
-    const bool outside = !strcmp(word, "outside");
-    if (outside || !strcmp(word, "inside"))
-    {
-        bool known = false;
-        bool left = false;
-        TRY(litryn_typography_page_side(b, &known, &left));
-        *out = !known ? *out : outside != left ? 3 : 1;
+        if (!strcmp(word, aligns[k]))
+        {
+            *out = (unsigned char)(k + 1);
+            break;
+        }
     }
     return LITRYN_OK;
 }
@@ -1843,7 +1839,8 @@ litryn_result litryn_typography_generated_figure(builder *b, const litryn_conten
         }
     }
     TRY(generated_figure_place(b, value, node, out));
-    b->figure_caption_placement = (unsigned char)(1u + (out->object_place & 3u));
+    b->figure_caption_placement =
+        (unsigned char)(1u + (out->object_place & LITRYN_TYPOGRAPHY_ALIGN_MASK));
     if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
     {
         return LITRYN_OK;

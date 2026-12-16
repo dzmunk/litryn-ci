@@ -7,6 +7,7 @@ import type { EditorState } from '../../state/slices';
 /** A field of the composition, by the name the composition intention takes. */
 export type CompositionField =
     | 'align'
+    | 'composer'
     | 'language'
     | 'hyphenate'
     | 'word-spacing.min'
@@ -49,6 +50,7 @@ export function compositionValues(state: CompositionState): Record<CompositionFi
     });
     return {
         align: String(state.alignment),
+        composer: state.composer === 'line' ? '1' : '0',
         language: state.language.text,
         hyphenate: state.hyphenation ? '1' : '0',
         ...range('word', state.wordSpacing),
@@ -92,6 +94,17 @@ export function compositionFacts(state: EditorState): CompositionFacts | null {
         languageLocked: !!settings.language.outcome,
         refused: read.refused,
     };
+}
+
+/** A locked language comes from the source. Without the paragraph optimizer
+ * only the line composer is available. */
+export function editableComposition(facts: CompositionFacts | null, name: CompositionField) {
+    return (
+        !!facts &&
+        !facts.refused &&
+        (name !== 'language' || !facts.languageLocked) &&
+        (name !== 'composer' || facts.optimizer)
+    );
 }
 
 export const sameComposition = (a: CompositionFacts | null, b: CompositionFacts | null) =>

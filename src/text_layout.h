@@ -151,6 +151,9 @@ typedef struct litryn_text_layout_frames
      * none. */
     const litryn_layout_unit *nudges;
     size_t nudge_count;
+    /* Optional, side_count the input paragraphs: litryn_glyph_geometry_request.side_offsets. */
+    const litryn_glyph_side_offset *side_offsets;
+    size_t side_count;
     /* Set as if no text wrap reached it, its wraps' objects drawn all the same (LANGUAGE
      * "Problems and their stand-ins"): text a wrap cannot be set beside stands in so
      * (litryn_text_layout_request.stand_ins). */
@@ -428,6 +431,9 @@ typedef struct litryn_text_layout_report
      * line's text in the authored fragment where that line starts (warning 4040). */
     size_t tolerance_paragraphs, tolerance_origin_count;
     litryn_authored_origin tolerance_origins[LITRYN_COMPOSITION_DIAGNOSTIC_LINES];
+    /* The first paragraph whose aligned edge changed after four optical
+     * fitting passes (4069). Its last composition is retained. */
+    litryn_authored_origin unsettled_alignment;
     bool optimized;
     bool line_oriented; /* Explicit authored story policy, not a typing fallback. */
     bool configured, justified, unavailable_policy;

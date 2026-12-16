@@ -3408,6 +3408,11 @@ static int check(job *j)
                   "loaded",
                   laid->unloaded_runs - laid->unloaded_origin_count);
     }
+    if (laid->unsettled_alignment.length)
+    {
+        report_in(j, laid->unsettled_alignment, "warning: %s",
+                  litryn_publishing_warning_message(LITRYN_PUBLISHING_WARNING_ALIGNMENT_UNSETTLED));
+    }
     /* Paragraphs set with lines beyond their tolerance (PARAGRAPH_OPTIMIZATION "Tolerance
      * passes"), at each first such line: never blocks. */
     for (size_t i = 0; i < laid->tolerance_origin_count; ++i)

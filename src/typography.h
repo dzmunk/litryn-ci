@@ -194,8 +194,8 @@ typedef enum litryn_typography_outcome
     /* An object at the top or bottom of its column written in a table's cell, which is not
      * implemented: it stands at its anchor line (LANGUAGE "Where blocks stand"). */
     LITRYN_TYPOGRAPHY_ANCHOR_CELL_SITE,
-    /* `align: outside` or `inside` in running text, which is not implemented: it stands at the
-     * start (LANGUAGE "Inside and outside"). At the value. */
+    /* An alignment that requires the page side before composition, when unknown (LANGUAGE "Inside
+     * and outside"). At the value. */
     LITRYN_TYPOGRAPHY_ALIGN_SPINE
 } litryn_typography_outcome;
 
@@ -519,16 +519,37 @@ typedef struct litryn_table_width
     litryn_quantity_rational share;
 } litryn_table_width;
 
+/* Object placement carried unchanged from typography to its paragraph.
+ * The low three bits are the index of the align word. The flags describe
+ * what stands at the anchor and where. A margin anchor is independent of
+ * alignment within a column. */
+enum
+{
+    LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE = 3,
+    LITRYN_TYPOGRAPHY_ALIGN_INSIDE,
+    LITRYN_TYPOGRAPHY_ALIGN_MASK = 7,
+    LITRYN_TYPOGRAPHY_OBJECT_ANCHORED = 8, /* A visual without a figure number. */
+    LITRYN_TYPOGRAPHY_OBJECT_TOP = 16,
+    LITRYN_TYPOGRAPHY_OBJECT_BOTTOM = 32,
+    LITRYN_TYPOGRAPHY_OBJECT_OUTSIDE = 64,
+    LITRYN_TYPOGRAPHY_OBJECT_INSIDE = 128,
+    LITRYN_TYPOGRAPHY_OBJECT_FREE = 256,
+    LITRYN_TYPOGRAPHY_OBJECT_MARGIN = LITRYN_TYPOGRAPHY_OBJECT_OUTSIDE |
+        LITRYN_TYPOGRAPHY_OBJECT_INSIDE,
+    LITRYN_TYPOGRAPHY_OBJECT_BESIDE = LITRYN_TYPOGRAPHY_OBJECT_MARGIN |
+        LITRYN_TYPOGRAPHY_OBJECT_FREE
+};
+
 /* A table as typography resolved it (LANGUAGE §8): copied values, no handle. It has any number of
  * columns, an unsigned count. Its width is the column's measure (width_kind 0), the length `width`
  * (1) or `width_share` of the measure (2); its column widths, when written (`widths_written`), are
  * `columns` of the result's (litryn_typography_table_widths), else each is `1fr`. `box` is its own
  * fill, outer stroke and corner (from its options, else its style), `cell_inset` every cell's inset
  * unless the cell sets one, `rules` the row rule and the column rule (inner lines), each one edge's
- * line, painted when written. align: 0 start, 1 center, 2 end. `alternate` (when `alternating`)
- * is the fill of every other body row, the second, fourth and so on, counted from the first body
- * row (`alternate-fill`). Its rows are parts `first_row` to `first_row + rows - 1` of the
- * result's table parts. */
+ * line, painted when written. align: 0 start, 1 center, 2 end, 3 outside, 4 inside. `alternate`
+ * (when `alternating`) is the fill of every other body row, the second, fourth and so on, counted
+ * from the first body row (`alternate-fill`). Its rows are parts `first_row` to `first_row + rows -
+ * 1` of the result's table parts. */
 typedef struct litryn_table
 {
     unsigned columns, rows, header_rows, footer_rows;

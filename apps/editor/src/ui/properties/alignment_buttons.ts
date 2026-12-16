@@ -11,6 +11,8 @@ const icons = [
     ['center-justify', 'alCJustify'],
     ['end-justify', 'alEJustify'],
     ['full-justify', 'alFull'],
+    ['outside', 'alOutside'],
+    ['inside', 'alInside'],
 ] as const;
 
 export const alignmentButtons = icons.map(([name, icon]) => {

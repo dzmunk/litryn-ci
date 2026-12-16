@@ -16,27 +16,12 @@ const built = buildSync({
 const drafts = await import(
     'data:text/javascript;base64,' + Buffer.from(built.outputFiles[0].contents).toString('base64')
 );
-const {
-    keepsDraft,
-    writeField,
-    writeChecked,
-    hasDraft,
-    clearDrafts,
-    carryDrafts,
-    writeRebuilt,
-    keepOptions,
-} = drafts;
+const { keepsDraft, writeField, writeChecked, hasDraft, clearDrafts, keepOptions } = drafts;
 globalThis.document = { activeElement: null };
 const field = (value = '') => ({
     value,
-    selectionStart: null,
-    selectionEnd: null,
     focus() {
         document.activeElement = this;
-    },
-    setSelectionRange(start, end) {
-        this.selectionStart = start;
-        this.selectionEnd = end;
     },
 });
 
@@ -86,30 +71,6 @@ assert.equal(box.checked, true);
 assert.equal(writeChecked(box, 'h', false), true);
 assert.equal(box.checked, false);
 
-// Rebuilt rows carry their drafts, focus and selection by key.
-const old = field();
-writeRebuilt(old, 'tide', 'tide', '2pt', new Map());
-old.focus();
-old.value = '3pt';
-old.setSelectionRange(1, 2);
-const unchanged = field();
-writeRebuilt(unchanged, 'moon', 'moon', 'a', new Map());
-const carried = carryDrafts([
-    ['tide', old],
-    ['moon', unchanged],
-]);
-assert.equal(carried.size, 1);
-const again = field();
-const restore = writeRebuilt(again, 'tide', 'tide', '2pt', carried);
-assert.equal(again.value, '3pt');
-assert.ok(restore);
-restore();
-assert.equal(document.activeElement, again);
-assert.deepEqual([again.selectionStart, again.selectionEnd], [1, 2]);
-// The definition changed underneath: the new one is shown.
-const changed = field();
-assert.equal(writeRebuilt(changed, 'tide', 'tide', '4pt', carried), null);
-assert.equal(changed.value, '4pt');
 // A select whose options each render rebuilds (the frame's Shape, a shape's or image's Page): the
 // rebuild resets it to its first option, which writeField would keep as a draft; keepOptions keeps
 // what it showed, so the render's value stands and a real choice is still a draft.

@@ -249,6 +249,20 @@ try {
             source.replace('\\block(Body', '\\block(Body,align:end-justify'),
         );
         await b.wait(async () => b.evaluate(shown));
+        for (const [value, name] of [
+            [7, 'outside'],
+            [8, 'inside'],
+        ]) {
+            const previous = await state();
+            await align(value);
+            await b.wait(async () => (await state()).revision !== previous.revision);
+            await ready();
+            assert.equal(
+                (await state()).projection,
+                source.replace('\\block(Body', '\\block(Body,align:' + name),
+            );
+            await b.wait(async () => b.evaluate(shown));
+        }
         const full = await state();
         await reset('align');
         await b.wait(async () => (await state()).revision !== full.revision);

@@ -930,6 +930,7 @@
         "toolbar.weight": {"fate": "kept", "place": "Text toolbar › Weight list; Properties › Character", "backing": "E"},
         "typography.action-error": {"fate": "kept", "place": "K · inline field error under the field that failed", "backing": "E"},
         "typography.alignment": {"fate": "kept", "place": "Properties › Composition (document owner)", "backing": "E"},
+        "typography.composer": {"fate": "kept", "place": "Properties › Composition (document owner)", "backing": "E"},
         "typography.amounts": {"fate": "kept", "place": "Properties › Composition (document owner) › Protrusion amounts", "backing": "E"},
         "typography.auto-hyphen-penalty": {"fate": "kept", "place": "Properties › Composition (document owner)", "backing": "E"},
         "typography.availability": {"fate": "kept", "place": "Loading state of the Composition section (skeleton fields); unavailable values disabled with tooltip", "backing": "E"},

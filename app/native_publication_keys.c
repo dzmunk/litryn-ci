@@ -840,6 +840,11 @@ litryn_result litryn_native_publication_story_key(const litryn_native_publicatio
     {
         TRY(text_mentions(q, s->body, key->allocator, &reads_index));
     }
+    if (!s->instance && !s->paginated)
+    {
+        /* A frame's physical side can change when a preceding paginate grows. */
+        TRY(key_word(key, litryn_publishing_alignment_side(graph, story)));
+    }
     if (s->instance && s->instance <= graph->instance_count)
     {
         const size_t use = graph->instances[s->instance - 1].placement;

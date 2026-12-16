@@ -294,7 +294,7 @@ export const problemTexts: Readonly<Record<number, string>> = Object.freeze({
     3424: "Matrix: is a list of six numbers, [a, b, c, d, e, f], the last two lengths: write all six",
     3430: "This \\command declaration is not of its form: a name, then inputs, subject, takes, returns or value, and its Lua in braces or a value:, as its section shows",
     3431: "A header or footer is text in braces, none, or a record of them by page: header: {Draft}, or header: (first: none, rest: {Draft}); the keys are first, left, right and rest, with first: on \\document and \\paginate alone, and left: and right: in a document with a binding",
-    3432: "Align: outside and inside are not implemented in running text, or for a figure, table, equation or object standing in it, which is set at its default: use them in a header, a footer or an artwork's text, or write start, center or end",
+    3432: "A numbered equation needs the page side before composition for this alignment: use start or center",
     3433: "Date: is a year, month and day written \"YYYY-MM-DD\", a real day: \\document(date: \"2026-12-14\")",
     3600: "A numbering format takes {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*} for this counter, {1} to {6} for the heading numbers and {tab} for a tab, and {{ or }} writes a brace: write one of these",
     3601: "A list's numbering format takes {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*} for this counter, {1} to {6} for the heading numbers, {p} for the parent item's label and {tab} for a tab, and {{ or }} writes a brace: write one of these",
@@ -319,6 +319,7 @@ export const problemTexts: Readonly<Record<number, string>> = Object.freeze({
     4066: "This text's words could not be found, because its script's word list (Thai, Lao, Khmer or Burmese) could not be had, so it breaks only at its spaces until it can: the list is asked for again when the editor is back online",
     4067: "This Han text's language names no region, so it is set in the Simplified Chinese face by default: give it a language (ja, ko, zh-Hans, zh-Hant or zh-HK) so its characters take their region's forms",
     4068: "This editor has been updated: save, then reload to continue with the new version",
+    4069: "This paragraph changed page sides as its punctuation was fitted: the fourth composition is shown. Change its alignment or turn off protrusion",
     4600: "This formats nothing, since nothing is written in its braces: remove it",
     4601: "This figure has no picture: add a picture or keep the figure as a draft",
 });

@@ -591,6 +591,14 @@ await scenario('examples/facing-pages.litryn', [
     { label: 'undo', undo: true },
     { label: 'no-break', at: start(heading), remove: heading.length },
     { label: 'undo-break', undo: true },
+    // The final block fits its hanging punctuation against the opposite edge.
+    {
+        label: 'change-side',
+        at: start('right, space-before: 30mm'),
+        remove: 'right'.length,
+        text: 'page',
+    },
+    { label: 'undo-side', undo: true },
 ]);
 // A written page before side breaks: lengthening the text before it moves it, and so the sides
 // of every page after it, which sizing settles; warm equals cold through the edit and its undo.

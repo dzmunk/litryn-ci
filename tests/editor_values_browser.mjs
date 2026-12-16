@@ -188,6 +188,13 @@ try {
         );
         assert.equal(await source(), document_);
 
+        stage = 'a pending drag belongs to just the source and page pressed';
+        await ready();
+        const pressed = await handle('left');
+        await b.drag(pressed, { x: pressed.x + 48, y: pressed.y });
+        await b.wait(() => shown(hook('shared-value.fix')));
+        assert.equal(await source(), document_);
+
         stage = 'change the definition for every reader';
         await b.wait(() => shown(input));
         await b.evaluate(
@@ -203,7 +210,9 @@ try {
                 )
             ).includes('margin = 1.5in'),
         );
+        assert.equal(await shown(hook('shared-value.fix')), false, 'old drag still offered');
         await undo(document_);
+        assert.equal(await shown(hook('shared-value.fix')), false, 'Undo revived a drag');
 
         stage = 'use fixed values and apply';
         await click(hook('tool.select'));

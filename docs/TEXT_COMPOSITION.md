@@ -767,6 +767,14 @@ contents, so an equal table takes stored plans and a changed one composes again
 document Composition show a list written as entries as rows of characters and left and right
 percentages; a list written otherwise is shown for Source to edit.
 
+When a paragraph with protrusion aligns to the inside or outside and its page side is
+unknown, the first fit assumes a right page. For each later fit, the candidate line's
+start takes the side it reached on the preceding pass. The layout records side changes
+by paragraph and logical start, charged to frame storage. If any chosen line still lands
+on the other side after four passes, warning 4069 marks the first affected paragraph.
+Geometry uses each line's actual side throughout. Such a story currently recomposes in
+full because its break decisions also depend on this page map.
+
 Eligibility needs a cluster of one scalar the table holds, proved nonjoining Latin or Common, a
 supplied face, physical order after bidi and suppression, positive advance and no backtracking;
 glyph IDs never identify a character. A soft justified line of measure W fits to T = W + P_l + P_r for scoring

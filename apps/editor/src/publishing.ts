@@ -13,8 +13,9 @@ import { inTextOutline } from './ui/canvas/in_text_handles';
 import { createCanvasOverlay, type CanvasContext, type CanvasTool } from './ui/canvas/overlay';
 import { $, attribute, hide } from './dom';
 import { whenShown } from './ui/kit/dom';
-import { paintOf } from './edits/paint_values';
-import { carryDrafts, clearDrafts, formFields, writeRebuilt } from './form_draft';
+import { storyComposerControl } from './ui/properties/story_composer';
+import { sharedPanel } from './ui/properties/shared_values';
+import { clearDrafts, formFields } from './form_draft';
 import type { EditorPorts } from './editor_ports';
 import { loadProblemTexts, problemName } from './core/problem_names';
 import { problemItems } from './ui/dialogs/export_problems';
@@ -170,8 +171,7 @@ export function createPublishing(
     const outlinePanel = mountOutline(ports);
     const panel = $('publishing-panel'),
         choice = $<HTMLSelectElement>('publishing-story'),
-        submit = $<HTMLButtonElement>('publishing-select'),
-        composer = $<HTMLSelectElement>('publishing-composer');
+        submit = $<HTMLButtonElement>('publishing-select');
     // Properties shown, and open where a narrow window makes it a drawer.
     const openProperties = () =>
         Object.assign(panel, { hidden: false }).setAttribute('data-open', 'true');
@@ -247,70 +247,45 @@ export function createPublishing(
         !ports.pending.length &&
         !ports.disconnected &&
         !ports.sourceComposition;
-    // The chosen story's composer is its text's composition (LANGUAGE §6), read from the
-    // session once per story and source revision, when nothing is pending, the story list is not
-    // being chosen from and no canvas gesture is under way (a read makes the session busy, which
-    // disables that list and would end the gesture). Until it is read, and for text no story ID
-    // names (a frame's own), the composer control is off.
-    const addressable = (story: string) =>
-        /^@@paginate[1-9][0-9]*$/.test(story) ||
-        (story.length < 64 && /^[A-Za-z_][A-Za-z0-9_-]*$/.test(story));
-    const composerWanted = () =>
-        ports.current && choice.value ? `${sourceKey()}:${choice.value}` : '';
     let followedStory = '';
-    // The canvas's gesture state, once the canvas exists (below).
     let gesturing = () => false;
-    let composerShown = '',
-        composerStory = '', // Its composer shown: the control stays on while it is read again.
-        composerReading = false,
-        composerTried = '',
-        composerTries = 0;
-    // Decided after the event that asked: a canvas press selects its object's story before its
-    // gesture starts.
-    const storyComposer = (): Promise<void> => Promise.resolve().then(readComposer);
-    function readComposer(): Promise<void> {
-        const current = ports.current,
-            story = choice.value,
-            wanted = composerWanted();
-        if (
-            !current ||
-            !wanted ||
-            wanted === composerShown ||
-            composerReading ||
-            gesturing() ||
-            !idle() ||
-            pendingInput() ||
-            key !== sourceKey() ||
-            document.activeElement === choice ||
-            !addressable(story)
-        )
-            return Promise.resolve();
-        if (composerTried !== wanted) {
-            composerTried = wanted;
-            composerTries = 0;
-        }
-        // A read that threw is tried once more; a refusal leaves the control off.
-        if (composerTries++ >= 2) return Promise.resolve();
-        composerReading = true;
-        return ports
-            .queryTypography({ story }, current.document, current.revision)
-            .then((r) => {
-                if (wanted !== composerWanted()) return;
-                if (!r.status && r.composition) {
-                    if (composer.value !== r.composition.composer)
-                        composer.value = r.composition.composer;
-                    composerShown = wanted;
-                    composerStory = story;
-                    composerTries = 0;
-                } else composerTries = 2;
-            })
-            .catch(() => undefined)
-            .finally(() => {
-                composerReading = false;
-                sync();
-                void storyComposer();
-            });
-    }
+    const composer = storyComposerControl($<HTMLFormElement>('publishing-composer-form'), choice, {
+        source: sourceKey,
+        ready: () =>
+            !!ports.current && !gesturing() && idle() && !pendingInput() && key === sourceKey(),
+        async read(story) {
+            const current = ports.current!;
+            const r = await ports.queryTypography({ story }, current.document, current.revision);
+            return r.status ? null : (r.composition?.composer ?? null);
+        },
+        async change(story, value) {
+            const captured = ports.current,
+                action = ++attempt;
+            text('publishing-action-error', '');
+            try {
+                if (!captured || pendingInput()) throw busy();
+                if (key !== sourceKey() || !graph?.stories.some((item) => item.id === story))
+                    throw changed();
+                const outcome = await ports.commands.run('story.set-composer', {
+                    value,
+                    document: captured.document,
+                    selected: { story, revision: captured.revision },
+                });
+                if (
+                    outcome.kind === 'refused' &&
+                    captured.document === documentId &&
+                    action === attempt
+                )
+                    text('publishing-action-error', outcome.reason);
+            } catch (error) {
+                if (captured?.document === documentId && action === attempt)
+                    text('publishing-action-error', shown(error));
+            } finally {
+                void read();
+            }
+        },
+        refresh: sync,
+    });
     // Every document is a publication: its tools open by default once per
     // document. Applied on change only, so View toggles remain the person's choice.
     let shownFor = '';
@@ -366,8 +341,8 @@ export function createPublishing(
             key = '';
             storyShown = false;
             drawable = false;
-            composerStory = '';
             graph = null;
+            shared.report('');
             displayedSelection = null;
             frameMode = false;
             tool = 'select';
@@ -397,7 +372,7 @@ export function createPublishing(
             drawable = available;
         }
         writeDisabled(choice, !storyShown);
-        writeDisabled(composer, !storyShown || !choice.value || composerStory !== choice.value);
+        composer.show(storyShown);
         text('publishing-flow', flowText());
         writeDisabled(submit, !storyShown || !ports.current?.authorized);
         writeDisabled(
@@ -539,7 +514,7 @@ export function createPublishing(
                 }
                 choice.value = report.id;
                 frameChoices();
-                void storyComposer();
+                void composer.request();
                 choice.focus();
             });
             li.append(label, select);
@@ -739,7 +714,7 @@ export function createPublishing(
                         if (story) {
                             choice.value = story.id;
                             frameChoices();
-                            void storyComposer();
+                            void composer.request();
                             choice.focus();
                         } else {
                             // Repeated text is its artwork's: the page's decorations show it.
@@ -982,7 +957,7 @@ export function createPublishing(
             if (graph.outcome === 0) {
                 text('publishing-query-error', '');
                 frameChoices();
-                await storyComposer();
+                await composer.request();
                 void followRestored();
             } else {
                 // Every nonzero outcome is a source-located refusal of the whole graph.
@@ -1164,8 +1139,13 @@ export function createPublishing(
         },
         refusedText: (frame) => textRefused(frame),
         relationship(bound, intention, captured) {
-            pendingRelationship = { bound, intention, document: captured.document };
-            $('relationships').hidden = false;
+            pendingRelationship = {
+                bound,
+                intention,
+                document: captured.document,
+                revision: captured.revision,
+                key: captured.key,
+            };
             relationshipsRender();
         },
         async change(intention, captured) {
@@ -1269,52 +1249,7 @@ export function createPublishing(
     choice.addEventListener('change', () => {
         frameChoices();
         sync();
-        void storyComposer();
-    });
-    choice.addEventListener('blur', () => void storyComposer());
-    composer.addEventListener('change', () =>
-        $<HTMLFormElement>('publishing-composer-form').requestSubmit(),
-    );
-    $('publishing-composer-form').addEventListener('submit', (event) => {
-        event.preventDefault();
-        sync();
-        const captured = ports.current,
-            story = choice.value,
-            value = composer.value,
-            action = ++attempt;
-        text('publishing-action-error', '');
-        void (async () => {
-            try {
-                if (!captured || pendingInput()) throw busy();
-                if (
-                    key !== sourceKey() ||
-                    !graph?.stories.some((item) => item.id === story) ||
-                    (value !== 'paragraph' && value !== 'line')
-                )
-                    throw changed();
-                await ports.changePublishing(
-                    {
-                        kind: 'story-composition',
-                        story,
-                        field: 'composer',
-                        inherit: false,
-                        value: value === 'line' ? 1 : 0,
-                    },
-                    captured.document,
-                    captured.revision,
-                );
-            } catch (error) {
-                sync();
-                if (captured?.document === documentId && action === attempt)
-                    text('publishing-action-error', shown(error));
-            } finally {
-                // A refused change leaves the revision: the shown composer is read again.
-                composerShown = '';
-                sync();
-                void read();
-                void storyComposer();
-            }
-        })();
+        void composer.request();
     });
     // A crop or fit that wraps an image with no id puts its new group just before it in the tree,
     // so its `#N` becomes `#N+1`: that one image stays chosen, checked against the new graph.
@@ -1384,22 +1319,24 @@ export function createPublishing(
     }
     // Shared values and the fields reading them: the graph's explanation, and the two separate
     // decisions it offers. Only checked native commands change anything.
+    const relationships = $('relationships');
+    const shared = sharedPanel(relationships, (apply) => void relationshipResolve(apply));
     let pendingRelationship: {
+        revision: string;
+        key: string;
         bound: PublishingState['bindings'];
         intention: PublishingChange;
         document: string;
     } | null = null;
-    // A field computed by a value function's call reads no shared value by name.
-    const nameOf = (value: number) => graph?.values[value]?.id ?? 'a value function';
-    async function relationshipChange(change: PublishingChange) {
+    async function relationshipChange(change: PublishingChange, expected: string) {
         const state = ports.current;
         if (!state) return;
-        text('relationship-error', '');
+        shared.report('');
         try {
+            if (expected !== sourceKey()) throw changed();
             await ports.changePublishing(change, state.document, state.revision);
         } catch (error) {
-            if (ports.current?.document === state.document)
-                text('relationship-error', shown(error));
+            if (ports.current?.document === state.document) shared.report(shown(error));
             throw error;
         }
     }
@@ -1409,11 +1346,21 @@ export function createPublishing(
         relationshipsRender();
         if (!pending || !apply || ports.current?.document !== pending.document) return;
         try {
-            await relationshipChange({
-                kind: 'value-fix',
-                starts: pending.bound.map((b) => b.start),
-            });
-            await relationshipChange(pending.intention);
+            if (pending.key !== canvasKey()) {
+                shared.report(say('publishing.select-again'));
+                return;
+            }
+            await relationshipChange(
+                {
+                    kind: 'value-fix',
+                    starts: pending.bound.map((b) => b.start),
+                },
+                `${pending.document}:${pending.revision}`,
+            );
+            await relationshipChange(
+                pending.intention,
+                `${pending.document}:${BigInt(pending.revision) + 1n}`,
+            );
         } catch {
             // Reported at the control; the relationship stays or the fixed value stands, each
             // an exact, undoable source state.
@@ -1427,120 +1374,18 @@ export function createPublishing(
         return !graph || (!graph.values.length && !graph.bindings.length && !pendingRelationship);
     }
     function relationshipsRender() {
-        const section = $('relationships');
-        const fields = $('relationship-fields');
-        const values = $('shared-values');
         const object = selected();
-        const reads =
-            object && graph ? graph.bindings.filter((b) => b.owner === objectKey(object)) : [];
-        // Rendered at every graph read: what is hidden and empty stays as it is, unwritten.
-        hide(section, relationshipsHidden());
-        if (reads.length || fields.firstChild)
-            fields.replaceChildren(
-                ...reads.map((b) => {
-                    const row = document.createElement('li');
-                    row.dataset.relationshipField = b.field;
-                    const label = document.createElement('span');
-                    label.textContent = `${b.field} reads ${nameOf(b.value)} = ${b.spelled}`;
-                    const fix = document.createElement('button');
-                    fix.type = 'button';
-                    fix.textContent = 'Use fixed value';
-                    fix.title = `Replace this field's expression with ${b.spelled}. Other readers keep the shared value.`;
-                    fix.addEventListener('click', () => {
-                        void relationshipChange({ kind: 'value-fix', starts: [b.start] })
-                            .catch(() => undefined)
-                            .finally(() => void read());
-                    });
-                    row.append(label, fix);
-                    return row;
-                }),
-            );
-        hide($('relationship-object-heading'), !reads.length);
-        /* A definition being written survives a new graph: rows are rebuilt on every render, and
-         * a background publication would otherwise wipe it. It is kept while the value's
-         * definition under it is unchanged, with its focus and selection. */
-        /* A definition being written survives a new graph (rows are rebuilt on every render):
-         * kept, with its focus and selection, while the value's definition under it is unchanged. */
-        const drafts = carryDrafts(
-            [...values.querySelectorAll<HTMLElement>('li[data-shared-value]')].flatMap((row) => {
-                const input = row.querySelector('input');
-                return input
-                    ? [[row.dataset.sharedValue!, input] as [string, HTMLInputElement]]
-                    : [];
-            }),
-        );
-        const refocus: (() => void)[] = [];
-        if (graph?.values.length || values.firstChild)
-            values.replaceChildren(
-                ...(graph?.values ?? []).map((v) => {
-                    const row = document.createElement('li');
-                    row.dataset.sharedValue = v.id;
-                    row.dataset.test = 'shared-value.row';
-                    const label = document.createElement('label');
-                    label.textContent = `${v.id} = ${v.spelled} · ${v.readers} ${v.readers === 1 ? 'reader' : 'readers'}`;
-                    // A colour value shows its colour (LANGUAGE §5).
-                    const paint = paintOf(v.spelled);
-                    if (paint) {
-                        const chip = document.createElement('span');
-                        chip.className = 'swatch-chip';
-                        chip.dataset.test = 'shared-value.swatch';
-                        chip.setAttribute('aria-hidden', 'true');
-                        chip.style.background = paint;
-                        label.prepend(chip);
-                    }
-                    row.append(label);
-                    if (!v.expression) {
-                        // A library's, or too long to edit in a line.
-                        const owner = document.createElement('span');
-                        owner.textContent = say(
-                            v.length ? 'publishing.edit-in-source' : 'publishing.edit-in-library',
-                        );
-                        row.append(owner);
-                        return row;
-                    }
-                    const input = document.createElement('input');
-                    const restore = writeRebuilt(input, v.id, v.id, v.expression, drafts);
-                    if (restore) refocus.push(restore);
-                    input.maxLength = 512;
-                    input.setAttribute('aria-label', `Definition of ${v.id}`);
-                    const apply = document.createElement('button');
-                    apply.type = 'button';
-                    apply.textContent = 'Change for all readers';
-                    apply.addEventListener('click', () => {
-                        if (input.value === v.expression) return;
-                        void relationshipChange({
-                            kind: 'value-set',
-                            value: v.id,
-                            expression: input.value,
-                        })
-                            .catch(() => undefined)
-                            .finally(() => void read());
-                    });
-                    row.append(input, apply);
-                    return row;
-                }),
-            );
-        for (const restore of refocus) restore();
-        const pending = pendingRelationship;
-        hide($('relationship-prompt'), !pending);
-        if (pending)
-            text(
-                'relationship-prompt-text',
-                say('publishing.shared-prompt', {
-                    fields: pending.bound
-                        .map((b) =>
-                            say('publishing.shared-field', {
-                                field: b.field,
-                                value: nameOf(b.value),
-                                spelled: b.spelled,
-                            }),
-                        )
-                        .join(' and '),
-                }),
-            );
+        if (pendingRelationship && pendingRelationship.key !== `${sourceKey()}:${publicationKey()}`)
+            pendingRelationship = null;
+        hide(relationships, relationshipsHidden());
+        const captured = key;
+        shared.show(documentId ?? '', graph, object ? objectKey(object) : '', (change) => {
+            void relationshipChange(change, captured)
+                .catch(() => undefined)
+                .finally(() => void read());
+        });
+        shared.ask(pendingRelationship?.bound, graph);
     }
-    $('relationship-fix').addEventListener('click', () => void relationshipResolve(true));
-    $('relationship-keep').addEventListener('click', () => void relationshipResolve(false));
     function workspace() {
         relationshipsRender();
         outlinePanel.sync();
@@ -1609,7 +1454,7 @@ export function createPublishing(
                 frameChoices();
             }
         }
-        void storyComposer();
+        void composer.request();
         const scope =
             object && frameMode
                 ? 'story' in object
@@ -1627,12 +1472,7 @@ export function createPublishing(
         attribute(panel, 'data-advanced', String(advanced));
         for (const section of panel.querySelectorAll<HTMLElement>('[data-context]'))
             hide(section, !advanced && !section.dataset.context!.split(' ').includes(scope));
-        // A refused story has no laid-out frame or caret to reach; its composer stays in the
-        // story list of Advanced publication and names the story it changes.
-        text(
-            'publishing-composer-label',
-            choice.value ? `Story composer — ${choice.value}` : 'Story composer',
-        );
+        composer.show(storyShown);
         hide($('object-actions'), !object || !frameMode);
         if (graph && object && object.node !== null && objectStyleOf !== selectedObject) {
             // A newly selected object's own `style:`, as its call writes it.
@@ -1649,7 +1489,7 @@ export function createPublishing(
             choice.value = own;
             if (choice.selectedIndex < 0) choice.value = '';
         }
-        hide($('relationships'), relationshipsHidden());
+        hide(relationships, relationshipsHidden());
         for (const name of ['frame', 'image', 'rectangle', 'ellipse', 'line', 'crop'])
             attribute($('tool-' + name), 'aria-pressed', String(frameMode && tool === name));
         if (!available || !graph) return;

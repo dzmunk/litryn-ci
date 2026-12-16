@@ -1088,7 +1088,7 @@ The properties a style sets, by the element that reads them ([value matrix](VALU
 | Option | Takes | Default | Basis | Inherits |
 | --- | --- | --- | --- | --- |
 | `composer` | the Symbol paragraph or line | `paragraph` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
-| `align` | the Symbol start, justify (a justified paragraph's last line at the start), center, end, center-justify (its last line centred), end-justify (its last line at the end) or full-justify (every line justified, the last too); in a header, a footer or an artwork's text also outside or inside (LANGUAGE "Inside and outside") | `start` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
+| `align` | the Symbol start, justify (a justified paragraph's last line at the start), center, end, center-justify (its last line centred), end-justify (its last line at the end), full-justify (every line justified, the last too), outside or inside | `start` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `direction` | the Symbol ltr or rtl: the paragraph's writing direction, from its text when none is written | from its text: its first strong letter | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `hyphenate` | a Boolean | `true` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `word-spacing` | a record of min, desired and max, each merging by name | `(min: 80%, desired: 100%, max: 133%)` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
@@ -1751,10 +1751,25 @@ rule 7), and `first-page` sets the side of page 1.
 one away from it. Without a binding every page is read as a right-hand page of a left-bound document,
 so `inside` is the left edge and `outside` the right. The rule is one for `margin`, `bleed`, `slug`,
 `wrap-side`, `wrap-gap`, `anchor` and `align`; only a stroke's `position` means something else by the
-two words, inside and outside the outline. `align: outside` and `inside`, on a paragraph, a figure, a
-table, an equation or an object, work in a header, a footer and an artwork's text, whose page is known
-when it is set. In running text they are not implemented yet: problem 3432 at the value, and the
-default stands in. <!-- refused 3432: \document(align: outside)\n\paginate(a){x} --> In `margin`, `bleed` and `slug` a nearer edge replaces the edge
+two words, inside and outside the outline. `align: outside` and `inside` align each line at its own
+page's outer or inner edge, including a paragraph continuing onto the other side. The physical
+edge is independent of writing direction. Unnumbered equations, figures, captions
+and anchored objects follow their page too. Each part of a table, including repeated headers
+and footers, takes the edge on the page it reaches.
+
+With `protrusion: true`, the edge where punctuation can hang can change a line break.
+When the page side is unknown, the first composition fits against a right page. If a line
+lands on the other side, the next composition uses the page of each line's start in the
+previous composition. When every line fits against the side it reaches, the breaks stand.
+If a side still changes on the fourth composition, the fourth breaks stand and warning 4069
+marks the first paragraph affected. Each line is placed at the edge of its actual page.
+
+A numbered equation reserves the end for its number. In a bound paginate or a story threaded
+through multiple frames, inside and outside are not implemented for numbered equations.
+Problem 3432 marks the value and the default stands in.
+<!-- refused 3432: \document(binding:left)\n\paginate(a){\equation(numbering:arabic,align:outside){x}} -->
+
+In `margin`, `bleed` and `slug` a nearer edge replaces the edge
 it maps to on that page. A record mixing `left` or `right` with `inside` or `outside` is refused. What
 picks pages by their side still needs a binding: `left:` and `right:` in `decorations`, `header` and
 `footer`, and `break-before: left` or `right`.
@@ -3093,7 +3108,7 @@ bytes while the rest composes ([Problems and their stand-ins](#problems-and-thei
 | --- | --- | --- | --- | --- | --- |
 | figure | `anchor` | `above`, on its own lines where it is written, `top` or `bottom` of the column where its anchor line falls, with its caption, or `outside` or `inside`, a margin note beside its anchor line (LANGUAGE "Inside and outside") with no caption; `inline` is not implemented | `above` | — | no |
 | figure | `span` | `all` of its frame's columns or 2 or more of them from the first, its caption with it; not on a margin note | its own column | — | no |
-| figure | `align` | `start`, `center` or `end`: where a figure narrower than its column stands; in a header, a footer or an artwork's text also `outside` or `inside` (LANGUAGE "Inside and outside") | `center` | — | no |
+| figure | `align` | `start`, `center`, `end`, `outside` or `inside` sets where a figure narrower than its column stands. The last two follow the page side (LANGUAGE "Inside and outside") | `center` | — | no |
 | figure picture | `width` | a positive absolute Length | required with `height`; neither is its picture's natural size | — | no |
 | figure picture | `height` | a positive absolute Length | required with `width`; neither is its picture's natural size | — | no |
 | figure picture | `fit` | `contain`, `cover` or `stretch`: the image fitted into the box, as a group fits its children | unfitted: the image's natural size from the box's top left | — | no |
@@ -3294,7 +3309,7 @@ Each is refused where written, at the option or value unless the table says othe
 | table | `x` | a signed absolute Length: its rows, rules, fills, cells' text and caption are painted that far right of where layout places it, which it does not change; `y` the same, down | `0in` | — | no |
 | table | `anchor` | `above`, on its own lines where it is written; `inline`, `top`, `bottom`, `outside` and `inside` are not implemented | `above` | — | no |
 | table | `cell-inset` | a nonnegative absolute Length, or a record of `top`, `right`, `bottom`, `left` merging with the default | `(top: 2pt, right: 4pt, bottom: 2pt, left: 4pt)` | — | no |
-| table | `align` | `start`, `center` or `end`: where a table narrower than its column stands; in a header, a footer or an artwork's text also `outside` or `inside` (LANGUAGE "Inside and outside") | `center` | — | no |
+| table | `align` | `start`, `center`, `end`, `outside` or `inside` sets where a table narrower than its column stands. The last two follow the page side (LANGUAGE "Inside and outside") | `center` | — | no |
 | row | `min-height` | a nonnegative absolute Length | `0pt` | — | no |
 | cell | `span` | a whole number of columns from 1 | `1` | — | no |
 | cell | `row-span` | a whole number of rows from 1, its own first, within the table and within its header, body or footer rows | `1` | — | no |
@@ -4090,6 +4105,7 @@ it (STATUS). Each is refused where written, with the problem named.
 | A counter's `start`; a page producer's | 1 to 4294967295 | a counter's width: a count numbers nothing past it, and none starts at 0, which a record holds as no start |
 | `stylistic-sets` | 1 to 20 | OpenType's `ss01` to `ss20` |
 | Page-reference settlement | four passes (3077) | a reference that moves its own target may never settle: four passes report it, located |
+| Fitting hanging punctuation by page side | four compositions (warning 4069) | the first paragraph still changing sides, with the last breaks kept |
 | Settling objects in text with a wrap | four compositions (warning 4061) | an object whose wrap moves its own anchor line may never settle: the fourth composition is kept, with a warning at the first wrap that moved |
 | Prose scripts (`^{…}`, `_{…}`) | 17 levels (3201) | *bound*: each level is 7/12 of the size holding it, exact on the layout grid to that depth; a deeper one takes the deepest exact size |
 | A placed SVG | its elements, nesting and scopes, coordinates within a million units (3118) | *bound*: the SVG reader's budgets |

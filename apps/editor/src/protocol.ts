@@ -93,7 +93,7 @@ export type CompositionState = {
     scoring: number[];
     optimized: boolean;
     justify: boolean;
-    // 0 start, 1 justify, 2 center, 3 end, 4 center-justify, 5 full-justify, 6 end-justify.
+    // 0 start, 1 justify, 2 center, 3 end, 4 center-justify, 5 full-justify, 6 end-justify, 7 outside, 8 inside.
     alignment: number;
     hyphenation: boolean;
     // Each justification range as exact source values: '75%', '99.9999%', '-0.4%'.

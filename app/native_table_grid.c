@@ -163,6 +163,11 @@ litryn_result litryn_native_table_columns(const litryn_typography_result *typogr
     }
     const litryn_layout_unit total = used + g->rest;
     g->fits = total <= measure;
+    if (g->fits && t->align >= LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE)
+    {
+        g->side_offset =
+            t->align == LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE ? measure - total : total - measure;
+    }
     g->left = indent[0] + (!g->fits        ? 0
                            : t->align == 1 ? (measure - total) / 2
                            : t->align == 2 ? measure - total

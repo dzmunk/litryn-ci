@@ -1039,8 +1039,11 @@ Open **Balanced columns**: `column-balance: true` ends a page's columns level, a
 3. With **Select objects**, click the summary frame and choose `black` for **Column rule**: both
    gutters hold solid black rules. Undo.
 4. A paragraph's lines are broken together, so an edit may also move the lines before the caret:
-   choose **Edit text**, click in the text and choose **Line-oriented** for **Properties › Story
-   composer**, which breaks line by line and keeps the lines above still. Undo.
+   choose **Edit text**, click in the text and choose **Line** in **Properties › Justification ›
+   Composer**. That story now breaks line by line and keeps the lines above still. Undo.
+5. To set the default for the whole document, choose **File → Document Settings** and set
+   **Composition › Composer** to **Line**. In Source, the document now says `composer: line`.
+   A story or style with its own choice keeps it. Undo restores the previous default.
 
 Rules: [Balanced columns](LANGUAGE.md#balanced-columns), [column rules](LANGUAGE.md#column-rules).
 
@@ -1200,6 +1203,15 @@ Open **Facing pages**: `\document(binding: left)` gives every page a side, page 
 4. In Source delete `binding: left,`: Problems locates the side decorations and the break to a
    right page, since without a binding pages have no sides. The margins stay: every page is read as
    a right page of a left-bound document, `inside` at its left. Undo.
+5. The chapter headings use `align: outside`. Click in **Sides** and choose **Inside** in
+   **Properties → Paragraph** or **More alignments** in the Text toolbar. The heading moves
+   to the spine. Undo restores its place at the outer edge.
+6. On the last page, **Measuring the margins** and its table stand on the right, the rule and
+   **At the spine** on the left. In Source, change the chapter style’s `break-before: right` to
+   `break-before: page`. The last page is now a left page. The table and rule trade sides.
+   Look at the full stop after **Measuring the margins**. With `protrusion: true` it hangs
+   beyond the right edge on the right page. On the left page the text aligns to the left
+   and the full stop stays with the text. Undo to put them back.
 
 Rules: [binding](LANGUAGE.md#document), [breaks and sides](LANGUAGE.md#breaks-and-sides).
 
@@ -2376,7 +2388,8 @@ Open **Shared values**: its frames, rule and columns read the values its `\let`s
    value, such as `x reads margin = 0.75in`.
 2. Drag the frame: it stays, and the editor asks, since its `x` reads `margin`. **Keep the
    relationship** leaves the source alone; **Use fixed values and apply** writes the field's
-   value, then the move, two Undo steps.
+   value, then the move, two Undo steps. If you change the document while the prompt is open,
+   the prompt closes. Drag again on the updated page.
 3. Under **Shared values**, change `margin` to `1in` and choose **Change for all readers**: both
    frames, the rule and both column widths follow, one Undo step.
 4. In Source change one frame's `\lines(13)` to `\lines(16)`: it grows by three lines of 22pt.

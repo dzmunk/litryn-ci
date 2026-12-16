@@ -2163,13 +2163,18 @@ static litryn_result evaluate(coordinator *c)
         return LITRYN_OK;
     }
     const litryn_composition_placement at = c->report.composition.spec.placement;
-    if (at == LITRYN_COMPOSITION_PLACE_OUTSIDE || at == LITRYN_COMPOSITION_PLACE_INSIDE)
+    if (r->document.publishing &&
+        (at == LITRYN_COMPOSITION_PLACE_OUTSIDE || at == LITRYN_COMPOSITION_PLACE_INSIDE))
     {
-        /* The document's style is running text's. */
-        c->report.outcome = LITRYN_DOCUMENT_COMPOSITION;
-        located(c, c->report.composition.origins[LITRYN_COMPOSITION_ALIGNMENT],
-                LITRYN_PUBLISHING_HINT_ALIGN_SPINE);
-        return LITRYN_OK;
+        litryn_publishing_view model;
+        s = litryn_publishing_get(r->document.publishing, &model);
+        if (s != LITRYN_OK)
+        {
+            return s;
+        }
+        const litryn_publishing_side side =
+            litryn_publishing_alignment_side(&model, r->document.story);
+        c->report.composition.spec.left_page = side == LITRYN_PUBLISHING_SIDE_LEFT;
     }
     c->result->composition = c->report.composition.spec;
     s = litryn_composition_amounts_intern(c->allocator, &c->report.composition,

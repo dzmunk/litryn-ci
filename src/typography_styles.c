@@ -440,17 +440,20 @@ static litryn_result own_text(builder *b, size_t *text_owner, size_t *text_candi
     return LITRYN_OK;
 }
 
-/* Its `align: outside` or `inside` by the side of the page its text stands on (LANGUAGE "Inside
- * and outside"), which only text set again for each page knows as it is composed: a header's, a
- * footer's and an artwork's. Running text's, whose pages follow its lines, is not implemented. */
-litryn_result litryn_typography_page_side(builder *b, bool *known, bool *left)
+/* Whether alignment can use one page side throughout this text, and which. */
+static litryn_result page_side(builder *b, bool *known, bool *left)
 {
+    if (!b->request->publishing)
+    {
+        *known = true;
+        *left = false;
+        return LITRYN_OK;
+    }
     litryn_publishing_view view;
     TRY(litryn_publishing_get(b->request->publishing, &view));
-    const size_t instance = view.stories[b->request->story].instance;
-    *known = instance != 0;
-    *left = instance &&
-            view.pages[view.instances[instance - 1].page].side == LITRYN_PUBLISHING_SIDE_LEFT;
+    const litryn_publishing_side side = litryn_publishing_alignment_side(&view, b->request->story);
+    *known = side != LITRYN_PUBLISHING_SIDE_NONE;
+    *left = side == LITRYN_PUBLISHING_SIDE_LEFT;
     return LITRYN_OK;
 }
 
@@ -463,7 +466,7 @@ litryn_result litryn_typography_spine_align(builder *b, litryn_authored_handle v
     }
     bool known = false;
     bool left = false;
-    TRY(litryn_typography_page_side(b, &known, &left));
+    TRY(page_side(b, &known, &left));
     *align = (*align == LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE) != left ? 2 : 0;
     return known
                ? LITRYN_OK
@@ -480,16 +483,7 @@ static litryn_result composition_side(builder *b, litryn_composition_resolution 
         return LITRYN_OK;
     }
     bool known = false;
-    TRY(litryn_typography_page_side(b, &known, &s->left_page));
-    if (known)
-    {
-        return LITRYN_OK;
-    }
-    s->placement = LITRYN_COMPOSITION_PLACE_START;
-    const litryn_authored_handle written = out->values[LITRYN_COMPOSITION_ALIGNMENT];
-    return litryn_authored_handle_is_valid(written)
-               ? refuse(b, LITRYN_TYPOGRAPHY_ALIGN_SPINE, written, LITRYN_TYPOGRAPHY_PROPERTY_COUNT)
-               : LITRYN_OK;
+    return page_side(b, &known, &s->left_page);
 }
 
 /* Its `protrusion-amounts` table, held by digest where it is written (an inherited one is), and

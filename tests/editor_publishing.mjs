@@ -460,12 +460,16 @@ class Element extends EventTarget {
         this.dataset = {};
         this.style = {};
         this.attributes = new Map();
+        this.classList = { add() {} };
     }
     replaceChildren(...children) {
         for (const child of this.children) if (child instanceof Element) child.parent = null;
         this.children = [];
         this.value = '';
         this.append(...children);
+    }
+    add(option) {
+        this.append(option);
     }
     // A select's options are its children.
     get options() {
@@ -475,7 +479,10 @@ class Element extends EventTarget {
         for (const child of children) {
             child.parent?.children && child.remove?.();
             this.children.push(child);
-            if (child instanceof Element) child.parent = this;
+            if (child instanceof Element) {
+                child.parent = this;
+                if (child.id) elements.set(child.id, child);
+            }
             if (!this.value) this.value = child.value;
         }
     }
@@ -524,6 +531,13 @@ class Element extends EventTarget {
         this.open = false;
     }
 }
+globalThis.Option = class extends Element {
+    constructor(label, value) {
+        super();
+        this.textContent = label;
+        this.value = value;
+    }
+};
 const elements = new Map();
 const element = (id) => {
     if (!elements.has(id)) elements.set(id, new Element());
@@ -538,11 +552,11 @@ globalThis.document = {
     addEventListener() {},
 };
 // The panel, and the Refusal it shows as written (one bundle: one Refusal class).
-const { createPublishing, Refusal } = await (async () => {
+const { createPublishing, Refusal, storySpecs } = await (async () => {
     const built = buildSync({
         stdin: {
             contents:
-                "export { createPublishing } from './publishing'; export { Refusal } from './messages/say';",
+                "export { createPublishing } from './publishing'; export { storySpecs } from './commands/story_commands'; export { Refusal } from './messages/say';",
             resolveDir: 'apps/editor/src',
             loader: 'ts',
         },
@@ -583,7 +597,13 @@ const panelPorts = {
         }),
         watch: () => () => {},
     },
-    commands: { run: async () => ({ kind: 'ok' }) },
+    commands: {
+        async run(id, arg) {
+            const spec = storySpecs.find((s) => s.id === id);
+            if (!spec) return { kind: 'ok' };
+            return spec.run({ services: { session: panelPorts } }, arg);
+        },
+    },
     // The selection's subject: no object is selected in this panel's checks.
     showObject: () => {},
     showCaret: () => {},

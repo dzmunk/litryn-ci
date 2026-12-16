@@ -845,7 +845,7 @@ litryn_result litryn_typography_collect_equation(builder *b, litryn_authored_han
     if (b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED &&
         litryn_authored_handle_is_valid(values[5]))
     {
-        TRY(litryn_typography_align_word(b, values[5], &align));
+        TRY(litryn_typography_align_value(b, values[5], &align));
     }
     unsigned span = 0;
     if (b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED &&
@@ -909,26 +909,32 @@ litryn_result litryn_typography_collect_equation(builder *b, litryn_authored_han
             }
         }
     }
-    litryn_publishing_paragraph *p = &out->paragraph_defaults;
-    if (align != 1)
+    if (numbered)
     {
-        /* Its maths at the measure's start or end; the end holds a number, so a numbered
-         * equation stands at the start or centred (3345). */
-        if (align == 2 && numbered)
+        /* The number occupies the end of the line (3345). */
+        TRY(litryn_typography_spine_align(b, values[5], &align));
+        if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
+        {
+            return LITRYN_OK;
+        }
+        if (align == 2)
         {
             return refuse(b, LITRYN_TYPOGRAPHY_EQUATION_END, values[5],
                           LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
         }
-        if (align == 0)
-        {
-            /* No tab before the maths: the one stop is its number's, at the end. */
-            out->equation_start = true;
-            p->tab_stops = LITRYN_TAB_LIST_LINE_END;
-        }
-        else
-        {
-            p->tab_stops = LITRYN_TAB_LIST_EQUATION_END;
-        }
+    }
+    litryn_publishing_paragraph *p = &out->paragraph_defaults;
+    if (align != 1)
+    {
+        /* No tab before the maths. The only stop is the number's. Without a
+         * number the formula stands alone, placed on the page it reaches. */
+        out->equation_start = true;
+        p->tab_stops = LITRYN_TAB_LIST_LINE_END;
+        out->paragraph_composition.placement =
+            align == LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE  ? LITRYN_COMPOSITION_PLACE_OUTSIDE
+            : align == LITRYN_TYPOGRAPHY_ALIGN_INSIDE ? LITRYN_COMPOSITION_PLACE_INSIDE
+            : align == 2                              ? LITRYN_COMPOSITION_PLACE_END
+                                                      : LITRYN_COMPOSITION_PLACE_START;
     }
     if (span)
     {

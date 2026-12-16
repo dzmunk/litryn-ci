@@ -58,18 +58,6 @@ typedef enum litryn_text_paragraph_kind
     LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY
 } litryn_text_paragraph_kind;
 
-#define LITRYN_TEXT_OBJECT_ANCHORED 4u
-/* An object at its column's top or bottom (LANGUAGE §5), in object_place. */
-#define LITRYN_TEXT_OBJECT_TOP 8u
-#define LITRYN_TEXT_OBJECT_BOTTOM 16u
-/* A margin note (LANGUAGE §5), in object_place: in the page margin away from the binding, or
- * towards it, beside its anchor line. */
-#define LITRYN_TEXT_OBJECT_OUTSIDE 32u
-#define LITRYN_TEXT_OBJECT_INSIDE 64u
-/* A free object (`anchor: free`, LANGUAGE §5), in object_place: at its anchor line's column's
- * left edge and its anchor line's top, taking no room, placed as a margin note is. */
-#define LITRYN_TEXT_OBJECT_FREE 128u
-
 /* Where a paragraph of an object at its column's top or bottom stands (litryn_text_paragraph
  * .edge): its object's and its caption's paragraphs move there together. */
 enum
@@ -154,11 +142,12 @@ typedef struct litryn_text_paragraph
     bool object_sized;
     unsigned char object_fit, object_align; /* An image picture's group fit and content-align. */
     bool object_clip;                       /* Its `clip: bounds`. */
-    /* Its `align` in its column (0 start, 1 center, 2 end), with LITRYN_TEXT_OBJECT_ANCHORED when
-     * it is an anchored visual, no \figure (no figure number, tag or editor figure), and
-     * LITRYN_TEXT_OBJECT_TOP or _BOTTOM at its column's top or bottom, LITRYN_TEXT_OBJECT_OUTSIDE
-     * or _INSIDE in a margin, LITRYN_TEXT_OBJECT_FREE beside its anchor line. */
-    unsigned char object_place;
+    /* Its `align` in its column (0 start, 1 center, 2 end, 3 outside, 4 inside), with
+     * LITRYN_TYPOGRAPHY_OBJECT_ANCHORED when it is an anchored visual, no \figure (no figure
+     * number, tag or editor figure), and LITRYN_TYPOGRAPHY_OBJECT_TOP or _BOTTOM at its column's
+     * top or bottom, LITRYN_TYPOGRAPHY_OBJECT_OUTSIDE or _INSIDE in a margin,
+     * LITRYN_TYPOGRAPHY_OBJECT_FREE beside its anchor line. */
+    unsigned short object_place;
     /* A LITRYN_TEXT_EDGE_*: the paragraph is an object's at its column's top or bottom, in a
      * margin or free, or its caption's; zero for every other paragraph. */
     unsigned char edge;

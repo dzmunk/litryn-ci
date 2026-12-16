@@ -21,9 +21,6 @@ static const litryn_tab_stop line_end_dots[] = {{.at_denominator = 1,
 static const litryn_tab_stop equation[] = {
     {.at_numerator = 1, .at_denominator = 2, .align = LITRYN_TAB_ALIGN_CENTER, .end = true},
     {.at_denominator = 1, .align = LITRYN_TAB_ALIGN_END, .end = true}};
-static const litryn_tab_stop equation_end[] = {
-    {.at_numerator = 1, .at_denominator = 1, .align = LITRYN_TAB_ALIGN_END, .end = true},
-    {.at_denominator = 1, .align = LITRYN_TAB_ALIGN_END, .end = true}};
 
 static uint64_t mix(uint64_t hash, uint64_t word)
 {
@@ -210,8 +207,6 @@ static litryn_tab_stops built_in(size_t handle)
             return (litryn_tab_stops){.stop = line_end_dots, .count = 1, .text = dots};
         case LITRYN_TAB_LIST_EQUATION:
             return (litryn_tab_stops){.stop = equation, .count = 2};
-        case LITRYN_TAB_LIST_EQUATION_END:
-            return (litryn_tab_stops){.stop = equation_end, .count = 2};
         default:
             return (litryn_tab_stops){0};
     }
