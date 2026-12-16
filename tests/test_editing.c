@@ -5,6 +5,7 @@
 #include "authored_edit.h"
 #include "authored_profile.h"
 #include "authored_update.h"
+#include "edit_general.h"
 #include "source_internal.h"
 #include "test.h"
 #include "test_inline_format.h"
@@ -5288,6 +5289,43 @@ static bool generated_paragraph_break_storage_variants(void)
 #include "test_space_continuation.h"
 
 /* Shares the fragmented-source fixture above. */
+/* Deleting the middle paragraph needs a marker. Failure while writing it must not
+ * turn the operation into a deletion without a marker. */
+static bool general_blankline_failures(void)
+{
+    static const char source[] = "\\paginate(body){One\n\nTwo\n\nThree}";
+    const size_t start = sizeof("\\paginate(body){One\n\n") - 1;
+    fixture f;
+    CHECK(build_fixture(&f, source, sizeof(source) - 1));
+    size_t attempts = 0;
+    for (size_t fail = 0; fail <= attempts; ++fail)
+    {
+        test_allocator_state state = {.fail_on_attempt = fail};
+        litryn_general_edit *plan = NULL;
+        const litryn_result r = litryn_general_edit_plan(
+            test_allocator_make(&state), f.source, 1, f.syntax, start, start + 3, NULL, 0,
+            LITRYN_GENERAL_EDIT_REPLACE, LITRYN_AUTHORED_EDIT_LINE_LF, &plan);
+        if (!fail)
+        {
+            CHECK(r == LITRYN_OK && plan && litryn_general_edit_count(plan) == 1);
+            const litryn_source_edit edit = litryn_general_edit_edits(plan)[0];
+            CHECK(edit.start == start && edit.delete_length == 3 && edit.insert_length == 10 &&
+                  !memcmp(edit.insert, "\\blankline", 10));
+            attempts = state.attempts;
+            CHECK(attempts);
+        }
+        else
+        {
+            CHECK(r == LITRYN_ERROR_OUT_OF_MEMORY && !plan);
+        }
+        litryn_general_edit_destroy(plan);
+        CHECK(allocator_balanced(&state) && litryn_source_revision(f.source) == 1 &&
+              source_is(f.source, source, sizeof(source) - 1));
+    }
+    destroy_fixture(&f);
+    return true;
+}
+
 #include "test_blankline.h"
 
 /* Gap tests use the independent marker/profile oracle above. */
@@ -5344,6 +5382,7 @@ static bool generated_planner_tests(void)
     CHECK(blankline_syntax());
     CHECK(blankline_plans());
     CHECK(blankline_failures());
+    CHECK(general_blankline_failures());
     CHECK(generated_space_boundaries());
     CHECK(explicit_space_detached_plan());
     CHECK(generated_detached_plan_lifetime());
@@ -6581,8 +6620,10 @@ int main(int argc, char **argv)
 
     if (argc == 2 && strcmp(argv[1], "--blankline") == 0)
     {
-        return blankline_syntax() && blankline_plans() && blankline_failures() ? EXIT_SUCCESS
-                                                                               : EXIT_FAILURE;
+        return blankline_syntax() && blankline_plans() && blankline_failures() &&
+                       general_blankline_failures()
+                   ? EXIT_SUCCESS
+                   : EXIT_FAILURE;
     }
     if (argc == 2 && strcmp(argv[1], "--generated-space-boundaries") == 0)
     {

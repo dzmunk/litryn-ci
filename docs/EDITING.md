@@ -333,7 +333,9 @@ and box option, is written on each paragraph the selection touches, among its ow
 in a new `\block` round it, as for one paragraph. Every change is checked together: the result must
 parse as cleanly as the source and a bound value must be of the field's kind, else nothing is
 written; all of it is one transaction and one Undo step. Reset removes the field from each paragraph
-touched. The style bar's style, Clear Overrides, Update Style from Selection and New Style from
+touched; on a box it takes away only the part the paragraph writes (a line's paint or width, an
+edge, a corner), its record with its last part, leaving what the style gives, while `none` and `0`
+are written as values that stand over the style's. The style bar's style, Clear Overrides, Update Style from Selection and New Style from
 Selection act on one paragraph, and refuse a selection of several.
 
 ### Ranges
@@ -721,6 +723,39 @@ and same-Text suffix extents, folding ordinary whitespace through Strong/Emphasi
 ([normalization](#normalization)). A whitespace-only Paragraph is unsupported, with no target.
 HardBreak projects one LF and ends an ordinary sequence at each line edge; break-only content is
 populated.
+
+### Headers and footers on the page
+
+A header's or footer's text ([LANGUAGE](LANGUAGE.md#headers-and-footers)) is one value repeated on
+every page showing it, each page's copy an instance story. That copy takes the caret with
+MARGIN_TEXT authority, beside DIRECT_STORY: its targets plan in the value's Content as story text
+does, so an edit there changes the one `header:` or `footer:` value and every page showing it
+follows. The admission (`litryn_visual_targets_create`) takes it only where
+`litryn_publishing_margin_text_written` proves the page shows that value written as text at the
+level and key it reads (`litryn_publishing_margin_shown`: the document, the paginate a page is
+written in, or the page's owner; the value, `first`, `left`, `right` or `rest`), in the session's
+own file. The relocated caret stays on the page typed on (`typed_page` in `app/live_session.c`), the
+copy there preferred among the copies of the same text. `\page-number`, `\page-count` and running
+heads are fields ([Stops](#stops)). The page's target names its field (`header` or `footer`), which
+the page uses to dim the rest of the page and to keep caret keys in that copy.
+
+A copy is read-only, with no caret, where the value is another file's in a book, where it is not
+text as written (a call or a name, `LITRYN_PUBLISHING_MARGIN_OTHER`), and on a blank page, which
+shows none.
+
+A selection across fields can replace an entire field with text. The general edit follows the
+header or footer binding and, where present, its page key. The braces of that value bound a
+separate story even on a page inside a paginate. The paragraph check encloses the rewritten
+region in the same kind of binding.
+
+Where a page shows none or empty text, the first committed text writes it
+(`LITRYN_EDITOR_MARGIN_TYPED`, `litryn_publishing_margin_text_typed`), as typing writes text
+(`litryn_authored_edit_encode_typed`): into the value the page shows, `none` or `{}` taking the
+text; with none shown, into the document's, its key the page's kind (`first` on a page opening its
+text or a break, else `rest`) where the document writes keys. It is one source edit and one Undo
+step, with the caret after the text in that page's copy. It refuses a page showing text (typed
+into in place), a blank page, a value another file writes or one written otherwise than as text or
+`none`, and text holding NUL, CR, LF or malformed UTF-8.
 
 ## Forwarded editing
 

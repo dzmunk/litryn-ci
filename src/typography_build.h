@@ -270,6 +270,11 @@ typedef struct litryn_typography_shape
     unsigned box_library;
     const litryn_library_module *box_module[LITRYN_PUBLISHING_BOX_PROPERTIES];
     litryn_authored_handle box_at[LITRYN_PUBLISHING_BOX_PROPERTIES];
+    /* What box[k] is laid over, a record merging by name with the one it overrides (LANGUAGE
+     * "Records and lines"): one more than the row in the builder's box_layers of the nearest
+     * value under it, zero for none; and bit k of box_own when box[k] is the element's own. */
+    size_t under[LITRYN_PUBLISHING_BOX_PROPERTIES];
+    unsigned box_own;
     uint32_t table_part; /* A table row's or cell's scope (table_kind): 1 + its part. */
     /* Property options written on the element (LANGUAGE §6, resolution step 1): bit k of
      * own_classes when it admits registry class k (a litryn_property_class); the calls whose own
@@ -280,6 +285,16 @@ typedef struct litryn_typography_shape
     bool list_style_set;
     litryn_authored_handle list_style;
 } litryn_typography_shape;
+
+/* One value of a box property under another (litryn_typography_shape's `under`): a style's, in
+ * its library's names when `library` (module, and `at` the document's node naming the style). */
+typedef struct litryn_typography_box_layer
+{
+    litryn_authored_handle value, at;
+    const litryn_library_module *module;
+    bool library;
+    size_t next; /* One more than the row of the value under this one, zero for none. */
+} litryn_typography_box_layer;
 
 typedef struct litryn_typography_builder
 {
@@ -300,6 +315,11 @@ typedef struct litryn_typography_builder
     unsigned chain_box_set, chain_box_library; /* As the shape's box_library, box_module, box_at. */
     const litryn_library_module *chain_box_module[LITRYN_PUBLISHING_BOX_PROPERTIES];
     litryn_authored_handle chain_box_at[LITRYN_PUBLISHING_BOX_PROPERTIES];
+    /* Every value the last named style's chain set of each box property, nearest first: one more
+     * than its first row in box_layers, zero for none; box_layers holds these and the shapes'
+     * `under` values, and box_order is scratch for reading them farthest first. */
+    size_t chain_layers[LITRYN_PUBLISHING_BOX_PROPERTIES];
+    litryn_vector box_layers, box_order;
     /* The styles of the element being collected, graph indices most specific first, and whether
      * any of them sets a composition property (collect_matched): its composition's, per
      * property. */

@@ -21,7 +21,7 @@ import {
     styleField,
     withEditorBrowser,
 } from './editor_browser_driver.mjs';
-import { hook, hookKey, jsHook, jsHookKey } from './editor_hooks.mjs';
+import { hook, hookKey, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 import { pdfText } from './pdf_streams.mjs';
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
@@ -593,9 +593,9 @@ try {
             // the footer the current page shows. On a page of the guide that is its paginate's,
             // which already holds the number: the command says so and writes nothing. On the cover
             // it is the document's, unwritten: written, it shows on the cover and the back page,
-            // and the guide's pages keep their paginate's. Insert › Header, written nowhere,
-            // writes an empty header on the document and puts the keyboard in its field in
-            // Properties, whose text is the header on every page.
+            // and the guide's pages keep their paginate's. Insert › Header, written nowhere, holds
+            // the caret on the page and the first letter typed writes the document's header, the
+            // header on every page; a double click on a page's header types in it.
             stage = 'header-footer';
             {
                 // The glyphs with ink on each page: a header or footer adds its own to every page.
@@ -651,23 +651,57 @@ try {
                         numbered.slice(1, last).every((n, i) => n === plain[i + 1]),
                     JSON.stringify({ plain, numbered }),
                 );
+                // Insert › Header on the cover, which shows none: the caret waits at the top of the
+                // page, which dims, and writes nothing until the first letter, which writes the
+                // document's header; the rest follow in the cover's copy (EDITING "Headers and
+                // footers on the page").
+                const shade = `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-margin-shade]')?.getAttribute('data-margin-shade')??''`;
+                // The proof downloads can leave Firefox's window unfocused. Give it back
+                // the keyboard before asking Insert to put the caret in the empty margin.
+                await b.activate();
+                assert.equal(await b.evaluate('document.hasFocus()'), true);
+                const unheaded = await source();
                 await click(hook('menu.insert'));
                 await click(hook('menu.header'));
-                await b.wait(async () => /header: ?\{\}/.test(await source()));
-                const field = jsHookKey('header-footer.header', 0, ' input');
-                await b.wait(() =>
-                    b.evaluate(`document.activeElement===document.querySelector(${field})`),
+                await b.wait(async () => (await b.evaluate(shade)) === 'header');
+                assert.equal(await source(), unheaded);
+                assert.equal(
+                    await b.evaluate(
+                        `document.querySelector(${jsHook('preview.frame')}).contentDocument.hasFocus()`,
+                    ),
+                    true,
                 );
                 await b.type('The Lower Reach');
-                await b.key('Enter');
-                await b.wait(async () => /header: ?\{The Lower Reach\}/.test(await source()));
+                await b.wait(async () =>
+                    /\\document\([^)]*header: ?\{The Lower Reach\}/.test(await source()),
+                );
                 await ready();
                 // "The Lower Reach": thirteen inked glyphs on every page.
                 const headed = await inked();
                 assert(added(numbered, headed, 13), JSON.stringify({ numbered, headed }));
                 await shot('header-footer');
-                for (let i = 0; i < 3; ++i) await click(hook('edit.undo'));
-                await b.wait(async () => (await source()) === retained);
+                // Escape gives the page back.
+                await b.key('Escape');
+                await b.wait(async () => (await b.evaluate(shade)) === '');
+                // A double click on a guide page's header puts the caret in that page's copy, the
+                // page dimmed; End and a letter change the one value every page shows.
+                const top = await b.evaluate(
+                    `(()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,g=w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication).filter((x)=>x.page===1&&x.ink).sort((a,b)=>a.ink[1]-b.ink[1])[0];return{x:(g.ink[0]+g.ink[2])/2,y:(g.ink[1]+g.ink[3])/2}})()`,
+                );
+                const at = await pagePoint(1, top.x, top.y);
+                await b.clicks(at.x, at.y, { count: 2 });
+                await b.wait(async () => (await b.evaluate(shade)) === 'header');
+                await b.key('End');
+                await b.type('!');
+                await b.wait(async () => /header: ?\{The Lower Reach!\}/.test(await source()));
+                await ready();
+                await b.key('Escape');
+                for (let i = 0; i < 8 && (await source()) !== retained; ++i) {
+                    const before = (await state()).revision;
+                    await click(hook('edit.undo'));
+                    await b.wait(async () => (await state()).revision !== before);
+                }
+                assert.equal(await source(), retained);
                 await ready();
                 console.log(JSON.stringify({ stage }));
             }

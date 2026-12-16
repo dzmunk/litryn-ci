@@ -11,7 +11,9 @@ import { objectByKey, objectChange, type CanvasObject } from './edits/object_cha
 import { createCanvasOverlay, type CanvasContext, type CanvasTool } from './ui/canvas/overlay';
 import { $ } from './dom';
 import { whenShown } from './ui/kit/dom';
-import { colorOf, paintOf, releaseColours } from './edits/paint_values';
+import { paintOf, releaseColours } from './edits/paint_values';
+import { boxRefusal, boxValue, styledOptions, styledPart } from './edits/box_parts';
+import { markStyled, paintChoices } from './ui/properties/paint_choices';
 import {
     carryDrafts,
     clearDrafts,
@@ -96,37 +98,6 @@ function inches(text: string, scale = 1n): ExactInches {
 /** A length in points as the width and corner controls write it: up to four decimals. */
 function pointsText(q: { numerator: string; denominator: string }) {
     return String(Math.round((Number(q.numerator) * 72 * 10000) / Number(q.denominator)) / 10000);
-}
-
-/** A box's paint choices (LANGUAGE §5): none, the built-in colours and the document's colours
- * and gradients (a fill and every line take either); a paint written otherwise than by a name
- * shows as written. */
-function paintChoices(
-    select: HTMLSelectElement,
-    graph: PublishingState | null,
-    paint: BoxPaint | undefined,
-    lead?: string,
-) {
-    const option = (value: string, label = value) => {
-        const o = document.createElement('option');
-        o.value = value;
-        o.textContent = label;
-        select.append(o);
-    };
-    select.replaceChildren();
-    // An action select's first entry chooses nothing.
-    if (lead) option('', lead);
-    option('none', 'None');
-    if (paint?.kind === 'written') option('', 'As written in Source');
-    for (const name of ['black', 'white', 'paper', 'registration']) option(name);
-    for (const { id } of releaseColours(graph?.values ?? [])) option(id);
-    for (const v of graph?.values ?? []) if (colorOf(v.spelled) || paintOf(v.spelled)) option(v.id);
-    select.value =
-        !paint || paint.kind === 'none'
-            ? 'none'
-            : paint.kind === 'written'
-              ? ''
-              : (paint.name ?? graph?.values[paint.value ?? -1]?.id ?? '');
 }
 
 /** Whether a field of the publishing controls is in use: work in flight disables their
@@ -1152,8 +1123,10 @@ export function createPublishing(
         const fill = $<HTMLSelectElement>('publishing-frame-fill'),
             stroke = $<HTMLSelectElement>('publishing-frame-stroke'),
             width = input('frame-stroke-width');
-        paintChoices(fill, graph, box?.fill);
-        paintChoices(stroke, graph, box?.stroke);
+        paintChoices(fill, graph, box?.fill, undefined, !!box);
+        paintChoices(stroke, graph, box?.stroke, undefined, !!box);
+        // A part its object style gives shows as the style's (LANGUAGE §6).
+        markStyled(box, [fill, 'fill'], [stroke, 'stroke'], [width, 'stroke-width']);
         // A column rule (LANGUAGE §5): a paint's name writes `column-rule: name` in place of
         // the line written there, None removes it; it shows no current value.
         const rule = $<HTMLSelectElement>('publishing-frame-column-rule');
@@ -1167,9 +1140,7 @@ export function createPublishing(
         width.disabled = !box || box.stroke.kind === 'none' || box.strokeForm === 'named' || edged;
         cornerValues('frame', frameChoice.value, box);
         // What it takes from its object style (LANGUAGE §6): a change here is the frame's own.
-        const styled = box
-            ? (['fill', 'stroke', 'corner'] as const).filter((k) => box.styled[k])
-            : [];
+        const styled = styledOptions(box);
         text(
             'publishing-frame-styled',
             styled.length ? say('publishing.frame-styled', { fields: styled.join(', ') }) : '',
@@ -1207,6 +1178,7 @@ export function createPublishing(
                     : '0',
         );
         corner.placeholder = k < 0 && box?.corner === 'record' ? 'per corner' : '';
+        markStyled(box, [corner, 'corner', undefined, which]);
     }
     function edgeValues(
         panel: 'frame' | 'graphic',
@@ -1229,7 +1201,9 @@ export function createPublishing(
                     named: whole.named,
                 }
               : { paint: undefined, width: null, named: false };
-        paintChoices(paint, graph, shown.paint);
+        paintChoices(paint, graph, shown.paint, undefined, !!box);
+        const side = chosenEdge[panel];
+        markStyled(box, [paint, 'edge-paint', side], [width, 'edge-width', side]);
         const selected = panel === 'frame' ? frameChoice.value : graphicChoice.value;
         writeField(
             width,
@@ -1958,15 +1932,20 @@ export function createPublishing(
         corner?: BoxCorner,
     ) {
         const live = ports.current;
-        if (!live || !box || !value) return;
-        text('publishing-action-error', '');
+        const sent = boxValue(value, field);
+        if (!live || !box || sent === null) return;
+        // A frame by its id, a rectangle by its #N: the box its panel shows.
+        const shown = style ? undefined : shownBox[box.startsWith('#') ? 'graphic' : 'frame'][2];
+        const styled = !sent && styledPart(shown, field, edge, corner ?? 'all');
+        text('publishing-action-error', styled ? say('publishing.clear-from-style') : '');
+        if (styled) return;
         void ports
             .changePublishing(
                 {
                     kind: 'box-edit',
                     box,
                     field,
-                    value,
+                    value: sent,
                     ...(edge ? { edge } : {}),
                     ...(style ? { style: true as const } : {}),
                     ...(corner ? { corner } : {}),
@@ -1974,34 +1953,7 @@ export function createPublishing(
                 live.document,
                 live.revision,
             )
-            .catch(() =>
-                text(
-                    'publishing-action-error',
-                    say(
-                        field === 'column-rule'
-                            ? 'publishing.column-rule-refused'
-                            : field === 'first-baseline'
-                              ? 'publishing.first-baseline-refused'
-                              : field === 'vertical-align'
-                                ? 'publishing.vertical-align-refused'
-                                : field === 'path-side' ||
-                                    field === 'path-align' ||
-                                    field === 'path-effect'
-                                  ? 'publishing.path-option-refused'
-                                  : field === 'shape'
-                                    ? 'publishing.shape-refused'
-                                    : field === 'inset' || field === 'box-width'
-                                      ? 'publishing.box-refused'
-                                      : field === 'fill' || field === 'stroke'
-                                        ? 'publishing.paint-refused'
-                                        : field === 'stroke-width'
-                                          ? 'publishing.stroke-width-refused'
-                                          : field === 'edge-paint' || field === 'edge-width'
-                                            ? 'publishing.edge-refused'
-                                            : 'publishing.corner-refused',
-                    ),
-                ),
-            );
+            .catch(() => text('publishing-action-error', say(boxRefusal(field, sent))));
     }
     // The edge controls of both inspectors: the Edge choice shows that edge; its paint and width
     // are each one edit of the chosen frame or rectangle.

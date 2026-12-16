@@ -395,7 +395,7 @@ export const examples: Example[] = [
         filename: 'Boxes.litryn',
         source: boxes,
         tryThis:
-            'Select the sand box and type 10 in Corner (pt) in Properties: Source writes corner: 10pt; choose Corners Top right and type 0 for the other three alone. Select the note’s frame and choose Fill sand and Stroke ink: its text keeps its lines.',
+            'Select the sand box and type 10 in Corner (pt) in Properties: Source writes corner: 10pt; choose Corners Top right and type 0 for a square corner, or empty it for the other three alone. Select the note’s frame and choose Fill sand and Stroke ink: its text keeps its lines.',
     },
     {
         name: 'Callouts',

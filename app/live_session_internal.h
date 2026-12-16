@@ -192,6 +192,9 @@ struct litryn_live_session
     bool growing;
 #endif
     litryn_authored_edit_post_selection post;
+    /* The page of the repeated text last typed in, whose copy keeps the caret (EDITING "Headers
+     * and footers on the page"); SIZE_MAX for none. */
+    size_t typed_page;
     /* The running command's (litryn_live_before). */
     litryn_authored_edit_post_selection before;
     litryn_library_bank *libraries; /* Project library files, each with its own source. */

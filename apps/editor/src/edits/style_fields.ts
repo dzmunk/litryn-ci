@@ -235,6 +235,10 @@ export const STYLE_FIELDS: readonly StyleField[] = [
     box('rule-bottom-width', 'Rule below width', 'length', '1pt'),
     box('corner', 'Corner', 'length', '4pt'),
     box('inset', 'Inset', 'length', '6pt'),
+    box('inset-top', 'Top inset', 'length', '6pt'),
+    box('inset-right', 'Right inset', 'length', '6pt'),
+    box('inset-bottom', 'Bottom inset', 'length', '6pt'),
+    box('inset-left', 'Left inset', 'length', '6pt'),
     box('box-width', 'Box width', 'text', 'column, text or a length'),
     paragraph('Baseline grid', 'baseline-grid-align', 'Align to baseline grid', 'choice', {
         choices: OFF_ON,

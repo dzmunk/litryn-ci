@@ -71,6 +71,8 @@ publishing.paint-refused A stroke named by \let is changed at its \let, and a st
 publishing.stroke-width-refused Give the frame a stroke first, then a width in points, up to four decimals.
 publishing.edge-refused An edge needs a paint before a width, and a line named by \let is changed at its \let.
 publishing.corner-refused Write a radius in points, up to four decimals, or 0 for square corners. A corner reading a shared value is changed under Shared values.
+publishing.clear-refused This box doesn't write that itself, so there is nothing here to clear: choose a value to write on it.
+publishing.clear-from-style That comes from the box's object style: change it in the style, or choose a value to write on this box.
 publishing.cmyk-values Enter each of C, M, Y and K as a percentage from 0 to 100, to at most two decimals.
 publishing.cmyk-refused A shape drawn from an artwork takes its colour there, and a stroke named by \let is changed at its \let.
 publishing.overprint-refused A line overprints its stroke only, and a shape drawn from an artwork is changed in its artwork.

@@ -1488,9 +1488,11 @@ static bool exceptions_editing(const litryn_live_policy *policy, test_allocator_
 
 /* A paragraph's box stroke and its rules (LANGUAGE §6): its edges' paint and width set from
  * Properties, one Undo step each. A paragraph with no scope gains one holding the new stroke; a
- * scope's own stroke changes as a frame's does; one its style draws is copied onto the scope and
- * changed, the style's other edges kept. A width with nothing painted, `none` with nothing
- * written and a paint naming no colour change nothing. */
+ * scope's own stroke changes as a frame's does; over one its style draws the scope writes only the
+ * edge changed, which merges with the style's, `none` too, which hides the style's rule. A width
+ * is written as typed, and Reset (empty) takes the scope's own part away. A width with nothing
+ * painted, `none` with nothing drawn, Reset with nothing written and a paint naming no colour
+ * change nothing. */
 static bool box_stroke_editing(const litryn_live_policy *policy, test_allocator_state *memory,
                                litryn_u64 identity)
 {
@@ -1501,15 +1503,19 @@ static bool box_stroke_editing(const litryn_live_policy *policy, test_allocator_
 #define TAIL "\n\n\\block(callout){Second.}\n\n\\block(space-after: 6pt){Third.}}\n"
     static const char source[] = HEAD "First." TAIL;
     static const char ruled[] = HEAD "\\block(stroke:(bottom: rust)){First.}" TAIL;
-    static const char copied[] = HEAD "First.\n\n\\block(callout, stroke: (top: rust, bottom: "
-                                      "rust)){Second.}\n\n\\block(space-after: 6pt){Third.}}\n";
-    static const char thick[] = HEAD "First.\n\n\\block(callout, stroke: (top: rust, bottom: "
-                                     "(paint: rust, width: 2pt))){Second.}\n\n\\block(space-after: "
-                                     "6pt){Third.}}\n";
+    static const char copied[] = HEAD "First.\n\n\\block(callout, stroke: (bottom: rust)){Second.}"
+                                      "\n\n\\block(space-after: 6pt){Third.}}\n";
+    static const char thick[] =
+        HEAD "First.\n\n\\block(callout, stroke: (bottom: (paint: rust, "
+             "width: 2pt))){Second.}\n\n\\block(space-after: 6pt){Third.}}\n";
     static const char stroked[] = HEAD "First.\n\n\\block(callout){Second.}\n\n\\block(stroke: "
                                        "rust, space-after: 6pt){Third.}}\n";
     static const char wide[] = HEAD "First.\n\n\\block(callout){Second.}\n\n\\block(stroke: "
                                     "(paint: rust, width: 2pt), space-after: 6pt){Third.}}\n";
+    static const char fine[] = HEAD "First.\n\n\\block(callout){Second.}\n\n\\block(stroke: "
+                                    "(paint: rust, width: 1pt), space-after: 6pt){Third.}}\n";
+    static const char hidden[] = HEAD "First.\n\n\\block(callout, stroke: (top: none)){Second.}"
+                                      "\n\n\\block(space-after: 6pt){Third.}}\n";
 #undef HEAD
 #undef TAIL
     litryn_editor_session *session;
@@ -1530,7 +1536,7 @@ static bool box_stroke_editing(const litryn_live_policy *policy, test_allocator_
     CHECK(proof_of(session, &page));
     litryn_vector_destroy(&page);
     CHECK(undo_once(session, &sequence) && bytes_are(session, source));
-    /* On a paragraph whose style draws the top rule: the style's stroke, with the bottom. */
+    /* On a paragraph whose style draws the top rule: the bottom edge alone, over the style's. */
     CHECK(own_fields(session, &sequence, 7, c, &committed) && committed);
     CHECK(bytes_are(session, copied));
     CHECK(proof_of(session, &page));
@@ -1544,6 +1550,16 @@ static bool box_stroke_editing(const litryn_live_policy *policy, test_allocator_
     CHECK(bytes_are(session, thick));
     CHECK(undo_once(session, &sequence) && bytes_are(session, copied));
     CHECK(undo_once(session, &sequence) && bytes_are(session, source));
+    /* `none` over the style's top rule: written on the paragraph, it hides the rule. */
+    litryn_editor_command hide = c;
+    hide.frame_columns = 6;
+    hide.text = "none";
+    hide.length = 4;
+    CHECK(own_fields(session, &sequence, 7, hide, &committed) && committed);
+    CHECK(bytes_are(session, hidden));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    CHECK(undo_once(session, &sequence) && bytes_are(session, source));
     /* The whole stroke's paint, then its width, on a scope with none. */
     c.frame_columns = 4;
     CHECK(own_fields(session, &sequence, 15, c, &committed) && committed);
@@ -1555,14 +1571,23 @@ static bool box_stroke_editing(const litryn_live_policy *policy, test_allocator_
     CHECK(bytes_are(session, wide));
     CHECK(proof_of(session, &page));
     litryn_vector_destroy(&page);
-    /* Its default width (Reset) leaves the line its paint. */
+    /* The default width is written as typed; Reset takes the width away, leaving the paint. */
     c.text = "1";
     CHECK(own_fields(session, &sequence, 15, c, &committed) && committed);
+    CHECK(bytes_are(session, fine));
+    c.text = "";
+    c.length = 0;
+    CHECK(own_fields(session, &sequence, 15, c, &committed) && committed);
     CHECK(bytes_are(session, stroked));
+    CHECK(undo_once(session, &sequence) && bytes_are(session, fine));
     CHECK(undo_once(session, &sequence) && bytes_are(session, wide));
     CHECK(undo_once(session, &sequence) && bytes_are(session, stroked));
     CHECK(undo_once(session, &sequence) && bytes_are(session, source));
-    /* Refused: a width with nothing painted, `none` with nothing written, an unknown paint. */
+    /* Refused: Reset of a width not written, a width with nothing painted, `none` with nothing
+     * drawn, an unknown paint. */
+    CHECK(own_fields(session, &sequence, 15, c, &committed) && !committed);
+    c.text = "1";
+    c.length = 1;
     c.frame_columns = 9;
     CHECK(own_fields(session, &sequence, 0, c, &committed) && !committed);
     c.frame_columns = 8;
@@ -1574,6 +1599,98 @@ static bool box_stroke_editing(const litryn_live_policy *policy, test_allocator_
     c.length = 5;
     CHECK(own_fields_refused(session, &sequence, 0, c, &committed, &problem) && !committed);
     CHECK(problem == LITRYN_PUBLISHING_HINT_PROBLEM_BASE + LITRYN_PUBLISHING_HINT_PAINT_NAME);
+    CHECK(bytes_are(session, source));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory->live_count);
+    return true;
+}
+
+/* One side of a paragraph's box inset (LANGUAGE §6), one Undo step each: a paragraph with no
+ * scope gains one with the record of that side; a side of the record its scope writes is written
+ * there, beside the others; one length becomes the record of the four sides; Reset (empty) takes
+ * the side away, the record with its last side. Reset of a side not written, a side of an inset
+ * read from \let, a value no length and a side already written as typed change nothing. */
+static bool inset_side_editing(const litryn_live_policy *policy, test_allocator_state *memory,
+                               litryn_u64 identity)
+{
+#define HEAD \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n\\document(style: basic)\n" \
+    "\\let(pad: 3pt, sand: (r: 230, g: 220, b: 200))\n" \
+    "\\style(callout, fill: sand, inset: 6pt)\n" \
+    "\\paginate(t,width:3in,height:4in,margin:0.5in){"
+#define TAIL "\n\n\\block(fill: sand, inset: pad){Third.}}\n"
+    static const char source[] = HEAD "First.\n\n\\block(callout, inset: 4pt){Second.}" TAIL;
+    static const char topped[] =
+        HEAD "\\block(inset:(top: 2pt)){First.}\n\n\\block(callout, inset: 4pt){Second.}" TAIL;
+    static const char four[] = HEAD "First.\n\n\\block(callout, inset: (top: 4pt, right: 4pt, "
+                                    "bottom: 4pt, left: 0pt)){Second.}" TAIL;
+    static const char three[] = HEAD "First.\n\n\\block(callout, inset: (right: 4pt, bottom: 4pt, "
+                                     "left: 0pt)){Second.}" TAIL;
+    static const char left[] = HEAD "First.\n\n\\block(callout, inset: (left: 0pt)){Second.}" TAIL;
+    static const char gone[] = HEAD "First.\n\n\\block(callout){Second.}" TAIL;
+#undef HEAD
+#undef TAIL
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(memory), identity, policy,
+                                                  source, sizeof(source) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    size_t sequence = 1;
+    bool committed = false;
+    litryn_vector page;
+    /* The top side on a paragraph with no scope. */
+    litryn_editor_command c = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                               .frame_fields = 3,
+                               .frame_columns = 10,
+                               .text = "2",
+                               .length = 1};
+    CHECK(own_fields(session, &sequence, 0, c, &committed) && committed);
+    CHECK(bytes_are(session, topped));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    CHECK(undo_once(session, &sequence) && bytes_are(session, source));
+    /* The left side of one length: the record of the four, `0` written `0pt`. */
+    c.frame_columns = 13;
+    c.text = "0";
+    CHECK(own_fields(session, &sequence, 7, c, &committed) && committed);
+    CHECK(bytes_are(session, four));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    /* Already written as typed: no edit. */
+    CHECK(own_fields(session, &sequence, 7, c, &committed) && !committed);
+    /* Reset of the top, then of the right and bottom: the record keeps the left alone. */
+    c.text = NULL;
+    c.length = 0;
+    c.frame_columns = 10;
+    CHECK(own_fields(session, &sequence, 7, c, &committed) && committed);
+    CHECK(bytes_are(session, three));
+    c.frame_columns = 11;
+    CHECK(own_fields(session, &sequence, 7, c, &committed) && committed);
+    c.frame_columns = 12;
+    CHECK(own_fields(session, &sequence, 7, c, &committed) && committed);
+    CHECK(bytes_are(session, left));
+    /* Reset of the top, which is no longer written, changes nothing; of the left, the record. */
+    c.frame_columns = 10;
+    CHECK(own_fields(session, &sequence, 7, c, &committed) && !committed);
+    c.frame_columns = 13;
+    CHECK(own_fields(session, &sequence, 7, c, &committed) && committed);
+    CHECK(bytes_are(session, gone));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    for (size_t i = 0; i < 4; ++i)
+    {
+        CHECK(undo_once(session, &sequence));
+    }
+    CHECK(bytes_are(session, four));
+    CHECK(undo_once(session, &sequence) && bytes_are(session, source));
+    /* Refused: Reset of a side on a paragraph with no inset, a side of an inset read from \let,
+     * and a value no length. */
+    CHECK(own_fields(session, &sequence, 0, c, &committed) && !committed);
+    c.text = "2";
+    c.length = 1;
+    CHECK(own_fields(session, &sequence, 15, c, &committed) && !committed);
+    c.text = "wide";
+    c.length = 4;
+    CHECK(own_fields(session, &sequence, 7, c, &committed) && !committed);
     CHECK(bytes_are(session, source));
     litryn_editor_session_destroy(session);
     CHECK(!memory->live_count);
@@ -2201,6 +2318,7 @@ static bool paragraph_fields_editing(void)
         CHECK(long_fields_editing(&policy, &memory, 2403 + reuse));
         CHECK(protrusion_amounts_editing(&policy, &memory, 2409 + reuse));
         CHECK(box_stroke_editing(&policy, &memory, 2393 + reuse));
+        CHECK(inset_side_editing(&policy, &memory, 2397 + reuse));
         CHECK(first_line_own_editing(&policy, &memory, 2395 + reuse));
         CHECK(own_style_removal(&policy, &memory, 2397 + reuse));
         CHECK(table_cells_merged(&policy, &memory, 2399 + reuse));

@@ -391,6 +391,9 @@ litryn_result litryn_native_publication_stand_ins(const litryn_native_publicatio
  * and no authority, so the first request evaluates and captures it from the current source, proves
  * the same display, and installs that in the scene. Everything a planner reads comes from this. */
 bool litryn_native_publication_story_retained(const litryn_native_publication *, size_t story);
+/* The page a repeated text's story is set on (one story for each page); SIZE_MAX for a source
+ * story, or none. */
+size_t litryn_native_publication_story_page(const litryn_native_publication *, size_t story);
 /* Whether this source position falls in the story's declaration, at this revision. */
 bool litryn_native_publication_story_holds(const litryn_native_publication *, size_t story,
                                            size_t position);
@@ -406,10 +409,12 @@ litryn_result litryn_native_publication_source(const litryn_native_publication *
  * HTML remains valid until the next successful serialization or destruction.
  * The optional request-local profile observes packet, SVG, parts, HTML and
  * temporaries; the source was copied once at creation and is not re-entered. */
+/* `page`: the page the edit was typed on, whose story a caret placed in repeated text on several
+ * pages is left in (SIZE_MAX for none). */
 litryn_result litryn_native_publication_serialize(litryn_native_publication *, bool sections,
                                                   size_t html_cap,
                                                   const litryn_authored_edit_post_selection *,
-                                                  litryn_native_report *,
+                                                  size_t page, litryn_native_report *,
                                                   litryn_serialization_profile *);
 /* The output's buffer: the whole output when it has no pieces (litryn_native_publication_pieces).
  */

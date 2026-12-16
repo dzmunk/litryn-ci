@@ -587,9 +587,14 @@ Open **Styles**. Every element takes its properties from its own options, then i
 4. On page 2, choose **Select objects** and click the note frame: **Object style** shows
    **boxed**, the style giving it fill, stroke and corner. Choose **None** and press **Apply
    style**: the frame turns plain. Undo.
-5. Set the frame's **Stroke width (pt)** to `2`: Source writes boxed's stroke on the frame with
-   that width, and the style and the rectangle that also uses it stay as they were. Undo.
-6. Click the small square: it takes its fill, its wrap and its gap from `clear`, so the frame's
+5. The frame's **Fill**, **Stroke** and **Stroke width (pt)** show in grey italics: they are
+   boxed's. Set **Stroke width (pt)** to `2`: Source writes `stroke: (width: 2pt)` on the frame,
+   which merges with boxed's stroke, so the line keeps boxed's paint, and the width shows as the
+   frame's own. The style and the rectangle that also uses it stay as they were. Empty the field
+   and press Enter: the frame's own width goes, and boxed's shows again.
+6. Choose **None** in **Fill**: Source writes `fill: none` on the frame, standing over boxed's
+   fill. Choose **Clear**: the frame's own fill goes and boxed's returns. Undo four times.
+7. Click the small square: it takes its fill, its wrap and its gap from `clear`, so the frame's
    text goes round it. Choose **None** under **Object style** and **Apply style**: the text runs
    straight. Undo.
 
@@ -1200,18 +1205,25 @@ Open **Page numbers** again. A header and a footer are text in the page's margin
    empty, and **Header, other pages**, which keeps the document's text. Source writes
    `header:(first: none, rest: {The Lower Reach})` on the paginate, and the chapter's opening page
    has no header. Undo twice.
-4. On a new **Blank** document choose **Insert → Page Number**: Source writes
-   `\document(footer: {\page-number})` and the page shows 1 at its foot. **Insert → Header**
-   writes an empty header and puts the keyboard in its field. Undo. In the **Continuous pages**
-   example (**File → Examples…**), whose guide writes its own footer with the number, Page Number
-   on a page of the guide says that footer already holds it; on the cover it writes the
-   document's, which the cover and the back page show.
-5. In Source write `\style(for: \footer, align: end)`: the numbers move to the right edge. In a
+4. Double-click the footer of a chapter page: the caret goes into that page's footer and the rest
+   of the page dims, as in Word. Press Home and type `Folio `: every chapter page's footer reads
+   Folio Page … of 2, and Source writes it into the chapter's `footer:`. The numbers are atoms:
+   the caret stands either side of each, never inside. Press Escape, or click in the text, to go
+   back. Undo.
+5. On a new **Blank** document choose **Insert → Page Number**: Source writes
+   `\document(footer: {\page-number})` and the page shows 1 at its foot. Choose **Insert →
+   Header**: the caret waits at the top of the page, which dims. Type `Draft`: the first letter
+   writes `\document(header: {D})` and the rest follows, the caret in the header; a double-click
+   in an empty top margin does the same. Undo. In the **Continuous pages** example (**File →
+   Examples…**), whose guide writes its own footer with the number, Page Number on a page of the
+   guide says that footer already holds it; on the cover it writes the document's, which the cover
+   and the back page show.
+6. In Source write `\style(for: \footer, align: end)`: the numbers move to the right edge. In a
    document with a `binding`, `align: outside` puts them at each page's outer edge.
 
 A cover leaves out what the document writes with `\page(cover, header: none, footer: none)` in
-Source. Text is changed in Properties' fields or in Source; it takes no caret on the page. A header
-too tall for its margin is a problem and moves nothing.
+Source. A header written in another file of a book takes no caret here; it is typed in that file.
+A header too tall for its margin is a problem and moves nothing.
 
 #### Title and author
 
@@ -1624,7 +1636,8 @@ names, and a box's `stroke:` may be a record of its edges.
 
 1. Select the sand box: Properties shows its **Corner (pt)**. Type `10`: Source writes
    `corner: 10pt`. Choose **Corners** Top right and type `0`: Source writes the record of the
-   other three corners. Undo both.
+   four corners, `top-right: 0pt`. Empty the field: that corner goes, leaving the other three.
+   Undo all three.
 2. Select the note's frame: choose **Fill** sand, **Stroke** ink and **Stroke width (pt)** `2`.
    Each is one edit of the `\frame`, and its text keeps its lines. Undo.
 3. The two-tone card is clipped by `card`, a rounded rectangle named with `\let`: in Source change
@@ -1649,6 +1662,10 @@ one. The long callout breaks to the next page, open where it breaks.
 3. Pick `tag` and type `column` in **Box width**: its box spans the column. Undo.
 4. In Source write `corner: 2mm` into the `ruled` style: its rule turns down into the rounded
    corners. Undo.
+5. Pick `callout` again and choose **Top** beside **Inset**: the field shows the top side's 3mm,
+   written on this style. Type `6pt`: Source writes `inset: (top: 6pt, right: 3mm, bottom: 3mm,
+   left: 3mm)` and only the callouts' first lines move down. Undo. In **Properties** a paragraph
+   shows each side from the nearest writer: a side it writes is its own, the others the style's.
 
 Rules: [the paragraph box](LANGUAGE.md#the-paragraph-box).
 

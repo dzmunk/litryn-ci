@@ -837,9 +837,30 @@ litryn_result litryn_publish_area_geometry(collector *c, litryn_authored_handle 
 litryn_result litryn_publish_frame_id(collector *c, litryn_authored_handle subject,
                                       const char **out);
 
+/* Where an object's styles give it its options (litryn_publish_object_style): its own `style:`'s
+ * row, SIZE_MAX for none, and per option the `for:` style the option's search found, SIZE_MAX for
+ * none; the values each chain sets of a record merging by name lie under the object's
+ * (litryn_publish_object_layers). */
+typedef struct litryn_publish_object_stack
+{
+    size_t own;
+    size_t chosen[64];
+    litryn_u64 own_written; /* Bit k: option k is the object's own. */
+} litryn_publish_object_stack;
+
+/* One value under an object's option: a document style's `value`, or a library style's row
+ * `library` (its paint_box or object, as that library read it), else SIZE_MAX. */
+typedef struct litryn_publish_layer
+{
+    litryn_authored_handle value;
+    size_t library;
+} litryn_publish_layer;
+
 litryn_result litryn_publish_frame_paint(collector *c, litryn_authored_handle h,
                                          const litryn_authored_handle given[3],
-                                         const size_t library[3], size_t node, size_t *out);
+                                         const size_t library[3],
+                                         const litryn_publish_object_stack *stack, size_t stroke,
+                                         size_t node, size_t *out, bool *merged);
 
 litryn_result litryn_publish_column_rule(collector *c, litryn_authored_handle value, size_t node,
                                          size_t *out);
@@ -976,9 +997,27 @@ litryn_result litryn_publish_object_style(collector *c, litryn_authored_handle h
                                           const char *command, const char *const *names,
                                           size_t count, size_t style_slot,
                                           litryn_authored_handle *v, litryn_u64 *styled,
-                                          size_t library[3], size_t *objects);
+                                          size_t library[3], size_t *objects,
+                                          litryn_publish_object_stack *stack);
+
+/* The values under option `name` (k of the names litryn_publish_object_style read) as `stack`
+ * found them, farthest first, into `out` (litryn_publish_layer): every style of each chain setting
+ * it, a `for:` style's under the object's own `style:`'s, and those under the value the object
+ * takes, so a record merges by name with each (LANGUAGE "Records and lines"). */
+litryn_result litryn_publish_object_layers(collector *c, const litryn_publish_object_stack *stack,
+                                           size_t k, const char *name, litryn_vector *out);
 
 litryn_result litryn_publish_unstyle_graphic(collector *c, litryn_publishing_graphic *g);
+
+/* An object's stroke and corner (options `stroke` and `corner` of those `stack` was found for,
+ * SIZE_MAX for one it does not take) over the values its styles give under them
+ * (litryn_publish_object_layers): each written out and merged by name with the one under it
+ * (LANGUAGE "Records and lines"), the object's own as read into `g` and `parts` last; *merged when
+ * any lay under. */
+litryn_result litryn_publish_paint_under(collector *c, const litryn_publish_object_stack *stack,
+                                         size_t stroke, size_t corner, unsigned accepted, bool line,
+                                         bool box, litryn_publishing_graphic *g,
+                                         litryn_publishing_parts *parts, bool *merged);
 
 litryn_result litryn_publish_library_paint(collector *c, litryn_authored_handle h,
                                            const size_t library[3], bool box,
@@ -1029,12 +1068,10 @@ litryn_result litryn_publish_wrap_kind(collector *c, litryn_authored_handle wrap
 litryn_result litryn_publish_wrap_parts(collector *c, litryn_authored_handle gap,
                                         litryn_authored_handle side, litryn_publishing_wrap *out);
 
-litryn_result litryn_publish_styled_wrap_options(collector *c, litryn_authored_handle h,
-                                                 litryn_authored_handle wrap,
-                                                 litryn_authored_handle gap,
-                                                 litryn_authored_handle side,
-                                                 const size_t objects[3], bool admitted,
-                                                 litryn_publishing_wrap *out);
+litryn_result litryn_publish_styled_wrap_options(
+    collector *c, litryn_authored_handle h, litryn_authored_handle wrap, litryn_authored_handle gap,
+    litryn_authored_handle side, const size_t objects[3], bool admitted,
+    const litryn_publish_object_stack *stack, size_t gap_at, litryn_publishing_wrap *out);
 
 bool litryn_publish_wrap_reaches(const collector *c);
 
@@ -1407,10 +1444,6 @@ size_t litryn_publish_leaf_named(const litryn_publishing *p, litryn_publishing_n
 
 bool litryn_publish_mutation_page(const litryn_publishing *p, const char *id);
 
-litryn_result litryn_publish_copied_byte(copied_value *v, char c);
-
-litryn_result litryn_publish_copied_chunk(void *user, const unsigned char *bytes, size_t count);
-
 litryn_result litryn_publish_removal(const litryn_source *source, litryn_u64 revision,
                                      litryn_authored_origin declaration,
                                      litryn_authored_origin *out);
@@ -1428,7 +1461,8 @@ litryn_result litryn_publish_line_part_edit(const litryn_publishing *p, const li
                                             litryn_u64 revision, const litryn_publishing_graphic *g,
                                             const litryn_publishing_line_part *lp, unsigned part,
                                             const char *value, char *bytes, size_t capacity,
-                                            litryn_publishing_graphic_plan *out, bool compact);
+                                            litryn_publishing_graphic_plan *out, bool compact,
+                                            bool kept);
 
 /* Where a call's new first option goes, and what is written around it. */
 typedef struct litryn_publish_option_place

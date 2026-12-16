@@ -327,6 +327,12 @@ const litrynBuildPreview = async (
                   associated()
                       ? rawEditorHost.submit(...edit)
                       : Promise.resolve({ committed: false }),
+              // A page's size and margins, inches, as the editor read them; null before then.
+              margins: (win, page) => (associated() ? rawEditorHost.margins?.(win, page) : null),
+              // Text typed on a page whose header or footer shows none or nothing.
+              marginTyped: (win, page, field, text) => {
+                  if (associated()) rawEditorHost.marginTyped?.(win, page, field, text);
+              },
           })
         : null;
     performance.mark('litryn-preview-start');
@@ -688,15 +694,82 @@ const litrynBuildPreview = async (
         touchSelection = null,
         dragging = false,
         inputSink = null,
+        marginPlace = null,
         preferredX = null,
         inputTransport = null;
     const editable = Boolean(data.native.edits);
+    // Headers and footers on the page (EDITING "Headers and footers on the page"): as in Word, a
+    // double click takes their text's caret, and the page's other text dims while it holds it;
+    // Escape or a click in that text goes back. Where a page shows none, a double click in its
+    // margin holds a caret there (`marginPlace`) and the first key typed writes it.
+    const MARGIN_FIELDS = { 686561646572: 'header', '666f6f746572': 'footer' };
+    const marginOf = (id) => {
+        const s = geometry.stop(id);
+        const field = MARGIN_FIELDS[data.native.edits?.[s.target]?.[3]];
+        return field ? { page: s.page, field } : null;
+    };
+    const marginNow = () => (nativeSelection ? marginOf(nativeSelection.focus) : marginPlace);
+    const pageMargins = (page) => {
+        const m = editorHost?.margins?.(window, page);
+        return m && [m.width, m.height, m.top, m.bottom, m.left, m.right].every(Number.isFinite)
+            ? m
+            : null;
+    };
+    // The page under a press and the press's place on it, inches from its top left.
+    const pagePoint = (event) => {
+        const svg = event.target?.closest?.('svg.page');
+        const page = litrynCurrentPaint?.pages.findIndex((p) => p.svg === svg) ?? -1;
+        const matrix = page < 0 ? null : svg.getScreenCTM?.();
+        if (!matrix) return null;
+        const at = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+        return Number.isFinite(at.x) && Number.isFinite(at.y) ? { page, x: at.x, y: at.y } : null;
+    };
+    const SVG = 'http://www.w3.org/2000/svg';
+    function marginShade() {
+        for (const old of document.querySelectorAll('[data-margin-shade]')) old.remove();
+        const at = marginNow();
+        const svg = at && litrynCurrentPaint?.pages[at.page]?.svg;
+        const m = svg && pageMargins(at.page);
+        if (!m) return;
+        const band = at.field === 'header' ? [0, m.top] : [m.height - m.bottom, m.height];
+        const shade = document.createElementNS(SVG, 'path');
+        shade.setAttribute('data-margin-shade', at.field);
+        shade.setAttribute(
+            'd',
+            `M0 0H${m.width}V${m.height}H0Z M0 ${band[0]}H${m.width}V${band[1]}H0Z`,
+        );
+        shade.setAttribute('fill', '#fff');
+        shade.setAttribute('fill-opacity', '0.6');
+        shade.setAttribute('fill-rule', 'evenodd');
+        shade.setAttribute('pointer-events', 'none');
+        svg.append(shade);
+        if (nativeSelection) return;
+        // The held caret where the text will stand: centred, at the side of the header's area
+        // nearest the text (LANGUAGE "Headers and footers").
+        const x = (m.left + m.width - m.right) / 2,
+            y = at.field === 'header' ? (m.top * 2) / 3 - 0.15 : m.height - (m.bottom * 2) / 3;
+        const caret = document.createElementNS(SVG, 'line');
+        caret.setAttribute('data-margin-shade', 'caret');
+        for (const [name, value] of [
+            ['x1', x],
+            ['x2', x],
+            ['y1', y],
+            ['y2', y + 0.15],
+            ['stroke', 'currentColor'],
+            ['stroke-width', 0.01],
+            ['pointer-events', 'none'],
+        ])
+            caret.setAttribute(name, String(value));
+        svg.append(caret);
+    }
     const editClear = (keepPaint = false) => {
         inputTransport?.selectionChanged();
         nativeSelection = null;
+        marginPlace = null;
         preferredX = null;
         dragging = false;
         if (!keepPaint) geometry.editClear();
+        marginShade();
         touchSelection?.update();
     };
     // The person took the caret away (Escape, a press on no text, Document Settings): a later
@@ -782,6 +855,10 @@ const litrynBuildPreview = async (
     // Into a refused frame it is refused visibly.
     const navigable = (next) => {
         if (next === null) return false;
+        // A caret key keeps to the text it is in: the body, or one page's header or footer.
+        const to = marginOf(next),
+            from = marginNow();
+        if (to?.page !== from?.page || to?.field !== from?.field) return false;
         if (framesPending() || !refusedStop(next)) return true;
         refuseStop(next);
         return false;
@@ -861,7 +938,7 @@ const litrynBuildPreview = async (
         return false;
     };
     window.addEventListener('focus', () => {
-        if (keyboardWanted && nativeSelection && !editController) focusSink();
+        if (keyboardWanted && (nativeSelection || marginPlace) && !editController) focusSink();
     });
     // Whether the keyboard came with the selection.
     const setRange = (a, f, vertical = false, activate = true) => {
@@ -876,6 +953,8 @@ const litrynBuildPreview = async (
             stops: [a, f],
             places: [stopPlace(a), stopPlace(f)],
         };
+        marginPlace = null;
+        marginShade();
         touchSelection?.update();
         if (!vertical) preferredX = x;
         if (!activate) return false;
@@ -1062,14 +1141,23 @@ const litrynBuildPreview = async (
         litrynKeyboard.bind(
             pageToken,
             {
-                eligible: () => active && !editController && !!nativeSelection,
+                eligible: () => active && !editController && !!(nativeSelection || marginPlace),
                 caretBounds: () =>
                     root.querySelector('[data-native-edit="caret"]')?.getBoundingClientRect(),
-                selection: () => nativeSelection,
-                submit: (value, selection, bytes, typed = false) =>
-                    void submit(value, 0, selection, bytes, selection, typed),
+                // An empty margin holds the same opaque selection through committed input
+                // as a text caret. A keydown alone never supplies its first text.
+                selection: () => nativeSelection ?? marginPlace,
+                submit: (value, selection, bytes, typed = false) => {
+                    if (marginPlace && selection === marginPlace) {
+                        const { page, field } = marginPlace;
+                        dropCaret();
+                        editorHost.marginTyped(window, page, field, value);
+                        return;
+                    }
+                    void submit(value, 0, selection, bytes, selection, typed);
+                },
                 report: line,
-                pending: handOverEdit,
+                pending: () => !marginPlace && handOverEdit(),
                 forward: editorHost
                     ? (kind, value) => editorHost.pending(window, kind, value)
                     : null,
@@ -1556,13 +1644,36 @@ const litrynBuildPreview = async (
                 return;
             }
             if (!result?.caret) {
+                // A double click in a margin whose page shows no text there holds its caret.
+                const at = count === 2 && !event.shiftKey ? pagePoint(event) : null;
+                const m = at && pageMargins(at.page);
+                const field = !m
+                    ? null
+                    : at.y <= m.top
+                      ? 'header'
+                      : at.y >= m.height - m.bottom
+                        ? 'footer'
+                        : null;
                 if (!event.shiftKey) dropCaret();
+                if (field) {
+                    marginPlace = { page: at.page, field };
+                    marginShade();
+                    takeKeyboard();
+                }
                 if (result?.refused) textRefused?.(result.refused);
                 return;
             }
             if (refusedStop(result.caret.id)) {
                 if (!event.shiftKey) dropCaret();
                 refuseStop(result.caret.id);
+                return;
+            }
+            // Header or footer text takes a double click's caret, as in Word; a single click
+            // there leaves the caret where it is. Then the person types there.
+            const margin = marginOf(result.caret.id),
+                now = marginNow();
+            if (margin && (now?.page !== margin.page || now?.field !== margin.field)) {
+                if (count === 2 && !event.shiftKey) setRange(result.caret.id, result.caret.id);
                 return;
             }
             try {
@@ -2168,6 +2279,44 @@ const litrynBuildPreview = async (
                     );
                 if (stop === null || refusedStop(stop)) return false;
                 setRange(stop, stop);
+                return true;
+            } catch {
+                return false;
+            }
+        },
+        // Insert › Header or Footer (EDITING "Headers and footers on the page"): the caret at the
+        // start of that text on page `page`, or held in its margin where the page shows none.
+        marginAt: (token, page, field) => {
+            if (
+                token !== pageToken ||
+                !active ||
+                (editorHost && !associated()) ||
+                !editable ||
+                editController ||
+                inputTransport?.observe().hasIntent ||
+                !Number.isSafeInteger(page) ||
+                !litrynCurrentPaint?.pages[page] ||
+                !['header', 'footer'].includes(field)
+            )
+                return false;
+            try {
+                const stop = geometry.firstEditable(
+                    0,
+                    data.native.edits.length,
+                    (s) =>
+                        s.page === page &&
+                        MARGIN_FIELDS[data.native.edits[s.target]?.[3]] === field,
+                );
+                if (stop !== null) {
+                    if (refusedStop(stop)) return false;
+                    setRange(stop, stop);
+                    return true;
+                }
+                dropCaret();
+                if (!pageMargins(page)) return false;
+                marginPlace = { page, field };
+                marginShade();
+                takeKeyboard();
                 return true;
             } catch {
                 return false;

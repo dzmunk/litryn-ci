@@ -346,25 +346,29 @@ leaves, in the box each use resolves, its text over all the leaves; a `\body` fr
 a body still paints. Generated body frames of a paginate have none. With no fill and no painted
 stroke a frame paints nothing.
 
-The frame inspector's **Fill** and **Stroke** choose none, a built-in colour or one of the
-document's colours or gradients; **Stroke width** merges into the stroke and is off until it strokes
-or while it is a line's name; **Corner** writes one radius. Each is one checked edit and one Undo
-step: added after the id, replaced where written, a record without a paint gaining it, `None`
-removing the option; an equal value changes nothing, and a comment in what changes, a line's name or
-a corner reading a shared value refuses. Paint written otherwise (a record, a tint) is shown as
-written and edited in Source. **Corners** chooses All or one corner: one corner's change turns a
-one-length corner into the four-corner record (the others copied as written), replaces, adds after
-the last part or, at 0, removes a part; a corner reading a shared value or named with `\let` refuses.
-**Edge**, **Edge stroke** and **Edge width** change one edge: on an edge record that edge's line
-changes as a whole stroke's does (None removing it, the stroke with its last edge); on a stroke of
-one line the line is written out as its four edges with the change spliced into one (`stroke: rust`
-with the bottom made black becomes `(top: rust, right: rust, bottom: black, left: rust)`); on a box
-stroking nothing a paint writes `stroke: (top: rust)`. An edge's width needs it painted; an edge or
-stroke written as a line's name, a width reading a shared value, or a comment anywhere in the stroke
-refuses. A fill, stroke or corner taken from the object's `style:` is
-[no value of its own](LANGUAGE.md#named-styles) (*From its style: …*): a change writes the style's
-value with the change on the object (records do not merge), whitespace runs collapsed, and a removal
-writes `none` or `corner: 0pt`. **Hide** in Layers takes a frame's paint with its text, and Extend
+The frame inspector's **Fill** and **Stroke** choose Clear, none, a built-in colour or one of the
+document's colours or gradients; **Stroke width** merges into the stroke and is off while it is a
+line's name; **Corner** writes one radius. Each is one checked edit and one Undo step: added after
+the id, replaced where written, a record without a paint gaining it. `None`, `0` and every other
+value are written as typed, standing over what a style gives; **Clear**, or an emptied width or
+corner field, takes the frame's own part away (a record's part, the record with its last part),
+and is refused with a reason where the frame does not write that part. An equal value changes
+nothing, and a comment in what changes, a line's name or a corner reading a shared value refuses.
+Paint written otherwise (a record, a tint) is shown as written and edited in Source. **Corners**
+chooses All or one corner: one corner's change turns a one-length corner into the four-corner
+record (the others copied as written), replaces, or adds after the last part; cleared, it takes
+that corner away (one length becoming the record of the other three); a corner reading a shared
+value or named with `\let` refuses. **Edge**, **Edge stroke** and **Edge width** change one edge:
+on an edge record that edge's line changes as a whole stroke's does, `None` writing `none`; on a
+stroke of one line the line is written out as its four edges with the change spliced into one
+(`stroke: rust` with the bottom made black becomes `(top: rust, right: rust, bottom: black, left:
+rust)`); on a box stroking nothing a paint writes `stroke: (top: rust)` and a width `stroke: (top:
+(width: 2pt))`. An edge or stroke written as a line's name, a width reading a shared value, or a
+comment anywhere in the stroke refuses. A part taken from the object's `style:` is
+[no value of its own](LANGUAGE.md#named-styles): the box record carries each part's origin (its
+fill, its stroke's paint and width, each edge's paint and width, each corner), the inspector shows
+those parts in grey italics (*From its style: …*), and a change writes only that part on the
+object, which merges by name with the style's (LANGUAGE "Records and lines"). **Hide** in Layers takes a frame's paint with its text, and Extend
 copies it to the frames it adds.
 
 ### Spreads, sides and numbering

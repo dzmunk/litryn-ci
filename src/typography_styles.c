@@ -10,12 +10,38 @@
 #include <stdint.h>
 #include <string.h>
 
+/* `layer` after the last value the chain being collected set of box property k (tail[k] one more
+ * than its row), farther than it. */
+static litryn_result chain_layer(builder *b, unsigned k, const litryn_typography_box_layer *layer,
+                                 size_t tail[LITRYN_PUBLISHING_BOX_PROPERTIES])
+{
+    TRY(litryn_vector_append(&b->box_layers, layer, 1));
+    const size_t row = b->box_layers.length;
+    litryn_typography_box_layer *rows = b->box_layers.data;
+    rows[row - 1].next = 0;
+    if (tail[k])
+    {
+        rows[tail[k] - 1].next = row;
+    }
+    else
+    {
+        b->chain_layers[k] = row;
+    }
+    tail[k] = row;
+    return LITRYN_OK;
+}
+
 static litryn_result collect_named_id_as(builder *b, const char *id, litryn_authored_handle subject,
                                          litryn_publishing_paragraph *paragraph,
                                          litryn_typography_contribution contribution)
 {
     b->chain_box_set = 0;
     b->chain_box_library = 0;
+    size_t tail[LITRYN_PUBLISHING_BOX_PROPERTIES] = {0};
+    for (unsigned k = 0; k < LITRYN_PUBLISHING_BOX_PROPERTIES; ++k)
+    {
+        b->chain_layers[k] = 0;
+    }
     litryn_publishing_view view;
     if (litryn_publishing_get(b->request->publishing, &view) != LITRYN_OK)
     {
@@ -76,6 +102,14 @@ static litryn_result collect_named_id_as(builder *b, const char *id, litryn_auth
             /* Its paragraph box, for a block scope: read in the library's own names (box_enter). */
             for (unsigned k = 0; paragraph && k < LITRYN_PUBLISHING_BOX_PROPERTIES; ++k)
             {
+                if (library->box_set & (1u << k))
+                {
+                    const litryn_typography_box_layer layer = {.value = library->box[k],
+                                                               .at = subject,
+                                                               .module = library->module,
+                                                               .library = true};
+                    TRY(chain_layer(b, k, &layer, tail));
+                }
                 if ((library->box_set & (1u << k)) && !(b->chain_box_set & (1u << k)))
                 {
                     b->chain_box[k] = library->box[k];
@@ -115,17 +149,18 @@ static litryn_result collect_named_id_as(builder *b, const char *id, litryn_auth
             if (kind == LITRYN_PROPERTY_BOX && paragraph)
             {
                 /* The paragraph box, for a block scope: the nearest style in the chain sets each
-                 * of its properties. */
+                 * of its properties, over what the styles under it set. */
                 size_t k = 0;
                 while (strcmp(litryn_property_name(LITRYN_PROPERTY_BOX, k), key))
                 {
                     ++k;
                 }
+                litryn_authored_entry value;
+                TRY(litryn_authored_result_entry(b->request->authored, entry.target, 0, &value));
+                const litryn_typography_box_layer layer = {.value = value.target};
+                TRY(chain_layer(b, (unsigned)k, &layer, tail));
                 if (!(b->chain_box_set & (1u << k)))
                 {
-                    litryn_authored_entry value;
-                    TRY(litryn_authored_result_entry(b->request->authored, entry.target, 0,
-                                                     &value));
                     b->chain_box[k] = value.target;
                     b->chain_box_set |= 1u << k;
                 }
@@ -559,9 +594,7 @@ static litryn_result own_paragraph(builder *b, litryn_authored_handle node,
                     return structure_error(b, entry.target);
                 }
                 boxes |= 1u << at;
-                s->box[at] = value.target;
-                s->box_set |= 1u << at;
-                s->box_library &= ~(1u << at);
+                TRY(litryn_typography_box_own(b, s, (unsigned)at, value.target));
             }
         }
         litryn_publishing_paragraph written;
@@ -833,9 +866,15 @@ static litryn_result collect_matched(builder *b, const char *command, unsigned l
             if (owner != SIZE_MAX)
             {
                 const litryn_publishing_style *earlier = &view.styles[matched[owner]];
-                if (owner < first || earlier->specificity != style->specificity ||
-                    !same_origin(earlier, style) || derives_from(&view, matched[owner], matched[m]))
+                if (derives_from(&view, matched[owner], matched[m]))
                 {
+                    continue; /* Already under the earlier, in its chain. */
+                }
+                if (owner < first || earlier->specificity != style->specificity ||
+                    !same_origin(earlier, style))
+                {
+                    /* A less specific style's record, which the nearer one's merges with. */
+                    litryn_typography_chain_box_under(b, k);
                     continue;
                 }
                 if (!derives_from(&view, matched[m], matched[owner]))

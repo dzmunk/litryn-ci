@@ -78,9 +78,6 @@ type EditorEvents = {
     'pick-reference': ReferencePick;
     /** Opens the Date dialog on these formats. */
     'pick-date': DatePick;
-    /** Insert › Header or Footer: Properties' Header and footer section takes the keyboard in the
-     * document's field. */
-    'edit-margin-text': 'header' | 'footer';
 };
 
 export interface Events<E extends Record<string, unknown> = EditorEvents> {

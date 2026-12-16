@@ -25,10 +25,13 @@ export interface MarginOwner {
 }
 
 export interface HeaderFooterFacts {
-    /** The document, then the page's paginate or its own \page, nearest last. */
+    /** The document, then the page's paginate, its own \page or both, nearest last. */
     owners: MarginOwner[];
     /** Pages have sides: `left` and `right` apply. */
     sides: boolean;
+    /** The owner (an index into `owners`) and slot of the header and footer the page shows, as
+     * the graph reads them; null where none writes one. */
+    shown: Record<MarginField, { owner: number; slot: number } | null>;
 }
 
 const UNSET: MarginSlot[] = [null, null, null, null, null];
@@ -61,35 +64,47 @@ export function headerFooterFacts(state: EditorState): HeaderFooterFacts | null 
     ];
     const index = graph.pages.findIndex((p) => p.id === state.selection.page);
     const page = index < 0 ? null : graph.pages[index]!;
+    const paginate = (flow: number): MarginOwner => ({
+        id: graph.flows[flow]!.id,
+        kind: 'paginate',
+        name: producerName(graph, graph.flows[flow]!.id),
+        ...written(graph, 'flow', flow),
+    });
+    // The levels the graph reads (LANGUAGE "Headers and footers"): a page written in a
+    // paginate's text has that paginate's between the document's and its own.
+    let at: Record<'document' | 'paginate' | 'owner', number> = {
+        document: 0,
+        paginate: -1,
+        owner: 0,
+    };
     if (page?.flow !== null && page?.flow !== undefined) {
-        const flow = graph.flows[page.flow]!;
-        owners.push({
-            id: flow.id,
-            kind: 'paginate',
-            name: producerName(graph, flow.id),
-            ...written(graph, 'flow', page.flow),
-        });
+        owners.push(paginate(page.flow));
+        at = { document: 0, paginate: -1, owner: 1 };
     } else if (page && page.opening !== 'blank') {
+        if (page.written !== null) owners.push(paginate(page.written));
         owners.push({
             id: page.id,
             kind: 'page',
             name: producerName(graph, page.id),
             ...written(graph, 'page', index),
         });
+        at = { document: 0, paginate: page.written !== null ? 1 : -1, owner: owners.length - 1 };
     }
-    return { owners, sides: graph.pages.some((p) => p.side !== null) };
+    const shown = (field: MarginField) => {
+        const from = page?.shows[field];
+        return from && at[from.level] >= 0 ? { owner: at[from.level], slot: from.slot } : null;
+    };
+    return {
+        owners,
+        sides: graph.pages.some((p) => p.side !== null),
+        shown: { header: shown('header'), footer: shown('footer') },
+    };
 }
 
-/** The owner whose header or footer the current page shows (LANGUAGE "Headers and footers"): its
- * own page's, else its paginate's, else the document's, the nearest that writes the field; the
- * document where none does. An index into the facts' owners. */
-export function marginOwner(facts: HeaderFooterFacts, field: MarginField) {
-    for (let i = facts.owners.length - 1; i > 0; --i) {
-        const value = facts.owners[i]![field];
-        if (!value || value.some((slot) => slot !== null)) return i;
-    }
-    return 0;
-}
+/** The owner whose header or footer the current page shows (LANGUAGE "Headers and footers"), as
+ * the graph reads it; the document where none writes one. An index into the facts' owners. */
+export const marginOwner = (facts: HeaderFooterFacts, field: MarginField) =>
+    facts.shown[field]?.owner ?? 0;
 
 /** The text a page of the given slot shows from the owners up to `upto`, nearer replacing
  * further as LANGUAGE merges them: a record the keys it names, any other value every key. */

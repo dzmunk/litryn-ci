@@ -1290,11 +1290,22 @@ paragraph_fields_command(litryn_editor_session *s, const litryn_editor_command *
                     ? LITRYN_PUBLISHING_HINT_PROBLEM_BASE + LITRYN_PUBLISHING_HINT_FIRST_LINE_STYLE
                     : 0;
         }
+        else if (r == LITRYN_OK && c->frame_columns >= 10)
+        {
+            /* Side k of its inset, 10 + k: a length in points or `0`, written `0pt`; empty, the
+             * paragraph's own side taken away. */
+            r = litryn_editor_session_text_name(&value, c);
+            r = r == LITRYN_OK ? litryn_publishing_box_spelling(report.result, 2, value.bytes,
+                                                                &fields.name, &box)
+                               : r;
+            fields.side = c->frame_columns - 9;
+        }
         else if (r == LITRYN_OK && c->frame_columns >= 4)
         {
             /* A part of its box's stroke: 4 the stroke's paint, 5 its width, 6 and 7 the top
              * edge's, 8 and 9 the bottom edge's (litryn_publishing_scope_box_edit's fields 1, 2,
-             * 4, 8, 6 and 10); a paint by name or `none`, a width in points. */
+             * 4, 8, 6 and 10); a paint by name or `none`, a width in points; empty, the
+             * paragraph's own part taken away. */
             static const unsigned parts[] = {1, 2, 4, 8, 6, 10};
             fields.box = parts[c->frame_columns - 4];
             fields.name = "stroke";
@@ -1312,7 +1323,7 @@ paragraph_fields_command(litryn_editor_session *s, const litryn_editor_command *
             const char *named = NULL;
             if (r == LITRYN_OK)
             {
-                r = !c->length ? LITRYN_ERROR_INVALID_ARGUMENT
+                r = !c->length ? LITRYN_OK
                     : width
                         ? (digits ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT)
                         : litryn_publishing_box_spelling(report.result, 0, typed, &named, &value);

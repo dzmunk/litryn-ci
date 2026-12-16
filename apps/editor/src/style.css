@@ -297,6 +297,11 @@ dialog::backdrop {
     max-width: 100%;
     flex: 1;
 }
+/* A part a box takes from its object style (LANGUAGE §6): shown as the style's until written. */
+[id^='publishing-'][data-from-style] {
+    color: var(--c-fg-3);
+    font-style: italic;
+}
 .publishing-lengths {
     display: grid;
     grid-template-columns: 1fr 1fr;

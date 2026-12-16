@@ -550,8 +550,9 @@ try {
             b.evaluate(`!document.querySelector(${jsHook('graphic.line-width')}).disabled`),
         );
         await undo(boxes);
-        // One corner from the shape inspector (Boxes step 1): Corners Top right
-        // shows that corner's radius, and 0 writes the record of the other three as written.
+        // One corner from the shape inspector (Boxes step 1): Corners Top right shows that
+        // corner's radius; 0 is written in the record of the four corners, the others as written,
+        // and emptied the corner goes, leaving the other three.
         stage = 'the shape inspector squares one corner of a rounded rectangle';
         // After Undo the preview is drawn again: its handle exists once that publication shows.
         await b.wait(async () => (await handleAt(12 / 25.4, 12 / 25.4)) !== null);
@@ -568,12 +569,25 @@ try {
         await b.evaluate(
             `(()=>{const e=document.querySelector(${jsHook('graphic.corner')});e.value='0';e.dispatchEvent(new Event('change'))})()`,
         );
-        await until(
-            boxes.replace(
-                'height: 24mm, corner: 4mm, fill: sand,',
-                'height: 24mm, corner: (top-left: 4mm, bottom-right: 4mm, bottom-left: 4mm), fill: sand,',
+        const zeroed = boxes.replace(
+            'height: 24mm, corner: 4mm, fill: sand,',
+            'height: 24mm, corner: (top-left: 4mm, top-right: 0pt, bottom-right: 4mm, bottom-left: 4mm), fill: sand,',
+        );
+        await until(zeroed);
+        await b.wait(() =>
+            b.evaluate(
+                `(()=>{const e=document.querySelector(${jsHook('graphic.corner')});return !e.disabled&&e.value==='0'})()`,
             ),
         );
+        await b.evaluate(
+            `(()=>{const e=document.querySelector(${jsHook('graphic.corner')});e.value='';e.dispatchEvent(new Event('change'))})()`,
+        );
+        const squared = boxes.replace(
+            'height: 24mm, corner: 4mm, fill: sand,',
+            'height: 24mm, corner: (top-left: 4mm, bottom-right: 4mm, bottom-left: 4mm), fill: sand,',
+        );
+        await until(squared);
+        await undo(zeroed);
         await undo(boxes);
         await b.evaluate(
             `(()=>{const e=document.querySelector(${jsHook('graphic.corner-which')});e.value='all';e.dispatchEvent(new Event('change'))})()`,

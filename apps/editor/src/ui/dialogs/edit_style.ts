@@ -29,6 +29,7 @@ import {
 } from '../properties/field_commit';
 import { type LinkMark, linkMark } from '../properties/shared_links';
 import { amountsField } from '../properties/protrusion_amounts';
+import { type InsetSides, insetSides } from '../properties/inset_sides';
 import { type StyleFacts, type StyleView, sameStyleView, styleView } from './style_facts';
 
 type Field = KitField<HTMLInputElement | HTMLSelectElement> & { value?: string };
@@ -101,6 +102,7 @@ function bindFields(
     act: Act,
     languages: () => readonly ReleaseLanguage[],
     shown: () => StyleFacts | null,
+    sides: InsetSides,
 ): Bound[] {
     return STYLE_FIELDS.map((spec) => {
         // A field reading a value writes nothing at once: it shows its value again, and its
@@ -134,15 +136,18 @@ function bindFields(
         }
         if (spec.name === 'language') field.row.append(languageList(field.control, languages));
         sections.get(spec.section)!.append(field.element);
+        sides.add(spec.name, field);
         return { spec, field, origin, link };
     });
 }
 
 /** Shows one field's value and mark; a field being edited keeps its text. */
-function showBound(bound: Bound, facts: StyleFacts | null, style: string) {
+function showBound(bound: Bound, facts: StyleFacts | null, style: string, sides: InsetSides) {
     const { field, spec } = bound;
-    // The document writes no `indent-after` (LANGUAGE §4): a heading or block does.
-    field.element.hidden = spec.name === 'indent-after' && style === DOCUMENT_STYLE;
+    // The document writes no `indent-after` (LANGUAGE §4): a heading or block does. The inset
+    // shows the side chosen.
+    field.element.hidden =
+        (spec.name === 'indent-after' && style === DOCUMENT_STYLE) || sides.hides(spec.name);
     field.setDisabled(!facts || !!facts.blocked);
     if (!facts) return bound.link.set(undefined);
     if (spec.name === 'first-line-style') {
@@ -244,11 +249,13 @@ interface EditStyle {
 export function createEditStyle(ui: UiContext): EditStyle {
     let facts: StyleFacts | null = null;
     const { sections, lines, elements } = sectionsOf();
+    const sides = insetSides({ test: 'edit-style.inset-side' });
     const bound = bindFields(
         sections,
         actions(ui, () => facts, lines),
         () => ui.store.get().session.languages,
         () => facts,
+        sides,
     );
     for (const [title, body] of sections) body.append(lines.get(title)!.element);
     const chooser = styleChooser(ui);
@@ -282,7 +289,7 @@ export function createEditStyle(ui: UiContext): EditStyle {
         for (const section of elements)
             section.hidden =
                 section.dataset.testKey === 'Paragraph rules and box' && style === DOCUMENT_STYLE;
-        for (const b of bound) showBound(b, facts, style);
+        for (const b of bound) showBound(b, facts, style, sides);
     };
     const unwatch = [
         ui.store.watch(styleView, show, sameStyleView),

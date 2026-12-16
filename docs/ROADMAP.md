@@ -451,15 +451,6 @@ returns to it from any document. **Owner:** `apps/editor`. **Acceptance:** a bro
 drags to each target and reads the written source; the starting view by the walkthrough's first
 step.
 
-### Typing in a header or footer on the page
-
-**Design:** as in Word, a double-click on a header or footer puts the caret in that page's copy and
-dims the page's text; Escape or a click in the text goes back. Typing changes the one `header:` or
-`footer:` value that page shows, as one Undo step, and every page showing it follows;
-`\page-number` and running heads stay read-only atoms. **Owner:** `apps/editor` and the editor
-session. **Until then:** the text is written in Properties › Header and footer or in Source
-([STATUS](STATUS.md)).
-
 ### PSD and AI placement
 
 **Design:** PSD and AI are proprietary; an AI file saved PDF-compatible is placed as a PDF under its

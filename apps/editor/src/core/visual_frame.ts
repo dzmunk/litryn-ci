@@ -9,6 +9,7 @@ import { refreshFormats } from './visual_formats';
 import { caretAt } from './caret_formats';
 import { type PendingKind, awaitPages, pendingInput } from './visual_pending';
 import { inTurn } from './visual_turns';
+import type { MarginField } from '../edits/header_footer_facts';
 import {
     type VisualInput,
     interrupt,
@@ -225,6 +226,28 @@ function pageKey({ state, deps }: VisualInput, event: KeyboardEvent) {
     }
 }
 
+/** A page's header and footer (EDITING "Headers and footers on the page"): its margins, for the
+ * caret held where it shows none, and the first key typed there, written in its turn, the keys
+ * typed after it going on at the caret it leaves in that page's copy. */
+function marginBridge(v: VisualInput) {
+    const { deps } = v;
+    return {
+        margins: (win: Window, page: number) => (shown(v, win) ? deps.pageMargins(page) : null),
+        marginTyped: (win: Window, page: number, field: MarginField, text: string) => {
+            if (!shown(v, win)) return;
+            const publication = preview(v)?.publication,
+                document = deps.session.current?.document;
+            if (!publication || !document || !deps.publication.upToDate())
+                return deps.message(say('input.retype'));
+            deps.takePage();
+            void inTurn(v, async () => {
+                const result = await deps.marginTyped(publication, page, field, text);
+                if (result.kind !== 'ok') notTaken(v, 'edit-refused', text, document);
+            });
+        },
+    };
+}
+
 export function installFrameBridge(v: VisualInput) {
     const { state, deps } = v;
     window.litrynEditorFrame = {
@@ -264,6 +287,7 @@ export function installFrameBridge(v: VisualInput) {
             if (shown(v, win) && deps.publication.upToDate()) deps.problem(invocation, x, y);
         },
         defer: (win, action, word) => defer(v, win, action, word),
+        ...marginBridge(v),
         continuing: (win) => shown(v, win) && state.continuation.open,
         settling: (win) => shown(v, win) && settling(v),
         pending: (win, kind, value) => {

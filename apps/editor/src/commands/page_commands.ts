@@ -89,6 +89,13 @@ export const pagePropertySpecs: readonly CommandSpec[] = [
         run: (context, arg) => margins().then((m) => m.setMarginText(context, arg)),
     },
     {
+        id: 'page.type-margin',
+        label: 'Type in Header or Footer',
+        scope: 'application',
+        shows: false,
+        run: (context, arg) => margins().then((m) => m.typeMarginText(context, arg)),
+    },
+    {
         id: 'insert.page-number',
         label: 'Page Number',
         scope: 'application',

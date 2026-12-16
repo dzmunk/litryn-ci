@@ -1,5 +1,5 @@
 {
-  "payloadLayouts": "9156994d97d20d18",
+  "payloadLayouts": "8966d0ed67e112e5",
   "identities": {
     "languageVersion": 1,
     "languageMinimum": 1,
@@ -363,7 +363,8 @@
     "text_objects": 117,
     "text_object_move": 118,
     "paragraph_kind": 119,
-    "margin_text": 120
+    "margin_text": 120,
+    "margin_typed": 121
   },
   "limits": {
     "problems": 4294967295,
@@ -374,7 +375,7 @@
     "atom": 24,
     "line": 88,
     "publishing_header": 168,
-    "publishing_page": 296,
+    "publishing_page": 392,
     "publishing_story": 24,
     "publishing_frame": 264,
     "publishing_style": 1216,

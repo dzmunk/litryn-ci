@@ -1131,15 +1131,20 @@ litryn_visual_targets_create(litryn_allocator a, const litryn_evaluated_view *vi
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     litryn_authored_handle admitted_content = litryn_authored_handle_null();
+    bool margin_text = false, footer = false;
     if (admission.kind == LITRYN_VISUAL_ADMIT_STORY)
     {
         litryn_publishing_view model;
         s = litryn_publishing_get(admission.publishing, &model);
+        /* Repeated text is admitted only as the header or footer its page shows written there. */
         if (s != LITRYN_OK || admission.story >= model.story_count ||
-            model.stories[admission.story].instance)
+            (model.stories[admission.story].instance &&
+             !litryn_publishing_margin_text_written(&model, admission.story)))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
+        margin_text = model.stories[admission.story].instance != 0;
+        footer = model.stories[admission.story].margin_text == LITRYN_PUBLISHING_FOOTER_TEXT;
         s = litryn_publishing_bind(admission.publishing, source, v.identity.source_id, authored,
                                    admission.story, &admitted_content);
         litryn_authored_origin story_whole = {0};
@@ -1242,7 +1247,8 @@ litryn_visual_targets_create(litryn_allocator a, const litryn_evaluated_view *vi
                                              .scope.forward = i};
         if (s == LITRYN_OK && i == v.forward_count)
         {
-            authority.kind = LITRYN_VISUAL_DIRECT_STORY;
+            authority.kind = margin_text ? LITRYN_VISUAL_MARGIN_TEXT : LITRYN_VISUAL_DIRECT_STORY;
+            authority.footer = footer;
             authority.scope.content = admitted_content;
         }
         if (s == LITRYN_OK)
@@ -1893,7 +1899,8 @@ litryn_result litryn_visual_authority_content(const litryn_forward_targets *targ
         *out = view->forwards[authority->scope.forward].reference.content;
         return LITRYN_OK;
     }
-    if (authority->kind != LITRYN_VISUAL_DIRECT_STORY)
+    if (authority->kind != LITRYN_VISUAL_DIRECT_STORY &&
+        authority->kind != LITRYN_VISUAL_MARGIN_TEXT)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }

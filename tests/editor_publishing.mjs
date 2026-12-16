@@ -451,6 +451,10 @@ class Element extends EventTarget {
     setAttribute(name, value) {
         this.attributes.set(name, String(value));
     }
+    toggleAttribute(name, on) {
+        if (on) this.attributes.set(name, '');
+        else this.attributes.delete(name);
+    }
     getAttribute(name) {
         return this.attributes.get(name) ?? null;
     }
@@ -1947,7 +1951,14 @@ console.log(
                     { numerator: '0', denominator: '1', negative: false },
                     { numerator: '0', denominator: '1', negative: false },
                 ],
-                styled: { fill: false, stroke: false, corner: false },
+                fromStyle: {
+                    fill: false,
+                    paint: false,
+                    width: false,
+                    edgePaint: [false, false, false, false],
+                    edgeWidth: [false, false, false, false],
+                    corners: [false, false, false, false],
+                },
                 edges: [
                     {
                         edge: 'top',
@@ -2867,6 +2878,7 @@ console.log('PASS a picture drawn while a background read is under way is placed
         slug: [0, 0, 0, 0].map(exact),
         opening: null,
         spread: null,
+        shows: { header: null, footer: null },
     });
     const flowOf = (id, story, occurrences, firstPage) => ({
         id,

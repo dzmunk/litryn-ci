@@ -978,7 +978,7 @@ static litryn_result style_box(collector *c, litryn_authored_handle h,
                                const litryn_authored_handle box[LITRYN_PUBLISHING_BOX_PROPERTIES],
                                litryn_publishing_style *s)
 {
-    TRY(litryn_publish_frame_paint(c, h, box, NULL, SIZE_MAX, &s->paint_box));
+    TRY(litryn_publish_frame_paint(c, h, box, NULL, NULL, SIZE_MAX, SIZE_MAX, &s->paint_box, NULL));
     if (litryn_authored_handle_is_valid(box[LITRYN_PUBLISHING_BOX_INSET]))
     {
         litryn_publishing_edges sides;

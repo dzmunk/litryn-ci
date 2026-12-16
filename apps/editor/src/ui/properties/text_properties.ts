@@ -6,9 +6,9 @@
 // and breaks, Columns: span and split, Drop cap (an Enabled switch) and First line their fields;
 // Hyphenation (Enabled is `hyphenate`) its limits and "Better spacing ↔ Fewer hyphens";
 // Justification its ranges, optical margins, balance and at its foot "Better spacing ↔ Fewer
-// lines"; Paragraph rules and box its fill, stroke, rules, corner, inset and width; Baseline grid
-// its alignment to the grid. Each is written on that paragraph (LANGUAGE §6). Character and
-// Paragraph open first; the others open as the person last left them. In a list's
+// lines"; Paragraph rules and box its fill, stroke, rules, corner, inset (whole or by side) and
+// width; Baseline grid its alignment to the grid. Each is written on that paragraph (LANGUAGE §6).
+// Character and Paragraph open first; the others open as the person last left them. In a list's
 // item, List holds the list's marker, marker gap and numbering, written on the list
 // (list_fields.ts). A field reading a shared value or written as
 // an expression shows a link glyph and the value it gives; its menu replaces the expression with
@@ -20,6 +20,7 @@ import { hooked, make } from '../kit/dom';
 import { keepOptions } from '../kit/steady';
 import { type KitSection, panelSection } from '../kit/section';
 import { STYLE_FIELDS, STYLE_SECTIONS } from '../../edits/style_fields';
+import { INSET_SIDES } from '../../edits/stroke_parts';
 import type { UiContext } from '../shell/context';
 import { type Commit, committer, type Marked, type Refusal, refusal } from './field_commit';
 import { listFields, showListKind } from './list_fields';
@@ -191,7 +192,9 @@ function show(view: View, text: TextFacts) {
         if (!facts) continue;
         const origin = facts.origins[bound.name];
         const section = sectionFor(bound.name);
-        if (origin?.origin === 'overridden') own.set(section, (own.get(section) ?? 0) + 1);
+        // The inset counts once, whole: its sides are its parts.
+        if (origin?.origin === 'overridden' && !(bound.name in INSET_SIDES))
+            own.set(section, (own.get(section) ?? 0) + 1);
         if (bound.name === 'first-line-style') firstLineChoices(bound, facts);
         // Only a heading or a block takes it (LANGUAGE §4).
         if (bound.name === 'indent-after') bound.field.element.hidden = facts.indentAfter === null;

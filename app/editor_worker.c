@@ -1013,7 +1013,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
          op != LITRYN_APP_OP_USE_PLACE && op != LITRYN_APP_OP_FREE_MOVE &&
          op != LITRYN_APP_OP_TEXT_OBJECT_SET && op != LITRYN_APP_OP_TEXT_OBJECTS &&
          op != LITRYN_APP_OP_TEXT_OBJECT_MOVE && op != LITRYN_APP_OP_PARAGRAPH_KIND &&
-         op != LITRYN_APP_OP_MARGIN_TEXT) ||
+         op != LITRYN_APP_OP_MARGIN_TEXT && op != LITRYN_APP_OP_MARGIN_TYPED) ||
         !id || count > SIZE_MAX || source_format > 1 || (source_format && !can_format) ||
         (typing && op != LITRYN_APP_OP_SOURCE_EDIT && op != LITRYN_APP_OP_VISUAL_EDIT &&
          op != LITRYN_APP_OP_FORMAT_STATE))
@@ -1550,6 +1550,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                     : op == LITRYN_APP_OP_DOCUMENT_IDENTITY ? LITRYN_EDITOR_DOCUMENT_IDENTITY
                     : op == LITRYN_APP_OP_PAGE_NUMBERING    ? LITRYN_EDITOR_PAGE_NUMBERING
                     : op == LITRYN_APP_OP_MARGIN_TEXT       ? LITRYN_EDITOR_MARGIN_TEXT
+                    : op == LITRYN_APP_OP_MARGIN_TYPED      ? LITRYN_EDITOR_MARGIN_TYPED
                     : op == LITRYN_APP_OP_COUNTER_STYLE     ? LITRYN_EDITOR_COUNTER_STYLE
                     : op == LITRYN_APP_OP_GRAPHIC_PAINT     ? LITRYN_EDITOR_GRAPHIC_PAINT
                     : op == LITRYN_APP_OP_GRAPHIC_LINE      ? LITRYN_EDITOR_GRAPHIC_LINE
@@ -1830,7 +1831,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
              * shared value (its name, `:` and the value's name) or 8 its `protrusion-amounts`
              * list (the entries litryn_protrusion_amounts_spell reads), and which box
              * option (0 fill, 1 corner, 2 inset, 3 box-width; 4 the stroke's paint, 5 its width, 6
-             * and 7 the top edge's, 8 and 9 the bottom edge's), list option (0 marker, 1
+             * and 7 the top edge's, 8 and 9 the bottom edge's; 10 + k inset side k, top, right,
+             * bottom, left), list option (0 marker, 1
              * marker-gap, 2 numbering, 3 label-style), numbered element's option (0 numbering, 1
              * start, 2 style, 3 label-style) or kind's (0 numbering, 1 reset-at, 2 mark-style, 3
              * label-style, 4 a caption's label-separator); the 40-byte tail of a
@@ -1884,7 +1886,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                      target[9] > SIZE_MAX || action > 4 ||
                      (action ? what != 0 : what < 1 || what > 8) || (what < 3 && option) ||
                      (what >= 7 && (option || !text)) ||
-                     option > (what == 3   ? 9
+                     option > (what == 3   ? 13
                                : what == 6 ? 4
                                            : 3) ||
                      !zero || (what == 2 && text) || (what == 0 && text) || inherit > 1 ||
@@ -2197,7 +2199,9 @@ static bool step(worker *w, unsigned char *frame, size_t length)
              * style's name and 16 + the option of its paragraph box, 12 inset and 13 box-width
              * among them; 30 a frame's vertical-align, 31 its first-baseline; 32 a
              * frame's column rule; 33 + k corner k of a frame or a rectangle,
-             * top-left, top-right, bottom-right, bottom-left, and 37 + k of a style's box. */
+             * top-left, top-right, bottom-right, bottom-left, and 37 + k of a style's box; 41 + k
+             * side k of a style's box inset, top, right, bottom, left. An empty value takes the
+             * box's own part away. */
             const unsigned char *words = NULL;
             if (count || !(words = payload_named(&body, false, &command.style, 8)))
             {
@@ -2207,8 +2211,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
             {
                 command.furniture_field = (unsigned)decode(words, 8);
                 command.text = payload_rest(&body, &command.length);
-                r = decode(words, 8) > 40 || !command.length ? LITRYN_ERROR_INVALID_ARGUMENT
-                                                             : LITRYN_OK;
+                /* An empty value takes the box's own part away (litryn_publishing_box_edit). */
+                r = decode(words, 8) > 44 ? LITRYN_ERROR_INVALID_ARGUMENT : LITRYN_OK;
             }
         }
         else if (op == LITRYN_APP_OP_COUNTER_STYLE)
@@ -2265,6 +2269,22 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                 r = decode(words, 8) > 1 || decode(words + 8, 8) >= 1u << 10
                         ? LITRYN_ERROR_INVALID_ARGUMENT
                         : LITRYN_OK;
+            }
+        }
+        else if (op == LITRYN_APP_OP_MARGIN_TYPED)
+        {
+            /* The field and the page, then the text typed there, of any length. */
+            if (count || payload_length < 16 || decode(payload, 8) > 1 ||
+                decode(payload + 8, 8) > SIZE_MAX)
+            {
+                r = LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            else
+            {
+                command.furniture_field = (unsigned)decode(payload, 8);
+                command.from = (size_t)decode(payload + 8, 8);
+                command.text = payload + 16;
+                command.length = (size_t)(payload_length - 16);
             }
         }
         else if (op == LITRYN_APP_OP_DOCUMENT_IDENTITY)
