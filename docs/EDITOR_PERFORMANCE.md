@@ -579,15 +579,17 @@ together. Whole flat display chunks supply glyphs in order of first appearance, 
 when a changed header shares their page. The editing index can order whole segments of
 running text and body for navigation. It checks the new seams in both target and range
 order. If the segments interleave within an order or the two orders disagree, it builds
-the indexes from the cells.
+the indexes from the cells. For a header before a root paginate, a probe ending at the start
+of the paginate allows the parser to rebind the incoming checkpoint. When the writer sends
+references to unchanged body lines, it restores only the needed lines and page heads.
 
 On a 330-page paginate (1,000 plain paragraphs of 50 to 89 words in 10pt Tinos on 5 by 7 inch
 paper with 1 inch margins, a plain document header and a footer with the page number), interleave
 a letter in the header with one 30 bytes into the first paragraph. Each is a source edit and
 a sections publication through the native Release worker on the second Linux machine. Alternate
 which goes first. With the viewport on the first two pages, six pairs after two warm-ups give
-the header 291.2 ms [288.3..298.5] wall and 240 ms worker CPU, the body 86.9 ms [62..90.6] and
-80 ms (upper medians). A body edit in the middle paragraph instead gives 290.9 and 101.8 ms wall for
+the header 241.8 ms [224.0..245.1] wall and 180 ms worker CPU, the body 85.5 ms [59.4..90.8] and
+80 ms (upper medians). A body edit in the middle paragraph instead gives 232.9 and 99.9 ms wall for
 header and body. These are worker times alone. The edit's source reaches every header copy,
 so even with a viewport the publication leaves no page pending. Both miss the typing target.
 

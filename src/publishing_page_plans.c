@@ -1177,6 +1177,114 @@ static int style_length(char *out, size_t size, litryn_quantity_length length)
     return litryn_publish_inches(out, size, "", false, numerator, denominator);
 }
 
+static const litryn_publishing_style *direct_style(const litryn_publishing *p, const char *style)
+{
+    if (!litryn_publish_object_id(style))
+    {
+        return NULL;
+    }
+    const size_t at = find(&p->styles, style);
+    if (at == SIZE_MAX)
+    {
+        return NULL;
+    }
+    const litryn_publishing_style *row = (const litryn_publishing_style *)p->styles.data + at;
+    const litryn_authored_origin call = row->declaration;
+    const litryn_authored_origin name = row->name_origin;
+    if (row->library || row->for_command[0] || call.source_entry || name.source_entry ||
+        name.length != strlen(style) || name.start < call.start || name.length > call.length ||
+        name.start - call.start > call.length - name.length)
+    {
+        return NULL;
+    }
+    return row;
+}
+
+litryn_result litryn_publishing_delete_style(const litryn_publishing *p,
+                                             const litryn_source *source, litryn_source_id id,
+                                             litryn_u64 revision, const char *style,
+                                             litryn_source_edit *out)
+{
+    if (!out || !litryn_publish_mutation_source(p, source, id, revision))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_publishing_style *row = direct_style(p, style);
+    if (!row || !row->references_known || row->name_references)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_authored_origin call = row->declaration;
+    litryn_source_edit edit = {.start = call.start, .delete_length = call.length};
+    /* Take one complete line ending only for a call on its own line. Keep all other trivia. */
+    const size_t end = call.start + call.length;
+    const size_t length = litryn_source_length(source);
+    if (end < length)
+    {
+        unsigned char before = '\n';
+        unsigned char after[2] = {0};
+        if (call.start)
+        {
+            TRY(litryn_source_copy(source, revision, call.start - 1, 1, &before));
+        }
+        TRY(litryn_source_copy(source, revision, end, length - end >= 2 ? 2 : 1, after));
+        if ((before == '\n' || before == '\r') && (after[0] == '\n' || after[0] == '\r'))
+        {
+            edit.delete_length += after[0] == '\r' && after[1] == '\n' ? 2 : 1;
+        }
+    }
+    TRY(litryn_publish_mutation_size(source, &edit, 1));
+    *out = edit;
+    return LITRYN_OK;
+}
+
+/* Only the name changes. A selector would apply a second default to the same elements,
+ * so it cannot be copied this way. Keep even trailing comments with the original by putting
+ * the copy immediately before it. */
+litryn_result litryn_publishing_duplicate_style(const litryn_publishing *p,
+                                                const litryn_source *source, litryn_source_id id,
+                                                litryn_u64 revision, const char *style, char *bytes,
+                                                size_t capacity, litryn_source_edit *out)
+{
+    if (!litryn_publish_mutation_source(p, source, id, revision) || !bytes || !out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_publishing_style *row = direct_style(p, style);
+    if (!row)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_authored_origin call = row->declaration;
+    const litryn_authored_origin name = row->name_origin;
+    size_t number;
+    TRY(litryn_publish_style_copy_number(p, style, &number));
+    char suffix[30];
+    const int written = snprintf(suffix, sizeof(suffix), "-%zu", number);
+    const char *newline = litryn_publish_declaration_newline(p);
+    const size_t end = strlen(newline);
+    if (written <= 0 || (size_t)written >= sizeof(suffix) || capacity < (size_t)written + end ||
+        call.length > capacity - (size_t)written - end)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    const size_t split = name.start - call.start + name.length;
+    const litryn_source_edit edit = {
+        .start = call.start, .insert = bytes, .insert_length = call.length + (size_t)written + end};
+    TRY(litryn_publish_mutation_size(source, &edit, 1));
+    TRY(litryn_source_copy(source, revision, call.start, split, bytes));
+    if (memcmp(bytes + split - name.length, style, name.length))
+    {
+        return LITRYN_ERROR_RELATIONSHIP;
+    }
+    memcpy(bytes + split, suffix, (size_t)written);
+    TRY(litryn_source_copy(source, revision, call.start + split, call.length - split,
+                           bytes + split + written));
+    memcpy(bytes + call.length + written, newline, end);
+    *out = edit;
+    return LITRYN_OK;
+}
+
 litryn_result litryn_publishing_style_declare(const litryn_publishing *p,
                                               const litryn_source *source, litryn_source_id id,
                                               litryn_u64 revision, const char *style,

@@ -4451,6 +4451,7 @@ typedef struct packet_units
     size_t pages, count;
     const size_t *first, *lengths;
     litryn_section_unit **units;
+    bool sparse;
 } packet_units;
 
 /* Pages at a time, so a whole output made again never holds a second copy of its packet. */
@@ -4469,12 +4470,12 @@ static bool page_wanted(const packet_units *m, size_t page, bool check)
     return false;
 }
 
-/* The units of the `wanted` pages of [first, end) made again from this publication's records, every
- * other page left out by its lengths (litryn_native_inspection_segments with kept): `ends` as
- * segments gives them, `out` the made units' bytes in order. */
+/* Restore just the pages wanted from this window. The ends still describe the
+ * whole packet, but out starts at the first page wanted and holds only page units. */
 static litryn_result packet_window(const litryn_native_publication *p,
                                    const litryn_native_scene_view *scene, const packet_units *m,
-                                   size_t first, size_t end, const bool *wanted, litryn_vector *out,
+                                   size_t first, size_t end, const bool *wanted,
+                                   litryn_packet_kept lines, litryn_vector *out,
                                    litryn_vector *ends)
 {
     litryn_packet_kept *kept = NULL;
@@ -4482,15 +4483,17 @@ static litryn_result packet_window(const litryn_native_publication *p,
                                       _Alignof(litryn_packet_kept), (void **)&kept);
     for (size_t i = 0; s == LITRYN_OK && i < m->pages; ++i)
     {
-        const size_t from = m->first[i], count = m->first[i + 1] - from;
+        const size_t from = m->first[i];
+        const size_t count = m->first[i + 1] - from;
         kept[i] = i >= first && i < end && wanted[i - first]
                       ? (litryn_packet_kept){0}
                       : (litryn_packet_kept){m->lengths + from, count};
     }
     if (s == LITRYN_OK)
     {
-        s = litryn_native_inspection_segments(p->allocator, scene->inspection, scene->interaction,
-                                              kept, NULL, SIZE_MAX, out, ends);
+        s = litryn_native_inspection_restore_units(p->allocator, scene->inspection,
+                                                   scene->interaction, kept, m->pages, lines,
+                                                   SIZE_MAX, out, ends);
     }
     if (kept)
     {
@@ -4500,6 +4503,42 @@ static litryn_result packet_window(const litryn_native_publication *p,
     return s;
 }
 
+/* The encoder indexes lines without the page heads. Once a line is
+ * omitted, supply the whole line index, even across kept pages. */
+static litryn_result omitted_lines(litryn_allocator a, const packet_units *m, size_t **out)
+{
+    if (m->count < m->pages || m->first[0] || m->first[m->pages] != m->count ||
+        m->count - m->pages > SIZE_MAX / sizeof(size_t))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    for (size_t i = 0; i < m->pages; ++i)
+    {
+        if (m->first[i] >= m->first[i + 1])
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    const size_t bytes = (m->count - m->pages) * sizeof(size_t);
+    for (size_t i = 0; i < m->pages; ++i)
+    {
+        for (size_t k = m->first[i] + 1; k < m->first[i + 1]; ++k)
+        {
+            if (m->units[k])
+            {
+                continue;
+            }
+            if (!*out)
+            {
+                TRY(litryn_allocate(a, bytes, _Alignof(size_t), (void **)out));
+                memset(*out, 0xff, bytes);
+            }
+            (*out)[k - i - 1] = m->lengths[k];
+        }
+    }
+    return LITRYN_OK;
+}
+
 /* Each window's pages holding a unit wanted (page_wanted), their units made again: `check` compares
  * them with the held bytes, setting `differed` where they are not equal; else they are given back
  * to the released units. */
@@ -4507,6 +4546,15 @@ static litryn_result units_again(const litryn_native_publication *p,
                                  const litryn_native_scene_view *scene, const packet_units *m,
                                  bool check, bool *differed)
 {
+    /* A literal page head or header line need not bring along the whole
+     * body. Keep every line for verification. A unit standing twice can be
+     * restored in either place, so decide by membership, not current bytes. */
+    size_t *skip = NULL;
+    if (m->sparse)
+    {
+        TRY(omitted_lines(p->allocator, m, &skip));
+    }
+    const litryn_packet_kept lines = {skip, skip ? m->count - m->pages : 0};
     litryn_result s = LITRYN_OK;
     for (size_t first = 0; s == LITRYN_OK && first < m->pages; first += UNIT_WINDOW)
     {
@@ -4522,19 +4570,19 @@ static litryn_result units_again(const litryn_native_publication *p,
         {
             continue;
         }
-        litryn_vector out = {0}, ends = {0};
+        litryn_vector out = {0};
+        litryn_vector ends = {0};
         s = litryn_vector_init(&out, p->allocator, 1, 1);
         s = s == LITRYN_OK
                 ? litryn_vector_init(&ends, p->allocator, sizeof(size_t), _Alignof(size_t))
                 : s;
-        s = s == LITRYN_OK ? packet_window(p, scene, m, first, end, wanted, &out, &ends) : s;
+        s = s == LITRYN_OK ? packet_window(p, scene, m, first, end, wanted, lines, &out, &ends) : s;
         if (s == LITRYN_OK && ends.length != m->count + 2)
         {
             s = LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        /* The window's units follow the bindings and components in `out`. */
         const size_t *e = ends.data;
-        size_t at = s == LITRYN_OK ? e[1] : 0;
+        size_t at = 0;
         for (size_t i = first; i < end; ++i)
         {
             /* A page none of whose units are wanted has no bytes in `out`. */
@@ -4543,6 +4591,10 @@ static litryn_result units_again(const litryn_native_publication *p,
             {
                 const size_t length = e[k + 2] - e[k + 1];
                 litryn_section_unit *u = m->units[k];
+                if (skip && !u && k != m->first[i])
+                {
+                    continue;
+                }
                 if (at > out.length || length > out.length - at || (u && u->length != length))
                 {
                     s = LITRYN_ERROR_INVALID_ARGUMENT;
@@ -4560,8 +4612,16 @@ static litryn_result units_again(const litryn_native_publication *p,
                 at += length;
             }
         }
+        if (s == LITRYN_OK && at != out.length)
+        {
+            s = LITRYN_ERROR_INVALID_ARGUMENT;
+        }
         litryn_vector_destroy(&ends);
         litryn_vector_destroy(&out);
+    }
+    if (skip)
+    {
+        litryn_deallocate(p->allocator, skip, lines.count * sizeof(*skip), _Alignof(size_t));
     }
     return s;
 }
@@ -4603,7 +4663,7 @@ void litryn_native_publication_release_units(litryn_native_publication *p)
     {
         lengths[k] = r->packets[k] ? r->packets[k]->length : 0;
     }
-    const packet_units m = {r->pages, r->packet_count, r->packet_first, lengths, r->packets};
+    const packet_units m = {r->pages, r->packet_count, r->packet_first, lengths, r->packets, false};
     bool differed = false;
     /* The oracle: what a release gives back equals the bytes retained at the time. */
     if (verify && units_again(p, &scene, &m, true, &differed) != LITRYN_OK)
@@ -4633,7 +4693,8 @@ void litryn_native_publication_release_units(litryn_native_publication *p)
  * records a window of pages at a time with the output's own packet layout (piece_layout: its
  * pages, units, first units and lengths), independent of the retention, which a failed update may
  * have emptied since. */
-static litryn_result restore_pieces(litryn_native_publication *p, size_t from, size_t end)
+static litryn_result restore_pieces(litryn_native_publication *p, size_t from, size_t end,
+                                    const unsigned char *wanted)
 {
     const size_t *layout = p->piece_layout.data;
     litryn_native_scene_view scene;
@@ -4642,7 +4703,8 @@ static litryn_result restore_pieces(litryn_native_publication *p, size_t from, s
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const size_t pages = layout[0], count = layout[1];
+    const size_t pages = layout[0];
+    const size_t count = layout[1];
     if (!pages || !count || p->piece_layout.length != 2 + pages + 1 + count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -4656,7 +4718,7 @@ static litryn_result restore_pieces(litryn_native_publication *p, size_t from, s
     litryn_result s = LITRYN_OK;
     for (size_t k = from; k < end && k < p->piece_units.length; ++k)
     {
-        if (held[k] && pieces[k].kind == 2 && !held[k]->bytes)
+        if ((!wanted || wanted[k]) && held[k] && pieces[k].kind == 2 && !held[k]->bytes)
         {
             const size_t unit = pieces[k].unit - 2;
             if (pieces[k].unit < 2 || unit >= count)
@@ -4667,7 +4729,8 @@ static litryn_result restore_pieces(litryn_native_publication *p, size_t from, s
             units[unit] = held[k];
         }
     }
-    const packet_units m = {pages, count, layout + 2, layout + 2 + pages + 1, units};
+    const packet_units m = {pages, count,         layout + 2, layout + 2 + pages + 1,
+                            units, wanted != NULL};
     bool differed = false;
     s = s == LITRYN_OK ? units_again(p, &scene, &m, false, &differed) : s;
     litryn_deallocate(p->allocator, units, count * sizeof(*units), _Alignof(litryn_section_unit *));
@@ -4677,12 +4740,14 @@ static litryn_result restore_pieces(litryn_native_publication *p, size_t from, s
 
 litryn_result litryn_native_publication_restore_units(litryn_native_publication *p)
 {
-    return p ? restore_pieces(p, 0, p->pieces.length) : LITRYN_ERROR_INVALID_ARGUMENT;
+    return p ? restore_pieces(p, 0, p->pieces.length, NULL) : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
-litryn_result litryn_native_publication_piece_bytes(litryn_native_publication *p, size_t piece)
+litryn_result litryn_native_publication_piece_bytes(litryn_native_publication *p, size_t piece,
+                                                    const unsigned char *wanted, size_t count)
 {
-    if (!p || piece >= p->pieces.length || piece >= p->piece_units.length)
+    if (!p || piece >= p->pieces.length || piece >= p->piece_units.length ||
+        (wanted ? count != p->pieces.length || !wanted[piece] : count != 0))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -4741,7 +4806,7 @@ litryn_result litryn_native_publication_piece_bytes(litryn_native_publication *p
     p->window_end = k;
     p->window_pages = window;
     p->window_next = low + window;
-    return restore_pieces(p, piece, k);
+    return restore_pieces(p, piece, k, wanted);
 }
 
 litryn_result litryn_native_publication_pieces(const litryn_native_publication *p,

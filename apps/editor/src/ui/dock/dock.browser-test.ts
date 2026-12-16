@@ -11,9 +11,20 @@ const same = (actual: unknown, expected: unknown, message = 'equal') =>
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const styles = [
     { id: 'body', base: null, for: null },
-    { id: '#2', base: null, for: { command: 'heading', kind: '', level: 0 } },
+    {
+        id: '#2',
+        declaration: { start: 34, length: 22 },
+        base: null,
+        for: { command: 'heading', kind: '', level: 0 },
+    },
     { id: 'house.quiet', base: null, for: null },
-    { id: 'caption', base: 0, for: null },
+    {
+        id: 'caption',
+        base: 0,
+        for: null,
+        declaration: { start: 60, length: 20 },
+        nameReferences: 0,
+    },
 ];
 
 type Ran = { id: string; arg: unknown };
@@ -77,6 +88,7 @@ test('the Styles tab lists No style, the document’s styles, then each library�
     const labels = rows(dock.root).map((r) => r.querySelector('.kit-list__label')!.textContent);
     same(labels, ['No style', 'body', 'for \\heading', 'caption', 'house.quiet']);
     assert.ok(/based on body/.test(rows(dock.root)[3]!.textContent!), 'its base');
+    assert.ok(/0 name references/.test(rows(dock.root)[3]!.textContent!), 'known reference count');
     assert.ok(/house library, read-only/.test(rows(dock.root)[4]!.textContent!), 'read-only');
     const count = dock.root.querySelector('[data-test="dock.styles"] .kit-tabs__count')!;
     assert.equal(count.textContent, '4', 'the count');
@@ -187,5 +199,37 @@ test('Window › Styles shows a hidden Properties column and gives the list the 
     );
     events.emit('show-dock', 'styles');
     same(toggled, ['properties'], 'a shown column stays');
+    dock.destroy();
+});
+
+test('Show in Source needs a local declaration and carries the reading the menu opened on', async (root) => {
+    const { ui, read, ran } = setup();
+    const dock = createDock(ui);
+    root.append(dock.root);
+    read();
+    await settle();
+    for (const n of [0, 1, 4]) {
+        openMenu(rows(dock.root)[n]!);
+        assert.equal(item('styles.show-source').disabled, true, 'no declaration');
+        assert.equal(item('styles.duplicate').disabled, true, 'no declaration');
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    }
+    openMenu(rows(dock.root)[2]!);
+    assert.equal(item('styles.show-source').disabled, false, 'local declaration');
+    assert.equal(item('styles.delete').disabled, true, 'selector');
+    item('styles.show-source').click();
+    await settle();
+    same(ran.at(-1), {
+        id: 'style.show-source',
+        arg: { style: '#2', key: { document: '1', revision: '4', publication: 'p' } },
+    });
+    openMenu(rows(dock.root)[3]!);
+    assert.equal(item('styles.delete').disabled, false, 'unused');
+    item('styles.delete').click();
+    await settle();
+    same(ran.at(-1), {
+        id: 'style.delete',
+        arg: { style: 'caption', key: { document: '1', revision: '4', publication: 'p' } },
+    });
     dock.destroy();
 });

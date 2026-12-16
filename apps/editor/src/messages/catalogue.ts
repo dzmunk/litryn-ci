@@ -61,10 +61,14 @@ export const MESSAGES = Object.freeze({
     "dialogs.recovery-off": "Recovery copies are off. They do not replace saving to a file.",
     "dialogs.recovery-unavailable": "This browser cannot keep recovery copies here. Editing goes on as usual.",
     "dock.choose-style": "Choose a style first.",
+    "dock.copy-named": "Choose a named style without a for: selector.",
+    "dock.in-use": "Another symbol in the document has this name. Remove the reference before deleting the style.",
+    "dock.no-declaration": "This style has no declaration in the open file.",
     "dock.no-style-options": "No style has nothing to edit.",
     "dock.paragraph-no-style": "To give a paragraph no style of its own, delete the style's name from it in Source.",
     "dock.selection-no-style": "Selected text has no style to take away: choose a style to give it one.",
     "dock.style-unnamed": "This style applies by itself to what its for: names, so it is not given.",
+    "dock.unknown-uses": "The editor cannot check every reference to this style.",
     "editor.changed-meanwhile": "The document changed meanwhile. Try again.",
     "editor.composing": "Finish the character you are composing first.",
     "editor.connection-lost": "The connection to the document was lost.",
@@ -569,10 +573,14 @@ export interface MessageValues {
     "dialogs.recovery-off": {};
     "dialogs.recovery-unavailable": {};
     "dock.choose-style": {};
+    "dock.copy-named": {};
+    "dock.in-use": {};
+    "dock.no-declaration": {};
     "dock.no-style-options": {};
     "dock.paragraph-no-style": {};
     "dock.selection-no-style": {};
     "dock.style-unnamed": {};
+    "dock.unknown-uses": {};
     "editor.changed-meanwhile": {};
     "editor.composing": {};
     "editor.connection-lost": {};

@@ -104,7 +104,7 @@ typedef struct publication_filler
 static inline bool publication_fill(const void *user, size_t k)
 {
     const publication_filler *f = user;
-    return litryn_native_publication_piece_bytes(f->publication, k) == LITRYN_OK;
+    return litryn_native_publication_piece_bytes(f->publication, k, NULL, 0) == LITRYN_OK;
 }
 
 /* A serialized publication's output, whole: a packet unit made without its bytes is given them. */

@@ -35,24 +35,16 @@ static int declared_name_order(const void *left, const void *right)
     return declared_before(a, b) ? -1 : declared_before(b, a) ? 1 : 0;
 }
 
-/* LANGUAGE §12 "Names": `\\let` values (outlines among them), named styles, artworks and
- * commands share one namespace, and a `\\use` may not take a declared name. A name declared twice
- * is refused at its later declaration; a library's are qualified by its name and never meet the
- * document's. */
-static litryn_result declaration_names(collector *c)
+static size_t declaration_capacity(const litryn_publishing *m)
 {
-    litryn_publishing *m = c->model;
     const size_t commands = m->commands ? litryn_command_manifest_count(m->commands) : 0;
-    const size_t total =
-        m->values.length + m->styles.length + m->owners.length + m->uses.length + commands;
-    if (total < 2)
-    {
-        return LITRYN_OK;
-    }
-    TRY(litryn_flow_charge(&c->budget, LITRYN_FLOW_LIMIT_VISITS, total));
-    declared_name *names = NULL;
-    TRY(litryn_allocate(m->allocator, total * sizeof(*names), _Alignof(declared_name),
-                        (void **)&names));
+    return m->values.length + m->styles.length + m->owners.length + m->uses.length + commands;
+}
+
+static litryn_result collect_names(const litryn_publishing *m, declared_name *names,
+                                   size_t *written)
+{
+    const size_t commands = m->commands ? litryn_command_manifest_count(m->commands) : 0;
     size_t count = 0;
     const litryn_publishing_value *values = m->values.data;
     for (size_t i = 0; i < m->values.length; ++i)
@@ -109,6 +101,87 @@ static litryn_result declaration_names(collector *c)
                 (declared_name){(const char *)entry.id.data, entry.id.length, entry.whole};
         }
     }
+    *written = count;
+    return r;
+}
+
+/* Among N declarations at least one of the N+1 suffixes 2 through N+2 is free. Only
+ * canonical decimal spellings occupy a slot. Command manifest names need not end in NUL. */
+static void mark_suffix(const declared_name *name, const char *base, size_t length,
+                        unsigned char *used, size_t last)
+{
+    if (name->length <= length + 1 || name->id[length] != '-' || name->id[length + 1] == '0' ||
+        memcmp(name->id, base, length))
+    {
+        return;
+    }
+    size_t value = 0;
+    for (size_t i = length + 1; i < name->length; ++i)
+    {
+        const unsigned digit = (unsigned char)name->id[i] - (unsigned)'0';
+        if (digit > 9 || value > last / 10 || value * 10 + digit > last)
+        {
+            return;
+        }
+        value = value * 10 + digit;
+    }
+    if (value >= 2)
+    {
+        used[value - 2] = 1;
+    }
+}
+
+litryn_result litryn_publish_style_copy_number(const litryn_publishing *m, const char *base,
+                                               size_t *number)
+{
+    const size_t total = declaration_capacity(m);
+    if (total > (SIZE_MAX - 1) / (sizeof(declared_name) + 1))
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    const size_t room = total * sizeof(declared_name) + total + 1;
+    declared_name *names = NULL;
+    TRY(litryn_allocate(m->allocator, room, _Alignof(declared_name), (void **)&names));
+    size_t count = 0;
+    const litryn_result r = collect_names(m, names, &count);
+    if (r == LITRYN_OK)
+    {
+        unsigned char *used = (unsigned char *)(names + total);
+        memset(used, 0, count + 1);
+        const size_t length = strlen(base);
+        for (size_t i = 0; i < count; ++i)
+        {
+            mark_suffix(&names[i], base, length, used, count + 2);
+        }
+        size_t free_slot = 0;
+        while (used[free_slot])
+        {
+            ++free_slot;
+        }
+        *number = free_slot + 2;
+    }
+    litryn_deallocate(m->allocator, names, room, _Alignof(declared_name));
+    return r;
+}
+
+/* LANGUAGE §12 "Names": `\\let` values (outlines among them), named styles, artworks and
+ * commands share one namespace, and a `\\use` may not take a declared name. A name declared twice
+ * is refused at its later declaration; a library's are qualified by its name and never meet the
+ * document's. */
+static litryn_result declaration_names(collector *c)
+{
+    litryn_publishing *m = c->model;
+    const size_t total = declaration_capacity(m);
+    if (total < 2)
+    {
+        return LITRYN_OK;
+    }
+    TRY(litryn_flow_charge(&c->budget, LITRYN_FLOW_LIMIT_VISITS, total));
+    declared_name *names = NULL;
+    TRY(litryn_allocate(m->allocator, total * sizeof(*names), _Alignof(declared_name),
+                        (void **)&names));
+    size_t count = 0;
+    const litryn_result r = collect_names(m, names, &count);
     if (r == LITRYN_OK && count > 1)
     {
         qsort(names, count, sizeof(*names), declared_name_order);
@@ -2915,7 +2988,12 @@ litryn_result litryn_publish_collect_warnings(collector *c)
     }
     /* A style is used where its name is written (a symbol: `\\block(name)`, `style:`, `base:`,
      * `numbering:`) or by `for:`; text a script builds may name one too, which this cannot see. */
-    const litryn_publishing_style *styles = m->styles.data;
+    litryn_publishing_style *styles = m->styles.data;
+    /* Share the symbol walk with the warning. A warning can tolerate an unseen use. Deletion
+     * needs positive evidence of the name's own symbol, every other symbol inspected and no
+     * dynamic names, library or unexamined file. Count even an unrelated homonym. */
+    bool complete = litryn_authored_result_source_count(c->authored) == 1 && !m->uses.length &&
+                    (!m->commands || !litryn_command_manifest_count(m->commands));
     size_t unnamed = 0;
     for (size_t i = 0; i < m->styles.length; ++i)
     {
@@ -2944,10 +3022,15 @@ litryn_result litryn_publish_collect_warnings(collector *c)
         const litryn_authored_handle h = {(litryn_u32)i};
         if (omitted(c, h))
         {
+            complete = false;
             continue; /* Left out: as if not written. */
         }
         litryn_authored_node_info n;
         s = litryn_authored_result_node(c->authored, h, &n);
+        if (s == LITRYN_OK && (n.flags || n.issue_count || n.kind == LITRYN_AUTHORED_LUA))
+        {
+            complete = false;
+        }
         if (s != LITRYN_OK || n.kind != LITRYN_AUTHORED_SYMBOL || n.flags)
         {
             continue;
@@ -2956,6 +3039,7 @@ litryn_result litryn_publish_collect_warnings(collector *c)
         s = litryn_publish_whole(c, h, &o);
         if (s != LITRYN_OK || !o.length)
         {
+            complete = false;
             continue;
         }
         char *at_bytes = NULL;
@@ -2967,8 +3051,22 @@ litryn_result litryn_publish_collect_warnings(collector *c)
         }
         const size_t at =
             s == LITRYN_OK ? litryn_publish_cfind(c, &m->styles, spelled.bytes) : SIZE_MAX;
+        if (at != SIZE_MAX && complete)
+        {
+            const litryn_authored_origin name = styles[at].name_origin;
+            if (o.source_entry == name.source_entry && o.start == name.start &&
+                o.length == name.length)
+            {
+                styles[at].references_known = true;
+            }
+            else
+            {
+                ++styles[at].name_references;
+            }
+        }
         if (at != SIZE_MAX &&
-            (o.start < styles[at].declaration.start ||
+            (o.source_entry != styles[at].declaration.source_entry ||
+             o.start < styles[at].declaration.start ||
              o.start >= styles[at].declaration.start + styles[at].declaration.length))
         {
             ((unsigned char *)used.data)[at] = 1;
@@ -2978,6 +3076,11 @@ litryn_result litryn_publish_collect_warnings(collector *c)
     bool unread = false;
     for (size_t i = 0; s == LITRYN_OK && i < m->styles.length; ++i)
     {
+        if (!complete || styles[i].library || styles[i].for_command[0])
+        {
+            styles[i].references_known = false;
+            styles[i].name_references = 0;
+        }
         unread |= !((unsigned char *)used.data)[i] && !styles[i].for_command[0] &&
                   !styles[i].library && i != m->document_style;
     }

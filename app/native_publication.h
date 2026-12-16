@@ -439,8 +439,11 @@ litryn_result litryn_native_publication_restore_units(litryn_native_publication 
  * bytes, its bytes, after letting go those the last call made. They are made from this
  * publication's records with the rest of its page; where the last call ended at the page before,
  * with the pages after it too, so a whole output takes few calls. A unit may stand as several
- * pieces, on other pages too: any piece's bytes may change, the output's own pieces following. */
-litryn_result litryn_native_publication_piece_bytes(litryn_native_publication *, size_t piece);
+ * pieces, on other pages too: any piece's bytes may change, the output's own pieces following.
+ * A writer using references can lend one byte per piece for this call. Only pieces marked
+ * nonzero need restoring. NULL with zero count requests the entire window. */
+litryn_result litryn_native_publication_piece_bytes(litryn_native_publication *, size_t piece,
+                                                    const unsigned char *wanted, size_t count);
 /* What the output refers to outside the html buffer, in logical order, and the output's whole
  * length: in sections, retained units; in a complete output, the svg, the packet (its base64)
  * and the writer's filled buffers, held with the output. No pieces means the buffer is the whole.

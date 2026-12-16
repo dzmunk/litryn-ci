@@ -362,7 +362,7 @@ static bool scene_paint_checks(const litryn_native_scene *scene,
 }
 
 /* Each page's first unit after the bindings and components, from the packet's bindings table:
- * page i's head and line units end where its head and lines bytes do (packet v17). */
+ * page i's head and line units end where its head and lines bytes do (packet v18). */
 static bool packet_page_units(const unsigned char *wire, const size_t *ends, size_t count,
                               size_t pages, size_t *first)
 {
@@ -400,7 +400,85 @@ static bool packet_page_units(const unsigned char *wire, const size_t *ends, siz
     return unit == count;
 }
 
-/* Packet v17 rebinds to exactly the flat v15 bytes of the same owners, in a multi-story,
+/* Restore a window from the current records. Compare every requested byte and every
+ * offset, including omitted units, with the independent whole output. No binding
+ * table or component bytes belong to this window. */
+static bool restored_units(const litryn_native_scene_view *view, const litryn_vector *wire,
+                           const litryn_vector *ends, const size_t *first, size_t pages)
+{
+    litryn_packet_kept kept[64] = {{0}};
+    size_t lengths[512];
+    const size_t *unit = ends->data;
+    CHECK(pages && pages <= 64 && ends->length <= sizeof(lengths) / sizeof(*lengths));
+    for (size_t i = 2; i < ends->length; ++i)
+    {
+        lengths[i] = unit[i] - unit[i - 1];
+    }
+    const litryn_allocator system = litryn_allocator_system();
+    size_t lines[512];
+    const size_t line_count = ends->length - 2 - pages;
+    for (unsigned mode = 0; mode < 8; ++mode)
+    {
+        for (size_t i = 0; i < pages; ++i)
+        {
+            for (size_t j = first[i] + 1; j < first[i + 1]; ++j)
+            {
+                lines[j - i - 3] = (mode & 4u) && (j - first[i]) % 2 ? lengths[j] : SIZE_MAX;
+            }
+            kept[i] = (mode & (1u << (i % 2)))
+                          ? (litryn_packet_kept){lengths + first[i], first[i + 1] - first[i]}
+                          : (litryn_packet_kept){0};
+        }
+        litryn_vector bytes = {0};
+        litryn_vector offsets = {0};
+        CHECK(litryn_native_inspection_restore_units(system, view->inspection, view->interaction,
+                                                     kept, pages,
+                                                     (litryn_packet_kept){lines, line_count},
+                                                     16000000, &bytes, &offsets) == LITRYN_OK);
+        CHECK(offsets.length == ends->length &&
+              !memcmp(offsets.data, unit, offsets.length * sizeof(*unit)));
+        size_t used = 0;
+        for (size_t i = 0; i < pages; ++i)
+        {
+            for (size_t j = first[i]; !kept[i].count && j < first[i + 1]; ++j)
+            {
+                if (j != first[i] && lines[j - i - 3] != SIZE_MAX)
+                {
+                    continue;
+                }
+                const size_t start = unit[j - 1];
+                const size_t length = lengths[j];
+                CHECK(used <= bytes.length && length <= bytes.length - used &&
+                      !memcmp((const unsigned char *)bytes.data + used,
+                              (const unsigned char *)wire->data + start, length));
+                used += length;
+            }
+        }
+        CHECK(used == bytes.length);
+        litryn_vector_destroy(&bytes);
+        litryn_vector_destroy(&offsets);
+    }
+    litryn_vector bytes = {.data = kept};
+    litryn_vector offsets = {.data = kept};
+    CHECK(litryn_native_inspection_restore_units(
+              system, view->inspection, view->interaction, kept, pages + 1, (litryn_packet_kept){0},
+              16000000, &bytes, &offsets) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_native_inspection_restore_units(system, view->inspection, view->interaction, kept,
+                                                 pages, (litryn_packet_kept){0}, wire->length - 1,
+                                                 &bytes, &offsets) == LITRYN_ERROR_LIMIT);
+    CHECK(litryn_native_inspection_restore_units(system, view->inspection, view->interaction, kept,
+                                                 pages, (litryn_packet_kept){lines, line_count + 1},
+                                                 16000000, &bytes,
+                                                 &offsets) == LITRYN_ERROR_INVALID_ARGUMENT);
+    ++lengths[first[0]];
+    CHECK(litryn_native_inspection_restore_units(system, view->inspection, view->interaction, kept,
+                                                 pages, (litryn_packet_kept){0}, 16000000, &bytes,
+                                                 &offsets) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(bytes.data == kept && offsets.data == kept);
+    return true;
+}
+
+/* Packet v18 rebinds to exactly the flat v16 bytes of the same owners, in a multi-story,
  * multi-page publication; anything else in the line-unit form refuses or fails to import. */
 static bool packet_segment_checks(const litryn_native_scene *scene)
 {
@@ -428,6 +506,7 @@ static bool packet_segment_checks(const litryn_native_scene *scene)
         size_t first[65];
         const size_t *unit = ends.data;
         CHECK(packet_page_units(wire.data, unit, ends.length, pages.pages, first));
+        CHECK(restored_units(&view, &wire, &ends, first, pages.pages));
         size_t lengths[256];
         const size_t count = first[1] - first[0];
         CHECK(count >= 1 && count <= 256);
@@ -462,28 +541,43 @@ static bool packet_segment_checks(const litryn_native_scene *scene)
                                                 NULL, 16000000, &partial,
                                                 &partial_ends) == LITRYN_ERROR_INVALID_ARGUMENT);
     }
-    /* Atomic allocation failure in both directions; admission uses the flat length. */
+    /* Both the whole encoder and a restore publish both vectors atomically. */
     test_allocator_state memory = {0};
     size_t sites = 0;
-    for (size_t i = 1;; ++i)
+    for (unsigned restoring = 0; restoring < 2; ++restoring)
     {
-        litryn_vector sentinel = {.data = &memory}, sentinel_ends = {.data = &memory};
-        memory.fail_on_attempt = memory.attempts + i;
-        const litryn_result r = litryn_native_inspection_segments(
-            test_allocator_make(&memory), view.inspection, view.interaction, NULL, NULL, 16000000,
-            &sentinel, &sentinel_ends);
-        memory.fail_on_attempt = 0;
-        if (r == LITRYN_OK)
+        litryn_packet_kept include[64] = {{0}};
+        litryn_inspection_view packet;
+        litryn_inspection_work work;
+        CHECK(litryn_native_inspection_get(view.inspection, &packet, &work) == LITRYN_OK &&
+              packet.pages <= 64);
+        const size_t before = sites;
+        for (size_t i = 1;; ++i)
         {
-            litryn_vector_destroy(&sentinel);
-            litryn_vector_destroy(&sentinel_ends);
-            break;
+            litryn_vector sentinel = {.data = &memory};
+            litryn_vector sentinel_ends = {.data = &memory};
+            memory.fail_on_attempt = memory.attempts + i;
+            const litryn_allocator failing = test_allocator_make(&memory);
+            const litryn_result r =
+                restoring ? litryn_native_inspection_restore_units(
+                                failing, view.inspection, view.interaction, include, packet.pages,
+                                (litryn_packet_kept){0}, 16000000, &sentinel, &sentinel_ends)
+                          : litryn_native_inspection_segments(failing, view.inspection,
+                                                              view.interaction, NULL, NULL,
+                                                              16000000, &sentinel, &sentinel_ends);
+            memory.fail_on_attempt = 0;
+            if (r == LITRYN_OK)
+            {
+                litryn_vector_destroy(&sentinel);
+                litryn_vector_destroy(&sentinel_ends);
+                break;
+            }
+            CHECK(r == LITRYN_ERROR_OUT_OF_MEMORY && sentinel.data == &memory &&
+                  sentinel_ends.data == &memory && !memory.live_count);
+            ++sites;
         }
-        CHECK(r == LITRYN_ERROR_OUT_OF_MEMORY && sentinel.data == &memory &&
-              sentinel_ends.data == &memory && !memory.live_count);
-        ++sites;
+        CHECK(sites > before && !memory.live_count && !memory.metadata_error);
     }
-    CHECK(sites > 0);
     litryn_vector small = {.data = &memory}, small_ends = {.data = &memory};
     CHECK(litryn_native_inspection_segments(system, view.inspection, view.interaction, NULL, NULL,
                                             flat.length - 1, &small,

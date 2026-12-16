@@ -8376,6 +8376,91 @@ static bool document_identity(void)
     return true;
 }
 
+/* Direct ownership and a complete symbol scan are independent of unused-style warnings. */
+static bool delete_style_ownership(void)
+{
+    static const char *const kept[] = {"\n", "\r", "\r\n", " -- trailing\n", "   \n"};
+    static const char line[] = "\\style(quiet, italic: true)";
+    for (size_t i = 0; i < sizeof(kept) / sizeof(*kept); ++i)
+    {
+        char source[256];
+        CHECK(snprintf(source, sizeof(source),
+                       "%s%s\\style(loud, for: \\heading, italic:true)\n"
+                       "\\style(plain, italic:false)\n\\paginate(t){\\format(plain){Body.}}",
+                       line, kept[i]) > 0);
+        fixture f = {0};
+        CHECK(prepare(&f, source));
+        litryn_publishing_report r = {0};
+        const litryn_source_id id = {91};
+        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, id, f.authored,
+                                                NULL, NULL, &r) == LITRYN_OK &&
+              r.outcome == LITRYN_PUBLISHING_READY);
+        litryn_source_edit edit = {.start = 999};
+        CHECK(litryn_publishing_delete_style(r.result, f.source, id, 1, "plain", &edit) !=
+                  LITRYN_OK &&
+              litryn_publishing_delete_style(r.result, f.source, id, 1, "loud", &edit) !=
+                  LITRYN_OK &&
+              litryn_publishing_delete_style(r.result, f.source, id, 2, "quiet", &edit) !=
+                  LITRYN_OK &&
+              litryn_publishing_delete_style(r.result, f.source, (litryn_source_id){92}, 1, "quiet",
+                                             &edit) != LITRYN_OK &&
+              edit.start == 999);
+        CHECK(litryn_publishing_delete_style(r.result, f.source, id, 1, "quiet", &edit) ==
+                  LITRYN_OK &&
+              !edit.start && !edit.insert_length &&
+              edit.delete_length == strlen(line) + (i < 3 ? strlen(kept[i]) : 0));
+        litryn_publishing_report_destroy(&r);
+        destroy(&f);
+    }
+    return true;
+}
+
+static bool duplicate_style_limits(void)
+{
+    static const char source[] = "\\style(tint, italic: true)\r\n"
+                                 "\\style(tint-2, font-size:12pt)\r\n"
+                                 "\\style(tint-03, font-size:12pt)\r\n"
+                                 "\\style(tint-3333333333333333333333333333, font-size:12pt)\r\n"
+                                 "\\style(tint-4, font-size:12pt)\r\n"
+                                 "\\paginate(t){A}\r\n";
+    static const char copy[] = "\\style(tint-3, italic: true)\r\n";
+    fixture f = {0};
+    CHECK(prepare(&f, source));
+    test_allocator_state memory = {0};
+    litryn_publishing_report r = {0};
+    const litryn_source_id id = {91};
+    CHECK(litryn_publishing_build_libraries(test_allocator_make(&memory), f.source, id, f.authored,
+                                            NULL, NULL, &r) == LITRYN_OK &&
+          r.outcome == LITRYN_PUBLISHING_READY);
+    char bytes[sizeof(copy) - 1];
+    litryn_source_edit edit = {.start = 999};
+    memory.fail_on_attempt = memory.attempts + 1;
+    CHECK(litryn_publishing_duplicate_style(r.result, f.source, id, 1, "tint", bytes, sizeof(bytes),
+                                            &edit) == LITRYN_ERROR_OUT_OF_MEMORY &&
+          edit.start == 999);
+    memory.fail_on_attempt = 0;
+    CHECK(litryn_publishing_duplicate_style(r.result, f.source, id, 2, "tint", bytes, sizeof(bytes),
+                                            &edit) != LITRYN_OK &&
+          edit.start == 999);
+    for (size_t capacity = 0; capacity < sizeof(bytes); ++capacity)
+    {
+        memset(bytes, '!', sizeof(bytes));
+        CHECK(litryn_publishing_duplicate_style(r.result, f.source, id, 1, "tint", bytes, capacity,
+                                                &edit) == LITRYN_ERROR_LIMIT &&
+              edit.start == 999);
+        for (size_t i = 0; i < sizeof(bytes); ++i)
+            CHECK(bytes[i] == '!');
+    }
+    CHECK(litryn_publishing_duplicate_style(r.result, f.source, id, 1, "tint", bytes, sizeof(bytes),
+                                            &edit) == LITRYN_OK &&
+          !edit.start && !edit.delete_length && edit.insert_length == sizeof(bytes) &&
+          !memcmp(edit.insert, copy, sizeof(bytes)));
+    litryn_publishing_report_destroy(&r);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    destroy(&f);
+    return true;
+}
+
 /* The printer only touches fresh declarations. Both spellings reparse under the
  * same grammar, retain the source's CRLF and fail atomically at every byte cap. */
 static bool generated_formatting(void)
@@ -8961,12 +9046,12 @@ int main(void)
         !page_numbering_plans() || !margin_text_plans() || !numbering_formats_whole() ||
         !document_identity() || !many_non_printing_layers() || !print_colour_plans() ||
         !paper_and_margins() || !page_box_by_edge() || !written_pages() || !frame_own_text() ||
-        !generated_formatting() || !readable_declarations() ||
-        !readable_furniture_and_resources() || !readable_mutations() || !readable_creation() ||
-        !free_frame_names() || !long_frame_names() || !page_creation_restates_nothing() ||
-        !extend_restates_nothing() || !sibling_order() || !language_admission() ||
-        !subjects_first() || !flow_geometry() || !generated_rows() || !flow_edits() ||
-        !idless_producer_edits() || !grown_frames() || !generated_page_objects() ||
+        !delete_style_ownership() || !duplicate_style_limits() || !generated_formatting() ||
+        !readable_declarations() || !readable_furniture_and_resources() || !readable_mutations() ||
+        !readable_creation() || !free_frame_names() || !long_frame_names() ||
+        !page_creation_restates_nothing() || !extend_restates_nothing() || !sibling_order() ||
+        !language_admission() || !subjects_first() || !flow_geometry() || !generated_rows() ||
+        !flow_edits() || !idless_producer_edits() || !grown_frames() || !generated_page_objects() ||
         !composer_cascade())
     {
         return 1;

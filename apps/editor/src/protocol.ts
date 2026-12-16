@@ -207,6 +207,7 @@ type InsetSide = Extract<ParagraphBoxField, `inset-${string}`>;
 /** Where a page's header or footer is written: a level and its slot. */
 type MarginShown = { level: 'document' | 'paginate' | 'owner'; slot: number };
 export type PublishingChange =
+    | { kind: 'style-duplicate' | 'style-delete'; style: string }
     | {
           kind: 'style-create';
           style: string;
@@ -641,6 +642,10 @@ export type PublishingState = {
         // `#N` (or `library.#N`) for a `for:` style with no name of its own.
         id: string;
         base: number | null;
+        // The entire declaration in this source, in bytes. No location for another file's.
+        declaration?: { start: number; length: number };
+        // Other written symbols spelling this name. Absent for selectors or an incomplete scan.
+        nameReferences?: number;
         // Its `for:` selector: the command it styles by default, and the options naming it.
         for: { command: string; level: number | null; kind: string | null } | null;
         paragraph: {

@@ -537,7 +537,31 @@ static bool output_streamed(litryn_editor_session *session, litryn_vector *out)
         const litryn_live_piece *piece = &snap.pieces[k];
         if (!piece->bytes && piece->length)
         {
-            CHECK(litryn_editor_session_piece_bytes(session, k) == LITRYN_OK && piece->bytes);
+            if (!made)
+            {
+                /* A response with one literal, the rest references. Check the
+                 * request before letting go any previous window. */
+                unsigned char *wanted = NULL;
+                const litryn_allocator a = litryn_allocator_system();
+                CHECK(litryn_allocate(a, snap.piece_count, 1, (void **)&wanted) == LITRYN_OK);
+                memset(wanted, 0, snap.piece_count);
+                CHECK(litryn_editor_session_piece_bytes(session, k, wanted, snap.piece_count) ==
+                          LITRYN_ERROR_INVALID_ARGUMENT &&
+                      !piece->bytes);
+                wanted[k] = 1;
+                CHECK(litryn_editor_session_piece_bytes(session, k, wanted, snap.piece_count - 1) ==
+                          LITRYN_ERROR_INVALID_ARGUMENT &&
+                      !piece->bytes);
+                CHECK(litryn_editor_session_piece_bytes(session, k, wanted, snap.piece_count) ==
+                          LITRYN_OK &&
+                      piece->bytes);
+                litryn_deallocate(a, wanted, snap.piece_count, 1);
+            }
+            else
+            {
+                CHECK(litryn_editor_session_piece_bytes(session, k, NULL, 0) == LITRYN_OK &&
+                      piece->bytes);
+            }
             ++made;
         }
         CHECK(!piece->base64 &&

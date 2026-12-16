@@ -1385,6 +1385,11 @@ typedef struct litryn_publishing_style
 {
     const char *id, *base_id;
     size_t base;
+    litryn_authored_origin name_origin; /* The direct name, empty for an unnamed style. */
+    /* Other written symbols spelling this name, including possible matches outside a style
+     * slot. Known only for a complete, static, single-source scan of a named style. */
+    size_t name_references;
+    bool references_known;
     litryn_authored_origin base_origin; /* `base:`'s value; empty in a library's style. */
     /* `for:` (LANGUAGE §6): the elements this style styles by default, `for_command` empty
      * without one, with the identifying options its selector names (level 0 and kind "" mean
@@ -3352,6 +3357,18 @@ typedef struct litryn_publishing_style_values
     size_t language_length;
     const char *composition; /* NUL-terminated; empty or NULL writes none */
 } litryn_publishing_style_values;
+
+/* Only an unused direct named style, with complete symbol evidence and no selector. */
+litryn_result litryn_publishing_delete_style(const litryn_publishing *, const litryn_source *,
+                                             litryn_source_id, litryn_u64 revision,
+                                             const char *style, litryn_source_edit *);
+
+/* Duplicate a direct named style without a selector. The declaration's exact bytes with
+ * a fresh suffix on its name and a separating line ending fit in its length plus 32 bytes. */
+litryn_result litryn_publishing_duplicate_style(const litryn_publishing *, const litryn_source *,
+                                                litryn_source_id, litryn_u64 revision,
+                                                const char *style, char *bytes, size_t capacity,
+                                                litryn_source_edit *);
 
 /* A new named style's whole declaration, `\\style(...)` as given, placed as
  * litryn_publishing_create_style places one, with the line endings around it in `bytes`, which

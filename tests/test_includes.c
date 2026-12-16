@@ -1292,6 +1292,7 @@ static bool kinds_both_ways(bool within)
         {LITRYN_EDITOR_SET_LANGUAGE, NULL, NULL, false, NULL},
         {LITRYN_EDITOR_STYLE_PARAGRAPH, "lead", "aside", true, NULL},
         {LITRYN_EDITOR_STYLE_COMPOSITION, "lead", "aside", false, NULL},
+        {LITRYN_EDITOR_STYLE_DUPLICATE, "lead", "aside", false, NULL},
         {LITRYN_EDITOR_STYLE_CREATE, "lead", "aside", false, "made"},
         {LITRYN_EDITOR_STORY_STYLE, "opening", "river", true, NULL},
         {LITRYN_EDITOR_PAGE_NUMBERING, "opening", "river", false, NULL},

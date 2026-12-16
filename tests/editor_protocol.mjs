@@ -78,7 +78,73 @@ const worker = new EditorWorker(workerPath, workerArguments);
             assert.notEqual(refused.status, 0);
             assert.equal(refused.revision, styled.revision);
         }
+        // A style copy is one name, without extra bytes or a count. A stale revision cannot
+        // supply it, and replay cannot allocate the next free suffix.
+        const name = object(style);
+        for (const [bad, count] of [
+            [name.subarray(0, -1), 0],
+            [Buffer.concat([name, object('')]), 0],
+            [name, 1],
+        ]) {
+            const refused = await own.request(123, 1, 2, styled.revision, bad, count);
+            assert.notEqual(refused.status, 0);
+            assert.equal(refused.highWater, '1');
+            assert.equal(refused.source, styled.source);
+        }
+        const copied = await own.request(123, 1, 2, styled.revision, name);
+        assert.equal(copied.status, 0);
+        assert(copied.committed);
+        assert.equal(copied.projection, `\\style(${style}-2,font-size:14pt)\n${styled.projection}`);
+        assert((await own.request(123, 1, 2, styled.revision, name)).replayed);
+        const changed = await own.request(123, 1, 2, styled.revision, object(story));
+        assert.notEqual(changed.status, 0);
+        assert.equal(changed.source, copied.source);
+        const stale = await own.request(123, 1, 3, styled.revision, name);
+        assert.notEqual(stale.status, 0);
+        assert.equal(stale.source, copied.source);
+        const undone = await own.request(4, 1, 4, copied.revision);
+        assert.equal(undone.source, styled.source);
         console.log('PASS names of 200 and 5000 bytes cross the wire whole, both ways');
+    } finally {
+        own.close();
+    }
+}
+// Deletion needs more than an unused-style warning. Refuse even a dynamic name, an unrelated
+// symbol with the same spelling, or a reference through another style. Never run setup here.
+for (const [extra, expected] of [
+    ['', 0],
+    ['\\style(next, base: quiet, italic:true)\r\n', 1],
+    ['\\paginate(quiet){Other.}\r\n', 1],
+    ['\\lua{error("must not run")}\r\n', undefined],
+    ["\\command(note){return doc.text('a')}\r\n", undefined],
+]) {
+    const own = new EditorWorker(workerPath, workerArguments);
+    try {
+        const kept = extra + '\\paginate(t){Body.}\r\n';
+        const source = '\\style(quiet, italic: true)\r\n' + kept;
+        const opened = await own.request(1, 1, 0, 0, Buffer.from(source));
+        assert.equal(opened.status, 0);
+        const reading = await own.request(24, 1, 0, opened.revision);
+        const quiet = reading.publishing.styles.find((s) => s.id === 'quiet');
+        assert.equal(quiet.nameReferences, expected, extra);
+        const name = object('quiet');
+        const removed = await own.request(124, 1, 1, opened.revision, name);
+        if (expected !== 0) {
+            assert.notEqual(removed.status, 0, extra);
+            assert.equal(removed.source, opened.source);
+            assert.equal(removed.steps, 0);
+            continue;
+        }
+        assert.equal(removed.status, 0);
+        assert.equal(removed.source, Buffer.from(kept).toString('base64'));
+        assert.equal(removed.steps, 1);
+        assert((await own.request(124, 1, 1, opened.revision, name)).replayed);
+        assert.notEqual((await own.request(124, 1, 1, opened.revision, object('t'))).status, 0);
+        const undo = await own.request(4, 1, 2, removed.revision);
+        assert.equal(undo.source, opened.source);
+        const stale = await own.request(124, 1, 3, opened.revision, name);
+        assert.notEqual(stale.status, 0);
+        assert.equal(stale.source, opened.source);
     } finally {
         own.close();
     }
@@ -1071,6 +1137,11 @@ try {
             {
                 id: 'body',
                 base: null,
+                nameReferences: 1,
+                declaration: {
+                    start: Buffer.from(styled, 'base64').indexOf('\\style(body,font-size:18pt)'),
+                    length: Buffer.byteLength('\\style(body,font-size:18pt)'),
+                },
                 paragraph: {
                     specified: 0,
                     lengths: Array(3).fill({ numerator: '0', denominator: '1', negative: false }),

@@ -293,8 +293,8 @@ const NONE = 18446744073709551615n;
 const PARAGRAPH_FIELDS = 32,
     CHARACTER_PROPERTIES = 29;
 // A style's written values: a mask, then a span of 16 bytes for each paragraph field, character
-// property and box property (5).
-const STYLE_VALUES = 8 + (PARAGRAPH_FIELDS + CHARACTER_PROPERTIES + 5) * 16;
+// property and box property (5), then the whole declaration.
+const STYLE_VALUES = 16 + (PARAGRAPH_FIELDS + CHARACTER_PROPERTIES + 5 + 1) * 16;
 const withContinuation = (old, placed) => {
     // A frame record holds its bounds' start too, 16 bytes more, and its
     // first-baseline's length, an exact-inch triple, zero. A story's and a style's
@@ -716,15 +716,37 @@ assert.deepEqual(graph.styles, [
     // value's span, paragraph fields, character properties and box in their native order. An
     // option it does not write has an empty span, and a span stays inside the source (here 4
     // bytes long).
-    const spans = (writes) => {
+    const styleRecord = (writes) => {
         const b = Buffer.concat([
             withContinuation(graphFixture(), false),
             Buffer.alloc(48 + 8),
             gridTail(),
         ]);
         for (const [word, value] of writes) b.writeBigUInt64BE(BigInt(value), 1152 + 280 + word);
-        return decodePublishing(namedGraph(b), 4).styles[0].written;
+        return decodePublishing(namedGraph(b), 4).styles[0];
     };
+    const declaration = STYLE_VALUES - 16;
+    const references = (symbols) =>
+        styleRecord([
+            [declaration - 8, symbols],
+            [declaration + 8, 4],
+        ]).nameReferences;
+    assert.equal(references(0), undefined);
+    assert.equal(references(1), 0);
+    assert.equal(references(3), 2);
+    assert.throws(() => references(5), /publishing graph/);
+    assert.throws(() => styleRecord([[declaration - 8, 1]]), /publishing graph/);
+    const position = (start, length) =>
+        styleRecord([
+            [declaration, start],
+            [declaration + 8, length],
+        ]).declaration;
+    assert.equal(position(0, 0), undefined);
+    assert.deepEqual(position(0, 4), { start: 0, length: 4 });
+    assert.deepEqual(position(1, 3), { start: 1, length: 3 });
+    assert.throws(() => position(1, 0), /publishing graph/);
+    assert.throws(() => position(1, 4), /publishing graph/);
+    const spans = (writes) => styleRecord(writes).written;
     assert.deepEqual(spans([]), {});
     assert.deepEqual(
         spans([

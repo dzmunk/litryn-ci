@@ -179,6 +179,9 @@ litryn_result litryn_editor_session_story_style_command(litryn_editor_session *s
                                                         const litryn_editor_command *c,
                                                         litryn_live_update *out);
 
+litryn_result litryn_editor_session_style_copy_or_delete(litryn_editor_session *,
+                                                         const litryn_editor_command *,
+                                                         litryn_live_update *);
 litryn_result litryn_editor_session_style_create_command(litryn_editor_session *s,
                                                          const litryn_editor_command *c,
                                                          litryn_live_update *out);

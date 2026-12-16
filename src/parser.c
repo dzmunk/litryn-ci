@@ -60,6 +60,7 @@ typedef struct parser
     size_t checkpoint_start, lookahead_start, lookahead_end;
     binding_context binding;
     bool panic;
+    bool lookahead_exact;  /* Restarts may retain only the incoming start. */
     bool body_code;        /* The next Content body belongs to a code-body owner. */
     bool body_row;         /* The next Content body is a \\row's: a `|` there ends a cell. */
     bool body_inline;      /* The next Content body is inline text: it ends at a blank line. */
@@ -581,6 +582,7 @@ static void lookahead_dependency(parser *p, size_t end)
     {
         p->lookahead_start = p->checkpoint_start;
         p->lookahead_end = end;
+        p->lookahead_exact = true;
     }
 }
 
@@ -2533,6 +2535,7 @@ static litryn_syntax_checkpoint checkpoint(const parser *p, bool root, size_t co
     if (p->cursor.position <= p->lookahead_end && p->lookahead_start < p->cursor.position)
     {
         c.lookahead_dependency = p->cursor.position - p->lookahead_start;
+        c.lookahead_boundary = p->lookahead_exact && p->cursor.position == p->lookahead_end;
     }
     c.column = p->cursor.position - p->cursor.line_start;
     c.indentation = p->cursor.indentation;
@@ -2858,7 +2861,8 @@ static bool checkpoint_equal(litryn_syntax_checkpoint a, litryn_syntax_checkpoin
            a.closers[1] == b.closers[1] && a.depth == b.depth && a.frame_count == b.frame_count &&
            a.previous == b.previous && a.line_prefix == b.line_prefix &&
            a.content_start == b.content_start && a.root == b.root && a.flow == b.flow &&
-           a.code == b.code && a.row == b.row && a.lookahead_dependency == b.lookahead_dependency;
+           a.code == b.code && a.row == b.row && a.lookahead_boundary == b.lookahead_boundary &&
+           a.lookahead_dependency == b.lookahead_dependency;
 }
 
 static size_t island_start_local(const litryn_syntax_tree *t, size_t first, size_t end)
@@ -2964,6 +2968,7 @@ static void restore_checkpoint(parser *p, size_t position, litryn_syntax_checkpo
      * after advancing, but its checkpoint must not lose the incoming proof. */
     p->lookahead_start = position - c.lookahead_dependency;
     p->lookahead_end = position;
+    p->lookahead_exact = c.lookahead_boundary;
     p->cursor.line_start = position - c.column;
     p->cursor.indentation = c.indentation;
     p->cursor.line_prefix = c.line_prefix;
@@ -2996,7 +3001,7 @@ static litryn_result splice_syntax(litryn_syntax_tree *out, const litryn_syntax_
                                    const litryn_blocks *forest, size_t owner, size_t first,
                                    size_t end, size_t removed_children, size_t added_children,
                                    size_t old_start, size_t old_end, size_t new_end,
-                                   bool *unsupported)
+                                   size_t incoming_distance, bool *unsupported)
 {
     litryn_vector ancestors = {0};
     size_t copied = 0;
@@ -3076,6 +3081,20 @@ static litryn_result splice_syntax(litryn_syntax_tree *out, const litryn_syntax_
     if (result == LITRYN_OK)
     {
         result = litryn_blocks_share(&out->records, forest, 1, added_entries);
+    }
+    if (result == LITRYN_OK && incoming_distance != 0)
+    {
+        /* Only the first suffix checkpoint changes. Its node, children and
+         * byte span are unchanged. Keep both sides shared. */
+        litryn_syntax_record record = *litryn_syntax_record_at(old, end + 1);
+        record.as.checkpoint.lookahead_dependency = incoming_distance;
+        out->stats.reused_views += litryn_blocks_range_views(&old->records, end, 1);
+        result = litryn_blocks_share(&out->records, &old->records, end, 1);
+        if (result == LITRYN_OK)
+        {
+            result = litryn_blocks_append(&out->records, &record);
+        }
+        end += 2;
     }
     if (result == LITRYN_OK)
     {
@@ -3382,7 +3401,7 @@ static litryn_result try_neutral_update(litryn_syntax_tree *tree, const litryn_s
     if (result == LITRYN_OK)
     {
         result = splice_syntax(&staged, tree, &forest.records, 0, first, end, 1, 1, old_start,
-                               old_end, new_end, &unsupported);
+                               old_end, new_end, 0, &unsupported);
     }
     if (result == LITRYN_OK)
     {
@@ -4500,6 +4519,7 @@ static litryn_result update_syntax_conservative(litryn_syntax_tree *tree,
     size_t last_old_end;
     size_t last_new_end;
     size_t content_start;
+    size_t incoming_distance = 0;
     bool converged = false;
     bool unsupported = false;
     bool published = false;
@@ -4623,11 +4643,28 @@ static litryn_result update_syntax_conservative(litryn_syntax_tree *tree,
             if (candidate < parent_end && entry_start(tree, candidate) == old_end)
             {
                 const litryn_syntax_checkpoint *next = litryn_syntax_checkpoint_at(tree, candidate);
-                if (next != NULL && checkpoint_equal(*next, checkpoint(&p, c.root, content_start,
-                                                                       (content_flow)c.flow)))
+                if (next != NULL)
                 {
-                    converged = true;
-                    break;
+                    litryn_syntax_checkpoint current =
+                        checkpoint(&p, c.root, content_start, (content_flow)c.flow);
+                    const size_t distance = current.lookahead_dependency;
+                    /* A changed line can move the following command. If both
+                     * probes stop on its initial backslash, no later checkpoint
+                     * can depend on either probe. Rebind this one only. */
+                    if (c.root && current.column == 0 && current.lookahead_boundary &&
+                        next->lookahead_boundary && peek(&p) == '\\')
+                    {
+                        current.lookahead_dependency = next->lookahead_dependency;
+                    }
+                    if (checkpoint_equal(*next, current))
+                    {
+                        if (distance != next->lookahead_dependency)
+                        {
+                            incoming_distance = distance;
+                        }
+                        converged = true;
+                        break;
+                    }
                 }
             }
             /* EOF is a safe root-shell boundary, but an unterminated nested
@@ -4692,7 +4729,7 @@ static litryn_result update_syntax_conservative(litryn_syntax_tree *tree,
         {
             result = splice_syntax(&staged, tree, &forest.records, owner, first, candidate, removed,
                                    node(&p, builder.root)->info.child_count, old_start, old_end,
-                                   p.cursor.position, &unsupported);
+                                   p.cursor.position, incoming_distance, &unsupported);
         }
         if (result == LITRYN_OK)
         {
@@ -4720,7 +4757,7 @@ static litryn_result update_syntax_conservative(litryn_syntax_tree *tree,
                 region->new_length = p.cursor.position - old_start;
                 region->change_first = 0;
                 region->change_count = t->count;
-                evidence->boundary_records += 4;
+                evidence->boundary_records += 4u + (incoming_distance != 0);
                 evidence->root_issues = litryn_syntax_record_at(tree, 0)->as.node.metadata != 0;
                 evidence->record_views_published = litryn_blocks_view_count(&staged.records);
                 evidence->ledger_views_published = litryn_blocks_view_count(&staged.ledger);

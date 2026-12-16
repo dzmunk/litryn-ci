@@ -1561,6 +1561,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                     : op == LITRYN_APP_OP_OWNER_DECORATIONS  ? LITRYN_EDITOR_OWNER_DECORATIONS
                     : op == LITRYN_APP_OP_PAGE_TREE          ? LITRYN_EDITOR_PAGE_TREE
                     : op == LITRYN_APP_OP_FRAME_FIT          ? LITRYN_EDITOR_FRAME_FIT
+                    : op == LITRYN_APP_OP_STYLE_DELETE       ? LITRYN_EDITOR_STYLE_DELETE
+                    : op == LITRYN_APP_OP_STYLE_DUPLICATE    ? LITRYN_EDITOR_STYLE_DUPLICATE
                     : op == LITRYN_APP_OP_STYLE_CREATE       ? LITRYN_EDITOR_STYLE_CREATE
                     : op == LITRYN_APP_OP_PARAGRAPH_COMPOSITION
                         ? LITRYN_EDITOR_PARAGRAPH_COMPOSITION
@@ -1745,6 +1747,13 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                         target[4],         target[5],        target[6], (size_t)target[7],
                         (size_t)target[8], (size_t)target[9]};
                 }
+            }
+        }
+        else if (op == LITRYN_APP_OP_STYLE_DUPLICATE || op == LITRYN_APP_OP_STYLE_DELETE)
+        {
+            if (count || !payload_name(&body, false, &command.style) || !payload_done(&body))
+            {
+                r = payload_refusal(&body);
             }
         }
         else if (op == LITRYN_APP_OP_STYLE_CREATE)

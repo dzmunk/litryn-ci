@@ -209,12 +209,12 @@ static litryn_u64 own_length(litryn_authored_origin o)
  * write, a library's (whose origins are its \\use) and another file's go out empty. */
 static void style_values(unsigned char *out, const litryn_publishing_style *style)
 {
-    _Static_assert(152 + 8 +
+    _Static_assert(152 + 8 + 8 + 16 +
                            16 * ((size_t)LITRYN_PUBLISHING_PARAGRAPH_FIELDS +
                                  (size_t)LITRYN_PRESENTATION_PROPERTY_COUNT +
                                  (size_t)LITRYN_PUBLISHING_BOX_PROPERTIES) ==
                        LITRYN_APP_RECORD_PUBLISHING_STYLE,
-                   "the style record ends with its values' spans");
+                   "the style record ends with its values, name count and declaration");
     encode(out, 8, style->property_specified);
     unsigned char *at = out + 8;
     const bool own = !style->library;
@@ -236,6 +236,12 @@ static void style_values(unsigned char *out, const litryn_publishing_style *styl
         encode(at, 8, written ? own_start(style->box_values[k]) : 0);
         encode(at + 8, 8, written ? own_length(style->box_values[k]) : 0);
     }
+    /* Zero means unknown. A complete scan counts from one for the name being declared. */
+    encode(at, 8, own && style->references_known ? style->name_references + 1 : 0);
+    at += 8;
+    /* Show the declaration itself, never a library's use or another file's bytes. */
+    encode(at, 8, own ? own_start(style->declaration) : 0);
+    encode(at + 8, 8, own ? own_length(style->declaration) : 0);
 }
 
 /* One `header:` or `footer:` as written (LANGUAGE "Headers and footers"), when this file writes
@@ -1656,10 +1662,12 @@ typedef struct sections_view
 } sections_view;
 
 /* Whether piece k holds its bytes, given them when it has none. */
-static bool piece_ready(const sections_view *v, size_t k)
+static bool piece_ready(const sections_view *v, size_t k, const unsigned char *wanted)
 {
     return v->pieces[k].bytes || !v->pieces[k].length ||
-           (v->fill && litryn_editor_session_piece_bytes(v->fill, k) == LITRYN_OK &&
+           (v->fill &&
+            litryn_editor_session_piece_bytes(v->fill, k, wanted, wanted ? v->piece_count : 0) ==
+                LITRYN_OK &&
             v->pieces[k].bytes);
 }
 
@@ -1800,7 +1808,7 @@ static bool sections_stream(const sections_view *v, litryn_editor_write_fn write
         logical = end;
         if (k < v->piece_count)
         {
-            if (!piece_ready(v, k) || !piece_write(&v->pieces[k], write, user, NULL))
+            if (!piece_ready(v, k, NULL) || !piece_write(&v->pieces[k], write, user, NULL))
             {
                 return false;
             }
@@ -1905,13 +1913,19 @@ static bool section_wire(litryn_editor_section_transport *t, const sections_view
     section_parts(v, &content, &directory, &entries);
     void *memory = NULL;
     if (entries > (SIZE_MAX - SECTION_HEADER) / 16 ||
-        litryn_allocate(t->allocator, SECTION_HEADER + entries * 16, 1, &memory) != LITRYN_OK)
+        v->piece_count > SIZE_MAX - SECTION_HEADER - entries * 16 ||
+        litryn_allocate(t->allocator, SECTION_HEADER + entries * 16 + v->piece_count, 1, &memory) !=
+            LITRYN_OK)
     {
         return false;
     }
     wire_free(t);
     t->wire = memory;
-    t->wire_capacity = SECTION_HEADER + entries * 16;
+    t->wire_capacity = SECTION_HEADER + entries * 16 + v->piece_count;
+    /* After the largest possible directory, mark the pieces containing literals.
+     * This map is private to the writer. It never grants a reference. */
+    unsigned char *wanted = t->wire + SECTION_HEADER + entries * 16;
+    memset(wanted, 0, v->piece_count);
     const size_t old_entries = t->directory_length / 16;
     const bool mapped = snapshot->unit_reuse && snapshot->unit_reuse_count == entries &&
                         t->generation && snapshot->reuse_base == t->generation;
@@ -2022,6 +2036,10 @@ static bool section_wire(litryn_editor_section_transport *t, const sections_view
                     failed = true;
                     break;
                 }
+                if (size && cursor.piece < v->piece_count && v->pieces[cursor.piece].at <= at)
+                {
+                    wanted[cursor.piece] = 1;
+                }
                 written += size;
             }
             at += size;
@@ -2074,10 +2092,13 @@ static bool wire_write(const litryn_editor_section_transport *t, const sections_
     size_t entries;
     const unsigned char *directory;
     section_parts(v, &content, &directory, &entries);
-    if (entries != t->match_count || !write(user, t->wire, SECTION_HEADER))
+    if (entries != t->match_count || v->piece_count > t->wire_capacity ||
+        t->wire_capacity - v->piece_count != SECTION_HEADER + entries * 16 ||
+        !write(user, t->wire, SECTION_HEADER))
     {
         return false;
     }
+    const unsigned char *wanted = t->wire + SECTION_HEADER + entries * 16;
     sections_cursor cursor = {0};
     const unsigned char *run = NULL;
     size_t run_length = 0;
@@ -2103,7 +2124,7 @@ static bool wire_write(const litryn_editor_section_transport *t, const sections_
                 run = NULL;
                 run_length = 0;
                 const size_t k = cursor.piece;
-                if (k >= v->piece_count || !piece_ready(v, k) ||
+                if (k >= v->piece_count || !piece_ready(v, k, wanted) ||
                     !sections_find(v, &cursor, at, size, &unit) || !unit)
                 {
                     return false;

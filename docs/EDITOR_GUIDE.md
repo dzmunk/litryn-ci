@@ -612,6 +612,21 @@ restarting a count at each page (`reset-at: page`).
 Open **Styles**. Every element takes its properties from its own options, then its own
 `style:`, then the `for:` styles that match it, then what it inherits.
 
+Open **Window → Styles**, right-click **quiet** and choose **Show in Source**. The source pane
+selects the complete `\style(quiet, …)` declaration. Try it on **for \heading** too. This action
+is available only for declarations in the open file.
+
+Right-click **quiet** again and choose **Duplicate**. The list gains `quiet-2`. In Source,
+compare the declarations. Right-click `quiet-2` and choose **Delete**, then **Undo** to
+bring it back. A second **Undo** removes the copy. The editor picks the first free suffix
+from 2 upwards. Duplicate needs a named style in the open file. A style with a
+`for:` selector already supplies a default, so the editor leaves Duplicate disabled for it.
+
+The reference count includes any other symbol with the same name, even if it names something
+else. It counts written names, so a style applied by a selector has no count. Delete needs a
+known zero. In a book, with libraries or scripts, or when the editor cannot check every symbol,
+use **Show in Source** to inspect the declaration.
+
 1. The title, `\heading(align: center, tracking: 0.05em){…}`, is centred and tracked
    by its own options and bold by its `for: \heading` style. The third item's own `italic: true`
    comes before its list's style, `steps`, which numbers the items `(1)`, `(2)`, `(3)`.

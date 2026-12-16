@@ -501,7 +501,8 @@ void litryn_live_release_paint(litryn_live_session *session);
 litryn_result litryn_live_restore_units(litryn_live_session *session);
 /* Piece `piece` of the current output, given its bytes as a writer going through it in order
  * reaches it (litryn_native_publication_piece_bytes); the snapshot's pieces follow. */
-litryn_result litryn_live_piece_bytes(litryn_live_session *session, size_t piece);
+litryn_result litryn_live_piece_bytes(litryn_live_session *session, size_t piece,
+                                      const unsigned char *wanted, size_t count);
 /* As litryn_live_piece_bytes, for the snapshot's own pieces: the current publication's or the
  * candidate's. */
 litryn_result litryn_live_snapshot_piece_bytes(const litryn_live_snapshot *snapshot, size_t piece);

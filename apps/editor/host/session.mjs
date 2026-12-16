@@ -1402,6 +1402,12 @@ export async function createEditorHost({
             } else if (route === 'story-settings') {
                 op = OP.story_settings;
                 payload = storyId(body.story);
+            } else if (body.kind === 'style-delete' && route === 'command') {
+                op = OP.style_delete;
+                payload = styleId(body.style);
+            } else if (body.kind === 'style-duplicate' && route === 'command') {
+                op = OP.style_duplicate;
+                payload = styleId(body.style);
             } else if (body.kind === 'style-create' && route === 'command') {
                 // A new style holding exactly these values: lengths exact in inches, the rest
                 // as its paragraph and composition intentions write them.

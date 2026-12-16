@@ -50,6 +50,17 @@ litryn_result litryn_native_inspection_segments(litryn_allocator, const litryn_n
                                                 const litryn_packet_kept *kept,
                                                 const size_t *kept_lines, size_t cap,
                                                 litryn_vector *out, litryn_vector *ends);
+/* Restore only page and line units of a packet whose binding and component units are
+ * already held. The same encoder and cap, and the same ends in the full packet, but out
+ * omits those first two units as well as each kept page and kept line. The optional
+ * lines array has one entry per line as in kept_lines above. A kept page supplies lengths
+ * only. Its runs need no new bindings, even on a page with several stories. */
+litryn_result litryn_native_inspection_restore_units(litryn_allocator,
+                                                     const litryn_native_inspection *,
+                                                     const litryn_native_edit *,
+                                                     const litryn_packet_kept *kept, size_t pages,
+                                                     litryn_packet_kept lines, size_t cap,
+                                                     litryn_vector *out, litryn_vector *ends);
 bool litryn_native_inspection_is_segmented(const void *, size_t);
 /* Oracle: the flat packet a segmented one stands for, rebuilt whole without the kept pages and
  * lines a decode reuses; it equals litryn_native_inspection_encode's packet. */

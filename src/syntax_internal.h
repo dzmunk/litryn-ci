@@ -15,6 +15,7 @@ typedef struct litryn_syntax_checkpoint
     litryn_u64 closers[2];
     unsigned char depth, frame_count, previous, flow;
     bool line_prefix, content_start, root, code, row;
+    bool lookahead_boundary; /* Incoming probe ended exactly at this byte. */
     /* Scanner byproduct, not part of Content restart-state equality. Occupies
      * existing checkpoint padding on common 32/64-bit targets. */
     bool neutral_raw;

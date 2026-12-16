@@ -59,11 +59,13 @@ typedef enum litryn_editor_command_kind
     LITRYN_EDITOR_FRAME_PROPERTIES,  /* text frame ID; exact column count and stacking */
     LITRYN_EDITOR_FLOW_SET,          /* text flow ID; field/length or columns */
     LITRYN_EDITOR_PARAGRAPH_COMPOSITION,
-    LITRYN_EDITOR_STYLE_CREATE, /* style: a new style's name; style_values and composition_fields
-                                 * its values. */
-    LITRYN_EDITOR_FRAME_FIT,    /* text frame ID; composition_value is the fit action. */
-    LITRYN_EDITOR_LABEL_RENAME, /* style names the label; text is the new name. Atomic. */
-    LITRYN_EDITOR_FIGURE_SET,   /* frame_columns figure ordinal; furniture_field; text value. */
+    LITRYN_EDITOR_STYLE_DELETE,    /* style: the unused direct style to remove. */
+    LITRYN_EDITOR_STYLE_DUPLICATE, /* style: the direct style to copy. */
+    LITRYN_EDITOR_STYLE_CREATE,    /* style: a new style's name; style_values and composition_fields
+                                    * its values. */
+    LITRYN_EDITOR_FRAME_FIT,       /* text frame ID; composition_value is the fit action. */
+    LITRYN_EDITOR_LABEL_RENAME,    /* style names the label; text is the new name. Atomic. */
+    LITRYN_EDITOR_FIGURE_SET,      /* frame_columns figure ordinal; furniture_field; text value. */
     LITRYN_EDITOR_DOCUMENT_IDENTITY, /* furniture_field 0..8 (title, author, description,
                                       * keywords, CMYK profile, baseline grid and its start,
                                       * paper, slug); text the UTF-8 value. 9: one language's
@@ -507,6 +509,7 @@ void litryn_editor_session_release_paint(litryn_editor_session *);
 /* See litryn_live_restore_units. */
 litryn_result litryn_editor_session_restore_units(litryn_editor_session *);
 /* See litryn_live_piece_bytes. */
-litryn_result litryn_editor_session_piece_bytes(litryn_editor_session *, size_t piece);
+litryn_result litryn_editor_session_piece_bytes(litryn_editor_session *, size_t piece,
+                                                const unsigned char *wanted, size_t count);
 
 #endif

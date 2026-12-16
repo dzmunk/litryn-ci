@@ -636,7 +636,10 @@ preceding sibling (blank lines, markers, indentation and standalone status depen
 lines), restores that checkpoint, reparses complete owners with the full grammar and requires
 equivalent flow and frame state at a mapped, structurally corresponding checkpoint. Relative
 dependency distances are translated through the complete old/new mapping, and an invalid mapping
-falls back to full parsing. A checkpoint's lookahead dependency is a relative distance, so when a
+falls back to full parsing. When an edit moves a root command at the start of a line, the
+conservative updater can retain that command if the old and new incoming probes both end at
+its initial backslash and the remaining restart state matches. Only that checkpoint's relative
+distance is rebound. Probes that reach into indentation do not qualify. A checkpoint's lookahead dependency is a relative distance, so when a
 following sibling at an ancestor level depends on lookahead reaching back over the edit, the
 island restarts at that ancestor level and those checkpoints are recomputed; a dependency owner
 without its own dependency also includes its preceding child, whose continuation decision read

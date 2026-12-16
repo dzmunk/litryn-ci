@@ -3,10 +3,11 @@
 // from Preset declares a style holding a starting set of values, each one checked edit and one
 // Undo step. Every paragraph and story naming the style follows it.
 import { DOCUMENT_STYLE, libraryOf } from '../edits/styles';
+import { utf16Offset, utf8Offsets } from '../core/problem_marks';
 import { STYLE_SHORTCUTS } from '../edits/typography_units';
 import type { PublishingChange } from '../protocol';
 import { say, shown } from '../messages/say';
-import type { Outcome } from '../state/slices';
+import type { ModelKey, Outcome } from '../state/slices';
 import { settled } from './composition_commands';
 import { refused } from './property_commands';
 import type { CommandContext, CommandSpec } from './registry';
@@ -82,7 +83,83 @@ function styleToEdit(context: CommandContext, wanted: unknown): string {
     return own || (styles.find((s) => !s.id.includes('#'))?.id ?? DOCUMENT_STYLE);
 }
 
+// The menu names one declaration in the graph it opened on. An unnamed
+// style's ordinal can name something else after even a single edit.
+async function declaration(
+    context: CommandContext,
+    arg: unknown,
+    action: 'show' | 'duplicate' | 'delete',
+): Promise<Outcome> {
+    const { style, key } = arg as { style: string; key: ModelKey };
+    const { services } = context;
+    try {
+        const blocked = await settled(context, key.document);
+        if (blocked) return refused(blocked);
+        const live = services.session.current;
+        const reading = context.state().model.publishing;
+        if (
+            !live ||
+            live.revision !== key.revision ||
+            services.session.pending.length ||
+            !reading ||
+            reading.key !== key
+        )
+            return refused(say('editor.changed-meanwhile'));
+        const subject = reading.graph.styles.find((s) => s.id === style);
+        const span = subject?.declaration;
+        if (!span || libraryOf(style)) return refused(say('dock.no-declaration'));
+        if (action !== 'show') {
+            if (subject.for || !STYLE_NAME.test(style)) return refused(say('dock.copy-named'));
+            if (action === 'delete' && subject.nameReferences !== 0)
+                return refused(
+                    say(subject.nameReferences === undefined ? 'dock.unknown-uses' : 'dock.in-use'),
+                );
+            await services.session.changePublishing(
+                { kind: action === 'duplicate' ? 'style-duplicate' : 'style-delete', style },
+                live.document,
+                live.revision,
+            );
+            return { kind: 'ok' };
+        }
+        const { projection, atoms } = live;
+        const end = span.start + span.length;
+        const from = utf16Offset(projection, span.start, atoms);
+        const to = utf16Offset(projection, end, atoms);
+        const offsets = utf8Offsets(projection, [from, to], atoms);
+        if (from >= to || offsets.get(from) !== span.start || offsets.get(to) !== end)
+            return refused(say('editor.changed-meanwhile'));
+        services.showSource('source');
+        services.source.show(from, to);
+        services.usePane('source');
+        services.source.focus();
+        return { kind: 'ok' };
+    } catch (error) {
+        return refused(shown(error));
+    }
+}
+
 export const styleSpecs: readonly CommandSpec[] = [
+    {
+        id: 'style.show-source',
+        label: 'Show in Source',
+        scope: 'application',
+        shows: false,
+        run: (context, arg) => declaration(context, arg, 'show'),
+    },
+    {
+        id: 'style.duplicate',
+        label: 'Duplicate Style',
+        scope: 'application',
+        shows: false,
+        run: (context, arg) => declaration(context, arg, 'duplicate'),
+    },
+    {
+        id: 'style.delete',
+        label: 'Delete Style',
+        scope: 'application',
+        shows: false,
+        run: (context, arg) => declaration(context, arg, 'delete'),
+    },
     {
         id: 'style.edit',
         label: 'Edit Style…',

@@ -478,8 +478,21 @@ export function decodePublishing(bytes, sourceLength) {
             (!(specified & 64) && widows)
         )
             invalid();
+        const styleId = id(name, false, true, true);
+        const symbols = bounded(at + RECORD.publishing_style - 24, sourceLength);
+        const start = bounded(at + RECORD.publishing_style - 16, sourceLength);
+        const length = bounded(at + RECORD.publishing_style - 8, sourceLength);
+        if (
+            start + length > sourceLength ||
+            (!length && start) ||
+            (length && styleId.includes('.')) ||
+            (symbols && (!length || styleId.includes('#')))
+        )
+            invalid();
         result.styles.push({
-            id: id(name, false, true, true),
+            id: styleId,
+            ...(length ? { declaration: { start, length } } : {}),
+            ...(symbols ? { nameReferences: symbols - 1 } : {}),
             base: index(at, styles, true),
             paragraph: {
                 specified,

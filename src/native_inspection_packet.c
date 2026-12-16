@@ -1683,7 +1683,8 @@ static void put_bindings(unsigned char *t, const run_bindings *r)
 }
 
 /* One page: its table entry written at t, its head unit and each line's unit appended to `out`
- * (unless kept) and their ends to `ends`. A kept page of one run with segments reads no record:
+ * (unless kept) and their ends to `ends`. A null t omits the table entry and its bindings
+ * when restoring units. A kept page of one run with segments reads no record:
  * its units' lengths are the caller's and its bindings its segments'. */
 static litryn_result encode_page(const litryn_inspection_descriptors *d, readers *rd, size_t page,
                                  page_cursor at, page_cursor end, const litryn_packet_kept *kept,
@@ -1695,13 +1696,16 @@ static litryn_result encode_page(const litryn_inspection_descriptors *d, readers
     size_t head;
     size_t body;
     TRY(page_size(d, at, end, runs, &head, &body));
-    put(t, head);
-    put(t + 8, body);
-    put(t + 16, runs);
-    unsigned char *bindings = t + TABLE_PAGE;
+    if (t)
+    {
+        put(t, head);
+        put(t + 8, body);
+        put(t + 16, runs);
+    }
+    unsigned char *bindings = t ? t + TABLE_PAGE : NULL;
     if (kept)
     {
-        if (kept->count != lines + 1 || kept->lengths[0] != head)
+        if (!kept->lengths || kept->count != lines + 1 || kept->lengths[0] != head)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -1719,6 +1723,12 @@ static litryn_result encode_page(const litryn_inspection_descriptors *d, readers
         if (sum != body)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        /* Restoration has no table to fill. Checking the lengths above is enough
+         * even for several runs. No line on this page is about to be written. */
+        if (!bindings)
+        {
+            return LITRYN_OK;
         }
         if (runs == 1 && at.inspection_segment != SIZE_MAX &&
             (at.edit_segment != SIZE_MAX || end.cell == at.cell))
@@ -1773,7 +1783,10 @@ static litryn_result encode_page(const litryn_inspection_descriptors *d, readers
     {
         const size_t stop = run_end(d, line, end.line);
         const run_bindings r = run_of(d, line, s + (line - at.line), stop - line);
-        put_bindings(bindings + run * RUN_BINDINGS, &r);
+        if (bindings)
+        {
+            put_bindings(bindings + run * RUN_BINDINGS, &r);
+        }
         for (size_t i = line; w && i < stop; ++i)
         {
             TRY(put_line_entry(w + PAGE_HEAD + runs * 4u + (i - at.line) * line_entry(d->framed), d,
@@ -1811,12 +1824,10 @@ static litryn_result encode_page(const litryn_inspection_descriptors *d, readers
     return LITRYN_OK;
 }
 
-litryn_result litryn_native_inspection_segments(litryn_allocator a,
-                                                const litryn_native_inspection *v,
-                                                const litryn_native_edit *edit,
-                                                const litryn_packet_kept *kept,
-                                                const size_t *kept_lines, size_t cap,
-                                                litryn_vector *out, litryn_vector *ends)
+static litryn_result segments(litryn_allocator a, const litryn_native_inspection *v,
+                              const litryn_native_edit *edit, const litryn_packet_kept *kept,
+                              const size_t *kept_lines, size_t restore_pages, size_t restore_lines,
+                              size_t cap, litryn_vector *out, litryn_vector *ends)
 {
     if (!out || !ends || !cap)
     {
@@ -1826,6 +1837,12 @@ litryn_result litryn_native_inspection_segments(litryn_allocator a,
     litryn_native_edit_descriptors e = {0};
     size_t flat, bent;
     TRY(packet_descriptors(v, edit, cap, &d, &e, &bent, &flat));
+    const bool restoring = restore_pages != 0;
+    if (restoring &&
+        (d.pages != restore_pages || (kept_lines ? d.lines != restore_lines : restore_lines != 0)))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     readers reader = {.inspection = {.inspection = v}, .edit = {.index = edit}};
     if (d.pages > SIZE_MAX / sizeof(page_cursor) - 1)
     {
@@ -1884,13 +1901,19 @@ litryn_result litryn_native_inspection_segments(litryn_allocator a,
         {
             kept_total += head + lines;
         }
+        size_t remaining = lines;
         for (size_t i = at.line; s == LITRYN_OK && kept_lines && !(kept && kept[page].count) &&
                                  i < end.line && i < d.lines;
              ++i)
         {
             if (kept_lines[i] != SIZE_MAX)
             {
-                s = kept_lines[i] <= lines ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
+                if (kept_lines[i] > remaining)
+                {
+                    s = LITRYN_ERROR_INVALID_ARGUMENT;
+                    break;
+                }
+                remaining -= kept_lines[i];
                 kept_total += kept_lines[i];
             }
         }
@@ -1923,15 +1946,23 @@ litryn_result litryn_native_inspection_segments(litryn_allocator a,
     {
         s = add(&total, units, 1, cap);
     }
+    /* Keep the same admission and offsets as a whole packet. A restore reserves
+     * only its page units, not a second copy of the binding and component units. */
+    const size_t omitted = restoring ? body : 0;
     if (s == LITRYN_OK)
     {
-        s = litryn_vector_reserve_exact(&bytes, total - kept_total);
+        s = litryn_vector_reserve_exact(&bytes, total - kept_total - omitted);
     }
     if (s == LITRYN_OK)
     {
         s = litryn_vector_reserve_exact(&offsets, 2u + d.pages + d.lines);
     }
-    if (s == LITRYN_OK)
+    if (s == LITRYN_OK && restoring)
+    {
+        const size_t prefix[2] = {SEGMENT_HEAD + table, body};
+        s = litryn_vector_append(&offsets, prefix, 2);
+    }
+    else if (s == LITRYN_OK)
     {
         unsigned char *p = bytes.data;
         memset(p, 0, SEGMENT_HEAD);
@@ -1977,16 +2008,19 @@ litryn_result litryn_native_inspection_segments(litryn_allocator a,
     size_t t = SEGMENT_HEAD;
     for (size_t page = 0; s == LITRYN_OK && page < d.pages; ++page)
     {
-        unsigned char *entry = (unsigned char *)bytes.data + t;
+        unsigned char *entry = restoring ? NULL : (unsigned char *)bytes.data + t;
         s = encode_page(&d, &reader, page, cursors[page], cursors[page + 1],
                         kept && kept[page].count ? &kept[page] : NULL, kept_lines, entry, &scans,
                         &bytes, &logical, &offsets);
-        t += TABLE_PAGE + (s == LITRYN_OK ? (size_t)get(entry + 16) : 0) * RUN_BINDINGS;
+        if (entry && s == LITRYN_OK)
+        {
+            t += TABLE_PAGE + (size_t)get(entry + 16) * RUN_BINDINGS;
+        }
     }
     litryn_deallocate(a, cursors, (d.pages + 1) * sizeof(*cursors), _Alignof(page_cursor));
     litryn_vector_destroy(&scans);
-    if (s == LITRYN_OK &&
-        (bytes.length != total - kept_total || logical != total || t != SEGMENT_HEAD + table))
+    if (s == LITRYN_OK && (bytes.length != total - kept_total - omitted || logical != total ||
+                           (!restoring && t != SEGMENT_HEAD + table)))
     {
         s = LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1999,6 +2033,30 @@ litryn_result litryn_native_inspection_segments(litryn_allocator a,
     *out = bytes;
     *ends = offsets;
     return LITRYN_OK;
+}
+
+litryn_result litryn_native_inspection_segments(litryn_allocator a,
+                                                const litryn_native_inspection *v,
+                                                const litryn_native_edit *edit,
+                                                const litryn_packet_kept *kept,
+                                                const size_t *kept_lines, size_t cap,
+                                                litryn_vector *out, litryn_vector *ends)
+{
+    return segments(a, v, edit, kept, kept_lines, 0, 0, cap, out, ends);
+}
+
+litryn_result litryn_native_inspection_restore_units(litryn_allocator a,
+                                                     const litryn_native_inspection *v,
+                                                     const litryn_native_edit *edit,
+                                                     const litryn_packet_kept *kept, size_t pages,
+                                                     litryn_packet_kept lines, size_t cap,
+                                                     litryn_vector *out, litryn_vector *ends)
+{
+    if (!pages || !kept)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    return segments(a, v, edit, kept, lines.lengths, pages, lines.count, cap, out, ends);
 }
 
 bool litryn_native_inspection_is_segmented(const void *bytes, size_t n)

@@ -1331,8 +1331,58 @@ static bool lookahead_dependency_spans(void)
     return true;
 }
 
+/* A longer or shorter command moves the following standalone command without
+ * changing its first byte. Its attachment probe must still lead back to the
+ * right line, including on the next edit, which can make that byte a brace. */
+static bool moved_command_probe(const char *source, bool bounded)
+{
+    const size_t gap = (size_t)(strstr(source, "Reach") - source);
+    const size_t next = (size_t)(strstr(source, "\\paginate") - source);
+    pipeline p;
+    CHECK(initialize(&p, source, strlen(source), true));
+    const litryn_source_edit edits[] = {
+        {gap, 0, "Lower ", 6},      {gap, 6, NULL, 0},      {gap, 0, "A", 1},
+        {next + 1, 0, "{Body}", 6}, {next + 1, 6, NULL, 0},
+    };
+    for (size_t i = 0; i < sizeof(edits) / sizeof(*edits); ++i)
+    {
+        CHECK(update(&p, &edits[i], 1));
+        CHECK(p.tree->records.count == p.full_tree->records.count);
+        for (size_t j = 0; j < p.tree->records.count; ++j)
+        {
+            const litryn_syntax_record *a = litryn_syntax_record_at(p.tree, j);
+            const litryn_syntax_record *b = litryn_syntax_record_at(p.full_tree, j);
+            CHECK(a->type == b->type);
+            if (a->type == LITRYN_SYNTAX_RECORD_CHECKPOINT)
+            {
+                CHECK(a->as.checkpoint.lookahead_boundary == b->as.checkpoint.lookahead_boundary &&
+                      a->as.checkpoint.lookahead_dependency ==
+                          b->as.checkpoint.lookahead_dependency);
+            }
+        }
+        if (bounded && i < 3)
+        {
+            CHECK(!p.tree->stats.full_fallback &&
+                  p.tree->stats.bytes <= next + edits[i].insert_length);
+        }
+    }
+    destroy(&p);
+    return true;
+}
+
 bool test_incremental(void)
 {
+    CHECK(moved_command_probe("\\style(body, font-size: 10pt)\n"
+                              "\\document(style: body, header: {The Reach})\n"
+                              "\\paginate(text){First paragraph.\n\n"
+                              "Second paragraph.\n\nThird paragraph.}\n",
+                              true));
+    CHECK(moved_command_probe("\\document(header: {Reach}) \t\r\n"
+                              "\\paginate(text){Body.}\r\n",
+                              true));
+    /* A probe crossing a checkpoint into indentation must not be certified
+     * as ending at that checkpoint. Check a fresh parse after every edit. */
+    CHECK(moved_command_probe("\\document(header: {Reach})\n  \\paginate(text){Body.}\n", false));
     CHECK(retained_placement_dependency());
     CHECK(transitions());
     CHECK(focused());

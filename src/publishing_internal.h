@@ -1463,6 +1463,7 @@ litryn_result litryn_publish_frame_plan_finish(const litryn_publishing *p,
                                                size_t capacity, litryn_publishing_frame_plan *out);
 
 bool litryn_publish_object_id(const char *id);
+litryn_result litryn_publish_style_copy_number(const litryn_publishing *, const char *, size_t *);
 
 size_t litryn_publish_node_number(const litryn_publishing *p, const char *key);
 

@@ -624,13 +624,50 @@ try {
                 JSON.stringify(await dockStyleLabels(b)) === JSON.stringify(labels),
                 'The Styles dock lists the styles by what they style',
             );
+            await b.clickElement(await styleRow(b, 'aside'));
+            await b.key('F10', ['Shift']);
+            check(
+                await b.evaluate(`document.querySelector(${jsHook('styles.delete')}).disabled`),
+                'A style applied to the heading is protected',
+            );
+            await click(hook('styles.duplicate'));
+            const original = headings.split('\n')[7];
+            const copied = headings.replace(
+                original,
+                original.replace('aside', 'aside-2') + '\n' + original,
+            );
+            await b.wait(() => text() === copied && app.snapshot().preview === 'current');
+            const copyRow = await styleRow(b, 'aside-2');
+            await b.clickElement(copyRow);
+            await b.key('F10', ['Shift']);
+            await click(hook('styles.delete'));
+            await b.wait(() => text() === headings && app.snapshot().preview === 'current');
+            await click(hook('edit.undo'));
+            await b.wait(() => text() === copied && app.snapshot().preview === 'current');
+            await click(hook('edit.undo'));
+            await b.wait(() => text() === headings && app.snapshot().preview === 'current');
+            await b.wait(ready);
             await b.clickElement(await styleRow(b, '#1'));
             await b.key('F10', ['Shift']);
             check(
                 await b.evaluate(`document.querySelector(${jsHook('style.apply-story')}).disabled`),
                 'A story is offered named styles only',
             );
-            await b.key('Escape');
+            check(
+                await b.evaluate(`document.querySelector(${jsHook('styles.duplicate')}).disabled`),
+                'A selector cannot be duplicated',
+            );
+            await click(hook('styles.show-source'));
+            const selectedStyle = () =>
+                b.evaluate(
+                    `(()=>{const v=document.querySelector('.cm-content')?.cmTile?.root?.view;if(!v?.hasFocus)return '';const s=v.state.selection.main;return v.state.sliceDoc(s.from,s.to)})()`,
+                );
+            await b.wait(selectedStyle);
+            check(
+                (await selectedStyle()) === headings.split('\n')[5],
+                'The exact unnamed style declaration',
+            );
+            check(text() === headings, 'Showing the declaration leaves the source alone');
             // Edit Style lists the unnamed styles by what they style, and shows one by its key.
             await openEditStyle(b, '#1');
             await setStyleField(b, 'font-size', '20pt');

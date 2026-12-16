@@ -4655,7 +4655,8 @@ void litryn_live_release_paint(litryn_live_session *s)
 #endif
 }
 
-static litryn_result piece_bytes(snapshot *p, size_t piece)
+static litryn_result piece_bytes(snapshot *p, size_t piece, const unsigned char *wanted,
+                                 size_t wanted_count)
 {
 #ifdef LITRYN_TEXT_OPTIMIZER
     const litryn_section_piece *pieces = NULL;
@@ -4666,7 +4667,8 @@ static litryn_result piece_bytes(snapshot *p, size_t piece)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_result r = litryn_native_publication_piece_bytes(p->complete, piece);
+    const litryn_result r =
+        litryn_native_publication_piece_bytes(p->complete, piece, wanted, wanted_count);
     /* Any piece's bytes may have been made or let go, failed or not. */
     litryn_live_piece *live = p->pieces.data;
     for (size_t k = 0; k < count; ++k)
@@ -4677,13 +4679,16 @@ static litryn_result piece_bytes(snapshot *p, size_t piece)
 #else
     (void)p;
     (void)piece;
+    (void)wanted;
+    (void)wanted_count;
     return LITRYN_ERROR_INVALID_ARGUMENT;
 #endif
 }
 
-litryn_result litryn_live_piece_bytes(litryn_live_session *s, size_t piece)
+litryn_result litryn_live_piece_bytes(litryn_live_session *s, size_t piece,
+                                      const unsigned char *wanted, size_t count)
 {
-    return s ? piece_bytes(&s->good, piece) : LITRYN_ERROR_INVALID_ARGUMENT;
+    return s ? piece_bytes(&s->good, piece, wanted, count) : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
 litryn_result litryn_live_snapshot_piece_bytes(const litryn_live_snapshot *snap, size_t piece)
@@ -4693,7 +4698,7 @@ litryn_result litryn_live_snapshot_piece_bytes(const litryn_live_snapshot *snap,
                   : snap->pieces == s->good.info.pieces      ? &s->good
                   : snap->pieces == s->candidate.info.pieces ? &s->candidate
                                                              : NULL;
-    return p ? piece_bytes(p, piece) : LITRYN_ERROR_INVALID_ARGUMENT;
+    return p ? piece_bytes(p, piece, NULL, 0) : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
 litryn_result litryn_live_restore_units(litryn_live_session *s)

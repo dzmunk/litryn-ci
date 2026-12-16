@@ -975,6 +975,56 @@ static bool style_preset_at(int line, const char *source, unsigned recipe, const
 
 #define style_preset(...) style_preset_at(__LINE__, __VA_ARGS__)
 
+static bool duplicate_named_style(void)
+{
+#define PREFIX "\xef\xbb\xbf\\let(aside-2: 12pt)\r\n\\style(aside-3, italic: true)\r\n"
+#define DETAILS " , -- preserve the expression\r\n font-size: aside-2, italic:true)"
+#define ORIGINAL \
+    "\\style( aside" DETAILS " -- original\r\n\\style(automatic, for: \\heading, italic:true)\r\n" \
+    "\\paginate(s){\\block(aside){Body.}}\r\n"
+    static const char source[] = PREFIX ORIGINAL;
+    static const char expected[] = PREFIX "\\style( aside-4" DETAILS "\r\n" ORIGINAL;
+#undef ORIGINAL
+#undef DETAILS
+#undef PREFIX
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1937, &policy,
+                                                  source, strlen(source), NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    litryn_editor_command c = {
+        .sequence = 1, .revision = 1, .kind = LITRYN_EDITOR_STYLE_DUPLICATE, .style = "aside"};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK && receipt.update.committed);
+    CHECK(bytes_are(session, expected) && litryn_editor_session_history(session).steps == 1);
+    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK && receipt.replayed);
+    c.style = "aside-3";
+    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_ERROR_REVISION_MISMATCH);
+    CHECK(bytes_are(session, expected));
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+    c = (litryn_editor_command){.sequence = 2, .revision = 2, .kind = LITRYN_EDITOR_UNDO};
+    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK && receipt.update.committed && bytes_are(session, source));
+    const char *const refused[] = {"automatic", "#document", "missing", "aside-4"};
+    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i)
+    {
+        c = (litryn_editor_command){.sequence = 3 + i,
+                                    .revision = 3,
+                                    .kind = LITRYN_EDITOR_STYLE_DUPLICATE,
+                                    .style = refused[i]};
+        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+              receipt.status != LITRYN_OK && !receipt.update.committed &&
+              bytes_are(session, source));
+    }
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+    return true;
+}
+
 static bool style_create_composes(void)
 {
     static const char plain[] = "\\paginate(s){\\block(BookBody){A paragraph.}}\n";
@@ -3606,6 +3656,7 @@ static bool publication_cases(case_selection *selection)
     bool passed = true;
     SESSION_CASE(short_format_typing());
     SESSION_CASE(transformed_span_typing());
+    SESSION_CASE(duplicate_named_style());
     SESSION_CASE(style_create_composes());
     SESSION_CASE(composition_settings_compose());
     SESSION_CASE(flat_style_writers());

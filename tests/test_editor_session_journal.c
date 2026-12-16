@@ -3228,6 +3228,15 @@ static bool text_object_move_journal(unsigned operation)
             CHECK(litryn_editor_session_execute(session, &c, &r) == LITRYN_OK &&
                   r.status == LITRYN_OK && bytes_are(session, document) && r.history_object &&
                   r.has_selection);
+            if (!failure)
+            {
+                c = (litryn_editor_command){
+                    .sequence = 7, .revision = 3, .kind = LITRYN_EDITOR_REDO};
+                CHECK(litryn_editor_session_execute(session, &c, &r) == LITRYN_OK &&
+                      r.status == LITRYN_OK && bytes_are(session, expected[operation]) &&
+                      r.history_object && r.has_selection && r.selection_from <= r.selection_to &&
+                      r.selection_to <= strlen(expected[operation]));
+            }
         }
         litryn_editor_session_destroy(session);
         CHECK(!memory.live_count && !memory.metadata_error);

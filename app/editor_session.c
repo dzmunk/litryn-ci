@@ -1436,6 +1436,7 @@ static bool book_admits(litryn_editor_command_kind kind)
         case LITRYN_EDITOR_STYLE_PARAGRAPH:
         case LITRYN_EDITOR_STYLE_COMPOSITION:
         case LITRYN_EDITOR_STYLE_CREATE:
+        case LITRYN_EDITOR_STYLE_DUPLICATE:
         case LITRYN_EDITOR_STORY_COMPOSITION:
         case LITRYN_EDITOR_STORY_STYLE:
         case LITRYN_EDITOR_PAGE_NUMBERING:
@@ -1576,6 +1577,7 @@ static bool book_target_elsewhere(litryn_editor_session *s, const litryn_editor_
         case LITRYN_EDITOR_STYLE_PROPERTY:
         case LITRYN_EDITOR_STYLE_COMPOSITION:
         case LITRYN_EDITOR_STYLE_CREATE:
+        case LITRYN_EDITOR_STYLE_DUPLICATE:
             by_key = BOOK_STYLES;
             break;
         case LITRYN_EDITOR_STYLE_PARAGRAPH:
@@ -2010,6 +2012,10 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
             receipt.selection_to = to;
         }
     }
+    else if (c->kind == LITRYN_EDITOR_STYLE_DUPLICATE || c->kind == LITRYN_EDITOR_STYLE_DELETE)
+    {
+        receipt.status = litryn_editor_session_style_copy_or_delete(s, c, &receipt.update);
+    }
     else if (c->kind == LITRYN_EDITOR_STYLE_CREATE)
     {
         receipt.status = litryn_editor_session_style_create_command(s, c, &receipt.update);
@@ -2224,8 +2230,12 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
         const bool selected =
             receipt.status == LITRYN_OK && !object_step(command) &&
             litryn_source_history_replay_place(s->history, c->kind == LITRYN_EDITOR_REDO, &place);
+        /* Object steps skip the lookup, and a text step may hold no place. Decode only a
+         * returned place, once for both views. */
+        litryn_authored_edit_post_selection at = {0};
         if (selected)
         {
+            at = place_selection(&place);
             restore_start = place.start;
             restore_length = place.length;
         }
@@ -2246,7 +2256,7 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
                                                   &receipt.selection_to) == LITRYN_OK)
             {
                 receipt.has_selection = true;
-                if (selected && place_selection(&place).backward)
+                if (selected && at.backward)
                 {
                     const size_t end = receipt.selection_to;
                     receipt.selection_to = receipt.selection_from;
@@ -2259,7 +2269,6 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
                  * end where the step holds no place or the place has no stop now. */
                 litryn_live_restored_caret(s->live, receipt.update.revision, text_start,
                                            text_start + text_length);
-                const litryn_authored_edit_post_selection at = place_selection(&place);
                 if (selected && at.kind == LITRYN_AUTHORED_EDIT_POST_RESTORED)
                 {
                     litryn_live_restored_caret(s->live, receipt.update.revision, place.start,
@@ -2582,9 +2591,11 @@ litryn_result litryn_editor_session_restore_units(litryn_editor_session *s)
     return s ? litryn_live_restore_units(s->live) : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
-litryn_result litryn_editor_session_piece_bytes(litryn_editor_session *s, size_t piece)
+litryn_result litryn_editor_session_piece_bytes(litryn_editor_session *s, size_t piece,
+                                                const unsigned char *wanted, size_t count)
 {
-    return s ? litryn_live_piece_bytes(s->live, piece) : LITRYN_ERROR_INVALID_ARGUMENT;
+    return s ? litryn_live_piece_bytes(s->live, piece, wanted, count)
+             : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
 void litryn_editor_session_release_paint(litryn_editor_session *s)

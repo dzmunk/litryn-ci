@@ -1258,6 +1258,7 @@ litryn_result litryn_publish_style_row(collector *c, litryn_authored_handle h, b
     if (litryn_authored_handle_is_valid(v[0]))
     {
         TRY(litryn_publish_symbol(c, v[0], &s.id));
+        TRY(litryn_publish_whole(c, v[0], &s.name_origin));
     }
     else if (document)
     {

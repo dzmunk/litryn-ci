@@ -1680,8 +1680,13 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   worker keeps only their lengths: a new unit is made without its bytes, those of a kept unit go once
   the response is written, a reference needs none, and a unit written literally is encoded again
   from the current publication's records as the writer reaches it
-  (`litryn_native_publication_piece_bytes`): with the rest of its page, or, where the writer reads on
-  from page to page, with up to sixteen pages at a time. The last call's are let go, so the packet
+  (`litryn_native_publication_piece_bytes`). The writer marks pieces holding literals after
+  deciding references. It restores the needed lines with their page heads, up to sixteen pages
+  at a time. A whole response and verification still encode every line. Restoration uses the same encoder and
+  full packet limit. It checks the lengths of skipped pages but emits only the requested page
+  and line units. The binding table and component units are already held, so even a skipped page
+  with several stories needs no line records to rebuild its bindings. The unit ends still refer
+  to the complete packet. The last call's bytes are let go, so the packet
   never stands whole in memory. A repainted page's paint becomes its retained unit as the SVG writer
   finishes the page and is taken out of the SVG then (`litryn_text_svg_paging.take`), so the SVG
   never holds every page's paint beside those units. A unit's bytes, kept or encoded again,

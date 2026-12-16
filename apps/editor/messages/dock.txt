@@ -5,3 +5,7 @@ dock.style-unnamed This style applies by itself to what its for: names, so it is
 dock.paragraph-no-style To give a paragraph no style of its own, delete the style's name from it in Source.
 dock.selection-no-style Selected text has no style to take away: choose a style to give it one.
 dock.no-style-options No style has nothing to edit.
+dock.no-declaration This style has no declaration in the open file.
+dock.copy-named Choose a named style without a for: selector.
+dock.unknown-uses The editor cannot check every reference to this style.
+dock.in-use Another symbol in the document has this name. Remove the reference before deleting the style.

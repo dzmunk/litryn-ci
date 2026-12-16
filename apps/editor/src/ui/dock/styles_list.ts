@@ -15,6 +15,14 @@ import type { UiContext } from '../shell/context';
 
 type Style = PublishingState['styles'][number];
 
+function styleDetail(style: Style, all: readonly Style[], library: string): string {
+    if (library) return `${library} library, read-only`;
+    const base = style.base === null ? '' : `based on ${all[style.base]?.id ?? ''}`;
+    const n = style.nameReferences;
+    const refs = n === undefined ? '' : n === 1 ? '1 name reference' : `${n} name references`;
+    return [base, refs].filter(Boolean).join(' · ');
+}
+
 /** The rows: No style, the document's styles in declaration order, then each library's; not the
  * document's own style, which no paragraph, story or element takes (Edit Style shows it). */
 function styleRows(all: readonly Style[]): ListRowOptions[] {
@@ -27,11 +35,7 @@ function styleRows(all: readonly Style[]): ListRowOptions[] {
         return {
             key: s.id,
             label: styleLabel(s),
-            detail: library
-                ? `${library} library, read-only`
-                : s.base === null
-                  ? ''
-                  : `based on ${all[s.base]?.id ?? ''}`,
+            detail: styleDetail(s, all, library),
             icon: library ? 'lock' : 'pilcrow',
         };
     });
@@ -41,7 +45,11 @@ function styleRows(all: readonly Style[]): ListRowOptions[] {
 const stylesOf = (state: EditorState) => state.model.publishing?.graph.styles ?? [];
 
 /** What the menu offers for a row: `key` '' is No style, an unnamed key a `for:` style. */
-function rowItems(key: string | null, run: (id: string, style: string) => void): MenuItem[] {
+function rowItems(
+    key: string | null,
+    local: MenuItem[],
+    run: (id: string, style: string) => void,
+): MenuItem[] {
     const none = key === null;
     const nameable = !none && key !== '' && !unnamedStyle(key);
     const takeable = nameable || key === '';
@@ -86,6 +94,7 @@ function rowItems(key: string | null, run: (id: string, style: string) => void):
             reason: say(none ? 'dock.choose-style' : 'dock.no-style-options'),
             onSelect: () => run('style.edit', key!),
         },
+        ...local,
         {
             label: 'New Style from Preset…',
             test: 'styles.new',
@@ -111,6 +120,49 @@ function runner(ui: UiContext, error: HTMLElement) {
     };
 }
 
+function localItems(ui: UiContext, error: HTMLElement, style: string | null): MenuItem[] {
+    const reading = ui.store.get().model.publishing;
+    const subject = reading?.graph.styles.find((s) => s.id === style);
+    const available = !!style && !libraryOf(style) && !!subject?.declaration;
+    const reason = say(style === null ? 'dock.choose-style' : 'dock.no-declaration');
+    const named =
+        available && !subject?.for && style !== DOCUMENT_STYLE && !unnamedStyle(style ?? '');
+    const why = available ? say('dock.copy-named') : reason;
+    const run = async (id: string) => {
+        if (!available || !reading) return;
+        error.textContent = '';
+        const result = (await ui.commands.run(id, { style, key: reading.key })) as
+            | Outcome
+            | undefined;
+        if (result?.kind === 'refused') error.textContent = result.reason;
+    };
+    return [
+        {
+            label: 'Show in Source',
+            test: 'styles.show-source',
+            disabled: !available,
+            reason,
+            onSelect: () => run('style.show-source'),
+        },
+        {
+            label: 'Duplicate',
+            test: 'styles.duplicate',
+            disabled: !named,
+            reason: why,
+            onSelect: () => run('style.duplicate'),
+        },
+        {
+            label: 'Delete',
+            test: 'styles.delete',
+            disabled: !named || subject?.nameReferences !== 0,
+            reason: !named
+                ? why
+                : say(subject?.nameReferences === undefined ? 'dock.unknown-uses' : 'dock.in-use'),
+            onSelect: () => run('style.delete'),
+        },
+    ];
+}
+
 export function createStylesList(ui: UiContext) {
     const error = make('p', 'dock__error');
     error.dataset.test = 'styles.action-error';
@@ -134,9 +186,19 @@ export function createStylesList(ui: UiContext) {
         },
         true,
     );
-    contextMenu(rows, 'Style', () => rowItems(rows.selected, (id, style) => void run(id, style)), {
-        test: 'styles.menu',
-    });
+    contextMenu(
+        rows,
+        'Style',
+        () =>
+            rowItems(
+                rows.selected,
+                localItems(ui, error, rows.selected),
+                (id, style) => void run(id, style),
+            ),
+        {
+            test: 'styles.menu',
+        },
+    );
     let shown = '';
     const show = (styles: readonly Style[]) => {
         const next = styleRows(styles);

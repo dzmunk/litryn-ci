@@ -290,6 +290,7 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
     if (c->kind == LITRYN_EDITOR_STORY_STYLE || c->kind == LITRYN_EDITOR_TEXT_STYLE ||
         c->kind == LITRYN_EDITOR_PARAGRAPH_STYLE || c->kind == LITRYN_EDITOR_STYLE_COMPOSITION ||
         c->kind == LITRYN_EDITOR_STYLE_PROPERTY || c->kind == LITRYN_EDITOR_STYLE_CREATE ||
+        c->kind == LITRYN_EDITOR_STYLE_DUPLICATE || c->kind == LITRYN_EDITOR_STYLE_DELETE ||
         c->kind == LITRYN_EDITOR_LABEL_RENAME || c->kind == LITRYN_EDITOR_VALUE_SET ||
         c->kind == LITRYN_EDITOR_PAGE_NUMBERING || c->kind == LITRYN_EDITOR_MARGIN_TEXT ||
         c->kind == LITRYN_EDITOR_GRAPHIC_PAINT || c->kind == LITRYN_EDITOR_GRAPHIC_LINE ||
@@ -756,6 +757,7 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
         (c->kind == LITRYN_EDITOR_STORY_STYLE || c->kind == LITRYN_EDITOR_TEXT_STYLE ||
          c->kind == LITRYN_EDITOR_PARAGRAPH_STYLE || c->kind == LITRYN_EDITOR_STYLE_COMPOSITION ||
          c->kind == LITRYN_EDITOR_STYLE_PROPERTY || c->kind == LITRYN_EDITOR_STYLE_CREATE ||
+         c->kind == LITRYN_EDITOR_STYLE_DUPLICATE || c->kind == LITRYN_EDITOR_STYLE_DELETE ||
          c->kind == LITRYN_EDITOR_LABEL_RENAME || c->kind == LITRYN_EDITOR_VALUE_SET ||
          c->kind == LITRYN_EDITOR_PAGE_NUMBERING || c->kind == LITRYN_EDITOR_MARGIN_TEXT ||
          c->kind == LITRYN_EDITOR_GRAPHIC_PAINT || c->kind == LITRYN_EDITOR_GRAPHIC_LINE ||

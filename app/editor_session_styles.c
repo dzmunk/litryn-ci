@@ -711,6 +711,61 @@ static size_t composition_changed(const litryn_composition_resolution *inherited
     return kept;
 }
 
+litryn_result litryn_editor_session_style_copy_or_delete(litryn_editor_session *s,
+                                                         const litryn_editor_command *c,
+                                                         litryn_live_update *out)
+{
+    if (!c->style || !c->style[0])
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_publishing_report report = {0};
+    litryn_result r = litryn_editor_session_publishing(s, c->revision, &report);
+    litryn_publishing_view view;
+    if (r == LITRYN_OK)
+    {
+        r = report.outcome == LITRYN_PUBLISHING_READY ? litryn_publishing_get(report.result, &view)
+                                                      : LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_spelling room;
+    litryn_spelling_init(&room, s->allocator);
+    litryn_source_edit edit;
+    if (r == LITRYN_OK && c->kind == LITRYN_EDITOR_STYLE_DELETE)
+    {
+        r = litryn_publishing_delete_style(report.result, litryn_live_source(s->live),
+                                           view.source_id, c->revision, c->style, &edit);
+    }
+    else if (r == LITRYN_OK)
+    {
+        r = LITRYN_ERROR_INVALID_ARGUMENT;
+        for (size_t i = 0; i < view.style_count; ++i)
+        {
+            if (!strcmp(c->style, view.styles[i].id))
+            {
+                char *bytes = NULL;
+                size_t capacity = 0;
+                r = litryn_editor_session_edit_room(&room, view.styles[i].declaration.length, 32,
+                                                    &bytes, &capacity);
+                if (r == LITRYN_OK)
+                {
+                    r = litryn_publishing_duplicate_style(
+                        report.result, litryn_live_source(s->live), view.source_id, c->revision,
+                        c->style, bytes, capacity, &edit);
+                }
+                break;
+            }
+        }
+    }
+    litryn_publishing_report_destroy(&report);
+    if (r == LITRYN_OK)
+    {
+        r = litryn_live_apply_structural(s->live, litryn_live_get(s->live).epoch, c->revision,
+                                         &edit, 1, out);
+    }
+    litryn_spelling_destroy(&room);
+    return r;
+}
+
 /* A new named style holding the command's values that change what it would otherwise have: one
  * source declaration, one Undo step. */
 litryn_result litryn_editor_session_style_create_command(litryn_editor_session *s,
