@@ -1,0 +1,25 @@
+-- Breaks: \break starts the next paragraph in the next column, frame or page, wherever the text
+-- has reached. It stands between paragraphs, as an empty line's \blankline does: Ctrl+Enter
+-- writes \break(page) and Ctrl+Shift+Enter \break(column), and Backspace at the start of the
+-- paragraph after it removes it. \break alone is a page break; \break(left) and \break(right)
+-- start a left or a right page, in a document with a binding.
+\document(font-size: 10pt)
+
+\paginate(harbour, size: a6, margin: 12mm, columns: 2, gutter: 5mm){
+\heading{Harbour notes}
+
+The tide tables for the year are pinned beside the office door. High water comes at the bar an
+hour before it reaches the quay.
+
+\break(column)
+
+Moorings are let by the season. A boat on the inner wall pays the winter rate from October,
+whether or not it stays.
+
+\break(page)
+
+\heading{The slipway}
+
+The slipway is free to use at any state of the tide, but the winch belongs to the boatyard and
+is worked by its own crew.
+}
