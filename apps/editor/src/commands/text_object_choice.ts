@@ -56,17 +56,18 @@ export function revealInText(context: CommandContext, key: string) {
 }
 
 /** One option of the object `key`: its name and its spelling, '' removing it. */
-type TextObjectOption = { key: string; name: string; value: string };
+type TextObjectOption = { key: string; document: string; name: string; value: string };
 
 export function setInText(context: CommandContext, arg: unknown): Promise<Outcome> {
-    const { key, name, value } = arg as TextObjectOption;
+    const { key, document, name, value } = arg as TextObjectOption;
     const { session } = context.services;
     return change(context, async () => {
         // A field committed after another stands on the publication that one made.
         await context.services.queries.textObjects();
         const o = objects(context)?.find((each) => textObjectKey(each) === key);
         const live = session.current;
-        if (!o || !live || generatedList(o)) throw refusal('editor.still-updating');
+        if (!o || !live || live.document !== document || generatedList(o))
+            throw refusal('editor.still-updating');
         if (o.command === 'figure') {
             if (
                 !o.figureFields ||

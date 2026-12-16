@@ -76,3 +76,95 @@ select,
 textarea {
     font-variant-numeric: tabular-nums;
 }
+select {
+    border: var(--line-width) solid var(--c-line);
+    border-radius: var(--r-2);
+    padding: var(--s-3);
+    background: var(--c-panel);
+}
+pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+dialog {
+    border: var(--line-width) solid var(--c-line);
+    border-radius: var(--r-3);
+    padding: var(--s-8);
+    max-width: var(--dialog-max);
+    box-shadow: var(--shadow-dialog);
+}
+dialog h2 {
+    font-size: var(--fs-lg);
+}
+dialog p {
+    line-height: 1.6;
+    color: var(--c-fg-2);
+}
+dialog::backdrop {
+    background: var(--c-overlay);
+}
+dialog header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+dialog header h2 {
+    margin: var(--s-2) 0 var(--s-5);
+}
+[hidden] {
+    display: none !important;
+}
+@media (min-resolution: 2dppx) {
+    button:focus-visible {
+        outline-width: var(--focus-width);
+    }
+}
+
+/* The selectors CodeMirror owns, including its source marks and byte atoms. */
+.cm-editor {
+    height: 100%;
+    font-size: var(--fs-md);
+}
+.cm-scroller {
+    font-family: var(--font-mono) !important;
+    line-height: 1.65;
+    overflow: auto !important;
+}
+.cm-content {
+    padding: var(--s-5) 0;
+}
+.cm-gutters {
+    background: var(--c-bar) !important;
+    color: var(--c-fg-3) !important;
+    border-right: var(--line-width) solid var(--c-line-soft) !important;
+    padding-left: var(--s-2);
+}
+.cm-focused {
+    outline: none !important;
+}
+.cm-native-problem {
+    text-decoration: underline wavy var(--c-danger);
+    text-underline-offset: var(--diagnostic-offset);
+}
+.cm-native-problem-line {
+    background: var(--c-danger-weak);
+}
+.cm-native-warning {
+    text-decoration: underline dotted var(--c-warn);
+    text-underline-offset: var(--diagnostic-offset);
+}
+.cm-native-warning-line {
+    background: var(--c-warn-weak);
+}
+/* Source search stays inside its pane; it never resizes the native viewport. */
+.cm-panels-top {
+    border-bottom: var(--line-width) solid var(--c-line) !important;
+}
+/* Bytes no text holds, in Source: a box of their hexadecimal, one caret stop (core/source_atoms.ts). */
+.cm-atom {
+    border: var(--line-width) solid var(--c-danger);
+    border-radius: var(--r-1);
+    padding: 0 var(--s-1);
+    font-size: 0.85em;
+    color: var(--c-danger);
+}

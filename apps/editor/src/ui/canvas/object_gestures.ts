@@ -17,6 +17,7 @@ import type { BoxDrag } from '../../edits/box_resize';
 import { sentDisplacement } from './free_drag';
 import { objectChange, type CanvasObject } from '../../edits/object_change';
 import { refusal, say, shown } from '../../messages/say';
+import type { previewPlacement } from './placement_preview';
 import type { ObjectPress } from './installation';
 import type { turnHandle } from './turn_handle';
 import type { Handles } from './object_handles';
@@ -34,6 +35,7 @@ type ObjectHandle = {
     handle: SVGRectElement;
     world: Matrix | null;
     turn: ReturnType<typeof turnHandle>;
+    preview: ReturnType<typeof previewPlacement>;
     draw(dx?: number, dy?: number, resize?: boolean, drag?: BoxDrag): void;
 };
 
@@ -70,6 +72,7 @@ export function bindObject(h: Handles, o: ObjectHandle) {
 
 function press(h: Handles, o: ObjectHandle, event: PointerEvent) {
     if (!event.isTrusted || event.button !== 0) return;
+    delete h.gestures.nudge;
     // A text frame's outlet takes its own press: it draws the next frame, not a move.
     if ((event.target as Element).closest?.('[data-publishing-outlet]')) return;
     event.preventDefault();
@@ -245,6 +248,7 @@ function follow(h: Handles, o: ObjectHandle, to: At) {
             };
             Object.assign(drag, sentDisplacement(drag.box));
             o.draw(drag.dx, drag.dy, true, drag.box);
+            o.preview?.show(drag.box);
             return;
         }
         // A move is committed in its parent's coordinates, shown in its own: an image's fitting
@@ -252,13 +256,15 @@ function follow(h: Handles, o: ObjectHandle, to: At) {
         const mover =
             'digest' in o.object ? (fittingGroup(graph, o.object) ?? o.object.node) : o.object.node;
         const moved = drag.resize ? { dx, dy } : localSteps(moveWorld(graph, mover), drag, at);
-        objectChange(o.object, graph, moved.dx, moved.dy, drag.resize);
+        const change = objectChange(o.object, graph, moved.dx, moved.dy, drag.resize);
+        o.preview?.show(change);
         drag.dx = moved.dx;
         drag.dy = moved.dy;
         o.draw(dx, dy, drag.resize);
     } catch (error) {
         h.gestures.drag = null;
         o.draw();
+        o.preview?.end();
         h.inst.report(shown(error));
     }
 }
@@ -276,7 +282,6 @@ function commit(h: Handles, o: ObjectHandle, pointer?: number) {
     const drag = h.gestures.drag;
     if (!drag) return;
     h.gestures.drag = null;
-    o.draw();
     if (pointer !== undefined && o.layer.hasPointerCapture(pointer))
         o.layer.releasePointerCapture(pointer);
     if (drag.angle && o.turn) {
@@ -285,7 +290,20 @@ function commit(h: Handles, o: ObjectHandle, pointer?: number) {
         } catch (error) {
             h.inst.report(shown(error));
         }
-    } else if (drag.dx || drag.dy) h.publish(o.object, drag.dx, drag.dy, drag.resize, drag.box);
+    } else if (drag.dx || drag.dy) {
+        const sent = h.publish(o.object, drag.dx, drag.dy, drag.resize, drag.box);
+        o.preview?.end(sent);
+        const restore = () => {
+            if (!h.inst.signal.aborted && !h.gestures.drag) o.draw();
+        };
+        // Keep a painted preview with its grips through adoption. A frame's
+        // outline alone is temporary and drops when its pointer is released.
+        if (sent && h.sides && !('story' in o.object)) void sent.then(restore, restore);
+        else restore();
+        return;
+    }
+    o.draw();
+    o.preview?.end();
 }
 
 function lost(h: Handles, o: ObjectHandle, type: string, event: PointerEvent) {
@@ -293,6 +311,7 @@ function lost(h: Handles, o: ObjectHandle, type: string, event: PointerEvent) {
     if (gestures.drag?.frame !== o.object || gestures.drag.pointer !== event.pointerId) return;
     gestures.drag = null;
     o.draw();
+    o.preview?.end();
     h.inst.report(say('canvas.drag-interrupted'));
 }
 
@@ -309,16 +328,18 @@ function keyed(h: Handles, o: ObjectHandle, event: KeyboardEvent) {
         return;
     }
     if (event.key === 'Escape') {
+        delete gestures.nudge;
         event.preventDefault();
         gestures.drag = null;
         o.draw();
+        o.preview?.end();
         return;
     }
     // A nudge follows the same publication-bound path as a drag. A formatting read
     // started by the click can still be running when the person presses the arrow.
     const direction = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].indexOf(event.key);
     if (direction >= 0 && !event.ctrlKey && !event.metaKey) {
-        if (!gestures.drag && inst.kept()) nudge(h, o, event, direction);
+        if (!gestures.drag && !gestures.waiting) nudge(h, o, event, direction);
         return;
     }
     // The Object shortcuts reach the selected rows through the page's keymap.
@@ -338,11 +359,38 @@ function keyed(h: Handles, o: ObjectHandle, event: KeyboardEvent) {
 }
 
 function nudge(h: Handles, o: ObjectHandle, event: KeyboardEvent, direction: number) {
+    const { inst, gestures } = h;
+    const step = event.shiftKey ? 8 : 1;
+    const dx = direction === 0 ? -step : direction === 1 ? step : 0;
+    const dy = direction === 2 ? -step : direction === 3 ? step : 0;
+    if (inst.kept()) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        h.choose(o.object);
+        h.publish(o.object, dx, dy, event.altKey);
+        return;
+    }
+    const publication = inst.ports.held?.();
+    const target = objectKey(o.object);
+    const { context } = inst;
+    if (
+        !publication ||
+        publication === context.key ||
+        gestures.selected !== target ||
+        context.root.activeElement !== o.layer
+    )
+        return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    h.choose(o.object);
-    const step = event.shiftKey ? 8 : 1;
-    const dx = direction === 0 ? -step : direction === 1 ? step : 0,
-        dy = direction === 2 ? -step : direction === 3 ? step : 0;
-    h.publish(o.object, dx, dy, event.altKey);
+    if (gestures.nudge) return inst.report(say('editor.still-updating'));
+    gestures.nudge = {
+        target,
+        publication,
+        document: context.document,
+        revision: context.revision,
+        owners: ordinalShape(context.graph),
+        dx,
+        dy,
+        resize: event.altKey,
+    };
 }

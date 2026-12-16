@@ -19,9 +19,13 @@ type NumberOptions = Hooked & {
     value?: string;
     /** The unit an entry without one is in; shown after the field. */
     unit?: string;
+    /** The input already shows the written unit, which may differ from the default. */
+    hideUnit?: boolean;
     /** Units an entry may name. */
     units?: readonly string[];
     step?: number;
+    /** Whole-number limits for the steppers. The owning command still checks typed entries. */
+    count?: { min: number; max?: number };
     onCommit?: (value: string) => void;
     /** A transient value while stepping, scrubbing or wheeling; null ends the preview. */
     onPreview?: (value: string | null) => void;
@@ -112,6 +116,24 @@ function keys(input: HTMLInputElement, state: State, step: number) {
 
 type State = ReturnType<typeof fieldState>;
 
+/** Start at the value shown. A hint such as “0 for no limit” is not a count. */
+function nextStep(
+    input: HTMLInputElement,
+    units: readonly string[],
+    delta: number,
+    count: NumberOptions['count'],
+) {
+    if (input.disabled) return null;
+    const spelled = parseQuantity(input.value || input.placeholder || '0', units);
+    if (!count) return spelled === null ? null : stepQuantity(spelled, delta);
+    if (input.value && !spelled) return null;
+    if (spelled && !/^\d+$/.test(spelled)) return null;
+    const value = Number(spelled ?? '0');
+    if (!Number.isSafeInteger(value)) return null;
+    const next = Math.max(count.min, Math.min(count.max ?? Number.MAX_SAFE_INTEGER, value + delta));
+    return input.value && next === value ? null : String(next);
+}
+
 /** The field's committed value and its preview: commit, cancel, preview and step. */
 function fieldState(
     input: HTMLInputElement,
@@ -145,8 +167,9 @@ function fieldState(
                 field.setError(`Not a ${units.length ? 'length' : 'number'}: ${entry}`);
                 return;
             }
-            const changed = spelled !== committed;
-            state.set(spelled, false);
+            const display = bare(spelled, options);
+            const changed = display !== committed;
+            state.set(display, false);
             if (changed) options.onCommit?.(named(spelled, options));
         },
         cancel() {
@@ -160,9 +183,9 @@ function fieldState(
             options.onPreview?.(value);
         },
         stepBy(delta: number) {
-            const spelled = parseQuantity(input.value || input.placeholder || '0', units);
-            if (spelled === null) return;
-            state.preview(stepQuantity(spelled, delta));
+            const next = nextStep(input, units, delta, options.count);
+            if (next === null) return;
+            state.preview(next);
             if (!options.onPreview) state.commit();
         },
     };
@@ -189,7 +212,8 @@ function steppers(state: State, step: number) {
 
 export function numberField(options: NumberOptions): KitNumberField {
     const input = numberInput(options);
-    const unit = options.unit ? make('span', 'kit-field__unit', options.unit) : null;
+    const unit =
+        options.unit && !options.hideUnit ? make('span', 'kit-field__unit', options.unit) : null;
     unit?.setAttribute('aria-hidden', 'true');
     const field = fieldShell(options.label, input, options.test);
     if (options.unit) input.setAttribute('aria-label', `${options.label} (${options.unit})`);

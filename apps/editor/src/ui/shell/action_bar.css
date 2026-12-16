@@ -28,3 +28,16 @@
     display: flex;
     gap: var(--s-1);
 }
+
+.action-bar__geometry {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+}
+.action-bar__length {
+    flex: none;
+    width: var(--toolbar-style);
+}
+.action-bar__length[hidden] {
+    display: none;
+}

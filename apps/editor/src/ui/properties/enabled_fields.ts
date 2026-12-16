@@ -2,6 +2,7 @@
 // or off (the workspace design's Properties): Hyphenation's is the paragraph's `hyphenate`, a field
 // with its own provenance mark beside the switch; Drop cap's says whether the paragraph's first
 // letters drop, turning it on writes three lines and off removes what the paragraph writes.
+import type { Marked } from './field_commit';
 import type { KitField } from '../kit/field';
 import type { KitSection } from '../kit/section';
 import { writeDisabled } from '../kit/steady';
@@ -57,5 +58,23 @@ export function dropCapSwitch(section: KitSection, actions: FieldActions, bound:
         control.checked = facts?.mixed.has('drop-cap' as never)
             ? 'mixed'
             : !!facts?.values['drop-cap'];
+    };
+}
+
+/** The box's paints are one change. Keep the last reading until the document
+ * confirms the change so a refusal cannot leave the switch in the wrong state. */
+export function boxSwitch(section: KitSection, commit: (field: Marked, on: boolean) => void) {
+    const control = section.enabled!;
+    const marked = { element: control.parentElement!, control };
+    let painted: boolean | undefined;
+    control.addEventListener('click', () => {
+        if (painted === undefined) return;
+        control.checked = painted;
+        commit(marked, !painted);
+    });
+    return (facts: ParagraphFacts | null) => {
+        painted = facts?.boxPainted;
+        writeDisabled(control, painted === undefined || !!facts?.blocked);
+        control.checked = painted ?? 'mixed';
     };
 }

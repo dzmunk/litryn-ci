@@ -253,8 +253,8 @@ test('Character, Keeps and Paragraph box show each option where it is written', 
     assert.equal(where('color'), 'inherited: From the style #2', 'the base');
     assert.equal(field('keep-together', T).value, 'true', 'a keep from its style');
     assert.equal(field('fill').value, 'linen', 'its own fill');
-    assert.equal(field('inset').value, '4pt', 'its style’s inset');
-    assert.equal(field('corner').value, '2pt', 'a box part merges through the style’s bases');
+    assert.equal(field('inset').value, '4', 'its style’s inset');
+    assert.equal(field('corner').value, '2', 'a box part merges through the style’s bases');
     assert.equal(where('corner'), 'inherited: From the style #2', 'its base');
     const section = (title: string) =>
         text.root.querySelector<HTMLElement>(

@@ -239,7 +239,14 @@ export type PublishingChange =
           kind: 'paragraph-fields';
           target: string[];
           /** remove-style: the style the paragraph takes itself removed. */
-          action: 'set' | 'clear' | 'update-style' | 'new-style' | 'remove-style';
+          action:
+              | 'set'
+              | 'clear'
+              | 'update-style'
+              | 'new-style'
+              | 'remove-style'
+              | 'box-on'
+              | 'box-off';
           property?: PropertyChange;
           /** A paragraph field; a first line's style names a declared style. */
           paragraph?: ParagraphFieldChange;
@@ -1027,6 +1034,8 @@ export type Snapshot = {
     /** paragraph-settings: what the one paragraph resolves to, by option name, each spelled as
      * Properties shows it (`"font-size": "12pt"`); null for several paragraphs. */
     effective?: Readonly<Record<string, string>> | null;
+    /** A single paragraph's resolved fill or stroke, including its style and any edge. */
+    boxPainted?: boolean;
     usage: {
         packetBytes: number;
         svgBytes: number;

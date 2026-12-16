@@ -25,7 +25,7 @@ import type { UiContext } from '../shell/context';
 import { type Commit, committer, type Marked, type Refusal, refusal } from './field_commit';
 import { listFields, showListKind } from './list_fields';
 import { countedFields, showCounted } from './counted_fields';
-import { dropCapSwitch, hyphenationSwitch } from './enabled_fields';
+import { boxSwitch, dropCapSwitch, hyphenationSwitch } from './enabled_fields';
 import { ownFields } from './own_fields';
 import {
     type Bound,
@@ -70,6 +70,7 @@ const SECTIONS = [
 /** The sections with an Enabled switch, and its hook. */
 const SWITCHES: Readonly<Record<string, { test: string }>> = {
     'Drop cap': { test: 'paragraph.drop-cap' },
+    'Paragraph rules and box': { test: 'paragraph.box' },
     Hyphenation: { test: 'paragraph.hyphenation' },
 };
 
@@ -92,7 +93,7 @@ function actionsFor(
     shown: () => ParagraphFacts | null,
     lineOf: (name: string) => Refusal,
     linkOf: (name: string) => LinkMark | undefined,
-): FieldActions {
+): FieldActions & { box(field: Marked, on: boolean): void } {
     const commit: Commit = committer(ui);
     const run = (command: string, name: string, field: Marked, arg: object) => {
         const facts = shown();
@@ -119,6 +120,7 @@ function actionsFor(
             link.ask(field.element, value);
         },
         reset: (name, field) => run('paragraph.reset', name, field, {}),
+        box: (field, on) => run('paragraph.box', 'stroke', field, { on }),
     };
 }
 
@@ -177,6 +179,7 @@ interface View {
     note: HTMLElement;
     sections: Map<string, KitSection>;
     dropCap: (facts: ParagraphFacts | null) => void;
+    box: ReturnType<typeof boxSwitch>;
 }
 
 /** What the document gives the paragraph: its own values, where the styles leave a field empty,
@@ -194,6 +197,7 @@ function show(view: View, text: TextFacts, { inForce, swatches }: Document) {
     view.note.hidden = !view.note.textContent;
     const own = new Map<string, number>();
     view.dropCap(facts);
+    view.box(facts);
     for (const bound of view.bound) {
         bound.field.setDisabled(!facts || !!facts.blocked);
         if (!facts) continue;
@@ -259,7 +263,7 @@ function fieldsOf(title: string, act: FieldActions, bound: Bound[], section: Kit
 }
 
 /** The sections with their fields and refusal lines. */
-function sectionsOf(actions: (lineOf: (name: string) => Refusal) => FieldActions) {
+function sectionsOf(actions: (lineOf: (name: string) => Refusal) => ReturnType<typeof actionsFor>) {
     const lines = new Map<string, Refusal>();
     const sections = new Map<string, KitSection>();
     const bound: Bound[] = [];
@@ -278,7 +282,8 @@ function sectionsOf(actions: (lineOf: (name: string) => Refusal) => FieldActions
         sections.set(title, section);
     }
     const dropCap = dropCapSwitch(sections.get('Drop cap')!, act, bound);
-    return { lines, sections, bound, dropCap };
+    const box = boxSwitch(sections.get('Paragraph rules and box')!, act.box);
+    return { lines, sections, bound, dropCap, box };
 }
 
 /** `why` is Why here? and its answer, which end Justification as the mockup places them. */
@@ -298,7 +303,7 @@ export function createTextProperties(
     const styleError = refusal(styleLine);
     const bar = styleBar(ui, shown, styleError);
     let links: ReadonlyMap<string, LinkMark> = new Map();
-    const { lines, sections, bound, dropCap } = sectionsOf((lineOf) =>
+    const { lines, sections, bound, dropCap, box } = sectionsOf((lineOf) =>
         actionsFor(ui, shown, lineOf, (name) => links.get(name)),
     );
     links = linkMarks(ui, shown, bound, (name) => lines.get(sectionFor(name))!);
@@ -310,7 +315,7 @@ export function createTextProperties(
     foot.append(...why);
     if (why.length) justification.append(foot);
     root.append(bar.element, styleError.element, note, ...sections.values());
-    const view = { bound, links, note, sections, dropCap };
+    const view = { bound, links, note, sections, dropCap, box };
     const unwatch = [
         ui.store.watch(
             textFacts,

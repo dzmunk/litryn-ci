@@ -4321,6 +4321,8 @@ static bool invoke_registered(lua_State *state)
     const size_t selected = registration_find(state, e->call_name);
     if (selected == SIZE_MAX)
     {
+        static const char message[] = "No command has this name";
+        diagnose(e, message, sizeof(message) - 1);
         (void)command_error(state, LITRYN_LUAJIT_COMMAND_UNKNOWN_NAME);
         return false;
     }

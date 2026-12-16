@@ -47,12 +47,18 @@ function chosenObject(state: EditorState): TextObject | null {
 /** Float: an object in text stands free of its line where it is, or a free one goes back into its
  * line, as Anchor sets it (one Undo step). */
 async function float(context: CommandContext): Promise<Outcome> {
-    const o = chosenObject(context.state());
+    const state = context.state();
+    const o = chosenObject(state);
     if (!o || o.command === 'figure' || generatedList(o))
         return refused(say('layers.choose-in-text'));
     const value = o.free ? 'inline' : 'free';
     const key = `${o.story} ${o.figure}`;
-    return (await choice()).setInText(context, { key, name: 'anchor', value });
+    return (await choice()).setInText(context, {
+        key,
+        document: state.model.textObjects!.key.document,
+        name: 'anchor',
+        value,
+    });
 }
 
 export const textObjectSpecs: readonly CommandSpec[] = [

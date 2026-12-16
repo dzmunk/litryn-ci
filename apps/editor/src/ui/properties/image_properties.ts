@@ -4,47 +4,31 @@
 // picture's natural aspect; a fit is the group's that holds the picture alone, made when there is
 // none. Replace swaps the file and keeps its place; a WebP, GIF, BMP or AVIF is offered as a PNG
 // copy first, as Place offers it (publishing.ts owns that offer).
+import { positionRows, watchPosition } from './page_geometry';
 import { button } from '../kit/button';
 import { make } from '../kit/dom';
 import { fieldShell } from '../kit/field';
 import { writeField } from '../kit/form_draft';
 import { switchControl } from '../kit/switch';
-import type { DropdownChoice as Choice } from '../kit/dropdown';
 import { panelSection } from '../kit/section';
 import type { UiContext } from '../shell/context';
-import { committer, type Marked, pairRow, refusal } from './field_commit';
-import { type Build, length, option, showBound, type Spec } from './field_rows';
-import { align, fits } from './fitting_choices';
+import { committer, type Marked, refusal } from './field_commit';
+import { type Build, option, showBound } from './field_rows';
+import { align } from './fitting_choices';
+import { fitField, replacement } from './image_fields';
 import { type ImageFacts, imageFacts, sameImage } from './image_facts';
+
+const POSITION = {
+    x: { test: 'image.x' },
+    y: { test: 'image.y' },
+    width: { test: 'image.width' },
+    height: { test: 'image.height' },
+};
 import { showResolution } from '../image_resolution';
 
 type Rows = Build<ImageFacts>;
 /** What shows a fact outside a bound field. */
 type Shown = ((facts: ImageFacts) => void)[];
-/** The files the engine reads, and those offered as a PNG copy. */
-const ACCEPT = [
-    ...['image/png', 'image/jpeg', 'image/tiff', 'application/pdf', 'image/svg+xml'],
-    ...['image/webp', 'image/gif', 'image/bmp', 'image/avif'],
-    ...['.png', '.jpg', '.jpeg', '.tif', '.tiff', '.pdf', '.svg'],
-    ...['.webp', '.gif', '.bmp', '.avif'],
-].join(',');
-const FIT: Choice[] = [{ value: 'none', label: 'None: placed as written' }, ...fits];
-/** X and Y, width and height, two to a row; an empty size follows the other. */
-function positionRows(b: Rows) {
-    const at = (name: 'x' | 'y' | 'width' | 'height', spec: Spec) =>
-        length(b, name, spec, (f) => ({ value: f.lengths[name] }));
-    return [
-        pairRow(
-            at('x', { label: 'X', test: 'image.x', lead: 'X' }),
-            at('y', { label: 'Y', test: 'image.y', lead: 'Y' }),
-        ),
-        pairRow(
-            at('width', { label: 'Width', test: 'image.width', lead: 'W' }),
-            at('height', { label: 'Height', test: 'image.height', lead: 'H' }),
-        ),
-    ];
-}
-
 /** Its group's fit and alignment, Fit once, and which group they change. */
 function fittingRows(b: Rows, shown: Shown) {
     const once = button({
@@ -60,7 +44,7 @@ function fittingRows(b: Rows, shown: Shown) {
         note.textContent = f.grouping;
     });
     return [
-        option(b, 'fit', { label: 'Fit', test: 'image.fit' }, FIT, (f) => ({ value: f.fit })),
+        fitField(b, { test: 'image.fit' }),
         option(b, 'content-align', { label: 'Align', test: 'image.content-align' }, align, (f) => ({
             value: f.contentAlign,
             off: f.fit === 'none',
@@ -113,31 +97,18 @@ function alternative(ui: UiContext, facts: () => ImageFacts | null, shows: Shown
 
 /** Replace: the file chosen goes to Pages' owner of placing, which converts it when it must. */
 function imageRows(ui: UiContext, facts: () => ImageFacts | null, shows: Shown) {
-    const input = make('input');
-    input.type = 'file';
-    input.accept = ACCEPT;
-    input.hidden = true;
-    input.dataset.test = 'image.replace-file';
-    const replace = button({
-        label: 'Replace…',
+    const replace = replacement(ui, facts, {
         test: 'image.replace',
-        title: 'Place another file here, keeping its place and size',
-        onClick: () => input.click(),
+        file: { test: 'image.replace-file' },
     });
+    shows.push(replace.show);
     const placement = make('p', 'properties__note');
     placement.dataset.test = 'image.placement';
     const resolution = make('p', 'properties__note image-resolution');
     resolution.dataset.test = 'image.resolution';
     shows.push((f) => showResolution(resolution, f.ppi));
     shows.push((f) => (placement.textContent = f.placement));
-    input.addEventListener('change', () => {
-        const file = input.files?.[0];
-        const shown = facts();
-        input.value = '';
-        if (file && shown)
-            ui.events.emit('image-replace', { key: shown.key, document: shown.document, file });
-    });
-    return [placement, resolution, ...alternative(ui, facts, shows), replace, input];
+    return [placement, resolution, ...alternative(ui, facts, shows), replace.root];
 }
 
 export function createImageProperties(ui: UiContext) {
@@ -162,7 +133,7 @@ export function createImageProperties(ui: UiContext) {
         redraw: () => {},
     };
     for (const [title, rows] of [
-        ['Position and size', positionRows(b)],
+        ['Position and size', positionRows(b, POSITION)],
         ['Fitting', fittingRows(b, shows)],
         ['Image', imageRows(ui, () => facts, shows)],
     ] as const) {
@@ -183,5 +154,5 @@ export function createImageProperties(ui: UiContext) {
         },
         sameImage,
     );
-    return { root, destroy };
+    return { root, destroy: watchPosition(ui, b, () => facts, destroy) };
 }

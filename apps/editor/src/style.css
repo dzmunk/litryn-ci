@@ -1,123 +1,5 @@
-/* The editor's legacy stylesheet: the parts of the app not yet moved into components
-   (docs/EDITOR_APP.md, "Workspace rebuild"). It reads only the tokens of ui/styles/tokens.css;
-   ui/styles/base.css holds the element rules. */
-:root {
-    --split: 45%;
-}
-
-select {
-    border: var(--line-width) solid var(--c-line);
-    border-radius: var(--r-2);
-    padding: var(--s-3);
-    background: var(--c-panel);
-}
-#workspace {
-    display: grid;
-    grid-template-columns: minmax(260px, var(--split)) 6px minmax(300px, 1fr);
-    min-height: 0;
-    min-width: 0;
-    flex: 1;
-}
-#document-pane {
-    min-width: 0;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    position: relative;
-    padding: var(--h-ruler) 0 0 var(--h-ruler);
-    background: var(--c-paste);
-}
-.cm-editor {
-    height: 100%;
-    font-size: var(--fs-md);
-}
-.cm-scroller {
-    font-family: var(--font-mono) !important;
-    line-height: 1.65;
-    overflow: auto !important;
-}
-.cm-content {
-    padding: var(--s-5) 0;
-}
-.cm-gutters {
-    background: var(--c-bar) !important;
-    color: var(--c-fg-3) !important;
-    border-right: var(--line-width) solid var(--c-line-soft) !important;
-    padding-left: var(--s-2);
-}
-.cm-focused {
-    outline: none !important;
-}
-#native-frame {
-    border: 0;
-    width: 100%;
-    flex: 1;
-    min-height: 0;
-    background: var(--c-paste);
-}
-#workspace[data-source-pane='closed'] {
-    grid-template-columns: 1fr;
-}
-#workspace[data-source-pane='closed'] #source-pane,
-#workspace[data-source-pane='closed'] .splitter {
-    display: none;
-}
-#problems {
-    flex: none;
-    max-height: 25vh;
-    overflow: auto;
-    background: var(--c-panel);
-    border-top: var(--line-width) solid var(--c-line);
-    padding: var(--s-4) var(--s-6);
-    font-size: var(--fs-sm);
-}
-#problems header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-}
-#problem-list {
-    white-space: pre-wrap;
-    padding: var(--s-3) 0;
-}
-#unsent-text {
-    padding: var(--s-3) 0;
-    border-bottom: var(--line-width) solid var(--c-line);
-}
-#unsent-text textarea {
-    display: block;
-    width: 100%;
-    margin: var(--s-2) 0;
-    resize: vertical;
-}
-pre {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-}
-dialog {
-    border: var(--line-width) solid var(--c-line);
-    border-radius: var(--r-3);
-    padding: var(--s-8);
-    max-width: 500px;
-    box-shadow: var(--shadow-dialog);
-}
-dialog h2 {
-    font-size: var(--fs-lg);
-}
-dialog p {
-    line-height: 1.6;
-    color: var(--c-fg-2);
-}
-dialog::backdrop {
-    background: var(--c-overlay);
-}
-#empty-state {
-    padding: var(--s-8);
-    color: var(--c-fg-3);
-}
-[hidden] {
-    display: none !important;
-}
+/* Workspace breakpoints. These rules coordinate the panes, panels, status and tool rail
+   after their own stylesheets. CSS variables cannot be used in a media query condition. */
 @media (max-width: 900px) {
     #workspace[data-source-pane='open'] {
         grid-template-columns: 1fr;
@@ -126,325 +8,9 @@ dialog::backdrop {
     #workspace[data-source-pane='open'] .splitter {
         display: none;
     }
-}
-@media (min-resolution: 2dppx) {
-    button:focus-visible {
-        outline-width: 2px;
-    }
-}
-
-.cm-native-problem {
-    text-decoration: underline wavy var(--c-danger);
-    text-underline-offset: 3px;
-}
-.cm-native-problem-line {
-    background: var(--c-danger-weak);
-}
-.cm-native-warning {
-    text-decoration: underline dotted var(--c-warn);
-    text-underline-offset: 3px;
-}
-.cm-native-warning-line {
-    background: var(--c-warn-weak);
-}
-#problem-list button[data-severity='warning'] {
-    color: var(--c-warn);
-}
-#problem-list button {
-    display: block;
-    margin-top: var(--s-4);
-    text-align: left;
-}
-
-@media (max-width: 900px) {
     #page-state {
         display: none;
     }
-}
-
-/* The out-of-date and needs-trust notice (a kit notice) spans the pane without rounding, over
-   the top of the workspace: status overlays never change the native page viewport while typing. */
-#stale-banner {
-    border-width: 0 0 var(--line-width);
-    border-radius: 0;
-    position: absolute;
-    top: 30px;
-    left: 0;
-    right: 0;
-    z-index: 2;
-    box-shadow: var(--shadow-raised);
-}
-
-/* Routine synchronization is a viewport-only corner indicator, not an error. */
-#preview-progress {
-    display: flex;
-    align-items: center;
-    gap: var(--s-3);
-    color: var(--c-fg-3);
-    font-size: var(--fs-xs);
-    pointer-events: none;
-}
-#preview-progress::before {
-    content: '';
-    width: 12px;
-    height: 12px;
-    border: 2px solid var(--c-line);
-    border-top-color: var(--c-accent);
-    border-radius: 50%;
-    animation: preview-spin 0.85s linear infinite;
-}
-@keyframes preview-spin {
-    to {
-        transform: rotate(360deg);
-    }
-}
-@media (prefers-reduced-motion: reduce) {
-    #preview-progress::before {
-        animation: none;
-    }
-}
-
-/* Source search stays inside its pane; it never resizes the native viewport. */
-.cm-panels-top {
-    border-bottom: var(--line-width) solid var(--c-line) !important;
-}
-
-#publishing-story-form {
-    display: grid;
-    grid-template-columns: auto 1fr auto;
-    gap: var(--s-4);
-    align-items: center;
-}
-#publishing-query-error,
-#publishing-action-error {
-    color: var(--c-danger);
-}
-
-/* The Layers tab shows once its part has adopted its stylesheet (ui/pages/layers.css). */
-#layers:not([data-styled]) {
-    visibility: hidden;
-}
-#authoring-workspace {
-    display: flex;
-    flex: 1;
-    min-height: 0;
-    min-width: 0;
-}
-#publishing-tools:not([hidden]) {
-    flex: 0 0 var(--col-rail);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: var(--s-1);
-    padding: var(--s-3) 0;
-    border-right: var(--line-width) solid var(--c-line);
-    background: var(--c-panel);
-}
-#publishing-tools button {
-    width: var(--h-tool);
-    height: var(--h-tool);
-    padding: 0;
-}
-/* The rail's groups: type, shapes, pictures. */
-#tool-rectangle,
-#tool-image {
-    margin-top: var(--s-4);
-}
-#publishing-tools svg {
-    width: var(--icon-tool);
-    height: var(--icon-tool);
-}
-#pages-panel {
-    flex: 0 0 var(--col-left);
-    width: var(--col-left);
-    overflow: hidden;
-    border-right: var(--line-width) solid var(--c-line);
-    background: var(--c-panel);
-}
-/* The left panel's tabs fill it; each tab scrolls, its row of icons kept at the foot. */
-#pages-panel:not([hidden]) {
-    display: flex;
-    flex-direction: column;
-}
-.left-panel__tabs {
-    flex: 1 1 auto;
-    min-height: 0;
-}
-.left-panel__tabs > .kit-tabs__panel {
-    display: flex;
-    flex-direction: column;
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow: hidden auto;
-    /* What is scrolled into view stands clear of the icon row at the foot. */
-    scroll-padding-bottom: calc(var(--h-control) + 2 * var(--s-2) + var(--line-width));
-}
-.left-panel__tabs > .kit-tabs__panel > * {
-    display: flex;
-    flex-direction: column;
-    flex: 1 0 auto;
-    padding: var(--s-4) var(--s-4) 0;
-}
-/* Each tab's row of icons; Delete stands apart at its end. */
-.left-panel__icons {
-    position: sticky;
-    bottom: 0;
-    order: 1;
-    display: flex;
-    gap: var(--s-1);
-    margin: auto calc(-1 * var(--s-4)) 0;
-    padding: var(--s-2) var(--s-3);
-    border-top: var(--line-width) solid var(--c-line);
-    background: var(--c-panel-head);
-}
-.left-panel__icons [data-icon='trash'] {
-    margin-left: auto;
-}
-/* Two thumbnails a row, each producer's run under its head; one off-screen is not drawn. */
-#page-list {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: var(--s-3);
-    padding: 0;
-    list-style: none;
-    margin: var(--s-4) 0;
-}
-#page-list li {
-    display: contents;
-}
-.page-group {
-    grid-column: 1 / -1;
-    display: flex;
-    align-items: center;
-    gap: var(--s-2);
-    margin-top: var(--s-3);
-    overflow: hidden;
-    color: var(--c-fg-3);
-    font-size: var(--fs-xs);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-.page-group b {
-    color: var(--c-fg);
-    font-weight: var(--w-medium);
-}
-#page-list button {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    width: 100%;
-    min-width: 0;
-    white-space: normal;
-    content-visibility: auto;
-    contain-intrinsic-size: auto 9rem;
-    margin: var(--s-2) 0;
-    gap: var(--s-2);
-    border: 0;
-    background: none;
-    padding: var(--s-2);
-    color: var(--c-fg-3);
-}
-#page-list button[aria-current='page'] {
-    color: var(--c-fg);
-}
-#page-list button[aria-current='page'] .page-miniature {
-    outline: var(--caret-width) solid var(--c-accent);
-    outline-offset: var(--line-width);
-}
-#page-list button[data-generated='true'] .page-miniature {
-    border-style: dashed;
-}
-.page-generated {
-    color: var(--c-fg-3);
-    font-size: var(--fs-xs);
-}
-#publishing-flow:empty {
-    display: none;
-}
-#publishing-flow {
-    color: var(--c-danger);
-}
-.page-miniature {
-    display: block;
-    width: 64px;
-    height: 90px;
-    border: var(--line-width) solid var(--c-line-strong);
-    position: relative;
-    background: white;
-    overflow: hidden;
-    pointer-events: none;
-}
-.page-miniature i {
-    position: absolute;
-    border: var(--line-width) solid var(--k-thumb-text);
-}
-.page-miniature i[data-kind='image'] {
-    border: 0;
-    background: var(--k-thumb-image);
-}
-#publishing-panel {
-    flex: 0 0 var(--col-right);
-    width: var(--col-right);
-    border-left: var(--line-width) solid var(--c-line);
-    overflow: hidden;
-    background: var(--c-panel);
-    font-size: var(--fs-sm);
-    line-height: 1.4;
-    /* Properties scroll above the dock, which keeps its place at the panel's foot. */
-    display: flex;
-    flex-direction: column;
-}
-#properties-body {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow: auto;
-    padding: var(--s-4);
-}
-/* The forms written in the page (Structure, the composer, page order, …): a kit control has its
-   own class and its own look. */
-#properties-body input:not([class]),
-#properties-body select:not([class]) {
-    min-width: 0;
-    max-width: 100%;
-    width: 100%;
-    padding: var(--s-2);
-    border: var(--line-width) solid var(--c-line);
-    border-radius: var(--r-2);
-}
-#properties-body label:not([class]) {
-    display: block;
-    margin: var(--s-3) 0;
-}
-#properties-body button:not([class]) {
-    white-space: normal;
-    text-align: left;
-    min-height: 30px;
-    padding: var(--s-2) var(--s-3);
-    border: var(--line-width) solid var(--c-line);
-    margin: var(--s-1) 0;
-}
-#publishing-canvas-error:empty {
-    display: none;
-}
-#publishing-canvas-error {
-    padding: var(--s-2) var(--s-5);
-    background: var(--c-danger-weak);
-    color: var(--c-danger);
-    font-size: var(--fs-sm);
-}
-#export-dialog {
-    width: min(580px, 92vw);
-    max-width: 580px;
-    max-height: 85vh;
-    overflow: auto;
-}
-dialog header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-}
-dialog header h2 {
-    margin: var(--s-2) 0 var(--s-5);
 }
 @media (max-width: 1100px) {
     #pages-panel:not([hidden]) {
@@ -453,11 +19,11 @@ dialog header h2 {
     #pages-panel[data-open='true']:not([hidden]) {
         display: flex;
         position: absolute;
-        left: 44px;
-        top: 82px;
-        bottom: 26px;
+        left: var(--panel-left);
+        top: var(--panel-top);
+        bottom: var(--panel-bottom);
         z-index: 8;
-        box-shadow: 4px 0 16px var(--c-overlay);
+        box-shadow: var(--s-2) 0 var(--s-6) var(--c-overlay);
     }
 }
 @media (max-width: 800px) {
@@ -468,14 +34,14 @@ dialog header h2 {
         display: flex;
         position: absolute;
         right: 0;
-        top: 82px;
-        bottom: 26px;
+        top: var(--panel-top);
+        bottom: var(--panel-bottom);
         z-index: 8;
-        box-shadow: -4px 0 16px var(--c-overlay);
+        box-shadow: calc(-1 * var(--s-2)) 0 var(--s-6) var(--c-overlay);
     }
     #publishing-tools:not([hidden]) {
-        flex-basis: 40px;
-        width: 40px;
+        flex-basis: var(--col-rail);
+        width: var(--col-rail);
         padding: var(--s-2) var(--s-1);
     }
 
@@ -483,144 +49,22 @@ dialog header h2 {
         display: none;
     }
 }
-body[data-workspace='write'] #publishing-tools {
-    display: none !important;
-}
-#capacity-status {
-    color: var(--c-warn);
-    font-weight: var(--w-strong);
-    margin: 0 var(--s-3);
-}
-#capacity-status:empty {
-    display: none;
-}
-
 /* A short window (or a high zoom) has no height for one column of canvas tools: they wrap
    into two columns, so every tool stays reachable without scrolling. */
 @media (max-height: 600px) {
     #publishing-tools:not([hidden]) {
         display: grid;
-        grid-template-columns: repeat(2, 30px);
-        grid-auto-rows: 30px;
+        grid-template-columns: repeat(2, var(--h-tool));
+        grid-auto-rows: var(--h-tool);
         align-content: start;
         gap: var(--s-2);
-        width: 72px;
-        flex: 0 0 72px;
+        width: var(--tools-wrapped);
+        flex: 0 0 var(--tools-wrapped);
         padding: var(--s-2);
     }
     #publishing-tools button {
-        width: 30px;
-        min-height: 30px;
+        width: var(--h-tool);
+        min-height: var(--h-tool);
         font-size: var(--fs-md);
     }
-}
-
-/* The Export dialog, written in index.html on the kit's dialog classes. */
-.export-group {
-    display: grid;
-    gap: var(--s-4);
-    min-width: 0;
-    margin: 0;
-    padding: 0;
-    border: 0;
-}
-.export-group__title {
-    margin-bottom: var(--s-2);
-    padding: 0;
-    color: var(--c-fg-2);
-    font-size: var(--fs-xs);
-    font-weight: var(--w-strong);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-}
-.export-group + .export-group,
-.kit-dialog__body form {
-    padding-top: var(--s-5);
-    border-top: var(--line-width) solid var(--c-line-soft);
-}
-.export-buttons {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--s-4);
-}
-.export-problems {
-    margin: 0 0 var(--s-4);
-    padding-left: var(--s-5);
-    font-size: var(--fs-xs);
-}
-.export-help {
-    margin: 0;
-    color: var(--c-fg-3);
-    font-size: var(--fs-xs);
-}
-.kit-dialog__body > .kit-dialog__error,
-.kit-dialog__body > .kit-dialog__status,
-.export-group > .kit-dialog__error {
-    margin: 0;
-    padding: 0;
-}
-.kit-dialog__error:empty,
-.kit-dialog__status:empty,
-.export-blockers:empty {
-    display: none;
-}
-.export-blockers {
-    margin: 0;
-    padding-left: var(--s-6);
-    color: var(--c-danger);
-}
-
-/* A problem's mark offers its problems and quick fixes beside it on the page. */
-#problem-popover {
-    position: fixed;
-    z-index: 40;
-    max-width: 28rem;
-    padding: var(--s-4) var(--s-5);
-    border: var(--line-width) solid var(--c-danger);
-    border-radius: var(--r-3);
-    background: var(--c-panel);
-    box-shadow: var(--shadow-pop);
-}
-#problem-popover[hidden] {
-    display: none;
-}
-.problem-popover__item + .problem-popover__item {
-    margin-top: var(--s-4);
-}
-.problem-popover__text {
-    margin: 0 0 var(--s-3);
-}
-.problem-popover__actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--s-3);
-}
-.problem-row__fix {
-    margin-inline-start: var(--s-4);
-}
-#outline-note,
-#semantic-subject,
-#semantic-placement {
-    font-size: var(--fs-xs);
-    color: var(--c-fg-3);
-    margin: var(--s-2) 0;
-}
-#semantic-subject {
-    color: inherit;
-}
-#semantic-error:empty,
-#semantic-subject:empty,
-#semantic-placement:empty {
-    display: none;
-}
-#semantic-error {
-    color: var(--c-danger);
-}
-/* Bytes no text holds, in Source: a box of their hexadecimal, one caret stop (core/source_atoms.ts). */
-.cm-atom {
-    border: var(--line-width) solid var(--c-danger);
-    border-radius: var(--r-1);
-    padding: 0 var(--s-1);
-    font-size: 0.85em;
-    color: var(--c-danger);
 }

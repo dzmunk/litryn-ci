@@ -24,7 +24,9 @@ function landed({ session, input, source }: CommandServices, wait: Wait) {
     if (typing || source.composing) return false;
     if (wait === 'input') return true;
     if (session.busy || session.pending.length) return false;
-    return wait === 'queue' || !session.wantedRender;
+    // An acknowledged source edit can still be waiting for the coalescing timer to make its
+    // render eligible. Its stale page is temporary during that interval.
+    return wait === 'queue' || (!session.wantedRender && !session.renderSchedule.pending);
 }
 
 /** Waits for what `wait` names. Null once it has landed, else why it cannot (a plain

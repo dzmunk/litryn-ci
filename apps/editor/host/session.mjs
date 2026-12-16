@@ -776,7 +776,7 @@ const paragraphChange = (body) => {
 // spelled as Properties shows it by its option's name, null for several paragraphs.
 const COUNTED_ELEMENTS = ['heading', 'figure', 'table', 'footnote', 'endnote', 'equation'];
 const paragraphScopes = (json) => {
-    const { scopes, list, counted, effective } = JSON.parse(json);
+    const { scopes, list, counted, effective, boxPainted } = JSON.parse(json);
     const text = (v) => typeof v === 'string';
     const pairs = (fields) =>
         Array.isArray(fields) &&
@@ -791,6 +791,7 @@ const paragraphScopes = (json) => {
         );
     if (
         !Array.isArray(scopes) ||
+        (effective === null ? boxPainted !== undefined : typeof boxPainted !== 'boolean') ||
         !(list === null || pairs(list)) ||
         !(
             counted === null ||
@@ -816,7 +817,7 @@ const paragraphScopes = (json) => {
         )
     )
         throw Error('Invalid paragraph scopes');
-    return { scopes, list, counted, effective };
+    return { scopes, list, counted, effective, boxPainted };
 };
 
 const refuse = (status, message) => {
@@ -1687,6 +1688,8 @@ export async function createEditorHost({
                     'update-style',
                     'new-style',
                     'remove-style',
+                    'box-on',
+                    'box-off',
                 ].indexOf(body.action);
                 const set = [
                     body.property,

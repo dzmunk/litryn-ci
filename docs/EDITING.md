@@ -141,6 +141,11 @@ planners: the one product route. Ordinary story text has DIRECT_STORY authority,
 FORWARD_INPUT ([below](#forwarded-editing)). Planners own no clipboard, history, IME or shaping;
 each command proves its own interior domain, and arbitrary owner mutation is refused.
 
+When Enter at a caret cannot project the paragraph around an inline object, the structure
+planner retries in a window at the caret. Both attempts count against the same record and byte
+limits. The planner publishes one result on success. A limit or allocation error leaves all
+caller outputs untouched.
+
 An intention names the exact source object, SourceId, revision, syntax/authored result and
 current publication; handles and stops are snapshot-local. Payload pointer/length consistency is
 checked before decoding (NULL with nonzero length is INVALID_ARGUMENT); NULL/zero is an empty
@@ -160,7 +165,7 @@ the table, `caption` for Enter that would put a paragraph between a caption and 
 table, and `problem` (PROBLEM) for an edit beside a paragraph holding a problem, such as a
 command left open, which only Source mends. A form the general edit does not rewrite, or its
 check refusing, is unnamed: an internal
-error, a fault. The edit sweep (`litryn.edit_sweep.1` to `.4`) counts one as a missing edit, and
+error, a fault. The edit sweep (`litryn.edit_sweep.*`) counts one as a missing edit, and
 fails on any key a paragraph's caret or text refuses with no name.
 
 ### Selection and mapping
@@ -343,6 +348,13 @@ touched; on a box it takes away only the part the paragraph writes (a line's pai
 edge, a corner), its record with its last part, leaving what the style gives, while `none` and `0`
 are written as values that stand over the style's. The style bar's style, Clear Overrides, Update Style from Selection and New Style from
 Selection act on one paragraph, and refuse a selection of several.
+
+The **Paragraph rules and box** switch reads the resolved fill and strokes of one paragraph,
+including the edges supplied by its style. Turning it off writes `stroke: none` and `fill: none`
+together. Turning it on gives an unpainted paragraph a black stroke. Insets, corners, width and the
+style keep their values. Undo restores the previous paint, including any edge records. The native
+command rechecks the publication and the current paint before applying either change. A cell's
+own paint belongs to the table and a selection spanning paragraphs has no single switch.
 
 ### Ranges
 

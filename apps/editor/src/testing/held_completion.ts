@@ -187,6 +187,7 @@ const facade = (s: ReturnType<typeof createSessionState>, command: unknown) => (
     },
     disconnected: false,
     wantedRender: false,
+    renderSchedule: s.state.renderSchedule,
     pending: s.state.pending,
     following: s.state.following,
     follow() {},

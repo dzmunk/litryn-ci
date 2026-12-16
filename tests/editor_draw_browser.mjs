@@ -178,14 +178,14 @@ try {
         const moveTo = { x: left.x + inch / 2, y: left.y };
         const selection = () =>
             b.evaluate(
-                `(()=>{const ink=[...${frame}.querySelectorAll('g[data-free]')].map(e=>e.getBoundingClientRect().x);return {x:Math.min(...ink),field:document.querySelector(${JSON.stringify(fieldControl('in-text.x'))})?.value,toolbar:document.querySelector(${jsHook('object.float')})?.getBoundingClientRect().width>0}})()`,
+                `(()=>{const ink=[...${frame}.querySelectorAll('g[data-free]')].map(e=>e.getBoundingClientRect().x);return {x:Math.min(...ink),field:document.querySelector(${JSON.stringify(fieldControl('in-text.x'))})?.value,top:document.querySelector(${JSON.stringify(fieldControl('selection.x'))})?.value,toolbar:document.querySelector(${jsHook('object.float')})?.getBoundingClientRect().width>0}})()`,
             );
         const initialX = (await selection()).x;
         await b.hold({ x: left.x, y: left.y });
         await b.holdMove(moveTo);
         await b.wait(async () => {
             const v = await selection();
-            return v.toolbar && v.field && v.field !== rectangle[1];
+            return v.toolbar && v.field && v.field !== rectangle[1] && v.field === v.top;
         });
         const heldMove = await selection();
         assert(
@@ -197,6 +197,7 @@ try {
         await b.release(moveTo);
         await b.wait(async () => Math.abs((await selection()).x - initialX) < 0.1);
         assert.equal((await selection()).field, rectangle[1], 'cancel restores the field');
+        assert.equal((await selection()).top, rectangle[1], 'cancel restores the toolbar');
         assert.equal(await source(), drawn, 'cancel does not commit');
         await b.hold({ x: left.x, y: left.y });
         await b.holdMove(moveTo);
@@ -368,6 +369,7 @@ try {
             /\\rectangle\(anchor: free, [^)]*width: 90pt/.test(await source()),
         );
         await ready();
+        await b.wait(async () => (await value(fieldControl('selection.width'))) === '90pt');
         const widened = await source();
         assert.equal((await state()).steps, SHAPES.length + 2, 'a field is one step');
         // Undo and Redo of that field choose the rectangle again, the ellipse chosen meanwhile.
@@ -404,6 +406,23 @@ try {
             await b.wait(() => pressed(rowKey));
         }
         await click(row);
+        stage = 'resize from the selection toolbar';
+        const toolbarWidth = JSON.stringify(fieldControl('selection.width'));
+        await b.wait(async () => (await value(fieldControl('selection.width'))) === '90pt');
+        await b.evaluate(
+            `(()=>{const e=document.querySelector(${toolbarWidth});e.focus();e.value='97.5pt'})()`,
+        );
+        await b.key('Enter');
+        await b.wait(
+            async () => (await source()) === widened.replace('width: 90pt', 'width: 97.5pt'),
+        );
+        await ready();
+        await b.wait(async () => (await value(fieldControl('in-text.width'))) === '97.5pt');
+        assert.equal((await state()).steps, SHAPES.length + 3, 'one toolbar edit');
+        await click(hook('edit.undo'));
+        await b.wait(async () => (await source()) === widened);
+        await ready();
+        await b.wait(async () => (await value(fieldControl('selection.width'))) === '90pt');
         // Anchor: Above takes it out of the free place: its x and y go, one step, and Undo
         // brings them back. Properties first shows the widened object, read again.
         const anchorField = JSON.stringify(fieldControl('in-text.anchor'));

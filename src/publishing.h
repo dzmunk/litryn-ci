@@ -1217,6 +1217,9 @@ typedef struct litryn_publishing_paragraph
      * hyphenate_capitals_whole is `hyphenate-capitalized: false`. */
     unsigned hyphenate_min_word, hyphenate_before, hyphenate_after, hyphenate_limit;
     bool hyphenate_capitals_whole;
+    /* Whether the resolved paragraph box paints a fill or a line. The context can
+     * outlive the typography result that owns the box row. */
+    bool box_painted;
     litryn_quantity_length hyphenate_zone;
     /* Its paragraph box (LANGUAGE §6), resolved by typography for its block scope: one more
      * than its row in that typography result's boxes (litryn_typography_box_at), the innermost

@@ -23,7 +23,7 @@ test('what does not fit moves into the » panel, and back as the row widens', as
     const box = document.createElement('div');
     box.style.display = 'flex';
     box.style.width = '200px';
-    const bar = toolbarOverflow(row());
+    const { root: bar, destroy } = toolbarOverflow(row());
     box.append(bar);
     root.append(box);
     await fitted();
@@ -45,4 +45,5 @@ test('what does not fit moves into the » panel, and back as the row widens', as
     assert.ok(more.hidden, 'all fit');
     assert.equal(panel.childElementCount, 0, 'all back');
     assert.equal([...strip.children].map((e) => e.textContent).join(''), 'ab|cd', 'in order');
+    destroy();
 });

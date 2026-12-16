@@ -40,7 +40,7 @@ const rest = () => new Promise((done) => setTimeout(done, 700));
 function shownList(root: HTMLElement) {
     const style = document.createElement('style');
     style.textContent =
-        '.page-miniature { display: block; position: relative; width: 52px; height: 52px }';
+        '.page-row__miniature { display: block; position: relative; width: 52px; height: 52px }';
     const list = document.createElement('ol');
     root.append(style, list);
     const view = {

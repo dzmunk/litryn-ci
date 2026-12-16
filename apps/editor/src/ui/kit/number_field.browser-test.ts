@@ -135,3 +135,45 @@ test('the steppers step the value; a compact field hides its label but keeps its
     assert.equal(f.control.getAttribute('aria-label'), 'Leading (pt)', 'and its name');
     assert.ok(f.element.querySelector('.kit-field__lead svg'), 'the icon leads');
 });
+
+test('count steps respect the bounds and leave typed values to the command', (root) => {
+    const seen: string[] = [];
+    const field = numberField({
+        label: 'Lanes',
+        count: { min: 2, max: 8 },
+        onCommit: (v) => seen.push(v),
+    });
+    root.append(field.element);
+    const up = field.element.querySelector<HTMLButtonElement>('.kit-field__stepper')!;
+    up.click();
+    key(field.control, 'ArrowDown');
+    key(field.control, 'ArrowUp', true);
+    up.click();
+    key(field.control, 'ArrowDown');
+    field.control.value = '2.0000000000000001';
+    up.click();
+    assert.equal(field.control.value, '2.0000000000000001', 'no rounding to a count');
+    enter(field.control, '9');
+    field.setDisabled(true);
+    up.click();
+    assert.equal(seen.join(), '2,8,7,9', 'no repeated or disabled edits');
+});
+
+test('a default unit is shown once and only a changed length commits', (root) => {
+    const seen: string[] = [];
+    const field = numberField({
+        label: 'Stroke',
+        unit: 'pt',
+        namesUnit: true,
+        units: ['pt', 'mm'],
+        onCommit: (v) => seen.push(v),
+    });
+    root.append(field.element);
+    enter(field.control, '2pt');
+    assert.equal(field.control.value, '2', 'points are already on the label');
+    enter(field.control, '2');
+    enter(field.control, '2mm');
+    assert.equal(field.control.value, '2mm', 'another unit stays visible');
+    key(field.control, 'ArrowUp');
+    assert.equal(seen.join(), '2pt,2mm,3mm', 'each distinct value and unit');
+});

@@ -3,12 +3,11 @@
 // the page's regions, creates the core services with their typed dependencies (root/services.ts)
 // and hands the owners not yet moved to components a view over them (editor_ports.ts). Each owner
 // owns its state; the view reads it live, never a copy of snapshots, queues or publication
-// lifecycle state. The tokens and element rules first, then the legacy stylesheet; the kit's
-// stylesheets follow through their modules, and the build emits them all as the one style.css.
+// lifecycle state. The build emits tokens and base styles first, then each component's
+// sheet through its module and finally the shared workspace breakpoints.
 // A lazily loaded part's own stylesheet comes with its code (ui/kit/adopt_sheet.ts).
 import './ui/styles/tokens.css';
 import './ui/styles/base.css';
-import './style.css';
 // The kit's dialogs, which lazily loaded parts open too (a part's own sheet comes with it).
 import './ui/kit/dialog.css';
 import { createPublishing } from './publishing';
@@ -40,7 +39,7 @@ import { releaseGone } from './problem_kept';
 import { prepareInspectionReader } from './inspection_reader';
 import { createProperties } from './ui/properties/properties_sections';
 import type { UiContext } from './ui/shell/context';
-import { createPageFind } from './ui/canvas/page_find';
+import { mountPageFind } from './ui/canvas/page_find';
 import { createShell, type Shell } from './ui/shell/shell';
 import { mountRecoveryItem } from './ui/shell/recovery_item';
 import { unsentText } from './ui/shell/unsent_text';
@@ -51,6 +50,7 @@ import { createSourcePane } from './ui/source/source_pane';
 import { createSplitter } from './ui/source/splitter';
 import { loadPart } from './state/code_parts';
 import { revealShell } from './core/shell_reveal';
+import './style.css';
 
 const { store, writers } = createStore(initialState());
 const storage = browserStorage();
@@ -192,7 +192,7 @@ function createRoot(): RootPorts {
         sourcePane = createSourcePane(ui);
         mountShell(shell, sourcePane);
         // The page's find bar stands over the pages.
-        element('document-pane').append(createPageFind(ui).root);
+        mountPageFind(ui, element('document-pane'));
         mountProperties(ui);
         mountLeftPanel(ui);
         mountDialogs(ui, (style) => void parts.queries.style(style));

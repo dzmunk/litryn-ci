@@ -280,6 +280,27 @@ static bool refusals(void)
             CHECK(v.content == NULL && v.invocation.binding.result == NULL);
         if (v.outcome == LITRYN_LUAJIT_COMMAND_ERROR)
             CHECK(v.invocation.outcome == cases[i].command);
+        if (v.invocation.outcome == LITRYN_LUAJIT_COMMAND_UNKNOWN_NAME)
+        {
+            static const char message[] = "No command has this name";
+            const size_t length = strlen(cases[i].call);
+            CHECK(v.invocation.phase == LITRYN_LUAJIT_BIND_PHASE && !v.has_line_range &&
+                  v.invocation.whole.start == strlen(source) - length &&
+                  v.invocation.whole.length == length);
+            CHECK(v.diagnostic_length == sizeof(message) - 1 && !v.diagnostic_truncated &&
+                  !memcmp(v.diagnostic, message, sizeof(message) - 1));
+            litryn_luajit_command_request short_read = r;
+            short_read.setup.limits.diagnostic_bytes = 10;
+            litryn_luajit_destroy(result);
+            result = NULL;
+            CHECK(litryn_luajit_invoke(litryn_allocator_system(), &short_read, &result) ==
+                  LITRYN_OK);
+            CHECK(litryn_luajit_get(result, &v) == LITRYN_OK &&
+                  v.outcome == LITRYN_LUAJIT_COMMAND_ERROR &&
+                  v.invocation.outcome == LITRYN_LUAJIT_COMMAND_UNKNOWN_NAME &&
+                  v.diagnostic_truncated && v.diagnostic_length == 10 &&
+                  v.work.diagnostic_bytes == 10 && !memcmp(v.diagnostic, message, 10));
+        }
         /* A body's error is located on its own line in the source. */
         if (v.outcome == LITRYN_LUAJIT_RUNTIME_ERROR && v.has_line_range)
             CHECK(v.line_range.start > 0 &&

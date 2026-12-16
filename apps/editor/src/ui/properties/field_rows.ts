@@ -30,6 +30,7 @@ type Show<F> = (facts: F) => {
     fromStyle?: boolean;
 };
 interface Bound<F> {
+    length?: string;
     field: Field;
     show: Show<F>;
     choices?: (facts: F) => Choice[];
@@ -79,7 +80,12 @@ export function showBound<F>({ field, show, choices }: Bound<F>, facts: F) {
 }
 
 /** A length field, in any unit Litryn writes. */
-export function length<F>(b: Build<F>, name: string, spec: Spec, show: Show<F>) {
+export function length<F>(
+    b: Pick<Build<F>, 'write' | 'bound'>,
+    name: string,
+    spec: Spec,
+    show: Show<F>,
+) {
     const field = numberField({
         label: spec.label,
         units: LENGTH_UNITS,
@@ -87,7 +93,7 @@ export function length<F>(b: Build<F>, name: string, spec: Spec, show: Show<F>) 
         onCommit: (value) => b.write(name, field, value),
     });
     if (spec.lead) compactField(field, spec.lead);
-    b.bound.push({ field, show });
+    b.bound.push({ field, show, length: name });
     return field.element;
 }
 
@@ -130,7 +136,7 @@ export function points<F>(
 
 /** A choice; its choices fixed, or read from the facts. */
 export function choice<F>(
-    b: Build<F>,
+    b: Pick<Build<F>, 'bound' | 'write'>,
     spec: Spec,
     choices: Choices<F>,
     show: Show<F>,
@@ -143,13 +149,14 @@ export function choice<F>(
         choices: fixed ? choices : [],
         onChange: (value) => commit(value, field),
     });
+    if (spec.lead) compactField(field, spec.lead);
     b.bound.push({ field, show, ...(fixed ? {} : { choices }) });
     return field.element;
 }
 
 /** A box option chosen from a list; the empty choice writes nothing. */
 export const option = <F>(
-    b: Build<F>,
+    b: Pick<Build<F>, 'bound' | 'write'>,
     name: string,
     spec: Spec,
     choices: Choices<F>,

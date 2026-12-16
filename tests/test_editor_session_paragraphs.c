@@ -1516,6 +1516,9 @@ static bool box_stroke_editing(const litryn_live_policy *policy, test_allocator_
                                     "(paint: rust, width: 1pt), space-after: 6pt){Third.}}\n";
     static const char hidden[] = HEAD "First.\n\n\\block(callout, stroke: (top: none)){Second.}"
                                       "\n\n\\block(space-after: 6pt){Third.}}\n";
+    static const char disabled[] = HEAD "First.\n\n\\block(callout,stroke:none,fill:none){Second.}"
+                                        "\n\n\\block(space-after: 6pt){Third.}}\n";
+    static const char enabled[] = HEAD "\\block(stroke:black){First.}" TAIL;
 #undef HEAD
 #undef TAIL
     litryn_editor_session *session;
@@ -1525,6 +1528,22 @@ static bool box_stroke_editing(const litryn_live_policy *policy, test_allocator_
     size_t sequence = 1;
     bool committed = false;
     litryn_vector page;
+    /* The switch takes both paints in one history step, leaving its style untouched.
+     * Repeating the same request at the new publication cannot replace an existing rule. */
+    const litryn_editor_command on = {.furniture_field = LITRYN_LIVE_PARAGRAPH_BOX_ON};
+    const litryn_editor_command off = {.furniture_field = LITRYN_LIVE_PARAGRAPH_BOX_OFF};
+    CHECK(own_fields(session, &sequence, 7, on, &committed) && !committed);
+    CHECK(own_fields(session, &sequence, 7, off, &committed) && committed);
+    CHECK(bytes_are(session, disabled));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    CHECK(own_fields(session, &sequence, 7, off, &committed) && !committed);
+    CHECK(own_fields(session, &sequence, 7, on, &committed) && committed);
+    CHECK(undo_once(session, &sequence));
+    CHECK(undo_once(session, &sequence) && bytes_are(session, source));
+    CHECK(own_fields(session, &sequence, 0, on, &committed) && committed);
+    CHECK(bytes_are(session, enabled));
+    CHECK(undo_once(session, &sequence) && bytes_are(session, source));
     /* The bottom rule's paint on a paragraph with no scope. */
     litryn_editor_command c = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
                                .frame_fields = 3,
@@ -1857,7 +1876,7 @@ static bool counted_options_editing(const litryn_live_policy *policy, test_alloc
         static const char read[] =
             "\"counted\":{\"element\":\"heading\",\"level\":1,\"kind\":\"\",\"number\":\"I\","
             "\"own\":[],\"style\":[[\"numbering\",\"upper-roman\",88]],\"caption\":null},"
-            "\"effective\":{";
+            "\"boxPainted\":false,\"effective\":{";
         if (!holds(&json, read))
         {
             fprintf(stderr, "JSON %.*s\n", (int)json.length, (const char *)json.data);
@@ -2253,7 +2272,8 @@ static bool paragraph_fields_editing(void)
                 "{\"scopes\":[{\"own\":true,\"cell\":false,\"after\":true,\"style\":"
                 "\"Body\",\"fields\":[[\"keep-together\",\"true\",186],"
                 "[\"inset\",\"4pt\",197]]}],\"list\":null,\"counted\":null,"
-                "\"effective\":{\"font-family\":\"Tinos\",\"font-weight\":\"400\",\"tracking\":"
+                "\"boxPainted\":false,\"effective\":{\"font-family\":\"Tinos\",\"font-weight\":"
+                "\"400\",\"tracking\":"
                 "\"0em\","
                 "\"font-size\":\"12pt\",\"baseline-shift\":\"0pt\",\"space-before\":\"0pt\","
                 "\"space-after\":\"6pt\",\"start-indent\":\"0pt\",\"first-indent\":\"0pt\","

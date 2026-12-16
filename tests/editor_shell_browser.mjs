@@ -181,6 +181,14 @@ try {
         await snap('narrow');
         await closeSourcePane(b);
         check(await fits(), 'Narrow document fits');
+        check(
+            await b.evaluate(`(()=>{
+            const rail=document.querySelector(${jsHook('tool.palette')}).getBoundingClientRect();
+            const tools=[...document.querySelector(${jsHook('tool.palette')}).querySelectorAll('button')].map(e=>e.getBoundingClientRect());
+            return new Set(tools.map(t=>t.left)).size===2 && tools.every(t=>t.width>0 && t.top>=rail.top && t.bottom<=rail.bottom);
+        })()`),
+            'A short canvas shows every tool in two columns',
+        );
         await snap('narrow-document');
         await click(hook('about.open'));
         check(

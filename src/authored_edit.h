@@ -350,7 +350,7 @@ litryn_result litryn_authored_anchored_enter_plan(
  * paragraph joins the one before or after as from a Text's edge there, an empty one beside goes,
  * and the caret stays at the object's edge. *out_applies is false for any other end. */
 litryn_result litryn_authored_anchored_join_plan(litryn_allocator allocator,
-                                                 const litryn_authored_text_edit_request *request,
+                                                 const litryn_authored_text_edit_request *input,
                                                  litryn_authored_content_scope scope,
                                                  bool *out_applies,
                                                  litryn_authored_text_edit_plan **out_plan,

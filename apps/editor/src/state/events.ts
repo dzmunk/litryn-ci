@@ -62,7 +62,15 @@ export type FreePreview = {
     delta: { x: number; y: number; width: number; height: number } | null;
 };
 
+export type PlacementPreview = {
+    key: string;
+    publication: string;
+    lengths: Readonly<Record<string, string>> | null;
+};
+
 type EditorEvents = {
+    'placement-preview': PlacementPreview;
+    'placement-preview-ready': undefined;
     'free-preview': FreePreview;
     'free-preview-ready': undefined;
     /** The canvas tool in force changed: the Text tool, or a frame-mode tool. */

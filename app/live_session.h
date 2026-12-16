@@ -715,7 +715,7 @@ litryn_result litryn_live_paragraph_scopes(litryn_live_session *, litryn_live_ed
  * authority. */
 typedef struct litryn_live_paragraph_values
 {
-    bool known, leading;
+    bool known, leading, box_painted;
     const unsigned char *font_family;
     size_t font_family_length;
     litryn_quantity_length font_size, baseline_shift;
@@ -872,7 +872,9 @@ typedef enum litryn_live_paragraph_action
     LITRYN_LIVE_PARAGRAPH_CLEAR,        /* Every own field removed; its style stays. */
     LITRYN_LIVE_PARAGRAPH_UPDATE_STYLE, /* Every own field moved into its style. */
     LITRYN_LIVE_PARAGRAPH_NEW_STYLE,    /* Every own field moved into a new style it takes. */
-    LITRYN_LIVE_PARAGRAPH_NO_STYLE      /* The style it takes itself removed; its fields stay. */
+    LITRYN_LIVE_PARAGRAPH_NO_STYLE,     /* The style it takes itself removed; its fields stay. */
+    LITRYN_LIVE_PARAGRAPH_BOX_ON,       /* A black stroke on an unpainted paragraph. */
+    LITRYN_LIVE_PARAGRAPH_BOX_OFF       /* No fill and no stroke, in the same edit. */
 } litryn_live_paragraph_action;
 
 typedef struct litryn_live_paragraph_fields

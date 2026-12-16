@@ -23,6 +23,7 @@ function recording(changes: Recorded[]) {
         pending: [],
         busy: false,
         wantedRender: false,
+        renderSchedule: { pending: false },
         disconnected: false,
         waitSlot: async () => {},
         sourceBarrier: async () => {},

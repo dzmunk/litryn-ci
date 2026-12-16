@@ -1,7 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Problem } from '../protocol';
-import { markBoxes, utf16Offset, utf8Offsets } from './problem_marks';
+import {
+    createProblemMarks,
+    type OfferedProblem,
+    type ProblemOffer,
+    markBoxes,
+    utf16Offset,
+    utf8Offsets,
+} from './problem_marks';
 
 // The reference: each offset's UTF-8 offset by encoding the text up to it, as the browser does.
 const encoder = new TextEncoder();
@@ -95,4 +102,112 @@ test('an atom counts its own bytes, both ways', () => {
     for (const [unit, byte] of bytes) assert.equal(utf16Offset(text, byte, atoms), unit);
     const problem = { code: 3380, from: 3, to: 4, mark: mark(0) };
     assert.deepEqual(markBoxes([problem], text, atoms)[0].invocation, [3, 2]);
+});
+
+function fixture() {
+    let owner: string | null = 'a:1:1:1';
+    const calls: string[] = [];
+    const presented: OfferedProblem[] = [];
+    const document = new EventTarget();
+    const frame = {
+        ownerDocument: document,
+        getBoundingClientRect: () => ({ left: 10, top: 15 }),
+    } as unknown as HTMLIFrameElement;
+    let ready!: () => void;
+    const loading = new Promise<void>((resolve) => (ready = resolve));
+    const offer: ProblemOffer = {
+        contains: () => false,
+        close() {},
+        show(problems, left, top) {
+            presented.push(...problems);
+            calls.push('show ' + left + ' ' + top);
+        },
+    };
+    const marks = createProblemMarks({
+        frame: () => frame,
+        rest: { typedAt: 0, typing: false, typed() {}, onRest: () => () => {} },
+        upToDate: () => owner !== null,
+        owner: () => owner,
+        problems: () => [{ code: 2005, from: 0, to: 7 }],
+        declared: async () => [],
+        sourceFocused: () => false,
+        showSource() {},
+        source: {
+            text: () => '\\nosuch ',
+            atoms: () => [],
+            selection: () => ({ from: 0, to: 0 }),
+            focus() {},
+            show: () => calls.push('source'),
+            edit: () => calls.push('fix'),
+        },
+        loadOffer: async () => {
+            calls.push('load');
+            await loading;
+            return offer;
+        },
+        report: (e) => {
+            throw e;
+        },
+    });
+    marks.draw();
+    return {
+        calls,
+        presented,
+        ready,
+        document,
+        marks,
+        change: (to: string | null) => {
+            owner = to;
+        },
+    };
+}
+
+test('a later press supersedes the first mark while the controls load', async () => {
+    const { marks, calls, ready, presented } = fixture();
+    const first = marks.open([0, 7], 1, 2);
+    const second = marks.open([0, 7], 4, 6);
+    ready();
+    await Promise.all([first, second]);
+    assert.deepEqual(calls, ['load', 'show 14 33']);
+    presented[0]!.show();
+    (await presented[0]!.fixes)[0]!.apply();
+    assert.deepEqual(calls.slice(2), ['source', 'fix']);
+});
+
+test('pressing outside a mark or pressing Escape cancels a late offer', async () => {
+    for (const event of [
+        new Event('pointerdown'),
+        Object.assign(new Event('keydown'), { key: 'Escape' }),
+    ]) {
+        const { marks, calls, ready, document } = fixture();
+        const opened = marks.open([0, 7], 1, 2);
+        document.dispatchEvent(event);
+        ready();
+        await opened;
+        assert.deepEqual(calls, ['load']);
+    }
+});
+
+test('reopening identical text or replacing the publication retires the mark and its fixes', async () => {
+    for (const owner of ['b:1:1:1', 'a:2:1:1', 'a:1:2:1', 'a:1:1:2', null]) {
+        const { marks, calls, ready, presented, change } = fixture();
+        ready();
+        await marks.open([0, 7], 4, 6);
+        const fix = (await presented[0]!.fixes)[0]!;
+        change(owner);
+        presented[0]!.show();
+        fix.apply();
+        assert.deepEqual(calls, ['load', 'show 14 33']);
+    }
+});
+
+test('a change while loading discards the offer before it reads any problem', async () => {
+    const { marks, calls, ready, change } = fixture();
+    const opened = marks.open([0, 7], 1, 2);
+    change('a:2:2:1');
+    ready();
+    await opened;
+    assert.deepEqual(calls, ['load']);
+    await marks.open([0, 7], 1, 2);
+    assert.deepEqual(calls, ['load', 'show 11 29']);
 });

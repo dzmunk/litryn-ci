@@ -7,7 +7,14 @@ import './page_find.css';
 import type { PageFindResult } from '../../commands/page_find';
 import type { FindQuery } from '../../edits/find_matches';
 import { type UiContext, runCommand } from '../shell/context';
-import { findBarLayout, findBarParts, findCount } from '../source/find_bar';
+import {
+    bindFind,
+    findBarLayout,
+    findBarParts,
+    findCount,
+    findQuery,
+    type FindAction,
+} from '../source/find_bar';
 
 function countText(query: FindQuery, result: PageFindResult | null) {
     if (query.search && !result) return '';
@@ -15,49 +22,6 @@ function countText(query: FindQuery, result: PageFindResult | null) {
 }
 
 type Parts = ReturnType<typeof findBarParts>;
-type Run = (step: -1 | 0 | 1, replace?: 'one' | 'all') => void;
-
-/** The bar's query as its controls hold it. */
-const queryOf = (parts: Parts): FindQuery => ({
-    search: parts.input.value,
-    replace: parts.replacement.value,
-    caseSensitive: parts.matchCase.getAttribute('aria-pressed') === 'true',
-    wholeWord: parts.wholeWord.getAttribute('aria-pressed') === 'true',
-});
-
-/** The controls' clicks and the fields' keys: Enter the next match, Shift+Enter the previous,
- * Enter in the Replace field Replace, Escape closes. */
-function bindControls(
-    parts: Parts,
-    root: HTMLElement,
-    run: Run,
-    changed: () => void,
-    close: () => void,
-) {
-    const toggle = (option: HTMLButtonElement) => {
-        option.setAttribute('aria-pressed', String(option.getAttribute('aria-pressed') !== 'true'));
-        changed();
-    };
-    parts.input.addEventListener('input', changed);
-    parts.matchCase.addEventListener('click', () => toggle(parts.matchCase));
-    parts.wholeWord.addEventListener('click', () => toggle(parts.wholeWord));
-    parts.next.addEventListener('click', () => run(1));
-    parts.previous.addEventListener('click', () => run(-1));
-    parts.replace.addEventListener('click', () => run(0, 'one'));
-    parts.all.addEventListener('click', () => run(0, 'all'));
-    parts.close.addEventListener('click', close);
-    root.addEventListener('keydown', (event) => {
-        if (event.isComposing) return;
-        const inField = event.target === parts.input || event.target === parts.replacement;
-        if (event.key !== 'Escape' && !(event.key === 'Enter' && inField)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (event.key === 'Escape') close();
-        else if (event.target === parts.replacement) run(0, 'one');
-        else run(event.shiftKey ? -1 : 1);
-    });
-}
-
 /** The bar's shown state: the last matches reported. */
 interface Shown {
     result: PageFindResult | null;
@@ -65,7 +29,7 @@ interface Shown {
 
 /** The count, and the steps and replacements enabled only with matches. */
 function showStatus(parts: Parts, shown: Shown) {
-    const q = queryOf(parts);
+    const q = findQuery(parts);
     parts.count.textContent = countText(q, shown.result);
     const none = !q.search || !shown.result?.count;
     for (const b of [parts.next, parts.previous, parts.replace, parts.all]) b.disabled = none;
@@ -73,12 +37,12 @@ function showStatus(parts: Parts, shown: Shown) {
 
 /** Runs the page's find; each run reports its matches, and the field keeps the keyboard while
  * the page selects them. */
-function runner(ui: UiContext, parts: Parts, root: HTMLElement, shown: Shown): Run {
+function runner(ui: UiContext, parts: Parts, root: HTMLElement, shown: Shown): FindAction {
     return (step, replace) => {
         if (root.hidden) return;
         const keep = document.activeElement === parts.replacement ? parts.replacement : parts.input;
         runCommand(ui, 'find.page', {
-            query: queryOf(parts),
+            query: findQuery(parts),
             step,
             replace,
             report(next: PageFindResult) {
@@ -90,7 +54,17 @@ function runner(ui: UiContext, parts: Parts, root: HTMLElement, shown: Shown): R
     };
 }
 
-export function createPageFind(ui: UiContext) {
+// The first keystroke after Ctrl+F must reach the field, even on a slow link.
+// Build it synchronously on first use. Matching loads on the first query.
+export function mountPageFind(ui: UiContext, pane: HTMLElement) {
+    let open: ((replace: boolean) => void) | undefined;
+    ui.events.on('open-page-find', (replace) => {
+        open ??= createPageFind(ui, pane);
+        open(replace);
+    });
+}
+
+function createPageFind(ui: UiContext, pane: HTMLElement) {
     const parts = findBarParts('page');
     const root = findBarLayout(parts, 'page');
     root.classList.add('page-find');
@@ -110,7 +84,7 @@ export function createPageFind(ui: UiContext) {
         runCommand(ui, 'find.page-close');
         ui.events.emit('focus-page');
     };
-    bindControls(parts, root, run, changed, close);
+    bindFind(parts, root, run, changed, close);
     const open = (replace: boolean) => {
         root.hidden = false;
         if (replace) parts.replaceRow.open = true;
@@ -120,23 +94,14 @@ export function createPageFind(ui: UiContext) {
         showStatus(parts, shown);
         if (parts.input.value) run(0);
     };
-    const unwatch = [
-        ui.events.on('open-page-find', open),
-        // A new page shows the matches of its own text.
-        ui.store.watch(
-            (s) => s.publication.id,
-            () => {
-                shown.result = null;
-                if (!root.hidden && parts.input.value) run(0);
-            },
-        ),
-    ];
-    showStatus(parts, shown);
-    return {
-        root,
-        destroy() {
-            unwatch.forEach((stop) => stop());
-            root.remove();
+    // A new publication shows the matches of its own text.
+    ui.store.watch(
+        (s) => s.publication.id,
+        () => {
+            shown.result = null;
+            if (!root.hidden && parts.input.value) run(0);
         },
-    };
+    );
+    pane.append(root);
+    return open;
 }

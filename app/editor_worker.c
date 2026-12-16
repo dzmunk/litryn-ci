@@ -1906,7 +1906,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
             /* Every value is spelled whole, however long: a property's text, a box option's, an
              * option of a list, a numbered element or its kind (a numbering format). */
             else if (!united || target[7] > SIZE_MAX || target[8] > SIZE_MAX ||
-                     target[9] > SIZE_MAX || action > 4 ||
+                     target[9] > SIZE_MAX || action > LITRYN_LIVE_PARAGRAPH_BOX_OFF ||
                      (action ? what != 0 : what < 1 || what > 8) || (what < 3 && option) ||
                      (what >= 7 && (option || !text)) ||
                      (what >= 3 && what <= 6 &&

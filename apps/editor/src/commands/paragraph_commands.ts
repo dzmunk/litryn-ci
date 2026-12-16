@@ -347,6 +347,14 @@ export const paragraphSpecs: readonly CommandSpec[] = [
     setting('paragraph.set', 'Set Paragraph Setting', setParagraph),
     setting('paragraph.reset', 'Reset to Style Value', resetParagraph),
     setting('paragraph.set-style', 'Set Paragraph Style', styleParagraph),
+    setting('paragraph.box', 'Show or Hide Paragraph Box', (context, arg) => {
+        const { document, on } = arg as { document: string; on: boolean };
+        return write(context, document, (target) => ({
+            kind: 'paragraph-fields',
+            action: on ? 'box-on' : 'box-off',
+            target,
+        }));
+    }),
     {
         id: 'paragraph.update-style',
         label: 'Update Style from Selection',

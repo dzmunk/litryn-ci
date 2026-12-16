@@ -3436,6 +3436,11 @@ static bool properties_over_selection(void)
                                                .paragraph_choice = 1,
                                                .paragraph_length = {{0, 1, false}, {0, 1, false}}};
 
+    static const litryn_editor_command show_box = {.kind = LITRYN_EDITOR_PARAGRAPH_FIELDS,
+                                                   .furniture_field = LITRYN_LIVE_PARAGRAPH_BOX_ON};
+    static const litryn_editor_command hide_box = {
+        .kind = LITRYN_EDITOR_PARAGRAPH_FIELDS, .furniture_field = LITRYN_LIVE_PARAGRAPH_BOX_OFF};
+
     static const struct
     {
         const char *marked;
@@ -3443,6 +3448,12 @@ static bool properties_over_selection(void)
         size_t from, to;      /* The page's logical stops. */
         const char *expected; /* NULL: refused. */
     } cases[] = {
+        {"\\paginate(text){One [two.\n\nThr]ee.}\n", &show_box, 4, 11, NULL},
+        {"\\paginate(text){\\block(fill:white,stroke:(top:black),inset:2pt){One []two.}}\n",
+         &hide_box, 4, 4, "\\paginate(text){\\block(fill:none,stroke:none,inset:2pt){One two.}}\n"},
+        {"\\paginate(text){\\block(stroke:none,fill:none,inset:2pt){One []two.}}\n", &show_box, 4,
+         4, "\\paginate(text){\\block(stroke:black,fill:none,inset:2pt){One two.}}\n"},
+
         {"\\paginate(text){One [two] three.}\n", &language, 4, 7,
          "\\paginate(text){One \\format(language: \"fr\"){two} three.}\n"},
         {"\\paginate(text){One [two.\n\nThr]ee.}\n", &language, 4, 11,

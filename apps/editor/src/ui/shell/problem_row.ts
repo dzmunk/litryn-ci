@@ -3,6 +3,7 @@
 // close names `litryn compile` suggests. Until the fixes and notes are fetched (edits/problem_help.ts)
 // a row says its problem alone, and the list is drawn again when they arrive. A warning never blocks output
 // (LANGUAGE §12) and is shown apart from errors.
+import './problem_row.css';
 import { EditorView } from '@codemirror/view';
 import type { DeclaredCommand } from '../../edits/close_names';
 import { problemHelp } from '../../edits/problem_help';

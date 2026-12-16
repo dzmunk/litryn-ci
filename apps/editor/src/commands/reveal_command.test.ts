@@ -1,7 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { showOnPage } from './text_place';
+import { settle } from './settle';
 import { reveal } from './reveal_command';
 import type { CommandContext } from './registry';
+
+function preview(asked: string[], shown: string, complete: () => boolean, onPending: boolean) {
+    return {
+        focusInput: () => asked.push('focus'),
+        publication: 'token',
+        identity: { publication: shown },
+        pendingPages: () => (complete() ? null : { exact: 2, pages: 9 }),
+        revealSelection: () => complete() || !onPending,
+    };
+}
 
 /** A Show on Page context over a page with `pending` pages left pending (PUBLISHING "Pending
  * pages"), whose place for the source caret is on a pending page when `onPending`. */
@@ -10,18 +22,15 @@ function setup(pending: boolean, onPending: boolean, shown = '7', stopless = fal
     const asked: string[] = [];
     let completions = 0;
     let complete = !pending;
-    const page = {
-        publication: 'token',
-        identity: { publication: shown },
-        pendingPages: () => (complete ? null : { exact: 2, pages: 9 }),
-        revealSelection: () => complete || !onPending,
-    };
+    const renderSchedule = { pending: false };
+    const page = preview(asked, shown, () => complete, onPending);
     const context = {
         services: {
             session: {
                 current: { document: '1', revision: '4', preview: 'current' },
                 pending: [],
                 busy: false,
+                renderSchedule,
                 wantedRender: false,
                 disconnected: false,
                 waitSlot: async () => {},
@@ -62,7 +71,7 @@ function setup(pending: boolean, onPending: boolean, shown = '7', stopless = fal
         },
         notify: (text: string) => said.push(text),
     } as unknown as CommandContext;
-    return { context, said, asked, completions: () => completions };
+    return { context, said, asked, renderSchedule, completions: () => completions };
 }
 
 test('Show on Page to an exact page completes no pending page', async () => {
@@ -96,4 +105,23 @@ test('Show on Page to a place the worker finds no stop for on a pending page com
     assert.equal(completions(), 1, 'never "no place on the page" for a page still pending');
     assert.deepEqual(asked, ['reveal', 'reveal', 'pane document']);
     assert.deepEqual(said, []);
+});
+
+test('Returning the caret after an edit waits for its scheduled page, even before rendering starts', async () => {
+    const { context, renderSchedule, asked } = setup(false, false);
+    const { services } = context;
+    const { session } = services;
+    renderSchedule.pending = true;
+    session.current!.preview = 'stale';
+    services.publication.upToDate = () => session.current!.preview === 'current';
+    assert.equal(await settle(services, 'queue'), null, 'the source edit has landed');
+    let polls = 0;
+    session.waitSlot = async () => {
+        if (++polls === 2) {
+            renderSchedule.pending = false;
+            session.current!.preview = 'current';
+        }
+    };
+    assert.equal(await showOnPage(context, 5, 5), true);
+    assert.deepEqual(asked, ['reveal', 'pane document', 'focus']);
 });

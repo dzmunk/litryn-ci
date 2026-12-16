@@ -12,7 +12,8 @@ ci_lanes.py ctest --build DIR --shards N --index I --costs FILE --log FILE
         [--select ARG]... [--run ARG]...
     one shard of a configured tree's CTest selection (`ctest --show-only` with the --select
     arguments), balanced by CTest's cost data (FILE, CTestCostData.txt lines; a test it
-    does not hold costs the median), longest first, each to the least loaded shard; runs
+    does not hold costs the median, a repartitioned edit sweep shares its total), longest
+    first, each to the least loaded shard. Runs
     it with the --run arguments and writes the shard's names beside the log.
 ci_lanes.py journeys --lane LANE... [--route R] --shards N --index I --worker W
         --logs DIR [--jobs J] [--timeout S]
@@ -133,6 +134,20 @@ def read_costs(path: Path) -> dict[str, float]:
     return costs
 
 
+def ctest_costs(names: list[str], known: dict[str, float]) -> dict[str, float]:
+    """The edit sweep always visits the entire example set. If the set of batches
+    changes, estimate each from the measured total until each has its own cost."""
+    fallback = statistics.median(known.values()) if known else 1.0
+    costs = {name: known.get(name, fallback) for name in names}
+    batches = [name for name in names if name.startswith("litryn.edit_sweep.")]
+    measured = [known[name] for name in batches if name in known]
+    if 0 < len(measured) < len(batches) and sum(measured) > 0:
+        share = sum(measured) / len(batches)
+        for name in batches:
+            costs[name] = share
+    return costs
+
+
 def balance(cost: dict[str, float], shards: int) -> list[list[str]]:
     """Longest first, each to the shard with the least cost so far (ties: the lower index);
     equal costs in name order, so every shard computes the same partition."""
@@ -170,8 +185,8 @@ def ctest(args: argparse.Namespace) -> int:
         print("FAILED: an empty CTest selection")
         return 1
     known = read_costs(args.costs)
-    fallback = statistics.median(known.values()) if known else 1.0
-    parts = balance({n: known.get(n, fallback) for n in names}, args.shards)
+    estimates = ctest_costs(names, known)
+    parts = balance(estimates, args.shards)
     mine = parts[args.index - 1]
     log = Path(args.log)
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -182,7 +197,7 @@ def ctest(args: argparse.Namespace) -> int:
     )
     print(
         f"shard {args.index}/{args.shards}: {len(mine)} of {len(names)} tests, "
-        f"{sum(known.get(n, fallback) for n in mine):.0f} s of measured cost "
+        f"{sum(estimates[n] for n in mine):.0f} s estimated cost "
         f"({len([n for n in names if n in known])} tests measured)"
     )
     if not mine:

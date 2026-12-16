@@ -21,6 +21,7 @@ function setup(styles = [style('Body'), style('Heading')]) {
         pending: [],
         busy: false,
         wantedRender: false,
+        renderSchedule: { pending: false },
         disconnected: false,
         waitSlot: async () => {},
         sourceBarrier: async () => barrier(),

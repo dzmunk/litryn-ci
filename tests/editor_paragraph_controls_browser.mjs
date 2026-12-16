@@ -175,6 +175,35 @@ try {
         await b.wait(async () => (await state()).projection === source);
         await ready();
         await first();
+        stage = 'paragraph box';
+        const paint = (value) =>
+            b.wait(() =>
+                b.evaluate(
+                    `(()=>{const e=document.querySelector(${jsHook('paragraph.box')});return e&&!e.disabled&&e.getAttribute('aria-checked')===${JSON.stringify(String(value))}})()`,
+                ),
+            );
+        // The style paints only the top rule. Turning off writes both overrides.
+        // The inset and the style keep their bytes. Each switch is one Undo.
+        await paint(true);
+        const noPaint = source.replace('\\block(Body', '\\block(Body,stroke:none,fill:none');
+        await flip(hook('paragraph.box'));
+        await b.wait(async () => (await state()).projection === noPaint);
+        await ready();
+        await paint(false);
+        await flip(hook('paragraph.box'));
+        await b.wait(
+            async () =>
+                (await state()).projection === noPaint.replace('stroke:none', 'stroke:black'),
+        );
+        await ready();
+        await paint(true);
+        for (const original of [noPaint, source]) {
+            await click(hook('edit.undo'));
+            await b.wait(async () => (await state()).projection === original);
+            await ready();
+        }
+        await first();
+        await paint(true);
         stage = 'local-off';
         const before = await state();
         assert(before.usage.automaticBreaks > 0);
@@ -336,6 +365,27 @@ try {
             await ready();
             await b.wait(async () => b.evaluate(shown));
         };
+        // Counts take arithmetic and steps. Each change writes just this paragraph.
+        stage = 'paragraph-count';
+        await type('orphans', '1+2');
+        assert.equal(
+            (await state()).projection,
+            source.replace('\\block(Body', '\\block(Body,orphans:3'),
+        );
+        await b.key('ArrowUp');
+        await b.wait(
+            async () =>
+                (await state()).projection ===
+                source.replace('\\block(Body', '\\block(Body,orphans:4'),
+        );
+        await ready();
+        for (const before of [source.replace('\\block(Body', '\\block(Body,orphans:3'), source]) {
+            await click(hook('edit.undo'));
+            await b.wait(async () => (await state()).projection === before);
+            await ready();
+        }
+        await first();
+        stage = 'own-lengths';
         // A length is written in the unit typed (in points it would be 14.4pt).
         await type('font-size', '0.2in');
         assert.equal(
@@ -384,7 +434,7 @@ try {
             await b.evaluate(
                 `document.querySelector(${JSON.stringify(own('rule-bottom-width'))}).value`,
             ),
-            '2pt',
+            '2',
         );
         assert.equal(await origin('rule-bottom'), 'Written on this paragraph');
         // Reset on the width leaves the rule its paint and its line's own width.
@@ -414,12 +464,12 @@ try {
         assert(!(await visible('inset')));
         assert.equal(
             await b.evaluate(`document.querySelector(${JSON.stringify(own('inset-top'))}).value`),
-            '2pt',
+            '2',
         );
         assert.equal(await origin('inset-top'), 'From the style Body');
         await choose(hook('paragraph.inset-side'), 'inset-left');
         assert.equal(await origin('inset-left'), "Default: the document's or the engine's");
-        await type('inset-left', '3pt');
+        await type('inset-left', '1+2');
         assert.equal(
             (await state()).projection,
             source.replace('\\block(Body', '\\block(Body,inset:(left:3pt)'),

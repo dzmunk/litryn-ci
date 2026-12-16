@@ -28,3 +28,11 @@ test('stepping moves the last term in exact decimal arithmetic', () => {
     assert.equal(stepQuantity('12pt', 3 * 0.1), '12.3pt');
     assert.equal(stepQuantity('12pt', -7 * 0.1), '11.3pt');
 });
+
+test('stepping keeps all written decimal places, even beyond binary floating-point precision', () => {
+    assert.equal(stepQuantity('1.0000000000000001pt', 1), '2.0000000000000001pt');
+    assert.equal(stepQuantity('1.50mm', -0.5), '1.00mm');
+    assert.equal(stepQuantity('10mm - 2.50pt', 2.5), '10mm + 0.00pt');
+    const fraction = '0'.repeat(100) + '1';
+    assert.equal(stepQuantity('0.' + fraction + 'pt', -1), '-0.' + '9'.repeat(101) + 'pt');
+});

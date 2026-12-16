@@ -2,26 +2,25 @@
 // and edges (a rectangle's box), Print colour and Text wrap. Each field is written on that shape
 // as one checked edit and one Undo step (`object.set`), a refusal shown under the sections. A
 // path or a declared outline keeps its declaration's size; a line has a stroke only.
+import { positionRows, watchPosition } from './page_geometry';
 import { wrapRows } from './wrap_rows';
 import { make } from '../kit/dom';
 import { textField } from '../kit/field';
 import type { DropdownChoice as Choice } from '../kit/dropdown';
 import { panelSection } from '../kit/section';
 import type { UiContext } from '../shell/context';
-import { committer, pairRow, refusal } from './field_commit';
-import {
-    type Build,
-    length,
-    option,
-    paint,
-    points,
-    showBound,
-    type Spec,
-    titled,
-} from './field_rows';
+import { committer, refusal } from './field_commit';
+import { type Build, option, paint, points, showBound, type Spec, titled } from './field_rows';
 import { type GraphicFacts, graphicFacts, sameGraphic } from './graphic_facts';
 import { cornerRows, edgeRows } from './object_rows';
 import { swatchesOf } from './swatches';
+
+const POSITION = {
+    x: { test: 'graphic.x' },
+    y: { test: 'graphic.y' },
+    width: { test: 'graphic.width' },
+    height: { test: 'graphic.height' },
+};
 
 type Rows = Build<GraphicFacts>;
 const HEADS = titled(['none', 'arrow', 'triangle', 'circle', 'bar']);
@@ -29,22 +28,6 @@ const DASH: Choice[] = [
     ...titled(['solid', 'dashed', 'dotted']),
     { value: 'custom', label: 'Custom', disabled: true },
 ];
-/** X and Y, width and height, two to a row. */
-function positionRows(b: Rows) {
-    const at = (name: 'x' | 'y' | 'width' | 'height', spec: Spec) =>
-        length(b, name, spec, (f) => ({ value: f.lengths[name], off: !f.sized }));
-    return [
-        pairRow(
-            at('x', { label: 'X', test: 'graphic.x', lead: 'X' }),
-            at('y', { label: 'Y', test: 'graphic.y', lead: 'Y' }),
-        ),
-        pairRow(
-            at('width', { label: 'Width', test: 'graphic.width', lead: 'W' }),
-            at('height', { label: 'Height', test: 'graphic.height', lead: 'H' }),
-        ),
-    ];
-}
-
 /** Its colour, and which of its paints overprint. */
 function colourRows(b: Rows) {
     return [
@@ -147,7 +130,7 @@ function sections(b: Rows, root: HTMLElement) {
         }),
     );
     for (const [title, rows] of [
-        ['Position and size', positionRows(b)],
+        ['Position and size', positionRows(b, POSITION)],
         ['Colour', colourRows(b)],
         ['Stroke', strokeRows(b)],
     ] as const) {
@@ -205,5 +188,5 @@ export function createGraphicProperties(ui: UiContext) {
         },
         sameGraphic,
     );
-    return { root, destroy };
+    return { root, destroy: watchPosition(ui, b, () => facts, destroy) };
 }

@@ -1,6 +1,7 @@
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
 // One real selected-story journey on either existing engine route.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
@@ -95,6 +96,13 @@ try {
             }
             throw Error(`No page ${id} in Pages`);
         };
+        // Compare both views of the selected object, including the first lazy toolbar read.
+        const sameDimension = (toolbar, panel) =>
+            b.wait(() =>
+                b.evaluate(
+                    `(()=>{const a=document.querySelector(${JSON.stringify(toolbar)}),b=document.querySelector(${JSON.stringify(panel)});return !!a?.getBoundingClientRect().width&&!a.disabled&&a.value!==''&&a.value===b?.value})()`,
+                ),
+            );
         // A Properties field typed and committed with Enter, its section opened when closed.
         const enter = async (control, value) => {
             await b.reveal(control);
@@ -494,6 +502,7 @@ try {
             stage = 'frame-resize';
             await openProperties();
             await selectObject(b, 'lead');
+            await sameDimension(fieldControl('placement.width'), fieldControl('frame.width'));
             await fill(fieldControl('frame.width'), '3.5in');
             await b.wait(
                 async () =>
@@ -502,6 +511,42 @@ try {
             );
             await closeSurface();
             await ready();
+            await undoExact(original.source);
+            stage = 'frame-toolbar-width';
+            await openProperties();
+            await selectObject(b, 'lead');
+            await sameDimension(fieldControl('placement.width'), fieldControl('frame.width'));
+            await enter(fieldControl('placement.width'), '3.25in');
+            await b.wait(
+                async () =>
+                    (await state()).projection ===
+                    composedSource.replace('width: 3in', 'width: 3.25in'),
+            );
+            await ready();
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${jsFieldControl('frame.width')})?.value==='3.25in'`,
+                ),
+            );
+            await closeSurface();
+            await undoExact(original.source);
+            stage = 'frame-toolbar-columns';
+            await openProperties();
+            await selectObject(b, 'lead');
+            await sameDimension(fieldControl('placement.columns'), fieldControl('frame.columns'));
+            await enter(fieldControl('placement.columns'), '2');
+            await b.wait(
+                async () =>
+                    (await state()).projection ===
+                    composedSource.replace('frame(lead,', 'frame(lead,columns:2,'),
+            );
+            await ready();
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${jsFieldControl('frame.columns')})?.value==='2'`,
+                ),
+            );
+            await closeSurface();
             await undoExact(original.source);
             // Duplicate threads a copy after the frame, which takes the next free name.
             stage = 'frame-duplicate';
@@ -646,7 +691,17 @@ try {
             );
             assert.equal((await state()).cursor, complete.cursor + 1);
             const blockedProof = await state();
+            // The first Export brings its own rules before showing any controls.
+            const exportLayout = () =>
+                b.evaluate(
+                    `getComputedStyle(document.querySelector(${jsHook('export.controls')})).display`,
+                );
+            assert.notEqual(await exportLayout(), 'grid');
             await openExport();
+            await b.wait(() =>
+                b.evaluate(`document.querySelector(${jsHook('export.dialog')}).open`),
+            );
+            assert.equal(await exportLayout(), 'grid');
             await click(hook('export.preflight'));
             await b.wait(() =>
                 b.evaluate(
@@ -715,8 +770,29 @@ try {
                 b.evaluate(
                     `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),d=f.contentDocument,said=document.querySelector(${jsHook('canvas.error')});if(said&&!window.canvasSaid){window.canvasSaid=[];new MutationObserver(()=>{canvasSaid.push({ms:performance.now(),text:said.textContent});if(canvasSaid.length>20)canvasSaid.shift();}).observe(said,{childList:true,characterData:true,subtree:true});}const g=d.querySelector('[data-publishing-frame="lead"]'),e=g.querySelector(${JSON.stringify(resize ? '[data-publishing-resize]' : 'rect')}),svg=g.ownerSVGElement;${observeFrame};e.scrollIntoView({block:'center'});const x=Number(e.getAttribute('x'))+(${resize}?.05:.5),y=Number(e.getAttribute('y'))+(${resize}?.05:.5),m=svg.getScreenCTM(),r=f.getBoundingClientRect(),point=(x,y)=>{const p=svg.createSVGPoint();p.x=x;p.y=y;const q=p.matrixTransform(m);return{x:r.x+q.x,y:r.y+q.y};};return{start:point(x,y),end:point(x+.25,y+.25)};})()`,
                 );
+            await openProperties();
+            const checkPlacement = async (toolbar, panel, value) => {
+                await b.wait(() =>
+                    b.evaluate(
+                        `document.querySelector(${JSON.stringify(toolbar)})?.value===${JSON.stringify(value)}`,
+                    ),
+                );
+                await sameDimension(toolbar, panel);
+                assert.equal((await state()).projection, composedSource);
+            };
             let gesture = await framePoint();
-            await b.drag(gesture.start, gesture.end);
+            await b.hold(gesture.start);
+            await b.holdMove(gesture.end);
+            await checkPlacement(fieldControl('placement.x'), fieldControl('frame.x'), '1.25in');
+            await b.key('Escape');
+            await b.release(gesture.end);
+            await checkPlacement(fieldControl('placement.x'), fieldControl('frame.x'), '1in');
+            await canvasReady();
+            gesture = await framePoint();
+            await b.hold(gesture.start);
+            await b.holdMove(gesture.end);
+            await checkPlacement(fieldControl('placement.y'), fieldControl('frame.y'), '1.25in');
+            await b.release(gesture.end);
             await b.wait(
                 async () =>
                     (await state()).projection ===
@@ -750,7 +826,14 @@ try {
             await canvasReady();
             stage = 'canvas-frame-resize';
             gesture = await framePoint(true);
-            await b.drag(gesture.start, gesture.end);
+            await b.hold(gesture.start);
+            await b.holdMove(gesture.end);
+            await checkPlacement(
+                fieldControl('placement.width'),
+                fieldControl('frame.width'),
+                '3.25in',
+            );
+            await b.release(gesture.end);
             await b.wait(
                 async () =>
                     (await state()).projection ===
@@ -825,11 +908,13 @@ try {
             await canvasReady();
             // Once the query ends the same graph is current again and takes the press: the frame
             // is selected and focused, nothing moved, and nothing is reported.
-            await b.wait(() =>
-                b.evaluate(
-                    `(()=>{const g=${lead};return !g.hasAttribute('aria-busy')&&g.getAttribute('aria-pressed')==='true'&&g.ownerDocument.activeElement===g})()`,
-                ),
-            );
+            const focusedLead = () =>
+                b.wait(() =>
+                    b.evaluate(
+                        `(()=>{const g=${lead};return !!g&&!g.hasAttribute('aria-busy')&&g.getAttribute('aria-pressed')==='true'&&g.ownerDocument.activeElement===g})()`,
+                    ),
+                );
+            await focusedLead();
             assert.equal(
                 await b.evaluate(`document.querySelector(${jsHook('canvas.error')}).textContent`),
                 '',
@@ -865,6 +950,9 @@ try {
             const nudgeUndone = async (work) => {
                 const point = await framePoint();
                 await b.click(point.start.x, point.start.y);
+                // The preceding Undo can still be installing its graph. Start the
+                // setup nudge once that graph has taken this press and focused the frame.
+                await focusedLead();
                 await b.key('ArrowRight');
                 await b.wait(async () => (await state()).cursor === complete.cursor + 1);
                 await ready();
@@ -1170,6 +1258,17 @@ try {
                         `(()=>{const q=h=>document.querySelector(h);return !q(${jsHook('export.problems')}).hidden&&q(${jsHook('export.problems')}).textContent.includes('This document has 2 problems.')&&document.activeElement===q(${jsHook('export.show-problems')});})()`,
                     );
                 await openExport();
+                await click(hook('export.pdf-proof'));
+                await b.wait(asks);
+                // Closing cancels the proposed export, even when the same file is reopened.
+                await click(hook('export.close'));
+                await openExport();
+                await b.wait(() =>
+                    b.evaluate(`document.querySelector(${jsHook('export.dialog')}).open`),
+                );
+                assert(
+                    await b.evaluate(`document.querySelector(${jsHook('export.problems')}).hidden`),
+                );
                 await click(hook('export.pdf-proof'));
                 await b.wait(asks);
                 await click(hook('export.show-problems'));
@@ -1963,6 +2062,7 @@ try {
             // Undo step.
             await selectObject(b, rectangle, { x: 0.04, y: 0.08 });
             const beforeNoop = await state();
+            await sameDimension(fieldControl('placement.x'), fieldControl('graphic.x'));
             await enter(fieldControl('graphic.x'), '54pt');
             await b.wait(
                 async () => BigInt((await state()).highWater) > BigInt(beforeNoop.highWater),
@@ -2062,12 +2162,21 @@ try {
             assert.deepEqual(pixel, { width: 8, height: 6, pixel: [60, 40, 90, 255] });
             stage = 'image-fit-and-size';
             // The image has no id: the canvas names it `#N`, as read now.
-            const imageKey = async () => (await keysOf('Image'))[0];
+            const imageKey = async () => {
+                // A current page can precede its Select overlay after Undo.
+                let images;
+                await b.wait(async () => {
+                    images = await keysOf('Image');
+                    return images.length === 1;
+                });
+                return images[0];
+            };
             await click(hook('tool.select'));
             await selectObject(b, await imageKey());
             // Fitting is a group's: a new group wraps the image, its box the rectangle the image
             // fills, so nothing moves. The image stays selected, as `#N+1`.
-            await chooseFromMenu(b, fieldControl('image.fit'), 'cover');
+            await sameDimension(fieldControl('placement.fit'), fieldControl('image.fit'));
+            await chooseFromMenu(b, fieldControl('placement.fit'), 'cover');
             await b.wait(async () => (await state()).cursor === 2);
             await b.wait(async () =>
                 b.evaluate(
@@ -2090,6 +2199,7 @@ try {
             // Its width written again in another unit changes nothing and takes no Undo step.
             await selectObject(b, await imageKey());
             const beforeImageNoop = await state();
+            await sameDimension(fieldControl('placement.width'), fieldControl('image.width'));
             await enter(fieldControl('image.width'), '288pt');
             await b.wait(
                 async () => BigInt((await state()).highWater) > BigInt(beforeImageNoop.highWater),
@@ -2111,6 +2221,27 @@ try {
             assert.doesNotMatch(tall, /width:/);
             await closeSurface();
             await ready();
+            await undoExact(imageCovered.source);
+            stage = 'image-toolbar-replace';
+            await selectObject(b, await imageKey());
+            await sameDimension(fieldControl('placement.fit'), fieldControl('image.fit'));
+            const river = path.resolve('examples/resources/river.png');
+            const riverBytes = await fs.readFile(river);
+            const digestOf = (bytes) => createHash('sha256').update(bytes).digest('hex');
+            const replaced = imageCovered.projection.replaceAll(
+                digestOf(png),
+                digestOf(riverBytes),
+            );
+            assert.notEqual(replaced, imageCovered.projection);
+            await b.files(hook('placement.replace-file'), [river]);
+            await b.wait(async () => (await state()).projection === replaced);
+            await ready();
+            assert.equal((await state()).cursor, 3);
+            assert.equal(
+                (await imageFacts())[0].href,
+                'data:image/png;base64,' + riverBytes.toString('base64'),
+            );
+            await closeSurface();
             await undoExact(imageCovered.source);
             stage = 'image-delete';
             await selectObject(b, await imageKey());
@@ -2213,8 +2344,33 @@ try {
             );
             const oldGeometry = 'x: 72pt, y: 144pt, width: 288pt';
             assert(imageCreated.projection.includes(oldGeometry));
+            // The ink and the handles move together before release, with no edit yet.
+            const dragPainted = async (id, selector, gesture, dimension, cancel = false) => {
+                const measure = () =>
+                    b.evaluate(
+                        `(()=>{const d=document.querySelector(${jsHook('preview.frame')}).contentDocument,g=d.querySelector('[data-publishing-object="'+${JSON.stringify(id)}+'"]'),ink=g.ownerSVGElement.querySelector(${JSON.stringify(selector)}),box=g.querySelector('rect'),n=e=>e.getBoundingClientRect()[${JSON.stringify(dimension)}];return [n(ink),n(box)]})()`,
+                    );
+                const before = await measure();
+                await b.hold(gesture.start);
+                await b.holdMove(gesture.end);
+                await b.wait(async () => Math.abs((await measure())[1] - before[1]) > 5);
+                const after = await measure();
+                assert(
+                    Math.abs(after[0] - before[0] - (after[1] - before[1])) < 1,
+                    JSON.stringify({ stage, dimension, before, after }),
+                );
+                assert.equal((await state()).projection, imageCreated.projection);
+                if (cancel) await b.key('Escape');
+                await b.release(gesture.end);
+                if (cancel) {
+                    await b.wait(async () =>
+                        (await measure()).every((v, i) => Math.abs(v - before[i]) < 0.1),
+                    );
+                    assert.equal((await state()).projection, imageCreated.projection);
+                }
+            };
             let objectGesture = await objectPoint(photo);
-            await b.drag(objectGesture.start, objectGesture.end);
+            await dragPainted(photo, 'svg[data-image]', objectGesture, 'x');
             await b.wait(
                 async () =>
                     (await state()).projection ===
@@ -2229,7 +2385,7 @@ try {
             await undoExact(imageCreated.source, true);
             await objectReady(true);
             objectGesture = await objectPoint(photo, true);
-            await b.drag(objectGesture.start, objectGesture.end);
+            await dragPainted(photo, 'svg[data-image]', objectGesture, 'width');
             await b.wait(
                 async () =>
                     (await state()).projection ===
@@ -2277,8 +2433,12 @@ try {
                 b.evaluate(
                     `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-object][aria-label^=${JSON.stringify(kind)}]').dataset.publishingObject`,
                 );
-            objectGesture = await objectPoint(await keyOf('rectangle'));
-            await b.drag(objectGesture.start, objectGesture.end);
+            const panelKey = await keyOf('rectangle');
+            objectGesture = await objectPoint(panelKey, true);
+            await dragPainted(panelKey, 'path[data-graphic]', objectGesture, 'width', true);
+            await objectReady();
+            objectGesture = await objectPoint(panelKey);
+            await dragPainted(panelKey, 'path[data-graphic]', objectGesture, 'x');
             await b.wait(
                 async () =>
                     (await state()).projection ===

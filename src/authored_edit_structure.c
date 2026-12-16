@@ -324,7 +324,8 @@ static litryn_result trivia_source_range(const litryn_authored_text_edit_request
             return LITRYN_OK;
         }
         bool found;
-        size_t start = 0, end = 0;
+        size_t start = 0;
+        size_t end = 0;
         litryn_result status = comment_at(request, next, &found, &start, &end, measurement);
         if (status != LITRYN_OK)
         {
@@ -370,7 +371,8 @@ static litryn_result newlines_upto(const litryn_authored_text_edit_request *requ
         if (byte != ' ' && byte != '\t' && byte != '\r' && byte != '\n')
         {
             bool found;
-            size_t start = 0, end = 0;
+            size_t start = 0;
+            size_t end = 0;
             status = comment_at(request, before ? position - 1 : position, &found, &start, &end,
                                 measurement);
             if (status != LITRYN_OK)
@@ -737,7 +739,8 @@ static litryn_result comment_follows(const litryn_authored_text_edit_request *re
                                      litryn_authored_edit_measurement *measurement)
 {
     bool found;
-    size_t start = 0, stop = 0;
+    size_t start = 0;
+    size_t stop = 0;
     const litryn_result status = comment_at(request, end, &found, &start, &stop, measurement);
     if (status == LITRYN_OK && found && start == end)
     {
@@ -1640,7 +1643,8 @@ static litryn_result line_ending_before(const litryn_authored_text_edit_request 
                                         size_t floor, size_t *at,
                                         litryn_authored_edit_measurement *work)
 {
-    unsigned char last = 0, before = 0;
+    unsigned char last = 0;
+    unsigned char before = 0;
     litryn_result r = *at > floor
                           ? litryn_edit_source_byte(request->source, request->expected_revision,
                                                     *at - 1, &last, work)
@@ -1688,7 +1692,8 @@ static litryn_result correction_opaque(const litryn_authored_text_edit_request *
             status = litryn_authored_result_construct(request->result, child, &construct);
             ++work->authored_records_inspected;
         }
-        opaque = held.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION && construct.complete;
+        opaque = status == LITRYN_OK && held.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION &&
+                 construct.complete;
     }
     *out = status == LITRYN_OK && opaque;
     return status;

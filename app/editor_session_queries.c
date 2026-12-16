@@ -441,7 +441,8 @@ static litryn_result effective_json(litryn_editor_session *s, litryn_live_edit_t
     {
         return r == LITRYN_OK ? json_put(out, cap, ",\"effective\":null") : r;
     }
-    r = json_put(out, cap, ",\"effective\":{\"font-family\":\"");
+    r = json_put(out, cap, ",\"boxPainted\":%s,\"effective\":{\"font-family\":\"",
+                 v.box_painted ? "true" : "false");
     for (size_t i = 0; r == LITRYN_OK && i < v.font_family_length; ++i)
     {
         const unsigned char c = v.font_family[i];

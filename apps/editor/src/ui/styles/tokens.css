@@ -101,7 +101,19 @@
     /* the context toolbar's controls shown only in a wide window */
     --toolbar-wide: none;
     /* the workspace's columns: the tool rail, the left panel and the right column */
+    --split: 45%;
+    --source-min: 260px;
+    --document-min: 300px;
     --col-rail: 40px;
+    --tools-wrapped: 72px;
+    --panel-top: 82px;
+    --panel-bottom: 26px;
+    --panel-left: 44px;
+    --thumbnail-width: 64px;
+    --thumbnail-height: 90px;
+    --export-width: 580px;
+    --dialog-max: 500px;
+    --diagnostic-offset: 3px;
     /* The side columns grow with the window, between their narrowest and their widest, so that
      * the canvas keeps its share: at least 900 by 760 at 1440 by 1000, 760 by 640 at 1280 by
      * 800 and 600 by 500 at 900 by 700, where Pages stands aside (the workspace journey). */
@@ -116,6 +128,7 @@
     --tree-indent: 14px;
     --toast-max: 420px;
     --line-width: 1px;
+    --focus-width: 2px;
     --r-1: 3px;
     --r-2: 4px;
     --r-3: 6px;

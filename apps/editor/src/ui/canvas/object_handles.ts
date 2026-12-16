@@ -2,8 +2,15 @@
 // keys, a corner to resize it, and on a text frame the outlet that draws its next threaded frame.
 // The canvas contributes only exact displacements; the session's checked command owns the source.
 import { resizeBox, type BoxDrag } from '../../edits/box_resize';
+import { previewPlacement } from './placement_preview';
 import { pageGrips } from './box_grips';
-import { matrixAttribute, objectKey, paintedSource, worldOf } from '../../edits/geometry';
+import {
+    matrixAttribute,
+    objectKey,
+    ordinalShape,
+    paintedSource,
+    worldOf,
+} from '../../edits/geometry';
 import {
     gestureRelationships,
     objectChange,
@@ -30,7 +37,13 @@ export interface Handles {
     choose(object: CanvasObject): void;
     /** Sends the change moving or resizing an object, or asks first when it would replace a
      * relationship. */
-    publish(object: CanvasObject, dx: number, dy: number, resize: boolean, box?: BoxDrag): void;
+    publish(
+        object: CanvasObject,
+        dx: number,
+        dy: number,
+        resize: boolean,
+        box?: BoxDrag,
+    ): Promise<void> | undefined;
 }
 export type Box = { x: number; y: number; width: number; height: number; shift: number[] };
 
@@ -61,7 +74,45 @@ export function installHandles(inst: Installation, gestures: Gestures) {
         publish: (object, dx, dy, resize, box) => publish(handles, object, dx, dy, resize, box),
     };
     for (const object of objects) objectHandle(handles, object);
-    return handles.groups;
+    return { groups: handles.groups, takeNudge: () => takeNudge(handles, objects) };
+}
+
+// Never send a change from the retired handle. Only a fresh, still focused handle
+// of the same selection and source can take this key, after installation restores focus.
+function takeNudge(h: Handles, objects: CanvasObject[]) {
+    const { gestures, inst } = h;
+    const key = gestures.nudge;
+    if (!key) return;
+    queueMicrotask(() => {
+        // A second installation may already be replacing this one (for example,
+        // new in-text handles). Leave the key for that installation.
+        if (gestures.nudge !== key || inst.signal.aborted || !inst.kept()) return;
+        delete gestures.nudge;
+        const { context } = inst;
+        if (
+            context.graph.outcome !== 0 ||
+            key.document !== context.document ||
+            key.revision !== context.revision ||
+            key.publication !== context.key ||
+            key.owners !== ordinalShape(context.graph) ||
+            key.target !== context.selected ||
+            key.target !== gestures.selected ||
+            gestures.waiting ||
+            gestures.drag
+        )
+            return;
+        const layer = h.groups.get(key.target);
+        const host = context.root.defaultView?.frameElement;
+        if (
+            !layer ||
+            context.root.activeElement !== layer ||
+            !host ||
+            host.ownerDocument.activeElement !== host
+        )
+            return;
+        const object = objects.find((o) => objectKey(o) === key.target);
+        if (object) h.publish(object, key.dx, key.dy, key.resize);
+    });
 }
 
 function choose(h: Handles, object: CanvasObject) {
@@ -105,7 +156,7 @@ function publish(
         inst.report('');
 
         if (bound.length && ports.relationship) ports.relationship(bound, intention, context);
-        else void ports.change(intention, context);
+        else return ports.change(intention, context);
     } catch (error) {
         inst.report(shown(error));
     }
@@ -157,7 +208,6 @@ function objectHandle(h: Handles, object: CanvasObject) {
     if (key === h.gestures.selected) h.turn = mount();
     const current = () => (key === h.gestures.selected ? h.turn : null);
     const sides = () => (key === h.gestures.selected ? h.sides : null);
-    const draw = resetTurn(layer, world, place, current, sides);
     bindObject(h, {
         object,
         page,
@@ -165,7 +215,8 @@ function objectHandle(h: Handles, object: CanvasObject) {
         rect,
         handle,
         world,
-        draw,
+        draw: resetTurn(layer, world, place, current, sides),
+        preview: previewPlacement(inst, object),
         get turn() {
             return current();
         },

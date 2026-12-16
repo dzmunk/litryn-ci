@@ -153,48 +153,65 @@ function countText(view: EditorView, found: ReturnType<typeof scan>) {
     );
 }
 
-function bind(view: EditorView, parts: Parts, dom: HTMLElement) {
-    const query = (change: Partial<{ caseSensitive: boolean; wholeWord: boolean }> = {}) => {
-        const previous = getSearchQuery(view.state);
-        const next = new SearchQuery({
-            search: parts.input.value,
-            replace: parts.replacement.value,
-            caseSensitive: previous.caseSensitive,
-            wholeWord: previous.wholeWord,
-            literal: true,
-            ...change,
-        });
-        view.dispatch({ effects: setSearchQuery.of(next) });
+export type FindAction = (step: -1 | 0 | 1, replace?: 'one' | 'all') => void;
+
+/** The bar's query as its controls hold it. */
+export const findQuery = (parts: Parts) => ({
+    search: parts.input.value,
+    replace: parts.replacement.value,
+    caseSensitive: parts.matchCase.getAttribute('aria-pressed') === 'true',
+    wholeWord: parts.wholeWord.getAttribute('aria-pressed') === 'true',
+});
+
+/** The controls' clicks and the fields' keys: Enter the next match, Shift+Enter the previous,
+ * Enter in the Replace field Replace, Escape closes. */
+export function bindFind(
+    parts: Parts,
+    root: HTMLElement,
+    run: FindAction,
+    changed: () => void,
+    close: () => void,
+) {
+    const toggle = (option: HTMLButtonElement) => {
+        option.setAttribute('aria-pressed', String(option.getAttribute('aria-pressed') !== 'true'));
+        changed();
     };
-    parts.input.addEventListener('input', () => query());
-    parts.replacement.addEventListener('input', () => query());
-    parts.matchCase.addEventListener('click', () =>
-        query({ caseSensitive: !getSearchQuery(view.state).caseSensitive }),
-    );
-    parts.wholeWord.addEventListener('click', () =>
-        query({ wholeWord: !getSearchQuery(view.state).wholeWord }),
-    );
-    parts.next.addEventListener('click', () => findNext(view));
-    parts.previous.addEventListener('click', () => findPrevious(view));
-    parts.replace.addEventListener('click', () => replaceNext(view));
-    parts.all.addEventListener('click', () => replaceAll(view));
-    const close = () => {
-        closeSearchPanel(view);
-        view.focus();
-    };
+    parts.input.addEventListener('input', changed);
+    parts.matchCase.addEventListener('click', () => toggle(parts.matchCase));
+    parts.wholeWord.addEventListener('click', () => toggle(parts.wholeWord));
+    parts.next.addEventListener('click', () => run(1));
+    parts.previous.addEventListener('click', () => run(-1));
+    parts.replace.addEventListener('click', () => run(0, 'one'));
+    parts.all.addEventListener('click', () => run(0, 'all'));
     parts.close.addEventListener('click', close);
-    dom.addEventListener('keydown', (event) => keys(event, view, parts, close));
+    root.addEventListener('keydown', (event) => {
+        if (event.isComposing) return;
+        const inField = event.target === parts.input || event.target === parts.replacement;
+        if (event.key !== 'Escape' && !(event.key === 'Enter' && inField)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === 'Escape') close();
+        else if (event.target === parts.replacement) run(0, 'one');
+        else run(event.shiftKey ? -1 : 1);
+    });
 }
 
-function keys(event: KeyboardEvent, view: EditorView, parts: Parts, close: () => void) {
-    if (event.isComposing) return;
-    const inField = event.target === parts.input || event.target === parts.replacement;
-    if (event.key !== 'Escape' && !(event.key === 'Enter' && inField)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.key === 'Escape') close();
-    else if (event.target === parts.replacement) replaceNext(view);
-    else (event.shiftKey ? findPrevious : findNext)(view);
+function bind(view: EditorView, parts: Parts, dom: HTMLElement) {
+    const changed = () => {
+        const next = new SearchQuery({ ...findQuery(parts), literal: true });
+        view.dispatch({ effects: setSearchQuery.of(next) });
+    };
+    const run: FindAction = (step, replace) => {
+        if (replace === 'one') replaceNext(view);
+        else if (replace === 'all') replaceAll(view);
+        else if (step === -1) findPrevious(view);
+        else findNext(view);
+    };
+    parts.replacement.addEventListener('input', changed);
+    bindFind(parts, dom, run, changed, () => {
+        closeSearchPanel(view);
+        view.focus();
+    });
 }
 
 /** CodeMirror's search panel for the source pane. */
@@ -230,6 +247,9 @@ export function findBar(view: EditorView): Panel {
         mount() {
             parts.input.focus();
             parts.input.select();
+        },
+        destroy() {
+            replaceRows.delete(view);
         },
         update(update: ViewUpdate) {
             const changed = update.transactions.some((t) =>

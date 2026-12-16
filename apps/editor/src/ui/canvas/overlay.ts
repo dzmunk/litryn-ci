@@ -2,6 +2,7 @@
 // publication's pages for the active tool (handles, guides, a drawing surface or the Crop tool),
 // and the gesture under way. It owns nothing else: the native graph stays read-only, and the
 // session's checked command owns all source and history work.
+import './tools.css';
 import { ordinalKey, ordinalShape, treeShape } from '../../edits/geometry';
 import { say } from '../../messages/say';
 import { loadPart } from '../../state/code_parts';
@@ -53,6 +54,7 @@ class CanvasOverlay {
     /** The tool of the controls drawn, or kept for a refresh. */
     private tool = 'select';
     private standingIn = false;
+    private takeNudge?: () => void;
 
     constructor(private readonly ports: CanvasPorts) {
         this.gestures = {
@@ -77,6 +79,7 @@ class CanvasOverlay {
         mode?: Pick<CanvasContext, 'tool' | 'guidesOnly'>,
     ) {
         if (context || mode) this.tool = toolOf(context ?? mode!);
+        if (this.tool !== 'select' || (!context && !keepPaint)) delete this.gestures.nudge;
         if (this.tool !== 'select') delete this.gestures.focusFree;
         if (!context) return this.retire(keepPaint, mode);
         // A preview retired and installed again under the same publication may have dropped
@@ -254,12 +257,14 @@ class CanvasOverlay {
 
     private select(inst: Installation, tool: typeof import('./object_handles')) {
         const { context } = inst;
-        const groups = tool.installHandles(inst, this.gestures);
-        if (!groups) {
+        const handles = tool.installHandles(inst, this.gestures);
+        if (!handles) {
             this.clear();
             inst.report(say('editor.still-updating'));
             return;
         }
+        const { groups, takeNudge } = handles;
+        this.takeNudge = takeNudge;
         installFreeHandles(inst, this.gestures);
         installInTextHandles(inst);
         inchRulers(inst);
@@ -311,6 +316,7 @@ class CanvasOverlay {
         this.layers = [];
         gestures.starts = new Map();
         this.standingIn = false;
+        delete this.takeNudge;
         this.installed = null;
     }
 
@@ -330,6 +336,7 @@ class CanvasOverlay {
     // once it is still current after the sync that made it so (a fresh installation, or the same
     // one current again after a query ended).
     private take(context: CanvasContext) {
+        this.takeNudge?.();
         const press = this.gestures.waiting;
         if (press?.kind !== 'object') return;
         queueMicrotask(() => {

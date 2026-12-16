@@ -5,6 +5,7 @@
 // either. A verb keeps the keyboard where the text is, so the selection it acts
 // on stays.
 import './action_bar.css';
+import { loadPart } from '../../state/code_parts';
 import type { Subject } from '../../state/slices';
 import { selectedResolution, showResolution } from '../image_resolution';
 import { make } from '../kit/dom';
@@ -69,6 +70,38 @@ function objectTools(ui: UiContext) {
     };
 }
 
+// Load only once a selection needs object fields. The component reads the current
+// selection on mount, including any preview that began while its code loaded.
+function geometry(ui: UiContext, before: HTMLElement) {
+    const active = new Map<string, ActionBarComponent | null>();
+    let disposed = false;
+    const stop = ui.store.watch(
+        (s) => s.selection.subject.kind,
+        (kind) => {
+            if ((kind !== 'object' && kind !== 'in-text') || active.has(kind)) return;
+            active.set(kind, null);
+            const load =
+                kind === 'object'
+                    ? loadPart(() => import('./page_toolbar')).then((p) => p.pageToolbar)
+                    : loadPart(() => import('./in_text_toolbar')).then((p) => p.inTextToolbar);
+            void load.then(
+                (build) => {
+                    if (disposed) return;
+                    const component = build(ui);
+                    active.set(kind, component);
+                    before.before(component.root);
+                },
+                () => active.delete(kind),
+            );
+        },
+    );
+    return () => {
+        disposed = true;
+        stop();
+        for (const component of active.values()) component?.destroy();
+    };
+}
+
 export function createActionBar(ui: UiContext): ActionBarComponent {
     const root = make('div', 'action-bar');
     root.setAttribute('role', 'toolbar');
@@ -112,7 +145,7 @@ export function createActionBar(ui: UiContext): ActionBarComponent {
         ),
         ui.store.watch((s) => s.selection.subject, showKind),
         objects.watch(),
-        // Float follows the subject and the objects read for it.
+        geometry(ui, objects.root),
         ui.store.watch(
             (s) => [s.selection.subject, s.model.textObjects] as const,
             () => showVerb(ui, 'object.float-in-text', float, ui.store.get()),

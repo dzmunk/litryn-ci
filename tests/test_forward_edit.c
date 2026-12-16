@@ -730,6 +730,9 @@ static bool structure(const char *marked, const char *expected,
         position == envelope.start + envelope.length)
         r.selection.start_affinity = r.selection.end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
     litryn_authored_text_edit_plan *sentinel = (litryn_authored_text_edit_plan *)&r;
+    CHECK(litryn_authored_content_structure_plan_create(litryn_allocator_system(), &r, scope,
+                                                        action, NULL, &d, &cap,
+                                                        NULL) == LITRYN_ERROR_INVALID_ARGUMENT);
     litryn_authored_content_scope wrong = scope;
     wrong.content = leaf;
     CHECK(litryn_authored_content_structure_plan_create(litryn_allocator_system(), &r, wrong,
@@ -780,14 +783,39 @@ static bool structure(const char *marked, const char *expected,
         if (cap != LITRYN_AUTHORED_EDIT_CAPABLE)
             fprintf(stderr, "structural refusal %d: %s\n", cap, marked);
         CHECK(plan && d == LITRYN_AUTHORED_EDIT_PREPARED && cap == LITRYN_AUTHORED_EDIT_CAPABLE);
+        if (action == LITRYN_AUTHORED_CONTENT_BREAK && !selected_length && !scope.windowed)
+        {
+            /* The whole paragraph and the retry share one inspection allowance. */
+            litryn_authored_content_scope tight = scope;
+            CHECK(work.authored_records_inspected > 1);
+            tight.records = work.authored_records_inspected - 1;
+            litryn_authored_text_edit_plan *candidate = plan;
+            test_allocator_state counted = {0};
+            CHECK(litryn_authored_content_structure_plan_create(test_allocator_make(&counted), &r,
+                                                                tight, action, &candidate, &d, &cap,
+                                                                NULL) == LITRYN_ERROR_LIMIT &&
+                  candidate == plan && d == LITRYN_AUTHORED_EDIT_PREPARED &&
+                  cap == LITRYN_AUTHORED_EDIT_CAPABLE);
+            CHECK(!counted.live_count && !counted.metadata_error);
+        }
         for (size_t i = 1; i <= a.attempts; ++i)
         {
             test_allocator_state fail = {.fail_on_attempt = i};
             litryn_authored_text_edit_plan *candidate = plan;
+            const litryn_authored_edit_disposition before_d = d;
+            const litryn_authored_edit_capability before_cap = cap;
+            litryn_authored_edit_measurement failed_work = {.source_bytes_copied = SIZE_MAX,
+                                                            .authored_records_inspected = SIZE_MAX};
             CHECK(litryn_authored_content_structure_plan_create(
-                      test_allocator_make(&fail), &r, scope, action, &candidate, &d, &cap, NULL) ==
-                      LITRYN_ERROR_OUT_OF_MEMORY &&
+                      test_allocator_make(&fail), &r, scope, action, &candidate, &d, &cap,
+                      &failed_work) == LITRYN_ERROR_OUT_OF_MEMORY &&
                   candidate == plan);
+            if (action == LITRYN_AUTHORED_CONTENT_BREAK && !selected_length && !scope.windowed)
+            {
+                CHECK(d == before_d && cap == before_cap &&
+                      failed_work.source_bytes_copied == SIZE_MAX &&
+                      failed_work.authored_records_inspected == SIZE_MAX);
+            }
             CHECK(!fail.live_count && !fail.metadata_error);
             fail.fail_on_attempt = 0;
             CHECK(litryn_authored_content_structure_plan_create(test_allocator_make(&fail), &r,
@@ -986,6 +1014,10 @@ static bool structures(void)
 {
     for (unsigned mode = 0; mode < 3; ++mode)
     {
+        /* The full paragraph cannot project the reference. A second attempt at the
+         * text window still produces one plan and leaves every output alone on failure. */
+        CHECK(structure("\\identity{A|B\\ref(topic) C}", "\\identity{A\n\nB\\ref(topic) C}",
+                        LITRYN_AUTHORED_CONTENT_BREAK, LITRYN_AUTHORED_EDIT_LINE_LF, mode));
         CHECK(structure("\\identity{First para|graph.}", "\\identity{First para\n\ngraph.}",
                         LITRYN_AUTHORED_CONTENT_BREAK, LITRYN_AUTHORED_EDIT_LINE_LF, mode));
         CHECK(structure("\\identity{First para|graph.}", "\\identity{First para\r\n\r\ngraph.}",

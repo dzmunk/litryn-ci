@@ -75,6 +75,14 @@ export function toolbarOverflow(row: HTMLElement) {
     const root = make('div', 'toolbar-overflow');
     row.classList.add('toolbar-overflow__row');
     root.append(row, more, panel);
-    new ResizeObserver(fit).observe(root);
-    return root;
+    const observer = new ResizeObserver(fit);
+    observer.observe(root);
+    return {
+        root,
+        fit,
+        destroy() {
+            close();
+            observer.disconnect();
+        },
+    };
 }

@@ -3,6 +3,7 @@
 // and breaks, Composition's hyphenation limits and Paragraph box (fill, its stroke and its rules
 // above and below with their widths, corner, inset by side and width). Each is the Edit Style dialog's
 // field of the same name, with a provenance mark whose Reset removes what the paragraph writes.
+import { LENGTH_UNITS } from '../../edits/pages';
 import type { StyleField } from '../../edits/style_fields';
 import { checkField } from '../kit/check_field';
 import { compactField, textField } from '../kit/field';
@@ -34,6 +35,8 @@ const ICONS: Readonly<Record<string, string>> = {
     'space-before': 'spaceBefore',
     'space-after': 'spaceAfter',
 };
+
+const TEXT_UNITS = [...LENGTH_UNITS, 'em'];
 
 /** The lengths shown as numbers in a unit, with steppers; any length may still be typed. */
 const UNITS: Readonly<Record<string, { unit: string; step: number; placeholder?: string }>> = {
@@ -100,12 +103,22 @@ function control(spec: StyleField, commit: (value: string) => void) {
             placeholder: spec.placeholder,
             onCommit: commit,
         });
-    const length = UNITS[spec.name];
+    if (spec.kind === 'count')
+        return numberField({
+            label: spec.label,
+            test: 'paragraph.field',
+            count: { min: spec.min!, max: spec.max },
+            placeholder: spec.placeholder,
+            anyEntry: true,
+            onCommit: commit,
+        });
+    const length = UNITS[spec.name] ?? (spec.kind === 'length' ? { unit: 'pt', step: 1 } : null);
     if (length)
         return numberField({
             label: spec.label,
             test: 'paragraph.field',
             ...length,
+            units: TEXT_UNITS,
             namesUnit: true,
             anyEntry: true,
             onCommit: commit,

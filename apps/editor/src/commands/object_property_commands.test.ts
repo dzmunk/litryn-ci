@@ -25,6 +25,7 @@ function setup(refuse = false, fit?: { outcome: string; added: number }) {
         pending: [],
         busy: false,
         wantedRender: false,
+        renderSchedule: { pending: false },
         disconnected: false,
         waitSlot: async () => {},
         changePublishing: async (intent: unknown, document: string, revision: string) => {

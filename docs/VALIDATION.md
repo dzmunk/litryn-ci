@@ -614,7 +614,10 @@ session](#owned-desktop-session). Every compile is fresh: each lane configures n
 through ccache, whose directory `actions/cache` keeps per lane (Emscripten's through
 `EM_COMPILER_WRAPPER`); a run reads the caches of its own branch and of the mirror's default branch,
 `gate/main`, so agents' runs start from the last gate's. Shards are balanced by measured time,
-longest first: CTest's cost data from the last run, the journey list's `seconds`. A failed journey
+longest first, using CTest's cost data from the last run and the journey list's `seconds`.
+The edit sweep deals every example once into up to 16 batches, largest first and reversing
+direction after each round. When only some batches have costs, their measured total is
+shared equally for scheduling until the full batch timings are available. A failed journey
 runs once more at once: a pass then is a FLAKE, reported and not a failure; a second failure is
 counted. Every shard runs to its end, so a run counts every failure, and lanes never cancel one
 another; the journey lanes wait only for the assets they run against. Runners fetch only the pinned

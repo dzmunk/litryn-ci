@@ -3,7 +3,7 @@
 // checked command owns all source and history work.
 import type { CanvasFrame, CanvasObject } from '../../edits/object_change';
 import type { PublishingChange, PublishingState } from '../../protocol';
-import type { FreePreview } from '../../state/events';
+import type { FreePreview, PlacementPreview } from '../../state/events';
 import type { SvgFactory } from './svg';
 import type { BoxDrag, BoxGrip } from '../../edits/box_resize';
 import type { PagePress, TextEnd } from '../../core/visual_text_press';
@@ -55,6 +55,7 @@ export interface CanvasPorts {
      * before, as the handles of free ones are drawn by their commands. */
     readInText?: (painted: boolean, wanted?: boolean) => void;
     /** The transient displacement shown in Properties, never a command. */
+    previewPlacement?: (preview: PlacementPreview) => void;
     previewFree?: (preview: FreePreview) => void;
     /** Selects the object in text `story figure`, '' none. */
     selectInText?: (key: string) => void;
@@ -168,6 +169,18 @@ export type Carrier = {
 
 /** The gesture state the canvas's parts share across installations. */
 export interface Gestures {
+    /** One arrow pressed on the focused handle while a completing publication
+     * is already visible but its own graph is still being read. */
+    nudge?: {
+        target: string;
+        publication: string;
+        document: string;
+        revision: string;
+        owners: string;
+        dx: number;
+        dy: number;
+        resize: boolean;
+    };
     drag: Drag | null;
     crop: { pointer: number; x: number; y: number } | null;
     waiting: Press | null;

@@ -418,7 +418,8 @@ static litryn_result plan_formatted_break(litryn_allocator allocator, const brea
     }
     /* A span holding the seam is closed before the separator and reopened after it, with the
      * scopes inside it; the scopes outside it hold the separator, as without a span. */
-    size_t split = 0, openings = 0;
+    size_t split = 0;
+    size_t openings = 0;
     status =
         span_split(&association, &formatted, index, &split, &openings, NULL, &work, &capability);
     if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
@@ -584,7 +585,8 @@ static litryn_result inner_paragraph_edge(const litryn_authored_text_edit_reques
                                           litryn_authored_edit_measurement *work)
 {
     *out = SIZE_MAX;
-    size_t edge = at, lines = 0;
+    size_t edge = at;
+    size_t lines = 0;
     litryn_result status = LITRYN_OK;
     if (start)
     {
@@ -1155,7 +1157,8 @@ static bool syntax_paragraph_gap_supported(const litryn_syntax_tree *syntax, siz
 static bool comment_run(const unsigned char *gap, size_t base, size_t at, size_t end,
                         litryn_authored_plan_edit *edits, size_t *count)
 {
-    size_t first = SIZE_MAX, last = SIZE_MAX;
+    size_t first = SIZE_MAX;
+    size_t last = SIZE_MAX;
     for (size_t i = at; i < end; ++i)
     {
         const unsigned char b = gap[i];
@@ -1366,7 +1369,8 @@ static litryn_result join_keep(litryn_authored_plan_edit *edits, size_t *count, 
         {
             continue;
         }
-        const bool before = edit.start<start, after = edit_end> end;
+        const bool before = edit.start < start;
+        const bool after = edit_end > end;
         if (before && after)
         {
             if (*count == capacity)
@@ -1465,7 +1469,8 @@ static litryn_result join_same_span(const join_request *r, litryn_authored_profi
     }
     for (size_t k = 0; k < ends[0] - a.whole_origin.start; ++k)
     {
-        unsigned char left, right;
+        unsigned char left;
+        unsigned char right;
         status = litryn_edit_source_byte(r->source, r->expected_revision, a.whole_origin.start + k,
                                          &left, work);
         if (status == LITRYN_OK)
@@ -1491,11 +1496,14 @@ static litryn_result join_wrappers(const join_request *r,
                                    const litryn_authored_formatted_text sides[2], size_t *start,
                                    size_t *end, litryn_authored_edit_measurement *work)
 {
-    size_t left = sides[0].block.root_context, right = sides[1].block.root_context;
+    size_t left = sides[0].block.root_context;
+    size_t right = sides[1].block.root_context;
     for (;;)
     {
-        litryn_authored_profile_context a, b;
-        size_t i, j;
+        litryn_authored_profile_context a;
+        litryn_authored_profile_context b;
+        size_t i;
+        size_t j;
         litryn_result status = join_scope_at(sides[0].projection, left, *start, true, &i, &a, work);
         if (status == LITRYN_OK && i != SIZE_MAX)
         {
@@ -1567,7 +1575,8 @@ static litryn_result visible_join_plan(litryn_allocator allocator, const join_re
      * Enter split them (LANGUAGE §12: neither holds a blank line): `\\strong{a}⏎⏎\\strong{b}`
      * joins as `\\strong{ab}`, outermost first, while the kinds pair; spans while their headers
      * are the same bytes. */
-    size_t join_start = left_end, join_end = right_start;
+    size_t join_start = left_end;
+    size_t join_end = right_start;
     status = join_wrappers(r, sides, &join_start, &join_end, &work);
     if (status != LITRYN_OK)
     {
@@ -1763,7 +1772,8 @@ static litryn_result visible_join_plan(litryn_allocator allocator, const join_re
     /* A line ending past the blank line, between them and nothing else, is a space written as a
      * line ending, as Enter beside one leaves it (`for⏎each` → `for⏎⏎⏎each`): the last stays
      * with the right paragraph's run (`for⏎⏎⏎each` → `for⏎each`). */
-    size_t endings = 0, last = lines[1];
+    size_t endings = 0;
+    size_t last = lines[1];
     for (size_t at = lines[0]; status == LITRYN_OK && !left_spaced && at < lines[1]; ++at)
     {
         unsigned char byte;
@@ -2727,7 +2737,7 @@ litryn_result litryn_authored_content_structure_plan_create(
     litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
     litryn_authored_edit_capability *out_capability, litryn_authored_edit_measurement *out_work)
 {
-    if (!input || !out_capability)
+    if (!input || !out_plan || !out_disposition || !out_capability)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -2736,46 +2746,50 @@ litryn_result litryn_authored_content_structure_plan_create(
         return structure_plan(allocator, input, scope, action, false, out_plan, out_disposition,
                               out_capability, out_work);
     }
-    /* A failed attempt leaves the caller's plan as it was (the whole attempt's refusal cleared
-     * it). */
-    litryn_authored_text_edit_plan *const kept = out_plan ? *out_plan : NULL;
-    litryn_authored_edit_measurement whole = {0};
-    litryn_result status = structure_plan(allocator, input, scope, action, false, out_plan,
-                                          out_disposition, out_capability, &whole);
-    if (status != LITRYN_OK || *out_capability != LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE)
+    /* A paragraph holding an inline object (LANGUAGE §5) may need a window
+     * at the caret to read the object as one atom. Publish only the final
+     * attempt, after accounting for both, without reading the caller's outputs. */
+    litryn_authored_text_edit_plan *plan = NULL;
+    litryn_authored_edit_disposition disposition;
+    litryn_authored_edit_capability capability;
+    litryn_authored_edit_measurement work = {0};
+    litryn_result status = structure_plan(allocator, input, scope, action, false, &plan,
+                                          &disposition, &capability, &work);
+    if (status == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE)
     {
-        if (status == LITRYN_OK && out_work)
+        scope.windowed = true;
+        scope.window_start = scope.window_end = input->selection.start;
+        const litryn_authored_edit_measurement whole = work;
+        work = (litryn_authored_edit_measurement){0};
+        status = structure_plan(allocator, input, scope, action, true, &plan, &disposition,
+                                &capability, &work);
+        if (status == LITRYN_OK)
         {
-            *out_work = whole;
+            status = litryn_edit_include_edit_measurement(&work, whole);
+            if (status == LITRYN_OK && !work_within(&work, scope))
+            {
+                status = LITRYN_ERROR_LIMIT;
+            }
+            if (status != LITRYN_OK)
+            {
+                litryn_authored_text_edit_plan_destroy(plan);
+                return status;
+            }
+            if (plan)
+            {
+                litryn_authored_plan_draft_get(plan)->measurement = work;
+            }
         }
-        return status;
     }
-    /* A paragraph holding an inline object (LANGUAGE §5): its whole projection refuses, a
-     * window at the caret reads the object as one atom, kept whole on its side of the break. */
-    scope.windowed = true;
-    scope.window_start = scope.window_end = input->selection.start;
-    litryn_authored_edit_measurement windowed = {0};
-    status = structure_plan(allocator, input, scope, action, true, out_plan, out_disposition,
-                            out_capability, &windowed);
     if (status == LITRYN_OK)
     {
-        status = litryn_edit_include_edit_measurement(&windowed, whole);
-    }
-    if (status == LITRYN_OK && *out_plan)
-    {
-        litryn_authored_plan_draft_get(*out_plan)->measurement = windowed;
-    }
-    if (status == LITRYN_OK && out_work)
-    {
-        *out_work = windowed;
-    }
-    if (status != LITRYN_OK)
-    {
-        if (*out_plan != kept)
+        *out_plan = plan;
+        *out_disposition = disposition;
+        *out_capability = capability;
+        if (out_work)
         {
-            litryn_authored_text_edit_plan_destroy(*out_plan);
+            *out_work = work;
         }
-        *out_plan = kept;
     }
     return status;
 }
@@ -3234,7 +3248,8 @@ static litryn_result structure_plan(
                 size_t ending_length;
                 litryn_edit_single_line_ending_bytes(r->line_ending, &ending, &ending_length);
                 unsigned char bytes[sizeof(marker) + 8];
-                size_t n = 0, caret = 0;
+                size_t n = 0;
+                size_t caret = 0;
                 if (!at_start)
                 {
                     memcpy(bytes, ending, ending_length);

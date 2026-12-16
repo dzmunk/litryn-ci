@@ -57,6 +57,8 @@ export interface ParagraphFacts {
     /** What the paragraph resolves to where nothing round it writes a field, by name, as the
      * field spells it; shown muted in an empty field. */
     effective: Readonly<Record<string, string>>;
+    /** No switch where the box belongs to the table or the selection spans paragraphs. */
+    boxPainted: boolean | undefined;
     /** Why the fields cannot be written now, or ''. */
     blocked: string;
     /** The paragraph's settings break a rule; a field written or reset may repair them. */
@@ -148,6 +150,7 @@ function facts(state: EditorState, reading: ParagraphReading): ParagraphFacts {
         links: linksOf(state, texts),
         computed,
         effective: reading.effective,
+        boxPainted: reading.scopes[0]?.cell || s.paragraphs !== 1 ? undefined : reading.boxPainted,
         // A field acts on every paragraph selected; the style bar's actions on one alone.
         blocked: '',
         invalid: !!s.outcome,
@@ -173,6 +176,7 @@ export const sameText = (a: TextFacts, b: TextFacts) =>
         ? a.kind === b.kind && (a as { text: string }).text === (b as { text: string }).text
         : a.facts.key === b.facts.key &&
           a.facts.style === b.facts.style &&
+          a.facts.boxPainted === b.facts.boxPainted &&
           a.facts.list?.kind === b.facts.list?.kind &&
           a.facts.counted?.of === b.facts.counted?.of &&
           a.facts.counted?.number === b.facts.counted?.number &&

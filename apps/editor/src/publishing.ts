@@ -1,8 +1,7 @@
-import { convertOnPlace, imageData, replacementData } from './image_copies';
-import { trapFocus } from './ui/kit/dialog';
+import type { ExportDialog } from './root/export_dialog';
+import { convertOnPlace, imageData, replacementPlan } from './image_copies';
 import { pageList } from './ui/pages/page_list';
 import { pageThumbnails } from './ui/pages/page_thumbnails';
-import { embeddingOffers } from './ui/dialogs/embedding_licence';
 import { EditorView } from '@codemirror/view';
 import type { createLayersPanel } from './layers_panel';
 import { mountOutline } from './outline_mount';
@@ -10,7 +9,8 @@ import { restoredTarget, type Restored } from './edits/history_object';
 import { showAdded, showRestored, watchChoice } from './ui/canvas/show_object';
 import { listenToPageObjects } from './commands/page_objects';
 import { drawnFrame, objectByKey, followObject, type CanvasObject } from './edits/object_change';
-import { freePreviews, inTextOutline } from './ui/canvas/in_text_handles';
+import { objectPreviews } from './ui/canvas/placement_preview';
+import { inTextOutline } from './ui/canvas/in_text_handles';
 import { createCanvasOverlay, type CanvasContext, type CanvasTool } from './ui/canvas/overlay';
 import { $, attribute, hide } from './dom';
 import { whenShown } from './ui/kit/dom';
@@ -18,11 +18,9 @@ import { storyComposerControl } from './ui/properties/story_composer';
 import { sharedPanel } from './ui/properties/shared_values';
 import { clearDrafts, formFields } from './ui/kit/form_draft';
 import type { EditorPorts } from './editor_ports';
-import { loadProblemTexts, problemName } from './core/problem_names';
-import { problemItems } from './ui/dialogs/export_problems';
 import { objectSubject } from './core/selection';
 import { currentTextObjects } from './core/text_objects_reading';
-import type { PublishingState, PublishingChange, ProofRequest } from './protocol';
+import type { PublishingState, PublishingChange } from './protocol';
 import { onChange } from './state/store';
 import { inTextCommands } from './edits/in_text_commands';
 import type { PageAction } from './state/events';
@@ -36,7 +34,7 @@ import {
     treeShape,
 } from './edits/geometry';
 import { storyName } from './protocol';
-import { pageUnit, pageUnits, producerName } from './edits/pages';
+import { pageUnit, pageUnits } from './edits/pages';
 import { decorationsOf } from './edits/decorations';
 import { refusal, say, shown } from './messages/say';
 import { keepOptions, writeDisabled } from './ui/kit/steady';
@@ -201,12 +199,7 @@ export function createPublishing(
     document.addEventListener('pointerdown', userInteraction, true);
     document.addEventListener('keydown', userInteraction, true);
     let capacityKey = '';
-    let proofKey = '',
-        proofAttempt = 0,
-        proofBusy = false;
-    // The export a document with problems is waiting on, asked once (LANGUAGE "Problems and their
-    // stand-ins"): Show problems, the default, or Export anyway.
-    let asked: Exclude<ProofRequest, { kind: 'preflight' }> | null = null;
+    let output: ExportDialog | undefined;
     const text = (id: string, value: string) => {
         if ($(id).textContent !== value) $(id).textContent = value;
         // Show in Source reveals a refused frame's text only while the canvas line says so.
@@ -341,11 +334,7 @@ export function createPublishing(
             text('publishing-action-error', '');
             text('publishing-query-error', '');
             text('publishing-canvas-error', '');
-            proofAttempt++;
-            proofKey = '';
-            text('publishing-proof-error', '');
-            text('publishing-proof-result', '');
-            $('publishing-preflight-stories').replaceChildren();
+            output?.reset();
         }
         // The controls follow the graph of the current source: a read of it (a publication's, the
         // selection's typography once typing rests) leaves them as they are, so a click then is
@@ -367,25 +356,7 @@ export function createPublishing(
         );
         const full =
             ports.current?.compositionView === 'Publication' && !ports.current?.selectedStory;
-        const proofCurrent = `${sourceKey()}:${ports.current?.artifact?.publication ?? ''}`;
-        if (proofKey && proofKey !== proofCurrent) {
-            proofKey = '';
-            text('publishing-proof-result', say('publishing.preflight-stale'));
-            $('publishing-preflight-stories').replaceChildren();
-        }
-        // Not disabled while a publication is on its way to the page or the session reads: the
-        // proof waits for both. A graph this source refused takes them away.
-        writeDisabled(
-            $<HTMLFieldSetElement>('publishing-proof-controls'),
-            (key === sourceKey() && !!graph && graph.outcome !== 0) ||
-                !full ||
-                !ports.current?.authorized ||
-                proofBusy,
-        );
-        // The question an export of a document with problems asks lasts while they do.
-        if (!problemCount()) asked = null;
-        if ($('publishing-proof-problems').hidden !== !asked)
-            $('publishing-proof-problems').hidden = !asked;
+        output?.sync();
         $('publishing-tools').hidden = !full;
         // A tool pressed while typed input lands is refused and says why (setTool): disabled at
         // each key, the tools would be drawn again, and flicker, as the person types.
@@ -514,272 +485,6 @@ export function createPublishing(
             list.append(li);
         }
     }
-    const input = (key: string) => $<HTMLInputElement>(`publishing-${key}`);
-    // An output's refusal reason or PDF/X-4 warning in the export dialog: its name, and Show in
-    // source where it has a place (OUTPUT "PDF/X-4", LANGUAGE "Fonts").
-    const reasonRow = (
-        reason: { code: number; from: number | null; to: number | null },
-        detail: string,
-    ) => {
-        const row = document.createElement('li');
-        row.dataset.code = String(reason.code);
-        row.textContent = `${problemName({ code: reason.code })}${detail}. `;
-        const { from, to } = reason;
-        if (from !== null && to !== null) {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.textContent = 'Show in source';
-            button.addEventListener('click', () => {
-                if (
-                    proofKey !== `${sourceKey()}:${ports.current?.artifact?.publication ?? ''}` ||
-                    to > ports.view.state.doc.length
-                ) {
-                    text('publishing-proof-error', say('publishing.export-stale'));
-                    return;
-                }
-                ports.showSource(true);
-                ports.view.dispatch({
-                    selection: { anchor: from, head: to },
-                    effects: EditorView.scrollIntoView(from, { y: 'center', x: 'start' }),
-                });
-                ports.activePane = 'source';
-                ports.view.focus();
-            });
-            row.append(button);
-        }
-        return row;
-    };
-    // The errors Problems lists: a document with any is exported only when the user says so.
-    function errors() {
-        return (ports.current?.problems ?? []).filter((p) => p.code < 4000);
-    }
-    function problemCount() {
-        return errors().length;
-    }
-    function exportOrAsk(request: Exclude<ProofRequest, { kind: 'preflight' }>) {
-        const listed = errors(),
-            problems = listed.length;
-        if (!problems) return void proof(request);
-        asked = request;
-        text(
-            'publishing-proof-problems-text',
-            problems === 1
-                ? say('publishing.export-problem')
-                : say('publishing.export-problems', { count: problems }),
-        );
-        const key = sourceKey();
-        $('publishing-proof-problem-list').replaceChildren(
-            ...problemItems(listed, problemName, {
-                view: ports.view,
-                asked: () => sourceKey() === key,
-                show() {
-                    $<HTMLDialogElement>('export-dialog').close();
-                    ports.showSource(true);
-                    ports.activePane = 'source';
-                },
-            }),
-        );
-        sync();
-        $<HTMLButtonElement>('publishing-proof-show-problems').focus();
-    }
-    $('publishing-proof-show-problems').addEventListener('click', () => {
-        asked = null;
-        sync();
-        $<HTMLDialogElement>('export-dialog').close();
-        void ports.commands.run('view.workspace-review');
-    });
-    $('publishing-proof-anyway').addEventListener('click', () => {
-        const request = asked;
-        asked = null;
-        sync();
-        if (request) void proof({ ...request, problems: true });
-    });
-    async function proof(request: ProofRequest) {
-        if (proofBusy) return;
-        const mine = ++proofAttempt;
-        text('publishing-proof-error', '');
-        try {
-            // Output reads every page: pages left pending are completed first (PUBLISHING), and
-            // the proof waits, on the session's own transitions, for that publication to be shown
-            // with the session idle and its graph read, the reads its showing starts included:
-            // it never refuses for the completion it asked for. A change it did not make refuses.
-            await ports.completePages();
-            const completed = sourceKey();
-            for (let reads = 0, turns = 0; ; ) {
-                await ports.settled();
-                if (sourceKey() !== completed) throw changed();
-                if (pendingInput() || ++turns > 64) throw busy();
-                if (readingGraph) await readingGraph;
-                else if (key !== completed || readPublication !== publicationKey()) {
-                    if (++reads > 3) throw busy();
-                    await read();
-                } else if (idle()) break;
-            }
-        } catch (error) {
-            if (mine === proofAttempt) text('publishing-proof-error', shown(error));
-            return;
-        }
-        // Nothing awaited since the loop's last check: the proof is asked in the same turn.
-        if (mine !== proofAttempt) return;
-        const current = ports.current,
-            captured = sourceKey(),
-            activeGraph = graph,
-            publication = current?.artifact?.publication;
-        try {
-            if (
-                !current ||
-                !publication ||
-                !idle() ||
-                pendingInput() ||
-                !ports.upToDate() ||
-                key !== captured ||
-                !activeGraph ||
-                activeGraph.outcome !== 0
-            )
-                throw busy();
-            proofBusy = true;
-            sync();
-            const result = await ports.queryProof(
-                request,
-                current.document,
-                current.revision,
-                publication,
-            );
-            if (mine !== proofAttempt || captured !== sourceKey()) return;
-            if (
-                ports.current?.artifact?.publication !== publication ||
-                !ports.upToDate() ||
-                pendingInput()
-            )
-                throw refusal('publishing.export-changed');
-            proofKey = `${captured}:${publication}`;
-            const list = $('publishing-preflight-stories');
-            if (request.kind === 'preflight') {
-                const report = result.preflight!;
-                if (
-                    report.pages !== activeGraph.pages.length ||
-                    report.flags.length !==
-                        activeGraph.stories.length + activeGraph.instances.length
-                )
-                    throw refusal('publishing.export-changed');
-                list.replaceChildren();
-                text(
-                    'publishing-proof-result',
-                    report.pages
-                        ? say('publishing.preflight', {
-                              pages: report.pages,
-                              blocked: report.blocked,
-                          })
-                        : say('publishing.preflight-no-pages', { blocked: report.blocked }),
-                );
-                for (const [index, flags] of report.flags.entries()) {
-                    if (!flags) continue;
-                    const story = activeGraph.stories[index];
-                    const instance = activeGraph.instances[index - activeGraph.stories.length];
-                    const page = instance ? activeGraph.pages[instance.page] : null;
-                    const item = instance ? activeGraph.furniture[instance.item] : null;
-                    const row = document.createElement('li'),
-                        button = document.createElement('button');
-                    const reasons = [
-                        'overset',
-                        'unplaced',
-                        'overfull',
-                        'label or reference problem',
-                    ]
-                        .filter((_, bit) => flags & (1 << bit))
-                        .join(', ');
-                    row.textContent = `${story ? storyName(story.id) : `${producerName(graph!, page!.id)}/${item!.id}`}: ${reasons}. `;
-                    button.type = 'button';
-                    button.textContent = story
-                        ? `Select ${storyName(story.id)} controls`
-                        : `Select ${producerName(graph!, page!.id)} decorations`;
-                    button.addEventListener('click', () => {
-                        if (
-                            proofKey !==
-                                `${sourceKey()}:${ports.current?.artifact?.publication ?? ''}` ||
-                            !idle() ||
-                            pendingInput() ||
-                            !ports.upToDate()
-                        ) {
-                            text('publishing-proof-error', say('publishing.preflight-stale'));
-                            return;
-                        }
-                        if (story) {
-                            choice.value = story.id;
-                            if (graph?.outcome === 0) sync();
-                            void composer.request();
-                            choice.focus();
-                        } else {
-                            // Repeated text is its artwork's: the page's decorations show it.
-                            selectedPage = page!.id;
-                            openDecorations();
-                        }
-                    });
-                    row.append(button);
-                    list.append(row);
-                }
-            } else if (result.proofRefusal?.length) {
-                // What the output cannot take, each reason with its place (a face's licence too).
-                const refused = result.proofRefusal;
-                const kind = request.kind === 'pdfx' ? 'PDF/X-4' : request.kind.toUpperCase();
-                await loadProblemTexts().catch(() => undefined);
-                list.replaceChildren(...refused.map((reason) => reasonRow(reason, '')));
-                // A font whose licence forbids embedding: the person may hold one that allows it.
-                if (refused.some((reason) => reason.code === 3360))
-                    void embeddingOffers(
-                        { ...ports, confirm: (question) => confirm(question) },
-                        () => void proof(request),
-                        (message) => text('publishing-proof-error', message),
-                    ).then((rows) => list.append(...rows));
-                text(
-                    'publishing-proof-result',
-                    refused.length === 1
-                        ? say('publishing.proof-refused-one', { kind })
-                        : say('publishing.proof-refused', { kind, count: refused.length }),
-                );
-            } else {
-                const bytes = ports.bytes(result.proof!);
-                const prefix = new TextDecoder().decode(bytes.subarray(0, 8));
-                if (
-                    prefix !==
-                    (request.kind === 'pdf'
-                        ? '%PDF-1.7'
-                        : request.kind === 'pdfx'
-                          ? '%PDF-1.6'
-                          : '<svg xml')
-                )
-                    throw Error('Unexpected native proof format; no output downloaded.');
-                const stem = current.name.replace(/\.litryn$/, '');
-                const file =
-                    request.kind === 'svg'
-                        ? `${stem}-${request.page + 1}.svg`
-                        : request.kind === 'pdfx'
-                          ? `${stem}-x4.pdf`
-                          : `${stem}.pdf`;
-                ports.download(bytes, file);
-                list.replaceChildren();
-                // What PDF/X-4 wrote with a warning, which never refuses: each with its place.
-                const warned = (request.kind === 'pdfx' && result.pdfxWarnings) || [];
-                if (warned.length) await loadProblemTexts().catch(() => undefined);
-                for (const warning of warned)
-                    list.append(reasonRow(warning, ` (ICC version ${warning.version})`));
-                text(
-                    'publishing-proof-result',
-                    warned.length === 0
-                        ? say('publishing.exported', { file })
-                        : warned.length === 1
-                          ? say('publishing.exported-warning', { file })
-                          : say('publishing.exported-warnings', { file, count: warned.length }),
-                );
-            }
-        } catch (error) {
-            if (mine === proofAttempt && captured === sourceKey())
-                text('publishing-proof-error', shown(error));
-        } finally {
-            proofBusy = false;
-            sync();
-        }
-    }
     // A form's Apply ends its drafts: the next render writes what the publication then holds.
     document.addEventListener(
         'submit',
@@ -797,15 +502,6 @@ export function createPublishing(
         (s) => s.selection.subject,
         () => outline(ports.frame.contentDocument, ports.store.get()),
     );
-    $('publishing-preflight').addEventListener('click', () => void proof({ kind: 'preflight' }));
-    $('publishing-proof-pdf').addEventListener('click', () => exportOrAsk({ kind: 'pdf' }));
-    // PDF/X-4 for a press, dated now (OUTPUT "PDF/X-4"): a tool setting, not source.
-    $('publishing-proof-pdfx').addEventListener('click', () =>
-        exportOrAsk({ kind: 'pdfx', time: Math.floor(Date.now() / 1000) }),
-    );
-    $('publishing-proof-svg').addEventListener('click', () => {
-        exportOrAsk({ kind: 'svg', page: Number(input('proof-page').value) - 1 });
-    });
     function flowText() {
         const flow = ports.current?.flow;
         if (!flow) return '';
@@ -986,7 +682,7 @@ export function createPublishing(
     function canvasContext(): CanvasContext | null {
         const state = ports.current,
             held = canvasKey();
-        const root = ports.frame.contentDocument;
+        const root = readPublication === publicationKey() && ports.frame.contentDocument;
         if (!state || !held || !idle() || !graph || !root) return null;
         return {
             key: held,
@@ -1097,7 +793,7 @@ export function createPublishing(
         readInText: (painted, wanted) =>
             void ports.commands.run('object.read-in-text', wanted ? undefined : painted),
         deleteInText: (key) => void ports.commands.run('object.delete', key),
-        previewFree: freePreviews(ports.events),
+        ...objectPreviews(ports.events),
         selectInText: (key) => {
             openProperties();
             void ports.commands.run('object.select-in-text', key);
@@ -1172,8 +868,7 @@ export function createPublishing(
         sync();
         queueMicrotask(() => void read());
     }
-    // File › Document Settings: nothing is selected, on the canvas or in the text, so Properties
-    // shows the page and the document.
+    // File › Document Settings clears selection so Properties shows the document.
     ports.events.on('show-document', () => {
         selectedRows = null;
         selectedObject = '';
@@ -1477,28 +1172,22 @@ export function createPublishing(
             if (sourceKey() !== captured) throw changed();
         }
     }
-    /** Properties' Replace: the file read whole, offered as a PNG copy where the engine reads
-     * none, and written in the picture's place. */
+    /** Bind the picker before reading the file, and check the same selection after it. */
     async function replaceImage(asked: { key: string; document: string; file: File }) {
         try {
             const subject = ports.store.get().selection.subject;
             const captured = canvasKey();
             if (!captured) throw busy();
-            const data = await replacementData(asked.file);
-            if (!data) return;
-            const { digest, png } = data;
-            const property = { key: asked.key, field: 'file', value: digest, png } as const;
-            const { leafChange } = await loadPart(() => import('./edits/leaf_fields'));
-            const change =
+            const current = () =>
                 ports.current?.document === asked.document &&
-                graph?.outcome === 0 &&
-                canvasKey() === captured &&
-                ports.store.get().selection.subject === subject
-                    ? leafChange(graph, property)
-                    : say('publishing.select-again');
-            if (!change) throw refusal('publishing.choose-image');
-            if (typeof change === 'string') text('publishing-canvas-error', change);
-            else await workspaceChange(change);
+                ports.store.get().selection.subject === subject &&
+                canvasKey() === captured;
+            if (subject.kind !== 'object' || subject.key !== asked.key || !current())
+                throw refusal('publishing.select-again');
+            const plan = await replacementPlan(asked.file, asked.key);
+            if (!plan) return;
+            if (!current() || graph?.outcome !== 0) throw refusal('publishing.select-again');
+            await workspaceChange(plan(graph));
         } catch (error) {
             text('publishing-canvas-error', shown(error));
         }
@@ -1756,22 +1445,47 @@ export function createPublishing(
         workspace();
         ports.events.emit('show-decorations');
     }
-    {
-        // Export is written in the kit's dialog markup and keeps Tab inside it as kit dialogs do.
-        const dialog = $<HTMLDialogElement>('export-dialog');
-        trapFocus(dialog);
-        // File › Export… (Ctrl+P) asks for its dialog through the events.
-        ports.events.on('open-dialog', (wanted) => {
-            if (wanted !== 'export') return;
-            if (pendingInput()) {
-                text('publishing-canvas-error', busy().message);
-                return;
+
+    // A cold Export can finish loading after the user has resumed work elsewhere.
+    async function openExport() {
+        const captured = sourceKey(),
+            action = interaction;
+        try {
+            if (pendingInput()) throw busy();
+            if (!output) {
+                const { ExportDialog } = await loadPart(() => import('./root/export_dialog'));
+                if (action !== interaction || captured !== sourceKey()) return;
+                if (pendingInput()) throw busy();
+                output ??= new ExportDialog($<HTMLDialogElement>('export-dialog'), ports, {
+                    sourceKey,
+                    publicationKey,
+                    pendingInput,
+                    busy,
+                    idle,
+                    read,
+                    state: () => ({ key, graph, readPublication, readingGraph }),
+                    story(id) {
+                        choice.value = id;
+                        if (graph?.outcome === 0) sync();
+                        void composer.request();
+                        choice.focus();
+                    },
+                    decorations(id) {
+                        selectedPage = id;
+                        openDecorations();
+                    },
+                });
             }
-            if (!dialog.open) dialog.showModal();
+            output.open();
             refreshPublishing();
-        });
-        $('export-close').addEventListener('click', () => dialog.close());
+        } catch (error) {
+            if (action === interaction && captured === sourceKey())
+                text('publishing-canvas-error', shown(error));
+        }
     }
+    ports.events.on('open-dialog', (wanted) => {
+        if (wanted === 'export') void openExport();
+    });
     function show(story: string | null) {
         sync();
         const captured = ports.current,

@@ -325,7 +325,7 @@ typography shortcuts write through 18 and 59.
 | 25 `story_composition`; 94 `story_settings`                                              | A field of a story's text (a declared story or `@@paginateN`) on a `\block` wrapping all of it, created as `\block(field:value){…}` and removed with its last option, the text kept byte for byte; a frame's own text, a repeated copy and an unknown story refuse. What its first paragraph starts from.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | 36 `style_composition`; 56 `paragraph_composition`                                       | A style's override (container and profile-only fields are not setters); a local field at a native target, a reset removing it rather than copying an inherited value.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 57 `paragraph_settings`; 58 `style_settings` | Settings by native target, or by a source caret or range mapped as by 13; a style's: values, mixed and supplier masks, each field's supplying scope (engine, document, paragraph style, local, enclosing); 57 adds the written scopes round the paragraph, its `\list`, and its numbered element with its own `numbering:`, `start:`, `style:` and `label-style:` and its kind's `for:` counter options, and in a caption the `label-separator:` of its `for: \caption` style; and what one paragraph resolves to where it starts (its family, weight, size, tracking and baseline shift, its spaces and indents, and its leading where a rule writes one), which Properties and the Text toolbar show muted in a field nothing round the paragraph writes. Mixed selections are read-only. |
-| 95 `paragraph_fields`                                                                    | A paragraph's own fields at a native target, never its style, an identifying or element-only option, or a cell's `span` or paint: set one, clear all, move them into its style (composition parts merged by name) or a new `\style(name, base: its style, fields…)`, or remove the style its scope names. A set may be a text property, paragraph field, box option, an option of its `\list` (checked by compiling; a refused value sets `tree_refusal`), numbered element or kind (as 84; a caption's `label-separator:` in its `for: \caption` style), or a shared value. Values are checked as a style's (tab stops, a drop cap's style and a marker refuse); `inherit` or an empty value removes the paragraph's own option or part, while `none`, `0` and `column` are written; a paint naming no paint is 3325; a stroke part edits the scope's `stroke:`, and an inset side the scope's `inset:` alone, one length becoming the record of four sides. A paragraph without its own scope gains `\block(…){…}` (a bare cell `\cell(…){…}`); a scope holding other paragraphs, a comment in what changes, a library's style and another file's refuse. |
+| 95 `paragraph_fields`                                                                    | A paragraph's own fields at a native target, never its style, an identifying or element-only option, or a cell's `span` or paint: set one, clear all, move them into its style (composition parts merged by name) or a new `\style(name, base: its style, fields…)`, or remove the style its scope names. On one paragraph, box-on sets a black stroke only where no paint is active. Box-off writes both stroke and fill as none. A set may be a text property, paragraph field, box option, an option of its `\list` (checked by compiling; a refused value sets `tree_refusal`), numbered element or kind (as 84; a caption's `label-separator:` in its `for: \caption` style), or a shared value. Values are checked as a style's (tab stops, a drop cap's style and a marker refuse); `inherit` or an empty value removes the paragraph's own option or part, while `none`, `0` and `column` are written; a paint naming no paint is 3325; a stroke part edits the scope's `stroke:`, and an inset side the scope's `inset:` alone, one length becoming the record of four sides. A paragraph without its own scope gains `\block(…){…}` (a bare cell `\cell(…){…}`); a scope holding other paragraphs, a comment in what changes, a library's style and another file's refuse. |
 
 #### Styles
 
@@ -474,7 +474,10 @@ handle, a drawing tool's press, and a press in a story's text.
 - **What waits.** The press's effect on the document: the caret placed, the selection made, the
   object's transaction. It waits for earlier input to land, for a read to end and for a publication
   on its way. Arrow nudges on page objects also wait for a read of the same publication. A change
-  of source or publication invalidates the handle. A read alone never ends a press.
+  of source or publication invalidates the handle. When a completion is already visible and its
+  graph is still being read, one arrow can wait for that exact publication. Only its new focused
+  handle can send the nudge, with the same document, source revision, object key, owner structure
+  and selection. Escape or a new press cancels it. A read alone never ends a press.
 - **Identity.** A press in text is a place in the text, followed through each edit; an object's is
   its key, an `#N` object only in a graph of the same tree shape. A new graph or publication is what
   takes a waiting press: still down, the gesture goes on from where it was pressed; released, it is
@@ -839,13 +842,16 @@ spelled alike, or written one after another where no text stands between them, a
 asked for. With Select, a click on an object in text selects it and opens Properties on it, as a click
 on a page's object does. Each object standing free in text takes a box over its paint, on any page (a
 repeated row's copies of one take none). A press selects the object and opens its controls.
-During the drag the paint and handles follow the pointer. Properties previews literal offsets
+The selection toolbar and Properties share the X and Y fields for a free object and the
+Width and Height fields for an object with its own size. Each field uses the same
+`object.set-in-text` command, bound to the selected object's document. The toolbar works with
+Properties closed. During the drag the paint and handles follow the pointer. Both views preview literal offsets
 in points from the original anchor, including negative positions, and leaves unreadable
 expressions as written. A rectangle or ellipse drawn directly also previews changes in size.
 Escape or lost capture cancels the gesture and restores the original values and paint.
 Release sends one command on the 1/64-inch grid, one Undo step. The new publication supplies
 the exact values, including any change of anchor. During the read, retained handles and
-Properties for that selection are inert. Where its own
+dimension fields for that selection are inert. Where its own
 options size what it draws, its box has eight grips, at its corners and the middles of its sides, as
 InDesign's have (a side shorter than three grips takes none at its middle): a rectangle or ellipse
 drawn directly and a group (its width and height, and `fit: stretch` where it fits nothing, so what
@@ -1337,7 +1343,8 @@ Source; Source is a second view, never a requirement. Source's alone are the sou
 expression (the page shows its value and offers to fix it), a value holding a comment and a
 library's styles. No command refuses because typed input is landing:
 `apps/editor/src/commands/settle.ts` waits for it (`input`), the queue (`queue`) and, at the page's
-caret, for the page to show that revision (`page`). A text command writing source finds its place
+caret, for the page to show that revision (`page`). A render waiting on the coalescing timer still
+counts as pending when a command puts the caret back. A text command writing source finds its place
 through `apps/editor/src/commands/text_place.ts`: Source's selection when Source has the keyboard,
 else the exact range the worker maps the page's selection to (generated text has none). A block goes
 on the caret's empty line, else after its paragraph; a list, quote or heading takes the caret's
@@ -1423,7 +1430,10 @@ opens the document's swatches, None where the paint may be absent, and a hex fie
 is one Tab stop of buttons each pressed on its own; a section may carry an Enabled switch beside
 its header, its fields dimmed while off. A provenance marker says where a value comes from,
 offering Reset only for one written here. Controls report through callbacks and never
-write source. The gallery (the app's address with `#kit`; no session) shows every control in
+write source. In text Properties, the paragraph's count and length fields use the same number
+control as character size. A count step stops at the field's limit. Typed values still go
+through the owning command's checks. A bare length takes the unit beside it and an explicit
+unit stays with the value. The gallery (the app's address with `#kit`; no session) shows every control in
 every state and theme.
 
 ### Size, naming and styles
@@ -1433,11 +1443,17 @@ Prettier formats them, bar the checker's named exemptions (`protocol.ts`, litera
 Files are `snake_case.ts`, one concept each (`create<Name>`, `create<Name>Service(deps)`,
 `<name>Slice`). Each component imports its own stylesheet, bundled into the one `style.css`
 `apps/editor/build.mjs` emits; a lazily loaded part whose rules the first view never shows (the
-Layers panel, Dependencies, recovery's panel) imports its sheet as text (`./x.css?text`, minified)
+Layers panel, Dependencies, Export, recovery's panel) imports its sheet as text (`./x.css?text`, minified)
 and adopts it when its code runs, before it builds anything (`ui/kit/adopt_sheet.ts`), the Layers
-tab staying hidden until then. Classes start with the component's name (`.action-bar__verb`, BEM) or
+tab staying hidden until then. The shell's shared viewport breakpoints stay in
+`apps/editor/src/style.css`, with pane sizes and offsets in the tokens. The base sheet covers elements and
+the selectors CodeMirror owns. Classes start with the component's name (`.action-bar__verb`, BEM) or
 `kit-` and the module and are styled only by their own sheet; states are attributes
 (`[aria-pressed]`, `[data-mixed]`, …). No inline styles but computed geometry.
+
+A press on a problem mark offers its actions only for the current document, revision and
+publication. A later press or Escape cancels a popover still loading. Show in Source and the
+quick fixes check the same identities again, including after a file with identical text opens.
 
 ### Loading
 
@@ -1455,15 +1471,17 @@ before then says why in the mark's place, with **Reload**. On the browser-engine
 while the engine starts; an engine that cannot start (a damaged release) is the app's to say once
 its code has loaded, as its session's refusal in the shown shell, and the mark says only what keeps
 the app's code from loading. A part a first view does not show loads when first opened (the Examples
-and New lists, the gallery, Edit Style, Dependencies, Properties' sections for an unseen scope,
-Insert's picture commands, the page's match and replacement code on the first query,
+and New lists, the gallery, Edit Style, Dependencies, Export, Properties' sections for an unseen scope,
+Insert's picture commands, the page's match and replacement code on the first query
+(the page and Source build their Find controls synchronously on first use, with the shared
+styles in the shell so the first keystroke reaches a visible field),
 the page object handles on first Select, the completion list on Ctrl+Space or the first character that requests suggestions,
 the Header and footer section’s fields until first opened (Find reads the labels and opens the section), Insert’s Title, Date…, Page Number, Header and Footer until first chosen, Layers and the Outline until their tabs show (Layers too at the Object menu's first verb, its part
 inert until then; the Outline too at a figure first clicked on the page, which it then shows in
 Source; no outline is read before), the Crop tool until first chosen, Repair image and Convert to
 PNG until first offered (placing a file the engine reads never loads them), the objects in text,
 read and listed once Layers first shows or one is first chosen, Local recovery's panel until its
-status bar item first opens it, a problem's quick fixes, with the name tables they read, fetched
+status bar item first opens it, a mark's popover on first press, a problem's quick fixes, with the name tables they read, fetched
 once a source first has a problem: until then its Problems row offers none; a value's note comes
 with its problem from the worker; and the problems' texts, fetched once something first names a
 problem: Problems lists its rows once they arrive, a mark drawn before them says `Problem N` and is
@@ -1521,6 +1539,28 @@ example PDFs byte-identical. The legacy owners (`ui.ts`, `publishing.ts`, `layer
 `dom.ts`) read the services through `EditorPorts` (`editor_ports.ts`), a live view built by
 `main.ts`; each goes when its baseline entry
 reaches zero.
+
+The context toolbar and Properties share four placement fields for a single page frame,
+drawn shape or picture. X and Y set the position. W and H set the size, or the run of a line.
+A text frame also shows columns, gutter, inset and vertical alignment in both places.
+Text on a path takes no vertical alignment. The same limits apply in both places.
+A shaped frame keeps its size, a growing frame keeps
+its height and one growing up also keeps its Y. A path or named outline keeps its geometry.
+A page rectangle, ellipse or unfitted picture previews its painted box in the handle's
+local axes. Only its display transform changes. A frame previews its outline until
+release, when composition can set the text and recompute wrap. The paint tuple identifies
+what to show and provides no editing authority.
+During a move or resize, both views show the lengths the gesture would write, including
+a negative position in the bleed. Moving a fitting group leaves its child's own lengths
+unchanged. This preview belongs to one object and publication. Escape restores the prior
+reading. Only release proposes an edit, with the usual check for bound dimensions.
+The toolbar holds the fields inert during a new reading of that selection. They use the
+same checked `object.set` edit as Properties.
+
+A page picture has Fit and Replace in the toolbar and Properties. Fit edits the group
+holding the picture or wraps the picture in one. Each file picker belongs to its selection
+and publication. Replacement checks the current subject before reading the file and
+checks again after decoding, conversion and hashing, before proposing the edit.
 
 The selected raster image reports effective pixels per inch in Properties and the toolbar. Its
 fixed publishing record ends with two unsigned 32-bit readings, horizontal then vertical after image
@@ -1605,7 +1645,7 @@ configuration. Numbers name operations.
 | Styles dock (Window › Styles)                                           | built by `apps/editor/src/ui/dock/dock.ts` and `styles_list.ts`: `dock.panel`, `dock.styles`, `styles.dock` with one `styles.row` per style keyed by its id (No style keyed `''`), `styles.menu` holding `style.apply-paragraph`, `style.apply-selection`, `style.apply-story`, `style.apply-element`, `styles.edit-style`, `styles.new`; `styles.action-error`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | setting   | A style for the caret's paragraph, the selection, the story, or (`style:`) the heading, list, item or figure at the caret; No style removes an own one.                                                                                                                                                                                                                                                                                                                                                              |
 | Edit Style (Type › Edit Style…)                                         | built by `apps/editor/src/ui/dialogs/edit_style.ts`: `edit-style.dialog` (its `data-revision` the reading shown), `edit-style.style`, `edit-style.state`, `edit-style.section`, `edit-style.field`, `edit-style.origin`, `edit-style.reset` and `edit-style.error` (keyed by option), each field's link glyph `properties.link` and its menu as Properties for text's, the Font family list `typography.font-families`; the commands `style.edit`, `style.set`, `style.reset`, `value.set`, `value.fix`, `value.show-source`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | setting   | One option of Document or a declared style, read along the base chain; Reset removes the style's own. Font lists offer the document's families (Tinos when none), then the catalogue's (`policies.fonts`).                                                                                                                                                                                                                                                                                                           |
 | New Style from Preset                                                   | built by `apps/editor/src/ui/dialogs/new_style.ts`: `new-style.dialog`, `new-style.name`, `new-style.preset`, `new-style.create`, `new-style.close`; the command `style.create`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | action    | A `\style` with those of Book body's, Narrow column's or Display heading's values that change what the document's style gives it (59).                                                                                                                                                                                                                                                                                                                                                                               |
-| Properties for text (a page caret)                                      | `properties.text`: the inset side chooser `paragraph.inset-side` (in Edit Style, `edit-style.inset-side`), the style bar's `style-bar.paragraph`, its `style-bar.overrides` (`+n`) and `style-bar.menu` (`style-bar.apply-story`, `style-bar.apply-selection`, `style-bar.update-style`, `style-bar.clear-overrides`, `style-bar.new-from-selection`, `style-bar.edit-style`, `style-bar.new-style`), each section `paragraph.section` (keyed by title) with its refusal line `paragraph.error` (keyed by field), `paragraph.alignment`, `paragraph.direction`, the Enabled switches `paragraph.hyphenation` and `paragraph.drop-cap`, the range parts and penalties `paragraph.value` and `paragraph.toggle` (keyed by field), each field's `properties.origin` mark and its `properties.reset`, the List section `paragraph.list` with `paragraph.list-field` (keyed by option) and `paragraph.list-error`, a shared value's or an expression's link mark `properties.link` (keyed by field) and its menu `properties.link-menu` with `properties.link-all` and `properties.link-fixed` when a commit asks, else `properties.link-replace` and `properties.link-source` | setting   | A field of each paragraph selected, a text property on selected text its `\format` ([EDITING](EDITING.md#properties-over-a-selection)), or of its `\list` (95, 56) or style (33); a shared value or expression offers 79, 80 or Show in Source; ▾ gives the style to the story (31) or selection (32) or moves own fields.                                                                                                                                                                                           |
+| Properties for text (a page caret)                                      | `properties.text`: the inset side chooser `paragraph.inset-side` (in Edit Style, `edit-style.inset-side`), the style bar's `style-bar.paragraph`, its `style-bar.overrides` (`+n`) and `style-bar.menu` (`style-bar.apply-story`, `style-bar.apply-selection`, `style-bar.update-style`, `style-bar.clear-overrides`, `style-bar.new-from-selection`, `style-bar.edit-style`, `style-bar.new-style`), each section `paragraph.section` (keyed by title) with its refusal line `paragraph.error` (keyed by field), `paragraph.alignment`, `paragraph.direction`, the Enabled switches `paragraph.hyphenation`, `paragraph.drop-cap` and `paragraph.box`, the range parts and penalties `paragraph.value` and `paragraph.toggle` (keyed by field), each field's `properties.origin` mark and its `properties.reset`, the List section `paragraph.list` with `paragraph.list-field` (keyed by option) and `paragraph.list-error`, a shared value's or an expression's link mark `properties.link` (keyed by field) and its menu `properties.link-menu` with `properties.link-all` and `properties.link-fixed` when a commit asks, else `properties.link-replace` and `properties.link-source` | setting   | A field of each paragraph selected, a text property on selected text its `\format` ([EDITING](EDITING.md#properties-over-a-selection)), or of its `\list` (95, 56) or style (33); a shared value or expression offers 79, 80 or Show in Source; ▾ gives the style to the story (31) or selection (32) or moves own fields.                                                                                                                                                                                           |
 | Bold, Italic, Underline, Strike                                         | `format.strong`, `format.emphasis`, `format.underline`, `format.strike`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | setting   | `\strong`, `\emph`, `\underline`, `\strike` (Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Shift+X).                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Paragraph alignment | `paragraph.alignment` | setting | Ctrl+L, Ctrl+E, Ctrl+R and Ctrl+J set the same alignment as the Text toolbar. Start and End follow the paragraph direction. |
 | Type → Single Spacing, 1.5 Line Spacing, Double Spacing | `type.single`, `type.one-half`, `type.double` | setting | Paragraph leading of 1.2em, 1.8em, 2.4em (Ctrl+1, Ctrl+5, Ctrl+2). |

@@ -1429,7 +1429,12 @@ the paragraph-local edit again.
   under verify every page read back through its directory equals the records its capture built. A matched page
   references the last capture's chunk; staging takes references before commitment and a failed build
   releases exactly those. Indexes are assembled from page chunks checked by summary, page box, line
-  boxes and seams; a segment may stand for a range of a chunk, and a display page may be up to eight
+  boxes and seams. When whole segments stand in different paint and target orders, the editor
+  can sort them by first target, keeping ties in paint order. It checks that both target and range
+  orders agree at every new seam, that ends increase within a navigation group, and that no
+  segments sharing a target or group trade places. One array of cell numbers then serves both
+  orders. Any uncertain order uses the full cell sort. A segment may stand for a range of a
+  chunk, and a display page may be up to eight
   pieces of older pages. On a shared page, a story whose lines stay together in their original
   order contributes its editing and inspection chunks with new bases. This includes a body
   beside a header or footer. Interleaved or reordered lines are read and renumbered individually.

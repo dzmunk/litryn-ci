@@ -38,6 +38,7 @@ function setup(read = '4') {
                 pending: [],
                 busy: false,
                 wantedRender: false,
+                renderSchedule: { pending: false },
                 disconnected: false,
                 waitSlot: async () => {},
                 changePublishing: async (intent: unknown, document: string, revision: string) =>

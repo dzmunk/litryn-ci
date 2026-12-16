@@ -8,6 +8,7 @@
 // sends only the grip and the pointer's exact displacement in sixty-fourths of an inch
 // (free_drag.ts); the session finds the object again in the current publication and writes only
 // the values that change.
+import { dragPaint } from './drag_paint';
 import { addGrips, drawGrips, gripSide } from './box_grips';
 import { say, shown } from '../../messages/say';
 import {
@@ -178,18 +179,14 @@ function previewPaint(h: Handle, shape: SVGGElement) {
     const { document, revision, inText } = h.inst.context;
     const command = inText?.get(key);
     const resize = command === 'rectangle' || command === 'ellipse';
-    const parent = (shape.parentNode as SVGGraphicsElement).getScreenCTM()!.inverse();
-    const fromPage = DOMMatrix.fromMatrix(parent.multiply(h.page.getScreenCTM()!));
-    const toPage = fromPage.inverse();
-    const original = parent.multiply(shape.getScreenCTM()!);
-    const saved = shape.style.transform;
+    const paint = dragPaint(h.page, shape, h.box, true);
     const box = h.box;
     const outline = () =>
         h.page.querySelector<SVGRectElement>(`[data-chosen-in-text="${CSS.escape(key)}"]`);
     return (drag?: FreeDrag) => {
         h.draw(drag);
         if (!drag) {
-            shape.style.transform = saved;
+            paint();
             const chosen = outline();
             if (chosen) setAttributes(chosen, box);
             h.inst.ports.previewFree?.({ key, document, revision, delta: null });
@@ -198,17 +195,7 @@ function previewPaint(h: Handle, shape: SVGGElement) {
         const sized = drag.grip.across || drag.grip.down;
         if (sized && !resize) return;
         const next = draggedBox(box, drag, h.mode);
-        const scaleX = sized ? next.width / box.width : 1,
-            scaleY = sized ? next.height / box.height : 1;
-        const change = new DOMMatrix()
-            .translate(next.x, next.y)
-            .scale(scaleX, scaleY)
-            .translate(-box.x, -box.y);
-        shape.style.transform = fromPage
-            .multiply(change)
-            .multiply(toPage)
-            .multiply(original)
-            .toString();
+        paint(next);
         const chosen = outline();
         if (chosen) setAttributes(chosen, next);
         h.inst.ports.previewFree?.({

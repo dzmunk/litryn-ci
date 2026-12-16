@@ -2,6 +2,7 @@
 // at the top of Problems: the text itself, to read and copy, until it is dismissed or another
 // document is opened. Dismissed, it is gone, and typing goes on as before it. Typing a Save left
 // out while the engine may still answer is marked not yet in the document, and goes as it lands.
+import './unsent_text.css';
 import { say } from '../../messages/say';
 
 /** The typing kept, or left out of a Save while the engine may still answer it

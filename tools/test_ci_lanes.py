@@ -35,6 +35,18 @@ def jobs(text: str) -> dict[str, str]:
 
 
 class CiLaneTests(unittest.TestCase):
+    def test_sweep_batches_share_their_cost_until_all_are_measured(self):
+        names = [f"litryn.edit_sweep.{i + 1}" for i in range(16)]
+        self.assertEqual(ci_lanes.ctest_costs(names, {}), dict.fromkeys(names, 1.0))
+        known = dict.fromkeys(names[:4], 400.0)
+        known["other"] = 8.0
+        costs = ci_lanes.ctest_costs([*names, "other"], known)
+        self.assertEqual(costs, {**dict.fromkeys(names, 100.0), "other": 8.0})
+        shards = ci_lanes.balance(costs, 5)
+        self.assertEqual(sorted(len(set(part) & set(names)) for part in shards), [3, 3, 3, 3, 4])
+        complete = {name: float(i + 1) for i, name in enumerate(names)}
+        self.assertEqual(ci_lanes.ctest_costs(names, complete), complete)
+
     def test_balance_is_deterministic_and_covers_every_test_once(self):
         cost = {f"t{i}": float(i % 7) for i in range(40)}
         parts = ci_lanes.balance(cost, 5)

@@ -355,8 +355,9 @@ litryn_result litryn_native_edit_assemble(litryn_allocator, const litryn_native_
  * the page box, line boxes and bounds are checked again, by extent, and the first and last cells
  * against the segments beside it. A line box must have moved with the cells or hold their height.
  * A null source (or from SIZE_MAX) names a chunk made from cells just now, which are read and
- * checked like any. Cells out of order are read whole and assembled as by assemble. The index
- * holds its own reference on each chunk. */
+ * checked like any. If only whole segments are out of order, one permutation may serve
+ * both target and range queries after checking the new seams. Otherwise out-of-order cells
+ * are read whole and assembled as by assemble. The index holds its own reference on each chunk. */
 litryn_result litryn_native_edit_assemble_pages(litryn_allocator,
                                                 const litryn_native_edit_descriptors *,
                                                 const litryn_native_edit_segment *,

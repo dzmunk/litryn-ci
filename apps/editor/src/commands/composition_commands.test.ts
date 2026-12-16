@@ -38,6 +38,7 @@ function setup(options: { onPage?: boolean; reading?: CompositionState | null } 
         following: [] as unknown[],
         busy: false,
         wantedRender: false,
+        renderSchedule: { pending: false },
         disconnected: false,
         waitSlot: async () => {},
         sourceBarrier: async () => during(),

@@ -4,27 +4,12 @@
 // the field's unit (`12pt+2` is `14pt`), and bare numbers alone stay bare (`12+2` is `14`);
 // `*1.5` and `/2` scale the field's current value; one term is kept as typed (`1in` in a
 // millimetre field is written `1in`).
-import { parseQuantity } from './quantity';
+import { type Decimal, add, decimal, parseQuantity, spell } from './quantity';
 
-/** An exact decimal: `n / 10^s`. */
-type Decimal = { n: bigint; s: number };
 type Term = { value: Decimal; unit: string };
 
 const NUMBER = /^(\d+(?:\.\d+)?|\.\d+)$/;
 const TERM = /^([+-]?)\s*(\d+(?:\.\d+)?|\.\d+)([a-z%]*)$/;
-
-function decimal(digits: string, negative = false): Decimal {
-    const [whole, fraction = ''] = digits.split('.');
-    const n = BigInt(`${whole || '0'}${fraction}`);
-    return { n: negative ? -n : n, s: fraction.length };
-}
-
-const scaled = (d: Decimal, s: number) => d.n * 10n ** BigInt(s - d.s);
-
-function add(a: Decimal, b: Decimal): Decimal {
-    const s = Math.max(a.s, b.s);
-    return { n: scaled(a, s) + scaled(b, s), s };
-}
 
 const multiply = (a: Decimal, b: Decimal): Decimal => ({ n: a.n * b.n, s: a.s + b.s });
 
@@ -50,16 +35,6 @@ function divide(a: Decimal, b: Decimal): Decimal | null {
 function gcd(a: bigint, b: bigint): bigint {
     while (b) [a, b] = [b, a % b];
     return a || 1n;
-}
-
-/** The shortest spelling: no trailing zeros after the point, no point without digits. */
-function spell(d: Decimal): string {
-    let { n, s } = d;
-    while (s > 0 && n % 10n === 0n) [n, s] = [n / 10n, s - 1];
-    const negative = n < 0n;
-    const digits = (negative ? -n : n).toString().padStart(s + 1, '0');
-    const text = s ? `${digits.slice(0, -s)}.${digits.slice(-s)}` : digits;
-    return negative ? `-${text}` : text;
 }
 
 /** The terms of a spelling parseQuantity accepted, or null. */

@@ -22,11 +22,11 @@ import type { PageMargins } from '../native_bridge';
 import type { Events } from '../state/events';
 import type { Formats, InTextSubject, ModelState, SourceFormat, TextObject } from '../state/slices';
 import type { Writer } from '../state/store';
-import { ConnectionLost, refusal } from '../messages/say';
+import { ConnectionLost, refusal, shown } from '../messages/say';
 import { tabStorage } from '../state/preferences';
 import { createTransport, type Transport } from '../transport';
 import type { Ui } from '../ui';
-import { createProblemPopover } from '../ui/canvas/problem_popover';
+import { loadPart } from '../state/code_parts';
 
 export interface Parts {
     rest: TypingRest;
@@ -240,6 +240,14 @@ function createSession(root: ServiceRoot, parts: Parts) {
     });
 }
 
+function pageInputIdle(parts: Parts) {
+    return (
+        !parts.input.continuation.active &&
+        !parts.source.composing &&
+        !parts.publication.frame.contentWindow?.litrynPreview?.observe().input?.hasIntent
+    );
+}
+
 /** The page's text selection the typography reading is for, or Source's when its text is the
  * subject, and whether its input is done. */
 function pageSelection(root: ServiceRoot, parts: Parts) {
@@ -252,10 +260,7 @@ function pageSelection(root: ServiceRoot, parts: Parts) {
                 ? ['source', String(selection.from), String(selection.to)]
                 : null;
         },
-        idle: () =>
-            !parts.input.continuation.active &&
-            !parts.source.composing &&
-            !parts.publication.frame.contentWindow?.litrynPreview?.observe().input?.hasIntent,
+        idle: () => pageInputIdle(parts),
         typedAt: () => parts.rest.typedAt,
     };
 }
@@ -275,7 +280,20 @@ function createMarks(root: ServiceRoot, parts: Parts) {
             focus: () => parts.source.focus(),
         },
         sourceFocused: () => root.ui().activePane === 'source',
-        offer: createProblemPopover(() => root.hosts.problemOffer),
+        owner() {
+            const current = parts.session.current;
+            if (!current?.artifact || !parts.publication.upToDate() || !pageInputIdle(parts))
+                return null;
+            const { document, revision, artifact } = current;
+            return [document, revision, artifact.publication, artifact.generation].join(':');
+        },
+        async loadOffer() {
+            const { createProblemPopover } = await loadPart(
+                () => import('../ui/canvas/problem_popover'),
+            );
+            return createProblemPopover(() => root.hosts.problemOffer);
+        },
+        report: (error) => root.ui().message(shown(error)),
         showSource: () => root.ui().showSource(true),
         declared: async () => {
             const reply = await parts.session.queryCommandSchema();

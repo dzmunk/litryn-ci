@@ -1,7 +1,11 @@
 // The offer a problem's mark makes beside it on the page (core/problem_marks.ts): each problem's
 // text, Show in Source, and its quick fixes once the vocabulary is read. Escape, a choice or a
 // press elsewhere closes it.
+import { adoptSheet } from '../kit/adopt_sheet';
+import css from './problem_popover.css?text';
 import type { OfferedProblem, ProblemOffer } from '../../core/problem_marks';
+
+adoptSheet(css);
 
 /** A button: Show in Source, or the fix of kind `fix`. */
 function action(label: string, run: () => void, close: () => void, fix?: string) {
@@ -14,6 +18,7 @@ function action(label: string, run: () => void, close: () => void, fix?: string)
     } else b.dataset.test = 'problem.show';
     b.textContent = label;
     b.addEventListener('click', () => {
+        if (!b.isConnected) return;
         close();
         run();
     });
@@ -65,9 +70,6 @@ export function createProblemPopover(host: () => HTMLElement): ProblemOffer {
             popover.querySelector<HTMLButtonElement>('button')?.focus();
         },
         close,
-        get open() {
-            return !!found && !found.popover.hidden;
-        },
         contains: (node) => !!node && !!found && found.popover.contains(node),
     };
 }

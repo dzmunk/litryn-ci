@@ -1,4 +1,5 @@
 // Both page objects and objects in text use the same local box and compass grips.
+import { pageDragPaint } from './drag_paint';
 import { boxMode, type BoxDrag } from '../../edits/box_resize';
 import type { CanvasObject } from '../../edits/object_change';
 import { objectKey } from '../../edits/geometry';
@@ -74,8 +75,10 @@ export function pageGrips(
     if (!mode) return null;
     const placed = addGrips(inst, layer, objectKey(object), box, mode, corner);
     const square = gripSide(box, mode);
+    const paint = pageDragPaint(inst, object, layer, box);
     function draw(drag?: BoxDrag) {
         const { x, y, width, height } = drag ? draggedBox(box, drag, mode!) : box;
+        paint(drag && (drag.dx || drag.dy) ? { x, y, width, height } : undefined);
         setAttributes(rect, { x, y, width, height });
         drawGrips(placed, { x, y, width, height }, square);
     }
@@ -84,6 +87,7 @@ export function pageGrips(
         draw,
         grips: new Map<EventTarget, Grip>(placed),
         remove() {
+            paint();
             for (const [g] of placed) if (g !== corner) g.remove();
             delete corner.dataset.grip;
             setAttributes(corner, {

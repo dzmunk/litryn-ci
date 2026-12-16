@@ -1284,6 +1284,99 @@ await control('a read keeps a gesture on its publication; a change of it ends th
     layer.event('pointerup', { pointerId: 3 });
     assert.equal(changes.length, 1);
 });
+await control(
+    'an arrow during page completion needs the fresh focused handle of the same source',
+    async () => {
+        const attempt = async (changed = {}, cancel = '') => {
+            const page = new SvgElement('svg');
+            const host = { ownerDocument: {} };
+            host.ownerDocument.activeElement = host;
+            const doc = {
+                defaultView: { frameElement: host },
+                querySelectorAll: () => [page],
+                createElementNS: (_, name) => {
+                    const element = new SvgElement(name);
+                    element.focus = () => {
+                        doc.activeElement = element;
+                    };
+                    return element;
+                },
+            };
+            const before = {
+                key: 'p:1:before',
+                document: 'p',
+                revision: '1',
+                root: doc,
+                selected: 'f',
+                graph: {
+                    outcome: 0,
+                    nodes: [],
+                    bindings: [],
+                    values: [],
+                    fonts: [],
+                    graphics: [],
+                    images: [],
+                    pages: [{ id: 'p' }],
+                    frames: [canvasFrame],
+                },
+            };
+            const next = {
+                ...before,
+                key: 'p:1:after',
+                graph: { ...before.graph, frames: [{ ...canvasFrame }] },
+                ...changed,
+            };
+            const changes = [];
+            let live = before;
+            const owner = createCanvasOverlay({
+                context: () => live,
+                held: () => live?.key ?? 'p:1:after',
+                select() {},
+                report() {},
+                change: async (intention, captured) => changes.push({ intention, captured }),
+            });
+            owner.sync(before);
+            const [layer] = page.children;
+            layer.event('pointerdown', { pointerId: 1 });
+            layer.event('pointerup', { pointerId: 1 });
+            live = null;
+            owner.sync(null, true);
+            layer.event('keydown', { key: 'ArrowRight', shiftKey: true, altKey: true });
+            assert.equal(changes.length, 0, 'retained paint cannot submit an edit');
+            if (cancel === 'escape') layer.event('keydown', { key: 'Escape' });
+            if (cancel === 'focus') host.ownerDocument.activeElement = null;
+            // The first installation is already superseded by a new reading of
+            // the objects in text. Only the matching installation can take the key.
+            live = next;
+            owner.sync({ ...next, inText: new Map() });
+            await Promise.resolve();
+            assert.equal(changes.length, 0, 'no edit through superseded controls');
+            owner.sync(next);
+            await Promise.resolve();
+            owner.sync(next);
+            await Promise.resolve();
+            if (changes.length) {
+                assert.equal(changes[0].captured, next, 'only the new installation acts');
+                assert.deepEqual(changes[0].intention.values, {
+                    width: exact(17, 8),
+                    height: exact(3),
+                });
+            }
+            owner.sync(null);
+            return changes.length;
+        };
+        assert.equal(await attempt(), 1);
+        for (const change of [
+            { revision: '2' },
+            { document: 'other' },
+            { selected: 'g' },
+            { key: 'p:1:later' },
+        ])
+            assert.equal(await attempt(change), 0, JSON.stringify(change));
+        for (const cancel of ['focus', 'escape'])
+            assert.equal(await attempt({}, cancel), 0, cancel);
+    },
+);
 await control('a crop pressed while its publication is on its way waits for it', async () => {
     const page = new SvgElement('svg'),
         doc = {
@@ -2140,6 +2233,16 @@ try {
     const selecting = deferred();
     replace({ size: png.length, arrayBuffer: () => selecting.promise });
     subject = { ...subject, key: '#1' };
+    let late = 0;
+    replace({
+        size: png.length,
+        arrayBuffer() {
+            late++;
+            return Promise.resolve(Uint8Array.from(png).buffer);
+        },
+    });
+    await drain();
+    assert.equal(late, 0, 'a picker for another subject cannot start a file read');
     selecting.resolve(Uint8Array.from(png).buffer);
     await new Promise((resolve) => setImmediate(resolve));
     assert.match(element('publishing-canvas-error').textContent, /changed meanwhile/);
@@ -2393,11 +2496,30 @@ console.log(
     panelPorts.current = proofState();
     panelPorts.upToDate = () => true;
     await refresh();
+    // Load the dialog on demand as the browser does. A document change while the
+    // part loads must not open it on another file. Two requests share one set of listeners.
+    const dialog = element('export-dialog');
+    dialog.querySelector = (selector) => element(selector.slice(1));
+    globalThis.CSSStyleSheet = class {
+        replaceSync() {}
+    };
+    document.adoptedStyleSheets = [];
+    const open = () => listeners.get('open-dialog')('export');
+    open();
+    panelPorts.current = proofState('2');
+    await drain();
+    assert(!dialog.open);
+    panelPorts.current = proofState();
+    open();
+    open();
+    await drain();
+    assert(dialog.open, element('publishing-canvas-error').textContent);
     const click = (id) => element('publishing-' + id).dispatchEvent(new Event('click'));
     const reply = { ...proofReply(), preflight: { pages: 3, blocked: 2, flags: [0, 5, 2] } };
     proofGate = deferred();
     click('preflight');
     await drain(); // The proof asks once pending pages are complete.
+    assert.equal(proofCalls.length, 1);
     assert.deepEqual(proofCalls.at(-1), [{ kind: 'preflight' }, '1', '1', '7']);
     proofGate.resolve(reply);
     await drain();

@@ -2,6 +2,7 @@
 // place, its number and label, side, what made it (a paginate, a break, a spread) and its
 // accessible name, under a head where a paginate's or a page's run starts; and its context menu,
 // the Page menu's verbs on that page.
+import './page_row.css';
 import { say } from '../../messages/say';
 import { producerName } from '../../edits/pages';
 import type { PageAction } from '../../state/events';
@@ -19,7 +20,7 @@ const decimal = (q: ExactInches & { negative?: boolean }) =>
 /** A row's mark of what made its page. */
 function made(text: string) {
     const mark = document.createElement('small');
-    mark.className = 'page-generated';
+    mark.className = 'page-row__generated';
     mark.dataset.test = 'pages.generated';
     mark.textContent = text;
     return mark;
@@ -30,7 +31,7 @@ function made(text: string) {
  * (page_thumbnails.ts). */
 function miniatureOf(miniature: HTMLElement, graph: PublishingState, index: number) {
     const page = graph.pages[index]!;
-    miniature.className = 'page-miniature';
+    miniature.className = 'page-row__miniature';
     miniature.setAttribute('aria-hidden', 'true');
     miniature.style.height = `${Math.min(90, (64 * decimal(page.height)) / decimal(page.width))}px`;
     const objects = [
@@ -69,7 +70,7 @@ function groupHead(graph: PublishingState, index: number) {
     while (index + count < graph.pages.length && producerOf(graph, index + count) === producer)
         ++count;
     const head = document.createElement('span');
-    head.className = 'page-group';
+    head.className = 'page-row__group';
     head.dataset.test = 'pages.group';
     const page = producer === graph.pages[index]!.id;
     head.append(

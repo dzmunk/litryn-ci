@@ -702,8 +702,10 @@ Open **Paragraph typography**: Headline, Body and Caption are styles of one stor
    **Style Actions** menu choose **New Style from Selection…** and name it `Lead`: Source declares
    `\style(Lead, base: Body, hyphenate: false)` and the paragraph takes it, one Undo step. Undo.
    **Style Actions → Clear Overrides** removes the paragraph's own fields instead.
-4. Under **Paragraph rules and box** enter `black` for **Rule below**: a rule runs under the
-   paragraph. Undo.
+4. Under **Paragraph rules and box** enter `black` for **Rule below**. The rule appears and
+   **Enabled** turns on. Switch it off to clear the fill and all rules in one edit. Switch it
+   back on to draw a black outline. Undo twice to recover just the bottom rule, then Undo again
+   to return to the original paragraph.
 5. Drag from the middle of one Body paragraph into the next and enter `14pt` for **Size**: Source
    writes `\format(font-size: 14pt){…}` round the selected text of each, one Undo step. Undo. With
    the same selection enter `6pt` for **Space after**: each paragraph touched writes it on its own
@@ -820,6 +822,10 @@ Rules: [line breaking](TEXT_COMPOSITION.md#dictionary-line-breaking).
 
 Open **Hyphenation rules**: two paragraphs hyphenate the same text, the second narrowed by its
 `careful` style.
+
+Click the second paragraph. In **Properties → Hyphenation → Letters after**, step down from
+5 to 4. In Source, the paragraph now sets `hyphenate-after` to 4 and its style still says 5.
+Undo restores the style’s value. Type `2+1` in the same field and press Enter to set 3. Undo.
 
 1. The first paragraph breaks `regis-ters` and `ac-counts`; in the second no hyphen leaves fewer
    than five letters after it, so `registers` stays whole.
@@ -1519,7 +1525,14 @@ width, a caption and a note its Lua writes.
 2. Click in the article: **Properties › Justification › Composer** reads Paragraph. Choose
    **Line**: the article breaks line by line, one Undo step. Undo.
 3. With **Select objects** click the `lead` frame. Type `3.5in` in **Width** and press Enter: the
-   frame widens and the article breaks again. Undo.
+   frame widens and the article breaks again. Undo. In the selection toolbar set **W** to
+   `3.25in`. **Width** in Properties follows. Undo returns both readings to `3in`.
+   Set **Columns** in the toolbar to `2` and press Enter. Check the count in
+   **Properties › Columns** and undo once. The toolbar also offers **Gutter**, **Inset**
+   and **Vertical align**. Open **More controls** if the window is narrow.
+   Drag the frame a little to the right and hold. Watch **X** change in both places.
+   Press Escape before letting go. The frame and both readings return to their starting
+   positions. Drag the bottom right corner instead, release and Undo once.
 4. With it selected, press **Duplicate**: a frame like it joins the thread after it. **Delete**
    takes it away again, and the text runs on through the others.
 5. The note's text comes from trusted Lua: it takes no caret.
@@ -1643,6 +1656,9 @@ named with `\let`, a ring cut from a disc, and two rectangles seen through a por
    size and no paint, one Undo step, and it draws its default 1pt black outline: in Properties
    **Colour** reads `none`, and **Stroke** and its **Width** show `black` and `1` in grey, the
    values in force. **Draw rectangle** and **Draw line** work the same way.
+   Choose **Select objects** and drag the ellipse by its side grip. Its outline follows
+   the grip and **W** changes as you drag. Press Escape before letting go to cancel.
+   Drag the middle instead, release and Undo once.
 2. With the new ellipse selected, choose **rust** from the list of **Colour** in Properties:
    Source writes `fill: rust`, and the ellipse is plain rust, its outline gone and
    **Stroke** reading `none`. Choose **None**, the list's first entry: `fill: rust` goes and the
@@ -1666,9 +1682,10 @@ named with `\let`, a ring cut from a disc, and two rectangles seen through a por
    the drag's start from that line's column edge and top. Type more text before it: the ellipse
    moves down with its line, in front of the text, which takes no room for it. Choose **Select
    objects** and hold the ellipse as you move it. The toolbar names the ellipse, the paint
-   follows the pointer and **X** and **Y** change in Properties. Escape cancels. Drag again
+   follows the pointer and **X** and **Y** change in both the toolbar and Properties. Escape cancels. Drag again
    within the same line and release to write the position. Drag its bottom right corner and
-   watch **Width** and **Height** change. **Draw text frame** there refuses, naming **Page › Add Page**. Undo the two drags.
+   watch **W** and **H** change. In the toolbar, enter `90pt` in **W** and press Enter.
+   Check **Width** in Properties, then Undo. **Draw text frame** there refuses, naming **Page › Add Page**. Undo the two drags.
    Press Enter after the paragraph's last word, type a second paragraph, and drag the ellipse down
    onto its first line: its whole `\ellipse(…)` goes to the start of that line, its `x:` and `y:`
    written from there, one Undo step, and Undo puts it back.
@@ -1811,9 +1828,11 @@ with opacity, a mask and a skew, and two arranged groups.
    Choose **Crop**. Drag inside the window to move the picture behind it. Drag the window's
    edge to change the group's box. Undo.
 2. Select the middle row's right picture. **Cover** gives **177 ppi**. Choose **Fit › Contain**
-   to see the whole picture at **284 ppi**. The lower of the two axes determines the colour.
+   in the selection toolbar to see the whole picture at **284 ppi**. The lower of the two axes determines the colour.
    Below 200 ppi the reading turns amber, below 150 red. **Fit once** writes the picture's size and
-   place, and nothing moves. Undo. **Delete** takes the picture with the group that fits it. Undo.
+   place, and nothing moves. Undo. In the toolbar choose **Replace…** and select
+   `examples/resources/gradient.png`. The picture changes in the same box. Undo once.
+   **Delete** takes the picture with the group that fits it. Undo.
 3. **Hide** the round picture's group in Layers: the page changes, Source does not, and every
    export still has it.
 4. On page 2 select the orange bar's group in **Layers**. **Properties › Transform › Skew X**

@@ -7,22 +7,12 @@
 import { styledOptions, styledPart } from '../../edits/box_parts';
 import { say } from '../../messages/say';
 import { make } from '../kit/dom';
-import { compactField } from '../kit/field';
-import { numberField } from '../kit/number_field';
+import { columnFields, textInsetFields } from './frame_fields';
 import type { Choice } from '../kit/segmented';
 import { switchControl } from '../kit/switch';
 import type { BoxCorner, BoxEdge } from '../../protocol';
 import { pairRow } from './field_commit';
-import {
-    type Build as Rows,
-    choice,
-    length,
-    option,
-    paint,
-    points,
-    type Spec,
-    titled,
-} from './field_rows';
+import { type Build as Rows, choice, option, paint, points, type Spec, titled } from './field_rows';
 import { type BoxFacts, CORNERS, EDGES, type FrameFacts } from './object_facts';
 
 export type Build = Rows<FrameFacts>;
@@ -33,7 +23,6 @@ const FRAME_EDGES = {
     width: { label: 'Edge width', test: 'frame.edge-width' },
 };
 
-const VERTICAL = titled(['top', 'center', 'bottom', 'justify']);
 const FIRST_BASELINE: Choice[] = [
     ...titled(['ascent', 'cap-height']),
     { value: 'x-height', label: 'x-height' },
@@ -52,51 +41,17 @@ const PATH_EFFECT: Choice[] = [
 const WHICH_CORNER: Choice[] = [{ value: 'all', label: 'All' }, ...titled(CORNERS)];
 const CHOOSE: Choice = { value: '', label: 'Choose…' };
 
-export const positionRows = (b: Build) => [
-    pairRow(
-        length(b, 'x', { label: 'X', test: 'frame.x', lead: 'X' }, (f) => ({
-            value: f.lengths.x,
-        })),
-        length(b, 'y', { label: 'Y', test: 'frame.y', lead: 'Y' }, (f) => ({
-            value: f.lengths.y,
-            off: f.grow === 'up',
-        })),
-    ),
-    pairRow(
-        length(b, 'width', { label: 'Width', test: 'frame.width', lead: 'W' }, (f) => ({
-            value: f.lengths.width,
-            off: f.shaped,
-        })),
-        length(b, 'height', { label: 'Height', test: 'frame.height', lead: 'H' }, (f) => ({
-            value: f.lengths.height,
-            off: f.shaped || !!f.grow,
-            title: f.grow ? say('publishing.height-grows', { direction: f.grow }) : '',
-        })),
-    ),
-];
-
 /** Columns, gutter, Balance columns and a column rule, which shows no current value: a paint's
  * name writes `column-rule: name`. */
 export function columnRows(b: Build) {
-    const columns = numberField({
-        label: 'Columns',
-        test: 'frame.columns',
-        onCommit: (value) => b.write('columns', columns, value),
-    });
-    compactField(columns, { icon: 'columns' });
-    b.bound.push({ field: columns, show: (f) => ({ value: f.columns }) });
     const balance = switchControl({
         label: 'Balance columns',
         test: 'frame.column-balance',
         onChange: (on) =>
             b.write('column-balance', { element: balance, control: balance }, String(on)),
     });
-    const gutter = { label: 'Gutter', test: 'frame.gutter', lead: { icon: 'gutter' } };
     const rows = [
-        pairRow(
-            columns.element,
-            length(b, 'gutter', gutter, (f) => ({ value: f.lengths.gutter })),
-        ),
+        pairRow(...columnFields(b, { test: 'frame.columns' }, { test: 'frame.gutter' })),
         balance,
         option(
             b,
@@ -118,16 +73,7 @@ export function insetRows(b: Build) {
         (value, field) => b.write('first-baseline', field, value),
     );
     return [
-        length(b, 'inset', { label: 'Inset', test: 'frame.inset' }, (f) => ({
-            value: f.lengths.inset,
-        })),
-        option(
-            b,
-            'vertical-align',
-            { label: 'Vertical align', test: 'frame.vertical-align' },
-            VERTICAL,
-            (f) => ({ value: f.verticalAlign, off: f.along }),
-        ),
+        ...textInsetFields(b, { test: 'frame.inset' }, { test: 'frame.vertical-align' }),
         choice(
             b,
             { label: 'First baseline', test: 'frame.first-baseline' },

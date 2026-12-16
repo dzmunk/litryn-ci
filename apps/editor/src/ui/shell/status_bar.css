@@ -114,3 +114,39 @@
 .status-bar__light[data-level='error'] {
     background: var(--c-danger);
 }
+/* Routine synchronization is a viewport-only corner indicator, not an error. */
+#preview-progress {
+    display: flex;
+    align-items: center;
+    gap: var(--s-3);
+    color: var(--c-fg-3);
+    font-size: var(--fs-xs);
+    pointer-events: none;
+}
+#preview-progress::before {
+    content: '';
+    width: var(--s-5);
+    height: var(--s-5);
+    border: var(--s-1) solid var(--c-line);
+    border-top-color: var(--c-accent);
+    border-radius: 50%;
+    animation: preview-spin 0.85s linear infinite;
+}
+@keyframes preview-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    #preview-progress::before {
+        animation: none;
+    }
+}
+#capacity-status {
+    color: var(--c-warn);
+    font-weight: var(--w-strong);
+    margin: 0 var(--s-3);
+}
+#capacity-status:empty {
+    display: none;
+}

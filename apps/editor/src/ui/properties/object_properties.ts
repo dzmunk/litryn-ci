@@ -3,6 +3,7 @@
 // path. Each field is written on that frame as one checked edit and one Undo step (`object.set`),
 // a refusal shown under the field that failed. A frame whose text sets its height shows the height
 // but never writes it; a frame whose shape gives its size writes neither width nor height.
+import { positionRows, watchPosition } from './page_geometry';
 import { button } from '../kit/button';
 import { make } from '../kit/dom';
 import { panelSection } from '../kit/section';
@@ -12,16 +13,15 @@ import { swatchesOf } from './swatches';
 import { createGraphicProperties } from './graphic_properties';
 import { createImageProperties } from './image_properties';
 import { type FrameFacts, frameFacts, sameFrame } from './object_facts';
-import {
-    type Build,
-    columnRows,
-    edgeRows,
-    insetRows,
-    paintRows,
-    positionRows,
-    shapeRows,
-} from './object_rows';
+import { type Build, columnRows, edgeRows, insetRows, paintRows, shapeRows } from './object_rows';
 import { showBound } from './field_rows';
+
+const POSITION = {
+    x: { test: 'frame.x' },
+    y: { test: 'frame.y' },
+    width: { test: 'frame.width' },
+    height: { test: 'frame.height' },
+};
 
 /** Its thread's frames in reading order, each moved earlier or later as one edit. */
 function threadList(ui: UiContext, shown: () => FrameFacts | null) {
@@ -112,7 +112,7 @@ function createFrameProperties(ui: UiContext) {
     const story = storyRows(ui, () => facts);
     const paint = paintRows(b);
     const sections: [string, HTMLElement[]][] = [
-        ['Position and size', positionRows(b)],
+        ['Position and size', positionRows(b, POSITION)],
         ['Columns', columns.rows],
         ['Text inset and alignment', insetRows(b)],
         ['Story', story.rows],
@@ -144,7 +144,7 @@ function createFrameProperties(ui: UiContext) {
         },
         sameFrame,
     );
-    return { root, destroy };
+    return { root, destroy: watchPosition(ui, b, () => facts, destroy) };
 }
 
 /** Properties for a selected object: a text frame's, a drawn shape's or a picture's; each shows

@@ -2,6 +2,7 @@
 // where it is, Find a property filters the sections and their rows by label, and its sections
 // are those of the entries that apply to the subject, in the order properties_sections lists them.
 // A section's open state is remembered per kind of subject (the workspace's `collapsed`).
+import './publishing.css';
 import './properties_frame.css';
 import { make } from '../kit/dom';
 import { prependIcon } from '../kit/icons';

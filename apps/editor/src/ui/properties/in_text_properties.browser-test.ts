@@ -2,6 +2,7 @@ import { createEvents } from '../../state/events';
 import { initialState, type Outcome, type TextObject } from '../../state/slices';
 import { createStore } from '../../state/store';
 import { assert, test } from '../../testing/browser_harness';
+import { inTextToolbar } from '../shell/in_text_toolbar';
 import type { UiContext } from '../shell/context';
 import { createInTextProperties, shownPaint, writtenPaint } from './in_text_properties';
 import type { KitChoice } from '../kit/dropdown';
@@ -88,6 +89,46 @@ const field = (root: HTMLElement, test: string) =>
 const control = (root: HTMLElement, test: string) =>
     field(root, test).querySelector<HTMLInputElement | KitChoice>('input, .kit-dropdown__trigger')!;
 
+test('the toolbar reads a held drag on mount without Properties and restores a refused size', async (root) => {
+    const { ui, select, ran } = setup({ kind: 'refused', reason: 'Width is positive.' });
+    select(rect);
+    const preview = {
+        key: 'body 0',
+        document: '1',
+        revision: '4',
+        delta: { x: 0.125, y: 0, width: 0.25, height: 0 },
+    };
+    const stop = ui.events.on('free-preview-ready', () => ui.events.emit('free-preview', preview));
+    const bar = inTextToolbar(ui);
+    root.append(bar.root);
+    const width = control(bar.root, 'selection.width');
+    assert.equal(width.value, '90pt', 'a held resize');
+    assert.equal(control(bar.root, 'selection.x').value, '18pt', 'preview of the new left edge');
+    assert.equal(ran.length, 0, 'no commands during preview');
+    ui.events.emit('free-preview', { ...preview, delta: null });
+    assert.equal(width.value, '1in', 'original units');
+    width.value = '-2pt';
+    width.dispatchEvent(new Event('change'));
+    await settle();
+    assert.equal(width.value, '1in', 'refusal restores the current option');
+    assert.equal(
+        JSON.stringify(ran),
+        JSON.stringify([
+            ['object.set-in-text', { document: '1', key: 'body 0', name: 'width', value: '-2pt' }],
+        ]),
+        'one command',
+    );
+    select(call);
+    await settle();
+    assert.ok(bar.root.hidden, 'no dimensions for an inline visual call');
+    select(figure);
+    await settle();
+    assert.ok(!bar.root.hidden && field(bar.root, 'selection.x').hidden, 'a figure has size only');
+    assert.equal(width.value, '2in', 'the new selection');
+    stop();
+    bar.destroy();
+});
+
 test('a free drag previews signed offsets without editing and holds its panel across a read', async (root) => {
     const { ui, ran, select, writers } = setup({ kind: 'ok' });
     const properties = createInTextProperties(ui);
@@ -151,8 +192,11 @@ test('a free shape shows its options as written, and a field writes its one opti
     assert.equal(
         JSON.stringify(ran),
         JSON.stringify([
-            ['object.set-in-text', { key: 'body 0', name: 'x', value: '18pt' }],
-            ['object.set-in-text', { key: 'body 0', name: 'anchor', value: 'above' }],
+            ['object.set-in-text', { document: '1', key: 'body 0', name: 'x', value: '18pt' }],
+            [
+                'object.set-in-text',
+                { document: '1', key: 'body 0', name: 'anchor', value: 'above' },
+            ],
         ]),
         'one command per field, in order',
     );
@@ -176,7 +220,9 @@ test("a shape's default outline shows muted in Stroke, and None takes it away", 
     await settle();
     assert.equal(
         JSON.stringify(ran),
-        JSON.stringify([['object.set-in-text', { key: 'body 2', name: 'stroke', value: 'none' }]]),
+        JSON.stringify([
+            ['object.set-in-text', { document: '1', key: 'body 2', name: 'stroke', value: 'none' }],
+        ]),
         'None is written',
     );
     properties.destroy();
@@ -241,7 +287,9 @@ test('a figure shows its own placement and its picture fields in Properties', as
     await settle();
     assert.equal(
         JSON.stringify(ran),
-        JSON.stringify([['object.set-in-text', { key: 'body 6', name: 'alt', value: 'Estuary' }]]),
+        JSON.stringify([
+            ['object.set-in-text', { document: '1', key: 'body 6', name: 'alt', value: 'Estuary' }],
+        ]),
         'the story index identifies the selected object',
     );
     select(rect);

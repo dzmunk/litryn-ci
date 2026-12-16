@@ -3180,7 +3180,8 @@ static void plain_paragraph(litryn_publishing_paragraph *out)
     PLAIN_GAP(p, out, hyphenate_before, hyphenate_after);
     PLAIN_GAP(p, out, hyphenate_after, hyphenate_limit);
     PLAIN_GAP(p, out, hyphenate_limit, hyphenate_capitals_whole);
-    PLAIN_GAP(p, out, hyphenate_capitals_whole, hyphenate_zone);
+    PLAIN_GAP(p, out, hyphenate_capitals_whole, box_painted);
+    PLAIN_GAP(p, out, box_painted, hyphenate_zone);
     plain_length(&out->hyphenate_zone);
     PLAIN_GAP(p, out, hyphenate_zone, box);
     PLAIN_TAIL(p, out, box);
@@ -3566,6 +3567,8 @@ static litryn_result finish_context(builder *b, litryn_authored_handle node, siz
          * box, or in a cell turned a quarter, is not drawn (LANGUAGE "Where blocks stand"). */
         out_shape->paragraph_defaults.box =
             out_shape->table_kind ? 0 : parent_context.paragraph_defaults->box;
+        out_shape->paragraph_defaults.box_painted =
+            !out_shape->table_kind && parent_context.paragraph_defaults->box_painted;
         /* A footnote's notes stand in its column's footnote area, which takes no box of its
          * own: its rule is its text owner's (litryn_typography_note_rule). */
         const bool note = out_shape->semantic == LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE;
@@ -3611,6 +3614,7 @@ static litryn_result finish_context(builder *b, litryn_authored_handle node, siz
             TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_RECORDS, 1));
             TRY(litryn_vector_append(&b->result->boxes, &box, 1));
             out_shape->paragraph_defaults.box = b->result->boxes.length;
+            out_shape->paragraph_defaults.box_painted = box.paint.paints != 0;
         }
     }
     if (b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED)

@@ -52,3 +52,12 @@
     border-top: var(--line-width) solid var(--c-line);
     background: var(--c-bar);
 }
+.kit-dialog__body > .kit-dialog__error,
+.kit-dialog__body > .kit-dialog__status {
+    margin: 0;
+    padding: 0;
+}
+.kit-dialog__error:empty,
+.kit-dialog__status:empty {
+    display: none;
+}

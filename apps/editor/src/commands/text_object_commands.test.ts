@@ -35,6 +35,7 @@ function setup(read = 'p', subject: Subject = { kind: 'nothing' }) {
                 pending: [],
                 busy: false,
                 wantedRender: false,
+                renderSchedule: { pending: false },
                 disconnected: false,
                 waitSlot: async () => {},
                 changePublishing: async (intent: unknown, document: string, revision: string) =>
@@ -61,6 +62,7 @@ const run = (id: string, context: CommandContext, arg?: unknown) =>
 test('an option is written on the object read under the current publication', async () => {
     const { context, log } = setup();
     const outcome = await run('object.set-in-text', context, {
+        document: '1',
         key: 'body 1',
         name: 'anchor',
         value: 'above',
@@ -79,6 +81,7 @@ test('an option is written on the object read under the current publication', as
 test('an object read under another publication, or not read, is refused unchanged', async () => {
     const stale = setup('old');
     const outcome = await run('object.set-in-text', stale.context, {
+        document: '1',
         key: 'body 1',
         name: 'x',
         value: '1in',
@@ -86,12 +89,25 @@ test('an object read under another publication, or not read, is refused unchange
     assert.equal((outcome as { kind: string }).kind, 'refused');
     const gone = setup();
     const missing = await run('object.set-in-text', gone.context, {
+        document: '1',
         key: 'body 7',
         name: 'x',
         value: '1in',
     });
     assert.equal((missing as { kind: string }).kind, 'refused');
     assert.deepEqual([...stale.log, ...gone.log], ['read', 'read'], 'read, and nothing sent');
+});
+
+test('a queued field cannot change the same object number in another document', async () => {
+    const { context, log } = setup();
+    const outcome = await run('object.set-in-text', context, {
+        document: 'previous',
+        key: 'body 1',
+        name: 'width',
+        value: '12pt',
+    });
+    assert.equal((outcome as { kind: string }).kind, 'refused');
+    assert.deepEqual(log, ['read']);
 });
 
 test('choosing an object reads its publication first and names it with its page', async () => {

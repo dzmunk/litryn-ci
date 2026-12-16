@@ -4,18 +4,16 @@
 // that paint muted. A committed field writes that one option,
 // one Undo step; a new anchor converts the options the old one read and the new one does not.
 import { colorOf } from '../../edits/paint_values';
-import type { FreePreview } from '../../state/events';
-import { displacedLength, LENGTH_UNITS } from '../../edits/pages';
+import { type Dimensions, dimensions, showDimensions, watchFree } from './in_text_geometry';
 import { colourWell } from '../kit/colour_well';
 import '../kit/colour_well_in_force';
 import { make } from '../kit/dom';
 import { textField, type KitTextField } from '../kit/field';
-import { type KitNumberField, numberField } from '../kit/number_field';
 import { type KitSection, panelSection } from '../kit/section';
 import { type KitSelectField, selectField } from '../kit/select_field';
 import type { UiContext } from '../shell/context';
 import { type Commit, type Marked, committer, refusal, showValue } from './field_commit';
-import { type InTextFacts, inTextReading, sameInText } from './in_text_facts';
+import type { InTextFacts } from './in_text_facts';
 
 const ANCHORS = [
     ['inline', 'In its line'],
@@ -68,12 +66,8 @@ export function writtenPaint(value: string | null): string {
 }
 
 type KitColourWell = ReturnType<typeof colourWell>;
-type Fields = {
+type Fields = Dimensions & {
     anchor: KitSelectField;
-    x: KitNumberField;
-    y: KitNumberField;
-    width: KitNumberField;
-    height: KitNumberField;
     fill: KitColourWell;
     stroke: KitColourWell;
     wrap: KitSelectField;
@@ -86,16 +80,6 @@ type Fields = {
 type Spec<N> = { name: N; label: string; test: string };
 
 function createFields(write: (name: keyof Fields, field: Marked, value: string) => void) {
-    const length = (o: Spec<'x' | 'y' | 'width' | 'height'>) => {
-        const field: KitNumberField = numberField({
-            label: o.label,
-            unit: 'pt',
-            units: LENGTH_UNITS,
-            test: o.test,
-            onCommit: (value) => write(o.name, field, value),
-        });
-        return field;
-    };
     const paint = (o: Spec<'fill' | 'stroke'>) => {
         const well: KitColourWell = colourWell({
             label: o.label,
@@ -129,10 +113,12 @@ function createFields(write: (name: keyof Fields, field: Marked, value: string) 
         align: select({ name: 'align', label: 'Align', test: 'in-text.align' }, ALIGN),
         span: select({ name: 'span', label: 'Span', test: 'in-text.span' }, SPAN),
         anchor: select({ name: 'anchor', label: 'Anchor', test: 'in-text.anchor' }, ANCHORS),
-        x: length({ name: 'x', label: 'X', test: 'in-text.x' }),
-        y: length({ name: 'y', label: 'Y', test: 'in-text.y' }),
-        width: length({ name: 'width', label: 'Width', test: 'in-text.width' }),
-        height: length({ name: 'height', label: 'Height', test: 'in-text.height' }),
+        ...dimensions(write, {
+            x: { test: 'in-text.x' },
+            y: { test: 'in-text.y' },
+            width: { test: 'in-text.width' },
+            height: { test: 'in-text.height' },
+        }),
         fill: paint({ name: 'fill', label: 'Fill', test: 'in-text.fill' }),
         stroke: paint({ name: 'stroke', label: 'Stroke', test: 'in-text.stroke' }),
         wrap: select({ name: 'wrap', label: 'Wrap', test: 'in-text.wrap' }, WRAPS),
@@ -150,7 +136,7 @@ function show(facts: InTextFacts, f: Fields, sections: Record<string, KitSection
         f.span.control.value = w.span ?? '';
         showValue(f.alt, w.alt ?? '');
     }
-    for (const name of ['x', 'y', 'width', 'height'] as const) showValue(f[name], w[name] ?? '');
+    showDimensions(facts, f);
     for (const name of ['fill', 'stroke'] as const) {
         f[name].setSwatches([...facts.swatches]);
         f[name].value = shownPaint(w[name]);
@@ -158,7 +144,6 @@ function show(facts: InTextFacts, f: Fields, sections: Record<string, KitSection
     }
     f.stroke.setInForce(facts.outline);
     f.wrap.control.value = w.wrap ?? '';
-    f.x.element.hidden = f.y.element.hidden = !facts.place;
     sections.size!.hidden = !facts.size;
     sections.paint!.hidden = !facts.fill && !facts.stroke;
     sections.wrap!.hidden = !facts.wrap;
@@ -171,8 +156,9 @@ export function createInTextProperties(ui: UiContext) {
     const error = refusal(make('p'));
     error.element.dataset.test = 'in-text.error';
     let key = '';
+    let document = '';
     const f = createFields((name, field, value) =>
-        commit(field, 'object.set-in-text', { key, name, value }, error),
+        commit(field, 'object.set-in-text', { document, key, name, value }, error),
     );
     const section = (s: KitSection, ...rows: HTMLElement[]) => {
         s.body.append(...rows);
@@ -206,62 +192,9 @@ export function createInTextProperties(ui: UiContext) {
         root,
         destroy: watchFree(ui, root, f, (facts) => {
             key = facts?.key ?? '';
+            document = facts?.owner.document ?? '';
             root.dataset.testKey = key;
             if (facts) show(facts, f, sections);
         }),
     };
-}
-
-// A preview is presentation only. The fields keep their committed values, and
-// the session re-reads the exact authored options after a move.
-function watchFree(
-    ui: UiContext,
-    root: HTMLElement,
-    fields: Fields,
-    render: (facts: InTextFacts | null) => void,
-) {
-    let last: InTextFacts | null = null;
-    let preview: FreePreview | null = null;
-    const paint = () => paintFree(last, preview, fields);
-    const stop = ui.events.on('free-preview', (p) => {
-        preview = p;
-        if (!root.inert) paint();
-        if (!p.delta) preview = null;
-    });
-    ui.events.emit('free-preview-ready');
-    const unwatch = ui.store.watch(
-        inTextReading,
-        ({ facts, waiting, document }) => {
-            if (last && last.owner.document === document && waiting === last.key) {
-                root.inert = true;
-                return;
-            }
-            root.inert = false;
-            root.hidden = !facts;
-            last = facts;
-            render(facts);
-            paint();
-        },
-        (a, b) =>
-            a.document === b.document && a.waiting === b.waiting && sameInText(a.facts, b.facts),
-    );
-    return () => {
-        stop();
-        unwatch();
-    };
-}
-
-function paintFree(last: InTextFacts | null, preview: FreePreview | null, fields: Fields) {
-    if (
-        !last ||
-        preview?.key !== last.key ||
-        preview.document !== last.owner.document ||
-        preview.revision !== last.owner.revision
-    )
-        return;
-    for (const name of ['x', 'y', 'width', 'height'] as const) {
-        const field = fields[name];
-        if (field.control !== document.activeElement)
-            field.control.value = displacedLength(last.written[name], preview.delta?.[name] ?? 0);
-    }
 }

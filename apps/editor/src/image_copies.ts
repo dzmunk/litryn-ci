@@ -2,7 +2,8 @@
 // that point the document's \image at a copy, and the offers that make one, whose dialog loads when
 // one is first offered (image_repair.ts): placing a file the engine reads never loads it.
 import { base64Encode } from './edits/base64';
-import { refusal } from './messages/say';
+import { Refusal, refusal } from './messages/say';
+import type { PublishingState } from './protocol';
 import type { CopyOffer } from './image_repair';
 import { loadPart } from './state/code_parts';
 
@@ -112,9 +113,18 @@ export async function imageData(file: File | null) {
     return encoded(await imageBytes(file));
 }
 
-/** Replace reads the file once, including when a conversion is offered and declined. */
-export async function replacementData(file: File) {
+/** Read the file once. After a load or conversion, only the caller's still-current
+ * graph may be used to compute and immediately submit the placement change. */
+export async function replacementPlan(file: File, key: string) {
     const bytes = await imageBytes(file);
     const chosen = await convertOnPlace(file, bytes);
-    return chosen && encoded(chosen === file ? bytes : await imageBytes(chosen));
+    if (!chosen) return null;
+    const data = await encoded(chosen === file ? bytes : await imageBytes(chosen));
+    const { leafChange } = await loadPart(() => import('./edits/leaf_fields'));
+    return (graph: PublishingState) => {
+        const change = leafChange(graph, { key, field: 'file', value: data.digest, png: data.png });
+        if (!change) throw refusal('publishing.choose-image');
+        if (typeof change === 'string') throw new Refusal(change);
+        return change;
+    };
 }

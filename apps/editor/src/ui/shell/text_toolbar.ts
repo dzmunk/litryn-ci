@@ -189,7 +189,9 @@ export function createTextToolbar(ui: UiContext) {
         (verb) => [verb, verbButton(ui, verb)] as const,
     );
     // What does not fit the window moves into the » panel.
-    const root = toolbarOverflow(layout(ui, c, (id) => verbs.find(([v]) => v.id === id)![1]));
+    const { root, destroy } = toolbarOverflow(
+        layout(ui, c, (id) => verbs.find(([v]) => v.id === id)![1]),
+    );
     let facts: ((s: EditorState) => TextFacts) | null = null;
     const show = () => {
         const state = ui.store.get();
@@ -219,6 +221,7 @@ export function createTextToolbar(ui: UiContext) {
             },
         ),
     ];
+    unwatch.push(destroy);
     read();
     return { root, destroy: () => unwatch.forEach((stop) => stop()) };
 }

@@ -26,7 +26,6 @@ export interface ProblemOffer {
     /** Offers `problems` at client point (`left`, `top`) of the editor's window. */
     show(problems: OfferedProblem[], left: number, top: number): void;
     close(): void;
-    readonly open: boolean;
     /** Whether a node lies in the offer, where a pointer press keeps it open. */
     contains(node: Node | null): boolean;
 }
@@ -54,7 +53,10 @@ interface ProblemMarksDeps {
     showSource(): void;
     /** The commands the document and its libraries declare, for close names. */
     declared(): Promise<readonly DeclaredCommand[]>;
-    offer: ProblemOffer;
+    /** Document, revision and displayed publication, or null until current. */
+    owner(): string | null;
+    loadOffer(): Promise<ProblemOffer>;
+    report(error: unknown): void;
 }
 
 export interface ProblemMarks {
@@ -63,7 +65,7 @@ export interface ProblemMarks {
     draw(): void;
     /** The page's mark at UTF-8 range `invocation` was clicked at client point (`x`, `y`) of the
      * page's window: its problems and their fixes are offered there. */
-    open(invocation: readonly [number, number], x: number, y: number): void;
+    open(invocation: readonly [number, number], x: number, y: number): Promise<void>;
 }
 
 /** The problems a mark over the source's byte range `invocation` offers, with their fixes. */
@@ -71,6 +73,7 @@ function offered(
     deps: ProblemMarksDeps,
     text: string,
     invocation: readonly [number, number],
+    current: () => boolean,
 ): OfferedProblem[] {
     const atoms = deps.source.atoms(),
         from = utf16Offset(text, invocation[0], atoms),
@@ -84,22 +87,24 @@ function offered(
             // A value in error says what its option takes, as its Problems row does.
             text: [problemName(problem), problem.note].filter(Boolean).join('; '),
             show: () => {
+                if (!current()) return;
                 deps.showSource();
                 deps.source.show(problem.from, problem.to);
                 deps.source.focus();
             },
             // A fix applies to the source it was made for, never to a later one.
-            fixes: Promise.all([names, loadProblemHelp()]).then(([known, help]) =>
-                deps.source.text() !== text
-                    ? []
-                    : help.problemFixes(text, problem, known).map((fix) => ({
-                          kind: fix.kind,
-                          label: fix.label,
-                          apply: () => {
-                              if (deps.source.text() === text)
-                                  deps.source.edit(fix.change, fix.caret, 'input.fix');
-                          },
-                      })),
+            fixes: Promise.all([names, loadProblemHelp().catch(() => null)]).then(
+                ([known, help]) =>
+                    !help || !current() || deps.source.text() !== text
+                        ? []
+                        : help.problemFixes(text, problem, known).map((fix) => ({
+                              kind: fix.kind,
+                              label: fix.label,
+                              apply: () => {
+                                  if (current() && deps.source.text() === text)
+                                      deps.source.edit(fix.change, fix.caret, 'input.fix');
+                              },
+                          })),
             ),
         }));
 }
@@ -186,14 +191,67 @@ export function markBoxes(
     });
 }
 
-/** Listens to `doc`'s pointer presses, once per document. */
-function watch(watched: WeakSet<Document>, doc: Document, pressed: (event: Event) => void) {
+/** Listen for presses and Escape once per document, including the preview. */
+function watch(
+    watched: WeakSet<Document>,
+    doc: Document,
+    pressed: (event: Event) => void,
+    cancel: () => void,
+) {
     if (watched.has(doc)) return;
     watched.add(doc);
-    doc.addEventListener('pointerdown', pressed);
+    // Retire the last offer before the preview handles this press and opens a new one.
+    doc.addEventListener('pointerdown', pressed, true);
+    doc.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && !event.isComposing) cancel();
+    });
+}
+
+// Loading a mark's controls may outlast the press, or even the document. Bind the
+// request and every action on its result to that publication, including same-text reloads.
+function markOffers(deps: ProblemMarksDeps) {
+    let offer: ProblemOffer | undefined;
+    let loading: Promise<ProblemOffer> | undefined;
+    let active: (() => boolean) | undefined;
+    function close() {
+        active = undefined;
+        offer?.close();
+    }
+    async function open(invocation: readonly [number, number], x: number, y: number) {
+        close();
+        const owner = deps.owner();
+        if (owner === null) return;
+        const current = (): boolean => active === current && deps.owner() === owner;
+        active = current;
+        try {
+            offer ??= await (loading ??= deps.loadOffer());
+            if (!current()) return;
+            const problems = offered(deps, deps.source.text(), invocation, current);
+            if (!problems.length) return close();
+            const frame = deps.frame().getBoundingClientRect();
+            offer.show(problems, Math.round(frame.left + x), Math.round(frame.top + y + 12));
+        } catch (error) {
+            loading = undefined;
+            if (current()) {
+                close();
+                deps.report(error);
+            }
+        }
+    }
+    return {
+        open,
+        close,
+        outside(target: Node | null) {
+            if (active && !offer?.contains(target)) close();
+        },
+        refresh() {
+            if (active && !active()) close();
+        },
+    };
 }
 
 export function createProblemMarks(deps: ProblemMarksDeps): ProblemMarks {
+    const offers = markOffers(deps);
     // The publication drawn, and the boxes drawn on it once its problems were the current ones.
     let drawn = '',
         boxesFor = '',
@@ -201,13 +259,9 @@ export function createProblemMarks(deps: ProblemMarksDeps): ProblemMarks {
     const watched = new WeakSet<Document>();
     deps.rest.onRest(() => draw(true));
     // A pointer press moves the caret: typing rests at once.
-    const moved = () => {
-        if (deps.rest.typing) deps.rest.typed('move');
-    };
     const pressed = (event: Event) => {
-        moved();
-        if (deps.offer.open && !deps.offer.contains(event.target as Node | null))
-            deps.offer.close();
+        if (deps.rest.typing) deps.rest.typed('move');
+        offers.outside(event.target as Node | null);
     };
     // Source's caret as a byte offset, which the page's ranges use: only while Source has the
     // keyboard, and asked only when a mark could touch it.
@@ -222,7 +276,8 @@ export function createProblemMarks(deps: ProblemMarksDeps): ProblemMarks {
         const frame = deps.frame(),
             win = frame.contentWindow;
         // The editor's presses, watched from its first publication on.
-        watch(watched, frame.ownerDocument, pressed);
+        offers.refresh();
+        watch(watched, frame.ownerDocument, pressed, offers.close);
         const preview = win?.litrynPreview;
         if (!win || !preview?.problemMarks) return;
         const publication = preview.publication,
@@ -236,17 +291,11 @@ export function createProblemMarks(deps: ProblemMarksDeps): ProblemMarks {
         }
         drawn = publication;
         // The page's presses reach its own document.
-        watch(watched, win.document, moved);
+        watch(watched, win.document, pressed, offers.close);
         preview.problemMarks(publication, deps.rest.typing, sourceCaret, boxes);
     }
     return {
         draw: () => draw(),
-        open(invocation, x, y) {
-            if (!deps.upToDate()) return;
-            const problems = offered(deps, deps.source.text(), invocation);
-            if (!problems.length) return deps.offer.close();
-            const frame = deps.frame().getBoundingClientRect();
-            deps.offer.show(problems, Math.round(frame.left + x), Math.round(frame.top + y + 12));
-        },
+        open: offers.open,
     };
 }

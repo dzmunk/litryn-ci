@@ -5375,6 +5375,33 @@ static bool margin_on_mixed_paper(void)
     return true;
 }
 
+/* Each page paints its running stories before the body, which continues one
+ * target across several pages. Only the segment order needs to change. */
+static bool margin_story_order(void)
+{
+    size_t n = (size_t)snprintf(source, CAP,
+                                "\\document(header:{Draft},footer:{\\page-number})\n"
+                                "\\paginate(article,width:5in,height:4in,margin:1in){");
+    for (size_t i = 0; i < 160; ++i)
+    {
+        n += (size_t)snprintf(source + n, CAP - n, "The lower reach. ");
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "}\n");
+    CHECK(n < CAP);
+    session t[3];
+    CHECK(open_three(t, source, n, true));
+    CHECK(edit_all(t, 3, "Draft", "A longer title", "interleaved running stories"));
+    litryn_live_snapshot snap;
+    litryn_native_edit_view view;
+    CHECK(litryn_editor_session_snapshot(t[0].s, &snap) == LITRYN_OK && snap.interaction &&
+          litryn_native_edit_get(snap.interaction, &view) == LITRYN_OK);
+    CHECK(view.pages >= 3 && view.segment_count >= 3 * view.pages && !view.checked_cells);
+    CHECK(edit_all(t, 3, "The lower", "The upper", "continuing body"));
+    CHECK(close_three(t));
+    puts("PASS interleaved running stories keep the body's editing segments");
+    return true;
+}
+
 /* A header edit moves the body's source but leaves each paragraph's records
  * relative to its own source base unchanged. Keep those exact units unread. */
 static bool margin_moves_body(void)
@@ -7351,7 +7378,7 @@ int main(int argc, char **argv)
                     retained_story_edits() && sections_refer_to_retained_units() &&
                     unit_read_encodes_its_page() && an_edit_collects_its_paragraphs() &&
                     moved_lines_keep_their_paint_units() && notes_keep_their_lines() &&
-                    margin_on_mixed_paper() && margin_moves_body() &&
+                    margin_on_mixed_paper() && margin_story_order() && margin_moves_body() &&
                     snapshot_chunks_keep_their_bytes() &&
                     inserted_paragraph_keeps_other_context_units() &&
                     pending_pages_keep_their_paint() && pending_pages_copy_no_line() &&

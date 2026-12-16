@@ -20,19 +20,45 @@ export function parseQuantity(text: string, units: readonly string[]): string | 
     return terms.map((t, k) => (k ? `${t[0]} ${t.slice(1)}` : t)).join(' ');
 }
 
+/** An exact decimal: `n / 10^s`. */
+export type Decimal = { n: bigint; s: number };
+
+export function decimal(digits: string, negative = false): Decimal {
+    const [whole, fraction = ''] = digits.split('.');
+    const n = BigInt(`${whole || '0'}${fraction}`);
+    return { n: negative ? -n : n, s: fraction.length };
+}
+
+const scaled = (d: Decimal, s: number) => d.n * 10n ** BigInt(s - d.s);
+
+export function add(a: Decimal, b: Decimal): Decimal {
+    const s = Math.max(a.s, b.s);
+    return { n: scaled(a, s) + scaled(b, s), s };
+}
+
+/** Typed arithmetic uses the shortest spelling. A step keeps the places the field shows. */
+export function spell(d: Decimal, keepPlaces = false): string {
+    let { n, s } = d;
+    while (!keepPlaces && s > 0 && n % 10n === 0n) [n, s] = [n / 10n, s - 1];
+    const negative = n < 0n;
+    const digits = (negative ? -n : n).toString().padStart(s + 1, '0');
+    const text = s ? `${digits.slice(0, -s)}.${digits.slice(-s)}` : digits;
+    return negative ? `-${text}` : text;
+}
+
 /** The spelling with its last term moved by `delta` (in that term's unit). */
 export function stepQuantity(spelled: string, delta: number): string {
     const m = /([+-]?)\s*(\d+(?:\.\d+)?|\.\d+)([a-z%]*)$/.exec(spelled);
     if (!m) return spelled;
-    const places = (text: string) => (text.split('.')[1] ?? '').length;
-    // A step of tenths (3 × 0.1 is 0.30000000000000004) counts at most six places.
-    const step = Number(Math.abs(delta).toFixed(6));
-    const decimals = Math.max(places(m[2]), places(String(step)));
-    const scale = 10 ** decimals;
-    const signed = (m[1] === '-' ? -1 : 1) * Math.round(Number(m[2]) * scale);
-    const next = signed + Math.round(delta * scale);
+    if (!Number.isSafeInteger(Math.trunc(delta))) return spelled;
+    // A drag may give 3 × 0.1 as 0.30000000000000004. Round only the control's
+    // step to six places. The written value stays exact throughout.
+    const step = Math.abs(delta)
+        .toFixed(6)
+        .replace(/\.?0+$/, '');
+    const next = add(decimal(m[2], m[1] === '-'), decimal(step, delta < 0));
     const head = spelled.slice(0, m.index);
-    const digits = (Math.abs(next) / scale).toFixed(decimals);
-    if (!head.trim()) return `${next < 0 ? '-' : ''}${digits}${m[3]}`;
-    return `${head}${next < 0 ? '-' : '+'} ${digits}${m[3]}`;
+    const digits = spell({ n: next.n < 0n ? -next.n : next.n, s: next.s }, true);
+    if (!head.trim()) return `${next.n < 0n ? '-' : ''}${digits}${m[3]}`;
+    return `${head}${next.n < 0n ? '-' : '+'} ${digits}${m[3]}`;
 }

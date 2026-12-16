@@ -102,6 +102,7 @@ try {
         await b.wait(
             async () => (await pageSelection()) && b.evaluate(`document.activeElement===${frame}`),
         );
+        check(await b.evaluate(`!${bar}`), 'Find has no controls before its first use');
         await b.key('f', ['Control']);
         // Typing immediately must go to Find even on its first use.
         await b.type('harbour');

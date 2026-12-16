@@ -8,3 +8,6 @@
 .splitter:focus {
     background: var(--c-accent-line);
 }
+#workspace[data-source-pane='closed'] .splitter {
+    display: none;
+}

@@ -5728,6 +5728,7 @@ litryn_result litryn_live_paragraph_resolve(litryn_live_session *s, litryn_live_
     out->font_family = proof.view.context_text + v->font_family.offset;
     out->font_family_length = v->font_family.length;
     out->font_size = v->font_size;
+    out->box_painted = p->box_painted;
     out->baseline_shift = v->baseline_shift;
     out->tracking = v->tracking;
     /* The regular weight is kept as zero (litryn_typography_weight). */

@@ -198,7 +198,11 @@ expansion. The helpers run first, with no arguments and exactly zero results; th
 binds, and only then does its body load and run as its own chunk, seeing the helpers' globals, not
 their locals. A call reaches Lua only when a `\command` with a body declares its name; any other
 name, a helper's included, is an unknown command, decided before any Lua runs. `doc` is a
-constructor namespace, not dispatch: a body cannot call another declared command.
+constructor namespace. A body cannot call another declared command.
+
+A direct invocation with no matching registration reports “No command has this name”
+at the call. Its diagnostic obeys the byte limit and carries no Lua line. The editor
+uses problem 2005 for an unknown command standing in the text.
 
 Inputs arrive as: a length, percentage or angle an exact quantity; a number or integer a Lua number
 (binary64, exact to 2^53); a string or symbol a string; content Content; a list a table of its

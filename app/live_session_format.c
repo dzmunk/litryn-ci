@@ -957,6 +957,39 @@ static litryn_result style_is_subject(litryn_live_session *s, litryn_source_id s
     return r;
 }
 
+/* A paragraph with no scope takes a new one. The changes here are whole options,
+ * including the two paints a box switch sets together. */
+static litryn_result paragraph_opening(litryn_vector *bytes, bool cell, const char *style,
+                                       const litryn_option_change *changes, size_t count)
+{
+    const char *prefix = cell ? "\\cell(" : "\\block(";
+    litryn_result r = litryn_vector_append(bytes, prefix, strlen(prefix));
+    if (r == LITRYN_OK && style)
+    {
+        r = litryn_vector_append(bytes, style, strlen(style));
+    }
+    for (size_t i = 0; r == LITRYN_OK && !style && i < count; ++i)
+    {
+        if (i)
+        {
+            r = litryn_vector_append(bytes, ",", 1);
+        }
+        if (r == LITRYN_OK)
+        {
+            r = litryn_vector_append(bytes, changes[i].name, strlen(changes[i].name));
+        }
+        if (r == LITRYN_OK)
+        {
+            r = litryn_vector_append(bytes, ":", 1);
+        }
+        if (r == LITRYN_OK)
+        {
+            r = litryn_vector_append(bytes, changes[i].spelling, changes[i].length);
+        }
+    }
+    return r == LITRYN_OK ? litryn_vector_append(bytes, "){", 2) : r;
+}
+
 /* A paragraph's own fields changed (litryn_live_paragraph_fields): among its own scope's options,
  * or in a new scope round it, `\block(field:value){…}` (`\cell(…){…}` for a bare cell's); and,
  * moving them, its style's declaration as `extra`, its bytes in *extra_bytes. */
@@ -1002,8 +1035,21 @@ static litryn_result paragraph_fields_plan(
     {
         r = litryn_authored_result_construct(document_authored(s), scope, &construct);
     }
-    if (r == LITRYN_OK && scoped && f->action != LITRYN_LIVE_PARAGRAPH_SET &&
-        f->action != LITRYN_LIVE_PARAGRAPH_NO_STYLE)
+    const bool box_switch =
+        f->action == LITRYN_LIVE_PARAGRAPH_BOX_ON || f->action == LITRYN_LIVE_PARAGRAPH_BOX_OFF;
+    if (r == LITRYN_OK && box_switch)
+    {
+        /* A cell's own paints belong to the table. */
+        const bool on = f->action == LITRYN_LIVE_PARAGRAPH_BOX_ON;
+        const litryn_option_change paints[] = {
+            {"stroke", NULL, (const unsigned char *)(on ? "black" : "none"), on ? 5u : 4u},
+            {"fill", NULL, (const unsigned char *)"none", 4}};
+        r = cell || construct.core_form == LITRYN_AUTHORED_CORE_CELL
+                ? LITRYN_ERROR_INVALID_ARGUMENT
+                : litryn_vector_append(&removed, paints, on ? 1 : 2);
+    }
+    else if (r == LITRYN_OK && scoped && f->action != LITRYN_LIVE_PARAGRAPH_SET &&
+             f->action != LITRYN_LIVE_PARAGRAPH_NO_STYLE)
     {
         r = own_field_changes(s, source_id, scope, construct.core_form == LITRYN_AUTHORED_CORE_CELL,
                               f->action != LITRYN_LIVE_PARAGRAPH_CLEAR,
@@ -1144,27 +1190,8 @@ static litryn_result paragraph_fields_plan(
         (subject || (f->action != LITRYN_LIVE_PARAGRAPH_UPDATE_STYLE && removed.length &&
                      ((const litryn_option_change *)removed.data)[removed.length - 1].spelling)))
     {
-        const litryn_option_change *last =
-            &((const litryn_option_change *)removed.data)[removed.length - 1];
-        const char *prefix = cell ? "\\cell(" : "\\block(";
-
-        const struct
-        {
-            const void *bytes;
-            size_t length;
-        } opening[] = {{prefix, strlen(prefix)},
-                       {f->style, subject ? strlen(f->style) : 0},
-                       {last->name, subject ? 0 : strlen(last->name)},
-                       {":", subject ? 0 : 1},
-                       {last->spelling, subject ? 0 : last->length},
-                       {"){", 2}};
-
-        for (size_t i = 0; r == LITRYN_OK && i < sizeof(opening) / sizeof(*opening); ++i)
-        {
-            r = opening[i].length
-                    ? litryn_vector_append(&header_bytes, opening[i].bytes, opening[i].length)
-                    : r;
-        }
+        r = paragraph_opening(&header_bytes, cell, subject ? f->style : NULL, removed.data,
+                              removed.length);
         header.opening = header_bytes.data;
         header.opening_length = header_bytes.length;
     }
@@ -2380,13 +2407,31 @@ litryn_result litryn_live_paragraph_fields_apply(litryn_live_session *s,
                                                  litryn_live_update *update,
                                                  litryn_authored_edit_post_selection *post)
 {
-    if (!fields || fields->action > LITRYN_LIVE_PARAGRAPH_NO_STYLE ||
+    if (!fields || fields->action > LITRYN_LIVE_PARAGRAPH_BOX_OFF ||
         (fields->action == LITRYN_LIVE_PARAGRAPH_SET &&
          (!fields->name || !*fields->name || (fields->length && !fields->spelling) ||
           (fields->spelling && !fields->length))) ||
         (fields->action == LITRYN_LIVE_PARAGRAPH_NEW_STYLE && (!fields->style || !*fields->style)))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (fields->action == LITRYN_LIVE_PARAGRAPH_BOX_ON ||
+        fields->action == LITRYN_LIVE_PARAGRAPH_BOX_OFF)
+    {
+        if (!selected.visual)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        litryn_live_paragraph_values values;
+        const litryn_result read = litryn_live_paragraph_resolve(s, selected.target, &values);
+        if (read != LITRYN_OK)
+        {
+            return read;
+        }
+        if (!values.known || values.box_painted == (fields->action == LITRYN_LIVE_PARAGRAPH_BOX_ON))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
     }
     /* A text property set on selected text is its \\format; anything else is the paragraphs'. */
     const bool range = selected.visual ? selected.target.anchor != selected.target.focus

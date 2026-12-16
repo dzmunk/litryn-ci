@@ -326,29 +326,29 @@ lowers the budgets to the measured numbers with headroom, never raising one). Th
 on both routes in both browsers: the native route in the acceptance lane, the browser-engine route
 in the browser-engine lane (`tests/journeys.json`). Bytes are the app's
 own assets fetched before the first publication is shown, the same in both browsers; the native
-route serves them plain, the browser-engine route in Brotli. Measured on 14 December 2026, with
-their budgets:
+route serves them plain, the browser-engine route in Brotli. Measured on 16 December 2026 on the second
+machine. The byte counts matched across all six first visits per route.
 
 | Bytes | Native | Budget | Browser engine | Budget |
 | --- | --- | --- | --- | --- |
-| Page | 62,614 | 64,512 | 7,619 | 8,192 |
-| Scripts | 848,503 | 866,304 | 234,042 | 236,544 |
-| Stylesheet | 45,753 | 47,104 | 8,171 | 8,192 |
+| Page | 43,661 | 64,512 | 6,095 | 8,192 |
+| Scripts | 860,546 | 886,784 | 239,369 | 242,192 |
+| Stylesheet | 44,240 | 47,104 | 7,948 | 8,192 |
 | Preloaded faces | 93,556 | 96,256 | 93,556 | 96,256 |
-| All | 1,050,426 | 1,072,128 | 343,388 | 351,232 |
+| All | 1,042,003 | 1,094,656 | 346,968 | 351,232 |
 
 The scripts are two requests, `app.js` and the first view's one chunk, which the budget holds on
 both routes. A part's styles are in `style.css` only where the first view shows the part: one that
 loads later brings its own ([EDITOR_APP](EDITOR_APP.md)).
 
-Times in ms from the navigation, one run per lane on the second machine, 4 December 2026:
+Median times in ms from navigation, three runs per lane on the same machine and date.
 
 | Lane | First paint | First editable | Repeat paint | Repeat editable |
 | --- | --- | --- | --- | --- |
-| Native, Chrome | 216 | 352 | 68 | 148 |
-| Native, Firefox | 207 | 341 | 304 | 539 |
-| Browser engine, Chrome | 76 | 621 | 40 | 600 |
-| Browser engine, Firefox | 286 | 1,983 | 222 | 1,277 |
+| Native, Chrome | 24 | 146 | 20 | 79 |
+| Native, Firefox | 94 | 252 | 54 | 203 |
+| Browser engine, Chrome | 20 | 322 | 20 | 249 |
+| Browser engine, Firefox | 36 | 268 | 19 | 226 |
 
 The native host serves every asset `no-store`, so its repeat visit fetches the same bytes; the app
 starts compiling the page frame's geometry reader as it composes, which Firefox's repeat visit
@@ -576,16 +576,18 @@ other margin stories. The shifted body keeps a paragraph's snapshot unit where a
 positions stay equal. Each changed copy still composes and captures against the whole page set.
 A shared page can keep the editing and inspection chunks of each story whose lines stay
 together. Whole flat display chunks supply glyphs in order of first appearance, including
-when a changed header shares their page. The editing index still checks target order across
-the seams and rebuilds when paint order and target order differ.
+when a changed header shares their page. The editing index can order whole segments of
+running text and body for navigation. It checks the new seams in both target and range
+order. If the segments interleave within an order or the two orders disagree, it builds
+the indexes from the cells.
 
 On a 330-page paginate (1,000 plain paragraphs of 50 to 89 words in 10pt Tinos on 5 by 7 inch
 paper with 1 inch margins, a plain document header and a footer with the page number), interleave
 a letter in the header with one 30 bytes into the first paragraph. Each is a source edit and
 a sections publication through the native Release worker on the second Linux machine. Alternate
 which goes first. With the viewport on the first two pages, six pairs after two warm-ups give
-the header 321.6 ms [309.9..334.5] wall and 270 ms worker CPU, the body 106.5 ms [82..111.9] and
-100 ms (upper medians). A body edit in the middle paragraph instead gives 317.4 and 123.4 ms wall for
+the header 291.2 ms [288.3..298.5] wall and 240 ms worker CPU, the body 86.9 ms [62..90.6] and
+80 ms (upper medians). A body edit in the middle paragraph instead gives 290.9 and 101.8 ms wall for
 header and body. These are worker times alone. The edit's source reaches every header copy,
 so even with a viewport the publication leaves no page pending. Both miss the typing target.
 

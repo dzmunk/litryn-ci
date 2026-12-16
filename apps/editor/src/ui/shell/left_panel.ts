@@ -1,6 +1,7 @@
 // The left panel: Pages, Layers and Outline, one tab each. The tab is the workspace's, kept per
 // browser (Write opens Outline). Window › Pages, Layers and Outline show the panel on their tab,
 // and close it when it already shows that tab.
+import './left_panel.css';
 import { tabs } from '../kit/tabs';
 import type { LeftTab } from '../../state/slices';
 import { type UiContext, runCommand } from './context';

@@ -33,6 +33,7 @@ export interface CommandServices {
         | 'pending'
         | 'following'
         | 'wantedRender'
+        | 'renderSchedule'
         | 'command'
         | 'waitSlot'
         | 'ask'

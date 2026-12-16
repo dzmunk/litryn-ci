@@ -79,7 +79,7 @@ export function sizedBox(original: SignedInches[], drag: BoxDrag) {
     return { result, fields };
 }
 
-export function resizeBox(graph: PublishingState, object: CanvasObject, drag: BoxDrag) {
+export function resizedPlacement(graph: PublishingState, object: CanvasObject, drag: BoxDrag) {
     const mode = boxMode(graph, object);
     if (!mode) throw refusal('canvas.select-again');
     const original =
@@ -120,6 +120,13 @@ export function resizeBox(graph: PublishingState, object: CanvasObject, drag: Bo
             rgb: [...object.rgb],
         };
     }
+    return { intention, fields, key };
+}
+
+export function resizeBox(graph: PublishingState, object: CanvasObject, drag: BoxDrag) {
+    const placement = resizedPlacement(graph, object, drag);
+    if (!placement) return null;
+    const { intention, fields, key } = placement;
     return {
         intention,
         bound: graph.bindings.filter((b) => b.owner === key && fields.has(b.field)),

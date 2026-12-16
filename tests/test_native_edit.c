@@ -620,6 +620,20 @@ static int chunk_bands(void)
         }
     }
     litryn_native_edit_chunk_release(g.chunk);
+    /* Refuse the relative line ordinal or the table size before allocating even
+     * scratch. The largest fitting ordinal need not fit a 32-bit address space. */
+    cells[0].line = 0;
+    cells[1].line = UINT32_MAX;
+    test_allocator_state limited = {.fail_on_attempt = 1};
+    CHECK(litryn_native_edit_chunk_build(test_allocator_make(&limited), cells, NULL, 2, &g) ==
+              LITRYN_ERROR_LIMIT &&
+          !limited.attempts);
+#if SIZE_MAX <= UINT32_MAX
+    cells[1].line = UINT32_MAX - 1;
+    CHECK(litryn_native_edit_chunk_build(test_allocator_make(&limited), cells, NULL, 2, &g) ==
+              LITRYN_ERROR_LIMIT &&
+          !limited.attempts);
+#endif
     puts("PASS chunk bands: a line's top and bottom kept once, a cell's own apart, read back "
          "exactly from a chunk and its ranges");
     return 0;
@@ -872,11 +886,11 @@ int main(int argc, char **argv)
         litryn_native_edit_destroy(full);
         CHECK(!t.live_count);
     }
-    for (unsigned sorted = 0; sorted < 2; ++sorted)
+    for (unsigned sorted = 0; sorted < 4; ++sorted)
     {
         /* From page chunks alone (litryn_native_edit_assemble_pages): every page kept from an
          * index, the first made anew, and none kept; each answers as the full index does, in
-         * order or not (then assembled the general way), under every allocation failure. */
+         * order or not, under every allocation failure. */
         litryn_native_edit_cell in_order[5] = {cells[0], cells[2], cells[1], cells[3], cells[4]};
         for (size_t i = 0; i < 5; ++i)
         {
@@ -886,6 +900,18 @@ int main(int argc, char **argv)
         if (sorted)
         {
             e.cells = in_order;
+        }
+        if (sorted >= 2)
+        {
+            /* The first page's story follows the second's two targets, with
+             * one empty target between. If only target order reverses, the
+             * two indexes need different orders and must still be built whole. */
+            e.targets = 4;
+            for (size_t i = 0; i < 3; ++i)
+            {
+                in_order[i].target = 3;
+                in_order[i].navigation_group = sorted == 2 ? 2 : 0;
+            }
         }
         litryn_native_edit_limits bare = limits;
         bare.without_movement = bare.without_points = true;
@@ -912,6 +938,16 @@ int main(int argc, char **argv)
             CHECK(litryn_native_edit_assemble_pages(test_allocator_make(&t), &bare_d, segs,
                                                     from_index, forms[f], 2, bare,
                                                     &u) == LITRYN_OK);
+            litryn_native_edit_view view;
+            CHECK(litryn_native_edit_get(u, &view) == LITRYN_OK);
+            if (sorted == 2)
+            {
+                CHECK(view.checked_cells == (f == 0 ? 0u : f == 1 ? 3u : 5u));
+            }
+            if (sorted == 3)
+            {
+                CHECK(view.checked_cells == 5);
+            }
             for (size_t i = 1; i <= t.attempts; ++i)
             {
                 test_allocator_state fail = {.fail_on_attempt = i};
@@ -943,6 +979,11 @@ int main(int argc, char **argv)
                 }
                 for (size_t end = 0; end < 10; ++end)
                 {
+                    litryn_native_edit_hit x = {0};
+                    litryn_native_edit_hit y = {0};
+                    CHECK(litryn_native_edit_clamp(full, id, stop, end, &x) ==
+                              litryn_native_edit_clamp(u, id, stop, end, &y) &&
+                          x.outcome == y.outcome && x.stop.id == y.stop.id);
                     size_t scratch_a[20], scratch_b[20], ra[20], rb[20], na = 0, nb = 0, wa = 0,
                                                                          wb = 0;
                     const litryn_result ga = litryn_native_edit_range(

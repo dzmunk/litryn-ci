@@ -1421,6 +1421,8 @@ try {
         { action: 'set', box: { field: 'fill', value: 'rust\0' } },
         { action: 'set', list: { field: 'kind', value: 'numbered' } },
         { action: 'set', list: { field: 'numbering', value: 'roman\0' } },
+        { action: 'box-on', style: 'Body' },
+        { action: 'box-off', box: { field: 'fill', value: 'black' } },
         { action: 'clear', list: { field: 'numbering', value: 'roman' } },
         { action: 'set', paragraph: { field: 'first-line-style', inherit: false } },
         { action: 'set', paragraph: { field: 'first-line-style', inherit: true, name: 'Lead' } },

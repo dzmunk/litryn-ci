@@ -5,7 +5,6 @@
 // text position under it (the page's `dropAt`, which leaves the caret and the selection as they
 // are); the release sends that position, a collapsed edit target of the shown publication, and the
 // session moves the object's call there, its anchor kept, one Undo step.
-import type { Events, FreePreview } from '../../state/events';
 import { say } from '../../messages/say';
 import { objectKeys } from './free_handles';
 import type { EditorState } from '../../state/slices';
@@ -208,18 +207,5 @@ export function inTextOutline() {
             'aria-hidden': 'true',
         });
         page.append(outline);
-    };
-}
-
-// A first press can select an object before its Properties module has loaded.
-// Give the panel the current position when it mounts, even on a stationary hold.
-export function freePreviews(events: Events) {
-    let held: FreePreview | null = null;
-    events.on('free-preview-ready', () => {
-        if (held) events.emit('free-preview', held);
-    });
-    return (p: FreePreview) => {
-        held = p.delta ? p : null;
-        events.emit('free-preview', p);
     };
 }

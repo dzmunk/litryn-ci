@@ -120,7 +120,7 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
         const bool named = c->furniture_field == LITRYN_LIVE_PARAGRAPH_NEW_STYLE ||
                            (set && c->frame_fields == 2 && !c->paragraph_inherit &&
                             c->paragraph_field == LITRYN_PUBLISHING_FIRST_LINE_STYLE);
-        if (!c->format_visual || c->furniture_field > LITRYN_LIVE_PARAGRAPH_NO_STYLE ||
+        if (!c->format_visual || c->furniture_field > LITRYN_LIVE_PARAGRAPH_BOX_OFF ||
             (set ? c->frame_fields < 1 || c->frame_fields > 8 : c->frame_fields) ||
             (c->frame_fields >= 7 && (c->frame_columns || !c->length)) ||
             (c->frame_fields == 3
