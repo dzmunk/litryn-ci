@@ -1,0 +1,9 @@
+Hyphenation patterns for Bulgarian (bg), version 21 October 2017.
+Copyright (C) 2000, 2004, 2017 Anton Zinoviev
+Authors: Anton Zinoviev.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-bg.tex is the original source, and upstream/hyph-bg.pat.txt its plain patterns, copied unchanged.
+Litryn's packs/bg.hyph is generated from hyph-bg.pat.txt by tools/compile_hyphenation.py.
+
+Licence: LicenseRef-hyph-bg; see LICENSE.

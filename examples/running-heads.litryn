@@ -1,0 +1,86 @@
+-- Running heads: decorations that show the heading current on each page. Each chapter is a
+-- paginate: its opening page has the folio only, and every other page a head with the chapter's
+-- title and the first section that begins there, and a folio that counts every page. Both are
+-- read-only on the page, read from the headings after the text is laid out.
+\document(size: a6, margin: (top: 16mm, bottom: 18mm, left: 12mm, right: 12mm),
+  decorations: (first: folio, rest: [head, folio]))
+\style(for: \heading(level: 1), numbering: "Chapter {n}")
+\style(for: \heading(level: 2), numbering: "{1}.{n}")
+\style(furniture, font-size: 8pt, composer: line)
+
+\artwork(head){
+  \frame(chapter, x: 12mm, y: 7mm, width: 40mm, height: 6mm, text-style: furniture){\ref(\heading(level: 1), show: title)}
+  \frame(section, x: 53mm, y: 7mm, width: 40mm, height: 6mm, text-style: furniture){\ref(\heading(level: 2), which: first, show: label-title)}
+}
+
+\artwork(folio){
+  \frame(number, x: 12mm, y: 136mm, width: 81mm, height: 6mm, text-style: furniture){Page \page-number of \page-count}
+}
+
+\paginate(river){
+\heading{The river}
+
+\heading(level: 2){Below the weir}
+
+Below the weir the river widens and slows. The banks are soft, the water brown with the silt of
+the fields above, and the path keeps to the higher ground on the left bank for most of a mile.
+
+Where the path drops to the water there is a ford, used by cattle and by nobody else. On the far
+side the alders begin, and the river runs between them in long reaches with little to break the
+surface but the rise of a fish.
+
+\heading(level: 2){The long reaches}
+
+The reaches are named on the old maps after the farms that worked them: Mill Reach, Long Reach,
+Hollow Reach. Each is a little wider than the one above it, and each bends the other way.
+
+In summer the water is low enough to see the gravel bars that divide them, and the survey marks
+each bar by the post that stands on it, numbered from the weir.
+
+\heading(level: 2){The ford}
+
+The ford is paved with flat stones laid edge to edge, older than any of the farms. At low water
+it is dry for half its width, and the stones show the wear of carts that no longer come.
+
+}
+
+\paginate(banks){
+\heading{The banks}
+
+\heading(level: 2){Pasture}
+
+The left bank is pasture; the right is wood, then marsh, then the sea wall. Each kind of bank
+holds its own plants, and the survey records them reach by reach.
+
+Two miles down, the first of the sluices lets the marsh drain at low water. Its gate is iron, its
+frame oak, and the date cut into the frame is older than the wall it stands in.
+
+\heading(level: 2){Marsh}
+
+Below the sluice the marsh begins, and the bank becomes a wall of clay faced with stone on the
+river side. Behind it the land lies lower than the water at high tide.
+
+The wall is walked twice a year by the drainage board, who note every slip and every burrow, and
+mend them before the winter tides.
+
+}
+
+\paginate(tide){
+\heading{The tide}
+
+\heading(level: 2){The second sluice}
+
+Twice a day the tide comes up the river as far as the second sluice, and on the spring tides past
+it. The water stands still for a while at the top of the tide, then turns.
+
+The turn is quiet. For a few minutes nothing moves but the weed on the posts, and then the first
+of the ebb draws it the other way, and the river begins again to run to the sea.
+
+\heading(level: 2){The estuary}
+
+Below the last sluice the banks fall back and the river becomes an estuary, a mile of mud and
+water that changes shape with every tide. The survey ends at the sea wall's last post.
+
+Beyond it the channel is buoyed, and belongs to the harbour board, whose charts take over where
+this survey stops.
+}

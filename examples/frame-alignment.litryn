@@ -1,0 +1,39 @@
+-- Frame alignment: a frame's vertical-align places its composed text in its box. top is the
+-- default; center and bottom move all its lines down together, by half or all of the room its
+-- columns leave, and justify spreads each column's lines down to its foot. Composition is not
+-- changed: a column holds the same lines wherever they stand. In the frame inspector, Vertical
+-- align sets Top, Center, Bottom or Justify, one Undo step each. A frame that a wrap reaches, or
+-- whose text stands on the baseline grid, keeps its lines where they are set: other than top is
+-- refused there, at the option. first-baseline sets how far below the top inset each column's
+-- first baseline stands: ascent (the default), cap-height, x-height, leading or a length. The
+-- guide below sets its first lines by their capitals' height, so their capitals touch the inset.
+-- A frame that writes no height is as tall as its text: the sand frame at the foot of the page,
+-- grow: up, keeps its y as its bottom edge and grows up as its text gets longer. The inspector
+-- shows its Height read-only.
+\let(sand: (r: 238, g: 228, b: 205), rust: (r: 180, g: 80, b: 40), sea: (r: 214, g: 230, b: 238))
+\style(headline, font-size: 20pt, leading: 24pt, align: center)
+\document(font-size: 10pt, leading: 13pt, space-after: 4pt)
+\page(tides, size: a5){
+  \frame(card, x: 18mm, y: 18mm, width: 112mm, height: 40mm, inset: 4mm, fill: sea,
+         vertical-align: center, text-style: headline){Tide Tables}
+  \frame(notice, x: 18mm, y: 64mm, width: 54mm, height: 66mm, inset: 3mm, fill: sand,
+         vertical-align: bottom){The harbour office posts the week's tides on its door every
+Monday. This note stands at the foot of its frame: the room above it is left empty.}
+  \frame(times, x: 76mm, y: 64mm, width: 54mm, height: 66mm, inset: 3mm, stroke: rust,
+         vertical-align: justify){High water at the bar, morning.
+
+High water at the bar, evening.
+
+Low water at the quay.
+
+The lines of this frame spread down to its foot.}
+  \frame(guide, x: 18mm, y: 136mm, width: 112mm, height: 56mm, inset: 3mm, columns: 2,
+         gutter: 5mm, stroke: rust, first-baseline: cap-height){Choose Select objects and click the blue card: the frame
+inspector's Vertical align reads Center. Set it to Top and the title rises to the card's top
+inset; Undo brings it back to the middle in one step. The sand notice is aligned to its bottom,
+and the framed times are justified: their lines are spread so the last one ends at the frame's
+foot. This frame is aligned to the top, the default, so its option is not written at all; its
+first-baseline is cap-height, so the capitals of each column's first line stand on the top inset.}
+  \frame(foot, x: 18mm, y: 206mm, width: 112mm, inset: 2mm, fill: sand, grow: up){This frame
+writes no height: type here and it grows up from its foot.}
+}
