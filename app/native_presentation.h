@@ -1,5 +1,6 @@
 #ifndef LITRYN_NATIVE_PRESENTATION_H
 #define LITRYN_NATIVE_PRESENTATION_H
+#include "chunk_driver.h"
 #include "document_preview.h"
 #include "evaluated_html.h"
 #include "font_opentype.h"
@@ -187,7 +188,8 @@ typedef enum litryn_paragraph_stage
     LITRYN_PARAGRAPH_STAGE_REALIZATION,
     /* The story's evaluated view taken but for the chunks made again (litryn_evaluated_report). */
     LITRYN_PARAGRAPH_STAGE_VIEW,
-    /* The story's semantic lists moved but for the edited range (collect_semantics). */
+    /* The story's semantic lists made from the last capture's but for the paragraphs read again
+     * (collect_semantics). */
     LITRYN_PARAGRAPH_STAGE_SEMANTICS,
     LITRYN_PARAGRAPH_STAGES
 } litryn_paragraph_stage;
@@ -441,10 +443,15 @@ typedef struct litryn_native_presentation
     litryn_vector semantic_bytes; /* What those records' offsets index. */
     litryn_vector tags;           /* litryn_native_tag in logical order. */
     litryn_vector line_tags;      /* size_t per display line; SIZE_MAX none. */
-    /* Per input paragraph, what the lists held after it (collect_semantics), so an edit's range
-     * is made again alone. */
-    litryn_vector semantic_marks;
-    size_t semantic_paragraphs; /* How many paragraphs those lists were made from, not moved. */
+    /* Per input paragraph its own tag (size_t, SIZE_MAX none) and the labels it carries (two
+     * strings in names, "" for none), and the footnotes' Notes in the order their marks are read:
+     * what a later paragraph's tags name. */
+    litryn_vector paragraph_tags, paragraph_labels, semantic_notes;
+    /* Those lists as the chunk driver holds them (chunk_driver.h): paragraph i's records are chunk
+     * i of the realization's, counted in tags, links, spans, formulas, bytes and Notes, with what
+     * it hands the next paragraph. NULL when the realization declares no chunks. */
+    litryn_driver_sequence *semantic_chunks;
+    size_t semantic_paragraphs; /* How many paragraphs those lists were read from, not taken. */
     /* Paragraph boxes: the boxes its runs draw (litryn_paragraph_box), the runs
      * (litryn_native_box_run) and, per display line, one more than its run or zero. Empty when
      * no paragraph has a box. A line standing apart from the boxes (an object at its column's top

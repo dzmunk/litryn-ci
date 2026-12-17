@@ -383,7 +383,7 @@ static litryn_result row_cell(builder *b, litryn_table_part *row, unsigned span,
                       LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
     }
     const litryn_table_cell cell = {.span = span, .row_span = row_span, .empty = empty};
-    TRY(litryn_vector_append(&b->result->table_cells, &cell, 1));
+    TRY(litryn_vector_append(&b->result->store->table_cells, &cell, 1));
     ++row->cells;
     return LITRYN_OK;
 }
@@ -403,7 +403,7 @@ static litryn_result table_row_cells(builder *b, litryn_authored_handle row, lit
     unsigned span = 1, row_span = 1;
     bool written = false, text = false;
     out->cells = 0;
-    out->first_cell = b->result->table_cells.length;
+    out->first_cell = b->result->store->table_cells.length;
     for (size_t i = 0; i <= n.child_count; ++i)
     {
         litryn_authored_handle child = litryn_authored_handle_null();
@@ -481,7 +481,8 @@ static litryn_result table_place_row(builder *b, litryn_table *table, litryn_tab
     }
     const litryn_table_spanned *down = b->spanned[b->spanned_at].data;
     const size_t count = b->spanned[b->spanned_at].length;
-    litryn_table_cell *cells = (litryn_table_cell *)b->result->table_cells.data + row->first_cell;
+    litryn_table_cell *cells =
+        (litryn_table_cell *)b->result->store->table_cells.data + row->first_cell;
     unsigned column = 0;
     size_t n = 0;
     bool fits = true;
@@ -547,28 +548,28 @@ static litryn_result table_place_row(builder *b, litryn_table *table, litryn_tab
     b->spanned_at = !b->spanned_at;
     table->columns = column;
     ++table->rows;
-    if (b->result->table_parts.length >= UINT32_MAX - 1)
+    if (b->result->store->table_parts.length >= UINT32_MAX - 1)
     {
         return LITRYN_ERROR_LIMIT; /* A context holds 1 + a part's index in 32 bits. */
     }
     TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_RECORDS, 1));
-    return litryn_vector_append(&b->result->table_parts, row, 1);
+    return litryn_vector_append(&b->result->store->table_parts, row, 1);
 }
 
 /* The table's written column widths, one a column, held in the result's: `widths` to read them
  * into, each `1fr` until read. Called once the list written is known to hold one a column. */
 static litryn_result table_widths(builder *b, litryn_table *table, litryn_table_width **widths)
 {
-    table->first_width = b->result->table_widths.length;
+    table->first_width = b->result->store->table_widths.length;
     table->widths_written = true;
     const litryn_table_width fr = {.kind = 2, .share = {1, 1, false}};
-    TRY(litryn_vector_reserve(&b->result->table_widths,
-                              b->result->table_widths.length + table->columns));
+    TRY(litryn_vector_reserve(&b->result->store->table_widths,
+                              b->result->store->table_widths.length + table->columns));
     for (unsigned k = 0; k < table->columns; ++k)
     {
-        TRY(litryn_vector_append(&b->result->table_widths, &fr, 1));
+        TRY(litryn_vector_append(&b->result->store->table_widths, &fr, 1));
     }
-    *widths = (litryn_table_width *)b->result->table_widths.data + table->first_width;
+    *widths = (litryn_table_width *)b->result->store->table_widths.data + table->first_width;
     return LITRYN_OK;
 }
 
@@ -577,21 +578,21 @@ static litryn_result table_widths(builder *b, litryn_table *table, litryn_table_
 static litryn_result table_finish(builder *b, litryn_table *table, size_t first_row, shape *out)
 {
     table->first_row = first_row;
-    litryn_table_part *rows = (litryn_table_part *)b->result->table_parts.data + first_row;
+    litryn_table_part *rows = (litryn_table_part *)b->result->store->table_parts.data + first_row;
     for (unsigned k = 0; k < table->rows; ++k)
     {
         rows[k].header = k < table->header_rows;
         rows[k].footer = k >= table->rows - table->footer_rows;
     }
-    b->table = b->result->tables.length;
+    b->table = b->result->store->tables.length;
     b->rows_seen = 0;
     b->row = 0;
-    if (b->result->tables.length >= UINT32_MAX - 1)
+    if (b->result->store->tables.length >= UINT32_MAX - 1)
     {
         return LITRYN_ERROR_LIMIT; /* A context holds 1 + a table's index in 32 bits. */
     }
     TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_RECORDS, 1));
-    TRY(litryn_vector_append(&b->result->tables, table, 1));
+    TRY(litryn_vector_append(&b->result->store->tables, table, 1));
     out->style = out->paragraph = out->container = true;
     out->table_kind = 1;
     return LITRYN_OK;
@@ -884,7 +885,7 @@ litryn_result litryn_typography_collect_table(builder *b, litryn_authored_handle
     /* Its rows, each one's cells, and the caption only before or after them. */
     litryn_authored_node_info body;
     TRY(litryn_authored_result_node(b->request->authored, out->body, &body));
-    const size_t first_row = b->result->table_parts.length;
+    const size_t first_row = b->result->store->table_parts.length;
     bool caption = false, caption_closed = false;
     for (size_t i = 0; i < body.child_count; ++i)
     {
@@ -937,7 +938,7 @@ litryn_result litryn_typography_collect_table(builder *b, litryn_authored_handle
             {
                 return structure_error(b, child);
             }
-            litryn_table_part row = {.table = b->result->tables.length,
+            litryn_table_part row = {.table = b->result->store->tables.length,
                                      .row = SIZE_MAX,
                                      .ordinal = table.rows,
                                      .min_height = zero};
@@ -1058,7 +1059,7 @@ litryn_result litryn_typography_collect_table(builder *b, litryn_authored_handle
 /* Table `at`'s `cell-inset`, which a cell keeps on each side its own inset leaves out. */
 static const litryn_quantity_length *table_inset(const builder *b, size_t at)
 {
-    return ((const litryn_table *)b->result->tables.data)[at].cell_inset;
+    return ((const litryn_table *)b->result->store->tables.data)[at].cell_inset;
 }
 
 /* Whether `for: \\cell` styles apply here: then a row's bare cells, written between `|` with no
@@ -1095,7 +1096,8 @@ static litryn_result bare_cells(builder *b, size_t at, shape *out)
     litryn_result r =
         litryn_typography_collect_for_id(b, "cell", 0, "", litryn_authored_handle_null(),
                                          litryn_authored_handle_null(), NULL, &unused, NULL, NULL);
-    const litryn_table_part *row = (const litryn_table_part *)b->result->table_parts.data + at;
+    const litryn_table_part *row =
+        (const litryn_table_part *)b->result->store->table_parts.data + at;
     litryn_table_part cell = {.table = row->table, .row = at, .cell = true, .row_span = 1};
     out->box_set &= (1u << LITRYN_PUBLISHING_BOX_FILL) | (1u << LITRYN_PUBLISHING_BOX_STROKE) |
                     (1u << LITRYN_PUBLISHING_BOX_CORNER) | (1u << LITRYN_PUBLISHING_BOX_INSET);
@@ -1112,13 +1114,14 @@ static litryn_result bare_cells(builder *b, size_t at, shape *out)
     {
         return LITRYN_OK;
     }
-    if (b->result->table_parts.length >= UINT32_MAX - 1)
+    if (b->result->store->table_parts.length >= UINT32_MAX - 1)
     {
         return LITRYN_ERROR_LIMIT; /* A context holds 1 + a part's index in 32 bits. */
     }
     TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_RECORDS, 1));
-    TRY(litryn_vector_append(&b->result->table_parts, &cell, 1));
-    ((litryn_table_part *)b->result->table_parts.data)[at].bare = b->result->table_parts.length;
+    TRY(litryn_vector_append(&b->result->store->table_parts, &cell, 1));
+    ((litryn_table_part *)b->result->store->table_parts.data)[at].bare =
+        b->result->store->table_parts.length;
     return LITRYN_OK;
 }
 
@@ -1176,17 +1179,17 @@ litryn_result litryn_typography_collect_row(builder *b, litryn_authored_handle n
     static const char *const keys[] = {"fill", "stroke", "min-height", "style", NULL};
     litryn_authored_handle values[4];
     TRY(litryn_typography_native_options(b, node, out, keys, values, true));
-    if (b->table >= b->result->tables.length)
+    if (b->table >= b->result->store->tables.length)
     {
         return structure_error(b, node);
     }
-    const litryn_table *table = (const litryn_table *)b->result->tables.data + b->table;
+    const litryn_table *table = (const litryn_table *)b->result->store->tables.data + b->table;
     if (b->rows_seen >= table->rows)
     {
         return structure_error(b, node);
     }
     const size_t at = table->first_row + b->rows_seen++;
-    litryn_table_part *row = (litryn_table_part *)b->result->table_parts.data + at;
+    litryn_table_part *row = (litryn_table_part *)b->result->store->table_parts.data + at;
     if (litryn_authored_handle_is_valid(values[2]))
     {
         TRY(litryn_typography_box_length(b, values[2], false, &row->min_height));
@@ -1208,7 +1211,7 @@ litryn_result litryn_typography_collect_row(builder *b, litryn_authored_handle n
     litryn_paragraph_box box;
     TRY(litryn_typography_box_read(b, out, NULL, header_look(table, row), NULL, &box));
     out->box_set = 0;
-    row = (litryn_table_part *)b->result->table_parts.data + at;
+    row = (litryn_table_part *)b->result->store->table_parts.data + at;
     row->box = box;
     out->look.bold = row->header;
     TRY(bare_cells(b, at, out));
@@ -1274,12 +1277,12 @@ litryn_result litryn_typography_collect_cell(builder *b, litryn_authored_handle 
         }
         turn = (unsigned char)(angle.numerator / 90);
     }
-    if (!b->row || b->row > b->result->table_parts.length)
+    if (!b->row || b->row > b->result->store->table_parts.length)
     {
         return structure_error(b, node);
     }
     const litryn_table_part *row =
-        (const litryn_table_part *)b->result->table_parts.data + b->row - 1;
+        (const litryn_table_part *)b->result->store->table_parts.data + b->row - 1;
     litryn_table_part cell = {.table = row->table,
                               .row = b->row - 1,
                               .ordinal = b->cell_ordinal,
@@ -1290,7 +1293,8 @@ litryn_result litryn_typography_collect_cell(builder *b, litryn_authored_handle 
     {
         /* Its rows from its own: within the table, and within its header, body or footer rows
          * (LANGUAGE §8: rows never split, so a group of rows spanned moves as one). */
-        const litryn_table *table = (const litryn_table *)b->result->tables.data + row->table;
+        const litryn_table *table =
+            (const litryn_table *)b->result->store->tables.data + row->table;
         unsigned rows = 1;
         TRY(litryn_typography_table_integer(b, values[7], UINT_MAX, &rows));
         if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
@@ -1327,15 +1331,15 @@ litryn_result litryn_typography_collect_cell(builder *b, litryn_authored_handle 
     TRY(litryn_typography_box_read(b, out, NULL, LITRYN_TYPOGRAPHY_BOX_PLAIN,
                                    table_inset(b, cell.table), &cell.box));
     out->box_set = 0;
-    if (b->result->table_parts.length >= UINT32_MAX - 1)
+    if (b->result->store->table_parts.length >= UINT32_MAX - 1)
     {
         return LITRYN_ERROR_LIMIT; /* A context holds 1 + a part's index in 32 bits. */
     }
     TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_RECORDS, 1));
-    TRY(litryn_vector_append(&b->result->table_parts, &cell, 1));
+    TRY(litryn_vector_append(&b->result->store->table_parts, &cell, 1));
     out->style = out->paragraph = out->container = true;
     out->table_kind = 3;
-    out->table_part = (uint32_t)b->result->table_parts.length;
+    out->table_part = (uint32_t)b->result->store->table_parts.length;
     return LITRYN_OK;
 }
 
@@ -1460,7 +1464,7 @@ static litryn_result native_row_cells(builder *b, const litryn_content_value *va
     litryn_content_node info;
     TRY(litryn_content_inspect(value, row, &info));
     out->cells = 0;
-    out->first_cell = b->result->table_cells.length;
+    out->first_cell = b->result->store->table_cells.length;
     for (size_t i = 0; i < info.child_count; ++i)
     {
         TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, 1));
@@ -1640,7 +1644,7 @@ litryn_result litryn_typography_native_table(builder *b, const litryn_content_va
         TRY(native_name(b, &s, &header_style));
     }
     /* Its rows, each one's cells; admission put a caption only first or last. */
-    const size_t first_row = b->result->table_parts.length;
+    const size_t first_row = b->result->store->table_parts.length;
     for (size_t i = 0; i < info.child_count; ++i)
     {
         TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, 1));
@@ -1652,7 +1656,7 @@ litryn_result litryn_typography_native_table(builder *b, const litryn_content_va
         {
             continue;
         }
-        litryn_table_part row = {.table = b->result->tables.length,
+        litryn_table_part row = {.table = b->result->store->tables.length,
                                  .row = SIZE_MAX,
                                  .ordinal = table.rows,
                                  .min_height = zero};
@@ -1748,17 +1752,17 @@ litryn_result litryn_typography_native_row(builder *b, const litryn_content_valu
 {
     const native_option o = {value, node};
     litryn_content_setting s;
-    if (b->table >= b->result->tables.length)
+    if (b->table >= b->result->store->tables.length)
     {
         return structure_error(b, litryn_authored_handle_null());
     }
-    const litryn_table *table = (const litryn_table *)b->result->tables.data + b->table;
+    const litryn_table *table = (const litryn_table *)b->result->store->tables.data + b->table;
     if (b->rows_seen >= table->rows)
     {
         return structure_error(b, litryn_authored_handle_null());
     }
     const size_t at = table->first_row + b->rows_seen++;
-    litryn_table_part *row = (litryn_table_part *)b->result->table_parts.data + at;
+    litryn_table_part *row = (litryn_table_part *)b->result->store->table_parts.data + at;
     if (litryn_typography_native_find(&o, "min-height", &s))
     {
         TRY(litryn_typography_native_length(b, &s, false, &row->min_height));
@@ -1782,7 +1786,7 @@ litryn_result litryn_typography_native_row(builder *b, const litryn_content_valu
     litryn_paragraph_box box;
     TRY(litryn_typography_box_read(b, out, &own, header_look(table, row), NULL, &box));
     out->box_set = 0;
-    row = (litryn_table_part *)b->result->table_parts.data + at;
+    row = (litryn_table_part *)b->result->store->table_parts.data + at;
     row->box = box;
     out->look.bold = row->header;
     /* Its bare cells, those a script gives no doc.cell, share one record as a source row's. */
@@ -1821,12 +1825,12 @@ litryn_result litryn_typography_native_cell(builder *b, const litryn_content_val
         }
         turn = (unsigned char)(angle.numerator / 90);
     }
-    if (!b->row || b->row > b->result->table_parts.length)
+    if (!b->row || b->row > b->result->store->table_parts.length)
     {
         return structure_error(b, litryn_authored_handle_null());
     }
     const litryn_table_part *row =
-        (const litryn_table_part *)b->result->table_parts.data + b->row - 1;
+        (const litryn_table_part *)b->result->store->table_parts.data + b->row - 1;
     litryn_table_part cell = {.table = row->table,
                               .row = b->row - 1,
                               .ordinal = b->cell_ordinal,
@@ -1835,7 +1839,8 @@ litryn_result litryn_typography_native_cell(builder *b, const litryn_content_val
                               .turn = turn};
     if (litryn_typography_native_find(&o, "row-span", &s))
     {
-        const litryn_table *table = (const litryn_table *)b->result->tables.data + row->table;
+        const litryn_table *table =
+            (const litryn_table *)b->result->store->tables.data + row->table;
         unsigned rows = 1;
         TRY(litryn_typography_native_integer(b, &s, UINT_MAX, &rows));
         if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
@@ -1874,15 +1879,15 @@ litryn_result litryn_typography_native_cell(builder *b, const litryn_content_val
     TRY(litryn_typography_box_read(b, out, &own, LITRYN_TYPOGRAPHY_BOX_PLAIN,
                                    table_inset(b, cell.table), &cell.box));
     out->box_set = 0;
-    if (b->result->table_parts.length >= UINT32_MAX - 1)
+    if (b->result->store->table_parts.length >= UINT32_MAX - 1)
     {
         return LITRYN_ERROR_LIMIT;
     }
     TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_RECORDS, 1));
-    TRY(litryn_vector_append(&b->result->table_parts, &cell, 1));
+    TRY(litryn_vector_append(&b->result->store->table_parts, &cell, 1));
     out->style = out->paragraph = out->container = true;
     out->table_kind = 3;
-    out->table_part = (uint32_t)b->result->table_parts.length;
+    out->table_part = (uint32_t)b->result->store->table_parts.length;
     return LITRYN_OK;
 }
 

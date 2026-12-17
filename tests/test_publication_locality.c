@@ -77,6 +77,55 @@ static size_t position_of(litryn_editor_session *s, const char *needle)
     return at == SIZE_MAX ? SIZE_MAX : utf16_units(bytes, at);
 }
 
+/* As position_of, in time the profile's measurements can ignore: the needle's first byte found by
+ * memchr, the units summed by a loop the compiler vectorizes. Its byte offset is put in *byte. */
+static size_t profile_position(litryn_editor_session *s, const char *needle, size_t *byte)
+{
+    size_t length = 0;
+    const unsigned char *bytes = litryn_editor_session_bytes(s, &length);
+    const size_t n = strlen(needle);
+    const unsigned char *at = bytes;
+    while (n && at + n <= bytes + length)
+    {
+        at = memchr(at, (unsigned char)needle[0], (size_t)(bytes + length - at));
+        if (!at || at + n > bytes + length)
+            return SIZE_MAX;
+        if (!memcmp(at, needle, n))
+            break;
+        ++at;
+    }
+    if (!n || at + n > bytes + length)
+        return SIZE_MAX;
+    size_t units = 0;
+    size_t wide = 0;
+    for (size_t i = 0; i < (size_t)(at - bytes); ++i)
+    {
+        units += (bytes[i] & 0xc0u) != 0x80u;
+        wide += bytes[i] >= 0xf0u;
+    }
+    *byte = (size_t)(at - bytes);
+    return units + wide;
+}
+
+/* The byte offset `units` UTF-16 code units before byte offset `at` of well-formed UTF-8, or
+ * SIZE_MAX where the text before `at` holds fewer. */
+static size_t units_before(const unsigned char *bytes, size_t at, size_t units)
+{
+    while (units)
+    {
+        if (!at)
+            return SIZE_MAX;
+        --at;
+        while (at && (bytes[at] & 0xc0u) == 0x80u)
+            --at;
+        const size_t width = bytes[at] >= 0xf0u ? 2u : 1u;
+        if (width > units)
+            return SIZE_MAX;
+        units -= width;
+    }
+    return at;
+}
+
 static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t retention)
 {
     litryn_live_native_policy native = session_native;
@@ -115,18 +164,34 @@ static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t rete
         fclose(f);
         CHECK(length < CAP);
     }
+    const char *numbered = getenv("LITRYN_PROFILE_AT");
+    numbered = file && numbered && strstr(numbered, "%d") ? numbered : NULL;
+    const char *from = getenv("LITRYN_PROFILE_FROM");
+    /* LITRYN_PROFILE_DELETE: the UTF-16 units before the place each edit deletes (a Backspace
+     * joining two paragraphs deletes the blank line between them). */
+    const char *removed = getenv("LITRYN_PROFILE_DELETE");
+    const size_t deleted = removed ? (size_t)atoi(removed) : 0;
     test_allocator_state memory = {0};
     litryn_editor_session *s = NULL;
     CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 8, &policy, source,
                                                   length, NULL, 0, NULL, &s) == LITRYN_OK);
-    if (file)
+    if (file && !numbered)
     {
         /* Where to edit: before the first LITRYN_PROFILE_AT, "Paragraph" by default, as the
-         * editor states it (a UTF-16 position, not a byte offset). */
+         * editor states it (a UTF-16 position, not a byte offset). One holding "%d" names each
+         * edit's place anew in the text as it stands, the number counting up from
+         * LITRYN_PROFILE_FROM: each edit then splits or joins a paragraph of its own. */
         const char *needle = getenv("LITRYN_PROFILE_AT");
         byte = offset_of(s, needle ? needle : "Paragraph");
         at = position_of(s, needle ? needle : "Paragraph");
         CHECK(at != SIZE_MAX);
+    }
+    if (!numbered)
+    {
+        /* Where each edit's text stands: the deleted units before the place. */
+        CHECK(at >= deleted);
+        byte = units_before(litryn_editor_session_bytes(s, &(size_t){0}), byte, deleted);
+        CHECK(byte != SIZE_MAX);
     }
     litryn_live_report report;
     double t = now_ms();
@@ -142,10 +207,22 @@ static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t rete
     litryn_u64 cpu[10] = {0};
     /* What each edit inserts there: LITRYN_PROFILE_INSERT, "Z" by default. */
     const char *insert = getenv("LITRYN_PROFILE_INSERT");
-    insert = insert ? insert : "Z";
+    insert = insert ? insert : removed ? "" : "Z";
     for (size_t e = 0; e < edits; ++e)
     {
-        const litryn_editor_source_change change = {at, at, insert, strlen(insert)};
+        if (numbered)
+        {
+            /* The needle with its number in place of "%d". */
+            const char *mark = strstr(numbered, "%d");
+            char name[256];
+            snprintf(name, sizeof(name), "%.*s%zu%s", (int)(mark - numbered), numbered,
+                     (from ? (size_t)atoi(from) : 0) + e, mark + 2);
+            at = profile_position(s, name, &byte);
+            CHECK(at != SIZE_MAX && at >= deleted);
+            byte = units_before(litryn_editor_session_bytes(s, &(size_t){0}), byte, deleted);
+            CHECK(byte != SIZE_MAX);
+        }
+        const litryn_editor_source_change change = {at - deleted, at, insert, strlen(insert)};
         litryn_editor_command command = {.sequence = e + 1,
                                          .revision = revision,
                                          .kind = LITRYN_EDITOR_SOURCE_EDIT,
@@ -155,7 +232,8 @@ static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t rete
         t = now_ms();
         CHECK(litryn_editor_session_execute(s, &command, &receipt) == LITRYN_OK &&
               receipt.status == LITRYN_OK);
-        /* The edit stands where it was meant to: each inserts before the last one's text. */
+        /* The edit stands where it was meant to: each inserts before the last one's text, or
+         * where its deletion began. */
         size_t edited = 0;
         const unsigned char *bytes = litryn_editor_session_bytes(s, &edited);
         CHECK(byte + strlen(insert) <= edited && !memcmp(bytes + byte, insert, strlen(insert)));
@@ -1099,9 +1177,9 @@ static bool unit_read_encodes_its_page(void)
 
 static size_t reuse_tuple(litryn_editor_session *s, const char *name, size_t *out, size_t count);
 
-/* An edit makes the semantic lists of the paragraphs it changes alone: none for a letter, which
- * moves the last ones, and for a paragraph added or taken away whole its own and the one beside
- * it, whatever the document's length. */
+/* An edit reads the semantic lists of the paragraphs it changes alone, taking every other
+ * paragraph's from the last ones: for a letter its paragraph, and for a paragraph added or taken
+ * away whole its own and the one beside it, whatever the document's length. */
 static bool an_edit_collects_its_paragraphs(void)
 {
     static const size_t lengths[2] = {40, 200};
@@ -1132,7 +1210,7 @@ static bool an_edit_collects_its_paragraphs(void)
         CHECK(reuse_tuple(t.s, "paragraphEdits", counts, 22) == 22 && counts[21] == lengths[d] + 1);
         const size_t letter = offset_of(t.s, "Paragraph 020") + 13;
         CHECK(session_edit(&t, letter, letter, "x"));
-        CHECK(reuse_tuple(t.s, "paragraphEdits", counts, 22) == 22 && counts[21] == 0);
+        CHECK(reuse_tuple(t.s, "paragraphEdits", counts, 22) == 22 && counts[21] == 1);
         static const char added[] = "One more.\n\n";
         const size_t at = offset_of(t.s, "Paragraph 030");
         CHECK(session_edit(&t, at, at, added));
@@ -1145,11 +1223,65 @@ static bool an_edit_collects_its_paragraphs(void)
         const size_t end = offset_of(t.s, "End.");
         CHECK(session_edit(&t, end, end, "\\blankline\n\n"));
         CHECK(session_edit(&t, letter, letter + 1, ""));
-        CHECK(reuse_tuple(t.s, "paragraphEdits", counts, 22) == 22 && counts[21] == 0);
+        CHECK(reuse_tuple(t.s, "paragraphEdits", counts, 22) == 22 && counts[21] == 1);
         session_close(&t);
         CHECK(!t.memory.live_count && !t.memory.metadata_error);
     }
-    puts("PASS an edit makes the semantic lists of its own paragraphs, at two document lengths");
+    /* Marks before and after and their bodies: the lists made from the last ones, which the
+     * verifying session compares with the lists made whole. */
+    size_t n = (size_t)snprintf(source, CAP, "\\paginate(body){");
+    for (size_t p = 0; p < 24; ++p)
+    {
+        n += (size_t)snprintf(source + n, CAP - n,
+                              "Paragraph %03zu%s has enough words to wrap across several lines "
+                              "of its page.\n\n",
+                              p, p % 3 == 1 ? "\\footnote{A note on it.}" : "");
+        if (p == 12)
+        {
+            n += (size_t)snprintf(source + n, CAP - n, "A paragraph of its own.\n\n");
+        }
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "End.}\n");
+    session t = {0};
+    t.native = session_native;
+    t.native.reuse_plans = true;
+    t.native.update_sections = true;
+    t.native.publication_reuse = LITRYN_PUBLICATION_REUSE_VERIFY;
+    t.native.retention_allocator = litryn_allocator_system();
+    t.policy = session_policy();
+    t.policy.native = &t.native;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t.memory), 8, &t.policy,
+                                                  source, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+          t.report.phase == LITRYN_LIVE_READY);
+
+    static const struct
+    {
+        const char *at, *text;
+        size_t read;
+    } edits[] = {{"Paragraph 003 has", "x", 1},
+                 {"Paragraph 007", "x", 1},
+                 {"Paragraph 006 has", "One more.\n\n", 2},
+                 {"Paragraph 015 has", "Two more.\n\n", 2},
+                 {"of its own", "x", 1},
+                 {"A note on it.", "x", 3}};
+
+    for (size_t e = 0; e < sizeof(edits) / sizeof(*edits); ++e)
+    {
+        const size_t at = offset_of(t.s, edits[e].at);
+        CHECK(session_edit(&t, at, at, edits[e].text));
+        size_t counts[22];
+        CHECK(reuse_tuple(t.s, "paragraphEdits", counts, 22) == 22);
+        if (counts[13 + LITRYN_PARAGRAPH_STAGE_SEMANTICS] != 1 || counts[21] > edits[e].read)
+            fprintf(stderr, "\"%s\": semantics taken %zu, %zu paragraphs read\n", edits[e].at,
+                    counts[13 + LITRYN_PARAGRAPH_STAGE_SEMANTICS], counts[21]);
+        CHECK(counts[13 + LITRYN_PARAGRAPH_STAGE_SEMANTICS] == 1 && counts[21] <= edits[e].read);
+        CHECK(equals_cold(t.s, &t.report));
+    }
+    session_close(&t);
+    CHECK(!t.memory.live_count && !t.memory.metadata_error);
+    puts("PASS an edit makes the semantic lists of its own paragraphs, at two document lengths; "
+         "beside marks and their bodies, a paragraph added takes the rest, verified");
     return true;
 }
 
@@ -2097,13 +2229,25 @@ static size_t paragraph_edits_taken(litryn_editor_session *s)
     return taken;
 }
 
+/* Whether the last publication's semantic lists were made from the last ones. */
+static size_t semantics_listed(litryn_editor_session *s)
+{
+    size_t counts[19] = {0};
+    return reuse_tuple(s, "paragraphEdits", counts, 19) == 19
+               ? counts[13 + LITRYN_PARAGRAPH_STAGE_SEMANTICS]
+               : SIZE_MAX;
+}
+
 /* The paragraph-local fast path's splices may fail at any allocation (LIVE_PUBLISHING "The
- * paragraph-local fast path"): in a story set on a paginate's pages, a character typed into
- * paragraph `edited` is published with each allocation of that publication failing in turn. A
- * failed publication leaks nothing and leaves what the next one starts from, which takes the next
- * edit on the fast path again, equal to cold. `opening` stands before the first paragraph: a
- * blank line there leaves an empty paragraph's records in the first paragraph's chunk. */
-static bool splice_allocation_failures(const char *opening, int edited)
+ * paragraph-local fast path"): in a story set on a paginate's pages, `typed` typed into paragraph
+ * `edited` is published with each allocation of that publication failing in turn. A failed
+ * publication leaks nothing and leaves what the next one starts from, which takes the next edit as
+ * the last one took it, equal to cold: a letter on the fast path, a paragraph added with the
+ * semantic lists made from the last ones. `opening` stands before the first paragraph: a blank
+ * line there leaves an empty paragraph's records in the first paragraph's chunk. `note`, when
+ * given, stands in every third paragraph: its body a chunk of its own, its mark a span. */
+static bool splice_allocation_failures(const char *opening, int edited, const char *note,
+                                       const char *typed)
 {
     static char text[8 * 1024];
     size_t n = (size_t)snprintf(text, sizeof(text), "\\paginate(s,margin:0.75in){%s", opening);
@@ -2111,8 +2255,8 @@ static bool splice_allocation_failures(const char *opening, int edited)
     {
         n += (size_t)snprintf(text + n, sizeof(text) - n,
                               "Paragraph %d has enough words to wrap across several lines of the "
-                              "page, and then some more words so that it wraps again.\n\n",
-                              p);
+                              "page%s, and then some more words so that it wraps again.\n\n",
+                              p, note && p % 3 == 1 ? note : "");
     }
     n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
     session t = {0};
@@ -2135,16 +2279,26 @@ static bool splice_allocation_failures(const char *opening, int edited)
     const size_t at = offset_of(t.s, paragraph) + 20;
     CHECK(session_edit(&t, at, at, "x"));
     CHECK(session_edit(&t, at + 1, at + 1, "y"));
-    CHECK(paragraph_edits_taken(t.s) == 1);
+    /* How the edit and its removal are taken with no failure: the semantic lists made from the
+     * last ones, a letter in plain text on the fast path. */
+    const bool fast_path = !note && !strchr(typed, '\n');
+    const size_t length = strlen(typed);
+    CHECK(!fast_path || paragraph_edits_taken(t.s) == 1);
+    CHECK(session_edit(&t, at + 2, at + 2, typed));
+    const size_t added = paragraph_edits_taken(t.s);
+    CHECK(semantics_listed(t.s) == 1 && (!fast_path || added == 1));
+    CHECK(session_edit(&t, at + 2, at + 2 + length, ""));
+    const size_t removed = paragraph_edits_taken(t.s);
+    CHECK(semantics_listed(t.s) == 1 && (!fast_path || removed == 1));
     size_t sites = 0;
     size_t fast = 0;
     for (;; ++sites)
     {
-        const litryn_editor_source_change typed = {at + 2, at + 2, "z", 1};
+        const litryn_editor_source_change change = {at + 2, at + 2, typed, length};
         litryn_editor_command command = {.sequence = ++t.sequence,
                                          .revision = t.report.revision,
                                          .kind = LITRYN_EDITOR_SOURCE_EDIT,
-                                         .changes = &typed,
+                                         .changes = &change,
                                          .count = 1};
         litryn_editor_receipt receipt;
         CHECK(litryn_editor_session_execute(t.s, &command, &receipt) == LITRYN_OK &&
@@ -2159,26 +2313,25 @@ static bool splice_allocation_failures(const char *opening, int edited)
         if (!reached)
         {
             CHECK(r == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
-            CHECK(paragraph_edits_taken(t.s) == 1);
+            CHECK(paragraph_edits_taken(t.s) == added && semantics_listed(t.s) == 1);
             break;
         }
         /* The publication after a failed one is exact. */
         CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
               t.report.phase == LITRYN_LIVE_READY && t.report.status == LITRYN_OK);
         CHECK(equals_cold(t.s, &t.report));
-        /* The character taken away is the paragraph's edit again: what the failed publication
-         * left is what the fast path starts from. */
-        CHECK(session_edit(&t, at + 2, at + 3, ""));
-        fast += paragraph_edits_taken(t.s) == 1;
+        /* What was typed taken away is taken as before: what the failed publication left is what
+         * the next one starts from. */
+        CHECK(session_edit(&t, at + 2, at + 2 + length, ""));
+        fast += paragraph_edits_taken(t.s) == removed && semantics_listed(t.s) == 1;
         CHECK(sites < 100000);
     }
     CHECK(sites > 100 && fast == sites);
     session_close(&t);
     CHECK(!t.memory.live_count && !t.memory.metadata_error);
-    printf(
-        "PASS an edit of paragraph %d: %zu allocation failures of its splices leave no leak, and "
-        "the next edit is the paragraph's, equal to cold\n",
-        edited, sites);
+    printf("PASS an edit of paragraph %d%s: %zu allocation failures of its splices leave no leak, "
+           "and the next edit is taken as before, equal to cold\n",
+           edited, note ? " by notes" : "", sites);
     return true;
 }
 
@@ -5781,10 +5934,11 @@ static bool notes_keep_their_lines(void)
  * later chunk's bases moved only where its source moved. A letter in a paragraph holding a note's
  * mark, or in the note's body, is taken the same way: the mark's number is a value the chunk
  * reads, which did not change, and the paragraph around the body is made again in the view, its
- * sources standing on both sides of the edit. Editing targets are taken but for a paragraph
- * holding a note. Three sessions (open_three) agree with each other and with cold, the verifying
- * one comparing each taken realization and view with the full one, boxes included. */
-static bool notes_apart_take_the_realization(void)
+ * sources standing on both sides of the edit. The editing targets and the semantic lists are
+ * taken for every chunk the view took, the mark's object moved through the edit. Three sessions
+ * (open_three) agree with each other and with cold, the verifying one comparing each taken
+ * realization, view, target list and semantic list with the full one, boxes included. */
+static bool letters_by_notes_take_the_realization(void)
 {
     static char text[64 * 1024];
     size_t n = (size_t)snprintf(text, sizeof(text), "\\paginate(s){");
@@ -5807,8 +5961,8 @@ static bool notes_apart_take_the_realization(void)
         {"Paragraph 0 has", "Paragraph 0z has", "a letter before every note", 1},
         {"Paragraph 11 has", "Paragraph 11z has", "a letter after notes", 1},
         {"Paragraph 23 has", "Paragraph 23z has", "a letter in the last paragraph", 1},
-        {"Paragraph 13 has", "Paragraph 13z has", "a letter in a paragraph holding a note", 0},
-        {"A note on", "A notez on", "a letter in a note", 0},
+        {"Paragraph 13 has", "Paragraph 13z has", "a letter in a paragraph holding a note", 1},
+        {"A note on", "A notez on", "a letter in a note", 1},
         {"Paragraph 12 has", "Paragraph 12 hasz", "a letter after a changed note", 1},
     };
 
@@ -5821,34 +5975,48 @@ static bool notes_apart_take_the_realization(void)
             CHECK(reuse_tuple(t[i].s, "paragraphEdits", taken, 19) == 19);
             if (taken[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION] != 1 ||
                 taken[13 + LITRYN_PARAGRAPH_STAGE_VIEW] != 1 ||
-                taken[13 + LITRYN_PARAGRAPH_STAGE_TARGETS] != edits[e].targets)
-                fprintf(stderr, "%s: realization taken %zu, view %zu, targets %zu in session %zu\n",
+                taken[13 + LITRYN_PARAGRAPH_STAGE_TARGETS] != edits[e].targets ||
+                taken[13 + LITRYN_PARAGRAPH_STAGE_SEMANTICS] != 1)
+                fprintf(stderr,
+                        "%s: realization taken %zu, view %zu, targets %zu, semantics %zu in "
+                        "session %zu\n",
                         edits[e].name, taken[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION],
                         taken[13 + LITRYN_PARAGRAPH_STAGE_VIEW],
-                        taken[13 + LITRYN_PARAGRAPH_STAGE_TARGETS], i);
+                        taken[13 + LITRYN_PARAGRAPH_STAGE_TARGETS],
+                        taken[13 + LITRYN_PARAGRAPH_STAGE_SEMANTICS], i);
             CHECK(taken[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION] == 1);
             CHECK(taken[13 + LITRYN_PARAGRAPH_STAGE_VIEW] == 1);
             CHECK(taken[13 + LITRYN_PARAGRAPH_STAGE_TARGETS] == edits[e].targets);
+            CHECK(taken[13 + LITRYN_PARAGRAPH_STAGE_SEMANTICS] == 1);
         }
     }
     CHECK(close_three(t));
-    puts("PASS a letter beside, in or under a footnote takes the last realization and view but for "
-         "the chunks made again, a note's body keeping its source");
+    puts("PASS a letter beside, in or under a footnote takes the last realization, view, targets "
+         "and semantic lists but for the chunks made again, a note's body keeping its source");
     return true;
 }
 
 /* One edit applied to three sessions (edit_all), and whether the driver took the realization and
- * the view: 1 or 0 as `taken` states, either for 2. */
-static bool edit_taken(session *t, const char *from, const char *to, const char *name, size_t taken)
+ * the view: 1 or 0 as `taken` states, either for 2; and the semantic lists, made from the last
+ * ones in both reusing sessions as `listed` states, either for 2. */
+static bool edit_taken(session *t, const char *from, const char *to, const char *name, size_t taken,
+                       size_t listed)
 {
     CHECK(edit_all(t, 3, from, to, name));
-    size_t counts[19] = {0};
-    CHECK(reuse_tuple(t[0].s, "paragraphEdits", counts, 19) == 19);
-    const size_t realized = counts[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION];
-    const size_t viewed = counts[13 + LITRYN_PARAGRAPH_STAGE_VIEW];
-    if (taken != 2 && (realized != taken || viewed != taken))
-        fprintf(stderr, "%s: realization taken %zu, view %zu\n", name, realized, viewed);
-    CHECK(taken == 2 || (realized == taken && viewed == taken));
+    for (size_t i = 0; i < 2; ++i)
+    {
+        size_t counts[19] = {0};
+        CHECK(reuse_tuple(t[i].s, "paragraphEdits", counts, 19) == 19);
+        const size_t realized = counts[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION];
+        const size_t viewed = counts[13 + LITRYN_PARAGRAPH_STAGE_VIEW];
+        const size_t semantic = counts[13 + LITRYN_PARAGRAPH_STAGE_SEMANTICS];
+        if ((taken != 2 && (realized != taken || viewed != taken)) ||
+            (listed != 2 && semantic != listed))
+            fprintf(stderr, "%s: realization taken %zu, view %zu, semantics %zu in session %zu\n",
+                    name, realized, viewed, semantic, i);
+        CHECK(taken == 2 || (realized == taken && viewed == taken));
+        CHECK(listed == 2 || semantic == listed);
+    }
     return true;
 }
 
@@ -5859,8 +6027,11 @@ static bool edit_taken(session *t, const char *from, const char *to, const char 
  * each other and with cold at every edit, the verifying one comparing each realization and view
  * the driver made with the full ones. A letter in one item is taken by the driver, every other
  * chunk's inputs unchanged; an edit that changes an item's shape or a number later chunks read is
- * made whole. Then a story with a table and a reference, whose records lie beside its chunks and
- * which is made whole, each edit equal to cold too. */
+ * made whole, as is one that changes how many paragraphs there are (one added and removed again,
+ * one split in its middle or at its end, two joined, a list item or a heading split, a mark added
+ * before every other and deleted). Then a story with a table and references: a letter in a cell or
+ * in a reference's paragraph is taken, as is one in a heading whose references read its number
+ * alone; one in a title a reference reads, the heading's own note reading it, is made whole. */
 static bool declared_inputs_equal_cold(void)
 {
     static char text[64 * 1024];
@@ -5882,38 +6053,73 @@ static bool declared_inputs_equal_cold(void)
     n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
     session t[3];
     CHECK(open_three(t, text, n, true));
-    CHECK(edit_taken(t, "Paragraph 0 has", "Paragraph 0z has", "a letter in plain text", 1));
-    CHECK(
-        edit_taken(t, "Paragraph 5 has", "Paragraph 5z has", "a letter in a mark's paragraph", 1));
-    CHECK(edit_taken(t, "A note on", "A notez on", "a letter in a note's body", 1));
-    CHECK(edit_taken(t, "some more 7", "some morez 7", "a letter in a span", 1));
-    CHECK(edit_taken(t, "Second item", "Second itemz", "a letter in a list item", 1));
-    CHECK(edit_taken(t, "An introduction", "An introductionz", "a letter in a heading", 1));
+    CHECK(edit_taken(t, "Paragraph 0 has", "Paragraph 0z has", "a letter in plain text", 1, 1));
+    CHECK(edit_taken(t, "Paragraph 5 has", "Paragraph 5z has", "a letter in a mark's paragraph", 1,
+                     1));
+    CHECK(edit_taken(t, "A note on", "A notez on", "a letter in a note's body", 1, 1));
+    CHECK(edit_taken(t, "some more 7", "some morez 7", "a letter in a span", 1, 1));
+    CHECK(edit_taken(t, "Second item", "Second itemz", "a letter in a list item", 1, 1));
+    CHECK(edit_taken(t, "An introduction", "An introductionz", "a letter in a heading", 1, 1));
     CHECK(edit_taken(t, "Paragraph 2 has", "Paragraph 2\\footnote{Added.} has",
-                     "a mark added before others", 2));
-    CHECK(edit_taken(t, "\\footnote{Added.}", "", "a mark removed", 2));
+                     "a mark added before others", 2, 2));
+    CHECK(edit_taken(t, "\\footnote{Added.}", "", "a mark removed", 2, 2));
     CHECK(edit_taken(t, "\\item{First item}", "\\item{New item} \\item{First item}",
-                     "a numbered item added", 2));
+                     "a numbered item added", 2, 2));
     CHECK(edit_taken(t, "\\heading(intro, level: 1)",
                      "\\heading(early, level: 1){Early}\n\n\\heading(intro, level: 1)",
-                     "a heading added before", 2));
-    CHECK(edit_taken(t, "Paragraph 10 has", "Paragraph 10z has", "a letter after all of them", 1));
+                     "a heading added before", 2, 2));
+    CHECK(
+        edit_taken(t, "Paragraph 10 has", "Paragraph 10z has", "a letter after all of them", 1, 1));
+    /* Edits that change how many paragraphs there are: each equals cold. */
+    CHECK(edit_taken(t, "Paragraph 4 has", "One more.\n\nParagraph 4 has", "a paragraph added", 2,
+                     2));
+    CHECK(edit_taken(t, "One more.\n\n", "", "the added paragraph removed", 2, 2));
+    CHECK(edit_taken(t, "Paragraph 6 has enough", "Paragraph 6 has\n\nenough",
+                     "a paragraph split in its middle", 2, 2));
+    CHECK(edit_taken(t, "some more 8} words.", "some more 8} words.\n\n",
+                     "a paragraph broken at its end", 2, 2));
+    CHECK(edit_taken(t, "some more 8} words.\n\n", "some more 8} words.\n\nTyped.",
+                     "a paragraph typed after it", 2, 2));
+    CHECK(edit_taken(t, "Paragraph 6 has\n\nenough", "Paragraph 6 hasenough",
+                     "two paragraphs joined", 2, 2));
+    CHECK(edit_taken(t, "Typed.\n\nParagraph 9 has", "Typed.Paragraph 9 has",
+                     "a paragraph joined to the one before it", 2, 2));
+    CHECK(edit_taken(t, "Second itemz", "Second\n\nitemz", "a list item split", 2, 2));
+    CHECK(edit_taken(t, "{An introductionz}", "{An intro}\n\nductionz", "a heading split", 2, 2));
+    CHECK(edit_taken(t, "Paragraph 0z has", "Paragraph 0z\\footnote{Early.} has",
+                     "a mark added before every other", 2, 2));
+    CHECK(
+        edit_taken(t, "Paragraph 1 has", "Paragraph 1\n\nhas", "a paragraph split after it", 2, 2));
+    CHECK(edit_taken(t, "\\footnote{Early.}", "", "the early mark deleted", 2, 2));
+    CHECK(edit_taken(t, "Paragraph 11 has", "Paragraph 11z has", "a letter after them all", 1, 1));
     CHECK(close_three(t));
 
     static const char beside[] =
+        "\\style(for: \\heading, numbering: \"1\")\n"
         "\\paginate(s){\\heading(intro, level: 1){An introduction}\n\n"
         "Paragraph 0 has words\\footnote{A note.} and \\strong{a span}.\n\n"
         "\\table{\\row{alpha | beta} \\row{gamma | delta}}\n\n"
-        "See \\ref(intro) for more.\n\nParagraph 1 has words.\n\nEnd.}\n";
+        "See \\ref(intro) and \\ref(intro, show: number) for more.\n\n"
+        "\\heading(later, level: 1){Later\\footnote{As \\ref(later, show: title) says.}}\n\n"
+        "Paragraph 1 has words.\n\nEnd.}\n";
     CHECK(open_three(t, beside, sizeof(beside) - 1, true));
-    CHECK(edit_taken(t, "Paragraph 1 has", "Paragraph 1z has", "a letter beside a table", 0));
-    CHECK(edit_taken(t, "gamma", "gammaz", "a letter in a table's cell", 0));
-    CHECK(edit_taken(t, "A note.", "A notez.", "a letter in a note beside a table", 0));
+    CHECK(edit_taken(t, "Paragraph 1 has", "Paragraph 1z has", "a letter beside a table", 1, 2));
+    CHECK(edit_taken(t, "gamma", "gammaz", "a letter in a table's cell", 1, 2));
+    CHECK(edit_taken(t, "A note.", "A notez.", "a letter in a note beside a table", 1, 2));
+    CHECK(edit_taken(t, "for more", "forz more", "a letter in a reference's paragraph", 1, 2));
+    CHECK(edit_taken(t, "An introduction", "An introductionz",
+                     "a letter in a title its references read no part of", 1, 2));
+    CHECK(edit_taken(t, "{Later", "{Laterz", "a letter in a title a note in its heading reads", 0,
+                     2));
     CHECK(edit_taken(t, "See \\ref(intro)", "See \\ref(intro) and \\ref(intro)",
-                     "a reference added", 2));
+                     "a reference added", 2, 2));
+    CHECK(edit_taken(t, "\\heading(intro, level: 1)",
+                     "\\heading(early, level: 1){Early}\n\n\\heading(intro, level: 1)",
+                     "a heading added before a reference's target", 2, 2));
     CHECK(close_three(t));
     puts("PASS each input a realization's chunk declares, changed in turn, equals cold; a letter "
-         "in text, a span, a list item, a heading, a mark's paragraph or a note is taken");
+         "in text, a span, a list item, a heading, a mark's paragraph, a note, a table's cell or "
+         "a reference's paragraph is taken");
     return true;
 }
 
@@ -7855,6 +8061,16 @@ int main(int argc, char **argv)
                      ? 0
                      : 1;
     }
+    else if (argc == 2 && !strcmp(argv[1], "--splice-allocation"))
+    {
+        /* The splices' allocation sweeps, a test of their own (each attempt opens cold). */
+        result = splice_allocation_failures("", 6, NULL, "z") &&
+                         splice_allocation_failures("\n\n", 0, NULL, "z") &&
+                         splice_allocation_failures("", 4, "\\footnote{A note on it.}", "z") &&
+                         splice_allocation_failures("", 6, "\\footnote{A note on it.}", "z.\n\nOne")
+                     ? 0
+                     : 1;
+    }
     else if (argc == 2 && !strcmp(argv[1], "--burst-capacity"))
     {
         /* A sanitizer tree's reduced size: the main suite's 100 pages reach the same code. */
@@ -7875,7 +8091,7 @@ int main(int argc, char **argv)
                     retained_story_edits() && sections_refer_to_retained_units() &&
                     unit_read_encodes_its_page() && an_edit_collects_its_paragraphs() &&
                     moved_lines_keep_their_paint_units() && notes_keep_their_lines() &&
-                    notes_apart_take_the_realization() && declared_inputs_equal_cold() &&
+                    letters_by_notes_take_the_realization() && declared_inputs_equal_cold() &&
                     margin_on_mixed_paper() && margin_story_order() && margin_moves_body() &&
                     snapshot_chunks_keep_their_bytes() &&
                     inserted_paragraph_keeps_other_context_units() &&
@@ -7890,7 +8106,6 @@ int main(int argc, char **argv)
                     plans_found_elsewhere_are_placed_without_their_search() &&
                     a_paragraph_over_two_pages_leaves_none_pending() && stops_refused_by_cause() &&
                     allocation_failures() && elsewhere_pages() &&
-                    splice_allocation_failures("", 6) && splice_allocation_failures("\n\n", 0) &&
                     first_and_last_paragraphs_take_their_edits() &&
                     text_typed_at_paragraph_starts() && pending_pages_keep_the_placement_proof() &&
                     several_stories_pages() && paragraph_boxes_invalidate() &&

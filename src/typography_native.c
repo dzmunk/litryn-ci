@@ -1236,49 +1236,49 @@ bool litryn_paragraph_box_equal(const litryn_paragraph_box *a, const litryn_para
 const litryn_gradient *litryn_typography_gradient_at(const litryn_typography_result *result,
                                                      litryn_u32 gradient)
 {
-    if (!result || !gradient || gradient > result->gradients.length)
+    if (!result || !result->store || !gradient || gradient > result->store->gradients.length)
     {
         return NULL;
     }
-    return &((const litryn_gradient *)result->gradients.data)[gradient - 1];
+    return &((const litryn_gradient *)result->store->gradients.data)[gradient - 1];
 }
 
 size_t litryn_typography_gradient_count(const litryn_typography_result *result)
 {
-    return result ? result->gradients.length : 0;
+    return result && result->store ? result->store->gradients.length : 0;
 }
 
 const litryn_table *litryn_typography_table_at(const litryn_typography_result *result, size_t table)
 {
-    if (!result || table >= result->tables.length)
+    if (!result || !result->store || table >= result->store->tables.length)
     {
         return NULL;
     }
-    return &((const litryn_table *)result->tables.data)[table];
+    return &((const litryn_table *)result->store->tables.data)[table];
 }
 
 const litryn_table_part *litryn_typography_table_part_at(const litryn_typography_result *result,
                                                          size_t part)
 {
-    if (!result || !part || part > result->table_parts.length)
+    if (!result || !result->store || !part || part > result->store->table_parts.length)
     {
         return NULL;
     }
-    return &((const litryn_table_part *)result->table_parts.data)[part - 1];
+    return &((const litryn_table_part *)result->store->table_parts.data)[part - 1];
 }
 
 const litryn_table_width *litryn_typography_table_widths(const litryn_typography_result *result,
                                                          const litryn_table *table)
 {
     return table->widths_written
-               ? (const litryn_table_width *)result->table_widths.data + table->first_width
+               ? (const litryn_table_width *)result->store->table_widths.data + table->first_width
                : NULL;
 }
 
 const litryn_table_cell *litryn_typography_row_cells(const litryn_typography_result *result,
                                                      const litryn_table_part *row)
 {
-    return (const litryn_table_cell *)result->table_cells.data + row->first_cell;
+    return (const litryn_table_cell *)result->store->table_cells.data + row->first_cell;
 }
 
 litryn_typography_table_place

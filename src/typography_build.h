@@ -3,6 +3,7 @@
 #include "content_value.h"
 #include "held_text.h"
 #include "litryn/vector.h"
+#include "semantic_index.h"
 #include "typography.h"
 
 /* The contexts and the strings they address (litryn_typography_store): one per result, held by
@@ -53,6 +54,12 @@ struct litryn_typography_store
      * paragraph defaults (litryn_typography_box_at): with them, so a store taken whole keeps them.
      */
     litryn_vector boxes;
+    /* The tables, rows and cells its contexts are in (litryn_typography_context_table) and the
+     * gradients their values name, with them for the same reason. */
+    litryn_vector tables, table_parts; /* litryn_table and litryn_table_part (LANGUAGE §8). */
+    litryn_vector table_widths;        /* litryn_table_width, each table's columns in order. */
+    litryn_vector table_cells;         /* litryn_table_cell, each row's cells in order. */
+    litryn_vector gradients;           /* litryn_gradient, text colours' and lines', distinct. */
     litryn_typography_pool properties, paragraphs, values;
     /* The tab stop lists its paragraph records name (litryn_publishing_paragraph.tab_stops): its
      * graph's, copied, so a handle names the same list in both. */
@@ -79,10 +86,6 @@ struct litryn_typography_result
     litryn_authored_source_entry source;
     litryn_typography_store *store;
     litryn_vector fragments;
-    litryn_vector tables, table_parts; /* litryn_table and litryn_table_part (LANGUAGE §8). */
-    litryn_vector table_widths;        /* litryn_table_width, each table's columns in order. */
-    litryn_vector table_cells;         /* litryn_table_cell, each row's cells in order. */
-    litryn_vector gradients;           /* litryn_gradient, text colours' and lines', distinct. */
 };
 
 /* A cell spanning rows below its own while its table is read: its columns and the row its span
@@ -171,6 +174,12 @@ typedef struct litryn_typography_shape
     const unsigned char *semantic_text;
     size_t semantic_text_length;
     bool leaf; /* \ref or \page-number: no Content at all. */
+    /* A \ref to an id the semantic index resolves before layout, to an element of the source
+     * (reference_target): 1 + what it shows of it (a reference_show: label, number, title, or
+     * label and title); zero for any other generated text, a page read, a missing target or a
+     * running head among them. */
+    unsigned char reference_show;
+    litryn_authored_handle reference_target;
     /* A generated `\\page-number` (doc.page_number) in a text owner's own text: its call, where
      * its page is read and by which its line is found (context.field_call). */
     bool field_call_set;
@@ -412,4 +421,9 @@ litryn_result litryn_typography_build_native(litryn_typography_builder *b,
                                              const litryn_content_value *value,
                                              litryn_content_handle node, size_t parent, size_t edge,
                                              litryn_typography_shape *shape, size_t *context);
+/* What a reference shows of its target entry, `show` (shape.reference_show less one) its part:
+ * its label, number, title, or label and title. The bytes appended to `out`, and in *title_at
+ * where its title starts, SIZE_MAX for none. The text the typography gives the reference. */
+litryn_result litryn_typography_reference_shown(const litryn_semantic_entry *target, unsigned show,
+                                                litryn_vector *out, size_t *title_at);
 #endif

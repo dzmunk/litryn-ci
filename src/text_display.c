@@ -3529,9 +3529,10 @@ static litryn_result page_chunk(litryn_text_display *r, size_t p, size_t style_e
             return LITRYN_OK;
         }
     }
-    if (page_unbuilt(r, p))
+    if (page_carries(r, p))
     {
-        /* Better built flat: its carried lines' records are built, and it is packed again. */
+        /* Better built flat: its carried lines' records are built, and it is packed again (under
+         * verify they are built already, and the page counts its lines as the reuse would). */
         const size_t lines = g->first_line + g->line_count;
         for (size_t li = g->first_line; li < lines; ++li)
         {

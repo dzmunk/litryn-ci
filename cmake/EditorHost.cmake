@@ -227,7 +227,14 @@ if(LITRYN_BUILD_EDITOR AND LITRYN_BUILD_TESTS)
     target_compile_definitions(litryn_publication_locality_tests PRIVATE LITRYN_TEST_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
     litryn_configure_target(litryn_publication_locality_tests)
     add_test(NAME litryn.publication_locality COMMAND litryn_publication_locality_tests)
-    set_tests_properties(litryn.publication_locality PROPERTIES LABELS "editor;runtime;integration")
+    set_tests_properties(litryn.publication_locality PROPERTIES
+        LABELS "editor;runtime;integration" TIMEOUT 900)
+    # Every allocation of a paragraph's splices failed in turn, each checked against a cold open:
+    # about as long as the rest of the suite, so a test of its own.
+    add_test(NAME litryn.publication_splice_allocation
+        COMMAND litryn_publication_locality_tests --splice-allocation)
+    set_tests_properties(litryn.publication_splice_allocation PROPERTIES
+        LABELS "editor;runtime;integration" TIMEOUT 900)
     # A burst of keys over 400 pages, then its completion, against a whole session and cold ones:
     # about 5 GB and 90 s; one such test at a time.
     if(CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT EMSCRIPTEN)

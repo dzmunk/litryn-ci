@@ -69,16 +69,11 @@ typedef struct litryn_forward_targets
     size_t visits, planner_records, planner_bytes, gap_targets, placement_visits, placement_bytes;
     size_t answers_kept; /* Text admissions taken from the story's last answers. */
     /* Per chunk of the view (paragraph_count + 2 entries): the first target made at a mapping of
-     * that chunk; the last entry is the targets' count. Empty when the view has no chunks. */
+     * that chunk; the last entry is the count of those made at mappings, a blank line's and a
+     * gap's following. Empty when the view has no chunks. */
     litryn_vector chunk_targets;
-    /* Every target a direct Text's, planned in the story's own Content: such targets of
-     * paragraphs a paragraph-local edit kept are their last targets moved. */
-    bool texts_only;
-    /* Not texts_only, but every target a direct Text, a footnote's mark before the first body
-     * collected after the text, or a Text of such a body (scoped): kept paragraphs' targets are
-     * their last ones moved too, a mark's origin by the edit's source. */
-    bool notes_apart;
-    size_t taken; /* Targets taken from the story's last targets by a paragraph-local edit. */
+    size_t
+        taken; /* Targets taken from the story's last targets by an edit (litryn_visual_local). */
 } litryn_forward_targets;
 
 typedef struct litryn_forward_limits
@@ -144,21 +139,25 @@ void litryn_visual_answers_destroy(litryn_visual_answers *);
 typedef bool (*litryn_visual_locate_fn)(const void *user, litryn_authored_handle text,
                                         const void **domain, litryn_u64 *token);
 
-/* A paragraph-local edit: only `paragraph`'s records changed (its chunk of the view), every later
- * logical position moved by `logical`. The story's last targets, of the same admission, made from
- * `view`, are taken for every other paragraph when they are direct Texts' alone: each moved, its
- * Text the node the same occurrence now realizes. Under the admission's verify_answers they are
- * also made in full and compared field by field. */
+/* An edit the story's last capture's chunks state, of the same admission, made from `view`: chunks
+ * [paragraph, paragraph + was_count) of `view` became [paragraph, paragraph + count) of this
+ * capture's view, every other chunk the same; or, `by_chunk`, the chunks made[0, made_count) of
+ * this view (ascending) replaced the same chunks of `view`, with as many chunks and occurrences as
+ * there. The last targets of every other chunk are taken, each moved, its Text the node the same
+ * occurrence now realizes, when every last target is one of its chunk's mappings' (no blank line's
+ * or gap's) and the story has no forwarded inputs; each chunk made again is made as a full capture
+ * makes it. Under the admission's verify_answers the targets are also made in full and compared
+ * field by field. */
 typedef struct litryn_visual_local
 {
     const litryn_forward_targets *previous;
     const litryn_evaluated_snapshot *view;
-    /* Paragraphs [paragraph, paragraph + was_count) of `view` became [paragraph, paragraph +
-     * count) of this one; every later position moved by `logical`. */
     size_t paragraph, count, was_count;
-    litryn_i64 logical;
-    /* The edit in the source (litryn_edit_map), or NULL: a footnote's mark moves its construct's
-     * origin through it. Unknown, a story with marks is captured in full. */
+    bool by_chunk;
+    const size_t *made;
+    size_t made_count;
+    /* The edit in the source (litryn_edit_map), or NULL: an object's construct origin moves
+     * through it. Unknown, a story with objects is captured in full. */
     const litryn_edit_map *map;
 } litryn_visual_local;
 
@@ -176,7 +175,7 @@ typedef struct litryn_visual_admission
     litryn_visual_locate_fn locate;
     const void *locate_user;
     bool verify_answers;
-    /* Optional: a paragraph-local edit (PUBLISHING "The paragraph-local edit"). */
+    /* Optional: an edit the last capture's chunks state (PUBLISHING "Proportionate updates"). */
     const litryn_visual_local *local;
 } litryn_visual_admission;
 
