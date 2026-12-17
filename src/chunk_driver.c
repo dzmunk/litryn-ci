@@ -324,8 +324,8 @@ static bool same_chunk(const litryn_driver_view *a, size_t i, const litryn_drive
         memcmp(a->identities + x->first_identity, b->identities + y->first_identity,
                x->identity_count * sizeof(litryn_u64)) ||
         x->read_count != y->read_count || memcmp(x->count, y->count, sizeof(x->count)) ||
-        memcmp(a->prefixes + (i + 1) * a->prefix_size, b->prefixes + (j + 1) * b->prefix_size,
-               a->prefix_size))
+        (a->prefix_size && memcmp(a->prefixes + (i + 1) * a->prefix_size,
+                                  b->prefixes + (j + 1) * b->prefix_size, a->prefix_size)))
     {
         return false;
     }
@@ -351,7 +351,8 @@ bool litryn_driver_sequence_equal(const litryn_driver_sequence *a, const litryn_
     const litryn_driver_view *x = &a->view;
     const litryn_driver_view *y = &b->view;
     if (x->chunk_count != y->chunk_count || x->read_count != y->read_count ||
-        x->prefix_size != y->prefix_size || memcmp(x->prefixes, y->prefixes, x->prefix_size))
+        x->prefix_size != y->prefix_size ||
+        (x->prefix_size && memcmp(x->prefixes, y->prefixes, x->prefix_size)))
     {
         return false;
     }
