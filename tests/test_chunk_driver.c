@@ -566,7 +566,8 @@ static void list_init(list_model *m)
 static void list_replace(list_model *m, size_t at, size_t was, const item *made, size_t now)
 {
     memmove(&m->items[at + now], &m->items[at + was], (m->count - at - was) * sizeof(item));
-    memcpy(&m->items[at], made, now * sizeof(item));
+    if (now)
+        memcpy(&m->items[at], made, now * sizeof(item));
     m->count = m->count - was + now;
     m->at = at;
     m->was = was;
