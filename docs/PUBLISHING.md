@@ -1443,7 +1443,8 @@ paragraph takes the paragraph-local edit again.
   placed lines are taken from that generation with their numbers made this layout's, its page and
   line signatures copied, and its records named as a match names them (exact there) or built
   (pending there). Under verify it is placed and signed as any page and its lines compared with
-  those it took.
+  those it took. Without that proof nothing takes a page: the composition alone does not hold its
+  decorations, colours and rules.
   A page matching the story's last display is not built: its records are taken,
   rebased, each glyph checked against the new shaping, or carried unread where the composition's
   patch from that display's composition keeps its lines (`litryn_line_compose_patch`; for a
@@ -1551,14 +1552,25 @@ keep their count and places. Two exact proofs; when either fails the full build 
    built from the last line at its index, with its signature and place; a line of a pending page,
    which holds no records, has that line's signature and place.
 
-Every record past the range then equals the last build's moved by one difference per kind, and the
-composer (earlier paragraphs restored unkeyed, the range searched from its cursor, later ones
-restored at their index moved when the range leaves the same cursor; a paragraph a widow or orphan
-rule moved whole to the next region is the range when the last build moved it alike, with the same
-floor and cut; with footnotes, a range of the text whose notes' bodies set the lines they did, with
-the same gap and measure, the notes' places made again from the lines), geometry and display (in a
-story without notes: one with notes matches its pages by their records, since a body's logical place
-moves with the edit while its source stands),
+The composer takes the statement before the placement proof, whatever the range's lines: earlier
+paragraphs are restored unkeyed and the range searched from its cursor; after it, placing goes on
+from the paragraphs' own plans (each restored and moved where it stands inside one region, else set
+again from its kept lines) until it carries into a paragraph, at the first of a keep group, the
+cursor the last build carried into the paragraph it was (its region, the extent used, the footnote
+area and the carry owed, an open row), and from there every paragraph is restored as it stood at
+its index moved, its lines numbered on; where no later region absorbs the change, every paragraph to
+the text's end is placed so (`litryn_paragraph_optimizer_report.splice_count` and `splice_was` name
+the paragraphs placed from the edit on). With footnotes, a range of the text whose notes' bodies
+set the lines they did, with the same gap and measure, the notes' places made again from the lines.
+Only the lines the build composed rather than restored are checked against their composition,
+spacing, scaling and advances (all under verify). The frame flow takes the last placement of the
+paragraphs before and after the placed ones (`litryn_publishing_flow_request.changed_count`), and
+in a story without notes the display takes a page holding none of their lines at its index, its
+lines all before them in place or all after them moved by their growth in lines, and matches a line
+after them at its index so moved; one with notes matches its pages by their records, since a body's
+logical place moves with the edit while its source stands. Every record past the range then equals
+the last build's moved by one difference per kind once the placement proof holds, and geometry and
+display,
 inspection targets, page semantics, the face selection's fallback marks and the sections take that
 statement. Realization and the evaluated view do not read the statement: the driver makes them
 ([Realization by chunk](#realization-by-chunk)); the semantic lists and the editing targets follow
@@ -1916,14 +1928,19 @@ A publication may be made exact up to a page (`litryn_native_publication_request
 from the session's `litryn_live_native_policy.exact_pages`; 0 makes every page exact) and leave
 every later page *pending*. Composition and placement stay whole: the page count and every keep,
 widow, break and anchored placement are the whole story's. Only what is read off the lines stops at
-the last line of the last exact page: glyph geometry (its pages decided first, so that a page taken
-whole counts, then built through the stop alone: `litryn_text_display_stop`,
+the last line of the last exact page: glyph geometry (every page placed and taken where it can be,
+then, under the paragraph-local proof, the stop found from those takes and each page's reuse
+decided in order, or without it every page's reuse decided in order and the stop found from those
+decisions, and the pages through the stop built: `litryn_text_display_stop`,
 `litryn_glyph_geometry_view.built_pages`), display records,
 outlines, gaps, inspection regions, editing cells, page semantics and paint. A pending page holds no records, so no later capture takes records
-from it, but keeps its page and line signatures, which a later capture takes for a page unchanged
-there rather than signing it again; its packet head states its lines before the last exact page and
-none past it, and the retention keeps a copy of it, so that the next publication refers to one the
-same instead of sending it again; its paint is
+from it, but keeps its line signatures, which a later capture takes for a page unchanged there
+rather than signing it again. Under the paragraph-local proof a pending page no take named is left
+undecided: its reuse is not asked and it has no page signature until it is built, when it is signed and matched
+(`litryn_text_display_sign_deferred`), so a key far from the view signs no page past it
+(`pageReuse`'s ninth count); a later capture compares such a page by its counts and box alone. Its packet head states its lines before
+the last exact page and none past it, and the retention keeps a copy of it, so that the next
+publication refers to one the same instead of sending it again; its paint is
 the paint, frames and key it was last painted with, referred to, with the outlines that paint used
 kept defined first; the page table marks it pending. A pending page
 never paints less than it last did: the publication keeps the pictures the last one defined (each
@@ -2013,7 +2030,16 @@ The exact pages are a set, and a key makes no other page exact. For a publicatio
   which the next key may reach it;
 - every page between a selection's ends, so a multi-page selection or a Find hit (a selection) is
   exact whole (`exact_spans`);
-- every page taken whole from an exact page of the last capture, at no cost.
+- every page taken whole from an exact page of the last capture, at no cost;
+- every page, when pages holding lines are taken whole after the last page the edit changed: the
+  edit has come back in step before the text's end, and only the changed pages are built.
+
+Under the paragraph-local proof, which pages are taken is known before any page's reuse is decided:
+a page is taken by its counts, box and lines' proof alone (above), never by signing it, so the stop
+is the same with every page past it left unsigned
+(`litryn_text_display_signer_defers`). Without that proof only a page's signature says it stands as
+it stood (an edit may change any page's decorations, colours or rules), so every page is signed and
+matched in order before the stop.
 
 The pages between them stay pending (`litryn_text_display_view.pending`, the pending pages before
 the last exact one; `litryn_glyph_geometry_view.pending` holds their geometry unbuilt), so a key far

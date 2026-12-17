@@ -314,10 +314,13 @@ typedef struct litryn_optimizer_builder
      * spanning cell among them closes (SIZE_MAX: none open). */
     size_t note_rows;
     /* How the build took the caller's local edit (litryn_optimizer_splice_begin) and, spliced, the
-     * edited paragraphs' lines [splice_lines[0], splice_lines[1]): every other line is the last
-     * generation's, which its build checked against its composition. */
+     * lines [splice_lines[0], splice_lines[1]) of the paragraphs composed or placed from the edited
+     * one on: every other line is the last generation's, which its build checked against its
+     * composition. Those paragraphs are splice_paragraphs[0] of this build's from the edited one,
+     * which were splice_paragraphs[1] of the last generation's, with splice_lines[2] lines. */
     litryn_paragraph_splice splice;
-    size_t splice_lines[2];
+    size_t splice_lines[3], splice_paragraphs[2];
+    size_t splice_checked; /* See litryn_optimizer_splice_finish. */
 } litryn_optimizer_builder;
 
 /* The line-break opportunity a candidate at a base opportunity (line.source_index) ends at: read
@@ -602,8 +605,11 @@ litryn_result litryn_optimizer_tracking_verify(litryn_optimizer_builder *,
                                                const litryn_tracking_view *);
 litryn_result litryn_optimizer_reuse_begin(litryn_optimizer_builder *);
 /* A hit restores the paragraph complete, or, for a plan reused at another cursor under
- * uniform flow, leaves *replay set with forced and forced_plan holding its breaks. */
+ * uniform flow, leaves *replay set with forced_plan holding its lines. */
 litryn_result litryn_optimizer_reuse_load(litryn_optimizer_builder *, size_t, bool *, bool *);
+/* The replayed plan's path for the exact search: its candidates collected and forced naming the
+ * one ending each line of forced_plan. */
+litryn_result litryn_optimizer_reuse_forced(litryn_optimizer_builder *, size_t);
 litryn_result litryn_optimizer_reuse_save(litryn_optimizer_builder *, size_t,
                                           const litryn_paragraph_optimizer_paragraph *);
 /* A line of a plan composed before placed from *cursor as the exact search places it, or *placed
@@ -649,11 +655,13 @@ void litryn_optimizer_reuse_rewind(litryn_optimizer_builder *, size_t paragraph)
  * *automatic its first automatic candidate; the build composes it from the cursor it had. */
 litryn_result litryn_optimizer_splice_begin(litryn_optimizer_builder *, size_t *paragraph,
                                             size_t *automatic);
-/* Once the edited paragraph is composed: when it has as many lines in the same places and leaves
- * the cursor it left, every later paragraph restored and staged as it stood (*spliced); else the
- * build goes on with the next paragraph. */
+/* Before paragraph pi, from the first after the edited ones on, at the first paragraph of a keep
+ * group: once placing carries into it the cursor the last generation's placing carried into the
+ * paragraph it was, every later paragraph restored and staged as it stood, its lines numbered on
+ * (*spliced); else, while the paragraphs placed since the edit are all staged, *open: the caller
+ * asks again before the next group. */
 litryn_result litryn_optimizer_splice_finish(litryn_optimizer_builder *, size_t paragraph,
-                                             bool *spliced);
+                                             size_t pi, bool *spliced, bool *open);
 /* See litryn_paragraph_optimizer_request.hold: once the generation is complete, before it is
  * adopted. */
 bool litryn_optimizer_lines_held(const litryn_optimizer_builder *);

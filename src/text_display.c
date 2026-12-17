@@ -2192,6 +2192,10 @@ static litryn_result adopt(litryn_text_display *r, const litryn_text_display_sig
         d->matched_pages = g->matched;
         d->taken_pages = g->taken;
     }
+    for (size_t p = 0; p < d->page_count; ++p)
+    {
+        d->undecided_pages += g->deferred[p];
+    }
     d->storage_bytes += added;
     REQUIRE(g->line_ends.length == d->line_count);
     const size_t lines = g->line_bytes.length + d->line_count * sizeof(size_t);
@@ -3900,6 +3904,26 @@ static bool taken(const litryn_glyph_geometry_view *g, const litryn_text_display
            litryn_text_display_page_exact(last, g->reused[p]);
 }
 
+/* Whether, after page `from`, a page holding lines is taken whole after the last page not taken:
+ * the edit has come back in step before the text's end. */
+static bool in_step(const litryn_glyph_geometry_view *g, const litryn_text_display_view *last,
+                    size_t from)
+{
+    size_t changed = g->page_count;
+    while (changed > from && taken(g, last, changed - 1))
+    {
+        --changed;
+    }
+    for (size_t p = changed; p < g->page_count; ++p)
+    {
+        if (g->pages[p].line_count)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* The stop moved past each page taken whole, so an edit that leaves the later pages as they stood
  * leaves none pending (PUBLISHING "Pending pages"). When a page holding lines is taken whole after
  * the last page the edit changed, the edit has come back in step before the text's end: every page
@@ -3912,19 +3936,7 @@ static size_t past_taken(const litryn_glyph_geometry_view *g, const litryn_text_
     {
         ++exact;
     }
-    size_t changed = g->page_count;
-    while (changed > exact && taken(g, last, changed - 1))
-    {
-        --changed;
-    }
-    for (size_t p = changed; p < g->page_count; ++p)
-    {
-        if (g->pages[p].line_count)
-        {
-            return g->page_count;
-        }
-    }
-    return exact;
+    return in_step(g, last, exact) ? g->page_count : exact;
 }
 
 /* The pages a capture of q over g makes exact, and how far its exact sources reach (PUBLISHING
@@ -3957,10 +3969,13 @@ static litryn_result stop_at(const litryn_text_display_request *q,
         {
             pending[p] = p >= from || p < q->exact_prefix;
         }
+        /* Every page, when the edit has come back in step (past_taken). */
+        const bool every = in_step(g, last, 0);
         bool whole = true;
         for (size_t p = 0; p < g->page_count; ++p)
         {
-            pending[p] = pending[p] || taken(g, last, p) || litryn_glyph_geometry_built(g, p);
+            pending[p] =
+                every || pending[p] || taken(g, last, p) || litryn_glyph_geometry_built(g, p);
             whole = whole && pending[p];
         }
         /* The sources are found while a page would be pending, or for a later text's stop. */

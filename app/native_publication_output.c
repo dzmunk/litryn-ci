@@ -3723,6 +3723,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
                 parts.page_reuse[5] += shown.carried_lines;
                 parts.page_reuse[6] += child->page_semantics.taken_pieces;
                 parts.page_reuse[7] += child->layout_continued;
+                parts.page_reuse[8] += shown.undecided_pages;
                 parts.stops[3] += shown.unbuilt_lines;
                 _Static_assert(LITRYN_PARAGRAPH_EDIT_OUTCOMES == 8, "paragraphEdits' counts");
                 ++parts.paragraph_edits[child->paragraph_edit];

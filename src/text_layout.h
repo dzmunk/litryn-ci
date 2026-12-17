@@ -426,8 +426,11 @@ typedef struct litryn_text_layout_report
     size_t kept_spacing_lines;   /* Justified lines kept from the last search's segments. */
     size_t kept_expansion_lines; /* Expanded lines kept from the last search's segments. */
     size_t copied_paragraphs;    /* Final compositions copied from the story's retained one. */
-    /* How the composition took the local edit (litryn_paragraph_splice), zero when not asked. */
+    /* How the composition took the local edit (litryn_paragraph_splice), zero when not asked;
+     * taken, the paragraphs from the edited one it composed or placed, every later one the last
+     * layout's as it stood, and how many paragraphs they were in the last layout. */
     unsigned splice;
+    size_t splice_count, splice_was;
     litryn_u64 total_overflow;
     /* Paragraphs setting lines beyond their tolerance (litryn_paragraph_optimizer_paragraph
      * .beyond_tolerance), and where the first of them stand: each origin covers its first such

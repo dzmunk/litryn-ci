@@ -136,6 +136,10 @@ bool litryn_paragraph_reuse_holds(const litryn_paragraph_reuse *);
  * references on it, one for each generation holding it. */
 const void *litryn_paragraph_reuse_plan(const litryn_paragraph_reuse *, size_t i,
                                         size_t *references);
+/* Test hook: the lines that plan holds, shared by every plan of the paragraph restored from them
+ * wherever it stands (NULL: no plan), and the references on them. */
+const void *litryn_paragraph_reuse_body(const litryn_paragraph_reuse *, size_t i,
+                                        size_t *references);
 
 typedef struct litryn_paragraph_region
 {
@@ -1032,7 +1036,12 @@ typedef struct litryn_paragraph_optimizer_report
     litryn_paragraph_optimizer_result *result;
     size_t paragraph, line_start, boundary;
     litryn_paragraph_splice splice; /* See litryn_paragraph_optimizer_request.local_edit. */
-    bool held;                      /* See litryn_paragraph_optimizer_request.hold. */
+    /* Taken: the paragraphs from local_paragraph on that the build composed or placed, every later
+     * one the last generation's as it stood, its index moved by their difference; and how many
+     * paragraphs they were in the last generation. */
+    size_t splice_count, splice_was;
+    size_t splice_lines, splice_lines_was; /* Their lines, and theirs in the last generation. */
+    bool held;                             /* See litryn_paragraph_optimizer_request.hold. */
     /* The measure every region of the flow has, none shaped or beside a wrap; else zero. */
     litryn_layout_unit flow_measure;
     litryn_line_compose_outcome composition;

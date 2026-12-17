@@ -43,7 +43,18 @@ struct litryn_glyph_geometry_result
      * glyph count; SIZE_MAX where none. litryn_glyph_geometry_complete names them again. */
     size_t *pending_reused;
     size_t (*pending_lines)[2];
+    /* Per page, whether it was left pending undecided (litryn_glyph_geometry_request.defer): its
+     * reuse is asked when it is built (`late`). NULL: none was. */
+    bool *deferred;
 };
+
+/* What take named for a page: whether it took lines, and the earlier page and lines. */
+typedef struct page_take
+{
+    bool taken;
+    size_t page;
+    const litryn_glyph_geometry_line *lines;
+} page_take;
 
 typedef struct cluster_fact
 {
@@ -118,10 +129,13 @@ typedef struct builder
     litryn_glyph_geometry_reuse_fn reuse;
     litryn_glyph_geometry_line_reuse_fn reuse_line;
     litryn_glyph_geometry_take_fn take;
+    litryn_glyph_geometry_page_fn took, defer;
     void *reuse_user;
     bool verify_take;
     /* With take: the page's ranges of input lines, and under verify_take the lines it took. */
     litryn_vector ranges, taken;
+    /* Per page, what take named for it (page_take), read when its reuse is decided. */
+    litryn_vector takes;
     litryn_glyph_geometry_stop_fn stop; /* NULL: every page is built. */
     void *stop_user;
     /* An index past the 32-bit record width: refused at the end of the build. */
@@ -1800,6 +1814,22 @@ static size_t line_glyph_bound(const builder *b, size_t li)
     return n;
 }
 
+/* A decided page's clusters numbered after those decided before it. */
+static litryn_result number_page(builder *b, litryn_glyph_geometry_page *p)
+{
+    litryn_glyph_geometry_line *lines = (litryn_glyph_geometry_line *)b->result->view.lines;
+    p->first_cluster = b->decided_clusters;
+    p->cluster_count = 0;
+    for (size_t li = p->first_line; li < p->first_line + p->line_count; ++li)
+    {
+        lines[li].first_cluster = b->decided_clusters + p->cluster_count;
+        REQUIRE(lines[li].first_cluster <= b->result->cluster_capacity &&
+                lines[li].cluster_count <= b->result->cluster_capacity - lines[li].first_cluster);
+        p->cluster_count += lines[li].cluster_count;
+    }
+    return LITRYN_OK;
+}
+
 /* A page whose lines are placed at [first, end): whether the request's reuse names a previous page
  * for it or an earlier line for each of its lines, those lines' glyph counts taken from there;
  * every other line is to be built (counted once the stop is known, hold_records). */
@@ -1810,14 +1840,11 @@ static litryn_result decide_page(builder *b, litryn_glyph_geometry_page *p, bool
     litryn_glyph_geometry_line *lines = (litryn_glyph_geometry_line *)v->lines;
     size_t previous = SIZE_MAX;
     const litryn_glyph_geometry_line *was = NULL;
-    p->first_cluster = b->decided_clusters;
-    p->cluster_count = 0;
-    for (size_t li = p->first_line; li < p->first_line + p->line_count; ++li)
+    TRY(number_page(b, p));
+    if (v->reused)
     {
-        lines[li].first_cluster = b->decided_clusters + p->cluster_count;
-        REQUIRE(lines[li].first_cluster <= b->result->cluster_capacity &&
-                lines[li].cluster_count <= b->result->cluster_capacity - lines[li].first_cluster);
-        p->cluster_count += lines[li].cluster_count;
+        /* Named for the stop where it was taken (take_noted); decided here. */
+        ((size_t *)v->reused)[p->input_page] = SIZE_MAX;
     }
     if (taken && !b->verify_take)
     {
@@ -1825,6 +1852,10 @@ static litryn_result decide_page(builder *b, litryn_glyph_geometry_page *p, bool
         previous = taken_page;
         was = taken_lines;
         ++b->work.taken_pages;
+        if (b->took)
+        {
+            TRY(b->took(b->reuse_user, p->input_page, p, lines + p->first_line));
+        }
     }
     else if (b->reuse)
     {
@@ -1978,6 +2009,48 @@ static void pend_decided(builder *b, const litryn_glyph_geometry_page *p)
     }
 }
 
+/* A page left undecided (defer_page), decided as it is to be built: the request's `late` asked for
+ * it, then its reuse_line for each line of a page that names none, recorded as what a decided
+ * pending page takes (pending_reused, pending_lines). */
+static litryn_result decide_late(const litryn_glyph_geometry_request *q,
+                                 litryn_glyph_geometry_result *r,
+                                 const litryn_glyph_geometry_page *p)
+{
+    if (!q->late || !r->pending_reused)
+    {
+        r->deferred[p->input_page] = false;
+        return LITRYN_OK;
+    }
+    const litryn_glyph_geometry_line *lines = r->view.lines + p->first_line;
+    size_t previous = SIZE_MAX;
+    const litryn_glyph_geometry_line *was = NULL;
+    TRY(q->late(q->reuse_user, p->input_page, p, lines, &previous, &was));
+    REQUIRE(previous == SIZE_MAX || was || !p->line_count);
+    if (previous != SIZE_MAX)
+    {
+        for (size_t k = 0; k < p->line_count; ++k)
+        {
+            REQUIRE(was[k].cluster_count == lines[k].cluster_count);
+            r->pending_lines[p->first_line + k][1] = was[k].glyph_count;
+        }
+        r->pending_reused[p->input_page] = previous;
+    }
+    for (size_t k = 0; previous == SIZE_MAX && q->reuse_line && k < p->line_count; ++k)
+    {
+        size_t earlier = SIZE_MAX;
+        const litryn_glyph_geometry_line *line = NULL;
+        TRY(q->reuse_line(q->reuse_user, p->first_line + k, &lines[k], &earlier, &line));
+        REQUIRE(earlier == SIZE_MAX || (line && line->cluster_count == lines[k].cluster_count));
+        if (earlier != SIZE_MAX)
+        {
+            r->pending_lines[p->first_line + k][0] = earlier;
+            r->pending_lines[p->first_line + k][1] = line->glyph_count;
+        }
+    }
+    r->deferred[p->input_page] = false;
+    return LITRYN_OK;
+}
+
 /* A pending page named again what it takes from an earlier result, to be built. */
 static void unpend(litryn_glyph_geometry_result *r, const litryn_glyph_geometry_page *p)
 {
@@ -2088,65 +2161,144 @@ static litryn_result pend_page(builder *b, litryn_glyph_geometry_page *p)
     return LITRYN_OK;
 }
 
-/* Every page decided: where the build stops (builder.stop), the records held, then every page
- * filled in order, those past the stop left pending. */
+/* What take named for a page placed (`taken`, the earlier page and lines), kept for its decision;
+ * the earlier page is named in the view's reuse while the stop is found, which reads it. */
+static litryn_result take_noted(builder *b, const litryn_glyph_geometry_page *p, bool taken,
+                                size_t taken_page, const litryn_glyph_geometry_line *taken_lines)
+{
+    const page_take noted = {.taken = taken, .page = taken_page, .lines = taken_lines};
+    TRY(litryn_vector_append(&b->takes, &noted, 1));
+    litryn_glyph_geometry_view *v = &b->result->view;
+    if (v->reused)
+    {
+        ((size_t *)v->reused)[p->input_page] = taken ? taken_page : SIZE_MAX;
+    }
+    return LITRYN_OK;
+}
+
+/* Where the build stops (builder.stop), found once every page is placed and before any page's
+ * reuse but take's is asked: pages [0, built_pages) are built but the pending ones. */
+static litryn_result find_stop(builder *b)
+{
+    litryn_glyph_geometry_view *v = &b->result->view;
+    v->built_pages = v->page_count;
+    if (!b->stop)
+    {
+        return LITRYN_OK;
+    }
+    v->built_pages = 0; /* None while the stop is decided. */
+    litryn_glyph_geometry_result *r = b->result;
+    bool *pending = NULL;
+    TRY(allocate(r->allocator, v->page_count, sizeof(bool), _Alignof(bool), (void **)&pending));
+    if (pending)
+    {
+        memset(pending, 0, v->page_count * sizeof(bool));
+    }
+    size_t built = v->page_count;
+    litryn_result stopped = b->stop(b->stop_user, v, &built, pending);
+    stopped =
+        stopped == LITRYN_OK && built > v->page_count ? LITRYN_ERROR_INVALID_ARGUMENT : stopped;
+    size_t holes = 0;
+    for (size_t pi = 0; stopped == LITRYN_OK && pending && pi < built; ++pi)
+    {
+        holes += pending[pi];
+    }
+    if (stopped != LITRYN_OK || !holes)
+    {
+        litryn_deallocate(r->allocator, pending, v->page_count * sizeof(bool), _Alignof(bool));
+        pending = NULL;
+        TRY(stopped);
+    }
+    v->pending = pending;
+    v->built_pages = built;
+    return LITRYN_OK;
+}
+
+/* A page left pending undecided: numbered as a decided page is, its reuse not asked but the
+ * request's defer told (litryn_glyph_geometry_request.defer); litryn_glyph_geometry_complete
+ * asks it when it builds the page. */
+static litryn_result defer_page(builder *b, litryn_glyph_geometry_page *p)
+{
+    litryn_glyph_geometry_result *r = b->result;
+    litryn_glyph_geometry_view *v = &r->view;
+    TRY(number_page(b, p));
+    if (!r->deferred)
+    {
+        TRY(allocate(r->allocator, v->page_count, sizeof(bool), _Alignof(bool),
+                     (void **)&r->deferred));
+        memset(r->deferred, 0, v->page_count * sizeof(bool));
+    }
+    r->deferred[p->input_page] = true;
+    TRY(b->defer(b->reuse_user, p->input_page, p, v->lines + p->first_line));
+    b->decided_clusters += p->cluster_count;
+    return LITRYN_OK;
+}
+
+/* Every page placed: with the request's defer, the stop found from the takes, then each page's
+ * reuse decided in order, a page built or taken now and every other one left pending undecided
+ * (defer_page); without it, every page's reuse decided in order, then the stop found from those
+ * decisions. */
+static litryn_result decide_pages(builder *b)
+{
+    litryn_glyph_geometry_view *v = &b->result->view;
+    litryn_glyph_geometry_page *pages = (litryn_glyph_geometry_page *)v->pages;
+    const page_take *takes = b->takes.data;
+    REQUIRE(b->takes.length == v->page_count);
+    if (!b->defer)
+    {
+        for (size_t pi = 0; pi < v->page_count; ++pi)
+        {
+            const page_take *t = &takes[pi];
+            TRY(decide_page(b, &pages[pi], t->taken, t->page, t->lines));
+        }
+        return find_stop(b);
+    }
+    TRY(find_stop(b));
+    for (size_t pi = 0; pi < v->page_count; ++pi)
+    {
+        const page_take *t = &takes[pi];
+        if (!litryn_glyph_geometry_built(v, pi) && !t->taken && b->defer)
+        {
+            TRY(defer_page(b, &pages[pi]));
+            continue;
+        }
+        TRY(decide_page(b, &pages[pi], t->taken, t->page, t->lines));
+    }
+    return LITRYN_OK;
+}
+
+/* Every page decided: the records held, then every page filled in order, those past the stop
+ * left pending. */
 static litryn_result fill_pages(builder *b)
 {
     litryn_glyph_geometry_view *v = &b->result->view;
     litryn_glyph_geometry_page *pages = (litryn_glyph_geometry_page *)v->pages;
-    v->built_pages = b->stop ? 0 : v->page_count; /* None while the stop is decided. */
-    if (b->stop)
+    litryn_glyph_geometry_result *r = b->result;
+    if ((v->built_pages < v->page_count || v->pending) && (v->reused || v->reused_lines))
     {
-        litryn_glyph_geometry_result *r = b->result;
-        bool *pending = NULL;
-        TRY(allocate(r->allocator, v->page_count, sizeof(bool), _Alignof(bool), (void **)&pending));
-        if (pending)
+        TRY(allocate(r->allocator, v->page_count, sizeof(size_t), _Alignof(size_t),
+                     (void **)&r->pending_reused));
+        litryn_result s = allocate(r->allocator, v->line_count, sizeof(*r->pending_lines),
+                                   _Alignof(size_t), (void **)&r->pending_lines);
+        if (s != LITRYN_OK)
         {
-            memset(pending, 0, v->page_count * sizeof(bool));
+            release_pending(r);
+            return s;
         }
-        size_t built = v->page_count;
-        litryn_result stopped = b->stop(b->stop_user, v, &built, pending);
-        stopped =
-            stopped == LITRYN_OK && built > v->page_count ? LITRYN_ERROR_INVALID_ARGUMENT : stopped;
-        size_t holes = 0;
-        for (size_t pi = 0; stopped == LITRYN_OK && pending && pi < built; ++pi)
+        for (size_t i = 0; i < v->page_count; ++i)
         {
-            holes += pending[pi];
+            r->pending_reused[i] = SIZE_MAX;
         }
-        if (stopped != LITRYN_OK || !holes)
+        for (size_t i = 0; i < v->line_count; ++i)
         {
-            litryn_deallocate(r->allocator, pending, v->page_count * sizeof(bool), _Alignof(bool));
-            pending = NULL;
-            TRY(stopped);
+            r->pending_lines[i][0] = r->pending_lines[i][1] = SIZE_MAX;
         }
-        v->pending = pending;
-        if ((built < v->page_count || holes) && (v->reused || v->reused_lines))
+    }
+    for (size_t pi = 0; pi < v->page_count; ++pi)
+    {
+        if (!litryn_glyph_geometry_built(v, pi))
         {
-            TRY(allocate(r->allocator, v->page_count, sizeof(size_t), _Alignof(size_t),
-                         (void **)&r->pending_reused));
-            litryn_result s = allocate(r->allocator, v->line_count, sizeof(*r->pending_lines),
-                                       _Alignof(size_t), (void **)&r->pending_lines);
-            if (s != LITRYN_OK)
-            {
-                release_pending(r);
-                return s;
-            }
-            for (size_t i = 0; i < v->page_count; ++i)
-            {
-                r->pending_reused[i] = SIZE_MAX;
-            }
-            for (size_t i = 0; i < v->line_count; ++i)
-            {
-                r->pending_lines[i][0] = r->pending_lines[i][1] = SIZE_MAX;
-            }
-        }
-        v->built_pages = built;
-        for (size_t pi = 0; pi < v->page_count; ++pi)
-        {
-            if (!litryn_glyph_geometry_built(v, pi))
-            {
-                pend_decided(b, &pages[pi]);
-            }
+            pend_decided(b, &pages[pi]);
         }
     }
     TRY(hold_records(b));
@@ -2605,10 +2757,11 @@ static litryn_result build_thread(builder *b)
         {
             TRY(check_taken(b, &p));
         }
-        TRY(decide_page(b, &p, taken, taken_page, taken_lines));
+        TRY(take_noted(b, &p, taken, taken_page, taken_lines));
         ((litryn_glyph_geometry_page *)v->pages)[page] = p;
     }
     REQUIRE(output_line == v->line_count);
+    TRY(decide_pages(b));
     TRY(fill_pages(b));
     TRY(empty_turns(b));
     b->work.pages = v->page_count;
@@ -2652,9 +2805,10 @@ static litryn_result build(builder *b)
         {
             TRY(check_taken(b, &p));
         }
-        TRY(decide_page(b, &p, taken, taken_page, taken_lines));
+        TRY(take_noted(b, &p, taken, taken_page, taken_lines));
         ((litryn_glyph_geometry_page *)v->pages)[pi] = p;
     }
+    TRY(decide_pages(b));
     TRY(fill_pages(b));
     b->work.pages = v->page_count;
     b->work.lines = v->line_count;
@@ -2701,6 +2855,8 @@ void litryn_glyph_geometry_destroy(litryn_glyph_geometry_result *r)
                       r->line_cell ? r->view.line_count * sizeof(cell_block) : 0,
                       _Alignof(cell_block));
     release_pending(r);
+    litryn_deallocate(r->allocator, r->deferred,
+                      r->deferred ? r->view.page_count * sizeof(bool) : 0, _Alignof(bool));
     litryn_deallocate(r->allocator, (void *)r->view.pending,
                       r->view.pending ? r->view.page_count * sizeof(bool) : 0, _Alignof(bool));
     litryn_deallocate(r->allocator, r, sizeof(*r), _Alignof(litryn_glyph_geometry_result));
@@ -2733,6 +2889,8 @@ static builder builder_of(const litryn_glyph_geometry_request *q)
                      .reuse = q->reuse,
                      .reuse_line = q->reuse ? q->reuse_line : NULL,
                      .take = q->reuse ? q->take : NULL,
+                     .took = q->reuse && q->take ? q->took : NULL,
+                     .defer = q->reuse ? q->defer : NULL,
                      .verify_take = q->verify_take,
                      .reuse_user = q->reuse_user,
                      .stop = q->stop,
@@ -2754,6 +2912,7 @@ litryn_result litryn_glyph_geometry_build(litryn_allocator a,
     TRY(litryn_vector_init(&b.ranges, a, 2 * sizeof(size_t), _Alignof(size_t)));
     TRY(litryn_vector_init(&b.taken, a, sizeof(litryn_glyph_geometry_line),
                            _Alignof(litryn_glyph_geometry_line)));
+    TRY(litryn_vector_init(&b.takes, a, sizeof(page_take), _Alignof(page_take)));
     TRY(allocate(a, 1, sizeof(*b.result), _Alignof(litryn_glyph_geometry_result),
                  (void **)&b.result));
     b.result->allocator = a;
@@ -2886,6 +3045,7 @@ done:
     litryn_vector_destroy(&b.spanning);
     litryn_vector_destroy(&b.ranges);
     litryn_vector_destroy(&b.taken);
+    litryn_vector_destroy(&b.takes);
     if (status != LITRYN_OK)
     {
         litryn_glyph_geometry_destroy(b.result);
@@ -2934,6 +3094,13 @@ litryn_result litryn_glyph_geometry_complete(const litryn_glyph_geometry_request
     TRY(topology(&b));
     litryn_glyph_geometry_page *page = (litryn_glyph_geometry_page *)v->pages;
     litryn_glyph_geometry_line *line = (litryn_glyph_geometry_line *)v->lines;
+    for (size_t pi = from; r->deferred && pi < to; ++pi)
+    {
+        if (BUILDS(pi) && r->deferred[pi])
+        {
+            TRY(decide_late(q, r, &page[pi]));
+        }
+    }
     /* The lines of the pages to build that take nothing from an earlier result are built; the
      * pending pages and their lines as they stand, for a failure to put back. */
     const size_t first_line = page[from].first_line;

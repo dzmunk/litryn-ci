@@ -1031,6 +1031,77 @@ static bool same_plan_line(const litryn_line_plan_line *a, const litryn_line_pla
            a->continuation == b->continuation;
 }
 
+/* Lines [from, end)'s spacing against their plans. */
+static litryn_result check_spacing(builder *b, litryn_justification_reader *vr, size_t from,
+                                   size_t end)
+{
+    const litryn_paragraph_optimizer_line *lines = b->result->lines.data;
+    for (size_t i = from; i < end; ++i)
+    {
+        const litryn_justification_line actual_line = litryn_justification_line_at(vr, i);
+        const litryn_justification_line *actual = &actual_line;
+        const litryn_paragraph_optimizer_line *expected = &lines[i];
+        b->report.interactive.fitting_verifications +=
+            b->request->fitting && ((const bool *)b->result->fast_lines.data)[i];
+        if (actual->natural_advance != expected->natural_advance ||
+            actual->target_advance != expected->fitting_target ||
+            actual->optical_left != expected->optical_left ||
+            actual->optical_right != expected->optical_right ||
+            actual->optically_fitted != expected->optically_fitted ||
+            actual->optical_justify != expected->optical_justify ||
+            actual->effective_natural_advance != expected->effective_natural_advance ||
+            actual->total_stretch != expected->stretch ||
+            actual->total_shrink != expected->shrink ||
+            actual->effective_natural_advance - actual->natural_advance != expected->suppression ||
+            (b->request->tracking_policy && actual->justified &&
+             (actual->residual != expected->residual ||
+              actual->applied_adjustment != actual->target_advance -
+                                                expected->effective_natural_advance -
+                                                expected->residual)))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* The next run [*from, *end) of lines a build checks against their plans, from paragraph *at on
+ * (litryn_optimizer_build's checks): every line at once, or with a local edit taken the lines of
+ * each run of paragraphs from the edited one that this build composed rather than restored. */
+static bool checked_run(const builder *b, bool local, size_t line_count, size_t *at, size_t *from,
+                        size_t *end)
+{
+    if (!local)
+    {
+        *from = 0;
+        *end = line_count;
+        return (*at)++ == 0;
+    }
+    const litryn_paragraph_optimizer_paragraph *ps = b->result->paragraphs.data;
+    const size_t first = b->request->local_paragraph;
+    const size_t last = first + b->splice_paragraphs[0];
+    size_t i = *at > first ? *at : first;
+    while (i < last && i < b->result->paragraphs.length &&
+           ps[i].mode == LITRYN_PARAGRAPH_REUSED_PLAN)
+    {
+        ++i;
+    }
+    if (i >= last || i >= b->result->paragraphs.length)
+    {
+        *at = last;
+        return false;
+    }
+    *from = ps[i].first_line;
+    while (i < last && i < b->result->paragraphs.length &&
+           ps[i].mode != LITRYN_PARAGRAPH_REUSED_PLAN)
+    {
+        ++i;
+    }
+    *end = i < b->result->paragraphs.length ? ps[i].first_line : line_count;
+    *at = i;
+    return *end <= line_count && *from <= *end;
+}
+
 static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
 {
     const litryn_paragraph_optimizer_request *base_request = b->request;
@@ -1068,11 +1139,11 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
     }
     for (;;)
     {
-        if (spliced != SIZE_MAX && pi == spliced + b->request->local_count)
+        if (spliced != SIZE_MAX && pi >= spliced + b->request->local_count && pi == group)
         {
-            bool taken = false;
-            TRY(litryn_optimizer_splice_finish(b, spliced, &taken));
-            spliced = SIZE_MAX;
+            bool taken = false, open = false;
+            TRY(litryn_optimizer_splice_finish(b, spliced, pi, &taken, &open));
+            spliced = open ? spliced : SIZE_MAX;
             if (taken)
             {
                 automatic = b->hyphens.candidate_count;
@@ -1262,14 +1333,16 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
             TRY(litryn_optimizer_reuse_save(b, pi, &ps[b->result->paragraphs.length - 1]));
             goto paragraph_complete;
         }
-        TRY(litryn_optimizer_candidates(b, pi));
         /* A plan found elsewhere in a uniform story is its forced path, placed by the exact
          * search, whose lines are composed at their measure (flow_measure) and never read the
-         * index: its paragraph is not indexed. */
+         * index: its paragraph is not indexed. Its candidates are collected only if that search
+         * runs, its lines not set without it (litryn_optimizer_reuse_restack). */
         const bool forced_exact = replayed && b->uniform_flow && b->fast && compose == segment &&
                                   !b->cap_lines && !b->span_measure && b->first_end == SIZE_MAX;
         if (!forced_exact)
         {
+            TRY(replayed ? litryn_optimizer_reuse_forced(b, pi)
+                         : litryn_optimizer_candidates(b, pi));
             TRY(litryn_optimizer_fast_paragraph(b, pi));
         }
         if (b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)
@@ -1312,7 +1385,7 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
         {
             /* With changing widths, a locally cheaper forced-line prefix can
              * leave a more expensive suffix. Select one complete paragraph path. */
-            if (!b->candidates.length || !c[b->candidates.length - 1].mandatory)
+            if (!forced_exact && (!b->candidates.length || !c[b->candidates.length - 1].mandatory))
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
@@ -1365,6 +1438,15 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
             if (forced_exact && flow_compose == litryn_optimizer_exact_segment)
             {
                 TRY(litryn_optimizer_reuse_restack(b, pi, &summary, &restacked));
+            }
+            if (forced_exact && !restacked)
+            {
+                TRY(litryn_optimizer_reuse_forced(b, pi));
+                c = b->candidates.data;
+                if (!b->candidates.length || !c[b->candidates.length - 1].mandatory)
+                {
+                    return LITRYN_ERROR_INVALID_ARGUMENT;
+                }
             }
             litryn_result composed =
                 restacked
@@ -1763,24 +1845,27 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
     }
     const litryn_paragraph_optimizer_line *lines = b->result->lines.data;
     /* Each line's composition, spacing, scaling and final advance against its plan: with a local
-     * edit, the edited paragraph's alone, every other line being the last generation's, which its
-     * build checked, its records kept or made again from equal inputs (all under verify). */
+     * edit, the lines of the paragraphs from the edited one on that this build composed, every
+     * other line being restored from a plan whose build checked it, its records kept or made
+     * again from equal inputs (all under verify). */
     const bool local = b->splice == LITRYN_PARAGRAPH_SPLICE_TAKEN && !b->request->reuse_verify;
-    const size_t checked_from = local ? b->splice_lines[0] : 0;
-    const size_t checked_end = local ? b->splice_lines[1] : v.line_count;
-    if (checked_from > checked_end || checked_end > v.line_count)
+    size_t checked_from = 0, checked_end = 0;
+    if (local && b->splice_lines[1] > v.line_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if (b->request->flow)
+    for (size_t at = 0; checked_run(b, local, v.line_count, &at, &checked_from, &checked_end);)
     {
-        litryn_line_compose_view physical;
-        TRY(litryn_line_compose_get(composed.result, &physical));
-        if (checked_end > physical.line_count)
+        litryn_line_compose_view physical = {0};
+        if (b->request->flow)
         {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
+            TRY(litryn_line_compose_get(composed.result, &physical));
+            if (checked_end > physical.line_count)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
         }
-        for (size_t i = checked_from; i < checked_end; ++i)
+        for (size_t i = checked_from; b->request->flow && i < checked_end; ++i)
         {
             litryn_paragraph_vertical vertical = {0};
             TRY(b->request->flow->vertical(b->request->flow->vertical_user, &physical, i,
@@ -1790,40 +1875,13 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
         }
-    }
-
-    for (size_t i = checked_from; i < checked_end; ++i)
-    {
-        const litryn_justification_line actual_line = litryn_justification_line_at(&vr, i);
-        const litryn_justification_line *actual = &actual_line;
-        const litryn_paragraph_optimizer_line *expected = &lines[i];
-        b->report.interactive.fitting_verifications +=
-            b->request->fitting && ((const bool *)b->result->fast_lines.data)[i];
-        if (actual->natural_advance != expected->natural_advance ||
-            actual->target_advance != expected->fitting_target ||
-            actual->optical_left != expected->optical_left ||
-            actual->optical_right != expected->optical_right ||
-            actual->optically_fitted != expected->optically_fitted ||
-            actual->optical_justify != expected->optical_justify ||
-            actual->effective_natural_advance != expected->effective_natural_advance ||
-            actual->total_stretch != expected->stretch ||
-            actual->total_shrink != expected->shrink ||
-            actual->effective_natural_advance - actual->natural_advance != expected->suppression ||
-            (b->request->tracking_policy && actual->justified &&
-             (actual->residual != expected->residual ||
-              actual->applied_adjustment != actual->target_advance -
-                                                expected->effective_natural_advance -
-                                                expected->residual)))
+        TRY(check_spacing(b, &vr, checked_from, checked_end));
+        /* Only the lines this build searched are read (restore marks the kept ones). */
+        TRY(litryn_optimizer_fast_verify(b, &v, checked_from, checked_end));
+        if (b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)
         {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
+            return LITRYN_OK;
         }
-    }
-    /* Only the edited paragraph's lines were searched with a local edit (restore marks the kept
-     * ones), so its spaces alone are checked. */
-    TRY(litryn_optimizer_fast_verify(b, &v, checked_from, checked_end));
-    if (b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)
-    {
-        return LITRYN_OK;
     }
     if (b->request->expansion_policy || b->request->tracking_policy)
     {
@@ -1871,26 +1929,32 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        for (size_t i = checked_from; b->request->expansion_policy && i < checked_end; ++i)
+        for (size_t at = 0, i = 0;
+             b->request->expansion_policy &&
+             checked_run(b, local, v.line_count, &at, &checked_from, &checked_end);)
         {
-            const litryn_font_expansion_line line = litryn_font_expansion_line_at(&er_lines, i);
-            const litryn_font_expansion_line *a = &line;
-            if (a->total_stretch != expected[i].stretch || a->total_shrink != expected[i].shrink ||
-                a->applied_expansion != expected[i].applied ||
-                a->residual != expected[i].post_residual)
+            TRY(litryn_optimizer_expansion_verify(b, &ev, checked_from, checked_end));
+            for (i = checked_from; i < checked_end; ++i)
             {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            const litryn_justification_line vi = litryn_justification_line_at(&vr, i);
-            if (vi.justified &&
-                (vi.residual != lines[i].residual ||
-                 vi.applied_adjustment !=
-                     vi.target_advance - lines[i].effective_natural_advance - lines[i].residual))
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
+                const litryn_font_expansion_line line = litryn_font_expansion_line_at(&er_lines, i);
+                const litryn_font_expansion_line *a = &line;
+                if (a->total_stretch != expected[i].stretch ||
+                    a->total_shrink != expected[i].shrink ||
+                    a->applied_expansion != expected[i].applied ||
+                    a->residual != expected[i].post_residual)
+                {
+                    return LITRYN_ERROR_INVALID_ARGUMENT;
+                }
+                const litryn_justification_line vi = litryn_justification_line_at(&vr, i);
+                if (vi.justified && (vi.residual != lines[i].residual ||
+                                     vi.applied_adjustment !=
+                                         vi.target_advance - lines[i].effective_natural_advance -
+                                             lines[i].residual))
+                {
+                    return LITRYN_ERROR_INVALID_ARGUMENT;
+                }
             }
         }
-        TRY(litryn_optimizer_expansion_verify(b, &ev, checked_from, checked_end));
     }
     if (b->request->tracking_policy)
     {
@@ -1956,19 +2020,23 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
             }
         }
         litryn_font_expansion_reader expansion_reader = {.view = &expansion};
-        for (size_t i = checked_from; i < checked_end; ++i)
+        for (size_t at = 0, i = 0;
+             checked_run(b, local, v.line_count, &at, &checked_from, &checked_end);)
         {
-            const litryn_justification_line vi = litryn_justification_line_at(&vr, i);
-            litryn_layout_unit actual =
-                tracking.lines ? tracking.lines[i].final_advance
-                : expansion.segments
-                    ? litryn_font_expansion_line_at(&expansion_reader, i).final_advance
-                    : vi.final_advance;
-            litryn_layout_unit target = vi.target_advance;
-            litryn_u64 overflow = actual > target ? (litryn_u64)(actual - target) : 0;
-            if (actual != lines[i].final_advance || overflow != lines[i].overflow)
+            for (i = checked_from; i < checked_end; ++i)
             {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
+                const litryn_justification_line vi = litryn_justification_line_at(&vr, i);
+                litryn_layout_unit actual =
+                    tracking.lines ? tracking.lines[i].final_advance
+                    : expansion.segments
+                        ? litryn_font_expansion_line_at(&expansion_reader, i).final_advance
+                        : vi.final_advance;
+                litryn_layout_unit target = vi.target_advance;
+                litryn_u64 overflow = actual > target ? (litryn_u64)(actual - target) : 0;
+                if (actual != lines[i].final_advance || overflow != lines[i].overflow)
+                {
+                    return LITRYN_ERROR_INVALID_ARGUMENT;
+                }
             }
         }
     }
@@ -2889,6 +2957,13 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
     if (status == LITRYN_OK)
     {
         b.report.splice = b.splice;
+        if (b.splice == LITRYN_PARAGRAPH_SPLICE_TAKEN)
+        {
+            b.report.splice_count = b.splice_paragraphs[0];
+            b.report.splice_was = b.splice_paragraphs[1];
+            b.report.splice_lines = b.splice_lines[1] - b.splice_lines[0];
+            b.report.splice_lines_was = b.splice_lines[2];
+        }
         *out = b.report;
     }
     return status;

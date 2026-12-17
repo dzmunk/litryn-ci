@@ -148,8 +148,9 @@ typedef struct litryn_native_html_parts
     /* Pages of the captured stories, those matching their last pages, those whose inspection
      * and editing records were taken from there too, lines taken from the last display on other
      * pages, those of them whose editing cells were taken from the last capture, and those of
-     * them carried, their display records referenced unbuilt. */
-    size_t page_reuse[8];
+     * them carried, their display records referenced unbuilt; the items pieces taken, whether the
+     * layout continued, and the pending pages left undecided and unsigned. */
+    size_t page_reuse[9];
     /* The captured stories by how each took its edit (litryn_paragraph_edit_outcome, in order),
      * then by how each one's composition took it (litryn_paragraph_splice, in order), then by each
      * stage that took the rest of the story from its last capture (litryn_paragraph_stage), then

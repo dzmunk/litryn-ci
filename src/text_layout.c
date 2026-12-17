@@ -6057,6 +6057,8 @@ shaping:
         r.kept_expansion_lines = optimized.kept_expansion_lines;
         r.copied_paragraphs = optimized.copied_paragraphs;
         r.splice = optimized.splice;
+        r.splice_count = optimized.splice_count;
+        r.splice_was = optimized.splice_was;
         r.reuse_key_bytes = optimized.reuse_key_bytes;
         r.reuse_compare_bytes = optimized.reuse_compare_bytes;
         r.reuse_probes = optimized.reuse_probes;
@@ -6571,8 +6573,8 @@ shaping:
         {
             flow_request.previous = was_carried->flow;
             flow_request.changed = q->local_paragraph;
-            flow_request.changed_count = q->local_count;
-            flow_request.changed_was = q->local_was;
+            flow_request.changed_count = optimized.splice_count;
+            flow_request.changed_was = optimized.splice_was;
         }
         /* With a plan store the flow is kept in its allocator for the next layout to take from. */
         RUN(litryn_publishing_flow_build(line_allocator, &flow_request, &frame_flow));
@@ -6818,7 +6820,10 @@ shaping:
                 !frames.flow.note_count)
             {
                 display_local = (litryn_text_display_local){.paragraph = q->local_paragraph,
-                                                            .count = q->local_count,
+                                                            .count = optimized.splice_count,
+                                                            .lines = optimized.splice_lines,
+                                                            .lines_was = optimized.splice_lines_was,
+                                                            .edited = q->local_count,
                                                             .plan_generation = plan_was,
                                                             .source = q->signature_source};
                 dq.local = &display_local;
@@ -6867,6 +6872,10 @@ shaping:
         .reuse = signer ? litryn_text_display_sign_page : NULL,
         .reuse_line = signer ? litryn_text_display_sign_line : NULL,
         .take = signer ? litryn_text_display_take_page : NULL,
+        .took = signer ? litryn_text_display_took_page : NULL,
+        .defer = litryn_text_display_signer_defers(signer) ? litryn_text_display_defer_page : NULL,
+        .late =
+            litryn_text_display_signer_defers(signer) ? litryn_text_display_sign_deferred : NULL,
         .reuse_user = signer,
         .verify_take = q->verify_reuse,
         /* Pages past those the capture makes exact are left pending (PUBLISHING "Pending

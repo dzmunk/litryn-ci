@@ -559,9 +559,14 @@ note, every allocation failure through a warm store) and `footnoted_pages_follow
 hold this to cold.
 
 One previous successful search and one replacement generation are kept. A generation is an
-ordered list of plans, one per paragraph: each an immutable reference-counted record of the
-paragraph's key bytes, placement inputs, incoming and outgoing cursors, floor and cut, and its lines
-relative to the paragraph. A paragraph-local edit (PUBLISHING "The paragraph-local edit") searches
+ordered list of plans, one per paragraph: each an immutable reference-counted record of where the
+paragraph was placed (placement inputs, incoming and outgoing cursors, floor and cut) holding its
+body, an immutable reference-counted record of its key bytes and its lines, positions relative to
+the paragraph and places relative to the cursor it started from (a line's region counted from the
+start's and, in the start's region, its block start from the start's). Every plan restored from a
+body holds it: one kept in place, one moved inside a region (an edit that adds a line moves every
+later paragraph by a line) and one an equal key found elsewhere each make a placement record alone;
+a body is made only by the search, or the exact placement replay, of its paragraph. A paragraph-local edit (PUBLISHING "The paragraph-local edit") searches
 the edited paragraphs alone; the replacement generation holds the last one's plans before and after
 them, one more reference each, and makes plans for the edited ones, so where a plan's lines start in
 the story is the sum of the line counts before it, never stored. The edit is taken only when the

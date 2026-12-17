@@ -193,6 +193,12 @@ typedef struct litryn_text_display_line
 typedef struct litryn_text_display_local
 {
     size_t paragraph, count; /* The paragraphs [paragraph, paragraph + count) changed. */
+    /* Their lines, which were lines_was in the plan generation's display: a page after them stands
+     * where its lines stood moved by the difference. */
+    size_t lines, lines_was;
+    /* The first `edited` of them the edit made; a line of a later one placed from its plan is
+     * compared with the line it was if its paragraph kept its lines, at its index moved alike. */
+    size_t edited;
     litryn_u64 plan_generation;
     /* The plan generation's display if distinct from the owner of the records. Borrowed
      * only while signing. Its exact pages may supply signatures, never match indices. */
@@ -311,14 +317,37 @@ litryn_result litryn_text_display_sign_page(void *user, size_t page,
                                             const litryn_glyph_geometry_line **previous_lines);
 /* The geometry request's take, with the same signer: with the request's `local`, a page holding no
  * line of the edited paragraphs, with the counts and box of the plan generation's page at its
- * index, is that page (exact or pending there): its lines are taken from there and its signatures
- * copied unsigned, and its records named as reuse would name them. With `verify` its lines are
- * named for geometry to compare with those it places, and it is signed as any page. */
+ * index, is that page (exact or pending there, signed or left unsigned): its lines are taken from
+ * there, its records named as reuse would name them, and its signatures copied unsigned in page
+ * order (litryn_text_display_took_page). With `verify` its lines and the page it would take are
+ * named, for geometry to compare with those it places and for the stop, and it is signed as any
+ * page. Asked ahead of the pages signed. */
 litryn_result litryn_text_display_take_page(void *user, size_t page,
                                             const litryn_glyph_geometry_page *,
                                             const size_t (*ranges)[2], size_t count,
                                             size_t *previous_page,
                                             const litryn_glyph_geometry_line **previous);
+/* Whether the geometry may leave a page past its stop undecided (litryn_text_display_defer_page):
+ * the request's `local` holds, so the edit is its paragraphs' and every page it left in step is one
+ * take_page takes. Without it only signing says which pages an edit left as they stood (any
+ * decoration, colour or rule may have changed), so every page is decided, signed in order, before
+ * the stop. */
+bool litryn_text_display_signer_defers(const litryn_text_display_signer *);
+/* The geometry request's took: the signatures of the page take named, copied in page order. */
+litryn_result litryn_text_display_took_page(void *user, size_t page,
+                                            const litryn_glyph_geometry_page *,
+                                            const litryn_glyph_geometry_line *);
+/* The geometry request's defer: a page left pending has its lines signed and is itself left
+ * unsigned (an empty signature, matching nothing), until litryn_text_display_sign_deferred, the
+ * geometry request's late, signs it as it is built and names a previous page as sign_page does. */
+litryn_result litryn_text_display_defer_page(void *user, size_t page,
+                                             const litryn_glyph_geometry_page *,
+                                             const litryn_glyph_geometry_line *);
+litryn_result litryn_text_display_sign_deferred(void *user, size_t page,
+                                                const litryn_glyph_geometry_page *,
+                                                const litryn_glyph_geometry_line *,
+                                                size_t *previous_page,
+                                                const litryn_glyph_geometry_line **previous_lines);
 /* The geometry request's reuse_line, with the same signer: signing a page also signs each of its
  * lines; on a page that matched nothing, a line whose signature equals a line of the previous
  * display names it, and the display takes its clusters and glyphs, translated. */
@@ -510,7 +539,9 @@ typedef struct litryn_text_display_view
      * SIZE_MAX. The numbers name that display's pages only while it lives. */
     const size_t *matches;
     size_t matched_pages;
-    size_t taken_pages;         /* Of them, pages taken unsigned by the request's `local`. */
+    size_t taken_pages; /* Of them, pages taken unsigned by the request's `local`. */
+    /* Pending pages left undecided and unsigned (litryn_text_display_defer_page). */
+    size_t undecided_pages;
     litryn_u64 plan_generation; /* The request's. */
     /* Each line's signature, bytes [line_signature_ends[i-1], line_signature_ends[i]): what its
      * records follow from apart from its position, so a line moved to another place or page

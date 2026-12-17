@@ -813,15 +813,17 @@ static bool plan_reuse_splice(void)
         {DOCUMENT_HEAD FIRST
          "A middle paragraph that is typed into, one letter at a time.\n\n" LAST,
          true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 1, 1, 1},
-        /* Words enough for more lines than it had. */
+        /* Words enough for more lines than it had: the last paragraph placed again from its
+         * plan. */
         {DOCUMENT_HEAD FIRST "A middle paragraph that is typed into, one letter at a time, and "
                              "then a whole clause more, which needs lines of its own.\n\n" LAST,
-         true, LITRYN_PARAGRAPH_SPLICE_PLACEMENT, 1, 1, 1},
+         true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 1, 1, 1},
         {DOCUMENT_HEAD FIRST "A middle paragraph that is typed into, one letter at a time, and "
                              "then a whole clause more, which needs lines of its owns.\n\n" LAST,
          true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 1, 1, 1},
         /* Split in two where a line ends, then joined again: every line stands where it stood.
-         * Split where no line ends, the first part ends a line early. */
+         * Split where no line ends, the first part ends a line early, moving the last
+         * paragraph's lines. */
         {DOCUMENT_HEAD FIRST "A middle paragraph that is\n\ntyped into, one letter at a time, and "
                              "then a whole clause more, which needs lines of its owns.\n\n" LAST,
          true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 1, 2, 1},
@@ -830,7 +832,7 @@ static bool plan_reuse_splice(void)
          true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 1, 1, 2},
         {DOCUMENT_HEAD FIRST "A middle paragraph that is typed into,\n\none letter at a time, and "
                              "then a whole clause more, which needs lines of its owns.\n\n" LAST,
-         true, LITRYN_PARAGRAPH_SPLICE_PLACEMENT, 1, 2, 1},
+         true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 1, 2, 1},
         /* The last paragraph: a clause more, for more lines than it had, a letter, and back to
          * its two lines. */
         {DOCUMENT_HEAD FIRST "A middle paragraph that is typed into,\n\none letter at a time, and "
@@ -889,14 +891,17 @@ static bool plan_reuse_splice(void)
         q.local_paragraph = stale ? 1 : edits[t].paragraph;
         q.local_count = stale ? 1 : edits[t].count;
         q.local_was = stale ? 1 : edits[t].was;
-        /* The last generation's plans, each held by it alone. */
+        /* The last generation's plans, each held by it alone, and their lines. */
         const void *plans[8] = {0};
+        const void *bodies[8] = {0};
         size_t held = 0;
         for (size_t i = 0; !stale && i < 8; ++i)
         {
             size_t references = 0;
             plans[i] = litryn_paragraph_reuse_plan(store, i, &references);
             CHECK(!plans[i] || references == 1);
+            bodies[i] = litryn_paragraph_reuse_body(store, i, &references);
+            CHECK(!bodies[i] == !plans[i] && (!bodies[i] || references == 1));
             held += plans[i] != NULL;
         }
         litryn_text_layout_report warm = {0};
@@ -928,6 +933,7 @@ static bool plan_reuse_splice(void)
                     size_t references = 0;
                     plans[i] = litryn_paragraph_reuse_plan(store, i, &references);
                     CHECK(!plans[i] || references == 1);
+                    bodies[i] = litryn_paragraph_reuse_body(store, i, &references);
                     held += plans[i] != NULL;
                 }
                 a.fail_on_attempt = a.attempts + site;
@@ -955,23 +961,33 @@ static bool plan_reuse_splice(void)
         CHECK(warm.splice == (stale ? LITRYN_PARAGRAPH_SPLICE_STORE : edits[t].splice));
         if (warm.splice == LITRYN_PARAGRAPH_SPLICE_TAKEN)
         {
-            /* The paragraphs around the range hold the last generation's plans, not copies; the
-             * range's are made. The last generation gone, the new one holds them alone. */
+            /* The paragraphs around the range hold the last generation's plans, not copies, but
+             * for those placed again after it, the range moving their lines, which hold a
+             * placement of their own and share the last plan's lines, relative to the paragraph;
+             * the range's are made. The last generation gone, the new one holds them alone. */
             const size_t p = edits[t].paragraph;
             const size_t n = edits[t].count;
             const size_t m = edits[t].was;
+            CHECK(warm.splice_count >= n && warm.splice_was >= m &&
+                  warm.splice_count - n == warm.splice_was - m);
             for (size_t i = 0; i < held - m + n; ++i)
             {
                 size_t references = 0;
                 const void *now = litryn_paragraph_reuse_plan(store, i, &references);
                 CHECK(now && references == 1);
+                const void *body = litryn_paragraph_reuse_body(store, i, &references);
+                CHECK(body && references == 1);
                 if (i < p || i >= p + n)
+                {
+                    CHECK(body == bodies[i < p ? i : i - n + m]);
+                }
+                if (i < p || i >= p + warm.splice_count)
                 {
                     CHECK(now == plans[i < p ? i : i - n + m]);
                 }
                 for (size_t k = 0; i >= p && i < p + n && k < held; ++k)
                 {
-                    CHECK(now != plans[k]);
+                    CHECK(now != plans[k] && body != bodies[k]);
                 }
             }
         }
@@ -1030,9 +1046,9 @@ static bool plan_reuse_splice(void)
     litryn_font_opentype_destroy(fonts);
     CHECK(!a.live_count && !a.metadata_error && !fa.live_count && !fa.metadata_error);
     printf("PASS paragraph splice: edited paragraphs composed alone equal a cold layout, the "
-           "paragraphs around them holding the last generation's plans (through %zu allocation "
-           "failures) and the paragraphs before them its geometry, and none under another "
-           "strut\n",
+           "paragraphs around them holding the last generation's plans or lines (through %zu "
+           "allocation failures) and the paragraphs before them its geometry, and none under "
+           "another strut\n",
            splice_sites);
     return true;
 }
@@ -1041,9 +1057,9 @@ static bool plan_reuse_splice(void)
  * paragraphs around a paragraph-local edit, placing the edited paragraph alone, its state into the
  * next paragraph the last one's: through frames on three pages, a letter typed into the middle
  * paragraph, and the last paragraph's. A clause that adds lines moves every later paragraph: the
- * composition places them all, and so does the flow. Each layout's flow equals one placed whole
- * (the layout's oracle) and its display a cold layout's; every allocation of a taken flow fails
- * in turn, and the next layout takes it again. */
+ * composition places them from their plans, and the flow places them too, taking those before. Each
+ * layout's flow equals one placed whole (the layout's oracle) and its display a cold layout's;
+ * every allocation of a taken flow fails in turn, and the next layout takes it again. */
 static bool plan_reuse_flow(void)
 {
 #define FLOW_HEAD \
@@ -1065,37 +1081,36 @@ static bool plan_reuse_flow(void)
         const char *text;
         bool local;
         size_t paragraph;
-        bool taken; /* Whether the flow takes every other paragraph's placement. */
+        size_t flowed; /* The paragraphs whose placement the flow takes from the last one. */
     } edits[] = {
         {FLOW_HEAD FLOW_FIRST FLOW_SECOND "A middle paragraph that is typed into.\n\n" FLOW_LAST
                                           "}",
-         false, 2, false},
+         false, 2, 0},
         {FLOW_HEAD FLOW_FIRST FLOW_SECOND "A middle paragraph that is typed intoo.\n\n" FLOW_LAST
                                           "}",
-         true, 2, true},
+         true, 2, 3},
         {FLOW_HEAD FLOW_FIRST FLOW_SECOND "A middle paragraph that is typed into.\n\n" FLOW_LAST
                                           "}",
-         true, 2, true},
+         true, 2, 3},
         /* A clause more: more lines, every later one moved. */
         {FLOW_HEAD FLOW_FIRST FLOW_SECOND "A middle paragraph that is typed into, and then a "
                                           "whole clause more for lines of its own.\n\n" FLOW_LAST
                                           "}",
-         true, 2, false},
+         true, 2, 2},
         {FLOW_HEAD FLOW_FIRST FLOW_SECOND "A middle paragraph that is typed into, and then a "
                                           "whole clause more for lines of its owns.\n\n" FLOW_LAST
                                           "}",
-         true, 2, true},
+         true, 2, 3},
         {FLOW_HEAD FLOW_FIRST FLOW_SECOND "A middle paragraph that is typed into, and then a "
                                           "whole clause more for lines of its owns.\n\n" FLOW_LAST
                                           "s}",
-         true, 3, true},
+         true, 3, 3},
     };
 
 #undef FLOW_LAST
 #undef FLOW_SECOND
 #undef FLOW_FIRST
 #undef FLOW_HEAD
-    const size_t paragraphs = 4;
     test_allocator_state fa = {0};
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fa, &fonts, 0));
@@ -1180,8 +1195,9 @@ static bool plan_reuse_flow(void)
             CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_OK);
         }
         CHECK(warm.display);
-        CHECK((warm.splice == LITRYN_PARAGRAPH_SPLICE_TAKEN) == edits[t].taken);
-        CHECK(warm.flow_taken_paragraphs == (edits[t].taken ? paragraphs - 1 : 0));
+        CHECK(warm.splice ==
+              (edits[t].local ? LITRYN_PARAGRAPH_SPLICE_TAKEN : LITRYN_PARAGRAPH_SPLICE_NONE));
+        CHECK(warm.flow_taken_paragraphs == edits[t].flowed);
         q.reuse = NULL;
         q.local_edit = false;
         litryn_text_layout_report cold = {0};
@@ -1203,6 +1219,110 @@ static bool plan_reuse_flow(void)
            "last flow's placement of the rest (through %zu allocation failures), and an edit "
            "that moves later paragraphs places them all, each equal to a cold layout\n",
            flow_sites);
+    return true;
+}
+
+/* A paragraph placed again after an edit, moved inside its region, holds a placement of its own
+ * and the last plan's lines, relative to where it starts, shared rather than copied: a line more
+ * in the first of eight short paragraphs in one tall frame moves every later one by a line. */
+static bool plan_reuse_moved_lines(void)
+{
+#define MOVED_HEAD \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt,language:\"en-us\",space-before:0pt," \
+    "space-after:6pt)\n\\document(style:basic)\n" \
+    "\\page(p1,width:4in,height:8in,bleed:0in){\n" \
+    "  \\frame(f1,x:1in,y:1in,width:2in,height:6in,inset:0in,gutter:0in)\n}\n" \
+    "\\story(s,through:[f1]){"
+#define MOVED_REST \
+    "Two.\n\nThree, a little longer.\n\nFour.\n\nFive, a little longer.\n\nSix.\n\nSeven.\n\n" \
+    "Eight.}"
+    static const char *const texts[] = {
+        MOVED_HEAD "One.\n\n" MOVED_REST,
+        MOVED_HEAD "One, and then words enough for a line more.\n\n" MOVED_REST,
+    };
+#undef MOVED_REST
+#undef MOVED_HEAD
+    test_allocator_state fa = {0};
+    litryn_font_opentype *fonts = NULL;
+    CHECK(open_fonts(&fa, &fonts, 0));
+    test_allocator_state a = {0};
+    litryn_paragraph_reuse *store = NULL;
+    CHECK(litryn_paragraph_reuse_create(test_allocator_make(&a), &store) == LITRYN_OK);
+    litryn_composition_spec policy = litryn_composition_defaults();
+    policy.present = policy.optimized = policy.justify = true;
+    litryn_composition_settle(&policy);
+    const void *plans[8] = {0};
+    const void *bodies[8] = {0};
+    size_t moved = 0;
+    for (size_t t = 0; t < 2; ++t)
+    {
+        fixture f;
+        CHECK(create(&f, texts[t], 0));
+        litryn_publishing_report graph;
+        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                                f.authored, NULL, NULL, &graph) == LITRYN_OK &&
+              graph.result && graph.outcome == LITRYN_PUBLISHING_READY);
+        litryn_document_request dq = document_request(&f);
+        dq.document.publishing = graph.result;
+        litryn_document_report document;
+        CHECK(litryn_document_evaluate(litryn_allocator_system(), &dq, &document) == LITRYN_OK &&
+              document.result);
+        litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&a)};
+        litryn_text_layout_request q = layout_input(
+            litryn_content_realization_items(litryn_document_realization(document.result)), fonts,
+            &hb);
+        litryn_text_layout_frames frames = {.publishing = graph.result};
+        q.frames = &frames;
+        q.page_extent = 0;
+        q.composition = &policy;
+        q.reuse = store;
+        q.local_edit = t == 1;
+        q.local_paragraph = 0;
+        q.local_count = q.local_was = 1;
+        litryn_text_layout_report warm = {0};
+        CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_OK && warm.display);
+        if (t == 0)
+        {
+            for (size_t i = 0; i < 8; ++i)
+            {
+                size_t references = 0;
+                plans[i] = litryn_paragraph_reuse_plan(store, i, &references);
+                bodies[i] = litryn_paragraph_reuse_body(store, i, &references);
+                CHECK(plans[i] && bodies[i] && references == 1);
+            }
+        }
+        else
+        {
+            CHECK(warm.splice == LITRYN_PARAGRAPH_SPLICE_TAKEN && warm.splice_count > 1);
+            for (size_t i = 1; i < warm.splice_count; ++i)
+            {
+                size_t references = 0;
+                const void *now = litryn_paragraph_reuse_plan(store, i, &references);
+                CHECK(now && now != plans[i] && references == 1);
+                CHECK(litryn_paragraph_reuse_body(store, i, &references) == bodies[i] &&
+                      references == 1);
+                ++moved;
+            }
+        }
+        q.reuse = NULL;
+        q.local_edit = false;
+        litryn_text_layout_report cold = {0};
+        CHECK(litryn_text_layout(test_allocator_make(&a), &q, &cold) == LITRYN_OK && cold.display);
+        bool equal = false;
+        CHECK(litryn_text_display_equal(warm.display, cold.display, &equal) == LITRYN_OK && equal);
+        litryn_text_display_destroy(warm.display);
+        litryn_text_display_destroy(cold.display);
+        litryn_document_destroy(document.result);
+        litryn_document_report_release(&document);
+        litryn_publishing_report_destroy(&graph);
+        destroy(&f);
+    }
+    litryn_paragraph_reuse_destroy(store);
+    litryn_font_opentype_destroy(fonts);
+    CHECK(!a.live_count && !a.metadata_error && !fa.live_count && !fa.metadata_error);
+    printf("PASS moved lines: %zu paragraphs moved by a line inside their frame each hold a "
+           "placement of their own and the last plan's lines, shared, equal to a cold layout\n",
+           moved);
     return true;
 }
 #endif

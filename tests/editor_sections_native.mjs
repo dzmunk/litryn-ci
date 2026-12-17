@@ -474,7 +474,9 @@ for (const mode of ['first', 'scroll']) {
     }
 }
 // A key on the first page that brings a new last page: that page has no last picture, so it is
-// pending and blank, and the key sends what another that moves every page does, not the document.
+// pending and blank, and the key sends at most half the document. (It is not a paragraph's alone,
+// its count of pages changed, so its pages are signed and matched in order: every page taken whole
+// is made exact, where a paragraph's key leaves the pages past the view undecided.)
 {
     const row = rows.find((r) => r.name === 'varied-prose-100');
     const w = new EditorWorker(executable, [
@@ -493,7 +495,9 @@ for (const mode of ['first', 'scroll']) {
         assert.equal((await w.request(1, 1, 0, 0, Buffer.from(row.source))).status, 0);
         assert.equal((await w.request(8, 1, 1, 1)).status, 0);
         // Whole first, so that every page but a new one has a last picture.
-        const opened = states(await w.request(19, 1, 0, 1));
+        const first = await w.request(19, 1, 0, 1);
+        const opened = states(first);
+        const whole = first.sectionUnits.filter((unit) => !unit.referenced).length;
         assert(opened.every((state) => state & 1));
         w.viewport = [0, 1];
         let revision = 1,
@@ -512,8 +516,10 @@ for (const mode of ['first', 'scroll']) {
             const sent = reply.sectionUnits.filter((unit) => !unit.referenced).length;
             if (now.length > opened.length) {
                 assert.equal(now.at(-1), 4, 'the new last page is pending and blank');
-                assert(key && sent <= 2 * moved, `the key sent ${sent} units, another ${moved}`);
-                console.log(JSON.stringify({ case: 'units sent, a new last page', sent, moved }));
+                assert(key && 2 * sent <= whole, `the key sent ${sent} units of ${whole}`);
+                console.log(
+                    JSON.stringify({ case: 'units sent, a new last page', sent, moved, whole }),
+                );
                 break;
             }
             moved = Math.max(moved, sent);

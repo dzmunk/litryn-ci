@@ -52,10 +52,15 @@ typedef litryn_result (*litryn_glyph_geometry_take_fn)(void *user, size_t page,
                                                        size_t *previous_page,
                                                        const litryn_glyph_geometry_line **previous);
 
-/* Called once every page is decided (its lines placed, its reuse named), before any page's
- * clusters and glyphs are written: pages [0, *pages) are built but those it marks in `pending`
- * (page_count flags, all clear on entry), and every later one is left pending
- * (litryn_glyph_geometry_view.built_pages). */
+/* Called with a page's record and its lines: see litryn_glyph_geometry_request.took and defer. */
+typedef litryn_result (*litryn_glyph_geometry_page_fn)(void *user, size_t page,
+                                                       const litryn_glyph_geometry_page *,
+                                                       const litryn_glyph_geometry_line *);
+
+/* Called once every page is placed, before any page's reuse but take's is asked (the view names
+ * a page take named an earlier page for in `reused`) and before any page's clusters and glyphs
+ * are written: pages [0, *pages) are built but those it marks in `pending` (page_count flags, all
+ * clear on entry), and every later one is left pending (litryn_glyph_geometry_view.built_pages). */
 typedef litryn_result (*litryn_glyph_geometry_stop_fn)(void *user,
                                                        const litryn_glyph_geometry_view *decided,
                                                        size_t *pages, bool *pending);
@@ -128,6 +133,15 @@ typedef struct litryn_glyph_geometry_request
     litryn_glyph_geometry_line_reuse_fn reuse_line; /* Optional, with reuse. */
     /* Optional, with reuse, and asked only of a flow with no path or turned cell. */
     litryn_glyph_geometry_take_fn take;
+    /* Optional, with take: told in page order, where reuse would be asked, of each page take named
+     * lines for (and verify_take is clear). */
+    litryn_glyph_geometry_page_fn took;
+    /* Optional, with reuse: told in page order, where reuse would be asked, of each page left
+     * pending that take named no lines for. Its reuse is not asked then: litryn_glyph_geometry_
+     * complete asks `late` (as reuse) when it builds it, then reuse_line for each line of a page
+     * late names none for. Without defer every page's reuse is asked in order. */
+    litryn_glyph_geometry_page_fn defer;
+    litryn_glyph_geometry_reuse_fn late;
     void *reuse_user;
     /* With take: each page taken is placed too and every line compared with the one taken; a
      * difference refuses. Reuse is then asked as for a page placed. */

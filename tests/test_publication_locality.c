@@ -1,6 +1,7 @@
 /* What one local edit costs while unrelated stories grow, in work a test can assert. */
 #include "editor_session.h"
 #include "native_publication.h"
+#include "paragraph_optimizer.h"
 #include "test.h"
 #include "test_live_native.h"
 #include "test_output_whole.h"
@@ -167,6 +168,10 @@ static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t rete
     const char *numbered = getenv("LITRYN_PROFILE_AT");
     numbered = file && numbered && strstr(numbered, "%d") ? numbered : NULL;
     const char *from = getenv("LITRYN_PROFILE_FROM");
+    /* LITRYN_PROFILE_STEP: how far the number counts up each edit, 1 by default (2 joins a fresh
+     * pair of paragraphs each Backspace, where 1 joins every next one into the same). */
+    const char *stepping = getenv("LITRYN_PROFILE_STEP");
+    const size_t step = stepping ? (size_t)atoi(stepping) : 1;
     /* LITRYN_PROFILE_DELETE: the UTF-16 units before the place each edit deletes (a Backspace
      * joining two paragraphs deletes the blank line between them). */
     const char *removed = getenv("LITRYN_PROFILE_DELETE");
@@ -216,7 +221,7 @@ static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t rete
             const char *mark = strstr(numbered, "%d");
             char name[256];
             snprintf(name, sizeof(name), "%.*s%zu%s", (int)(mark - numbered), numbered,
-                     (from ? (size_t)atoi(from) : 0) + e, mark + 2);
+                     (from ? (size_t)atoi(from) : 0) + step * e, mark + 2);
             at = profile_position(s, name, &byte);
             CHECK(at != SIZE_MAX && at >= deleted);
             byte = units_before(litryn_editor_session_bytes(s, &(size_t){0}), byte, deleted);
@@ -1683,6 +1688,21 @@ static bool page_paint(const litryn_vector *whole, size_t p, const unsigned char
     return page_paint_from(whole, &from, p, at, n);
 }
 
+/* The pages a whole sections output holds. */
+static size_t sections_pages(const litryn_vector *whole)
+{
+    size_t pages = 0;
+    for (const char *at = (const char *)whole->data;; ++pages)
+    {
+        char tag[48];
+        snprintf(tag, sizeof(tag), "<section data-page=\"%zu\"", pages);
+        if (!(at = find(whole, at, tag)))
+        {
+            return pages;
+        }
+    }
+}
+
 /* Each page's state word in a whole sections output's page table (PUBLISHING "Update
  * transport"): 1 exact, 0 pending, 4 pending and blank. */
 static bool page_states(const litryn_vector *whole, size_t pages, unsigned char *states)
@@ -1755,12 +1775,13 @@ static bool pending_pages_keep_their_paint(void)
     }
     CHECK(pages >= 5);
     const size_t exact = 2;
-    /* Each edit lengthens or shortens the first page, so every later page changes; a shortening
-     * one brings the text back to the last whole capture's, which it reads, so every page is
-     * taken whole from it and none is left pending. */
+    /* Each edit lengthens or shortens the first page, so every later page changes. A page past
+     * the stop is decided only by its counts and box against the last capture's page at its
+     * index, which every one of them differs from, so it stays pending, signed by nothing, even
+     * where a shortening edit brings the text back to an earlier capture's. */
     for (size_t e = 0; e < 5; ++e)
     {
-        const bool whole_again = e == 4 || e % 2;
+        const bool whole_again = e == 4;
         t[1].native.exact_pages = e < 4 ? exact : 0;
         litryn_vector whole[2] = {0};
         for (size_t i = 0; i < 2; ++i)
@@ -6020,6 +6041,186 @@ static bool edit_taken(session *t, const char *from, const char *to, const char 
     return true;
 }
 
+/* An edit equal to cold in each of three sessions (edit_all) whose layout the composer took from
+ * the last one's plans (LITRYN_PARAGRAPH_SPLICE_TAKEN) in the reusing and the verifying session. */
+static bool edit_placed(session *t, const char *from, const char *to, const char *name)
+{
+    CHECK(edit_all(t, 3, from, to, name));
+    for (size_t i = 0; i < 2; ++i)
+    {
+        size_t counts[19] = {0};
+        CHECK(reuse_tuple(t[i].s, "paragraphEdits", counts, 19) == 19);
+        if (counts[8 + LITRYN_PARAGRAPH_SPLICE_TAKEN] != 1)
+            fprintf(stderr, "%s: composer splices %zu %zu %zu %zu %zu in session %zu\n", name,
+                    counts[8], counts[9], counts[10], counts[11], counts[12], i);
+        CHECK(counts[8 + LITRYN_PARAGRAPH_SPLICE_TAKEN] == 1);
+    }
+    return true;
+}
+
+/* One edit to the three sessions of pages_past_the_view (or none, to publish the same revision
+ * again), the stopping ones exact on the window [from, end): their page states, alike, and each
+ * exact page painted as the whole session paints it. */
+static bool viewed_edit(session t[3], const char *from, const char *to, size_t window_from,
+                        size_t window_end, unsigned char *states, size_t *pages)
+{
+    litryn_vector whole[3] = {0};
+    for (size_t i = 0; i < 3; ++i)
+    {
+        if (from)
+        {
+            const size_t at = offset_of(t[i].s, from);
+            CHECK(at != SIZE_MAX);
+            const litryn_editor_source_change change = {at, at + strlen(from), to, strlen(to)};
+            litryn_editor_command command = {.sequence = ++t[i].sequence,
+                                             .revision = t[i].report.revision,
+                                             .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                             .changes = &change,
+                                             .count = 1};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(t[i].s, &command, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+        }
+        t[i].native.exact_set = i != 0;
+        t[i].native.exact_from = i ? window_from : 0;
+        t[i].native.exact_pages = i ? window_end : 0;
+        CHECK(litryn_editor_session_prepare(t[i].s, &t[i].report) == LITRYN_OK &&
+              t[i].report.phase == LITRYN_LIVE_READY && t[i].report.status == LITRYN_OK);
+        litryn_live_snapshot snap;
+        CHECK(litryn_editor_session_snapshot(t[i].s, &snap) == LITRYN_OK &&
+              snapshot_whole(&snap, &whole[i]));
+    }
+    *pages = sections_pages(&whole[0]);
+    unsigned char other[64];
+    CHECK(*pages && *pages <= 64 && sections_pages(&whole[1]) == *pages &&
+          sections_pages(&whole[2]) == *pages && page_states(&whole[1], *pages, states) &&
+          page_states(&whole[2], *pages, other) && !memcmp(states, other, *pages));
+    const char *at[3] = {0};
+    for (size_t p = 0; p < *pages; ++p)
+    {
+        const unsigned char *paint[3];
+        size_t n[3];
+        for (size_t i = 0; i < 3; ++i)
+        {
+            CHECK(page_paint_from(&whole[i], &at[i], p, &paint[i], &n[i]));
+        }
+        CHECK(states[p] != 1 ||
+              (n[0] == n[1] && n[0] == n[2] && !memcmp(paint[0], paint[1], n[0]) &&
+               !memcmp(paint[0], paint[2], n[0])));
+    }
+    for (size_t i = 0; i < 3; ++i)
+    {
+        litryn_vector_destroy(&whole[i]);
+    }
+    return true;
+}
+
+/* Pages past the view (PUBLISHING "Pending pages"): a whole session, and a verifying and a reusing
+ * one shown the first page alone. A split near the start moves every later line, so every page
+ * past the edit's changes and stays pending to the end, undecided; a new last page among them; the
+ * first page still reads the page count and the last heading's page past the view as the whole
+ * session does. A letter far past the view makes exact its own page alone. The last page, shown
+ * later with no edit, is exact and paints as the whole session's; made whole again, each session
+ * equals a cold one. */
+/* pages_past_the_view on one text of short paragraphs, "P0. Short." on, between `head` and `tail`.
+ * The first edit adds lines enough for a page more, or with `undecided` (and two paragraphs fewer)
+ * two lines that the last page has room for, whose pages past the view are then left undecided and
+ * unsigned (pageReuse's ninth count). */
+static bool past_the_view_of(const char *head, const char *tail, bool undecided)
+{
+    static char text[16 * 1024];
+    size_t n = (size_t)snprintf(text, sizeof(text), "%s", head);
+    for (int p = 0; p < (undecided ? 38 : 40); ++p)
+    {
+        n += (size_t)snprintf(text + n, sizeof(text) - n, "P%d. Short.\n\n", p);
+    }
+    n += (size_t)snprintf(text + n, sizeof(text) - n, "%sLast.}\n", tail);
+    CHECK(n < sizeof(text));
+    session t[3];
+    for (size_t i = 0; i < 3; ++i)
+    {
+        t[i] = (session){0};
+        t[i].native = session_native;
+        t[i].native.reuse_plans = true;
+        t[i].native.update_sections = true;
+        t[i].native.publication_reuse =
+            i == 1 ? LITRYN_PUBLICATION_REUSE_VERIFY : LITRYN_PUBLICATION_REUSE_ON;
+        t[i].native.retention_allocator = litryn_allocator_system();
+        t[i].policy = session_policy();
+        t[i].policy.native = &t[i].native;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t[i].memory), 8,
+                                                      &t[i].policy, text, n, NULL, 0, NULL,
+                                                      &t[i].s) == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(t[i].s, &t[i].report) == LITRYN_OK &&
+              t[i].report.phase == LITRYN_LIVE_READY && t[i].report.status == LITRYN_OK);
+    }
+    unsigned char states[64];
+    size_t pages = 0, was = 0;
+    CHECK(viewed_edit(t, NULL, NULL, 0, 1, states, &was));
+    CHECK(viewed_edit(t, "P1. ",
+                      undecided ? "P1.\n\nA.\n\n"
+                                : "P1.\n\nA.\n\nB.\n\nC.\n\nD.\n\nE.\n\nF.\n\nG.\n\nH.\n\nI.\n\n",
+                      0, 1, states, &pages));
+    /* The view's page and the edit's, then every later page pending to the end: the last one as it
+     * was painted, or a new one, blank. */
+    size_t first = 0;
+    while (first < pages && states[first] == 1)
+    {
+        ++first;
+    }
+    CHECK((undecided ? pages == was : pages > was) && first && first + 3 < pages &&
+          states[pages - 1] == (undecided ? 0 : 4));
+    for (size_t p = first; p < pages; ++p)
+    {
+        CHECK(states[p] != 1);
+    }
+    for (size_t i = 1; i < 3; ++i)
+    {
+        size_t reuse[9] = {0};
+        CHECK(reuse_tuple(t[i].s, "pageReuse", reuse, 9) == 9 && (reuse[8] != 0) == undecided);
+    }
+    CHECK(equals_cold(t[0].s, &t[0].report));
+    CHECK(viewed_edit(t, "P30. ", "P30. Z", 0, 1, states, &pages));
+    /* The view's page and the edit's (with the one after it, which its source reaches) alone. */
+    size_t edited = 1;
+    while (edited < pages && states[edited] != 1)
+    {
+        ++edited;
+    }
+    CHECK(states[0] == 1 && edited > 3 && edited < pages);
+    for (size_t p = edited + 2; p < pages; ++p)
+    {
+        CHECK(states[p] != 1);
+    }
+    CHECK(viewed_edit(t, NULL, NULL, pages - 1, pages, states, &pages));
+    CHECK(states[pages - 1] == 1);
+    for (size_t i = 0; i < 3; ++i)
+    {
+        t[i].native.exact_set = false;
+        t[i].native.exact_from = t[i].native.exact_pages = 0;
+        CHECK(litryn_editor_session_prepare(t[i].s, &t[i].report) == LITRYN_OK &&
+              t[i].report.phase == LITRYN_LIVE_READY && t[i].report.status == LITRYN_OK);
+        CHECK(equals_cold(t[i].s, &t[i].report));
+    }
+    CHECK(close_three(t));
+    return true;
+}
+
+/* Pages past the view (PUBLISHING "Pending pages"): a split far from the end moves every later
+ * page, and they stay pending to the end; the page count and numbers read past the view are exact
+ * on the pages shown, and the last page, shown later, paints as the whole session's; each session
+ * equals cold. With its page numbers and a reference to its heading read in the text itself, an
+ * edit is not one paragraph's alone and every page is signed; with them in a footer alone, it is,
+ * and the pages past the view are left undecided. */
+static bool pages_past_the_view(void)
+{
+    return past_the_view_of("\\paginate(s,width:3in,height:2.2in,margin:0.25in){"
+                            "Page \\page-number of \\page-count; the end on page "
+                            "\\ref(end, show: page).\n\n",
+                            "\\heading(end, level: 1){End}\n\n", false) &&
+           past_the_view_of("\\paginate(s,width:3in,height:2.2in,margin:0.25in){", "", true);
+}
+
 /* Each kind of input a chunk of the realization declares, changed in turn: its own node (a letter
  * in plain text, in a paragraph holding a note's mark, in the note's body, in a list item, a
  * heading, a span), the numbers its generated text reads (a note's mark added before others and
@@ -6117,9 +6318,43 @@ static bool declared_inputs_equal_cold(void)
                      "\\heading(early, level: 1){Early}\n\n\\heading(intro, level: 1)",
                      "a heading added before a reference's target", 2, 2));
     CHECK(close_three(t));
+    /* Paragraphs of one, three and five lines on short pages: an edit that adds or removes a line
+     * moves every later line, and the layout places the paragraphs after it from their plans only
+     * until placing carries the cursor the last layout's did, taking the rest as they stood, or to
+     * the end where no page absorbs the change. */
+    static const char *const lengths[] = {"Short.",
+                                          "This one has words enough to wrap across three lines "
+                                          "of a narrow page and then stop.",
+                                          "This one is longer still: its words wrap across five "
+                                          "lines of the narrow page, a sentence after another, "
+                                          "until at last it comes to its end."};
+    n = (size_t)snprintf(text, sizeof(text), "\\paginate(s,width:3in,height:2.2in,margin:0.25in){");
+    for (int p = 0; p < 30; ++p)
+    {
+        n += (size_t)snprintf(text + n, sizeof(text) - n, "P%d. %s%s\n\n", p,
+                              lengths[(p * 7 + p / 3) % 3],
+                              p == 17 ? "\\footnote{A note long enough to need two lines of the "
+                                        "foot of its page.}"
+                                      : "");
+    }
+    n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
+    CHECK(open_three(t, text, n, true));
+    CHECK(edit_placed(t, "P4. ", "P4.\n\nSplit ", "a split adding a line, later pages moved"));
+    CHECK(edit_placed(t, "P4.\n\nSplit ", "P4. Split ", "a join removing a line"));
+    CHECK(edit_placed(t, "P9. ", "P9. Longer and longer, a line longer than it was: ",
+                      "a paragraph growing a line"));
+    CHECK(edit_placed(t, "P16. ", "P16.\n\nSplit ", "a split before a note's mark"));
+    CHECK(edit_placed(t, "P18. ", "P18.\n\nSplit ", "a split after it, its note pending"));
+    CHECK(edit_placed(t, "P16.\n\nSplit ", "P16. Split ", "a join before the mark"));
+    CHECK(edit_placed(t, "P25. ", "P25.\n\nSplit ", "a split near the end"));
+    CHECK(close_three(t));
+    CHECK(pages_past_the_view());
     puts("PASS each input a realization's chunk declares, changed in turn, equals cold; a letter "
          "in text, a span, a list item, a heading, a mark's paragraph, a note, a table's cell or "
-         "a reference's paragraph is taken");
+         "a reference's paragraph is taken; a split or join that moves later lines is placed from "
+         "the paragraphs' plans; pages past the view stay pending to the end, undecided "
+         "under a paragraph's proof, the count and numbers read past it exact, and a page shown "
+         "later paints as the whole one's");
     return true;
 }
 
@@ -6958,20 +7193,6 @@ static bool stopping_edit(session t[2], size_t exact, const char *from, const ch
                           litryn_vector whole[2])
 {
     return stopping_change(t, exact, from, 0, strlen(from), to, whole);
-}
-
-static size_t sections_pages(const litryn_vector *whole)
-{
-    size_t pages = 0;
-    for (const char *at = (const char *)whole->data;; ++pages)
-    {
-        char tag[48];
-        snprintf(tag, sizeof(tag), "<section data-page=\"%zu\"", pages);
-        if (!(at = find(whole, at, tag)))
-        {
-            return pages;
-        }
-    }
 }
 
 /* The stopping session's first pending page (its page count when none is), its exact pages equal

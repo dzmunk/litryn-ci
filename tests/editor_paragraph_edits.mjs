@@ -41,21 +41,22 @@ await compare(
         { from: early, to: early, text: '\n\n' },
     ],
     ['taken', 'taken', 'taken', 'taken', 'taken', 'lines'],
-    ['taken', 'taken', 'taken', 'taken', 'taken', 'placement'],
+    ['taken', 'taken', 'taken', 'taken', 'taken', 'taken'],
     [
         'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,faces,graph',
-        'targets,pages,semantics,faces,graph',
+        'targets,pages,display,semantics,faces,graph',
     ],
 );
 // With no space between paragraphs, a paragraph split where the two parts' lines are the one
 // paragraph's keeps every line where it stood: the split replaces one paragraph by two and the
 // join two by one, each taken as a range of paragraphs replaced, every later paragraph at its
 // index moved by one; a letter typed into the new paragraph is taken as its own. A split whose
-// first part ends a line early adds a line, and the full build takes it.
+// first part ends a line early adds a line: the composition places the later paragraphs from their
+// plans, and the display takes their lines, moved.
 const unspaced = Buffer.from(
     prose
         .toString()
@@ -79,18 +80,19 @@ await compare(
         { from: added, to: added + 1, text: '\n\n' },
     ],
     ['taken', 'taken', 'taken', 'taken', 'lines'],
-    ['taken', 'taken', 'taken', 'taken', 'placement'],
+    ['taken', 'taken', 'taken', 'taken', 'taken'],
     [
         'targets,pages,display,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,display,semantics,faces,graph',
-        'targets,pages,semantics,faces,graph',
+        'targets,pages,display,semantics,faces,graph',
     ],
 );
 // A paragraph break moves the later lines by the space between paragraphs; a long insertion its
-// paragraph's lines, though
-// its realization and evaluated view still take the last ones but for that paragraph. Each keeps
+// paragraph's lines: the composition places the later paragraphs from their plans and the display
+// takes their lines, moved, and the realization and evaluated view still take the last ones but for
+// that paragraph. Each keeps
 // the face selection, as does an accented letter Tinos holds; a letter typed after it does not,
 // since a character across its edge could have changed (only an ASCII byte before an edit, and the
 // start of a character after it, keep the release fallback's marks).
@@ -109,10 +111,10 @@ await compare(
         { from: middle + 1, to: middle + 1, text: 'x' },
     ],
     ['lines', 'lines', 'taken', 'taken'],
-    ['placement', 'placement', 'taken', 'taken'],
+    ['taken', 'taken', 'taken', 'taken'],
     [
-        'targets,pages,semantics,faces,graph',
-        'targets,pages,realization,view,semantics,faces,graph',
+        'targets,pages,display,semantics,faces,graph',
+        'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,graph',
     ],
@@ -139,13 +141,13 @@ await compare(
         { from: last, to: last + whole.length + 2, text: '' },
     ],
     ['lines', 'lines', 'contexts', 'contexts', 'lines', 'lines'],
-    ['taken', 'placement', 'none', 'none', 'placement', 'taken'],
+    ['taken', 'taken', 'none', 'none', 'taken', 'taken'],
     [
         'targets,pages,display,semantics,faces,graph',
-        'targets,pages,semantics,faces,graph',
+        'targets,pages,display,semantics,faces,graph',
         'faces,graph',
         'faces,graph',
-        'targets,pages,semantics,faces,graph',
+        'targets,pages,display,semantics,faces,graph',
         'targets,pages,display,semantics,faces,graph',
     ],
 );
