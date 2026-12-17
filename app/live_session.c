@@ -791,11 +791,22 @@ litryn_result litryn_live_story_current(litryn_live_session *s, size_t story)
     }
     litryn_publishing_report graph = {0};
     litryn_result r = litryn_live_graph_build(s, (litryn_source_id){11103}, &graph);
+    litryn_publishing_view view = {0};
     if (r == LITRYN_OK)
     {
-        r = graph.outcome == LITRYN_PUBLISHING_READY
-                ? litryn_native_publication_story_current(s->good.complete, graph.result, story)
-                : LITRYN_ERROR_INVALID_ARGUMENT;
+        r = graph.outcome == LITRYN_PUBLISHING_READY ? litryn_publishing_get(graph.result, &view)
+                                                     : LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (r == LITRYN_OK)
+    {
+        /* The story's plan store now: one the publication was made with may since have been
+         * released (a take whose graph lacked the story, or other fonts). */
+        litryn_paragraph_reuse *reuse =
+            story < view.story_count
+                ? litryn_plan_stores_find(&s->plans, view.stories[story].id,
+                                          litryn_native_publication_fonts(s->good.complete))
+                : NULL;
+        r = litryn_native_publication_story_current(s->good.complete, graph.result, story, reuse);
     }
     litryn_publishing_report_destroy(&graph);
     return s->limited ? LITRYN_ERROR_LIMIT : r;
@@ -2052,8 +2063,8 @@ static size_t transition_end(const litryn_text_transition *t)
 static void state_local_edit(litryn_document_local_edit *local, const litryn_text_transition *t,
                              const litryn_authored_update_measurement *work)
 {
-    const bool one = work->body_spliced && work->full_lower_calls == 0 && work->body_count == 1 &&
-                     work->body_made == 1;
+    const bool one = work->body_spliced && work->body_paired && work->full_lower_calls == 0 &&
+                     work->body_count == 1 && work->body_made == 1;
     if (!local->stated || local->revision != t->old_revision || !one || !t->count ||
         (local->edited &&
          (local->root_child != work->body_story || local->item != work->body_first)))

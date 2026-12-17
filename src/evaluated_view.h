@@ -39,10 +39,10 @@ typedef struct litryn_evaluated_request
     const litryn_source *story_source;
     const litryn_authored_result *story_authored;
     const litryn_authored_handle *story_content;
-    /* Optional, borrowed during creation: the view whose realization the realization took but for
-     * one paragraph (litryn_content_realization_spliced). The view then takes that view's records
-     * but for the paragraph's and checks the paragraph's alone (PUBLISHING "The
-     * paragraph-local edit"); when they are not the records it took, it makes them all. */
+    /* Optional, borrowed during creation: the view whose realization the driver made the
+     * realization from (litryn_content_realization_driven). The view then takes that view's
+     * records but for the chunks made again and checks theirs alone (PUBLISHING "Realization by
+     * chunk"); when they are not the records it took, it makes them all. */
     const litryn_evaluated_view *last;
 } litryn_evaluated_request;
 
@@ -176,7 +176,9 @@ typedef struct litryn_evaluated_report
     litryn_evaluated_outcome outcome;
     litryn_evaluated_view *view;
     litryn_evaluated_work work;
-    bool spliced; /* Its records taken from the request's last view but for one paragraph's. */
+    /* Its records taken from the request's last view but for the chunks its realization made
+     * again. */
+    bool taken;
 } litryn_evaluated_report;
 
 /* Borrow everything only during creation. Own all exported records/bytes afterward, items and
@@ -190,15 +192,18 @@ litryn_result litryn_evaluated_create(litryn_allocator allocator,
 void litryn_evaluated_destroy(litryn_evaluated_view *view);
 litryn_result litryn_evaluated_get(const litryn_evaluated_view *view,
                                    litryn_evaluated_snapshot *out);
-/* The realization a view was made from, as the view holds it: what a later realization of the
- * same story may take (litryn_content_realize_splice). Borrowed from the view. */
+/* The realization a view was made from, as the view holds it: what the driver makes a later
+ * realization of the same story from (litryn_content_realize_driven). Borrowed from the view. */
 litryn_result litryn_evaluated_realized(const litryn_evaluated_view *view,
                                         litryn_content_realized *out);
-/* Whether `view` took `last`'s records but for one paragraph (litryn_evaluated_request.last), and
- * which: every other chunk is the one `last` held at its index, those past the paragraph moved by
- * its differences, and the contexts and occurrences are `last`'s. */
+/* Whether `view` took `last`'s records but for the chunks it made again
+ * (litryn_evaluated_request.last), and which, ascending: those its realization made again and
+ * those whose sources stand on both sides of the edit. Every other chunk is the one `last` held
+ * at its index, at the bases the realization derived, and the contexts and occurrences are
+ * `last`'s. Borrowed from the view. */
 bool litryn_evaluated_taken_from(const litryn_evaluated_view *view,
-                                 const litryn_evaluated_view *last, size_t *paragraph);
+                                 const litryn_evaluated_view *last, const size_t **made,
+                                 size_t *count);
 /* Whether two views hold the same records, contexts, occurrences, bases and charged work: the
  * oracle for a view that took the last one's (litryn_evaluated_request.last). */
 bool litryn_evaluated_equal(const litryn_evaluated_view *a, const litryn_evaluated_view *b);

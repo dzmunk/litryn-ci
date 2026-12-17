@@ -623,42 +623,68 @@ static bool plan_reuse_amounts(void)
     return true;
 }
 
-/* An allocator that gives the block freed last to the next request of its size and alignment, as
- * a system allocator may: a store made after another is destroyed then has the destroyed one's
- * address, the store's own block being the last its destroy frees. */
+/* An allocator that gives a freed block back to the next request of its size and alignment, the
+ * one freed last first, as a system allocator's size classes may: a store made after another is
+ * destroyed then has the destroyed one's address. It holds the last RECYCLED blocks freed. */
+enum
+{
+    RECYCLED = 64
+};
+
+typedef struct freed_block
+{
+    void *memory;
+    size_t size, alignment;
+} freed_block;
+
 typedef struct recycler
 {
     litryn_allocator under;
-    void *held;
-    size_t size, alignment;
+    freed_block held[RECYCLED];
+    size_t count;
 } recycler;
 
 static void *recycle_allocate(void *user, size_t size, size_t alignment)
 {
     recycler *r = user;
-    if (r->held && r->size == size && r->alignment == alignment)
+    for (size_t i = r->count; i-- > 0;)
     {
-        void *block = r->held;
-        r->held = NULL;
-        return block;
+        if (r->held[i].size == size && r->held[i].alignment == alignment)
+        {
+            void *block = r->held[i].memory;
+            memmove(&r->held[i], &r->held[i + 1], (r->count - i - 1) * sizeof(freed_block));
+            --r->count;
+            return block;
+        }
     }
     return r->under.allocate(r->under.user, size, alignment);
 }
 
 static void recycle_release(recycler *r)
 {
-    if (r->held)
+    for (size_t i = 0; i < r->count; ++i)
     {
-        r->under.deallocate(r->under.user, r->held, r->size, r->alignment);
-        r->held = NULL;
+        r->under.deallocate(r->under.user, r->held[i].memory, r->held[i].size,
+                            r->held[i].alignment);
     }
+    r->count = 0;
 }
 
 static void recycle_deallocate(void *user, void *memory, size_t size, size_t alignment)
 {
     recycler *r = user;
-    recycle_release(r);
-    *r = (recycler){.under = r->under, .held = memory, .size = size, .alignment = alignment};
+    if (!memory)
+    {
+        return;
+    }
+    if (r->count == RECYCLED)
+    {
+        r->under.deallocate(r->under.user, r->held[0].memory, r->held[0].size,
+                            r->held[0].alignment);
+        memmove(&r->held[0], &r->held[1], (RECYCLED - 1) * sizeof(freed_block));
+        --r->count;
+    }
+    r->held[r->count++] = (freed_block){memory, size, alignment};
 }
 
 /* A stopped layout's continuation reads the shaping and lines its plan store keeps. Once that

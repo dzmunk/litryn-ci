@@ -33,18 +33,19 @@ struct litryn_evaluated_view
     occurrence_block *occurrences;
     size_t occurrence_count, depth; /* Its occurrences, and the deepest one's depth. */
     size_t context_bytes;           /* What its contexts' text values were charged. */
-    /* The view it took its records from but for paragraph `spliced` (SIZE_MAX: none), by that
-     * view's identity and story (litryn_evaluated_taken_from). */
-    size_t spliced;
-    litryn_evaluated_identity spliced_from;
-    litryn_authored_handle spliced_story;
-    litryn_vector components, calls, fields, definitions, forwards;
+    /* With `taken`, the view it took its records from but for the chunks its realization made
+     * again (`made`, their indices), by that view's identity and story
+     * (litryn_evaluated_taken_from). */
+    bool taken;
+    litryn_evaluated_identity taken_from;
+    litryn_authored_handle taken_story;
+    litryn_vector components, calls, fields, definitions, forwards, made;
     /* The itemization's chunks (the first `held` held), its suppliers, and each chunk's bases. */
     litryn_vector places, suppliers, bases;
     size_t held, item_count, mapping_count;
-    bool plain;    /* Its realization's (litryn_content_realization_plain). */
-    bool takeable; /* Its realization's (litryn_content_realization_takeable), with: */
-    size_t text_paragraphs;
+    /* Its realization's chunks as the driver walks them (litryn_content_realization_chunks),
+     * held. */
+    const litryn_driver_sequence *chunks;
 };
 
 #define TRY(expression) \
@@ -820,8 +821,8 @@ static litryn_result build(litryn_evaluated_view *v, const litryn_evaluated_requ
     }
     litryn_typography_store_hold(store);
     v->store = store;
-    v->plain = litryn_content_realization_plain(r->realization);
-    v->takeable = litryn_content_realization_takeable(r->realization, &v->text_paragraphs);
+    v->chunks = litryn_content_realization_chunks(r->realization);
+    litryn_driver_sequence_hold(v->chunks);
     TRY(calls(v, r));
     TRY(occurrences(v, r->realization, text.chunk_allocator));
     TRY(records(v, &text, contexts));
@@ -904,27 +905,24 @@ static litryn_u64 base_moved(const litryn_edit_map *map, litryn_u64 base)
                : (litryn_u64)now;
 }
 
-/* A view taking the last one's records but for the paragraph its realization made anew
- * (litryn_content_realization_spliced). That paragraph's chunk, record and bytes are checked as
- * build checks them. Every other chunk must be the one the last view held at its index, in its
- * place there moved past the paragraph by the paragraph's differences: its records, suppliers
- * and bases are then the last view's, those past the paragraph moved, which the realization took
- * them from. The occurrences are the last view's, held; the contexts its store. Charged as build
- * charges. *taken false, the view unchanged, when the realization or the last view is not one it
- * takes, and build decides. */
-static litryn_result splice(litryn_evaluated_view *v, const litryn_evaluated_request *r,
+/* A view taking the last one's records but for the chunks its realization made again
+ * (litryn_content_realization_driven). Each made chunk, its paragraph's record and bytes are
+ * checked as build checks them. Every other chunk must be the one the last view held at its
+ * index: its records, suppliers and bases are then the last view's at the bases the realization
+ * derived, its source bases moved past the edit. The occurrences are the last view's, held; the
+ * contexts its store. Charged as build charges. *taken false, the view unchanged, when the
+ * realization or the last view is not one it takes, and build decides. */
+static litryn_result driven(litryn_evaluated_view *v, const litryn_evaluated_request *r,
                             bool *taken)
 {
     *taken = false;
     const litryn_evaluated_view *l = r->last;
-    size_t p = 0;
+    const size_t *made = NULL;
+    size_t m = 0;
     litryn_edit_map map = {0};
-    size_t text_paragraphs = 0;
-    if (!l || !l->takeable ||
-        !litryn_content_realization_takeable(r->realization, &text_paragraphs) ||
-        text_paragraphs != l->text_paragraphs ||
-        l->plain != litryn_content_realization_plain(r->realization) ||
-        !litryn_content_realization_spliced(r->realization, &p, &map) || r->call_count ||
+    const litryn_driver_sequence *sequence = litryn_content_realization_chunks(r->realization);
+    if (!l || !sequence || !l->chunks ||
+        !litryn_content_realization_driven(r->realization, &made, &m, &map) || r->call_count ||
         l->calls.length || l->components.length || l->forwards.length || l->bytes.length ||
         !l->occurrences || !l->occurrences->shared || l->depth > v->limits.depth ||
         litryn_content_realization_occurrence_count(r->realization) != l->occurrence_count)
@@ -937,82 +935,66 @@ static litryn_result splice(litryn_evaluated_view *v, const litryn_evaluated_req
     const size_t n = l->places.length;
     if (!same_source(&text, r) || store != l->store || text.chunk_count != n ||
         l->paragraphs.length + 1 != n || text.paragraph_count + 1 != n ||
-        p >= text.paragraph_count || text.boundary_count != l->boundaries.length)
+        text.boundary_count != l->boundaries.length || m > text.paragraph_count)
     {
         return LITRYN_OK;
     }
     const litryn_text_chunk_place *was = l->places.data;
-    const litryn_text_chunk *made = text.chunks[p].chunk;
-    const litryn_text_chunk *old = was[p].chunk;
-    if (!made)
-    {
-        return LITRYN_OK;
-    }
-    /* The paragraph's differences, as the realization moved the records past it. */
-    const size_t logical = made->byte_count - old->byte_count;
-    const size_t items = made->item_count - old->item_count;
-    const size_t mappings = made->mapping_count - old->mapping_count;
-    const size_t suppliers = made->supplier_count - old->supplier_count;
-    if (text.supplier_count != l->suppliers.length + suppliers)
-    {
-        return LITRYN_OK;
-    }
-    for (size_t i = 0; i < n; ++i)
-    {
-        const litryn_text_chunk_place a = text.chunks[i];
-        const litryn_text_chunk_place b = was[i];
-        const bool past = i > p;
-        if ((i != p && a.chunk != b.chunk) || a.logical != b.logical + (past ? logical : 0) ||
-            a.item != b.item + (past ? items : 0) ||
-            a.mapping != b.mapping + (past ? mappings : 0) ||
-            a.supplier != b.supplier + (past ? suppliers : 0))
-        {
-            return LITRYN_OK;
-        }
-        if (past && chunk_side(l, &b, &map) == LITRYN_EDIT_INSIDE)
-        {
-            return LITRYN_OK;
-        }
-    }
-    const litryn_text_paragraph *now = &text.paragraphs[p];
-    const litryn_text_paragraph *then = &((const litryn_text_paragraph *)l->paragraphs.data)[p];
-    const size_t start = then->logical_start;
-    const size_t end = start + then->logical_length;
-    const unsigned char *bytes = l->text.data;
     size_t contexts = 0;
     (void)litryn_typography_store_contexts(store, &contexts);
-    if (text.utf8_length != l->text.length + logical || text.item_count != l->item_count + items ||
-        text.mapping_count != l->mapping_count + mappings ||
-        text.supplier_count != l->suppliers.length + suppliers || now->logical_start != start ||
-        now->logical_length != then->logical_length + logical ||
-        now->first_item != then->first_item || now->item_count != then->item_count + items ||
-        now->first_mapping != then->first_mapping ||
-        now->mapping_count != then->mapping_count + mappings ||
-        now->kind != LITRYN_TEXT_PARAGRAPH_TEXT || !paragraph(l, &text, now, contexts) ||
-        /* The bytes around the paragraph's end where its scalars did. */
-        (start < l->text.length && (bytes[start] & 0xC0) == 0x80) ||
-        (end < l->text.length && (bytes[end] & 0xC0) == 0x80) ||
-        !utf8(text.utf8 + start, now->logical_length))
+    /* Every chunk the last view's at its index but those the realization made again and those
+     * whose sources stand on both sides of the edit (a paragraph around a note's body), which it
+     * makes again; none of a taken one's origins the edit's. */
+    size_t made_mappings = 0;
+    size_t made_items = 0;
+    for (size_t i = 0, j = 0; i < n; ++i)
     {
-        return LITRYN_OK;
+        const bool realized = j < m && made[j] == i;
+        if (realized && j && made[j - 1] >= i)
+        {
+            return LITRYN_OK;
+        }
+        j += realized;
+        if (!realized && text.chunks[i].chunk != was[i].chunk)
+        {
+            return LITRYN_OK;
+        }
+        if (!realized && chunk_side(l, &was[i], &map) != LITRYN_EDIT_INSIDE)
+        {
+            continue;
+        }
+        const litryn_text_paragraph *now = &text.paragraphs[i];
+        const size_t start = i < text.paragraph_count ? now->logical_start : 0;
+        const size_t end = start + (i < text.paragraph_count ? now->logical_length : 0);
+        if (i >= text.paragraph_count || !text.chunks[i].chunk ||
+            now->kind != LITRYN_TEXT_PARAGRAPH_TEXT || !paragraph(l, &text, now, contexts) ||
+            /* Its bytes whole scalars, the bytes around it beginning theirs. */
+            (start < text.utf8_length && (text.utf8[start] & 0xC0) == 0x80) ||
+            (end < text.utf8_length && (text.utf8[end] & 0xC0) == 0x80) ||
+            !utf8(text.utf8 + start, now->logical_length))
+        {
+            v->made.length = 0;
+            return LITRYN_OK;
+        }
+        made_mappings += text.chunks[i].chunk->mapping_count;
+        made_items += text.chunks[i].chunk->item_count;
+        TRY(litryn_vector_append(&v->made, &i, 1));
     }
     /* Charged as build charges: the text and contexts' bytes; contexts, occurrences, items,
-     * mappings, paragraphs and boundaries as records; each as a visit, the paragraph's chunk's
-     * records by its check. */
+     * mappings, paragraphs and boundaries as records; each as a visit, the made chunks' records by
+     * their checks. */
     const size_t bytes_charged[] = {text.utf8_length, l->context_bytes};
     const size_t records_charged[] = {contexts,        l->occurrence_count,  text.mapping_count,
                                       text.item_count, text.paragraph_count, text.boundary_count};
     const size_t visits_charged[] = {contexts,
                                      l->occurrence_count,
-                                     text.mapping_count - made->mapping_count,
-                                     text.item_count - made->item_count,
+                                     text.mapping_count - made_mappings,
+                                     text.item_count - made_items,
                                      text.paragraph_count,
                                      text.boundary_count};
     TRY(charge_all(&v->work.bytes, v->limits.bytes, bytes_charged, 2));
     TRY(charge_all(&v->work.records, v->limits.records, records_charged, 6));
     TRY(charge_all(&v->work.visits, v->limits.visits, visits_charged, 6));
-    litryn_evaluated_chunk_bases b;
-    TRY(chunk(v, &text, p, contexts, l->occurrence_count, &b));
     TRY(litryn_vector_reserve_exact(&v->text, text.utf8_length));
     TRY(litryn_vector_append(&v->text, text.utf8, text.utf8_length));
     TRY(litryn_vector_reserve_exact(&v->paragraphs, text.paragraph_count));
@@ -1024,13 +1006,18 @@ static litryn_result splice(litryn_evaluated_view *v, const litryn_evaluated_req
     TRY(litryn_vector_reserve_exact(&v->bases, n));
     TRY(litryn_vector_append(&v->bases, l->bases.data, n));
     litryn_evaluated_chunk_bases *bases = v->bases.data;
-    bases[p] = b;
-    for (size_t i = p + 1; i < n; ++i)
+    const size_t *again = v->made.data;
+    for (size_t i = 0, j = 0; i < n; ++i)
     {
-        /* Through the map, as the realization moved its suppliers: a footnote's body collected
-         * after the edit in the flow may stand before it in the source. */
-        if (chunk_side(l, &was[i], &map) == LITRYN_EDIT_AFTER)
+        if (j < v->made.length && again[j] == i)
         {
+            TRY(chunk(v, &text, i, contexts, l->occurrence_count, &bases[i]));
+            ++j;
+        }
+        else if (chunk_side(l, &was[i], &map) == LITRYN_EDIT_AFTER)
+        {
+            /* Through the map, as the realization moved its suppliers: a footnote's body
+             * collected after the edit in the flow may stand before it in the source. */
             bases[i].source = base_moved(&map, bases[i].source);
             bases[i].empty_source = base_moved(&map, bases[i].empty_source);
         }
@@ -1045,18 +1032,17 @@ static litryn_result splice(litryn_evaluated_view *v, const litryn_evaluated_req
     litryn_typography_store_hold(store);
     v->store = store;
     v->context_bytes = l->context_bytes;
-    v->plain = l->plain;
-    v->takeable = true;
-    v->text_paragraphs = l->text_paragraphs;
+    litryn_driver_sequence_hold(sequence);
+    v->chunks = sequence;
     ++l->occurrences->references;
     v->occurrences = l->occurrences;
     v->occurrence_count = l->occurrence_count;
     v->depth = l->depth;
     v->item_count = text.item_count;
     v->mapping_count = text.mapping_count;
-    v->spliced = p;
-    v->spliced_from = l->identity;
-    v->spliced_story = l->story_content;
+    v->taken = true;
+    v->taken_from = l->identity;
+    v->taken_story = l->story_content;
     *taken = true;
     return LITRYN_OK;
 }
@@ -1071,6 +1057,7 @@ static litryn_result splice(litryn_evaluated_view *v, const litryn_evaluated_req
     X(calls, litryn_evaluated_call) \
     X(fields, litryn_evaluated_field) \
     X(definitions, litryn_evaluated_definition) \
+    X(made, size_t) \
     X(places, litryn_text_chunk_place) \
     X(suppliers, litryn_text_supplier) X(bases, litryn_evaluated_chunk_bases)
 
@@ -1109,8 +1096,7 @@ litryn_result litryn_evaluated_create(litryn_allocator allocator, const litryn_e
         .story_content = r->story_content ? *r->story_content : litryn_authored_handle_null(),
         .input = litryn_content_realization_items(r->realization),
         .limits = r->limits,
-        .work = {.allocations = 1, .live_bytes = sizeof(*v), .peak_bytes = sizeof(*v)},
-        .spliced = SIZE_MAX};
+        .work = {.allocations = 1, .live_bytes = sizeof(*v), .peak_bytes = sizeof(*v)}};
     const litryn_allocator bounded = {.user = v, .allocate = allocate, .deallocate = release};
     litryn_result status = LITRYN_OK;
 #define INIT(name, type) \
@@ -1118,17 +1104,17 @@ litryn_result litryn_evaluated_create(litryn_allocator allocator, const litryn_e
         status = litryn_vector_init(&v->name, bounded, sizeof(type), _Alignof(type));
     ARRAYS(INIT)
 #undef INIT
-    bool spliced = false;
+    bool taken = false;
     if (status == LITRYN_OK && r->last)
     {
-        status = splice(v, r, &spliced);
+        status = driven(v, r, &taken);
     }
-    if (status == LITRYN_OK && !spliced)
+    if (status == LITRYN_OK && !taken)
     {
         status = build(v, r);
     }
     litryn_evaluated_report report = {
-        .outcome = LITRYN_EVALUATED_PROJECTED, .view = v, .work = v->work, .spliced = spliced};
+        .outcome = LITRYN_EVALUATED_PROJECTED, .view = v, .work = v->work, .taken = taken};
     if (status != LITRYN_OK)
     {
         if (v->limited && !v->failed)
@@ -1142,7 +1128,7 @@ litryn_result litryn_evaluated_create(litryn_allocator allocator, const litryn_e
         }
         report.outcome = LITRYN_EVALUATED_LIMIT;
         report.view = NULL;
-        report.spliced = false;
+        report.taken = false;
     }
     *out = report;
     return LITRYN_OK;
@@ -1160,6 +1146,7 @@ void litryn_evaluated_destroy(litryn_evaluated_view *v)
         litryn_text_chunk_drop(places[i].chunk);
     }
     litryn_typography_store_drop(v->store);
+    litryn_driver_sequence_drop(v->chunks);
     occurrence_block_drop(v->occurrences);
 #define DESTROY(name, type) litryn_vector_destroy(&v->name);
     ARRAYS(DESTROY)
@@ -1242,9 +1229,7 @@ litryn_result litryn_evaluated_realized(const litryn_evaluated_view *v,
                                       : NULL,
         .occurrence_count = v->occurrence_count,
         .stride = sizeof(litryn_evaluated_occurrence),
-        .plain = v->plain,
-        .takeable = v->takeable,
-        .text_paragraphs = v->text_paragraphs};
+        .chunks = v->chunks};
     return LITRYN_OK;
 }
 
@@ -1282,12 +1267,11 @@ static bool same_occurrence(const litryn_evaluated_occurrence *a,
 
 bool litryn_evaluated_equal(const litryn_evaluated_view *a, const litryn_evaluated_view *b)
 {
-    if (!a || !b || a->store != b->store || a->plain != b->plain || a->takeable != b->takeable ||
-        a->text_paragraphs != b->text_paragraphs || a->occurrence_count != b->occurrence_count ||
-        a->item_count != b->item_count || a->mapping_count != b->mapping_count ||
-        a->work.bytes != b->work.bytes || a->work.records != b->work.records ||
-        a->work.visits != b->work.visits || !same_bytes(&a->text, &b->text) ||
-        !same_bytes(&a->paragraphs, &b->paragraphs) ||
+    if (!a || !b || a->store != b->store || !litryn_driver_sequence_equal(a->chunks, b->chunks) ||
+        a->occurrence_count != b->occurrence_count || a->item_count != b->item_count ||
+        a->mapping_count != b->mapping_count || a->work.bytes != b->work.bytes ||
+        a->work.records != b->work.records || a->work.visits != b->work.visits ||
+        !same_bytes(&a->text, &b->text) || !same_bytes(&a->paragraphs, &b->paragraphs) ||
         !same_bytes(&a->boundaries, &b->boundaries) || !same_bytes(&a->places, &b->places) ||
         !same_bytes(&a->suppliers, &b->suppliers) || !same_bytes(&a->bytes, &b->bytes) ||
         a->calls.length != b->calls.length || a->components.length != b->components.length ||
@@ -1317,21 +1301,22 @@ bool litryn_evaluated_equal(const litryn_evaluated_view *a, const litryn_evaluat
 }
 
 bool litryn_evaluated_taken_from(const litryn_evaluated_view *v, const litryn_evaluated_view *last,
-                                 size_t *paragraph)
+                                 const size_t **made, size_t *count)
 {
-    if (!v || !last || v->spliced == SIZE_MAX)
+    if (!v || !last || !v->taken)
     {
         return false;
     }
-    const litryn_evaluated_identity *a = &v->spliced_from;
+    const litryn_evaluated_identity *a = &v->taken_from;
     const litryn_evaluated_identity *b = &last->identity;
     if (a->publication != b->publication || a->evaluation != b->evaluation ||
         a->revision != b->revision || a->source_id.value != b->source_id.value ||
         a->source_length != b->source_length ||
-        !litryn_authored_handle_equal(v->spliced_story, last->story_content))
+        !litryn_authored_handle_equal(v->taken_story, last->story_content))
     {
         return false;
     }
-    *paragraph = v->spliced;
+    *made = v->made.data;
+    *count = v->made.length;
     return true;
 }

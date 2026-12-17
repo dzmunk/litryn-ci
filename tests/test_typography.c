@@ -2174,6 +2174,76 @@ static bool store_strings(void)
     return true;
 }
 
+/* A store's identity is its holders': it outlives the store and names it only while the store
+ * lives. A holder that is an identity's only one moves it to a store with none, leaving the store
+ * it named, so a holder taking one store after another keeps one identity; one with company takes
+ * a spare reserved beforehand, and one with another allocator shares none. A failure to reserve
+ * changes nothing. */
+static bool store_identity(void)
+{
+    static const char text[] = "One \\strong{two}";
+    test_allocator_state state = {0};
+    const litryn_allocator a = test_allocator_make(&state);
+    fixture f[3];
+    litryn_typography_resolution r[3];
+    const litryn_typography_store *s[3];
+    for (size_t i = 0; i < 3; ++i)
+    {
+        CHECK(resolve_text(text, a, &f[i], &r[i]) == LITRYN_OK &&
+              r[i].outcome == LITRYN_TYPOGRAPHY_RESOLVED);
+        s[i] = litryn_typography_store_of(r[i].result);
+        CHECK(litryn_typography_store_identity(s[i]) == NULL);
+    }
+    const size_t live = state.live_count;
+    litryn_typography_identity *spare = NULL;
+    state.fail_on_attempt = state.attempts + 1;
+    CHECK(litryn_typography_identity_reserve(a, s[0], NULL, &spare) == LITRYN_ERROR_OUT_OF_MEMORY &&
+          spare == NULL && state.live_count == live);
+    state.fail_on_attempt = 0;
+    CHECK(litryn_typography_identity_reserve(a, s[0], NULL, &spare) == LITRYN_OK && spare &&
+          state.live_count == live + 1);
+    const litryn_typography_identity *first = litryn_typography_identity_take(a, s[0], NULL, spare);
+    CHECK(first == spare && litryn_typography_store_identity(s[0]) == first);
+    /* A second holder of the same store holds the same identity, needing nothing. */
+    CHECK(litryn_typography_identity_reserve(a, s[0], NULL, &spare) == LITRYN_OK && !spare);
+    const litryn_typography_identity *second = litryn_typography_identity_take(a, s[0], NULL, NULL);
+    CHECK(second == first && state.live_count == live + 1);
+    /* With company, a holder moving to another store takes a spare. */
+    CHECK(litryn_typography_identity_reserve(a, s[1], second, &spare) == LITRYN_OK && spare);
+    second = litryn_typography_identity_take(a, s[1], second, spare);
+    CHECK(second == spare && second != first && litryn_typography_store_identity(s[0]) == first &&
+          litryn_typography_store_identity(s[1]) == second && state.live_count == live + 2);
+    /* Alone, it moves its own: the store it left has none. */
+    CHECK(litryn_typography_identity_reserve(a, s[2], first, &spare) == LITRYN_OK && !spare);
+    CHECK(litryn_typography_identity_take(a, s[2], first, NULL) == first &&
+          litryn_typography_store_identity(s[0]) == NULL &&
+          litryn_typography_store_identity(s[2]) == first && state.live_count == live + 2);
+    /* A holder with another allocator shares none: it holds no identity of a store that has one. */
+    CHECK(litryn_typography_identity_reserve(litryn_allocator_system(), s[1], NULL, &spare) ==
+              LITRYN_OK &&
+          !spare);
+    CHECK(litryn_typography_identity_take(litryn_allocator_system(), s[1], NULL, NULL) == NULL &&
+          litryn_typography_store_identity(s[1]) == second);
+    /* A store goes with its result; its identity stays while held, naming no store. */
+    litryn_typography_destroy(r[2].result);
+    destroy(&f[2]);
+    CHECK(litryn_typography_identity_reserve(a, s[0], first, &spare) == LITRYN_OK && !spare);
+    CHECK(litryn_typography_identity_take(a, s[0], first, NULL) == first &&
+          litryn_typography_store_identity(s[0]) == first);
+    litryn_typography_identity_drop(first);
+    CHECK(litryn_typography_store_identity(s[0]) == NULL);
+    litryn_typography_identity_drop(NULL);
+    litryn_typography_destroy(r[1].result);
+    destroy(&f[1]);
+    litryn_typography_identity_drop(second);
+    litryn_typography_destroy(r[0].result);
+    destroy(&f[0]);
+    CHECK(state.live_count == 0 && !state.metadata_error);
+    puts("PASS: a store's identity is its holders', names the store only while it lives, and moves "
+         "with its only holder");
+    return true;
+}
+
 int main(void)
 {
     return document_property_work() && document_updates() && document_work_and_failures() &&
@@ -2183,7 +2253,7 @@ int main(void)
                    marks_and_inheritance() && opentype_properties() && features_property() &&
                    tracking_property() && transform_properties() && weight_and_width() &&
                    properties_and_provenance() && refusals() && lifetime_failures_and_work() &&
-                   baseline_validation_and_projection() && store_strings()
+                   baseline_validation_and_projection() && store_strings() && store_identity()
                ? 0
                : 1;
 }

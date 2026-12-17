@@ -28,4 +28,9 @@ void litryn_plan_stores_number(litryn_plan_stores *, litryn_paragraph_reuse *);
 litryn_result litryn_plan_stores_take(litryn_plan_stores *, const litryn_publishing_view *graph,
                                       const litryn_font_opentype *fonts, bool sizing,
                                       litryn_paragraph_reuse **out);
+/* The final pass's store of the story `id` while the stores are of `fonts` (the last take's);
+ * NULL when there is none. Makes and releases nothing: the store is valid until the next take or
+ * clear, for a composition of that story beside the passes (a retained story made current). */
+litryn_paragraph_reuse *litryn_plan_stores_find(const litryn_plan_stores *, const char *id,
+                                                const litryn_font_opentype *fonts);
 #endif

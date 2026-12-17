@@ -1817,16 +1817,17 @@ litryn_result litryn_snapshot_chunks_in_place(const litryn_evaluated_view *last,
     {
         chunk_ranges_of(&x, xs, count);
         chunk_ranges_of(&y, ys, count);
-        /* A view that took the last one's records but for one paragraph's states every other
-         * chunk the last one's, moved past it: each writes as it did, relative to its bases. */
-        size_t spliced = SIZE_MAX;
-        if (!litryn_evaluated_taken_from(now, last, &spliced))
+        /* A view that took the last one's records but for the chunks its realization made again
+         * states every other chunk the last one's at its bases: each writes as it did, relative
+         * to them. */
+        const size_t *made = NULL;
+        size_t made_count = 0;
+        const bool taken = litryn_evaluated_taken_from(now, last, &made, &made_count);
+        for (size_t i = 0, j = 0; i < count && s == LITRYN_OK; ++i)
         {
-            spliced = SIZE_MAX;
-        }
-        for (size_t i = 0; i < count && s == LITRYN_OK; ++i)
-        {
-            const bool stated = spliced != SIZE_MAX && i != spliced;
+            const bool again = j < made_count && made[j] == i;
+            j += again;
+            const bool stated = taken && !again;
             const bool equal = stated || chunk_equal(&y, ys, i, &x, xs, i, true);
             if (verify && equal != chunk_equal(&y, ys, i, &x, xs, i, false))
             {

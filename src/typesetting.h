@@ -543,7 +543,10 @@ typedef struct litryn_typesetting_work
 {
     size_t paragraphs, logical_bytes, scalars, graphemes, bidi_runs, script_runs;
     size_t fallback_calls, shape_runs, shaper_calls, glyphs, clusters, peak_paragraph_scalars;
-    size_t kept_paragraphs;   /* From `previous`, not shaped (nor counted above). */
+    size_t kept_paragraphs; /* From `previous`, not shaped (nor counted above). */
+    /* With `retain`, paragraphs whose signatures were made; the others' are `previous`'s own,
+     * kept by the identity of their chunk and contexts within one typography store. */
+    size_t signed_paragraphs;
     size_t first_line_probes; /* Shaped as first-line probes (litryn_typesetting_request). */
     size_t joined_notes;      /* Runs shaped in one buffer with the margin notes they join. */
 } litryn_typesetting_work;

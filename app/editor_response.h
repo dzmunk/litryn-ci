@@ -43,6 +43,10 @@ typedef struct litryn_editor_section_transport
 litryn_result litryn_editor_section_transport_init(litryn_editor_section_transport *,
                                                    litryn_allocator);
 void litryn_editor_section_transport_destroy(litryn_editor_section_transport *);
+/* Holds no sections, so the next are sent whole: for a new session (an Open), whose sections
+ * publications are numbered from the start again, so that a generation it reaches is never taken
+ * for the one the held sections are of. */
+void litryn_editor_section_transport_reset(litryn_editor_section_transport *);
 
 /* The source, projection and atoms the host last received (EDITOR_APP "Source replacements").
  * Once the host asks for replacements, a response carries of its source and projection only what

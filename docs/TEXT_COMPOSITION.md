@@ -93,7 +93,12 @@ maths font, semantic text, labels) are interned: the text holds each distinct st
 order the resolution first asked for it, so an offset is determined by content. Resolutions asking
 for the same strings in the same order hold the same text cut into the same strings, and
 `litryn_typography_store_strings` gives that as bytes a later reader compares
-(`litryn_typography_store_same_strings`) to know its offsets still name the same bytes. Provenance tags each property authored, generated or baseline, with its
+(`litryn_typography_store_same_strings`) to know its offsets still name the same bytes. A store's
+identity (`litryn_typography_store_identity`) belongs to its holders, not the store: a reader holding
+the identity it read a store with knows a later store to be that one, its contexts' numbers naming the
+same contexts, when the store has that identity now, without keeping the store alive. A store has at
+most one and an identity names at most one store; an identity's only holder moves it to the next
+store it reads, so a reader taking one store after another, even from a failed build, keeps one. Provenance tags each property authored, generated or baseline, with its
 route, rank and supplier; `litryn_typography_basis` finds an em size's basis. A requested subtree
 supplies an indexed ownership path; unrelated siblings are never visited.
 

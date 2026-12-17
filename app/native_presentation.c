@@ -4889,8 +4889,9 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     {
         s = LITRYN_ERROR_LIMIT;
     }
-    /* Under verify, a view taken but for the edited paragraph is also made in full and compared. */
-    if (s == LITRYN_OK && semantics.spliced && policy->verify_pages)
+    /* Under verify, a view taken but for the chunks made again is also made in full and compared.
+     */
+    if (s == LITRYN_OK && semantics.taken && policy->verify_pages)
     {
         litryn_evaluated_report full = {0};
         s = litryn_document_preview(a, document, NULL, publication, projection, &full);
@@ -6403,8 +6404,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     }
     const bool local = s == LITRYN_OK && edit.outcome == LITRYN_PARAGRAPH_EDIT_TAKEN;
     p.paragraph_edit = edit.outcome;
-    p.taken |= litryn_document_spliced(document) ? 1u << LITRYN_PARAGRAPH_STAGE_REALIZATION : 0u;
-    p.taken |= semantics.spliced ? 1u << LITRYN_PARAGRAPH_STAGE_VIEW : 0u;
+    p.taken |= litryn_document_driven(document) ? 1u << LITRYN_PARAGRAPH_STAGE_REALIZATION : 0u;
+    p.taken |= semantics.taken ? 1u << LITRYN_PARAGRAPH_STAGE_VIEW : 0u;
     litryn_text_display_view laid;
     if (records_local && litryn_text_display_get(layout->display, &laid) == LITRYN_OK &&
         laid.taken_pages)
@@ -6555,15 +6556,16 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                                               .count = edit.count,
                                               .was_count = edit.was_count,
                                               .logical = edit.logical};
-                /* The edit in the source: the realization's map, which took the last one but
-                 * for this one paragraph. */
-                size_t spliced = SIZE_MAX;
-                moved.map =
-                    litryn_content_realization_spliced(litryn_document_realization(document),
-                                                       &spliced, &edit_map) &&
-                            spliced == edit.paragraph && edit.count == 1 && edit.was_count == 1
-                        ? &edit_map
-                        : NULL;
+                /* The edit in the source: the realization's map, when the driver made it from the
+                 * last one again but for this one paragraph's chunk. */
+                const size_t *made = NULL;
+                size_t made_count = 0;
+                moved.map = litryn_content_realization_driven(litryn_document_realization(document),
+                                                              &made, &made_count, &edit_map) &&
+                                    made_count == 1 && made[0] == edit.paragraph &&
+                                    edit.count == 1 && edit.was_count == 1
+                                ? &edit_map
+                                : NULL;
             }
             /* Repeated text is read-only, but for the header or footer a page shows written at
              * its option (EDITING "Headers and footers on the page"). */

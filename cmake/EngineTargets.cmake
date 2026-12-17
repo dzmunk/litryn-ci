@@ -2,7 +2,7 @@ configure_file(src/build_config.h.in generated/litryn_build_config.h @ONLY)
 
 add_library(litryn_core STATIC
     src/result.c src/allocator.c src/arena.c src/handle.c src/vector.c src/version.c
-    src/source_id.c src/change.c src/blocks.c src/source_tree.c src/source.c
+    src/source_id.c src/change.c src/blocks.c src/chunk_driver.c src/source_tree.c src/source.c
     src/source_projection.c src/source_history.c
     # Lossless frontend and publication evidence.
     src/token_store.c src/lexer.c src/syntax.c src/syntax_evidence.c src/parser_cursor.c src/parser.c

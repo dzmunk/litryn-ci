@@ -40,6 +40,9 @@ struct litryn_typography_store
 {
     litryn_allocator allocator;
     size_t references;
+    /* Its identity (litryn_typography_store_identity), not held: whoever holds it names this
+     * store by it while the store lives. */
+    litryn_typography_identity *identity;
     litryn_vector contexts, text;
     /* Its text's strings, each distinct one once, by content (open addressing, at most half
      * full): an equal string asked again is the one it has, so the text holds each once, in the

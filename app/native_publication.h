@@ -65,7 +65,8 @@ typedef struct litryn_native_publication_request
     size_t storage_bytes; /* All simultaneously live producer allocations, including scratch. */
     /* Optional exact graph-order stores, owned by the caller under its own memory
      * cap. Entries must follow stable story identity across revisions. NULL is
-     * the independent cold route; the producer does not create persistent caches. */
+     * the independent cold route; the producer does not create persistent caches.
+     * Read only while the publication is made: it keeps none of them. */
     litryn_paragraph_reuse *const *reuse;
     size_t reuse_count;
     /* Optional. A story whose exact dependencies match reuses its retained display, inspection and
@@ -395,8 +396,14 @@ size_t litryn_native_publication_story_page(const litryn_native_publication *, s
 /* Whether this source position falls in the story's declaration, at this revision. */
 bool litryn_native_publication_story_holds(const litryn_native_publication *, size_t story,
                                            size_t position);
+/* `reuse`: optional, the story's plan store as its owner holds it now, for the fonts the
+ * publication was made with (litryn_native_publication_fonts); NULL captures it cold. Read only
+ * during the call: the stores the publication was made with may be gone. */
 litryn_result litryn_native_publication_story_current(litryn_native_publication *,
-                                                      const litryn_publishing *, size_t story);
+                                                      const litryn_publishing *, size_t story,
+                                                      litryn_paragraph_reuse *reuse);
+/* The fonts the publication was made with. */
+const litryn_font_opentype *litryn_native_publication_fonts(const litryn_native_publication *);
 /* Bytes a retained story moved by since its capture; zero once it is current. */
 litryn_i64 litryn_native_publication_story_shift(const litryn_native_publication *, size_t story);
 litryn_result litryn_native_publication_source(const litryn_native_publication *,

@@ -1253,6 +1253,92 @@ static bool paged_story_bases(litryn_font_opentype *fonts, bool together, bool p
     return true;
 }
 
+/* A retained story is made current (litryn_native_publication_story_current) with the plan store
+ * its story has now. The publication keeps none of the stores it was made with: a later take whose
+ * graph lacks the story (a sizing pass without it) destroys that story's stores while the
+ * publication stays, and a store made after takes the destroyed one's address. Making the story
+ * current then neither reads nor writes that store, and is the same capture. */
+static bool retained_story_stores(litryn_font_opentype *fonts)
+{
+    static const char source[] = "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+                                 "\\document(style:basic)\n"
+                                 "\\page(p1,width:6in,height:8in){\n"
+                                 "  \\frame(fa,x:1in,y:1in,width:3in,height:2in)\n"
+                                 "  \\frame(fb,x:1in,y:4in,width:3in,height:2in)\n"
+                                 "}\n"
+                                 "\\story(a,through:[fa]){Some words in the first story}\n"
+                                 "\\story(b,through:[fb]){More words in the second story}\n";
+    fixture f;
+    CHECK(create(&f, source, 0));
+    litryn_publishing_report graph;
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                            f.authored, NULL, NULL, &graph) == LITRYN_OK &&
+          graph.result);
+    litryn_publishing_view view;
+    CHECK(litryn_publishing_get(graph.result, &view) == LITRYN_OK && view.story_count == 2 &&
+          !strcmp(view.stories[1].id, "b"));
+    test_allocator_state memory = {0};
+    recycler recycled = {.under = test_allocator_make(&memory)};
+    const litryn_allocator store_allocator = {&recycled, recycle_allocate, recycle_deallocate};
+    litryn_plan_stores plans;
+    litryn_plan_stores_init(&plans, store_allocator);
+    litryn_paragraph_reuse *stores[2] = {0};
+    CHECK(litryn_plan_stores_take(&plans, &view, fonts, false, stores) == LITRYN_OK);
+    litryn_story_store *kept = NULL;
+    CHECK(litryn_story_store_create(test_allocator_make(&memory), SIZE_MAX / 4, &kept) ==
+          LITRYN_OK);
+    litryn_native_publication_request q = {.document = document_request(&f),
+                                           .syntax = f.syntax,
+                                           .publication = 91,
+                                           .fonts = fonts,
+                                           .hyphenation = TEST_HYPHENATION,
+                                           .projection = {4000000, 200000, 2000000, 1000, 64000000},
+                                           .capture = litryn_native_capture_default_limits(),
+                                           .scene = scene_limits(),
+                                           .storage_bytes = 256 * 1024 * 1024,
+                                           .reuse = stores,
+                                           .reuse_count = 2,
+                                           .stories = kept};
+    q.document.document.publishing = graph.result;
+    litryn_native_publication *first = NULL, *publication = NULL;
+    litryn_native_publication_report report;
+    CHECK(litryn_native_publication_create(test_allocator_make(&memory), &q, &first, &report) ==
+          LITRYN_OK);
+    q.publication = 92;
+    CHECK(litryn_native_publication_create(test_allocator_make(&memory), &q, &publication,
+                                           &report) == LITRYN_OK &&
+          litryn_native_publication_story_retained(publication, 1));
+    litryn_native_publication_destroy(first);
+    /* A take of a graph without story b destroys b's store; the next store made takes its
+     * address. */
+    const uintptr_t address = (uintptr_t)stores[1];
+    litryn_publishing_view without = view;
+    without.story_count = 1;
+    CHECK(litryn_plan_stores_take(&plans, &without, fonts, false, stores) == LITRYN_OK);
+    litryn_paragraph_reuse *later = NULL;
+    CHECK(litryn_text_layout_reuse_create(store_allocator, &later) == LITRYN_OK &&
+          (uintptr_t)later == address);
+    const litryn_u64 stamp = litryn_paragraph_reuse_stamp(later);
+    CHECK(!litryn_plan_stores_find(&plans, "b", fonts) &&
+          litryn_plan_stores_find(&plans, "a", fonts) == stores[0] &&
+          !litryn_plan_stores_find(&plans, "a", NULL));
+    CHECK(litryn_native_publication_story_current(publication, graph.result, 1,
+                                                  litryn_plan_stores_find(&plans, "b", fonts)) ==
+              LITRYN_OK &&
+          !litryn_native_publication_story_retained(publication, 1));
+    CHECK(litryn_paragraph_reuse_stamp(later) == stamp);
+    litryn_text_layout_reuse_destroy(later);
+    litryn_native_publication_destroy(publication);
+    litryn_story_store_destroy(kept);
+    litryn_plan_stores_destroy(&plans);
+    recycle_release(&recycled);
+    litryn_publishing_report_destroy(&graph);
+    destroy(&f);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    puts("PASS a retained story is made current with its story's store now, not a destroyed one");
+    return true;
+}
+
 static bool publication_producer_checks(const fixture *f, const litryn_publishing *graph,
                                         litryn_font_opentype *fonts,
                                         const litryn_native_scene *independent)

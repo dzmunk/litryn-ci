@@ -38,7 +38,9 @@ typedef struct litryn_document_limits
 /* What the source edits since a revision did, stated by the authored update before any story is
  * evaluated (PUBLISHING "The paragraph-local edit"): when `stated`, every edit since
  * `since` up to `revision` was one splice inside the text of root child `root_child`, each
- * replacing its body item `item` by one item and keeping every other node's handle, `source` the
+ * replacing its body item `item` by one item made again in its shape, node for node with its
+ * handle (litryn_authored_update_measurement.body_paired), and keeping every other node's handle,
+ * `source` the
  * new less the old byte count. Every byte they changed is in [start, end) of `revision`, which was
  * [start, end - source) of `since`. `edited` is false when no edit was made. */
 typedef struct litryn_document_local_edit
@@ -155,7 +157,7 @@ typedef struct litryn_document_report
     size_t library;
     litryn_assembly_report assembly;
     litryn_content_realize_report realization; /* result always NULL here. */
-    litryn_content_splice_outcome local;       /* How a stated edit was taken. */
+    litryn_content_drive_outcome local;        /* How a stated edit was taken. */
     litryn_luajit_view runtime; /* Scalar metadata only; all pointer fields cleared. */
     /* The diagnostic, runtime.diagnostic_length bytes whole and then NUL; NULL for none. Static
      * text, or held in `text`, which the report owns until litryn_document_report_release. A copy
@@ -214,13 +216,13 @@ litryn_result litryn_document_get_identity(const litryn_document_result *result,
 litryn_result litryn_document_validate_live_source(const litryn_document_result *result,
                                                    const litryn_source *source);
 const litryn_content_realization *litryn_document_realization(const litryn_document_result *result);
-/* Whether its realization took the story's last one but for a stated edit's item
- * (litryn_content_realize_splice). */
-bool litryn_document_spliced(const litryn_document_result *result);
-/* Whether the realization it took was `view`'s: the last view its request named, by that view's
- * identity and story. */
-bool litryn_document_spliced_from(const litryn_document_result *result,
-                                  const litryn_evaluated_view *view);
+/* Whether the driver made its realization from the story's last one for a stated edit
+ * (litryn_content_realize_driven). */
+bool litryn_document_driven(const litryn_document_result *result);
+/* Whether the realization the driver made it from was `view`'s: the last view its request named,
+ * by that view's identity and story. */
+bool litryn_document_driven_from(const litryn_document_result *result,
+                                 const litryn_evaluated_view *view);
 /* The generated Content standing in, in order met: for each problem in text, its bytes in a
  * problem mark (LANGUAGE "Problems and their stand-ins"); untrusted
  * (litryn_document_request.untrusted), the needs-trust Content for each call, as

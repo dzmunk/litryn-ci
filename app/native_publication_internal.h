@@ -46,11 +46,13 @@ struct litryn_native_publication
     bool keep_retained;
     litryn_document_semantics *semantics;
     litryn_native_scene *scene;
-    /* What a retained story needs to become current, but its graph: none outlives its prepare. */
+    /* What a retained story needs to become current, but its graph and plan stores: none outlives
+     * its prepare, and a store is its owner's, which may destroy it while this publication stays
+     * (litryn_plan_stores_take), so the caller gives the story's store with each request. */
     litryn_native_publication_request request;
-    /* One per story, in storage sized to them (DEVELOPMENT "No artificial limits"): the request's
-     * plan stores, and the presentation and retention of each child the scene is assembled from. */
-    litryn_vector request_reuse, owners, retained;
+    /* One per story, in storage sized to them (DEVELOPMENT "No artificial limits"): the
+     * presentation and retention of each child the scene is assembled from. */
+    litryn_vector owners, retained;
     litryn_publication_retention *retention;
     litryn_publication_reuse reuse;
     bool flat_snapshot;

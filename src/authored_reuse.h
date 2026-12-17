@@ -95,6 +95,9 @@ typedef struct litryn_authored_reuse_measurement
     /* Replaced and made nodes holding a Lua body: none, and every Lua body's bytes are the ones
      * the last result's named. */
     size_t lua_bodies_replaced;
+    /* Every made node took the handle of the replaced node it stands for: the items were made
+     * again in the shape they had, node for node of one kind with as many children. */
+    bool body_paired;
 } litryn_authored_reuse_measurement;
 
 /* Private reusable locator. Opaque domain membership plus immutable page/slot

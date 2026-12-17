@@ -945,7 +945,8 @@ static litryn_result pair_subtree(const litryn_authored_reuse_result *old,
         {
             status = litryn_reuse_query_ref_to_public(old, then, &handle);
         }
-        if (status != LITRYN_OK || a->kind != b->kind || a->children.count != b->children.count)
+        if (status != LITRYN_OK || a->kind != b->kind || a->children.count != b->children.count ||
+            a->entries.count != b->entries.count)
         {
             pairs->length = mark;
             return status == LITRYN_OK || status == LITRYN_ERROR_INVALID_ARGUMENT ? LITRYN_OK
@@ -958,6 +959,20 @@ static litryn_result pair_subtree(const litryn_authored_reuse_result *old,
             const reuse_ref next[2] = {page_children(made_view->page)[a->children.start + i],
                                        page_children(old_view->page)[b->children.start + i]};
             status = litryn_vector_append(stack, next, 2);
+        }
+        /* A call's values (a note's body among them), entry by entry. */
+        for (size_t i = 0; status == LITRYN_OK && i < a->entries.count; ++i)
+        {
+            const reuse_entry *x = &page_entries(made_view->page)[a->entries.start + i];
+            const reuse_entry *y = &page_entries(old_view->page)[b->entries.start + i];
+            if (x->kind != y->kind ||
+                (x->target == REUSE_REF_NONE) != (y->target == REUSE_REF_NONE))
+            {
+                pairs->length = mark;
+                return LITRYN_OK;
+            }
+            const reuse_ref next[2] = {x->target, y->target};
+            status = x->target == REUSE_REF_NONE ? LITRYN_OK : litryn_vector_append(stack, next, 2);
         }
     }
     return status;
@@ -974,10 +989,11 @@ static litryn_result carry_handles(const litryn_authored_reuse_result *old,
                                    const litryn_vector *removed, litryn_vector *made,
                                    const handle_pair *fixed, size_t fixed_count,
                                    const reuse_rope_item *made_items, const reuse_rope *body,
-                                   size_t first, size_t count)
+                                   size_t first, size_t count, bool *paired)
 {
     const size_t n = removed->length;
     const size_t m = made->length;
+    *paired = false;
     if (m < n || n == 0)
     {
         return LITRYN_OK;
@@ -1011,6 +1027,7 @@ static litryn_result carry_handles(const litryn_authored_reuse_result *old,
             status = pair_subtree(old, reuse, made_items[k].child, item.child, &pairs, &stack);
         }
     }
+    *paired = status == LITRYN_OK && made_items && m == n && pairs.length == m;
     /* The removed handles ascending; the made nodes by ref, to find each pair's. */
     handle_pair *holes = NULL;
     handle_pair *order = NULL;
@@ -1125,6 +1142,7 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
     size_t head_prefix;
     reuse_rope_item last;
     size_t last_prefix;
+    bool paired = false;
     litryn_result status =
         litryn_reuse_sequence_get(old->root_children, edit->old_child_index, &story, &story_prefix);
     if (status != LITRYN_OK || story.body == NULL || first > story.body->item_count ||
@@ -1516,7 +1534,7 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
                                       {.made = new_document_ref, .handle = old->root.index}};
         status = carry_handles(old, reuse, &removed_nodes, &imported.nodes, fixed, 4,
                                count == imported.items.length ? imported.items.data : NULL,
-                               story.body, first, count);
+                               story.body, first, count, &paired);
     }
     if (status == LITRYN_OK)
     {
@@ -1554,6 +1572,7 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
             measurement->semantic_page_slots_unused =
                 reuse->catalog_node_capacity - reuse->node_count;
             measurement->validation_records_visited = removed_nodes.length + imported.nodes.length;
+            measurement->body_paired = paired;
         }
         result->root = reuse->root;
         *out_result = result;

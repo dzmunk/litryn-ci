@@ -1,5 +1,6 @@
 #ifndef LITRYN_CONTENT_REALIZE_H
 #define LITRYN_CONTENT_REALIZE_H
+#include "chunk_driver.h"
 #include "content_value.h"
 #include "edit_map.h"
 #include "publishing.h"
@@ -137,9 +138,24 @@ litryn_result litryn_content_context_validate(litryn_allocator allocator,
                                               litryn_content_realize_limits limits,
                                               litryn_content_realize_report *out);
 
+/* A realization's chunks as the incremental driver walks them (chunk_driver.h, ROADMAP "One
+ * incremental design"): one per itemization chunk, in its order, each known by the authored node
+ * it is made from (1 + the handle of the story's item, or of the note whose collected body it
+ * holds), its counts in these spaces, and the semantic numbers its generated texts read (by 1 +
+ * the node's handle: the node's entry's number). */
+enum
+{
+    LITRYN_CONTENT_CHUNK_BYTES,
+    LITRYN_CONTENT_CHUNK_ITEMS,
+    LITRYN_CONTENT_CHUNK_MAPPINGS,
+    LITRYN_CONTENT_CHUNK_SUPPLIERS,
+    LITRYN_CONTENT_CHUNK_BOUNDARIES,
+    LITRYN_CONTENT_CHUNK_PARAGRAPHS
+};
+
 /* The story's last realization as the view made from it holds it (litryn_evaluated_snapshot), for
- * a realization that takes it but for one item of the story's text (PUBLISHING "The
- * paragraph-local edit"). Borrowed during the call. */
+ * a realization the driver makes from it (PUBLISHING "Realization by chunk"). Borrowed during the
+ * call. */
 typedef struct litryn_content_realized
 {
     /* Its itemization: bytes, paragraphs, boundaries, chunks and suppliers; no typography. */
@@ -148,65 +164,66 @@ typedef struct litryn_content_realized
     /* Its occurrences, each `stride` bytes after the one before. */
     const unsigned char *occurrences;
     size_t occurrence_count, stride;
-    bool plain; /* litryn_content_realization_plain of the realization it holds. */
-    /* litryn_content_realization_takeable of it, and its paragraphs before collected notes. */
-    bool takeable;
-    size_t text_paragraphs;
+    /* Its chunks as the driver walks them (litryn_content_realization_chunks); NULL when it
+     * declares none. */
+    const litryn_driver_sequence *chunks;
 } litryn_content_realized;
 
-/* How a realization took the last one (litryn_content_realize_splice), or the first reason it did
- * not. */
-typedef enum litryn_content_splice_outcome
+/* How the driver made a realization from the last one (litryn_content_realize_driven), or the
+ * first reason it did not. */
+typedef enum litryn_content_drive_outcome
 {
-    LITRYN_CONTENT_SPLICE_NONE,  /* Not asked: no statement, or no last realization to take. */
-    LITRYN_CONTENT_SPLICE_TAKEN, /* Every other item's records taken from the last. */
-    LITRYN_CONTENT_SPLICE_STORY, /* The last realization is not a takeable story's. */
-    LITRYN_CONTENT_SPLICE_ITEM,  /* The item is not a plain paragraph of the same nodes. */
-    LITRYN_CONTENT_SPLICE_TEXT,  /* Its text makes no paragraph of its own alone. */
-    LITRYN_CONTENT_SPLICE_OUTCOMES
-} litryn_content_splice_outcome;
+    LITRYN_CONTENT_DRIVE_NONE,  /* Not asked: no statement, or no last realization to take. */
+    LITRYN_CONTENT_DRIVE_TAKEN, /* Every chunk but those made again taken from the last. */
+    LITRYN_CONTENT_DRIVE_STORY, /* The last realization declares no chunks. */
+    LITRYN_CONTENT_DRIVE_ITEM,  /* The edit is not inside a Text of the item's nodes. */
+    LITRYN_CONTENT_DRIVE_CHUNK, /* A chunk the walk makes again is not one made alone. */
+    LITRYN_CONTENT_DRIVE_OUTCOMES
+} litryn_content_drive_outcome;
 
-typedef struct litryn_content_splice_request
+typedef struct litryn_content_drive_request
 {
     const litryn_content_realized *last;
     const litryn_source *source;
     const litryn_authored_result *authored;
+    /* The numbers the story's generated texts read now: its document's evaluated index, or its
+     * graph's. */
+    const litryn_semantic_index *semantics;
     /* The story's text, the node of the last realization's first occurrence, and its body item
-     * replaced since by one item: every other node keeps its handle, and every source byte past
-     * the item moved by `source_difference`. */
+     * replaced since by one item made again node for node in its shape
+     * (litryn_document_local_edit): every node keeps its handle, and every source byte past the
+     * item moved by `source_difference`. */
     litryn_authored_handle text;
     size_t item;
     litryn_i64 source_difference;
     /* Every byte changed since is in [edited_start, edited_end) of the source, which was
      * [edited_start, edited_end - source_difference) of the last realization's. */
     size_t edited_start, edited_end;
-    litryn_text_reuse reuse; /* Its locate and chunks: how the item's chunk is made. */
+    litryn_text_reuse reuse; /* Its locate and chunks: how a chunk is made again. */
     litryn_content_realize_limits limits;
-} litryn_content_splice_request;
+} litryn_content_drive_request;
 
-/* A realization equal to a full one of the story when the request's statement holds: the last
- * one's occurrences, contexts and every other paragraph's chunk taken, moved past the item, and
- * the item's paragraph made from its Texts alone. NULL in *out with the reason when the last one
- * or the item is not one it takes. The result is detached as litryn_content_realize's is. */
-litryn_result litryn_content_realize_splice(litryn_allocator allocator,
-                                            const litryn_content_splice_request *request,
-                                            litryn_content_splice_outcome *outcome,
+/* A realization equal to a full one of the story when the request's statement holds, made by the
+ * driver: the chunks of the item's nodes and those a changed number reads made again, each a
+ * paragraph made from its logged fragments with its Texts read now (litryn_text_flow_paragraph),
+ * or taken where none of its bytes changed; every other chunk, the occurrences and the contexts
+ * taken from the last. NULL in *out with the reason when the last one or the edit is not one it
+ * takes. The result is detached as litryn_content_realize's is. */
+litryn_result litryn_content_realize_driven(litryn_allocator allocator,
+                                            const litryn_content_drive_request *request,
+                                            litryn_content_drive_outcome *outcome,
                                             litryn_content_realization **out);
-/* Whether nothing in a realization is made by a call or read across its paragraphs: every
- * occurrence authored outside any call, every paragraph a text paragraph of its own chunk, and no
- * inline object, maths, paragraph box, table or gradient. */
-bool litryn_content_realization_plain(const litryn_content_realization *result);
-/* Whether a realization is plain but for paragraph boxes and footnotes collected after its text,
- * which no edit of one paragraph of Texts changes: litryn_content_realize_splice takes such a one.
- * `text_paragraphs`: its paragraphs before the collected notes, every one for a plain one. */
-bool litryn_content_realization_takeable(const litryn_content_realization *result,
-                                         size_t *text_paragraphs);
-/* For a realization that took the last one but for one paragraph (litryn_content_realize_splice):
- * that paragraph's index, every other paragraph's chunk the last one's at its index, and the edit
- * in every numbering (litryn_edit_map: its source, text, items, mappings, suppliers and chunks).
- * False for a realization made in full. */
-bool litryn_content_realization_spliced(const litryn_content_realization *result, size_t *paragraph,
-                                        litryn_edit_map *map);
+/* Its chunks as the driver walks them, held by the realization; NULL when it declares none: a call,
+ * a table, an object or maths, a generated text reading what no declared number gives, or a chunk
+ * of two items. */
+const litryn_driver_sequence *
+litryn_content_realization_chunks(const litryn_content_realization *result);
+/* For a realization the driver made (litryn_content_realize_driven): the chunks it made again,
+ * ascending, every other chunk the last one's at its index; and the edit in every numbering
+ * (litryn_edit_map: its source, and with one chunk made, its text, items, mappings, suppliers and
+ * chunks too). False for a realization made in full. */
+bool litryn_content_realization_driven(const litryn_content_realization *result,
+                                       const size_t **made, size_t *count, litryn_edit_map *map);
 void litryn_content_realization_destroy(litryn_content_realization *result);
 const litryn_text_itemization *
 litryn_content_realization_items(const litryn_content_realization *result);

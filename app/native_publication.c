@@ -67,7 +67,6 @@ void litryn_native_publication_destroy(litryn_native_publication *p)
     litryn_native_publication_pieces_release(&p->pieces, &p->piece_units, &p->held);
     litryn_vector_destroy(&p->piece_layout);
     litryn_vector_destroy(&p->unit_reuse);
-    litryn_vector_destroy(&p->request_reuse);
     litryn_vector_destroy(&p->owners);
     litryn_vector_destroy(&p->retained);
     litryn_vector_destroy(&p->placed);
@@ -579,8 +578,8 @@ litryn_result litryn_native_publication_verify_kept(litryn_allocator a,
                                                     const litryn_document_request *request,
                                                     const litryn_document_report *document)
 {
-    const bool spliced = litryn_document_spliced(document->result);
-    if (!request->text.previous && !spliced)
+    const bool driven = litryn_document_driven(document->result);
+    if (!request->text.previous && !driven)
     {
         return LITRYN_OK;
     }
@@ -609,7 +608,7 @@ litryn_result litryn_native_publication_verify_kept(litryn_allocator a,
     {
         r = LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if (r == LITRYN_OK && spliced &&
+    if (r == LITRYN_OK && driven &&
         !same_realized(litryn_document_realization(document->result),
                        litryn_document_realization(fresh.result)))
     {
@@ -1251,6 +1250,8 @@ static litryn_result produce(litryn_native_publication *p,
     p->source.length = q->document.source_length;
     p->request = *q;
     p->request.document.document.publishing = NULL;
+    p->request.reuse = NULL; /* The caller's, read only while this produces. */
+    p->request.reuse_count = 0;
     p->request.marks = NULL; /* The caller's, read only while this produces. */
     TRY(litryn_vector_init(&p->page_table, p->allocator, sizeof(litryn_semantic_page),
                            _Alignof(litryn_semantic_page)));
@@ -1275,16 +1276,9 @@ static litryn_result produce(litryn_native_publication *p,
                                            .names = &p->page_names};
         p->request.document.document.pages = &p->pages;
     }
-    TRY(litryn_vector_init(&p->request_reuse, p->allocator, sizeof(litryn_paragraph_reuse *),
-                           _Alignof(litryn_paragraph_reuse *)));
     TRY(litryn_vector_init(&p->owners, p->allocator, sizeof(const litryn_native_presentation *),
                            _Alignof(const litryn_native_presentation *)));
     TRY(litryn_vector_init(&p->retained, p->allocator, sizeof(bool), _Alignof(bool)));
-    if (q->reuse && q->reuse_count)
-    {
-        TRY(litryn_vector_append(&p->request_reuse, q->reuse, q->reuse_count));
-    }
-    p->request.reuse = q->reuse ? p->request_reuse.data : NULL;
     TRY(litryn_vector_reserve_exact(&p->owners, graph->story_count));
     TRY(litryn_vector_reserve_exact(&p->retained, graph->story_count));
     p->owners.length = p->retained.length = graph->story_count;
@@ -2158,7 +2152,7 @@ bool litryn_native_publication_story_retained(const litryn_native_publication *p
 
 litryn_result litryn_native_publication_story_current(litryn_native_publication *p,
                                                       const litryn_publishing *publishing,
-                                                      size_t story)
+                                                      size_t story, litryn_paragraph_reuse *reuse)
 {
     if (!p || !publishing || story >= p->children.length)
     {
@@ -2201,7 +2195,7 @@ litryn_result litryn_native_publication_story_current(litryn_native_publication 
             .exact_set = shown.pending != NULL,
             .exact_pending = shown.pending,
             .direct_story = true,
-            .reuse = q->reuse ? q->reuse[story] : NULL,
+            .reuse = reuse,
             .capture_limits = &q->capture};
         r = litryn_native_presentation_capture(
             p->allocator, document.result, request.document.source, q->syntax,
@@ -2228,6 +2222,11 @@ litryn_result litryn_native_publication_story_current(litryn_native_publication 
     c->retained = false;
     c->shift = 0;
     return LITRYN_OK;
+}
+
+const litryn_font_opentype *litryn_native_publication_fonts(const litryn_native_publication *p)
+{
+    return p ? p->request.fonts : NULL;
 }
 
 size_t litryn_native_publication_story_page(const litryn_native_publication *p, size_t story)

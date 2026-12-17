@@ -126,6 +126,17 @@ void litryn_plan_stores_clear(litryn_plan_stores *p)
     slots_retain(p, &(litryn_publishing_view){0});
 }
 
+litryn_paragraph_reuse *litryn_plan_stores_find(const litryn_plan_stores *p, const char *id,
+                                                const litryn_font_opentype *fonts)
+{
+    if (!p->slots.length || p->fonts != fonts)
+    {
+        return NULL;
+    }
+    const size_t at = slot_of(p, id, 0);
+    return at < p->slots.length ? ((const slot *)p->slots.data)[at].store : NULL;
+}
+
 litryn_result litryn_plan_stores_take(litryn_plan_stores *p, const litryn_publishing_view *graph,
                                       const litryn_font_opentype *fonts, bool sizing,
                                       litryn_paragraph_reuse **out)

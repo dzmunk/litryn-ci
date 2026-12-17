@@ -48,10 +48,11 @@ struct litryn_document_result
     litryn_vector unknown;  /* litryn_semantic_issue: each call to no command, in order met. */
     litryn_held_text names; /* The names those issues hold. */
     litryn_content_realization *realized;
-    bool spliced; /* litryn_document_spliced */
-    /* The view whose realization it took: its identity and story (litryn_document_spliced_from). */
-    litryn_evaluated_identity spliced_from;
-    litryn_authored_handle spliced_story;
+    bool driven; /* litryn_document_driven */
+    /* The view whose realization the driver made it from: its identity and story
+     * (litryn_document_driven_from). */
+    litryn_evaluated_identity driven_from;
+    litryn_authored_handle driven_story;
 };
 
 /* Filling an evaluated index, one story at a time. */
@@ -2037,10 +2038,11 @@ static litryn_result whole_of(const litryn_authored_result *authored, litryn_aut
     return s;
 }
 
-/* A stated edit of one item of the story's text (litryn_document_local_edit): the story's last
- * realization taken but for that item, when the root child the edits were in holds this story's
- * text. Nothing before realization reads the text of a plain story, whose realization ran no call:
- * the statement and the last view decide alone. */
+/* A stated edit of one item of the story's text (litryn_document_local_edit): the story's
+ * realization made by the driver from its last one (litryn_content_realize_driven), when the root
+ * child the edits were in holds this story's text. Nothing before realization reads the text of a
+ * story whose realization declares its chunks, which ran no call: the statement, the last view and
+ * the numbers its chunks read decide alone. */
 static litryn_result take_last(coordinator *c, bool *taken)
 {
     const litryn_document_request *r = c->request;
@@ -2079,27 +2081,30 @@ static litryn_result take_last(coordinator *c, bool *taken)
     }
     litryn_content_realized last;
     s = litryn_evaluated_realized(r->last, &last);
-    litryn_content_splice_request q = {.last = &last,
-                                       .source = r->document.source,
-                                       .authored = authored,
-                                       .text = text,
-                                       .item = e->item,
-                                       .source_difference = e->source,
-                                       .edited_start = e->start,
-                                       .edited_end = e->end,
-                                       .reuse = r->text};
+    litryn_content_drive_request q = {
+        .last = &last,
+        .source = r->document.source,
+        .authored = authored,
+        .semantics = r->document.semantics ? r->document.semantics
+                                           : litryn_publishing_semantics(r->document.publishing),
+        .text = text,
+        .item = e->item,
+        .source_difference = e->source,
+        .edited_start = e->start,
+        .edited_end = e->end,
+        .reuse = r->text};
     if (s != LITRYN_OK || !flow_remaining(c, &q.limits))
     {
         return s;
     }
     litryn_content_realization *made = NULL;
-    s = litryn_content_realize_splice(c->allocator, &q, &c->report.local, &made);
+    s = litryn_content_realize_driven(c->allocator, &q, &c->report.local, &made);
     if (s == LITRYN_OK && made)
     {
         c->result->realized = made;
-        c->result->spliced = true;
-        c->result->spliced_from = view.identity;
-        c->result->spliced_story = view.story_content;
+        c->result->driven = true;
+        c->result->driven_from = view.identity;
+        c->result->driven_story = view.story_content;
         c->report.realization.outcome = LITRYN_CONTENT_REALIZED;
         *taken = true;
     }
@@ -3228,24 +3233,23 @@ const litryn_content_realization *litryn_document_realization(const litryn_docum
     return r == NULL ? NULL : r->realized;
 }
 
-bool litryn_document_spliced(const litryn_document_result *r)
+bool litryn_document_driven(const litryn_document_result *r)
 {
-    return r && r->spliced;
+    return r && r->driven;
 }
 
-bool litryn_document_spliced_from(const litryn_document_result *r,
-                                  const litryn_evaluated_view *view)
+bool litryn_document_driven_from(const litryn_document_result *r, const litryn_evaluated_view *view)
 {
     litryn_evaluated_snapshot v;
-    if (!r || !r->spliced || !view || litryn_evaluated_get(view, &v) != LITRYN_OK)
+    if (!r || !r->driven || !view || litryn_evaluated_get(view, &v) != LITRYN_OK)
     {
         return false;
     }
-    const litryn_evaluated_identity *a = &r->spliced_from;
+    const litryn_evaluated_identity *a = &r->driven_from;
     return v.identity.publication == a->publication && v.identity.evaluation == a->evaluation &&
            v.identity.revision == a->revision && v.identity.source_id.value == a->source_id.value &&
            v.identity.source_length == a->source_length &&
-           litryn_authored_handle_equal(v.story_content, r->spliced_story);
+           litryn_authored_handle_equal(v.story_content, r->driven_story);
 }
 
 litryn_result litryn_document_get_identity(const litryn_document_result *r,

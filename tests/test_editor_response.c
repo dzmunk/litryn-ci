@@ -1,5 +1,6 @@
 #include "editor_protocol.h"
 #include "editor_response.h"
+#include "native_publication.h"
 #include "test.h"
 #include "test_live_native.h"
 #include "test_png_fixture.h"
@@ -827,6 +828,111 @@ static bool paint_by_reference(void)
     return true;
 }
 
+/* A sections response's paint length field. */
+static litryn_u64 paint_length(const litryn_vector *response)
+{
+    const unsigned char *b = response->data;
+    litryn_u64 value = 0;
+    for (size_t i = 0; i < 8; ++i)
+    {
+        value = value * 256 + b[4 + LITRYN_APP_FIELD_PAINT_LENGTH * 8 + i];
+    }
+    return value;
+}
+
+/* One prepare of the session and, when `transport` is given, its sections response through it;
+ * the snapshot in *out. */
+static bool sections_prepared(litryn_editor_session *s, litryn_editor_section_transport *transport,
+                              litryn_live_snapshot *out)
+{
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    CHECK(litryn_editor_session_snapshot(s, out) == LITRYN_OK && out->sections_length);
+    if (transport)
+    {
+        const litryn_editor_receipt receipt = {.update = {.revision = report.revision}};
+        litryn_vector response;
+        CHECK(litryn_vector_init(&response, litryn_allocator_system(), 1, 1) == LITRYN_OK);
+        const bool sent = litryn_editor_write_sections_response(
+            s, LITRYN_APP_OP_PREPARE_SECTIONS, 23, LITRYN_OK, &receipt, &report, true, 0, 0, NULL,
+            0, NULL, NULL, NULL, NULL, transport, NULL, keep, &response);
+        /* Sent whole: every unit literal, none referred to the sections held. */
+        const bool whole = sent && paint_length(&response) == out->sections_length;
+        litryn_vector_destroy(&response);
+        CHECK(sent && whole && !transport->verify_failures);
+    }
+    return true;
+}
+
+/* The sections a publication's units are matched against are its own session's last ones. Each
+ * session numbers its sections publications from the start, so a new document's can reach the
+ * number of the sections the host holds of the last document, with units of the same lengths and
+ * other bytes; the worker resets its transport when it opens a document, and the new document's
+ * first sections are sent whole. The verify control refuses a reference to other bytes. */
+static bool sections_across_sessions(void)
+{
+    litryn_live_native_policy native = session_native;
+    native.reuse_plans = native.update_sections = native.glyph_runs = true;
+    native.publication_reuse = LITRYN_PUBLICATION_REUSE_ON;
+    native.retention_allocator = litryn_allocator_system();
+    litryn_live_policy policy = session_policy();
+    policy.native = &native;
+    test_allocator_state memory = {0};
+    litryn_editor_section_transport transport;
+    CHECK(litryn_editor_section_transport_init(&transport, test_allocator_make(&memory)) ==
+          LITRYN_OK);
+    transport.verify = true;
+    /* Two documents whose units have the same lengths: tabular digits, other glyphs. */
+    char source[2][4096];
+    size_t length[2];
+    for (size_t d = 0; d < 2; ++d)
+    {
+        length[d] = (size_t)snprintf(source[d], sizeof(source[d]), "\\paginate(body){");
+        for (size_t p = 0; p < 12; ++p)
+        {
+            length[d] += (size_t)snprintf(source[d] + length[d], sizeof(source[d]) - length[d],
+                                          "Paragraph %zu holds words that wrap across lines.\n\n",
+                                          d ? 9 - p % 10 : p % 10);
+        }
+        length[d] += (size_t)snprintf(source[d] + length[d], sizeof(source[d]) - length[d], "}\n");
+        CHECK(length[d] < sizeof(source[d]));
+    }
+    litryn_editor_session *first = NULL;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 23, &policy,
+                                                  source[0], length[0], NULL, 0, NULL,
+                                                  &first) == LITRYN_OK);
+    litryn_live_snapshot snapshot;
+    CHECK(sections_prepared(first, &transport, &snapshot) && transport.held &&
+          transport.generation == 1);
+    litryn_editor_session_destroy(first);
+    /* The worker opens the second document. */
+    litryn_editor_section_transport_reset(&transport);
+    CHECK(!transport.held && !transport.generation);
+    litryn_editor_session *second = NULL;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 23, &policy,
+                                                  source[1], length[1], NULL, 0, NULL,
+                                                  &second) == LITRYN_OK);
+    /* Its first sections are not sent (a prepare whose response was not written), so the second's
+     * base is the generation the last document's sections had, each of its units its first's. */
+    CHECK(sections_prepared(second, NULL, &snapshot));
+    CHECK(sections_prepared(second, &transport, &snapshot) && snapshot.reuse_base == 1 &&
+          snapshot.unit_reuse_count && transport.held && transport.generation == 2);
+    size_t referred = 0;
+    for (size_t i = 0; i < snapshot.unit_reuse_count; ++i)
+    {
+        referred += snapshot.unit_reuse[i] != 0;
+    }
+    CHECK(referred);
+    litryn_editor_session_destroy(second);
+    litryn_editor_section_transport_destroy(&transport);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    printf("PASS a new session's sections are sent whole, never matched against the last one's "
+           "(%zu units its publication matched)\n",
+           referred);
+    return true;
+}
+
 /* One response of `source` through `sources`, its bytes in *c. */
 static bool respond_with(test_allocator_state *memory, const char *source, size_t length,
                          litryn_editor_source_transport *sources, capture *c)
@@ -980,7 +1086,8 @@ int main(void)
     const int result = response_contract() && publishing_contract() && call_binding_contract() &&
                                use_inputs_contract() && shared_value_contract() &&
                                resource_contract() && paint_by_reference() &&
-                               source_replacements() && atom_replacements()
+                               sections_across_sessions() && source_replacements() &&
+                               atom_replacements()
                            ? 0
                            : 1;
     litryn_font_opentype_destroy(session_native.fonts);

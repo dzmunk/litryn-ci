@@ -3716,8 +3716,9 @@ static bool same_item_records(const litryn_evaluated_snapshot *s, const litryn_f
  * records), at the same distance from the page's start, and what each supplier adds (domain,
  * component, forward declaration's state, origin) and each mapping's target (its kind,
  * authority and authority's kind) moved by one delta per kind. The fragment kinds follow from
- * the chunk: its Texts are the same nodes. An item in another chunk than the previous one's is
- * compared record by record (same_item_records). */
+ * the chunk: its Texts are the same nodes. An item in another chunk than the previous one's, or
+ * in the same chunk whose suppliers moved apart (a paragraph around a note's body that changed),
+ * is compared record by record (same_item_records), its own suppliers alone. */
 static bool same_items(const litryn_evaluated_snapshot *s, const litryn_forward_targets *t,
                        size_t lo, size_t hi, size_t from, const litryn_evaluated_snapshot *ps,
                        const litryn_forward_targets *pt, size_t plo, size_t phi, size_t pfrom,
@@ -3752,18 +3753,29 @@ static bool same_items(const litryn_evaluated_snapshot *s, const litryn_forward_
         {
             return false;
         }
-        for (size_t q = 0; q < k->supplier_count; ++q)
+        const size_t first = i - a->item;
+        const size_t last = hi - a->item < k->item_count ? hi - a->item : k->item_count;
+        const deltas before = *d;
+        bool together = true;
+        for (size_t q = 0; together && q < k->supplier_count; ++q)
         {
             const litryn_text_supplier *u = &x->suppliers[a->supplier + q];
             const litryn_text_supplier *v = &y->suppliers[b->supplier + q];
-            if (!same_supplier(s, u, ps, v, d) ||
-                !origin_moved(u, u->origin_base, v->origin_base, d))
-            {
-                return false;
-            }
+            together =
+                same_supplier(s, u, ps, v, d) && origin_moved(u, u->origin_base, v->origin_base, d);
         }
-        const size_t first = i - a->item;
-        const size_t last = hi - a->item < k->item_count ? hi - a->item : k->item_count;
+        if (!together)
+        {
+            *d = before;
+            for (size_t r = first; r < last; ++r, ++i, ++j)
+            {
+                if (!same_item_records(s, t, a, i, from, ps, pt, b, j, pfrom, d))
+                {
+                    return false;
+                }
+            }
+            continue;
+        }
         for (size_t r = first; r < last; ++r)
         {
             const litryn_text_item_record record = litryn_text_chunk_item(k, r);

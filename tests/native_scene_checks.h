@@ -6,6 +6,7 @@
 #include "native_publication.h"
 #include "native_scene.h"
 #include "pdf_streams.h"
+#include "plan_stores.h"
 #include "test_inspection_read.h"
 #include "test_native_hit_answers.h"
 #include "test_pdf_samples.h"
@@ -155,7 +156,8 @@ static bool native_scene_checks(const char *html_path, const char *proof_path)
           native_nested_list_first(fonts) && native_paragraph_inheritance(fonts) &&
           native_indent_after_heading(fonts) && native_paragraph_keeps(fonts) &&
           native_decorations(fonts) && paged_story_bases(fonts, false, false) &&
-          paged_story_bases(fonts, true, false) && paged_story_bases(fonts, true, true));
+          paged_story_bases(fonts, true, false) && paged_story_bases(fonts, true, true) &&
+          retained_story_stores(fonts));
     litryn_native_presentation children[4] = {0};
     const litryn_native_presentation *owners[4];
     litryn_inspection_view old[4];

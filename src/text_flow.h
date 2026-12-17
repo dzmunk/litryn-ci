@@ -77,6 +77,10 @@ typedef struct litryn_text_flow_builder
     litryn_flow_budget charged;
     litryn_text_itemize_work worked;
     bool keepable;
+    /* The open paragraph's chunk can be made again from the log alone (litryn_text_chunk
+     * .replayable): its generated texts are logged too, their bytes in `generated`. */
+    bool replayable;
+    litryn_vector generated;
 } litryn_text_flow_builder;
 
 litryn_result litryn_text_flow_init(litryn_text_flow_builder *b, litryn_allocator allocator,
@@ -183,17 +187,18 @@ litryn_result litryn_text_flow_generated_tabbed(litryn_text_flow_builder *,
                                                 const unsigned char *after, size_t m);
 litryn_result litryn_text_flow_finish(litryn_text_flow_builder *b);
 /* One paragraph made from its fragments alone, as a flow makes a paragraph that begins with them
- * after a boundary and holds them alone (litryn_text_chunk.keepable): an itemization of that one
+ * after a boundary and holds them alone (litryn_text_chunk.replayable): an itemization of that one
  * paragraph and its chunk, made with `chunks`, its records relative to the chunk as every chunk's
- * are, for a caller to take into another itemization. Where `ends` (NULL: nowhere) holds true for
- * a fragment, the paragraph it stands in ends after it and must hold nothing: an empty paragraph
- * before the one made, its records in the chunk (litryn_text_fragment_record.ends). NULL when
- * they make no paragraph of their own or are refused. The fragments' contexts are the
- * typography's; `source` is the document's. */
+ * are, for a caller to take into another itemization. A fragment of domain LITRYN_FLOW_GENERATED
+ * is a generated text without title, its bytes [authored.origin.start, + authored.origin.length)
+ * of `generated`. Where `ends` (NULL: nowhere) holds true for a fragment, the paragraph it stands
+ * in ends after it and must hold nothing: an empty paragraph before the one made, its records in
+ * the chunk (litryn_text_fragment_record.ends). NULL when they make no paragraph of their own or
+ * are refused. The fragments' contexts are the typography's; `source` is the document's. */
 litryn_result
 litryn_text_flow_paragraph(litryn_allocator allocator, const litryn_typography_result *typography,
                            const litryn_source *source, const litryn_typography_fragment *fragments,
-                           const bool *ends, size_t count, litryn_text_locate_fn locate,
-                           void *locate_user, litryn_allocator chunks, litryn_flow_budget *budget,
-                           litryn_text_itemization **out);
+                           const bool *ends, size_t count, const unsigned char *generated,
+                           litryn_text_locate_fn locate, void *locate_user, litryn_allocator chunks,
+                           litryn_flow_budget *budget, litryn_text_itemization **out);
 #endif

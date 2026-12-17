@@ -1550,6 +1550,145 @@ static bool kept_chunks(void)
     return true;
 }
 
+/* Each paragraph's chunk of `view` held `count` times. */
+static bool chunks_held(const litryn_text_itemization_view *view, size_t count)
+{
+    for (size_t i = 0; i < view->paragraph_count; ++i)
+        CHECK(view->chunks[i].chunk->references == count);
+    return true;
+}
+
+/* Against the typography store its retained result was signed against, a shaping signs no
+ * paragraph whose chunk, place and contexts are the same, and signs again, and keeps by its
+ * records, one of the same text in another chunk, whose mark then replaces the last one; the
+ * bytes of replaced marks are given back once they are half of them. Every allocation failure on
+ * either path leaves the retained result as it was. */
+static bool same_store(void)
+{
+    static const char text[] = "one alpha\n\ntwo b\\format{e}ta\n\nthree gamma\n\nfour delta\n\n"
+                               "five epsilon";
+    setup s;
+    CHECK(prepare(&s, text, 0));
+    /* A second itemization of the same typography: the same store, chunks of its own. */
+    litryn_text_itemize_report other;
+    litryn_text_itemization_view other_text;
+    CHECK(itemize(&s.f, s.typography, &other, &other_text));
+    const size_t paragraphs = s.text.paragraph_count;
+    CHECK(paragraphs == 5 && other_text.chunks[0].chunk != s.text.chunks[0].chunk);
+    CHECK(chunks_held(&s.text, 1) && chunks_held(&other_text, 1));
+    backend b = {0};
+    litryn_typesetting_report cold;
+    CHECK(execute(&s, &b, LITRYN_TYPESETTING_AUTO, &cold, &(litryn_typesetting_view){0}));
+    litryn_typesetting_report first;
+    CHECK(shape_retained(&s, &b, litryn_allocator_system(), NULL, &first));
+    /* A chunk that is not keepable is held only once a paragraph is kept with it. */
+    CHECK(first.work.signed_paragraphs == paragraphs && chunks_held(&s.text, 1));
+    litryn_typesetting_result *result = first.result;
+    for (unsigned round = 0; round < 6; ++round)
+    {
+        /* The same chunks again: nothing signed, but when the paragraphs are first kept with
+         * them. */
+        litryn_typesetting_report again;
+        litryn_typesetting_request q = shaping(round % 2 ? other.result : s.input.result, &b);
+        q.retain = true;
+        q.previous = result;
+        CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &again) == LITRYN_OK &&
+              again.outcome == LITRYN_TYPESETTING_SHAPED && again.result == result);
+        CHECK(again.work.kept_paragraphs == paragraphs &&
+              again.work.signed_paragraphs == (round ? 0 : paragraphs) &&
+              again.work.paragraphs == 0);
+        CHECK(litryn_typesetting_equal(result, cold.result));
+        /* The other itemization's chunks: every paragraph signed and kept by its records, its
+         * marks now holding those chunks and letting the last go. */
+        litryn_typesetting_report swapped;
+        q = shaping(round % 2 ? s.input.result : other.result, &b);
+        q.retain = true;
+        q.previous = result;
+        CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &swapped) == LITRYN_OK &&
+              swapped.outcome == LITRYN_TYPESETTING_SHAPED && swapped.result == result);
+        CHECK(swapped.work.kept_paragraphs == paragraphs &&
+              swapped.work.signed_paragraphs == paragraphs && swapped.work.paragraphs == 0);
+        CHECK(litryn_typesetting_equal(result, cold.result));
+        CHECK(chunks_held(round % 2 ? &s.text : &other_text, 2) &&
+              chunks_held(round % 2 ? &other_text : &s.text, 1));
+    }
+    litryn_typesetting_destroy(result);
+    CHECK(chunks_held(&s.text, 1) && chunks_held(&other_text, 1));
+
+    /* A result holds no chunk another allocator made unless it is keepable: one shaping with its
+     * own allocator signs every paragraph's records again. */
+    test_allocator_state state = {0};
+    const litryn_allocator a = test_allocator_make(&state);
+    litryn_typesetting_report apart;
+    CHECK(shape_retained(&s, &b, a, NULL, &apart));
+    for (unsigned round = 0; round < 2; ++round)
+    {
+        CHECK(shape_retained(&s, &b, a, apart.result, &apart));
+        CHECK(apart.work.kept_paragraphs == paragraphs &&
+              apart.work.signed_paragraphs == paragraphs && chunks_held(&s.text, 1));
+    }
+    litryn_typesetting_destroy(apart.result);
+    CHECK(state.live_count == 0);
+    /* Allocation failures on every path, with itemizations of the result's allocator: the same
+     * chunks, first kept by their records and then by identity, then others and the first again,
+     * each kept by its records. */
+    litryn_text_itemize_report mine[2];
+    litryn_text_itemization_view mine_text[2];
+    for (size_t i = 0; i < 2; ++i)
+    {
+        CHECK(litryn_text_itemize(a, s.f.source, source_id, s.typography, &mine[i]) == LITRYN_OK &&
+              mine[i].outcome == LITRYN_TEXT_ITEMIZED &&
+              litryn_text_itemization_get(mine[i].result, &mine_text[i]) == LITRYN_OK);
+    }
+    litryn_typesetting_report kept;
+    litryn_typesetting_request opening = shaping(mine[0].result, &b);
+    opening.retain = true;
+    CHECK(litryn_typesetting_shape(a, &opening, &kept) == LITRYN_OK &&
+          kept.outcome == LITRYN_TYPESETTING_SHAPED);
+    CHECK(chunks_held(&mine_text[0], 1));
+    static const unsigned order[] = {0, 0, 1, 0};
+    static const unsigned held[] = {1, 2, 2, 2}; /* Of the last itemization's chunks. */
+    for (unsigned path = 0; path < 4; ++path)
+    {
+        const size_t live = state.live_count;
+        const unsigned to = order[path];
+        const unsigned from = path ? order[path - 1] : 0;
+        for (size_t fail = 1;; ++fail)
+        {
+            state.fail_on_attempt = state.attempts + fail;
+            litryn_typesetting_request q = shaping(mine[to].result, &b);
+            q.retain = true;
+            q.previous = kept.result;
+            litryn_typesetting_report r;
+            const litryn_result status = litryn_typesetting_shape(a, &q, &r);
+            state.fail_on_attempt = 0;
+            if (status == LITRYN_OK)
+            {
+                CHECK(r.outcome == LITRYN_TYPESETTING_SHAPED && r.result == kept.result &&
+                      r.work.kept_paragraphs == paragraphs &&
+                      r.work.signed_paragraphs == (path == 1 ? 0 : paragraphs));
+                break;
+            }
+            CHECK(status == LITRYN_ERROR_OUT_OF_MEMORY);
+            CHECK(litryn_typesetting_equal(kept.result, cold.result) && state.live_count == live &&
+                  !state.metadata_error);
+            CHECK(chunks_held(&mine_text[from], held[path]));
+        }
+        CHECK(litryn_typesetting_equal(kept.result, cold.result));
+        CHECK(chunks_held(&mine_text[to], 2) && chunks_held(&mine_text[1 - to], 1));
+    }
+    litryn_typesetting_destroy(kept.result);
+    litryn_text_itemization_destroy(mine[0].result);
+    litryn_text_itemization_destroy(mine[1].result);
+    CHECK(state.live_count == 0 && !state.metadata_error);
+    litryn_typesetting_destroy(cold.result);
+    litryn_text_itemization_destroy(other.result);
+    cleanup(&s);
+    puts("PASS: against one typography store a shaping signs only paragraphs whose chunk or "
+         "contexts changed; a failed one leaves its result as it was");
+    return true;
+}
+
 int main(void)
 {
 #ifdef LITRYN_TEST_LUAJIT
@@ -1559,7 +1698,7 @@ int main(void)
     if (!realized_content() || !basics() || !unicode_generation() || !bidi_scripts() ||
         !compatibility() || !refusals() || !failures_lifetime() || !locality() ||
         !groups_and_growth() || !document_defaults() || !retained_patch() || !retained_pieces() ||
-        !kept_chunks())
+        !kept_chunks() || !same_store())
         return 1;
     puts("PASS: generic Unicode/fallback/shaping service");
     return 0;

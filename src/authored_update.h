@@ -34,8 +34,9 @@ typedef struct litryn_authored_update_measurement
     /* A splice inside one story's text (body_spliced): root child body_story's body items
      * [body_first, body_first + body_count) were replaced by body_made items made from the new
      * bytes, every other node keeping its handle (PUBLISHING "The paragraph-local
-     * edit"). */
-    bool body_spliced;
+     * edit"). With body_paired the made items stand node for node for the replaced ones, each
+     * of one kind with as many children and with its handle (storage.body_paired). */
+    bool body_spliced, body_paired;
     size_t body_story, body_first, body_count, body_made;
     litryn_authored_lower_measurement lowering, full_lowering;
     litryn_authored_reuse_measurement storage;

@@ -4651,12 +4651,118 @@ void litryn_typography_store_hold(const litryn_typography_store *store)
     }
 }
 
+struct litryn_typography_identity
+{
+    litryn_allocator allocator;
+    size_t references;
+    litryn_typography_store *store; /* The store it is now, if that lives; not held. */
+};
+
+const litryn_typography_identity *
+litryn_typography_store_identity(const litryn_typography_store *store)
+{
+    return store ? store->identity : NULL;
+}
+
+static bool movable(const litryn_typography_identity *own)
+{
+    return own != NULL && own->references == 1;
+}
+
+/* Whether `allocator` frees what `identity` was made with: holders share only such an identity. */
+static bool shareable(const litryn_typography_identity *identity, litryn_allocator allocator)
+{
+    return identity->allocator.user == allocator.user &&
+           identity->allocator.allocate == allocator.allocate &&
+           identity->allocator.deallocate == allocator.deallocate;
+}
+
+litryn_result litryn_typography_identity_reserve(litryn_allocator allocator,
+                                                 const litryn_typography_store *store,
+                                                 const litryn_typography_identity *own,
+                                                 litryn_typography_identity **spare)
+{
+    if (store == NULL || spare == NULL)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *spare = NULL;
+    if (store->identity != NULL || (movable(own) && shareable(own, allocator)))
+    {
+        return LITRYN_OK;
+    }
+    litryn_typography_identity *made = NULL;
+    const litryn_result status = litryn_allocate(
+        allocator, sizeof(*made), _Alignof(litryn_typography_identity), (void **)&made);
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    *made = (litryn_typography_identity){.allocator = allocator, .references = 1};
+    *spare = made;
+    return LITRYN_OK;
+}
+
+const litryn_typography_identity *
+litryn_typography_identity_take(litryn_allocator allocator, const litryn_typography_store *store,
+                                const litryn_typography_identity *own,
+                                litryn_typography_identity *spare)
+{
+    litryn_typography_store *s = (litryn_typography_store *)(void *)store;
+    litryn_typography_identity *mine = (litryn_typography_identity *)(void *)own;
+    if (s->identity != NULL)
+    {
+        litryn_typography_identity *held = shareable(s->identity, allocator) ? s->identity : NULL;
+        if (held != NULL)
+        {
+            ++held->references;
+        }
+        litryn_typography_identity_drop(mine);
+        litryn_typography_identity_drop(spare);
+        return held;
+    }
+    if (movable(mine) && shareable(mine, allocator))
+    {
+        /* Its only holder leaves its store for this one. */
+        litryn_typography_identity_drop(spare);
+        spare = mine;
+        if (spare->store != NULL)
+        {
+            spare->store->identity = NULL;
+        }
+    }
+    else
+    {
+        litryn_typography_identity_drop(mine);
+    }
+    spare->store = s;
+    s->identity = spare;
+    return spare;
+}
+
+void litryn_typography_identity_drop(const litryn_typography_identity *identity)
+{
+    litryn_typography_identity *i = (litryn_typography_identity *)(void *)identity;
+    if (i != NULL && --i->references == 0)
+    {
+        if (i->store != NULL)
+        {
+            i->store->identity = NULL;
+        }
+        litryn_deallocate(i->allocator, i, sizeof(*i), _Alignof(litryn_typography_identity));
+    }
+}
+
 void litryn_typography_store_drop(const litryn_typography_store *store)
 {
     litryn_typography_store *s = (litryn_typography_store *)(void *)store;
     if (s == NULL || --s->references != 0)
     {
         return;
+    }
+    if (s->identity != NULL)
+    {
+        s->identity->store = NULL;
     }
     litryn_vector_destroy(&s->contexts);
     litryn_vector_destroy(&s->boxes);

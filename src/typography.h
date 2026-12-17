@@ -732,6 +732,32 @@ typedef struct litryn_typography_store litryn_typography_store;
 const litryn_typography_store *litryn_typography_store_of(const litryn_typography_result *);
 void litryn_typography_store_hold(const litryn_typography_store *);
 void litryn_typography_store_drop(const litryn_typography_store *);
+/* A store's identity, for a reader that remembers what it read of a store's records by their
+ * indices: holding the identity it read them with, it knows a later store to be that one (a
+ * context index then names the same context) when the store has that identity now. Holders, not
+ * the store, keep an identity, made with a holder's allocator, which outlives the store without
+ * its records; a store has at most one, and one identity names at most one store, so an identity a
+ * holder keeps is never another store's while another holds it. Holders share an identity only
+ * when their allocators are the same. */
+typedef struct litryn_typography_identity litryn_typography_identity;
+/* The identity `store` has now, NULL if none: not held. */
+const litryn_typography_identity *litryn_typography_store_identity(const litryn_typography_store *);
+/* What litryn_typography_identity_take needs to give the caller `store`'s identity: made with
+ * `allocator` into *spare only when the store has none and `own` (the caller's, or NULL) has
+ * another holder or another allocator. */
+litryn_result litryn_typography_identity_reserve(litryn_allocator allocator,
+                                                 const litryn_typography_store *store,
+                                                 const litryn_typography_identity *own,
+                                                 litryn_typography_identity **spare);
+/* Never fails: the caller's identity `own` given up for `store`'s, held once for the caller, or
+ * NULL where the store's is another allocator's. A store with none takes `own` when the caller
+ * is its only holder, leaving the store it named, otherwise the reserved spare; a spare not taken
+ * is freed. */
+const litryn_typography_identity *
+litryn_typography_identity_take(litryn_allocator allocator, const litryn_typography_store *store,
+                                const litryn_typography_identity *own,
+                                litryn_typography_identity *spare);
+void litryn_typography_identity_drop(const litryn_typography_identity *);
 /* Its strings at their offsets, as bytes appended to `out` (of bytes), for a reader keeping
  * offsets past the store's life; and whether a store holds the strings such bytes describe, at
  * the same offsets. */

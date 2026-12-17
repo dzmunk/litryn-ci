@@ -272,8 +272,9 @@ console.log(
     // A paragraph with no note of its own is taken as in a story without notes: the bodies of
     // marks before it are later paragraphs whose source did not move, and the pages holding them
     // are proved line by line, and the composer places the paragraphs after it as they were; its
-    // realization, view and editing targets are the last ones but for it. One holding a mark is made again with its
-    // story.
+    // realization, view and editing targets are the last ones but for it. One holding a mark
+    // takes the realization and view too, the driver making its chunk again; its lines are
+    // composed again with its story.
     const noted = source.indexOf('Paragraph 4 runs') + 3;
     await compare(
         'a story with footnotes',
@@ -288,7 +289,7 @@ console.log(
         [
             'targets,realization,view,semantics,faces,graph',
             'targets,realization,view,semantics,faces,graph',
-            'faces,graph',
+            'realization,view,faces,graph',
         ],
     );
 }

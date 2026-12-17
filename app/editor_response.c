@@ -1409,13 +1409,18 @@ static void held_free(litryn_editor_section_transport *t)
     t->held = false;
 }
 
-void litryn_editor_section_transport_destroy(litryn_editor_section_transport *t)
+void litryn_editor_section_transport_reset(litryn_editor_section_transport *t)
 {
     if (t)
     {
         wire_free(t);
         held_free(t);
     }
+}
+
+void litryn_editor_section_transport_destroy(litryn_editor_section_transport *t)
+{
+    litryn_editor_section_transport_reset(t);
 }
 
 litryn_result litryn_editor_source_transport_init(litryn_editor_source_transport *t,

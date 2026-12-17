@@ -1347,7 +1347,10 @@ the paragraph-local edit again.
   paragraph by empty ones since the chunk before (a gap's space before a story's first paragraph):
   their fragments are kept with the paragraph's, each marked where its empty paragraph ended, and the
   chunk is made again from them all (`litryn_text_flow_paragraph`), never taken whole by a later
-  itemization. The evaluated view and the snapshot hold the same chunks, unit i being chunk i.
+  itemization. A text paragraph whose generated text is one plain number keeps its fragments and that
+  text too (`litryn_text_chunk.replayable`), so the driver can make it again
+  ([Realization by chunk](#realization-by-chunk)). The evaluated view and the snapshot hold the same
+  chunks, unit i being chunk i.
 - **Shaping** is one retained result per story, patched in place: Open shapes the story into one
   reference-counted chunk, the longest equal runs of paragraphs at the front and back of a change
   stay pieces of the chunks that shaped them, and only those between are shaped, into a new chunk.
@@ -1360,10 +1363,23 @@ the paragraph-local edit again.
   its contexts by value and its plan inputs) is. The signature of a paragraph whose text chunk is
   keepable holds that chunk in place of its bytes and records, so a letter neither copies nor
   compares them for a paragraph whose chunk the last itemization's is: one chunk at one place is
-  equal, and another chunk's part is signed from its records when compared. Its contexts, objects
-  and plan inputs are signed again each time, since the typography store they come from is rebuilt
-  by every realization; a values record is signed once a shaping, and every context pointing at it
-  copies those bytes. Kept paragraphs' paragraph and run records are copied and renumbered. A run's
+  equal, and another chunk's part is signed from its records when compared. The shaping
+  holds the identity of the typography store its signatures were made against
+  (`litryn_typography_store_identity`). A realization that takes the last one for an edited
+  paragraph keeps its store, and against the same store a paragraph whose signature holds the chunk
+  now at its place, at the same offsets in it, with the same contexts by number and the same plan
+  inputs, is equal without being signed; one with a drop cap, a first-line style or objects is
+  always signed. An equal paragraph found otherwise takes its new signature in place of the old,
+  which then holds its chunk even when that is not keepable (made with the shaping's allocator):
+  such a chunk is made again by every full realization, so only a paragraph kept from the last
+  one's holds it, and a failed build leaves no chunk alive. So the first letter after a full
+  realization signs its paragraphs whose chunks are not keepable once, and a letter after that the
+  paragraphs it touched. Against another store every paragraph is signed again, its
+  contexts, objects and plan inputs by value; a values record is signed once a shaping, and every
+  context pointing at it copies those bytes. Signatures are patched in place: the new ones'
+  bytes are appended, and those no signature holds any longer are given back once they are half of
+  them. Paragraph and run records are patched in place: the front's stay as they are, the shaped
+  paragraphs' are written, and the back's move after them, renumbered. A run's
   key names strings by offset, which the store's content determines: the shaping keeps its store's
   strings (`litryn_typography_store_strings`), and a kept run's key is read again from the new
   store only where that store's strings differ. Stores end when fonts change. Line-break and
@@ -1544,17 +1560,51 @@ the same gap and measure, the notes' places made again from the lines), geometry
 story without notes: one with notes matches its pages by their records, since a body's logical place
 moves with the edit while its source stands),
 inspection targets, page semantics, the face selection's fallback marks and the sections take that
-statement. With m = n = 1 realization and the evaluated view take it too, and the semantic lists are
-the last ones (moved, when a footnote's mark is a span); a split or join realizes the story again.
-Realization, the evaluated view and the editing targets take a story whose footnotes stand in
-paragraphs other than the edited one: their bodies, collected after the text, keep their records,
-and a body written before the edit its source. The realization states the edit once in every
-numbering, as an edit map (`src/edit_map.h`: in each space the range the edit replaced and its new
-length), and each of the three moves its kept records through it: a number before the range stays,
-one past it moves, and one inside it, or a chunk whose suppliers stand on both sides, refuses. Page
-semantics move
-pages after the range whole only when every later paragraph's source moved; otherwise each such
-page is proved by its own items.
+statement. With m = n = 1 the semantic lists are the last ones (moved, when a footnote's mark is a
+span); a split or join realizes the story again. Realization and the evaluated view do not read the
+statement: the driver makes them ([Realization by chunk](#realization-by-chunk)). The editing
+targets take a story whose footnotes stand in paragraphs other than the edited one: their bodies,
+collected after the text, keep their records, and a body written before the edit its source. The
+realization states the edit once in every numbering, as an edit map (`src/edit_map.h`: in each
+space the range the edit replaced and its new length), and the view and the targets move their
+kept records through it: a number before the range stays, one past it moves, and one inside it
+refuses. Page semantics move pages after the range whole only when every later paragraph's source
+moved; otherwise each such page is proved by its own items.
+
+#### Realization by chunk
+
+A story's realization (its itemization) and its evaluated view are made by one driver
+(`src/chunk_driver.h`) from the story's last ones. Their output is a sequence of chunks, chunk i
+being paragraph i with the records before it that no paragraph holds and the last chunk the records
+after the last paragraph. Each chunk declares what it is made from:
+
+- *Its nodes*: the identities of the authored items its suppliers belong to, the paragraph's own
+  and a separator item's before it. A footnote's body, collected after the text, is a chunk of its
+  note's node. The authored update states which nodes it replaced: the edited item, made again
+  node for node in the shape it had (its calls' values, a note's body among them, keep their
+  handles), and every node it holds. A chunk is made again only when one of its nodes was.
+- *What it reads by name*: a generated number its text shows (a note's mark, a numbered item's or
+  heading's number), read from the semantic index by the node that has it. A chunk whose number
+  changed is not made alone: the whole story is realized again. Generated text whose value is no
+  such number (a `\contents`, a call's result) declares nothing, and its story is realized whole.
+- *Its counts* in each numbering it adds to: bytes, items, mappings, suppliers, boundaries and
+  paragraphs. A chunk's bases, the numbers of its first records, are the sums of the counts before
+  it, derived by the driver and stored in no record.
+
+A chunk made again is made from its paragraph's fragments read anew: each Text as it is now, each
+space between at its origin moved past the edit, and each generated text from the bytes the chunk
+kept, its number unchanged (`litryn_text_flow_paragraph`). A named chunk none of whose records reach
+the edited bytes is the last one's. The driver compares each chunk it made with the one it
+replaced and, past it, what it hands on (the absolute numberings' sums) with what the last sequence
+handed on there; every other chunk is the last one's, its records held, its numbers at the derived
+bases and its source origins moved through the edit map. A chunk whose sources lie on both sides of
+the edit (the paragraph around a note's body that changed) keeps its records, each supplier's
+origin moved alone; the view makes its records again. A story with records beside its chunks
+(tables, gradients, objects, maths, calls' values, references and forwarded content) declares no
+chunks and is realized whole. The new sequence is staged beside the last one and committed whole;
+a failure leaves the last one as it was. Under `LITRYN_PUBLICATION_REUSE=verify` the realization and
+the view are also made in full and compared, chunk sequences included
+(`litryn_driver_sequence_equal`).
 
 The questions the face selection asks of the whole document, which catalogue families its literal
 `font-family` and `math-font` values name, which `font-family` lists it writes, whether its text
@@ -1742,6 +1792,9 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   relative bytes, equal the retained ones; the publication states which units it copied
   (`litryn_native_publication_unit_reuse`), and the worker sends a `LITRYNR1` reference run for them
   when the host holds that generation, else literal units straight from the publication's buffers.
+  Each session numbers its generations from the start, so opening a document lets go of the
+  sections held: the new document's first ones are sent whole, never matched against another
+  document's units (`sections_across_sessions`, `test_editor_response`).
   Under `verify` it compares every reference with the whole last sections and stops on a difference.
   The packet units' bytes are the publication's inspection and interaction records encoded, so the
   worker keeps only their lengths: a new unit is made without its bytes, those of a kept unit go once
@@ -1951,6 +2004,11 @@ whole again against a cold open; `pending_pages_keep_their_pictures` checks that
 pending page's paint places is defined after the only other use is deleted.
 A retained story proves its current source against the exact pages it painted. Recapture borrows
 that display's pending flags only for the call. The replacement still has to match the scene.
+Recapture takes its story's plan store as the session holds it then, never one the publication was
+made with: a later take whose graph lacks the story, or a font change, destroys that story's stores
+while the publication stays, and a failed prepare keeps the publication. `retained_story_stores`
+(`test_native_paint --scene`) makes a store at the destroyed one's address and checks the
+recapture leaves it untouched.
 `stopped_object_read` moves the story by editing a preceding text and compares its object and
 source range with a whole session before the remaining pages complete.
 

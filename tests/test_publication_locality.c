@@ -43,6 +43,40 @@ static double now_ms(void)
     return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
 }
 
+static size_t offset_of(litryn_editor_session *s, const char *needle)
+{
+    size_t length = 0;
+    const unsigned char *bytes = litryn_editor_session_bytes(s, &length);
+    const size_t n = strlen(needle);
+    for (size_t i = 0; i + n <= length; ++i)
+    {
+        if (!memcmp(bytes + i, needle, n))
+            return i;
+    }
+    return SIZE_MAX;
+}
+
+/* The UTF-16 code units of `length` bytes of well-formed UTF-8. */
+static size_t utf16_units(const unsigned char *bytes, size_t length)
+{
+    size_t units = 0;
+    for (size_t i = 0; i < length; ++i)
+    {
+        units += (bytes[i] & 0xc0u) != 0x80u ? (bytes[i] >= 0xf0u ? 2u : 1u) : 0u;
+    }
+    return units;
+}
+
+/* The editor's position of needle: UTF-16 code units of the text before it (the session's
+ * source changes address UTF-16, `source_projection.h`), for text that is not all ASCII. */
+static size_t position_of(litryn_editor_session *s, const char *needle)
+{
+    size_t length = 0;
+    const unsigned char *bytes = litryn_editor_session_bytes(s, &length);
+    const size_t at = offset_of(s, needle);
+    return at == SIZE_MAX ? SIZE_MAX : utf16_units(bytes, at);
+}
+
 static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t retention)
 {
     litryn_live_native_policy native = session_native;
@@ -71,6 +105,7 @@ static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t rete
     policy.native = &native;
     size_t at;
     size_t length = build_source(stories, paragraphs, &at);
+    size_t byte = at; /* The generated source is ASCII: its position is its byte offset. */
     const char *file = getenv("LITRYN_PROFILE_SOURCE");
     if (file)
     {
@@ -78,16 +113,21 @@ static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t rete
         CHECK(f);
         length = fread(source, 1, CAP, f);
         fclose(f);
-        /* Where to edit: before the first LITRYN_PROFILE_AT, "Paragraph" by default. */
-        const char *needle = getenv("LITRYN_PROFILE_AT");
-        const char *word = strstr(source, needle ? needle : "Paragraph");
-        CHECK(word && length < CAP);
-        at = (size_t)(word - source);
+        CHECK(length < CAP);
     }
     test_allocator_state memory = {0};
     litryn_editor_session *s = NULL;
     CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 8, &policy, source,
                                                   length, NULL, 0, NULL, &s) == LITRYN_OK);
+    if (file)
+    {
+        /* Where to edit: before the first LITRYN_PROFILE_AT, "Paragraph" by default, as the
+         * editor states it (a UTF-16 position, not a byte offset). */
+        const char *needle = getenv("LITRYN_PROFILE_AT");
+        byte = offset_of(s, needle ? needle : "Paragraph");
+        at = position_of(s, needle ? needle : "Paragraph");
+        CHECK(at != SIZE_MAX);
+    }
     litryn_live_report report;
     double t = now_ms();
     CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK);
@@ -115,6 +155,10 @@ static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t rete
         t = now_ms();
         CHECK(litryn_editor_session_execute(s, &command, &receipt) == LITRYN_OK &&
               receipt.status == LITRYN_OK);
+        /* The edit stands where it was meant to: each inserts before the last one's text. */
+        size_t edited = 0;
+        const unsigned char *bytes = litryn_editor_session_bytes(s, &edited);
+        CHECK(byte + strlen(insert) <= edited && !memcmp(bytes + byte, insert, strlen(insert)));
         revision = receipt.update.revision;
         const litryn_result prepared = litryn_editor_session_prepare(s, &report);
         if (prepared != LITRYN_OK || report.phase != LITRYN_LIVE_READY)
@@ -183,34 +227,6 @@ static bool bytes_contain(litryn_editor_session *s, const char *needle)
             return true;
     }
     return false;
-}
-
-static size_t offset_of(litryn_editor_session *s, const char *needle)
-{
-    size_t length = 0;
-    const unsigned char *bytes = litryn_editor_session_bytes(s, &length);
-    const size_t n = strlen(needle);
-    for (size_t i = 0; i + n <= length; ++i)
-    {
-        if (!memcmp(bytes + i, needle, n))
-            return i;
-    }
-    return SIZE_MAX;
-}
-
-/* The editor's position of needle: UTF-16 code units of the text before it (the session's
- * source changes address UTF-16, `source_projection.h`), for text that is not all ASCII. */
-static size_t position_of(litryn_editor_session *s, const char *needle)
-{
-    size_t length = 0;
-    const unsigned char *bytes = litryn_editor_session_bytes(s, &length);
-    const size_t at = offset_of(s, needle);
-    size_t units = 0;
-    for (size_t i = 0; i < at && at != SIZE_MAX; ++i)
-    {
-        units += (bytes[i] & 0xc0u) != 0x80u ? (bytes[i] >= 0xf0u ? 2u : 1u) : 0u;
-    }
-    return at == SIZE_MAX ? SIZE_MAX : units;
 }
 
 /* The independent oracle: a new session with nothing retained, composing the same bytes. */
@@ -5448,9 +5464,10 @@ static bool edit_all(session *t, size_t count, const char *from, const char *to,
     litryn_vector whole[2] = {0};
     for (size_t i = 0; i < count; ++i)
     {
-        const size_t at = offset_of(t[i].s, from);
+        const size_t byte = offset_of(t[i].s, from), at = position_of(t[i].s, from);
         CHECK(at != SIZE_MAX);
-        const litryn_editor_source_change change = {at, at + strlen(from), to, strlen(to)};
+        const size_t end = at + utf16_units((const unsigned char *)from, strlen(from));
+        const litryn_editor_source_change change = {at, end, to, strlen(to)};
         litryn_editor_command command = {.sequence = ++t[i].sequence,
                                          .revision = t[i].report.revision,
                                          .kind = LITRYN_EDITOR_SOURCE_EDIT,
@@ -5459,6 +5476,9 @@ static bool edit_all(session *t, size_t count, const char *from, const char *to,
         litryn_editor_receipt receipt;
         CHECK(litryn_editor_session_execute(t[i].s, &command, &receipt) == LITRYN_OK &&
               receipt.status == LITRYN_OK);
+        size_t length = 0;
+        const unsigned char *bytes = litryn_editor_session_bytes(t[i].s, &length);
+        CHECK(byte + strlen(to) <= length && !memcmp(bytes + byte, to, strlen(to)));
         const litryn_result prepared = litryn_editor_session_prepare(t[i].s, &t[i].report);
         if (prepared != LITRYN_OK || t[i].report.phase != LITRYN_LIVE_READY ||
             t[i].report.status != LITRYN_OK)
@@ -5755,14 +5775,15 @@ static bool notes_keep_their_lines(void)
     return true;
 }
 
-/* A letter in a paragraph of a story whose other paragraphs hold footnotes: the bodies collected
- * after the text change with no edit of one paragraph's Texts, so its realization is the last one's
- * but for that paragraph, a body written before the edit keeping its source where it was, and so is
- * its evaluated view, each later chunk's bases moved only where its source moved, and so are its
- * editing targets, a later mark's construct origin moved by the edit. A letter
- * in a paragraph holding a note, or in a note, is realized in full. Three sessions (open_three)
- * agree with each other and with cold, the verifying one comparing each taken realization with the
- * full one, boxes included. */
+/* A letter in a paragraph of a story whose paragraphs hold footnotes: the driver makes its
+ * realization from the last one, making again the chunks of the item the edit replaced, a body
+ * written before the edit keeping its source where it was, and so is its evaluated view, each
+ * later chunk's bases moved only where its source moved. A letter in a paragraph holding a note's
+ * mark, or in the note's body, is taken the same way: the mark's number is a value the chunk
+ * reads, which did not change, and the paragraph around the body is made again in the view, its
+ * sources standing on both sides of the edit. Editing targets are taken but for a paragraph
+ * holding a note. Three sessions (open_three) agree with each other and with cold, the verifying
+ * one comparing each taken realization and view with the full one, boxes included. */
 static bool notes_apart_take_the_realization(void)
 {
     static char text[64 * 1024];
@@ -5781,7 +5802,7 @@ static bool notes_apart_take_the_realization(void)
     static const struct
     {
         const char *from, *to, *name;
-        size_t taken;
+        size_t targets;
     } edits[] = {
         {"Paragraph 0 has", "Paragraph 0z has", "a letter before every note", 1},
         {"Paragraph 11 has", "Paragraph 11z has", "a letter after notes", 1},
@@ -5798,21 +5819,101 @@ static bool notes_apart_take_the_realization(void)
         {
             size_t taken[19] = {0};
             CHECK(reuse_tuple(t[i].s, "paragraphEdits", taken, 19) == 19);
-            if (taken[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION] != edits[e].taken ||
-                taken[13 + LITRYN_PARAGRAPH_STAGE_VIEW] != edits[e].taken ||
-                taken[13 + LITRYN_PARAGRAPH_STAGE_TARGETS] != edits[e].taken)
+            if (taken[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION] != 1 ||
+                taken[13 + LITRYN_PARAGRAPH_STAGE_VIEW] != 1 ||
+                taken[13 + LITRYN_PARAGRAPH_STAGE_TARGETS] != edits[e].targets)
                 fprintf(stderr, "%s: realization taken %zu, view %zu, targets %zu in session %zu\n",
                         edits[e].name, taken[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION],
                         taken[13 + LITRYN_PARAGRAPH_STAGE_VIEW],
                         taken[13 + LITRYN_PARAGRAPH_STAGE_TARGETS], i);
-            CHECK(taken[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION] == edits[e].taken);
-            CHECK(taken[13 + LITRYN_PARAGRAPH_STAGE_VIEW] == edits[e].taken);
-            CHECK(taken[13 + LITRYN_PARAGRAPH_STAGE_TARGETS] == edits[e].taken);
+            CHECK(taken[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION] == 1);
+            CHECK(taken[13 + LITRYN_PARAGRAPH_STAGE_VIEW] == 1);
+            CHECK(taken[13 + LITRYN_PARAGRAPH_STAGE_TARGETS] == edits[e].targets);
         }
     }
     CHECK(close_three(t));
-    puts("PASS a letter beside footnoted paragraphs takes the last realization, view and targets "
-         "but for its paragraph, a note's body keeping its source");
+    puts("PASS a letter beside, in or under a footnote takes the last realization and view but for "
+         "the chunks made again, a note's body keeping its source");
+    return true;
+}
+
+/* One edit applied to three sessions (edit_all), and whether the driver took the realization and
+ * the view: 1 or 0 as `taken` states, either for 2. */
+static bool edit_taken(session *t, const char *from, const char *to, const char *name, size_t taken)
+{
+    CHECK(edit_all(t, 3, from, to, name));
+    size_t counts[19] = {0};
+    CHECK(reuse_tuple(t[0].s, "paragraphEdits", counts, 19) == 19);
+    const size_t realized = counts[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION];
+    const size_t viewed = counts[13 + LITRYN_PARAGRAPH_STAGE_VIEW];
+    if (taken != 2 && (realized != taken || viewed != taken))
+        fprintf(stderr, "%s: realization taken %zu, view %zu\n", name, realized, viewed);
+    CHECK(taken == 2 || (realized == taken && viewed == taken));
+    return true;
+}
+
+/* Each kind of input a chunk of the realization declares, changed in turn: its own node (a letter
+ * in plain text, in a paragraph holding a note's mark, in the note's body, in a list item, a
+ * heading, a span), the numbers its generated text reads (a note's mark added before others and
+ * removed, a numbered item and a numbered heading added). Three sessions (open_three) agree with
+ * each other and with cold at every edit, the verifying one comparing each realization and view
+ * the driver made with the full ones. A letter in one item is taken by the driver, every other
+ * chunk's inputs unchanged; an edit that changes an item's shape or a number later chunks read is
+ * made whole. Then a story with a table and a reference, whose records lie beside its chunks and
+ * which is made whole, each edit equal to cold too. */
+static bool declared_inputs_equal_cold(void)
+{
+    static char text[64 * 1024];
+    size_t n = (size_t)snprintf(text, sizeof(text), "\\paginate(s){");
+    for (int p = 0; p < 12; ++p)
+    {
+        n += (size_t)snprintf(text + n, sizeof(text) - n,
+                              "Paragraph %d has enough words to wrap across several lines of the "
+                              "page%s, and then \\strong{some more %d} words.\n\n",
+                              p, p % 4 == 1 ? "\\footnote{A note on it.}" : "", p);
+        if (p == 3)
+        {
+            n += (size_t)snprintf(text + n, sizeof(text) - n,
+                                  "\\heading(intro, level: 1){An introduction}\n\n"
+                                  "\\list(kind: numbered){\\item{First item} \\item{Second "
+                                  "item}}\n\n");
+        }
+    }
+    n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
+    session t[3];
+    CHECK(open_three(t, text, n, true));
+    CHECK(edit_taken(t, "Paragraph 0 has", "Paragraph 0z has", "a letter in plain text", 1));
+    CHECK(
+        edit_taken(t, "Paragraph 5 has", "Paragraph 5z has", "a letter in a mark's paragraph", 1));
+    CHECK(edit_taken(t, "A note on", "A notez on", "a letter in a note's body", 1));
+    CHECK(edit_taken(t, "some more 7", "some morez 7", "a letter in a span", 1));
+    CHECK(edit_taken(t, "Second item", "Second itemz", "a letter in a list item", 1));
+    CHECK(edit_taken(t, "An introduction", "An introductionz", "a letter in a heading", 1));
+    CHECK(edit_taken(t, "Paragraph 2 has", "Paragraph 2\\footnote{Added.} has",
+                     "a mark added before others", 2));
+    CHECK(edit_taken(t, "\\footnote{Added.}", "", "a mark removed", 2));
+    CHECK(edit_taken(t, "\\item{First item}", "\\item{New item} \\item{First item}",
+                     "a numbered item added", 2));
+    CHECK(edit_taken(t, "\\heading(intro, level: 1)",
+                     "\\heading(early, level: 1){Early}\n\n\\heading(intro, level: 1)",
+                     "a heading added before", 2));
+    CHECK(edit_taken(t, "Paragraph 10 has", "Paragraph 10z has", "a letter after all of them", 1));
+    CHECK(close_three(t));
+
+    static const char beside[] =
+        "\\paginate(s){\\heading(intro, level: 1){An introduction}\n\n"
+        "Paragraph 0 has words\\footnote{A note.} and \\strong{a span}.\n\n"
+        "\\table{\\row{alpha | beta} \\row{gamma | delta}}\n\n"
+        "See \\ref(intro) for more.\n\nParagraph 1 has words.\n\nEnd.}\n";
+    CHECK(open_three(t, beside, sizeof(beside) - 1, true));
+    CHECK(edit_taken(t, "Paragraph 1 has", "Paragraph 1z has", "a letter beside a table", 0));
+    CHECK(edit_taken(t, "gamma", "gammaz", "a letter in a table's cell", 0));
+    CHECK(edit_taken(t, "A note.", "A notez.", "a letter in a note beside a table", 0));
+    CHECK(edit_taken(t, "See \\ref(intro)", "See \\ref(intro) and \\ref(intro)",
+                     "a reference added", 2));
+    CHECK(close_three(t));
+    puts("PASS each input a realization's chunk declares, changed in turn, equals cold; a letter "
+         "in text, a span, a list item, a heading, a mark's paragraph or a note is taken");
     return true;
 }
 
@@ -6822,6 +6923,60 @@ static bool first_and_last_paragraphs_take_their_edits(void)
     return true;
 }
 
+/* Text typed at the start of a paragraph of each kind, after text that is not all ASCII, stands
+ * where the editor's UTF-16 position puts it, and the publication equals a cold open: a paragraph
+ * of formatting commands, maths and prose scripts, an aside block's body, a heading block after a
+ * paragraph and a paragraph after it, a paragraph with a footnote and the note's own text. */
+static bool text_typed_at_paragraph_starts(void)
+{
+    static const char text[] =
+        "\\style(basic, font-family: \"Tinos\", font-size: 11pt, language: \"en-us\", "
+        "align: justify, hyphenate: true, protrusion: true)\n"
+        "\\style(headline, font-size: 18pt, font-weight: 700)\n"
+        "\\style(aside, font-size: 9pt, italic: true)\n"
+        "\\document(style: basic)\n"
+        "\\paginate(text, size: a5, margin: 14mm){\n\n"
+        "\\block(headline){Section 0}\n\n"
+        "Para 1. The pilots read the channel \\emph{before the tide turns}, \\format(language: "
+        "\"de\"){deutsche W\xc3\xb6rter} words.\n\n"
+        "\\block(aside){Para 2. Every face is the release own bytes, so the page is the same "
+        "\\strong{on every machine}.}\n\n"
+        "Para 3. Mixed \\format(font-weight: 700, italic: true){bold italic} with "
+        "\\color(red){coloured text} and \\strike{struck} words, \\underline{underlined} as "
+        "well, then x^{2} and H_{2}O.\n\n"
+        "Para 4. Plain words follow with a footnote\\footnote{A note with \\emph{emphasis} 4.} "
+        "and more text after it to fill the line.\n\n"
+        "\\block(headline){Section 5}\n\n"
+        "Para 6. The pilots read the channel \\emph{before the tide turns}, \\format(language: "
+        "\"de\"){deutsche W\xc3\xb6rter} words.\n\n}\n";
+
+    static const struct
+    {
+        const char *from, *to, *name;
+    } edits[] = {
+        {"Para 3. ", " Para 3. ", "a space opening a paragraph of formatting"},
+        {" Para 3. ", "word  Para 3. ", "a word opening it"},
+        {"word  Para 3. ", "\\emph{e} word  Para 3. ", "emphasis opening it"},
+        {"Para 2. ", " Para 2. ", "a space opening an aside's body"},
+        {"\\block(headline){Section 5}", " \\block(headline){Section 5}",
+         "a space before a heading block"},
+        {"Para 6. ", " Para 6. ", "a space opening the paragraph after a heading"},
+        {"Para 4. ", " Para 4. ", "a space opening a paragraph with a footnote"},
+        {"A note with", " A note with", "a space opening a footnote's text"},
+    };
+
+    session t[3];
+    CHECK(open_three(t, text, sizeof(text) - 1, true));
+    for (size_t e = 0; e < sizeof(edits) / sizeof(*edits); ++e)
+    {
+        CHECK(edit_all(t, 3, edits[e].from, edits[e].to, edits[e].name));
+    }
+    CHECK(close_three(t));
+    puts("PASS text typed at the start of each kind of paragraph after non-ASCII text stands where "
+         "the editor's position puts it, equal to cold");
+    return true;
+}
+
 /* A verifying session asked for two exact pages leaves the later ones pending, which hold no
  * records: their lines standing where they stood keep the placement proof, so a letter in the
  * first paragraph, with no page before it, still takes every stage and the exact page after it,
@@ -7720,8 +7875,8 @@ int main(int argc, char **argv)
                     retained_story_edits() && sections_refer_to_retained_units() &&
                     unit_read_encodes_its_page() && an_edit_collects_its_paragraphs() &&
                     moved_lines_keep_their_paint_units() && notes_keep_their_lines() &&
-                    notes_apart_take_the_realization() && margin_on_mixed_paper() &&
-                    margin_story_order() && margin_moves_body() &&
+                    notes_apart_take_the_realization() && declared_inputs_equal_cold() &&
+                    margin_on_mixed_paper() && margin_story_order() && margin_moves_body() &&
                     snapshot_chunks_keep_their_bytes() &&
                     inserted_paragraph_keeps_other_context_units() &&
                     a_letter_writes_its_own_bindings_and_targets() &&
@@ -7737,13 +7892,13 @@ int main(int argc, char **argv)
                     allocation_failures() && elsewhere_pages() &&
                     splice_allocation_failures("", 6) && splice_allocation_failures("\n\n", 0) &&
                     first_and_last_paragraphs_take_their_edits() &&
-                    pending_pages_keep_the_placement_proof() && several_stories_pages() &&
-                    paragraph_boxes_invalidate() && box_width_follows_direction() &&
-                    scripts_follow_edits() && long_page_labels() && running_heads_follow_edits() &&
-                    artwork_paint_inputs_follow_edits() && use_inputs_follow_the_inspector() &&
-                    uses_placed_from_the_page() && lua_valued_options_follow_edits() &&
-                    lua_text_stroke_follows_edits() && named_lists_follow_edits() &&
-                    running_heads_by_owner() && reference_shows() &&
+                    text_typed_at_paragraph_starts() && pending_pages_keep_the_placement_proof() &&
+                    several_stories_pages() && paragraph_boxes_invalidate() &&
+                    box_width_follows_direction() && scripts_follow_edits() && long_page_labels() &&
+                    running_heads_follow_edits() && artwork_paint_inputs_follow_edits() &&
+                    use_inputs_follow_the_inspector() && uses_placed_from_the_page() &&
+                    lua_valued_options_follow_edits() && lua_text_stroke_follows_edits() &&
+                    named_lists_follow_edits() && running_heads_by_owner() && reference_shows() &&
                     hyphenation_rules_follow_edits() && page_references_settle() &&
                     first_pages_stand() && edges_read_the_edited_paragraphs() &&
                     page_references_across_stories() && region_tops_follow_edits() &&

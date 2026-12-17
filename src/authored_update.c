@@ -975,6 +975,7 @@ litryn_result litryn_authored_update_plan_publish(litryn_authored_update_plan *p
             m->body_first = plan->body_first;
             m->body_count = plan->body_count;
             m->body_made = m->new_children;
+            m->body_paired = m->storage.body_paired;
         }
     }
     else if (plan->measurement.reason == LITRYN_AUTHORED_UPDATE_LOCAL)

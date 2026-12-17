@@ -84,7 +84,7 @@ litryn_result litryn_document_preview(litryn_allocator allocator,
             .story_source = id.story_source,
             .story_authored = id.story_authored,
             .story_content = id.story_id[0] ? &id.story_content : NULL,
-            .last = litryn_document_spliced_from(document, last) ? last : NULL};
+            .last = litryn_document_driven_from(document, last) ? last : NULL};
         request.limits.storage_bytes -= bytes;
         request.limits.visits -= count;
         status = litryn_evaluated_create(allocator, &request, out);

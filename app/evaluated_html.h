@@ -270,9 +270,9 @@ litryn_result litryn_snapshot_chunks_match(const litryn_evaluated_view *last,
 
 /* The same comparison for two views of one story with equal paragraph counts, each chunk with the
  * one at its own index only: match[i] is i where chunk i writes as it did, else SIZE_MAX, and
- * *changed counts the chunks that do not. A view that took last's records but for one paragraph
- * (litryn_evaluated_taken_from) has every other chunk equal by that statement, compared too under
- * verify. */
+ * *changed counts the chunks that do not. A view that took last's records but for the chunks its
+ * realization made again (litryn_evaluated_taken_from) has every other chunk equal by that
+ * statement, compared too under verify. */
 litryn_result litryn_snapshot_chunks_in_place(const litryn_evaluated_view *last,
                                               const litryn_evaluated_view *now, size_t *match,
                                               size_t count, bool verify, size_t *changed);

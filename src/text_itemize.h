@@ -382,10 +382,14 @@ typedef struct litryn_text_chunk_charges
 
 /* One paragraph's records, the ones before it that no paragraph holds (a dropped empty
  * paragraph's suppressed spaces) included, and its bytes: nothing that changes between
- * evaluations, so a later itemization may hold the same chunk (reference counted). A keepable
- * chunk is exactly its paragraph's, built only from authored and trivia fragments (no generated
- * or verbatim text, no heading or marker), and records those fragments and each supplier's Text
- * locator (litryn_authored_locator token, zero for none): the identity a later walk checks. */
+ * evaluations, so a later itemization may hold the same chunk (reference counted). A replayable
+ * chunk is exactly its paragraph's, built only from authored and trivia fragments and generated
+ * text without a title or tab (no heading label with its title, marker, object or other generated
+ * form), and records those fragments, each generated text's bytes among them: a paragraph made
+ * from them again (litryn_text_flow_paragraph) is the one they made. A keepable chunk is a
+ * replayable one with no generated text, verbatim text or heading, and records each supplier's
+ * Text locator (litryn_authored_locator token, zero for none): the identity a later walk
+ * checks. */
 typedef struct litryn_text_chunk litryn_text_chunk;
 
 /* What a chunk's mappings and items read of one of its suppliers, fixed when it is built: over its
@@ -411,8 +415,12 @@ struct litryn_text_chunk
     const litryn_text_item_record *wide_items;
     const litryn_text_mapping_record *wide_mappings;
     const unsigned char *bytes;
-    bool keepable;
+    bool keepable, replayable;
+    /* Its fragments when replayable: a generated text's (domain LITRYN_FLOW_GENERATED) are its
+     * bytes, [origin_start, origin_start + origin_length) of `generated`. */
     const litryn_text_fragment_record *fragments;
+    const unsigned char *generated;
+    size_t generated_length;
     const litryn_u64 *locators; /* Per supplier. */
     litryn_text_chunk_charges charges;
     /* Per supplier, when every record lies within the chunk and every mapping is into the document

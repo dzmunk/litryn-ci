@@ -183,9 +183,9 @@ typedef enum litryn_paragraph_stage
     LITRYN_PARAGRAPH_STAGE_TARGETS, /* Every other paragraph's editing targets taken. */
     LITRYN_PARAGRAPH_STAGE_PAGES,   /* A page's semantics taken without reading its items. */
     LITRYN_PARAGRAPH_STAGE_DISPLAY, /* A page's display signature taken unsigned. */
-    /* The story's realization taken but for the edited item (litryn_document_spliced). */
+    /* The story's realization made by the driver from its last one (litryn_document_driven). */
     LITRYN_PARAGRAPH_STAGE_REALIZATION,
-    /* The story's evaluated view taken but for the edited paragraph (litryn_evaluated_report). */
+    /* The story's evaluated view taken but for the chunks made again (litryn_evaluated_report). */
     LITRYN_PARAGRAPH_STAGE_VIEW,
     /* The story's semantic lists moved but for the edited range (collect_semantics). */
     LITRYN_PARAGRAPH_STAGE_SEMANTICS,
