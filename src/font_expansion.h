@@ -132,6 +132,9 @@ typedef struct litryn_font_expansion_segment
     /* This result's numbers of the paragraph's first composed cluster and measurement fragment
      * (SIZE_MAX none), as its justification segment states them. */
     size_t first_cluster, first_fragment;
+    /* Of its adjustments, those that scale (a nonzero advance), counted when its records were
+     * made. */
+    size_t expanded_fragments;
 } litryn_font_expansion_segment;
 
 /* A segment's record k numbered as its result numbers it. Unsigned sums wrap to each number. */
@@ -271,6 +274,8 @@ litryn_result litryn_font_expansion_build_selected(litryn_allocator,
                                                    litryn_font_expansion_report *);
 /* How many of the result's lines it keeps from an earlier result. */
 size_t litryn_font_expansion_kept_lines(const litryn_font_expansion_result *);
+/* The adjustments that scale: its segments' expanded_fragments, summed. */
+size_t litryn_font_expansion_expanded_fragments(const litryn_font_expansion_result *);
 /* Whether the result's records are allocated by this allocator (and so may outlive what owns
  * another). */
 bool litryn_font_expansion_allocated_by(const litryn_font_expansion_result *, litryn_allocator);

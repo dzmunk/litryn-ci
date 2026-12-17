@@ -118,6 +118,10 @@ litryn_u64 litryn_paragraph_reuse_stamp(const litryn_paragraph_reuse *);
 litryn_u64 litryn_paragraph_reuse_generation(const litryn_paragraph_reuse *);
 /* Whether a search with the store may take a plan: it or its partner holds a generation's. */
 bool litryn_paragraph_reuse_holds(const litryn_paragraph_reuse *);
+/* Test hook: the plan the store's last generation holds for paragraph i (NULL: none), and the
+ * references on it, one for each generation holding it. */
+const void *litryn_paragraph_reuse_plan(const litryn_paragraph_reuse *, size_t i,
+                                        size_t *references);
 
 typedef struct litryn_paragraph_region
 {

@@ -592,8 +592,10 @@ litryn_result litryn_optimizer_fast_verify(litryn_optimizer_builder *,
 litryn_result litryn_optimizer_fast_select(litryn_optimizer_builder *,
                                            const litryn_optimizer_state *);
 litryn_result litryn_optimizer_prepared_verify(litryn_optimizer_builder *);
+/* The certified scaling opportunities of lines [first_line, end_line) against their records. */
 litryn_result litryn_optimizer_expansion_verify(litryn_optimizer_builder *,
-                                                const litryn_font_expansion_view *);
+                                                const litryn_font_expansion_view *,
+                                                size_t first_line, size_t end_line);
 litryn_result litryn_optimizer_tracking_prepare(litryn_optimizer_builder *,
                                                 litryn_compose_prepared_boundary *);
 litryn_result litryn_optimizer_tracking_verify(litryn_optimizer_builder *,

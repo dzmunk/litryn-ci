@@ -4943,11 +4943,16 @@ litryn_result litryn_paragraph_optimizer_build_interactive(
                                          NULL);
 }
 
-litryn_result litryn_optimizer_expansion_verify(builder *b, const litryn_font_expansion_view *v)
+litryn_result litryn_optimizer_expansion_verify(builder *b, const litryn_font_expansion_view *v,
+                                                size_t first_line, size_t end_line)
 {
-    if (!b->fast || !b->fast->expansion.length)
+    if (!b->fast || !b->fast->expansion.length || first_line >= end_line)
     {
         return LITRYN_OK;
+    }
+    if (end_line > v->line_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     litryn_line_compose_view composed;
     TRY(litryn_line_compose_get(b->result->composition, &composed));
@@ -4955,7 +4960,11 @@ litryn_result litryn_optimizer_expansion_verify(builder *b, const litryn_font_ex
     const litryn_optimizer_range *ranges = b->result->expansion_ranges.data;
     const litryn_font_expansion_intrinsic_certificate *certificates = b->fast->expansion.data;
     litryn_font_expansion_reader reader = {.view = v};
-    for (size_t i = 0; i < v->opportunity_count; ++i)
+    const litryn_font_expansion_line final_line =
+        litryn_font_expansion_line_at(&reader, end_line - 1);
+    const size_t end = final_line.first_opportunity + final_line.opportunity_count;
+    for (size_t i = litryn_font_expansion_line_at(&reader, first_line).first_opportunity; i < end;
+         ++i)
     {
         const litryn_font_expansion_opportunity opportunity =
             litryn_font_expansion_opportunity_at(&reader, i);

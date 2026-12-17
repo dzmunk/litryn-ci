@@ -6230,16 +6230,8 @@ shaping:
     litryn_justification_view spacing_view;
     RUN(litryn_justification_get(selected_justification, &spacing_view));
     r.selected_lines = spacing_view.line_count;
+    r.adjusted_spaces = litryn_justification_adjusted_spaces(selected_justification);
     litryn_justification_reader spacing_reader = {.view = &spacing_view};
-    for (size_t i = 0; i < spacing_view.adjustment_count; ++i)
-    {
-        const litryn_spacing_adjustment adjusted =
-            litryn_justification_adjustment_at(&spacing_reader, i);
-        if (adjusted.kind == LITRYN_SPACING_WORD_SPACE_JUSTIFICATION && adjusted.advance_delta)
-        {
-            ++r.adjusted_spaces;
-        }
-    }
     if (!selected_expansion)
     {
         RUN(litryn_font_expansion_build_selected(
@@ -6268,16 +6260,9 @@ shaping:
         }
         selected_tracking = track.result;
     }
-    litryn_font_expansion_view expansion_view;
     litryn_tracking_view tracking_view;
-    RUN(litryn_font_expansion_get(selected_expansion, &expansion_view));
     RUN(litryn_tracking_get(selected_tracking, &tracking_view));
-    litryn_font_expansion_reader expansion_reader = {.view = &expansion_view};
-    for (size_t i = 0; i < expansion_view.adjustment_count; ++i)
-    {
-        r.expanded_fragments +=
-            litryn_font_expansion_adjustment_at(&expansion_reader, i).advance_delta != 0;
-    }
+    r.expanded_fragments = litryn_font_expansion_expanded_fragments(selected_expansion);
     for (size_t i = 0; i < tracking_view.adjustment_count; ++i)
     {
         r.tracked_pairs += tracking_view.adjustments[i].advance_delta != 0;

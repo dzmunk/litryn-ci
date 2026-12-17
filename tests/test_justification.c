@@ -822,8 +822,27 @@ static bool locality(void)
     return true;
 }
 
+/* The word spaces a result's justified lines moved, read record by record. */
+static size_t moved_spaces(const litryn_justification_result *r)
+{
+    litryn_justification_view v;
+    if (litryn_justification_get(r, &v) != LITRYN_OK)
+    {
+        return SIZE_MAX;
+    }
+    litryn_justification_reader reader = {.view = &v};
+    size_t count = 0;
+    for (size_t i = 0; i < v.adjustment_count; ++i)
+    {
+        const litryn_spacing_adjustment a = litryn_justification_adjustment_at(&reader, i);
+        count += a.kind == LITRYN_SPACING_WORD_SPACE_JUSTIFICATION && a.advance_delta != 0;
+    }
+    return count;
+}
+
 /* A paragraph justified again after paragraphs that are kept: its records equal a whole build's,
- * and it reads its own scalars alone, however many paragraphs stand before it. */
+ * and it reads its own scalars alone, however many paragraphs stand before it. The spaces moved
+ * are counted with each paragraph's records, kept with them, and summed. */
 static bool kept_before(void)
 {
     static const char last[] = "a b  c d longlonglong";
@@ -874,6 +893,13 @@ static bool kept_before(void)
         CHECK(litryn_justification_build(litryn_allocator_system(), &q, &again) == LITRYN_OK &&
               again.result && litryn_justification_equal(whole.result, again.result));
         CHECK(litryn_justification_kept_lines(again.result) == v.segments[before].first_line);
+        const size_t moved = litryn_justification_adjusted_spaces(whole.result);
+        size_t summed = 0;
+        for (size_t i = 0; i < v.segment_count; ++i)
+            summed += v.segments[i].adjusted_spaces;
+        CHECK(moved && moved == summed && moved == moved_spaces(whole.result) &&
+              litryn_justification_adjusted_spaces(again.result) == moved &&
+              moved_spaces(again.result) == moved);
         CHECK(again.work.scalars && again.work.scalars < strlen(last));
         litryn_justification_destroy(again.result);
         litryn_justification_destroy(whole.result);

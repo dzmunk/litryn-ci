@@ -558,7 +558,15 @@ compose again. `footnote_areas` (optimizer: warm plans, the misses of an edit ou
 note, every allocation failure through a warm store) and `footnoted_pages_follow_edits` (session)
 hold this to cold.
 
-One previous successful search and one replacement generation are kept. The default store has no
+One previous successful search and one replacement generation are kept. A generation is an
+ordered list of plans, one per paragraph: each an immutable reference-counted record of the
+paragraph's key bytes, placement inputs, incoming and outgoing cursors, floor and cut, and its lines
+relative to the paragraph. A paragraph-local edit (PUBLISHING "The paragraph-local edit") searches
+the edited paragraphs alone; the replacement generation holds the last one's plans before and after
+them, one more reference each, and makes plans for the edited ones, so where a plan's lines start in
+the story is the sum of the line counts before it, never stored. The edit is taken only when the
+last generation holds a plan for every paragraph, and a later paragraph's plan only when the edited
+ones leave it the cursor it was placed from (`litryn_optimizer_same_cursor`). The default store has no
 entry, line or key-byte bound (DEVELOPMENT "No artificial limits"): a fixed bound saturated, and every later paragraph then
 searched again on each keystroke (a 440-page story's 15,800 lines exceeded the former 16,384-entry
 and 32 MiB bounds). A store may still carry explicit bounds

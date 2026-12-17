@@ -712,6 +712,7 @@ static bool plan_reuse_splice(void)
         "middle one was typed into.\n\n"
         "A middle paragraph that is typed into, one letter at a time.\n\n"
         "A last paragraph that stays as it is too, with words enough for two lines.";
+    size_t splice_sites = 0; /* The allocations of a taken splice, each failed in turn. */
     for (size_t t = 0; t <= count; ++t)
     {
         const bool stale = t == count;
@@ -731,9 +732,92 @@ static bool plan_reuse_splice(void)
         q.local_paragraph = stale ? 1 : edits[t].paragraph;
         q.local_count = stale ? 1 : edits[t].count;
         q.local_was = stale ? 1 : edits[t].was;
+        /* The last generation's plans, each held by it alone. */
+        const void *plans[8] = {0};
+        size_t held = 0;
+        for (size_t i = 0; !stale && i < 8; ++i)
+        {
+            size_t references = 0;
+            plans[i] = litryn_paragraph_reuse_plan(store, i, &references);
+            CHECK(!plans[i] || references == 1);
+            held += plans[i] != NULL;
+        }
         litryn_text_layout_report warm = {0};
-        CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_OK && warm.display);
+        if (t == 1)
+        {
+            /* Every allocation of a taken splice failing in turn, from a store that followed the
+             * text before it: the paragraphs around the range keep their plans, held once each,
+             * whether the store kept its generation or took the edited one; past the last
+             * allocation, the layout is made. */
+            fixture g;
+            CHECK(create(&g, edits[0].text, 0));
+            litryn_document_report before;
+            CHECK(document_success(&g, &before));
+            litryn_text_layout_request was = q;
+            was.items =
+                litryn_content_realization_items(litryn_document_realization(before.result));
+            was.local_edit = false;
+            litryn_result made = LITRYN_ERROR_OUT_OF_MEMORY;
+            size_t sites = 0;
+            for (size_t site = 1; made != LITRYN_OK; ++site)
+            {
+                sites = site;
+                litryn_text_layout_report again = {0};
+                CHECK(litryn_text_layout(test_allocator_make(&a), &was, &again) == LITRYN_OK);
+                litryn_text_display_destroy(again.display);
+                held = 0;
+                for (size_t i = 0; i < 8; ++i)
+                {
+                    size_t references = 0;
+                    plans[i] = litryn_paragraph_reuse_plan(store, i, &references);
+                    CHECK(!plans[i] || references == 1);
+                    held += plans[i] != NULL;
+                }
+                a.fail_on_attempt = a.attempts + site;
+                made = litryn_text_layout(test_allocator_make(&a), &q, &warm);
+                a.fail_on_attempt = 0;
+                CHECK(made == LITRYN_OK ||
+                      (made == LITRYN_ERROR_OUT_OF_MEMORY && !warm.display && !a.metadata_error));
+                for (size_t i = 0; made != LITRYN_OK && i < held; ++i)
+                {
+                    size_t references = 0;
+                    const void *now = litryn_paragraph_reuse_plan(store, i, &references);
+                    CHECK(references == 1 && (now == plans[i] || i == edits[t].paragraph));
+                }
+            }
+            CHECK(sites > 1);
+            splice_sites = sites - 1;
+            litryn_document_destroy(before.result);
+            destroy(&g);
+        }
+        else
+        {
+            CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_OK);
+        }
+        CHECK(warm.display);
         CHECK(warm.splice == (stale ? LITRYN_PARAGRAPH_SPLICE_STORE : edits[t].splice));
+        if (warm.splice == LITRYN_PARAGRAPH_SPLICE_TAKEN)
+        {
+            /* The paragraphs around the range hold the last generation's plans, not copies; the
+             * range's are made. The last generation gone, the new one holds them alone. */
+            const size_t p = edits[t].paragraph;
+            const size_t n = edits[t].count;
+            const size_t m = edits[t].was;
+            for (size_t i = 0; i < held - m + n; ++i)
+            {
+                size_t references = 0;
+                const void *now = litryn_paragraph_reuse_plan(store, i, &references);
+                CHECK(now && references == 1);
+                if (i < p || i >= p + n)
+                {
+                    CHECK(now == plans[i < p ? i : i - n + m]);
+                }
+                for (size_t k = 0; i >= p && i < p + n && k < held; ++k)
+                {
+                    CHECK(now != plans[k]);
+                }
+            }
+        }
         /* The paragraphs before the range take the last layout's geometry. */
         CHECK(!t || stale || warm.geometry_carried_lines);
         q.reuse = NULL;
@@ -787,7 +871,10 @@ static bool plan_reuse_splice(void)
     litryn_font_opentype_destroy(fonts);
     CHECK(!a.live_count && !a.metadata_error && !fa.live_count && !fa.metadata_error);
     printf("PASS paragraph splice: edited paragraphs composed alone equal a cold layout, the "
-           "paragraphs before them taking the last geometry, and none under another strut\n");
+           "paragraphs around them holding the last generation's plans (through %zu allocation "
+           "failures) and the paragraphs before them its geometry, and none under another "
+           "strut\n",
+           splice_sites);
     return true;
 }
 #endif

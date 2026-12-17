@@ -48,7 +48,19 @@ struct litryn_justification_result
     size_t segment_count;
     bool flat; /* Every segment is this build's own, numbered as it is here. */
     size_t kept_lines;
+    size_t adjusted_spaces; /* See litryn_justification_adjusted_spaces. */
 };
+
+/* The word spaces among n adjustments that a justified line moved. */
+static size_t adjusted(const litryn_spacing_adjustment *a, size_t n)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < n; ++i)
+    {
+        count += a[i].kind == LITRYN_SPACING_WORD_SPACE_JUSTIFICATION && a[i].advance_delta != 0;
+    }
+    return count;
+}
 
 static litryn_justification_segment *segments_of(const litryn_justification_result *r)
 {
@@ -867,7 +879,11 @@ static litryn_result build(builder *b)
                 /* Lines, clusters and fragments are numbered as here; the records' own
                  * opportunities and adjustments from this build's first. */
                 .opportunity_delta = opportunities - x.opportunity_at,
-                .adjustment_delta = adjustments - x.adjustment_at};
+                .adjustment_delta = adjustments - x.adjustment_at,
+                .adjusted_spaces =
+                    adjusted((const litryn_spacing_adjustment *)b->result->adjustments.data +
+                                 x.adjustment_at,
+                             b->result->adjustments.length - x.adjustment_at)};
             if (b->chunk)
             {
                 /* Into the chunk; the vectors are this paragraph's scratch (its records were
@@ -979,6 +995,7 @@ static void segments_add(litryn_justification_result *r, size_t n,
                          const litryn_justification_segment *g)
 {
     litryn_justification_chunk_retain(g->chunk);
+    r->adjusted_spaces += g->adjusted_spaces;
     if (n == 1)
     {
         r->one = *g;
@@ -1029,6 +1046,7 @@ static litryn_result segment_fresh(builder *b)
             .first_line = li,
             .first_opportunity = lines[li].first_opportunity,
             .first_adjustment = lines[li].first_adjustment};
+        g.adjusted_spaces = adjusted(g.adjustments, g.adjustment_count);
         paragraph_firsts(b, li, end, &g.first_cluster, &g.first_fragment);
         segments_add(r, n, &g);
         li = end;
@@ -1082,6 +1100,11 @@ bool litryn_justification_keepable(const litryn_justification_result *r)
 size_t litryn_justification_kept_lines(const litryn_justification_result *r)
 {
     return r ? r->kept_lines : 0;
+}
+
+size_t litryn_justification_adjusted_spaces(const litryn_justification_result *r)
+{
+    return r ? r->adjusted_spaces : 0;
 }
 
 bool litryn_justification_allocated_by(const litryn_justification_result *r, litryn_allocator a)

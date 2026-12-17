@@ -1375,8 +1375,15 @@ the paragraph-local edit again.
   composition is patched in place when nothing else holds it: front paragraphs stay, back ones move,
   the rest are built and spliced, and a paragraph with the same identity and lines takes its records
   as a piece of the composition that built them; a mismatch refuses rather than falls back.
+  The plan store holds each paragraph's plan as a reference-counted record, and the paragraph-local
+  edit's generation holds every other paragraph's plan of the last one, making only the edited
+  paragraphs' (PARAGRAPH_OPTIMIZATION "Owned selected-plan reuse"). The optimizer's result is still
+  written line by line, numbered across the story: a letter writes every line's plan, placement and
+  scaling records again from the held plans, and checks only the edited paragraphs' lines against
+  them, every other line being the last build's, which its build checked (all of them under verify).
   Justification, font expansion and margin protrusion keep per-paragraph or per-line records by
-  reference in the same way. Line geometry copies a paragraph's records from the last layout's when
+  reference in the same way; the word spaces justification moved and the fragments expansion scaled
+  are counted with each paragraph's records, so a layout's counts add up its paragraphs'. Line geometry copies a paragraph's records from the last layout's when
   the patch kept all its lines in place, protrusion carried them, and its strut is the one they were
   made with: a line's height follows from its runs, its protrusion, that strut and its fonts' metrics
   alone. Glyph geometry checks only partitions story-wide and each line's records when it emits the

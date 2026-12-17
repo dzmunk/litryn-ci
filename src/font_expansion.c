@@ -50,7 +50,19 @@ struct litryn_font_expansion_result
     size_t segment_count;
     bool flat; /* Every segment is this build's own, numbered as it is here. */
     size_t kept_lines;
+    size_t expanded_fragments; /* See litryn_font_expansion_expanded_fragments. */
 };
+
+/* The adjustments among n that scale. */
+static size_t expanded(const litryn_font_expansion_adjustment *a, size_t n)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < n; ++i)
+    {
+        count += a[i].advance_delta != 0;
+    }
+    return count;
+}
 
 static litryn_font_expansion_segment *segments_of(const litryn_font_expansion_result *r)
 {
@@ -409,7 +421,11 @@ static litryn_result build(builder *b)
                 /* Lines, clusters and fragments are numbered as here; the records' own
                  * opportunities and adjustments from this build's first. */
                 .opportunity_delta = opportunities - x.opportunity_at,
-                .adjustment_delta = adjustments - x.adjustment_at};
+                .adjustment_delta = adjustments - x.adjustment_at,
+                .expanded_fragments =
+                    expanded((const litryn_font_expansion_adjustment *)b->result->adjustments.data +
+                                 x.adjustment_at,
+                             b->result->adjustments.length - x.adjustment_at)};
             if (b->chunk)
             {
                 /* Into the chunk; the vectors are this paragraph's scratch (its records were
@@ -446,6 +462,7 @@ static void segments_add(litryn_font_expansion_result *r, size_t n,
                          const litryn_font_expansion_segment *g)
 {
     litryn_font_expansion_chunk_retain(g->chunk);
+    r->expanded_fragments += g->expanded_fragments;
     if (n == 1)
     {
         r->one = *g;
@@ -464,14 +481,16 @@ static void segment_fresh(builder *b)
     litryn_font_expansion_result *r = b->result;
     if (r->lines.length)
     {
-        const litryn_font_expansion_segment g = {.lines = r->lines.data,
-                                                 .opportunities = r->opportunities.data,
-                                                 .adjustments = r->adjustments.data,
-                                                 .line_count = r->lines.length,
-                                                 .opportunity_count = r->opportunities.length,
-                                                 .adjustment_count = r->adjustments.length,
-                                                 .first_cluster = SIZE_MAX,
-                                                 .first_fragment = SIZE_MAX};
+        const litryn_font_expansion_segment g = {
+            .lines = r->lines.data,
+            .opportunities = r->opportunities.data,
+            .adjustments = r->adjustments.data,
+            .line_count = r->lines.length,
+            .opportunity_count = r->opportunities.length,
+            .adjustment_count = r->adjustments.length,
+            .first_cluster = SIZE_MAX,
+            .first_fragment = SIZE_MAX,
+            .expanded_fragments = expanded(r->adjustments.data, r->adjustments.length)};
         segments_add(r, 1, &g);
     }
     r->flat = true;
@@ -675,6 +694,11 @@ litryn_result litryn_font_expansion_build_selected(litryn_allocator a,
 size_t litryn_font_expansion_kept_lines(const litryn_font_expansion_result *r)
 {
     return r ? r->kept_lines : 0;
+}
+
+size_t litryn_font_expansion_expanded_fragments(const litryn_font_expansion_result *r)
+{
+    return r ? r->expanded_fragments : 0;
 }
 
 bool litryn_font_expansion_allocated_by(const litryn_font_expansion_result *r, litryn_allocator a)

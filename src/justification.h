@@ -273,6 +273,9 @@ typedef struct litryn_justification_segment
     /* This result's numbers of the first line, opportunity and adjustment. */
     size_t first_line, first_opportunity, first_adjustment;
     size_t line_delta, opportunity_delta, adjustment_delta, cluster_delta, fragment_delta;
+    /* Of its adjustments, the word spaces a justified line moved (a nonzero advance), counted
+     * when its records were made. */
+    size_t adjusted_spaces;
     /* This result's numbers of the paragraph's first composed cluster and measurement fragment
      * (SIZE_MAX none): what a later result moves the paragraph by. */
     size_t first_cluster, first_fragment;
@@ -431,6 +434,8 @@ litryn_result litryn_justification_get(const litryn_justification_result *result
 unsigned char litryn_justification_flags(const litryn_justification_request *, size_t paragraph);
 /* How many of the result's lines it keeps from an earlier result. */
 size_t litryn_justification_kept_lines(const litryn_justification_result *);
+/* The word spaces its justified lines moved: its segments' adjusted_spaces, summed. */
+size_t litryn_justification_adjusted_spaces(const litryn_justification_result *);
 /* Whether every segment of the result is in a shared chunk (it was built with keep). */
 bool litryn_justification_keepable(const litryn_justification_result *);
 /* Whether the result's records are allocated by this allocator (and so may outlive what owns

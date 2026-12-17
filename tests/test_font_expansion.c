@@ -264,6 +264,12 @@ static bool basic(void)
         litryn_font_expansion_view v;
         CHECK(expand(litryn_allocator_system(), j.result, pass == 5 ? NULL : &p, &r, &v));
         CHECK(snapshot(&cv, &jv) == before && shapes == b.shapes && fonts == b.fonts);
+        /* The adjustments that scale, counted with the records. */
+        size_t scaled = 0;
+        for (size_t i = 0; i < v.adjustment_count; ++i)
+            scaled += v.adjustments[i].advance_delta != 0;
+        CHECK(litryn_font_expansion_expanded_fragments(r.result) == scaled &&
+              (scaled != 0) == (pass <= 3 || pass == 6));
         if (pass == 5)
             /* Without a policy no slice can scale: none is measured or listed. */
             CHECK(!v.opportunity_count && r.work.eligible_lines && !r.work.fragments &&
