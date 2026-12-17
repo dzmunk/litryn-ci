@@ -901,6 +901,159 @@ static bool coordinate_overflow(void)
     return true;
 }
 
+/* What a take callback names (taking_page): every page's lines from `lines`, each `pages` entry
+ * the earlier page whose records it takes (SIZE_MAX: none); `ranges` counts the input lines it was
+ * given, which must be the whole build's. */
+typedef struct taking
+{
+    const litryn_glyph_geometry_view *whole;
+    const litryn_glyph_geometry_line *lines;
+    const size_t *pages;
+    size_t asked, lines_asked;
+    bool agree;
+} taking;
+
+static litryn_result taking_page(void *user, size_t page, const litryn_glyph_geometry_page *record,
+                                 const size_t (*ranges)[2], size_t count, size_t *previous_page,
+                                 const litryn_glyph_geometry_line **previous)
+{
+    taking *t = user;
+    const litryn_glyph_geometry_page *whole = &t->whole->pages[page];
+    size_t held = 0;
+    for (size_t r = 0; r < count; ++r)
+    {
+        for (size_t k = 0; k < ranges[r][1]; ++k, ++held)
+        {
+            t->agree &= held < whole->line_count &&
+                        t->whole->lines[whole->first_line + held].input_line == ranges[r][0] + k;
+        }
+    }
+    t->agree &= held == whole->line_count && record->line_count == whole->line_count &&
+                record->first_line == whole->first_line &&
+                record->cluster_count == whole->cluster_count &&
+                record->block_extent == whole->block_extent && record->blank == whole->blank;
+    ++t->asked;
+    t->lines_asked += held;
+    *previous_page = t->pages ? t->pages[page] : SIZE_MAX;
+    *previous = t->lines + whole->first_line;
+    return LITRYN_OK;
+}
+
+static litryn_result naming_nothing(void *user, size_t page, const litryn_glyph_geometry_page *p,
+                                    const litryn_glyph_geometry_line *lines, size_t *previous_page,
+                                    const litryn_glyph_geometry_line **previous)
+{
+    (void)user;
+    (void)page;
+    (void)p;
+    (void)lines;
+    *previous_page = SIZE_MAX;
+    *previous = NULL;
+    return LITRYN_OK;
+}
+
+/* Pages taken before they are placed (litryn_glyph_geometry_request.take): a page taking the lines
+ * placing it would give is the page placed, unplaced, its records built or taken as named; under
+ * verify_take it is placed too and a taken line placed elsewhere refuses, while without it the
+ * line stands where it was taken from; a line of another cluster count refuses; each allocation
+ * failing in turn leaves nothing. */
+static bool taken_as_placed(const litryn_glyph_geometry_request *whole_q,
+                            const litryn_glyph_geometry_view *whole)
+{
+    const litryn_glyph_geometry_work none = {0};
+    const uint64_t expected = geometry_fingerprint(whole, &none);
+    static litryn_glyph_geometry_line moved[512];
+    CHECK(whole->line_count <= 512);
+    if (whole->line_count)
+    {
+        memcpy(moved, whole->lines, whole->line_count * sizeof(*moved));
+    }
+    static size_t named[512];
+    CHECK(whole->page_count <= 512);
+    for (size_t p = 0; p < whole->page_count; ++p)
+    {
+        named[p] = p % 2 ? p : SIZE_MAX;
+    }
+    for (size_t mode = 0; mode < 6; ++mode)
+    {
+        taking t = {.whole = whole, .lines = whole->lines, .agree = true};
+        litryn_glyph_geometry_request q = *whole_q;
+        q.reuse = naming_nothing;
+        q.take = taking_page;
+        q.reuse_user = &t;
+        q.verify_take = mode == 1 || mode == 3;
+        if (mode == 2 || mode == 3)
+        {
+            if (!whole->line_count)
+            {
+                continue;
+            }
+            moved[0].inline_origin = whole->lines[0].inline_origin + 1;
+            t.lines = moved;
+        }
+        if (mode == 4)
+        {
+            if (!whole->line_count)
+            {
+                continue;
+            }
+            moved[0].inline_origin = whole->lines[0].inline_origin;
+            moved[0].cluster_count = whole->lines[0].cluster_count + 1;
+            t.lines = moved;
+        }
+        if (mode == 5)
+        {
+            /* The odd pages' records named: taken as reuse takes them, unbuilt. */
+            t.pages = named;
+        }
+        test_allocator_state a = {0};
+        litryn_glyph_geometry_report r;
+        const litryn_result s = litryn_glyph_geometry_build(test_allocator_make(&a), &q, &r);
+        if (mode == 3 || mode == 4)
+        {
+            CHECK(s == LITRYN_ERROR_INVALID_ARGUMENT && !a.live_count && !a.metadata_error);
+            moved[0] = whole->lines[0];
+            continue;
+        }
+        CHECK(s == LITRYN_OK && t.agree && t.asked == whole->page_count &&
+              t.lines_asked == whole->line_count);
+        litryn_glyph_geometry_view v;
+        CHECK(litryn_glyph_geometry_get(r.result, &v) == LITRYN_OK);
+        CHECK(r.work.taken_pages == (q.verify_take ? 0 : whole->page_count));
+        if (mode == 2)
+        {
+            /* Taken, never placed: it stands where it was taken from. */
+            CHECK(v.lines[0].inline_origin == whole->lines[0].inline_origin + 1);
+            moved[0] = whole->lines[0];
+        }
+        else if (mode == 5)
+        {
+            for (size_t p = 0; p < v.page_count; ++p)
+            {
+                CHECK(v.reused && v.reused[p] == named[p] &&
+                      v.pages[p].cluster_count == whole->pages[p].cluster_count);
+            }
+        }
+        else
+        {
+            CHECK(geometry_fingerprint(&v, &none) == expected);
+            const size_t attempts = a.attempts;
+            for (size_t fail = 1; fail <= attempts; ++fail)
+            {
+                test_allocator_state failed = {.fail_on_attempt = fail};
+                litryn_glyph_geometry_report out = r;
+                CHECK(litryn_glyph_geometry_build(test_allocator_make(&failed), &q, &out) ==
+                          LITRYN_ERROR_OUT_OF_MEMORY &&
+                      !memcmp(&out, &r, sizeof(out)) && !failed.live_count &&
+                      !failed.metadata_error);
+            }
+        }
+        litryn_glyph_geometry_destroy(r.result);
+        CHECK(!a.live_count && !a.metadata_error);
+    }
+    return true;
+}
+
 static bool long_and_locality(void)
 {
     const size_t counts[] = {0, 100, 1000, 4096};
@@ -959,6 +1112,10 @@ static bool long_and_locality(void)
         litryn_glyph_geometry_view v;
         CHECK(litryn_glyph_geometry_get(r.result, &v) == LITRYN_OK);
         uint64_t h = geometry_fingerprint(&v, &r.work);
+        if (mode == 1)
+        {
+            CHECK(taken_as_placed(&q, &v));
+        }
         if (!mode)
         {
             same = h;
@@ -1151,6 +1308,7 @@ static bool frame_paint(void)
     CHECK(v.flow == flow && !v.pagination && v.layout == br.result && v.page_count == 3 &&
           v.line_count == 6 && v.cluster_count == 6 && v.glyph_count == 6);
     CHECK(stopped_equals_whole(&q, &v));
+    CHECK(taken_as_placed(&q, &v));
     static const size_t source_lines[] = {4, 5, 2, 3, 0, 1};
     static const int64_t left[] = {210, 210, 110, 110, 10, 10};
     static const int64_t top[] = {220, 240, 120, 140, 20, 40};

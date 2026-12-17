@@ -1380,7 +1380,8 @@ the paragraph-local edit again.
   the patch kept all its lines in place, protrusion carried them, and its strut is the one they were
   made with: a line's height follows from its runs, its protrusion, that strut and its fonts' metrics
   alone. Glyph geometry checks only partitions story-wide and each line's records when it emits the
-  line.
+  line; when it takes pages (below) it checks the partitions by their ends and each line's ranges
+  as it reads the line.
 - **Stamps.** A stage taking from its previous output publishes a session-unique stamp, the stamp it
   took from and each kept region's base differences; a consumer skips a content check for a unit only
   when its own previous output was built from that stamp and the unit lies in one kept region. A
@@ -1393,6 +1394,12 @@ the paragraph-local edit again.
   can take that signature after comparing the full page box, cluster count, block extent, blank
   and overfull flags. Different paper still goes through ordinary matching. Verification signs
   each page independently, builds the full index and checks the match against it.
+  Under a paragraph-local edit's proof, a page holding no line of the edited paragraphs, with the
+  line counts and box of the plan generation's page at its index, is neither placed nor signed: its
+  placed lines are taken from that generation with their numbers made this layout's, its page and
+  line signatures copied, and its records named as a match names them (exact there) or built
+  (pending there). Under verify it is placed and signed as any page and its lines compared with
+  those it took.
   A page matching the story's last display is not built: its records are taken,
   rebased, each glyph checked against the new shaping, or carried unread where the composition's
   patch from that display's composition keeps its lines (`litryn_line_compose_patch`; for a

@@ -309,6 +309,16 @@ litryn_result litryn_text_display_sign_page(void *user, size_t page,
                                             const litryn_glyph_geometry_line *,
                                             size_t *previous_page,
                                             const litryn_glyph_geometry_line **previous_lines);
+/* The geometry request's take, with the same signer: with the request's `local`, a page holding no
+ * line of the edited paragraphs, with the counts and box of the plan generation's page at its
+ * index, is that page (exact or pending there): its lines are taken from there and its signatures
+ * copied unsigned, and its records named as reuse would name them. With `verify` its lines are
+ * named for geometry to compare with those it places, and it is signed as any page. */
+litryn_result litryn_text_display_take_page(void *user, size_t page,
+                                            const litryn_glyph_geometry_page *,
+                                            const size_t (*ranges)[2], size_t count,
+                                            size_t *previous_page,
+                                            const litryn_glyph_geometry_line **previous);
 /* The geometry request's reuse_line, with the same signer: signing a page also signs each of its
  * lines; on a page that matched nothing, a line whose signature equals a line of the previous
  * display names it, and the display takes its clusters and glyphs, translated. */

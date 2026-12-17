@@ -40,12 +40,19 @@ static litryn_result count_shape(void *user, const litryn_typesetting_shape_requ
 /* Whether the text holds an authored soft hyphen (U+00AD, `\\-`). */
 static bool soft_hyphen(const unsigned char *utf8, size_t length)
 {
-    for (size_t i = 1; i < length; ++i)
+    for (size_t i = 1; i < length;)
     {
-        if (utf8[i] == 0xadu && utf8[i - 1] == 0xc2u)
+        const unsigned char *at = memchr(utf8 + i, 0xad, length - i);
+        if (!at)
+        {
+            return false;
+        }
+        i = (size_t)(at - utf8);
+        if (utf8[i - 1] == 0xc2u)
         {
             return true;
         }
+        ++i;
     }
     return false;
 }
@@ -3237,6 +3244,32 @@ enum
  * can pass chunk c over: none of its suppliers' contexts has any, so each of its mappings with
  * bytes closes an open interval and none opens one (*closes: it has such a mapping). False, to scan
  * it, when a supplier's context is missing: the scan decides whether that refuses. */
+/* What the contexts of a typography result draw at all: their decorations' bits, and whether
+ * any is coloured (or overprints) or stroked; everything for a context it cannot read. */
+typedef struct context_draws
+{
+    litryn_u32 decorations;
+    bool colored, stroked;
+} context_draws;
+
+static context_draws context_drawing(const litryn_typography_result *t)
+{
+    context_draws d = {0};
+    const size_t count = litryn_typography_context_count(t);
+    for (size_t i = 0; i < count; ++i)
+    {
+        const litryn_typography_context *context = litryn_typography_context_at(t, i);
+        if (!context)
+        {
+            return (context_draws){UINT32_MAX, true, true};
+        }
+        d.decorations |= context->values->decoration;
+        d.colored |= context->values->color || context->values->overprint;
+        d.stroked |= context->values->stroked;
+    }
+    return d;
+}
+
 static bool passed_over(const litryn_text_itemization_view *v, size_t c, litryn_u32 decorations,
                         bool color, bool *closes)
 {
@@ -6656,6 +6689,9 @@ shaping:
         placements[i] = (unsigned char)(line_placement(&context, policy_at, i) |
                                         items.paragraphs[i].lone_placement << 2);
     }
+    /* What any context of the story draws: a decoration, colour or stroke none has gives no span,
+     * and the walk over the story that finds spans is not made for it. */
+    const context_draws drawn = context_drawing(items.typography);
     /* Decorations and the display request come first: with plan identities, a signer reads them
      * as geometry places each page, and a page matching the story's last display is taken from it
      * instead of built. */
@@ -6664,7 +6700,10 @@ shaping:
             LITRYN_TYPOGRAPHY_STRIKE, LITRYN_TYPOGRAPHY_UNDERLINE, LITRYN_TYPOGRAPHY_OVERLINE};
         litryn_text_display_strike *spans[STRIKE_KINDS] = {0};
         size_t counts[STRIKE_KINDS] = {0};
-        RUN(strike_intervals(a, &items, kinds, spans, counts));
+        if (drawn.decorations & (kinds[0] | kinds[1] | kinds[2]))
+        {
+            RUN(strike_intervals(a, &items, kinds, spans, counts));
+        }
         strikes = spans[0];
         strike_count = counts[0];
         underlines = spans[1];
@@ -6673,17 +6712,26 @@ shaping:
         overline_count = counts[2];
     }
     RUN(cap_colors(a, &items, shape.result, &cap_colored, &cap_colored_count));
-    RUN(color_intervals(a, &items, cap_colored, cap_colored_count, &colors, &color_count));
+    if (drawn.colored || cap_colored_count)
+    {
+        RUN(color_intervals(a, &items, cap_colored, cap_colored_count, &colors, &color_count));
+    }
     {
         /* By litryn_text_rule_kind: strike, underline, overline. */
         static const litryn_u32 kinds[3] = {LITRYN_TYPOGRAPHY_STRIKE, LITRYN_TYPOGRAPHY_UNDERLINE,
                                             LITRYN_TYPOGRAPHY_OVERLINE};
         for (size_t k = 0; k < 3; ++k)
         {
-            RUN(line_intervals(a, &items, kinds[k], &lines_drawn[k], &line_count[k]));
+            if (drawn.decorations & kinds[k])
+            {
+                RUN(line_intervals(a, &items, kinds[k], &lines_drawn[k], &line_count[k]));
+            }
         }
     }
-    RUN(stroke_intervals(a, &items, &strokes, &stroke_count));
+    if (drawn.stroked)
+    {
+        RUN(stroke_intervals(a, &items, &strokes, &stroke_count));
+    }
     /* Geometry asks the signer about reuse before display capture. */
     dq = (litryn_text_display_request){
         .verify = q->verify_reuse,
@@ -6796,7 +6844,9 @@ shaping:
     litryn_glyph_geometry_request geometry_request = {
         .reuse = signer ? litryn_text_display_sign_page : NULL,
         .reuse_line = signer ? litryn_text_display_sign_line : NULL,
+        .take = signer ? litryn_text_display_take_page : NULL,
         .reuse_user = signer,
+        .verify_take = q->verify_reuse,
         /* Pages past those the capture makes exact are left pending (PUBLISHING "Pending
          * pages"); the continuation builds them. */
         .stop = q->exact_pages ? litryn_text_display_stop : NULL,

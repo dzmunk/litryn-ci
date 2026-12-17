@@ -37,6 +37,21 @@ typedef litryn_result (*litryn_glyph_geometry_line_reuse_fn)(
     void *user, size_t line, const litryn_glyph_geometry_line *, size_t *previous_line,
     const litryn_glyph_geometry_line **previous);
 
+/* Called for each page before its lines are placed, with what it holds: the input lines of each of
+ * its columns in paint order, ranges [first, first + count) (one range on a uniform page), and
+ * its record's counts (line_count, cluster_count, block_extent, blank, overfull; first_line its
+ * first line's number). Naming an earlier result's lines for the page (*previous, line_count of
+ * them, each the line placed from the same input line) takes them in place of placing these: each
+ * keeps its placement and advances, its numbers this result's (input and composition line,
+ * paragraph, logical start, page). A page whose clusters and glyphs that result's page
+ * *previous_page holds (SIZE_MAX: none) takes them as reuse does, and reuse is not asked. NULL
+ * places the page and asks reuse. */
+typedef litryn_result (*litryn_glyph_geometry_take_fn)(void *user, size_t page,
+                                                       const litryn_glyph_geometry_page *,
+                                                       const size_t (*ranges)[2], size_t count,
+                                                       size_t *previous_page,
+                                                       const litryn_glyph_geometry_line **previous);
+
 /* Called once every page is decided (its lines placed, its reuse named), before any page's
  * clusters and glyphs are written: pages [0, *pages) are built but those it marks in `pending`
  * (page_count flags, all clear on entry), and every later one is left pending
@@ -111,7 +126,12 @@ typedef struct litryn_glyph_geometry_request
     const litryn_glyph_side_offset *side_offsets;
     litryn_glyph_geometry_reuse_fn reuse;           /* Optional. */
     litryn_glyph_geometry_line_reuse_fn reuse_line; /* Optional, with reuse. */
+    /* Optional, with reuse, and asked only of a flow with no path or turned cell. */
+    litryn_glyph_geometry_take_fn take;
     void *reuse_user;
+    /* With take: each page taken is placed too and every line compared with the one taken; a
+     * difference refuses. Reuse is then asked as for a page placed. */
+    bool verify_take;
     /* Optional: where pages stop being built. */
     litryn_glyph_geometry_stop_fn stop;
     void *stop_user;
@@ -186,6 +206,7 @@ typedef struct litryn_glyph_geometry_work
     size_t measurement_fragments, expanded_fragments, glyphs, suppressed_glyphs;
     size_t spacing_adjustments, expansion_adjustments, tracking_adjustments, backtracking_clusters;
     size_t reused_pages, reused_lines;
+    size_t taken_pages; /* Taken by the request's take, their lines not placed. */
     size_t peak_clusters_per_line, peak_glyphs_per_line;
 } litryn_glyph_geometry_work;
 typedef struct litryn_glyph_geometry_result litryn_glyph_geometry_result;
