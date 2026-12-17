@@ -390,6 +390,9 @@ typedef struct litryn_text_layout_report
     size_t expanded_fragments, tracked_pairs, optical_edges, overfull_lines;
     /* Lines whose geometry the last layout's gave (litryn_line_geometry_request.previous). */
     size_t geometry_carried_lines;
+    /* Paragraphs whose frame flow placement the last layout's gave
+     * (litryn_publishing_flow_request.previous). */
+    size_t flow_taken_paragraphs;
     /* unavailable_language_spans: the spans of hyphenating paragraphs in a language with no
      * patterns, kept paragraphs' too, set unhyphenated; unpatterned_runs the runs they form in
      * their paragraphs where the release has no patterns for the language, the first runs' text
@@ -475,8 +478,9 @@ litryn_result litryn_text_layout_span_measure(const litryn_publishing *, size_t 
  * All borrowed layout owners die before successful return. */
 litryn_result litryn_text_layout(litryn_allocator, const litryn_text_layout_request *,
                                  litryn_text_layout_report *);
-/* Whether request q may continue c: no layout since changed the plan store it read (its shaping
- * and kept lines), and it states the same previous display and frames' story. The caller states
+/* Whether request q may continue c: q states the plan store c's layout read (its shaping and kept
+ * lines), which no layout has changed since and which is not a store made after that one was
+ * destroyed, and the same previous display and frames' story. The caller states
  * the same text and inputs, its graph made from the same source as c's (whose flow then reads
  * it). */
 bool litryn_text_layout_continuable(const litryn_text_layout_continuation *c,

@@ -51,10 +51,11 @@ typedef struct litryn_line_geometry_request
     void *strut_user;
     /* Optional: the result built on the protrusion that `protrusion` took its lines from
      * (litryn_margin_protrusion_request.previous). A paragraph whose every line the composition's
-     * patch kept in place, and whose protrusion carried them, takes its records from there when
-     * its strut is the one they were built with: a line's records follow from its runs, its
-     * protrusion, its paragraph's strut and its fonts' metrics alone. Only its records are read,
-     * so its borrowed chain may be gone. Any other previous is ignored. */
+     * patch kept, in place before the change or moved after it, and whose protrusion carried
+     * them, holds that result's segment of it, its numbers moved, when its strut is the one they
+     * were built with: a line's records follow from its runs, its protrusion, its paragraph's
+     * strut and its fonts' metrics alone. Only its records are read, so its borrowed chain may be
+     * gone. Any other previous is ignored. */
     const litryn_line_geometry_result *previous;
 } litryn_line_geometry_request;
 
@@ -112,19 +113,130 @@ typedef struct litryn_line_geometry_report
     litryn_line_geometry_work work;
 } litryn_line_geometry_report;
 
+/* Records kept by reference between results (PUBLISHING "Proportionate updates"): a build's
+ * paragraphs, lines, fragments and struts, shared by every result holding one of its segments,
+ * freed with the last. */
+typedef struct litryn_line_geometry_chunk litryn_line_geometry_chunk;
+
+/* One paragraph's records, as the build that made them numbered them in its chunk, and what to
+ * add to each number to make it this result's. */
+typedef struct litryn_line_geometry_segment
+{
+    const litryn_line_geometry_chunk *chunk;
+    const litryn_line_geometry_paragraph *paragraph;
+    const litryn_line_geometry_strut *strut;
+    const litryn_line_geometry_line *lines;
+    const litryn_line_geometry_fragment *fragments;
+    size_t line_count, fragment_count;
+    /* This result's numbers of its first line and fragment. */
+    size_t first_line, first_fragment;
+    size_t line_delta, paragraph_delta, input_delta, fragment_delta, measurement_delta;
+} litryn_line_geometry_segment;
+
 typedef struct litryn_line_geometry_view
 {
     const litryn_margin_protrusion_result *protrusion;
+    size_t paragraph_count, line_count, fragment_count;
+    /* Paragraph i's records are segments[i]: read them through the accessors below. */
+    const litryn_line_geometry_segment *segments;
+    /* The records as one array each when one build made them all as numbered here (a result
+     * that keeps no segment of another), else NULL: for callers that want arrays, such as tests
+     * of a fresh build. */
     const litryn_line_geometry_paragraph *paragraphs;
-    size_t paragraph_count;
     const litryn_line_geometry_line *lines;
-    size_t line_count;
     const litryn_line_geometry_fragment *fragments;
-    size_t fragment_count;
 } litryn_line_geometry_view;
 
+/* Paragraph i (in range), numbered as the view numbers it. Unsigned sums wrap to each number. */
+static inline litryn_line_geometry_paragraph
+litryn_line_geometry_paragraph_at(const litryn_line_geometry_view *v, size_t i)
+{
+    const litryn_line_geometry_segment *g = &v->segments[i];
+    litryn_line_geometry_paragraph p = *g->paragraph;
+    p.input_paragraph += g->input_delta;
+    p.first_line += g->line_delta;
+    return p;
+}
+
+/* Paragraph i's strut, as its records were made with. */
+static inline litryn_line_geometry_strut
+litryn_line_geometry_strut_at(const litryn_line_geometry_view *v, size_t i)
+{
+    return *v->segments[i].strut;
+}
+
+/* Reads a view's lines and fragments by number, in constant time while reading in order: it keeps
+ * the segment of the last read of each kind. Zero-initialize, then set view. */
+typedef struct litryn_line_geometry_reader
+{
+    const litryn_line_geometry_view *view;
+    size_t line, fragment; /* Segment of the last read. */
+} litryn_line_geometry_reader;
+
+/* The segment holding line (kind 0) or fragment (kind 1) i, in range. */
+static inline const litryn_line_geometry_segment *
+litryn_line_geometry_seek(litryn_line_geometry_reader *r, unsigned kind, size_t i)
+{
+    const litryn_line_geometry_segment *g = r->view->segments;
+    const size_t n = r->view->paragraph_count;
+    size_t *at = kind == 0 ? &r->line : &r->fragment;
+#define LINE_GEOMETRY_FIRST_(x) (kind == 0 ? (x).first_line : (x).first_fragment)
+#define LINE_GEOMETRY_COUNT_(x) (kind == 0 ? (x).line_count : (x).fragment_count)
+    if (*at < n && i >= LINE_GEOMETRY_FIRST_(g[*at]) &&
+        i - LINE_GEOMETRY_FIRST_(g[*at]) < LINE_GEOMETRY_COUNT_(g[*at]))
+    {
+        return &g[*at];
+    }
+    if (*at + 1 < n && i >= LINE_GEOMETRY_FIRST_(g[*at + 1]) &&
+        i - LINE_GEOMETRY_FIRST_(g[*at + 1]) < LINE_GEOMETRY_COUNT_(g[*at + 1]))
+    {
+        return &g[++*at];
+    }
+    size_t lo = 0;
+    size_t hi = n;
+    while (hi - lo > 1)
+    {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (LINE_GEOMETRY_FIRST_(g[mid]) <= i)
+        {
+            lo = mid;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    /* The last segment starting at or before i holds it: an empty one is followed by one
+     * starting at the same number. */
+#undef LINE_GEOMETRY_FIRST_
+#undef LINE_GEOMETRY_COUNT_
+    *at = lo;
+    return &g[lo];
+}
+
+static inline litryn_line_geometry_line litryn_line_geometry_line_at(litryn_line_geometry_reader *r,
+                                                                     size_t i)
+{
+    const litryn_line_geometry_segment *g = litryn_line_geometry_seek(r, 0, i);
+    litryn_line_geometry_line l = g->lines[i - g->first_line];
+    l.input_line += g->line_delta;
+    l.paragraph += g->paragraph_delta;
+    l.first_fragment += g->fragment_delta;
+    return l;
+}
+
+static inline litryn_line_geometry_fragment
+litryn_line_geometry_fragment_at(litryn_line_geometry_reader *r, size_t i)
+{
+    const litryn_line_geometry_segment *g = litryn_line_geometry_seek(r, 1, i);
+    litryn_line_geometry_fragment f = g->fragments[i - g->first_fragment];
+    f.line += g->line_delta;
+    f.measurement_fragment += g->measurement_delta;
+    return f;
+}
+
 /* Both callbacks are required, synchronous, deterministic and non-reentrant.
- * Result owns only three dense vectors and borrows the immutable lower chain.
+ * Result owns its segments, holds its chunks and borrows the immutable lower chain.
  * No backend token is retained. Operational errors preserve the entire report;
  * semantic invalid metrics/strut publish a NULL result. Destroy before protrusion.
  * Font metrics apply even to zero-glyph or display-only fragments. Horizontal

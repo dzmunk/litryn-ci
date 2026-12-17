@@ -59,8 +59,14 @@ typedef struct litryn_text_flow_builder
     litryn_flow_owner identity;
     litryn_flow_budget *budget;
     /* The open paragraph's fragments as they came, what was charged before it began, and whether
-     * its chunk can be kept (litryn_text_chunk.keepable). */
+     * its chunk can be kept (litryn_text_chunk.keepable). Before them, while `lead`, the fragments
+     * of the empty paragraphs since the last chunk, whose records the chunk holds: `ends` the log's
+     * length where each ended (litryn_text_fragment_record.ends), `lead_items` and `lead_mappings`
+     * the records they left. */
     litryn_vector log;
+    litryn_vector ends;
+    bool lead;
+    size_t lead_items, lead_mappings;
     litryn_text_locate_fn locate; /* NULL: no chunk is keepable. */
     void *locate_user;
     /* Optional: the previous itemization's chunks of the same lineage. While `deferring`, the open
@@ -179,13 +185,15 @@ litryn_result litryn_text_flow_finish(litryn_text_flow_builder *b);
 /* One paragraph made from its fragments alone, as a flow makes a paragraph that begins with them
  * after a boundary and holds them alone (litryn_text_chunk.keepable): an itemization of that one
  * paragraph and its chunk, made with `chunks`, its records relative to the chunk as every chunk's
- * are, for a caller to take into another itemization. NULL when they make no paragraph of their
- * own or are refused. The fragments' contexts are the typography's; `source` is the document's. */
-litryn_result litryn_text_flow_paragraph(litryn_allocator allocator,
-                                         const litryn_typography_result *typography,
-                                         const litryn_source *source,
-                                         const litryn_typography_fragment *fragments, size_t count,
-                                         litryn_text_locate_fn locate, void *locate_user,
-                                         litryn_allocator chunks, litryn_flow_budget *budget,
-                                         litryn_text_itemization **out);
+ * are, for a caller to take into another itemization. Where `ends` (NULL: nowhere) holds true for
+ * a fragment, the paragraph it stands in ends after it and must hold nothing: an empty paragraph
+ * before the one made, its records in the chunk (litryn_text_fragment_record.ends). NULL when
+ * they make no paragraph of their own or are refused. The fragments' contexts are the
+ * typography's; `source` is the document's. */
+litryn_result
+litryn_text_flow_paragraph(litryn_allocator allocator, const litryn_typography_result *typography,
+                           const litryn_source *source, const litryn_typography_fragment *fragments,
+                           const bool *ends, size_t count, litryn_text_locate_fn locate,
+                           void *locate_user, litryn_allocator chunks, litryn_flow_budget *budget,
+                           litryn_text_itemization **out);
 #endif

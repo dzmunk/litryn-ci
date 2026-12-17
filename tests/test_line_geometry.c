@@ -1102,10 +1102,134 @@ static bool horizontal_independence(void)
     return true;
 }
 
+/* A view of segments as a result keeping some of another's holds them: each read numbered as the
+ * view numbers it, in order, backwards and at random, past empty paragraphs and lines without
+ * fragments. */
+static bool segments_read(void)
+{
+    /* Records as two builds numbered them: an old one's paragraph 5 (lines 9-10, fragments 20-22)
+     * and a new one's paragraphs 0-1 (an empty one, then lines 0-1 with fragment 0 on line 1). */
+    const litryn_line_geometry_paragraph old_paragraph = {
+        .input_paragraph = 6, .first_line = 9, .line_count = 2, .block_extent = 30};
+    const litryn_line_geometry_line old_lines[2] = {{.input_line = 9,
+                                                     .paragraph = 5,
+                                                     .block_end = 12,
+                                                     .first_fragment = 20,
+                                                     .fragment_count = 2},
+                                                    {.input_line = 10,
+                                                     .paragraph = 5,
+                                                     .block_start = 12,
+                                                     .first_fragment = 22,
+                                                     .fragment_count = 1}};
+    const litryn_line_geometry_fragment old_fragments[3] = {
+        {.line = 9, .measurement_fragment = 40, .ascent = 1},
+        {.line = 9, .measurement_fragment = 41, .ascent = 2},
+        {.line = 10, .measurement_fragment = 43, .ascent = 3}};
+    const litryn_line_geometry_paragraph new_paragraphs[2] = {
+        {.input_paragraph = 0}, {.input_paragraph = 1, .first_line = 0, .line_count = 2}};
+    const litryn_line_geometry_line new_lines[2] = {
+        {.input_line = 0, .paragraph = 1, .first_fragment = 0},
+        {.input_line = 1, .paragraph = 1, .first_fragment = 0, .fragment_count = 1}};
+    const litryn_line_geometry_fragment new_fragments[1] = {
+        {.line = 1, .measurement_fragment = 0, .ascent = 4}};
+    const litryn_line_geometry_strut struts[2] = {{.above_baseline = 7}, {.above_baseline = 8}};
+    /* The view: the old paragraph first, moved to lines 0-1 and fragments 0-2; then the new ones
+     * at lines 2-3 and fragment 3; then the old one again at lines 4-5, fragments 4-6. */
+    const litryn_line_geometry_segment g[4] = {{.paragraph = &old_paragraph,
+                                                .strut = &struts[0],
+                                                .lines = old_lines,
+                                                .fragments = old_fragments,
+                                                .line_count = 2,
+                                                .fragment_count = 3,
+                                                .first_line = 0,
+                                                .first_fragment = 0,
+                                                .line_delta = (size_t)0 - 9,
+                                                .paragraph_delta = (size_t)0 - 5,
+                                                .input_delta = (size_t)0 - 5,
+                                                .fragment_delta = (size_t)0 - 20,
+                                                .measurement_delta = (size_t)0 - 40},
+                                               {.paragraph = &new_paragraphs[0],
+                                                .strut = &struts[1],
+                                                .lines = new_lines,
+                                                .fragments = new_fragments,
+                                                .first_line = 2,
+                                                .first_fragment = 3,
+                                                .line_delta = 2,
+                                                .paragraph_delta = 1,
+                                                .input_delta = 1,
+                                                .fragment_delta = 3,
+                                                .measurement_delta = 3},
+                                               {.paragraph = &new_paragraphs[1],
+                                                .strut = &struts[1],
+                                                .lines = new_lines,
+                                                .fragments = new_fragments,
+                                                .line_count = 2,
+                                                .fragment_count = 1,
+                                                .first_line = 2,
+                                                .first_fragment = 3,
+                                                .line_delta = 2,
+                                                .paragraph_delta = 1,
+                                                .input_delta = 1,
+                                                .fragment_delta = 3,
+                                                .measurement_delta = 3},
+                                               {.paragraph = &old_paragraph,
+                                                .strut = &struts[0],
+                                                .lines = old_lines,
+                                                .fragments = old_fragments,
+                                                .line_count = 2,
+                                                .fragment_count = 3,
+                                                .first_line = 4,
+                                                .first_fragment = 4,
+                                                .line_delta = (size_t)4 - 9,
+                                                .paragraph_delta = (size_t)3 - 5,
+                                                .input_delta = (size_t)3 - 5,
+                                                .fragment_delta = (size_t)4 - 20,
+                                                .measurement_delta = (size_t)4 - 40}};
+    const litryn_line_geometry_view v = {
+        .paragraph_count = 4, .line_count = 6, .fragment_count = 7, .segments = g};
+    static const size_t line_paragraph[6] = {0, 0, 2, 2, 3, 3};
+    static const size_t line_first[6] = {0, 2, 3, 3, 4, 6};
+    static const size_t line_fragments[6] = {2, 1, 0, 1, 2, 1};
+    static const size_t fragment_line[7] = {0, 0, 1, 3, 4, 4, 5};
+    static const size_t fragment_measurement[7] = {0, 1, 3, 3, 4, 5, 7};
+    static const litryn_layout_unit fragment_ascent[7] = {1, 2, 3, 4, 1, 2, 3};
+    static const size_t orders[3][7] = {
+        {0, 1, 2, 3, 4, 5, 6}, {6, 5, 4, 3, 2, 1, 0}, {3, 0, 5, 1, 6, 2, 4}};
+    for (size_t o = 0; o < 3; ++o)
+    {
+        litryn_line_geometry_reader r = {.view = &v};
+        for (size_t k = 0; k < 7; ++k)
+        {
+            const size_t i = orders[o][k];
+            if (i < 6)
+            {
+                const litryn_line_geometry_line l = litryn_line_geometry_line_at(&r, i);
+                CHECK(l.input_line == i && l.paragraph == line_paragraph[i] &&
+                      l.first_fragment == line_first[i] && l.fragment_count == line_fragments[i]);
+            }
+            const litryn_line_geometry_fragment f = litryn_line_geometry_fragment_at(&r, i);
+            CHECK(f.line == fragment_line[i] && f.measurement_fragment == fragment_measurement[i] &&
+                  f.ascent == fragment_ascent[i]);
+        }
+    }
+    static const size_t paragraph_first[4] = {0, 2, 2, 4};
+    static const size_t paragraph_input[4] = {1, 1, 2, 4};
+    for (size_t i = 0; i < 4; ++i)
+    {
+        const litryn_line_geometry_paragraph p = litryn_line_geometry_paragraph_at(&v, i);
+        CHECK(p.first_line == paragraph_first[i] && p.input_paragraph == paragraph_input[i] &&
+              p.line_count == g[i].line_count &&
+              litryn_line_geometry_strut_at(&v, i).above_baseline == (i == 0 || i == 3 ? 7 : 8));
+    }
+    puts("PASS line geometry segments read in any order, numbered by their differences");
+    return true;
+}
+
 int main(void)
 {
-    if (!cases() || !failures() || !locality_long() || !identities_and_rounding() ||
-        !generated_and_dominance() || !mixed_sizes() || !horizontal_independence())
+    if (!segments_read() || !cases() || !failures() || !locality_long() ||
+        !identities_and_rounding() || !generated_and_dominance() || !mixed_sizes() ||
+        !horizontal_independence())
     {
         return 1;
     }

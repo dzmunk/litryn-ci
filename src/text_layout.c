@@ -67,6 +67,10 @@ typedef struct carried_lines
     litryn_allocator allocator;
     litryn_margin_protrusion_result *protrusion;
     litryn_line_geometry_result *geometry; /* Built on `protrusion`; NULL for none. */
+    /* A frame flow's placement (litryn_publishing_flow_request.previous), with the plan store's
+     * generation (litryn_paragraph_reuse_generation) whose plans it placed; NULL for none. */
+    litryn_publishing_flow_result *flow;
+    litryn_u64 flow_generation;
 } carried_lines;
 
 static void carried_destroy(void *state)
@@ -74,6 +78,7 @@ static void carried_destroy(void *state)
     carried_lines *c = state;
     if (c)
     {
+        litryn_publishing_flow_destroy(c->flow);
         litryn_line_geometry_destroy(c->geometry);
         litryn_margin_protrusion_destroy(c->protrusion);
         litryn_deallocate(c->allocator, c, sizeof(*c), _Alignof(carried_lines));
@@ -4520,10 +4525,12 @@ struct litryn_text_layout_continuation
     litryn_text_layout_report report; /* Its display NULL. */
     litryn_text_display_request dq;   /* Its geometry, signer and arrays the ones held here. */
     litryn_text_display_local local;
-    const litryn_paragraph_reuse *reuse;
+    /* The store the layout kept its shaping and lines in, which the continuation reads, and its
+     * stamp then: the watch ends with the store, whose address a later store may have. */
+    litryn_paragraph_reuse_watch reuse;
     litryn_u64 stamp;
     size_t story; /* Its frames' story: the graph it read is the request's, made again. */
-    /* The shaping the store holds (the stamp says it is still this one), which reads the
+    /* The shaping the store holds (the watch and stamp say it is still this one), which reads the
      * realization the request states, made again. */
     litryn_typesetting_result *shaping;
     litryn_glyph_geometry_result *glyphs;
@@ -4570,6 +4577,7 @@ void litryn_text_layout_continuation_destroy(litryn_text_layout_continuation *c)
         return;
     }
     const litryn_allocator a = c->allocator;
+    litryn_paragraph_reuse_watch_end(&c->reuse);
     litryn_text_display_signer_destroy(c->signer);
     litryn_glyph_geometry_destroy(c->glyphs);
     litryn_publishing_flow_destroy(c->flow);
@@ -4614,8 +4622,9 @@ void litryn_text_layout_continuation_destroy(litryn_text_layout_continuation *c)
 bool litryn_text_layout_continuable(const litryn_text_layout_continuation *c,
                                     const litryn_text_layout_request *q)
 {
-    return c && q && q->reuse == c->reuse && litryn_paragraph_reuse_stamp(q->reuse) == c->stamp &&
-           q->previous == c->dq.previous && (q->frames != NULL) == (c->flow != NULL) &&
+    return c && q && c->reuse.store && q->reuse == c->reuse.store &&
+           litryn_paragraph_reuse_stamp(q->reuse) == c->stamp && q->previous == c->dq.previous &&
+           (q->frames != NULL) == (c->flow != NULL) &&
            (!q->frames || (q->frames->publishing && q->frames->story == c->story)) &&
            (!q->stand_ins || c->stand_ins.element_size == q->stand_ins->element_size) &&
            (!q->placements || c->placed.element_size == q->placements->element_size);
@@ -5424,6 +5433,7 @@ static litryn_result layout_pass(litryn_allocator a, const litryn_text_layout_re
     litryn_allocator line_allocator = a;
     litryn_margin_protrusion_result *was_protrusion = NULL;
     const litryn_line_geometry_result *was_geometry = NULL;
+    const carried_lines *was_carried = NULL;
 #ifdef LITRYN_TEXT_OPTIMIZER
     /* The last layout's line records, carried where the composition's patch kept lines. */
     litryn_paragraph_reuse_lines carried =
@@ -5435,8 +5445,9 @@ static litryn_result layout_pass(litryn_allocator a, const litryn_text_layout_re
     }
     if (carried.state)
     {
-        was_protrusion = ((const carried_lines *)carried.state)->protrusion;
-        was_geometry = ((const carried_lines *)carried.state)->geometry;
+        was_carried = carried.state;
+        was_protrusion = was_carried->protrusion;
+        was_geometry = was_carried->geometry;
     }
     if (q->reuse)
     {
@@ -5447,6 +5458,7 @@ static litryn_result layout_pass(litryn_allocator a, const litryn_text_layout_re
     litryn_block_layout_report blocks = {0};
     litryn_pagination_report pages = {0};
     litryn_publishing_flow_result *frame_flow = NULL;
+    litryn_u64 flow_generation = 0; /* The plan store's generation frame_flow placed. */
     litryn_glyph_geometry_report glyphs = {0};
     /* With keep_continuation: what this layout keeps for a capture past its stop. */
     litryn_text_layout_continuation *continued = NULL;
@@ -6547,15 +6559,40 @@ shaping:
             .note_paragraph = frames.note_paragraph,
             .first_metrics = frames.first_metrics,
             .first_floors = frames.flow.first_floors};
-        const litryn_publishing_flow_request flow_request = {.publishing = q->frames->publishing,
-                                                             .story = q->frames->story,
-                                                             .layout = blocks.result,
-                                                             .plan = &plan,
-                                                             .wraps_ignored =
-                                                                 q->frames->wraps_ignored};
-        RUN(litryn_publishing_flow_build(a, &flow_request, &frame_flow));
+        litryn_publishing_flow_request flow_request = {.publishing = q->frames->publishing,
+                                                       .story = q->frames->story,
+                                                       .layout = blocks.result,
+                                                       .plan = &plan,
+                                                       .wraps_ignored = q->frames->wraps_ignored};
+        /* Every paragraph but the edited ones restored as the plan store's last generation
+         * placed them, whose flow is kept: placing them again takes that flow's placement. */
+        if (q->local_edit && optimized.splice == LITRYN_PARAGRAPH_SPLICE_TAKEN && plan_was &&
+            was_carried && was_carried->flow && was_carried->flow_generation == plan_was)
+        {
+            flow_request.previous = was_carried->flow;
+            flow_request.changed = q->local_paragraph;
+            flow_request.changed_count = q->local_count;
+            flow_request.changed_was = q->local_was;
+        }
+        /* With a plan store the flow is kept in its allocator for the next layout to take from. */
+        RUN(litryn_publishing_flow_build(line_allocator, &flow_request, &frame_flow));
+        flow_generation = litryn_paragraph_reuse_generation(q->reuse);
         litryn_publishing_flow_view view;
         RUN(litryn_publishing_flow_get(frame_flow, &view));
+        r.flow_taken_paragraphs = view.taken_paragraphs;
+        if (q->verify_reuse && view.taken_paragraphs)
+        {
+            /* The oracle: placed whole, every line, column and cursor the same. */
+            flow_request.previous = NULL;
+            litryn_publishing_flow_result *cold = NULL;
+            RUN(litryn_publishing_flow_build(a, &flow_request, &cold));
+            const bool equal = litryn_publishing_flow_equal(frame_flow, cold);
+            litryn_publishing_flow_destroy(cold);
+            if (!equal)
+            {
+                RUN(LITRYN_ERROR_INVALID_ARGUMENT);
+            }
+        }
         RUN(aligned_frames(q->frames, &frames.flow, &selected, &view, &r));
         if (r.refusal)
         {
@@ -6895,7 +6932,6 @@ shaping:
                 .dq = dq,
                 .geometry = geometry_request,
                 .local = display_local,
-                .reuse = q->reuse,
                 .story = q->frames ? q->frames->story : 0,
                 .shaping = shape.result,
                 .glyphs = glyphs.result,
@@ -7002,7 +7038,6 @@ cleanup:
     r.composition = compose;
     r.composition.result = NULL;
     litryn_glyph_geometry_destroy(glyphs.result);
-    litryn_publishing_flow_destroy(frame_flow);
     litryn_pagination_destroy(pages.result);
     litryn_block_layout_destroy(blocks.result);
 #ifdef LITRYN_TEXT_OPTIMIZER
@@ -7019,10 +7054,14 @@ cleanup:
         {
             litryn_line_geometry_destroy(c->geometry);
             litryn_margin_protrusion_destroy(c->protrusion);
+            litryn_publishing_flow_destroy(c->flow);
             c->protrusion = protrude.result;
             protrude.result = NULL;
             c->geometry = lines.result;
             lines.result = NULL;
+            c->flow = frame_flow;
+            c->flow_generation = flow_generation;
+            frame_flow = NULL;
             carried = (litryn_paragraph_reuse_lines){c, carried_destroy};
         }
     }
@@ -7037,6 +7076,7 @@ cleanup:
         carried.destroy(carried.state);
     }
 #endif
+    litryn_publishing_flow_destroy(frame_flow);
     litryn_line_geometry_destroy(lines.result);
     litryn_margin_protrusion_destroy(protrude.result);
     litryn_tracking_destroy(track.result);
@@ -7093,6 +7133,7 @@ cleanup:
 #ifdef LITRYN_TEXT_OPTIMIZER
     if (continued && s == LITRYN_OK && lines_kept && shaping_kept)
     {
+        litryn_paragraph_reuse_watch_start(q->reuse, &continued->reuse);
         continued->stamp = litryn_paragraph_reuse_stamp(q->reuse);
         continued->report = r;
         continued->report.display = NULL;

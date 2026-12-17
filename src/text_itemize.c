@@ -50,11 +50,15 @@ static void chunk_release(litryn_text_chunk *c)
 }
 
 /* What a chunk is made from beyond the scratch records: when it can be kept, the fragments its
- * paragraph was built from, and what building it charged. */
+ * paragraph was built from, those of empty paragraphs before it first, each such paragraph ended
+ * after the fragment count `ends` names (litryn_text_fragment_record.ends), and what building it
+ * charged. */
 typedef struct chunk_source
 {
     const litryn_typography_fragment *fragments;
     size_t fragment_count;
+    const size_t *ends;
+    size_t end_count;
     bool keepable;
     litryn_text_locate_fn locate;
     void *locate_user;
@@ -433,6 +437,10 @@ static litryn_result chunk_make(litryn_text_itemization *r, const chunk_source *
                                                   f->authored.origin.start - ss[k].origin_base,
                                               .origin_length = f->authored.origin.length};
     }
+    for (size_t e = 0; status == LITRYN_OK && keepable && e < source->end_count; ++e)
+    {
+        fr[source->ends[e] - 1].ends = true;
+    }
     for (size_t k = 0; status == LITRYN_OK && keepable && k < suppliers; ++k)
     {
         litryn_u64 token = 0;
@@ -627,6 +635,8 @@ static litryn_result chunk_close(builder *b)
         &((const litryn_text_paragraph *)r->paragraphs.data)[r->paragraphs.length - 1];
     chunk_source source = {.fragments = b->log.data,
                            .fragment_count = b->log.length,
+                           .ends = b->ends.data,
+                           .end_count = b->ends.length,
                            .locate = b->locate,
                            .locate_user = b->locate_user,
                            .keepable = b->keepable && p->kind == LITRYN_TEXT_PARAGRAPH_TEXT &&
@@ -644,7 +654,8 @@ static litryn_result chunk_close(builder *b)
     source.charges.source_bytes = b->report.work.source_bytes - b->worked.source_bytes;
     const litryn_result status = chunk_records(r, &source);
     litryn_vector_clear(&b->log);
-    b->keepable = false;
+    litryn_vector_clear(&b->ends);
+    b->keepable = b->lead = false;
     b->pending = 0;
     b->group = SIZE_MAX;
     return status;
@@ -712,7 +723,7 @@ static litryn_result keep(builder *b, bool *kept)
     {
         const litryn_text_fragment_record *x = &c->fragments[i];
         const litryn_typography_fragment *f = &fs[i];
-        if (x->supplier >= c->supplier_count || x->kind != f->authored.kind ||
+        if (x->ends || x->supplier >= c->supplier_count || x->kind != f->authored.kind ||
             x->value != f->authored.value || x->fragment_index != f->fragment_index ||
             x->domain != f->owner.domain || x->origin_length != f->authored.origin.length)
         {
@@ -1394,9 +1405,10 @@ static litryn_result end_paragraph(builder *b)
         TRY(keep(b, &kept));
         if (kept)
         {
-            b->deferring = b->keepable = false;
+            b->deferring = b->keepable = b->lead = false;
             b->paragraph = SIZE_MAX;
             litryn_vector_clear(&b->log);
+            litryn_vector_clear(&b->ends);
             return LITRYN_OK;
         }
         TRY(replay(b));
@@ -1412,6 +1424,16 @@ static litryn_result end_paragraph(builder *b)
     {
         litryn_typography_paragraph_release(r->typography, p->paragraph_defaults);
         --r->paragraphs.length; /* Its records go with the next paragraph's chunk. */
+        /* Its fragments, every one logged and at least one, stay in the log before the next
+         * paragraph's, which then keeps its chunk as building them again would make it. */
+        const size_t *ends = b->ends.data;
+        b->lead = b->keepable && b->log.length > (b->ends.length ? ends[b->ends.length - 1] : 0);
+        if (b->lead)
+        {
+            TRY(litryn_vector_append(&b->ends, &b->log.length, 1));
+            b->lead_items = r->items.length;
+            b->lead_mappings = r->mappings.length;
+        }
         /* A break it took goes to the paragraph that is next after all. */
         b->pending_break = b->taken_break ? b->taken_break : b->pending_break;
         return LITRYN_OK;
@@ -1677,12 +1699,23 @@ static litryn_result begin_paragraph(builder *b)
     }
     b->leading = true;
     b->after_break = b->after_tab = b->after_fixed = b->fixed_space = false;
-    /* Its chunk can be kept only if it holds this paragraph alone. */
-    litryn_vector_clear(&b->log);
-    b->keepable = !r->items.length && !r->mappings.length && r->bytes.length == r->chunk_logical;
-    b->charged = b->budget ? *b->budget : (litryn_flow_budget){0};
-    b->worked = b->report.work;
-    b->deferring = b->keepable && b->previous && b->locate;
+    /* Its chunk can be kept only if it holds this paragraph alone, or after it only the records
+     * of the empty paragraphs whose fragments the log holds: then it is kept by being made again
+     * from them all, never taken from the previous itemization. */
+    const bool after_empty = b->lead && r->items.length == b->lead_items &&
+                             r->mappings.length == b->lead_mappings &&
+                             r->bytes.length == r->chunk_logical;
+    b->lead = false;
+    if (!after_empty)
+    {
+        litryn_vector_clear(&b->log);
+        litryn_vector_clear(&b->ends);
+        b->keepable =
+            !r->items.length && !r->mappings.length && r->bytes.length == r->chunk_logical;
+        b->charged = b->budget ? *b->budget : (litryn_flow_budget){0};
+        b->worked = b->report.work;
+    }
+    b->deferring = b->keepable && !after_empty && b->previous && b->locate;
     return LITRYN_OK;
 }
 
@@ -1968,6 +2001,7 @@ litryn_result litryn_text_flow_init(builder *b, litryn_allocator allocator,
     b->paragraph = b->group = SIZE_MAX;
     TRY(litryn_vector_init(&b->log, allocator, sizeof(litryn_typography_fragment),
                            _Alignof(litryn_typography_fragment)));
+    TRY(litryn_vector_init(&b->ends, allocator, sizeof(size_t), _Alignof(size_t)));
     if (litryn_typography_authored(typography) != NULL)
     {
         TRY(litryn_typography_source(typography, &r->source));
@@ -2665,31 +2699,40 @@ litryn_result litryn_text_flow_finish(builder *b)
 }
 
 static litryn_result paragraph_alone(builder *b, const litryn_typography_fragment *fragments,
-                                     size_t count)
+                                     const bool *ends, size_t count)
 {
     for (size_t i = 0; i < count; ++i)
     {
         TRY(litryn_text_flow_fragment(b, &fragments[i]));
+        if (ends && ends[i])
+        {
+            TRY(end_paragraph(b));
+            if (b->result->paragraphs.length)
+            {
+                /* It held something: the fragments make no paragraph of their own. */
+                return refuse(b, LITRYN_TEXT_ITEMIZE_INVALID_STRUCTURE);
+            }
+        }
     }
     return end_paragraph(b);
 }
 
-litryn_result litryn_text_flow_paragraph(litryn_allocator allocator,
-                                         const litryn_typography_result *typography,
-                                         const litryn_source *source,
-                                         const litryn_typography_fragment *fragments, size_t count,
-                                         litryn_text_locate_fn locate, void *locate_user,
-                                         litryn_allocator chunks, litryn_flow_budget *budget,
-                                         litryn_text_itemization **out)
+litryn_result
+litryn_text_flow_paragraph(litryn_allocator allocator, const litryn_typography_result *typography,
+                           const litryn_source *source, const litryn_typography_fragment *fragments,
+                           const bool *ends, size_t count, litryn_text_locate_fn locate,
+                           void *locate_user, litryn_allocator chunks, litryn_flow_budget *budget,
+                           litryn_text_itemization **out)
 {
     builder b = {.source = source, .budget = budget, .locate = locate, .locate_user = locate_user};
     litryn_result status = litryn_text_flow_init(&b, allocator, typography);
     if (status == LITRYN_OK)
     {
         b.result->chunk_allocator = chunks;
-        status = paragraph_alone(&b, fragments, count);
+        status = paragraph_alone(&b, fragments, ends, count);
     }
     litryn_vector_destroy(&b.log);
+    litryn_vector_destroy(&b.ends);
     if (b.paragraph_defaults)
     {
         litryn_typography_paragraph_release(typography, b.paragraph_defaults);

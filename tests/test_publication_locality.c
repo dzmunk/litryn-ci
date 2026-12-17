@@ -2082,14 +2082,15 @@ static size_t paragraph_edits_taken(litryn_editor_session *s)
 }
 
 /* The paragraph-local fast path's splices may fail at any allocation (LIVE_PUBLISHING "The
- * paragraph-local fast path"): in a story set on a paginate's pages, a character typed into a
- * paragraph is published with each allocation of that publication failing in turn. A failed
- * publication leaks nothing and leaves what the next one starts from, which takes the next edit
- * on the fast path again, equal to cold. */
-static bool splice_allocation_failures(void)
+ * paragraph-local fast path"): in a story set on a paginate's pages, a character typed into
+ * paragraph `edited` is published with each allocation of that publication failing in turn. A
+ * failed publication leaks nothing and leaves what the next one starts from, which takes the next
+ * edit on the fast path again, equal to cold. `opening` stands before the first paragraph: a
+ * blank line there leaves an empty paragraph's records in the first paragraph's chunk. */
+static bool splice_allocation_failures(const char *opening, int edited)
 {
     static char text[8 * 1024];
-    size_t n = (size_t)snprintf(text, sizeof(text), "\\paginate(s,margin:0.75in){");
+    size_t n = (size_t)snprintf(text, sizeof(text), "\\paginate(s,margin:0.75in){%s", opening);
     for (int p = 0; p < 12; ++p)
     {
         n += (size_t)snprintf(text + n, sizeof(text) - n,
@@ -2113,7 +2114,9 @@ static bool splice_allocation_failures(void)
     CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
           t.report.phase == LITRYN_LIVE_READY);
     /* The paragraph's first character, then its second: each a paragraph's edit. */
-    const size_t at = offset_of(t.s, "Paragraph 6 ") + 20;
+    char paragraph[32];
+    snprintf(paragraph, sizeof(paragraph), "Paragraph %d ", edited);
+    const size_t at = offset_of(t.s, paragraph) + 20;
     CHECK(session_edit(&t, at, at, "x"));
     CHECK(session_edit(&t, at + 1, at + 1, "y"));
     CHECK(paragraph_edits_taken(t.s) == 1);
@@ -2156,9 +2159,10 @@ static bool splice_allocation_failures(void)
     CHECK(sites > 100 && fast == sites);
     session_close(&t);
     CHECK(!t.memory.live_count && !t.memory.metadata_error);
-    printf("PASS a paragraph's edit: %zu allocation failures of its splices leave no leak, and the "
-           "next edit is the paragraph's, equal to cold\n",
-           sites);
+    printf(
+        "PASS an edit of paragraph %d: %zu allocation failures of its splices leave no leak, and "
+        "the next edit is the paragraph's, equal to cold\n",
+        edited, sites);
     return true;
 }
 
@@ -6727,6 +6731,122 @@ static bool completed_alike(session t[2], litryn_vector whole[2], bool continued
     return true;
 }
 
+/* Whether the last publication took its edit as one paragraph's in every stage, in each of
+ * `count` sessions: the outcome taken, and realization, view, targets and semantic lists taken;
+ * pages too when `pages`. */
+static bool every_stage_taken(session *t, size_t count, bool pages, const char *name)
+{
+    for (size_t i = 0; i < count; ++i)
+    {
+        size_t taken[19] = {0};
+        CHECK(reuse_tuple(t[i].s, "paragraphEdits", taken, 19) == 19);
+        const size_t stage[] = {LITRYN_PARAGRAPH_STAGE_REALIZATION, LITRYN_PARAGRAPH_STAGE_VIEW,
+                                LITRYN_PARAGRAPH_STAGE_TARGETS, LITRYN_PARAGRAPH_STAGE_SEMANTICS,
+                                LITRYN_PARAGRAPH_STAGE_PAGES};
+        bool all = taken[LITRYN_PARAGRAPH_EDIT_TAKEN] == 1;
+        for (size_t k = 0; k < (pages ? 5u : 4u); ++k)
+        {
+            all = all && taken[13 + stage[k]] == 1;
+        }
+        if (!all)
+        {
+            fprintf(stderr, "%s: session %zu: outcome %zu, stages", name, i,
+                    taken[LITRYN_PARAGRAPH_EDIT_TAKEN]);
+            for (size_t k = 0; k < LITRYN_PARAGRAPH_STAGES; ++k)
+                fprintf(stderr, " %zu", taken[13 + k]);
+            fputc('\n', stderr);
+        }
+        CHECK(all);
+    }
+    return true;
+}
+
+/* Sixty paragraphs over three pages, the first after a blank line and the thirty-first after a
+ * line of spaces: each an empty paragraph whose records the next paragraph's chunk holds. */
+static size_t blank_led_text(char *text, size_t capacity)
+{
+    size_t n = (size_t)snprintf(text, capacity, "\\paginate(s){\n\n");
+    for (int p = 0; p < 60; ++p)
+    {
+        n += (size_t)snprintf(text + n, capacity - n,
+                              "%sParagraph %d has enough words to wrap across several lines of the "
+                              "page, and then some more words.\n\n",
+                              p == 30 ? "   \n\n" : "", p);
+    }
+    return n + (size_t)snprintf(text + n, capacity - n, "\n}\n");
+}
+
+/* A story's first paragraph after a blank line, one after a line of spaces, its last, and a
+ * story's only paragraph: the chunk of each also holds the records of the empty paragraph before
+ * it (a gap's space), which the realization makes again with it, so a letter there takes the last
+ * realization, view, targets and semantic lists but for that paragraph, and every page holding
+ * none of its lines. Three sessions (open_three) agree with each other and with cold. */
+static bool first_and_last_paragraphs_take_their_edits(void)
+{
+    static char text[64 * 1024];
+    const size_t n = blank_led_text(text, sizeof(text));
+
+    static const struct
+    {
+        const char *from, *to, *name;
+    } edits[] = {
+        {"Paragraph 0 has", "zParagraph 0 has", "a letter opening the first paragraph"},
+        {"Paragraph 0 has", "Paragraph 0 hasz", "a letter in the first paragraph"},
+        {"Paragraph 30 has", "Paragraph 30 hasz", "a letter after a line of spaces"},
+        {"Paragraph 59 has", "Paragraph 59 hasz", "a letter in the last paragraph"},
+    };
+
+    session t[3];
+    CHECK(open_three(t, text, n, true));
+    for (size_t e = 0; e < sizeof(edits) / sizeof(*edits); ++e)
+    {
+        CHECK(edit_all(t, 3, edits[e].from, edits[e].to, edits[e].name));
+        CHECK(every_stage_taken(t, 2, true, edits[e].name));
+    }
+    CHECK(close_three(t));
+
+    static const char only[] = "\\paginate(s){\n\nThe only paragraph of its story.\n\n}\n";
+    CHECK(open_three(t, only, sizeof(only) - 1, true));
+    CHECK(edit_all(t, 3, "The only", "zThe only", "a letter opening the only paragraph"));
+    for (size_t i = 0; i < 2; ++i)
+    {
+        size_t taken[19] = {0};
+        CHECK(reuse_tuple(t[i].s, "paragraphEdits", taken, 19) == 19);
+        CHECK(taken[LITRYN_PARAGRAPH_EDIT_TAKEN] == 1 &&
+              taken[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION] == 1 &&
+              taken[13 + LITRYN_PARAGRAPH_STAGE_VIEW] == 1);
+    }
+    CHECK(close_three(t));
+    puts("PASS a letter in a story's first, last or only paragraph, or after a line of spaces, "
+         "takes every stage but for its paragraph");
+    return true;
+}
+
+/* A verifying session asked for two exact pages leaves the later ones pending, which hold no
+ * records: their lines standing where they stood keep the placement proof, so a letter in the
+ * first paragraph, with no page before it, still takes every stage and the exact page after it,
+ * its exact pages equal to the whole session's. */
+static bool pending_pages_keep_the_placement_proof(void)
+{
+    static char text[64 * 1024];
+    const size_t n = blank_led_text(text, sizeof(text));
+    session t[2];
+    CHECK(open_stopping(t, text, n, 2));
+    litryn_vector whole[2] = {0};
+    CHECK(stopping_edit(t, 2, "Paragraph 0 has", "Paragraph 0 hasz", whole));
+    size_t stop = 0, changed = 0;
+    CHECK(stopped_at(whole, &whole[0], &stop, &changed));
+    CHECK(stop == 2 && sections_pages(&whole[0]) > 2);
+    CHECK(every_stage_taken(&t[1], 1, true, "a letter before pending pages"));
+    litryn_vector_destroy(&whole[0]);
+    litryn_vector_destroy(&whole[1]);
+    session_close(&t[0]);
+    session_close(&t[1]);
+    CHECK(!t[0].memory.live_count && !t[1].memory.live_count);
+    puts("PASS pending pages whose lines stand where they stood keep the placement proof");
+    return true;
+}
+
 /* A completion of a capture stopped after a whole one continues its layout: only the display past
  * the stop is captured (PUBLISHING "Pending pages"), after one stopped edit or two, the second
  * reading the whole one too. Every completion equals the whole session's. */
@@ -7614,13 +7734,16 @@ int main(int argc, char **argv)
                     taken_pages_stay_exact() &&
                     plans_found_elsewhere_are_placed_without_their_search() &&
                     a_paragraph_over_two_pages_leaves_none_pending() && stops_refused_by_cause() &&
-                    allocation_failures() && elsewhere_pages() && splice_allocation_failures() &&
-                    several_stories_pages() && paragraph_boxes_invalidate() &&
-                    box_width_follows_direction() && scripts_follow_edits() && long_page_labels() &&
-                    running_heads_follow_edits() && artwork_paint_inputs_follow_edits() &&
-                    use_inputs_follow_the_inspector() && uses_placed_from_the_page() &&
-                    lua_valued_options_follow_edits() && lua_text_stroke_follows_edits() &&
-                    named_lists_follow_edits() && running_heads_by_owner() && reference_shows() &&
+                    allocation_failures() && elsewhere_pages() &&
+                    splice_allocation_failures("", 6) && splice_allocation_failures("\n\n", 0) &&
+                    first_and_last_paragraphs_take_their_edits() &&
+                    pending_pages_keep_the_placement_proof() && several_stories_pages() &&
+                    paragraph_boxes_invalidate() && box_width_follows_direction() &&
+                    scripts_follow_edits() && long_page_labels() && running_heads_follow_edits() &&
+                    artwork_paint_inputs_follow_edits() && use_inputs_follow_the_inspector() &&
+                    uses_placed_from_the_page() && lua_valued_options_follow_edits() &&
+                    lua_text_stroke_follows_edits() && named_lists_follow_edits() &&
+                    running_heads_by_owner() && reference_shows() &&
                     hyphenation_rules_follow_edits() && page_references_settle() &&
                     first_pages_stand() && edges_read_the_edited_paragraphs() &&
                     page_references_across_stories() && region_tops_follow_edits() &&

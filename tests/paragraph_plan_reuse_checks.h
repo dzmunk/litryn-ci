@@ -623,6 +623,137 @@ static bool plan_reuse_amounts(void)
     return true;
 }
 
+/* An allocator that gives the block freed last to the next request of its size and alignment, as
+ * a system allocator may: a store made after another is destroyed then has the destroyed one's
+ * address, the store's own block being the last its destroy frees. */
+typedef struct recycler
+{
+    litryn_allocator under;
+    void *held;
+    size_t size, alignment;
+} recycler;
+
+static void *recycle_allocate(void *user, size_t size, size_t alignment)
+{
+    recycler *r = user;
+    if (r->held && r->size == size && r->alignment == alignment)
+    {
+        void *block = r->held;
+        r->held = NULL;
+        return block;
+    }
+    return r->under.allocate(r->under.user, size, alignment);
+}
+
+static void recycle_release(recycler *r)
+{
+    if (r->held)
+    {
+        r->under.deallocate(r->under.user, r->held, r->size, r->alignment);
+        r->held = NULL;
+    }
+}
+
+static void recycle_deallocate(void *user, void *memory, size_t size, size_t alignment)
+{
+    recycler *r = user;
+    recycle_release(r);
+    *r = (recycler){.under = r->under, .held = memory, .size = size, .alignment = alignment};
+}
+
+/* A stopped layout's continuation reads the shaping and lines its plan store keeps. Once that
+ * store is destroyed, a store made later at its address, with the stamp it had, is not it: the
+ * continuation is refused there, and is taken on the store it was made on. */
+static bool plan_reuse_continuation_store(void)
+{
+    char text[16384];
+    size_t n = (size_t)snprintf(text, sizeof(text),
+                                "\\style(basic,font-family:\"Tinos\",font-size:12pt,language:"
+                                "\"en-us\")\n\\document(style:basic)\n\n");
+    for (size_t i = 0; i < 40; ++i)
+    {
+        n += (size_t)snprintf(text + n, sizeof(text) - n,
+                              "Paragraph %zu begins with words and spaces, and a paragraph can "
+                              "choose its lines together across the measure it is set in.\n\n",
+                              i);
+    }
+    CHECK(n < sizeof(text));
+    fixture f;
+    CHECK(create(&f, text, 0));
+    litryn_document_report document;
+    CHECK(document_success(&f, &document));
+    test_allocator_state fa = {0};
+    litryn_font_opentype *fonts = NULL;
+    CHECK(open_fonts(&fa, &fonts, 0));
+    test_allocator_state a = {0};
+    recycler stores = {.under = test_allocator_make(&a)};
+    const litryn_allocator store_allocator = {&stores, recycle_allocate, recycle_deallocate};
+    litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&a)};
+    litryn_text_layout_request q = layout_input(
+        litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
+    litryn_composition_spec policy = litryn_composition_defaults();
+    policy.present = policy.optimized = policy.justify = policy.protrusion = true;
+    litryn_composition_settle(&policy);
+    q.composition = &policy;
+    q.exact_pages = 1;
+    q.keep_continuation = true;
+    litryn_paragraph_reuse *store = NULL;
+    CHECK(litryn_paragraph_reuse_create(store_allocator, &store) == LITRYN_OK);
+    q.reuse = store;
+    litryn_text_layout_report stopped = {0};
+    CHECK(litryn_text_layout(test_allocator_make(&a), &q, &stopped) == LITRYN_OK &&
+          stopped.display && stopped.continuation);
+    litryn_text_layout_continuation *made = stopped.continuation;
+    CHECK(litryn_text_layout_continuable(made, &q));
+    const litryn_u64 stamp = litryn_paragraph_reuse_stamp(store);
+    const uintptr_t address = (uintptr_t)store;
+    litryn_paragraph_reuse_destroy(store);
+    litryn_paragraph_reuse *later = NULL;
+    CHECK(litryn_paragraph_reuse_create(store_allocator, &later) == LITRYN_OK);
+    /* The case refused: the destroyed store's address, and its stamp, each taking of the
+     * (empty) kept lines raising it. */
+    CHECK((uintptr_t)later == address && litryn_paragraph_reuse_stamp(later) < stamp);
+    while (litryn_paragraph_reuse_stamp(later) < stamp)
+    {
+        litryn_paragraph_reuse_lines none = litryn_paragraph_reuse_take_lines(later);
+        CHECK(!none.state && !none.destroy);
+    }
+    q.reuse = later;
+    CHECK(litryn_paragraph_reuse_stamp(later) == stamp &&
+          !litryn_text_layout_continuable(made, &q));
+    /* A layout stopped with the later store is continued with it, past the stop. */
+    litryn_text_layout_report again = {0};
+    CHECK(litryn_text_layout(test_allocator_make(&a), &q, &again) == LITRYN_OK && again.display &&
+          again.continuation && litryn_text_layout_continuable(again.continuation, &q) &&
+          !litryn_text_layout_continuable(made, &q));
+    q.exact_pages = 0;
+    q.keep_continuation = false;
+    litryn_text_layout_report whole = {0};
+    CHECK(litryn_text_layout_continue(test_allocator_make(&a), again.continuation, &q, &whole) ==
+              LITRYN_OK &&
+          whole.display);
+    litryn_text_display_view stopped_view, whole_view;
+    CHECK(litryn_text_display_get(stopped.display, &stopped_view) == LITRYN_OK &&
+          litryn_text_display_get(whole.display, &whole_view) == LITRYN_OK &&
+          stopped_view.page_count > 1 && stopped_view.exact_pages == 1 &&
+          whole_view.exact_pages == whole_view.page_count &&
+          whole_view.page_count == stopped_view.page_count);
+    /* Destroyed in either order: the continuation first, then its store; its store first. */
+    litryn_text_layout_continuation_destroy(again.continuation);
+    litryn_paragraph_reuse_destroy(later);
+    litryn_text_layout_continuation_destroy(made);
+    recycle_release(&stores);
+    litryn_text_display_destroy(whole.display);
+    litryn_text_display_destroy(again.display);
+    litryn_text_display_destroy(stopped.display);
+    litryn_document_destroy(document.result);
+    destroy(&f);
+    litryn_font_opentype_destroy(fonts);
+    CHECK(!a.live_count && !fa.live_count && !a.metadata_error && !fa.metadata_error);
+    puts("PASS a continuation is refused on a store made where its destroyed store was");
+    return true;
+}
+
 /* The paragraph-local fast path (PUBLISHING "The paragraph-local edit"): told that only
  * one paragraph changed, the composition restores every other one from the store's last
  * generation and composes that one alone when its lines keep their count and places; a changed
@@ -818,8 +949,10 @@ static bool plan_reuse_splice(void)
                 }
             }
         }
-        /* The paragraphs before the range take the last layout's geometry. */
+        /* The paragraphs before the range take the last layout's geometry, and those after it,
+         * moved with it: typed into the middle, the first's three lines and the last's three. */
         CHECK(!t || stale || warm.geometry_carried_lines);
+        CHECK(t < 1 || t > 7 || warm.geometry_carried_lines == 6);
         q.reuse = NULL;
         q.local_edit = false;
         litryn_text_layout_report cold = {0};
@@ -875,6 +1008,175 @@ static bool plan_reuse_splice(void)
            "failures) and the paragraphs before them its geometry, and none under another "
            "strut\n",
            splice_sites);
+    return true;
+}
+
+/* A frame flow takes the last layout's placement (litryn_publishing_flow_request.previous) of the
+ * paragraphs around a paragraph-local edit, placing the edited paragraph alone, its state into the
+ * next paragraph the last one's: through frames on three pages, a letter typed into the middle
+ * paragraph, and the last paragraph's. A clause that adds lines moves every later paragraph: the
+ * composition places them all, and so does the flow. Each layout's flow equals one placed whole
+ * (the layout's oracle) and its display a cold layout's; every allocation of a taken flow fails
+ * in turn, and the next layout takes it again. */
+static bool plan_reuse_flow(void)
+{
+#define FLOW_HEAD \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt,language:\"en-us\",space-before:0pt," \
+    "space-after:6pt)\n\\document(style:basic)\n" \
+    "\\page(p1,width:4in,height:3in,bleed:0in){\n" \
+    "  \\frame(f1,x:1in,y:1in,width:2in,height:1in,inset:0in,gutter:0in)\n}\n" \
+    "\\page(p2,width:4in,height:3in,bleed:0in){\n" \
+    "  \\frame(f2,x:1in,y:1in,width:2in,height:1in,inset:0in,gutter:0in)\n}\n" \
+    "\\page(p3,width:4in,height:3in,bleed:0in){\n" \
+    "  \\frame(f3,x:1in,y:1in,width:2in,height:1in,inset:0in,gutter:0in)\n}\n" \
+    "\\story(s,through:[f1,f2,f3]){"
+#define FLOW_FIRST "A first paragraph that stays as it is while another is typed into.\n\n"
+#define FLOW_SECOND "A second paragraph that stays as it is too.\n\n"
+#define FLOW_LAST "A last paragraph, words enough for two lines."
+
+    static const struct
+    {
+        const char *text;
+        bool local;
+        size_t paragraph;
+        bool taken; /* Whether the flow takes every other paragraph's placement. */
+    } edits[] = {
+        {FLOW_HEAD FLOW_FIRST FLOW_SECOND "A middle paragraph that is typed into.\n\n" FLOW_LAST
+                                          "}",
+         false, 2, false},
+        {FLOW_HEAD FLOW_FIRST FLOW_SECOND "A middle paragraph that is typed intoo.\n\n" FLOW_LAST
+                                          "}",
+         true, 2, true},
+        {FLOW_HEAD FLOW_FIRST FLOW_SECOND "A middle paragraph that is typed into.\n\n" FLOW_LAST
+                                          "}",
+         true, 2, true},
+        /* A clause more: more lines, every later one moved. */
+        {FLOW_HEAD FLOW_FIRST FLOW_SECOND "A middle paragraph that is typed into, and then a "
+                                          "whole clause more for lines of its own.\n\n" FLOW_LAST
+                                          "}",
+         true, 2, false},
+        {FLOW_HEAD FLOW_FIRST FLOW_SECOND "A middle paragraph that is typed into, and then a "
+                                          "whole clause more for lines of its owns.\n\n" FLOW_LAST
+                                          "}",
+         true, 2, true},
+        {FLOW_HEAD FLOW_FIRST FLOW_SECOND "A middle paragraph that is typed into, and then a "
+                                          "whole clause more for lines of its owns.\n\n" FLOW_LAST
+                                          "s}",
+         true, 3, true},
+    };
+
+#undef FLOW_LAST
+#undef FLOW_SECOND
+#undef FLOW_FIRST
+#undef FLOW_HEAD
+    const size_t paragraphs = 4;
+    test_allocator_state fa = {0};
+    litryn_font_opentype *fonts = NULL;
+    CHECK(open_fonts(&fa, &fonts, 0));
+    test_allocator_state a = {0};
+    litryn_paragraph_reuse *store = NULL;
+    CHECK(litryn_paragraph_reuse_create(test_allocator_make(&a), &store) == LITRYN_OK);
+    litryn_composition_spec policy = litryn_composition_defaults();
+    policy.present = policy.optimized = policy.justify = true;
+    litryn_composition_settle(&policy);
+    size_t flow_sites = 0; /* The allocations of a layout whose flow is taken, failed in turn. */
+    for (size_t t = 0; t < sizeof(edits) / sizeof(*edits); ++t)
+    {
+        fixture f;
+        CHECK(create(&f, edits[t].text, 0));
+        litryn_publishing_report graph;
+        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                                f.authored, NULL, NULL, &graph) == LITRYN_OK &&
+              graph.result && graph.outcome == LITRYN_PUBLISHING_READY);
+        litryn_document_request dq = document_request(&f);
+        dq.document.publishing = graph.result;
+        litryn_document_report document;
+        CHECK(litryn_document_evaluate(litryn_allocator_system(), &dq, &document) == LITRYN_OK &&
+              document.result);
+        litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&a)};
+        litryn_text_layout_request q = layout_input(
+            litryn_content_realization_items(litryn_document_realization(document.result)), fonts,
+            &hb);
+        litryn_text_layout_frames frames = {.publishing = graph.result};
+        q.frames = &frames;
+        q.page_extent = 0;
+        q.composition = &policy;
+        q.reuse = store;
+        q.verify_reuse = true;
+        q.local_edit = edits[t].local;
+        q.local_paragraph = edits[t].paragraph;
+        q.local_count = q.local_was = 1;
+        litryn_text_layout_report warm = {0};
+        if (t == 1)
+        {
+            /* Every allocation failing in turn, from a store and flow that followed the text
+             * before it; past the last one the layout is made, taking the flow. */
+            litryn_text_layout_request was = q;
+            fixture g;
+            CHECK(create(&g, edits[0].text, 0));
+            litryn_publishing_report before_graph;
+            CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), g.source, source_id,
+                                                    g.authored, NULL, NULL,
+                                                    &before_graph) == LITRYN_OK &&
+                  before_graph.result);
+            litryn_document_request bq = document_request(&g);
+            bq.document.publishing = before_graph.result;
+            litryn_document_report before;
+            CHECK(litryn_document_evaluate(litryn_allocator_system(), &bq, &before) == LITRYN_OK &&
+                  before.result);
+            litryn_text_layout_frames before_frames = {.publishing = before_graph.result};
+            was.frames = &before_frames;
+            was.items =
+                litryn_content_realization_items(litryn_document_realization(before.result));
+            was.local_edit = false;
+            litryn_result made = LITRYN_ERROR_OUT_OF_MEMORY;
+            for (size_t site = 1; made != LITRYN_OK; ++site)
+            {
+                flow_sites = site - 1;
+                litryn_text_layout_report again = {0};
+                CHECK(litryn_text_layout(test_allocator_make(&a), &was, &again) == LITRYN_OK &&
+                      again.display);
+                litryn_text_display_destroy(again.display);
+                a.fail_on_attempt = a.attempts + site;
+                made = litryn_text_layout(test_allocator_make(&a), &q, &warm);
+                a.fail_on_attempt = 0;
+                CHECK(made == LITRYN_OK ||
+                      (made == LITRYN_ERROR_OUT_OF_MEMORY && !warm.display && !a.metadata_error));
+            }
+            CHECK(flow_sites > 0);
+            litryn_document_destroy(before.result);
+            litryn_document_report_release(&before);
+            litryn_publishing_report_destroy(&before_graph);
+            destroy(&g);
+        }
+        else
+        {
+            CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_OK);
+        }
+        CHECK(warm.display);
+        CHECK((warm.splice == LITRYN_PARAGRAPH_SPLICE_TAKEN) == edits[t].taken);
+        CHECK(warm.flow_taken_paragraphs == (edits[t].taken ? paragraphs - 1 : 0));
+        q.reuse = NULL;
+        q.local_edit = false;
+        litryn_text_layout_report cold = {0};
+        CHECK(litryn_text_layout(test_allocator_make(&a), &q, &cold) == LITRYN_OK && cold.display);
+        CHECK(!cold.flow_taken_paragraphs);
+        bool equal = false;
+        CHECK(litryn_text_display_equal(warm.display, cold.display, &equal) == LITRYN_OK && equal);
+        litryn_text_display_destroy(warm.display);
+        litryn_text_display_destroy(cold.display);
+        litryn_document_destroy(document.result);
+        litryn_document_report_release(&document);
+        litryn_publishing_report_destroy(&graph);
+        destroy(&f);
+    }
+    litryn_paragraph_reuse_destroy(store);
+    litryn_font_opentype_destroy(fonts);
+    CHECK(!a.live_count && !a.metadata_error && !fa.live_count && !fa.metadata_error);
+    printf("PASS flow by plan: a paragraph-local edit places its paragraph alone, taking the "
+           "last flow's placement of the rest (through %zu allocation failures), and an edit "
+           "that moves later paragraphs places them all, each equal to a cold layout\n",
+           flow_sites);
     return true;
 }
 #endif

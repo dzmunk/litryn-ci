@@ -114,6 +114,20 @@ litryn_u64 litryn_paragraph_reuse_first_generation(const litryn_paragraph_reuse 
 /* Raised each time the store or its partner gives up or takes a shaping or kept lines, and when
  * they are partnered or parted: while it stays the same, what they held stands as it was. */
 litryn_u64 litryn_paragraph_reuse_stamp(const litryn_paragraph_reuse *);
+
+/* What a reader of the shaping and kept lines a store holds (a text layout's continuation) keeps
+ * to know which store it reads: `store` is that store while it lives and this is its watch, and
+ * NULL once the store is destroyed or another watch starts on it. An address alone does not name
+ * a store: one made after another is destroyed may have its address, and in time its stamp. */
+typedef struct litryn_paragraph_reuse_watch
+{
+    litryn_paragraph_reuse *store;
+} litryn_paragraph_reuse_watch;
+
+/* Starts *w on the store, ending any watch the store had and any store *w watched; *w stays where
+ * it is until litryn_paragraph_reuse_watch_end. */
+void litryn_paragraph_reuse_watch_start(litryn_paragraph_reuse *, litryn_paragraph_reuse_watch *w);
+void litryn_paragraph_reuse_watch_end(litryn_paragraph_reuse_watch *);
 /* The store's last generation plus one: the shaping its lines followed; zero when it holds none. */
 litryn_u64 litryn_paragraph_reuse_generation(const litryn_paragraph_reuse *);
 /* Whether a search with the store may take a plan: it or its partner holds a generation's. */

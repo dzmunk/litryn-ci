@@ -47,8 +47,8 @@ typedef struct builder
     litryn_line_compose_patch patch;
     litryn_margin_protrusion_result *previous; /* When the patch is from its composition. */
     litryn_margin_protrusion_view was;         /* The previous result's, when there is one. */
-    /* The line being built's number in its paragraph. A patch keeps whole paragraphs, so a
-     * carried line's is its line's there. */
+    /* The line being built's number in its paragraph; SIZE_MAX after carried lines, which are not
+     * counted. */
     size_t line_in_paragraph;
 } builder;
 
@@ -361,22 +361,26 @@ static litryn_result open_piece(builder *b, const litryn_margin_protrusion_piece
     return LITRYN_OK;
 }
 
-/* Line li's records from the previous result, when the patch kept it there at the same final
- * advance: by reference, every number moved by the patch's differences (modular). Its
- * opportunities are read from this composition when read. */
-static litryn_result carry(builder *b, size_t li, bool *carried)
+/* Lines from li's records from the previous result, as many as the patch kept with it from one of
+ * that result's pieces at the same final advances (none when li's is not): by reference, every
+ * number moved by the patch's differences (modular). Their opportunities are read from this
+ * composition when read. */
+static litryn_result carry(builder *b, size_t li, size_t *carried)
 {
-    *carried = false;
+    *carried = 0;
     const litryn_line_compose_patch *x = &b->patch;
     size_t from;
+    size_t end; /* Past the kept lines li is among. */
     size_t clusters = 0;
     if (li < x->front_lines && x->front_logical)
     {
         from = li;
+        end = x->front_lines;
     }
     else if (li >= x->tail_to && x->tail_logical)
     {
         from = x->tail_from + (li - x->tail_to);
+        end = b->composed.line_count;
         clusters = x->clusters;
     }
     else
@@ -387,30 +391,46 @@ static litryn_result carry(builder *b, size_t li, bool *carried)
     {
         return LITRYN_OK;
     }
-    const litryn_margin_protrusion_line old = litryn_margin_protrusion_line_at(&b->was, from);
-    if (old.logical_final_advance != b->tracking.lines[li].final_advance)
+    const litryn_margin_protrusion_piece *q =
+        litryn_margin_protrusion_seek(&b->was, LITRYN_MARGIN_PROTRUSION_LINES, from);
+    const size_t i = (size_t)(q - b->was.pieces);
+    const size_t piece_end = i + 1 < b->was.piece_count
+                                 ? b->was.pieces[i + 1].start[LITRYN_MARGIN_PROTRUSION_LINES]
+                                 : b->was.line_count;
+    const size_t most = end - li < piece_end - from ? end - li : piece_end - from;
+    const litryn_margin_protrusion_line *old = q->lines + q->at[LITRYN_MARGIN_PROTRUSION_LINES] +
+                                               (from - q->start[LITRYN_MARGIN_PROTRUSION_LINES]);
+    size_t n = 0;
+    size_t opportunities = 0;
+    size_t adjustments = 0;
+    while (n < most && old[n].logical_final_advance == b->tracking.lines[li + n].final_advance)
+    {
+        opportunities += old[n].opportunity_count;
+        adjustments += old[n].adjustment_count;
+        ++n;
+    }
+    if (!n)
     {
         return LITRYN_OK;
     }
     litryn_margin_protrusion_result *r = b->result;
-    const litryn_margin_protrusion_piece *q =
-        litryn_margin_protrusion_seek(&b->was, LITRYN_MARGIN_PROTRUSION_LINES, from);
     litryn_margin_protrusion_piece next = *q;
     next.clusters = q->clusters + clusters;
-    /* The old view's numbers of the line's records become this view's. */
-    const size_t was[LITRYN_MARGIN_PROTRUSION_KINDS] = {from, old.first_opportunity,
-                                                        old.first_adjustment};
+    /* The old view's numbers of the first line's records become this view's. */
+    const size_t was[LITRYN_MARGIN_PROTRUSION_KINDS] = {
+        from, old->first_opportunity + q->move[LITRYN_MARGIN_PROTRUSION_OPPORTUNITIES],
+        old->first_adjustment + q->move[LITRYN_MARGIN_PROTRUSION_ADJUSTMENTS]};
     for (unsigned k = 0; k < LITRYN_MARGIN_PROTRUSION_KINDS; ++k)
     {
         next.at[k] = q->at[k] + (was[k] - q->start[k]);
         next.move[k] = q->move[k] + (r->count[k] - was[k]);
     }
     TRY(open_piece(b, &next));
-    ++r->count[LITRYN_MARGIN_PROTRUSION_LINES];
-    r->count[LITRYN_MARGIN_PROTRUSION_OPPORTUNITIES] += old.opportunity_count;
-    r->count[LITRYN_MARGIN_PROTRUSION_ADJUSTMENTS] += old.adjustment_count;
-    ++b->report.work.carried_lines;
-    *carried = true;
+    r->count[LITRYN_MARGIN_PROTRUSION_LINES] += n;
+    r->count[LITRYN_MARGIN_PROTRUSION_OPPORTUNITIES] += opportunities;
+    r->count[LITRYN_MARGIN_PROTRUSION_ADJUSTMENTS] += adjustments;
+    b->report.work.carried_lines += n;
+    *carried = n;
     return LITRYN_OK;
 }
 
@@ -426,16 +446,35 @@ static litryn_result build(builder *b)
     for (size_t li = 0; li < b->composed.line_count; ++li)
     {
         const litryn_line_compose_line *lines = b->composed.lines;
-        b->line_in_paragraph =
-            li && lines[li - 1].paragraph == lines[li].paragraph ? b->line_in_paragraph + 1 : 0;
         if (b->previous)
         {
-            bool carried = false;
+            size_t carried = 0;
             TRY(carry(b, li, &carried));
             if (carried)
             {
+                li += carried - 1;
+                b->line_in_paragraph = SIZE_MAX;
                 continue;
             }
+        }
+        if (!li || lines[li - 1].paragraph != lines[li].paragraph)
+        {
+            b->line_in_paragraph = 0;
+        }
+        else if (b->line_in_paragraph != SIZE_MAX)
+        {
+            ++b->line_in_paragraph;
+        }
+        else
+        {
+            /* After carried lines, counted back to its paragraph's first: rare, as a patch keeps
+             * whole paragraphs. */
+            size_t first = li;
+            while (first && lines[first - 1].paragraph == lines[li].paragraph)
+            {
+                --first;
+            }
+            b->line_in_paragraph = li - first;
         }
         /* Its own records, which it numbers as its view does. */
         const litryn_margin_protrusion_piece own = {

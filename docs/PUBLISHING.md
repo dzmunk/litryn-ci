@@ -1343,7 +1343,11 @@ the paragraph-local edit again.
   building them would be. A chunk packs its records in 32-bit fields (an item in 20 bytes, a mapping
   in 44), or holds them wide when one of its numbers does not fit. A paragraph whose Text locators, entry state and settings equal a held
   chunk's takes it under the same authored lineage; one with a generated mapping, marker or heading is
-  never kept. The evaluated view and the snapshot hold the same chunks, unit i being chunk i.
+  never kept. A chunk ends where its paragraph ends, so it also holds the records left before the
+  paragraph by empty ones since the chunk before (a gap's space before a story's first paragraph):
+  their fragments are kept with the paragraph's, each marked where its empty paragraph ended, and the
+  chunk is made again from them all (`litryn_text_flow_paragraph`), never taken whole by a later
+  itemization. The evaluated view and the snapshot hold the same chunks, unit i being chunk i.
 - **Shaping** is one retained result per story, patched in place: Open shapes the story into one
   reference-counted chunk, the longest equal runs of paragraphs at the front and back of a change
   stay pieces of the chunks that shaped them, and only those between are shaped, into a new chunk.
@@ -1382,11 +1386,28 @@ the paragraph-local edit again.
   scaling records again from the held plans, and checks only the edited paragraphs' lines against
   them, every other line being the last build's, which its build checked (all of them under verify).
   Justification, font expansion and margin protrusion keep per-paragraph or per-line records by
-  reference in the same way; the word spaces justification moved and the fragments expansion scaled
-  are counted with each paragraph's records, so a layout's counts add up its paragraphs'. Line geometry copies a paragraph's records from the last layout's when
-  the patch kept all its lines in place, protrusion carried them, and its strut is the one they were
-  made with: a line's height follows from its runs, its protrusion, that strut and its fonts' metrics
-  alone. Glyph geometry checks only partitions story-wide and each line's records when it emits the
+  reference in the same way, protrusion taking each run of kept lines that one of the last result's
+  pieces holds at once, after comparing their final advances; the word spaces justification moved
+  and the fragments expansion scaled are counted with each paragraph's records, so a layout's
+  counts add up its paragraphs'. Line
+  geometry holds each paragraph's records as a segment of a reference-counted chunk, numbered as the
+  build that made them numbered them, with the differences that renumber them; a paragraph the patch
+  kept, in front of the change or moved after it, that protrusion carried and whose strut is the one
+  its records were made with holds the last layout's segment, moved, and only the edited paragraphs'
+  records are made: a line's height follows from its runs, its protrusion, that strut and its fonts'
+  metrics alone. Its readers read lines and fragments through a reader that keeps its place, and
+  block layout and pagination read each paragraph's lines from its segment. The frame flow records its
+  cursor at each paragraph's entry (region, line, height used and virtual height, lines placed, the
+  region's first line and line count, the note regions). Under that proof, from a last flow kept
+  with the store's generation, it takes the placement of the paragraphs before the edited ones and
+  places from them on; once its cursor at a later paragraph equals the last flow's there, the rest of
+  the last placement is taken, its lines moved by the lines before them, and no later paragraph is
+  placed. A cursor with a hanging marker pending or a table row open is never compared; a last flow
+  whose lines a pass moved after placement (anchors, a frame aligned other than at its top) is never
+  taken from; the regions with their wraps and paths, the grid, balance and note regions must equal
+  the last flow's; keep chains are checked only where they hold a placed paragraph. Under verify the
+  flow is also placed whole and must equal (`litryn_publishing_flow_equal`). Its checks of its
+  input, note checks and frame alignment still walk every line. Glyph geometry checks only partitions story-wide and each line's records when it emits the
   line; when it takes pages (below) it checks the partitions by their ends and each line's ranges
   as it reads the line.
 - **Stamps.** A stage taking from its previous output publishes a session-unique stamp, the stamp it
@@ -1511,7 +1532,8 @@ keep their count and places. Two exact proofs; when either fails the full build 
    taken, and the pages that hold none of its lines are the last build's. Every other line on the
    range's pages, and on a page the display did not take whole at its index (one holding footnote
    bodies of marks before the range, whose logical places moved where the text's did not), is
-   built from the last line at its index, with its signature and place.
+   built from the last line at its index, with its signature and place; a line of a pending page,
+   which holds no records, has that line's signature and place.
 
 Every record past the range then equals the last build's moved by one difference per kind, and the
 composer (earlier paragraphs restored unkeyed, the range searched from its cursor, later ones
@@ -1838,8 +1860,9 @@ continues it, reading the graph and realization made again from the same source 
 presentation the stopped capture read; its glyph geometry builds the pending pages the new stop
 makes exact (`litryn_glyph_geometry_complete`), and only its display is captured (`pageReuse`'s eighth
 count): after a burst of keys, the last one's. A layout that has since changed the plan
-store's shaping or kept lines leaves it unread; a capture that does not continue it, one that leaves
-the story whole, a change of page key and a publication that neither makes nor takes it (a newer
+store's shaping or kept lines leaves it unread, and so does the store's end: a store made for the
+story afterwards is another store wherever it is allocated (`litryn_paragraph_reuse_watch`). A
+capture that does not continue it, one that leaves the story whole, a change of page key and a publication that neither makes nor takes it (a newer
 revision, a cancelled completion) drop it. A pending page's paint
 stays the last publication's, or is blank. Output (PDF, a standalone
 page, facts) is of whole stories and refuses a stopped one.

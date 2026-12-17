@@ -355,7 +355,9 @@ static inline bool litryn_text_mapping_pack(const litryn_text_mapping_record *r,
 }
 
 /* A fragment a kept chunk was built from, as nothing that changes between evaluations names it:
- * its supplier by ordinal (SIZE_MAX: it made no record), its origin from the supplier's base. */
+ * its supplier by ordinal (SIZE_MAX: it made no record), its origin from the supplier's base.
+ * `ends`: the paragraph it stood in ended after it holding nothing, an empty paragraph before the
+ * chunk's own whose records the chunk holds (a gap's space before a story's first paragraph). */
 typedef struct litryn_text_fragment_record
 {
     size_t supplier;
@@ -363,6 +365,7 @@ typedef struct litryn_text_fragment_record
     litryn_authored_text_fragment_kind kind;
     litryn_u32 value;
     litryn_flow_domain domain;
+    bool ends;
     size_t origin_start, origin_length;
 } litryn_text_fragment_record;
 

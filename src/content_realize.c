@@ -1804,6 +1804,7 @@ static litryn_result realize(litryn_allocator allocator,
     litryn_vector_destroy(&b.bodies);
     litryn_vector_destroy(&b.bindings);
     litryn_vector_destroy(&b.flow.log);
+    litryn_vector_destroy(&b.flow.ends);
     b.report.work.allocations = result->allocations;
     b.report.work.peak_bytes = result->peak;
     b.report.work.source_bytes = b.flow.report.work.source_bytes;
@@ -1953,7 +1954,8 @@ typedef struct splice
     litryn_content_splice_outcome outcome;
     size_t paragraph, occurrence, texts; /* Its paragraph, node's occurrence and Texts. */
     litryn_vector fragments;             /* The paragraph's, as its flow logs them. */
-    litryn_edit_map map;                 /* What the splice did to every numbering. */
+    litryn_vector ends;  /* Per fragment, as bool: litryn_text_fragment_record.ends. */
+    litryn_edit_map map; /* What the splice did to every numbering. */
 } splice;
 
 static const litryn_content_occurrence *last_occurrence(const splice *k, size_t i)
@@ -2155,8 +2157,9 @@ static litryn_typography_fragment gap_space(const splice *k, const litryn_text_f
 }
 
 /* The paragraph's fragments as its flow logs them: the last chunk's gap spaces before its Texts,
- * as they stood; its Texts' fragments now; then its gap spaces after them, moved by the edit. The
- * edited bytes are none of the spaces'. */
+ * as they stood, with the empty paragraphs before it they ended (a story's first paragraph); its
+ * Texts' fragments now; then its gap spaces after them, moved by the edit. The edited bytes are
+ * none of the spaces'. */
 static litryn_result paragraph_fragments(splice *k, litryn_authored_handle node)
 {
     const litryn_content_splice_request *q = k->request;
@@ -2177,7 +2180,7 @@ static litryn_result paragraph_fragments(splice *k, litryn_authored_handle node)
     for (size_t i = 0; i < c->fragment_count; ++i)
     {
         const litryn_text_fragment_record *x = &c->fragments[i];
-        if (x->supplier >= c->supplier_count)
+        if (x->supplier >= c->supplier_count || (x->ends && texts_at != SIZE_MAX))
         {
             return refuse_splice(k, LITRYN_CONTENT_SPLICE_ITEM);
         }
@@ -2223,6 +2226,16 @@ static litryn_result paragraph_fragments(splice *k, litryn_authored_handle node)
             gap_space(k, &c->fragments[i], &suppliers[c->fragments[i].supplier], true);
         SPLICE_TRY(litryn_vector_append(&k->fragments, &space, 1));
     }
+    if (k->outcome != LITRYN_CONTENT_SPLICE_NONE)
+    {
+        return LITRYN_OK;
+    }
+    SPLICE_TRY(litryn_vector_reserve_exact(&k->ends, k->fragments.length));
+    for (size_t i = 0; i < k->fragments.length; ++i)
+    {
+        const bool ends = i < texts_at && c->fragments[i].ends;
+        SPLICE_TRY(litryn_vector_append(&k->ends, &ends, 1));
+    }
     return LITRYN_OK;
 }
 
@@ -2239,7 +2252,13 @@ static litryn_result splice_items(splice *k, litryn_allocator bounded,
     const litryn_text_chunk_place *made = one->chunks.data;
     const litryn_text_chunk *c = made[0].chunk;
     const litryn_text_paragraph *was = &v->paragraphs[p];
-    if (!c->keepable || !c->reaches || c->byte_count == 0)
+    /* The paragraph made, after the records of the empty paragraphs before it that its chunk holds
+     * (a story's first): as many of them as before. */
+    const litryn_text_paragraph *now = one->paragraphs.data;
+    if (!c->keepable || !c->reaches || c->byte_count == 0 ||
+        now->logical_start != was->logical_start - old->logical ||
+        now->first_item != was->first_item - old->item ||
+        now->first_mapping != was->first_mapping - old->mapping)
     {
         return refuse_splice(k, LITRYN_CONTENT_SPLICE_TEXT);
     }
@@ -2283,13 +2302,13 @@ static litryn_result splice_items(splice *k, litryn_allocator bounded,
     SPLICE_TRY(litryn_vector_append(&r->bytes, v->utf8, was->logical_start));
     SPLICE_TRY(litryn_vector_append(&r->bytes, c->bytes, c->byte_count));
     SPLICE_TRY(litryn_vector_append(&r->bytes, v->utf8 + old_end, v->utf8_length - old_end));
-    /* Paragraphs: the same records, its counts its new chunk's, those after it moved. */
+    /* Paragraphs: the same records, its counts those made, those after it moved. */
     SPLICE_TRY(litryn_vector_reserve_exact(&r->paragraphs, v->paragraph_count));
     SPLICE_TRY(litryn_vector_append(&r->paragraphs, v->paragraphs, v->paragraph_count));
     litryn_text_paragraph *paragraphs = r->paragraphs.data;
-    paragraphs[p].logical_length = c->byte_count;
-    paragraphs[p].item_count = c->item_count;
-    paragraphs[p].mapping_count = c->mapping_count;
+    paragraphs[p].logical_length = now->logical_length;
+    paragraphs[p].item_count = now->item_count;
+    paragraphs[p].mapping_count = now->mapping_count;
     for (size_t i = p + 1; i < v->paragraph_count; ++i)
     {
         paragraphs[i].logical_start += logical;
@@ -2387,6 +2406,7 @@ static litryn_result splice_build(splice *k, litryn_content_realization *result,
     {
         SPLICE_TRY(litryn_vector_init(&k->fragments, bounded, sizeof(litryn_typography_fragment),
                                       _Alignof(litryn_typography_fragment)));
+        SPLICE_TRY(litryn_vector_init(&k->ends, bounded, sizeof(bool), _Alignof(bool)));
         SPLICE_TRY(paragraph_fragments(k, node));
     }
     if (k->outcome != LITRYN_CONTENT_SPLICE_NONE)
@@ -2420,7 +2440,7 @@ static litryn_result splice_build(splice *k, litryn_content_realization *result,
     litryn_text_itemization *one = NULL;
     const litryn_allocator chunks =
         litryn_allocator_is_valid(q->reuse.chunks) ? q->reuse.chunks : result->allocator;
-    SPLICE_TRY(litryn_text_flow_paragraph(bounded, t, q->source, k->fragments.data,
+    SPLICE_TRY(litryn_text_flow_paragraph(bounded, t, q->source, k->fragments.data, k->ends.data,
                                           k->fragments.length, q->reuse.locate,
                                           q->reuse.locate_user, chunks, &budget, &one));
     if (!one)
@@ -2491,6 +2511,7 @@ litryn_result litryn_content_realize_splice(litryn_allocator allocator,
         status = splice_build(&k, result, bounded);
     }
     litryn_vector_destroy(&k.fragments);
+    litryn_vector_destroy(&k.ends);
     const size_t chunked =
         (result->items ? result->items->chunk_bytes : 0) +
         (result->typography ? litryn_typography_store_bytes(result->typography->store) : 0);

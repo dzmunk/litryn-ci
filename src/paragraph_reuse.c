@@ -116,6 +116,7 @@ struct litryn_paragraph_reuse
     /* Raised each time its or its partner's shaping or kept lines are taken or kept, and when it
      * gains or loses its partner. */
     litryn_u64 stamp;
+    litryn_paragraph_reuse_watch *watch; /* See litryn_paragraph_reuse_watch_start. */
 };
 
 typedef struct reuse_region
@@ -187,6 +188,30 @@ bool litryn_paragraph_reuse_holds(const litryn_paragraph_reuse *r)
 litryn_u64 litryn_paragraph_reuse_stamp(const litryn_paragraph_reuse *r)
 {
     return r ? r->stamp : 0;
+}
+
+void litryn_paragraph_reuse_watch_end(litryn_paragraph_reuse_watch *w)
+{
+    if (w && w->store)
+    {
+        w->store->watch = NULL;
+        w->store = NULL;
+    }
+}
+
+void litryn_paragraph_reuse_watch_start(litryn_paragraph_reuse *r, litryn_paragraph_reuse_watch *w)
+{
+    if (!r || !w)
+    {
+        return;
+    }
+    litryn_paragraph_reuse_watch_end(w);
+    if (r->watch)
+    {
+        r->watch->store = NULL;
+    }
+    r->watch = w;
+    w->store = r;
 }
 
 litryn_allocator litryn_paragraph_reuse_allocator(const litryn_paragraph_reuse *r)
@@ -417,6 +442,10 @@ void litryn_paragraph_reuse_destroy(litryn_paragraph_reuse *r)
     if (!r)
     {
         return;
+    }
+    if (r->watch)
+    {
+        r->watch->store = NULL;
     }
     spacing_release(r);
     litryn_vector_destroy(&r->spacing_segments);

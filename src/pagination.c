@@ -257,10 +257,53 @@ litryn_result litryn_pagination_get(const litryn_pagination_result *r, litryn_pa
     return LITRYN_OK;
 }
 
+/* The state placing carries into a paragraph (place_paragraphs): its column, what that column has
+ * used and whether it holds lines (where it started and how many it holds), the virtual suffix's
+ * extent, the lines before the paragraph and how many of them are placed, and the columns past
+ * which the text skips the note areas. Every column after `column` is as the flow made it, unread.
+ * `open` when placing carries more than these: a list's marker standing before the paragraph, or
+ * a table the paragraph goes on with. */
+typedef struct flow_cursor
+{
+    size_t column, line, placed, column_first, column_lines, text_columns;
+    litryn_layout_unit used, virtual_used;
+    bool open;
+} flow_cursor;
+
+/* What placement reads of a column's frame (place_paragraphs' first baselines). */
+typedef struct column_frame
+{
+    unsigned char first_baseline;
+    bool along;
+    litryn_layout_unit first_length; /* A first baseline's length, materialized; else zero. */
+} column_frame;
+
+/* The baseline grid placement reads: the publishing model's, the plan's tolerance. */
+typedef struct grid
+{
+    litryn_layout_unit increment, start, tolerance; /* Zero increment: no grid. */
+} grid;
+
+/* What placement reads of the plan apart from its paragraphs' own values. */
+typedef struct placement_inputs
+{
+    grid g;
+    bool opens_page, grid, wraps_ignored;
+    litryn_layout_unit note_gap;
+    size_t area_count, note_count, notes_from, paragraphs;
+} placement_inputs;
+
 struct litryn_publishing_flow_result
 {
     litryn_allocator allocator;
     litryn_publishing_flow_view view;
+    /* Each paragraph's flow_cursor, as placed or taken; and what placement read of each column's
+     * frame and of the plan: what a later flow compares before it takes from this one. */
+    litryn_vector cursors, column_frames;
+    placement_inputs inputs;
+    /* A pass after placement moved a line or a column's used extent (align_frames,
+     * place_anchors): the lines are not the placement's. */
+    bool realigned;
     /* The frames of view.publishing, read once: the model is immutable while it is bound. */
     const litryn_publishing_frame *frames;
     size_t frame_count;
@@ -303,19 +346,31 @@ static litryn_result composition(const litryn_block_layout_view *blocks,
     const size_t n = blocks->line_count;
     if (geometry.line_count != n || protrusion.line_count != n || tracking.line_count != n ||
         expansion.line_count != n || spacing.line_count != n || out->line_count != n ||
-        (n && (!out->lines || !geometry.lines)))
+        (n && (!out->lines || !geometry.segments)))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     for (size_t i = 0; i < n; ++i)
     {
-        if (blocks->lines[i].input_line != i || geometry.lines[i].input_line != i ||
-            out->lines[i].max_inline_advance <= 0)
+        if (blocks->lines[i].input_line != i || out->lines[i].max_inline_advance <= 0)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
     }
-    return LITRYN_OK;
+    size_t next = 0;
+    for (size_t pi = 0; pi < geometry.paragraph_count; ++pi)
+    {
+        const litryn_line_geometry_segment *g = &geometry.segments[pi];
+        for (size_t k = 0; k < g->line_count; ++k)
+        {
+            if (g->lines[k].input_line + g->line_delta != next + k)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+        }
+        next += g->line_count;
+    }
+    return next == n ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
 static litryn_result columns(litryn_publishing_flow_result *r, const litryn_publishing_view *model)
@@ -1435,11 +1490,6 @@ static size_t span_class(const litryn_publishing_flow_result *r,
 
 /* The baseline grid (litryn_publishing_flow_plan.grid_align): where input line `i`, line `n` of
  * paragraph `pi`, stands from `used` in column `column`; `used` unless the line is aligned. */
-typedef struct grid
-{
-    litryn_layout_unit increment, start, tolerance; /* Zero increment: no grid. */
-} grid;
-
 static litryn_result grid_top(const litryn_publishing_flow_result *r, grid g,
                               const litryn_block_layout_view *blocks,
                               const litryn_publishing_flow_plan *plan, size_t pi, size_t n,
@@ -1486,9 +1536,10 @@ static litryn_result grid_top(const litryn_publishing_flow_result *r, grid g,
          * standing lower. */
         litryn_line_geometry_view geometry;
         TRY(litryn_line_geometry_get(blocks->geometry, &geometry));
+        litryn_line_geometry_reader reader = {.view = &geometry};
         const litryn_layout_unit floor = plan->first_floors[p->input_paragraph];
         const litryn_layout_unit ascent =
-            geometry.lines[blocks->lines[i].input_line].content_ascent;
+            litryn_line_geometry_line_at(&reader, blocks->lines[i].input_line).content_ascent;
         const litryn_layout_unit least = ascent > floor ? ascent : floor;
         stand = least < above ? least : above;
     }
@@ -1708,11 +1759,251 @@ typedef struct place_row
     litryn_layout_unit top, above, below;
 } place_row;
 
+/* What a flow takes from the last one (litryn_publishing_flow_request.previous): the paragraphs
+ * [changed, changed + count) are new, every other one has the inputs it had in `was`, those after
+ * the range from changed + count_was there on. */
+typedef struct flow_take
+{
+    const litryn_publishing_flow_result *was;
+    size_t changed, count, count_was;
+} flow_take;
+
+static bool same_box(const litryn_publishing_column_box *a, const litryn_publishing_column_box *b)
+{
+    return a->frame == b->frame && a->page == b->page && a->column == b->column &&
+           a->left == b->left && a->top == b->top && a->right == b->right &&
+           a->bottom == b->bottom && a->side == b->side;
+}
+
+static bool same_region(const litryn_publishing_flow_region *a,
+                        const litryn_publishing_flow_region *b)
+{
+    return a->frame == b->frame && a->first_column == b->first_column && a->columns == b->columns &&
+           a->from_right == b->from_right && a->measure == b->measure && a->top == b->top &&
+           a->extent == b->extent;
+}
+
+/* Whether two flows' columns are the same before placement: boxes, regions, areas, the shaped
+ * frames' outlines, the wraps reaching them and the paths, and what placement reads of their
+ * frames. */
+static bool same_columns(const litryn_publishing_flow_result *a,
+                         const litryn_publishing_flow_result *b)
+{
+    if (a->columns.length != b->columns.length || a->rings.length != b->rings.length ||
+        a->chords.length != b->chords.length ||
+        a->wrap_outlines.length != b->wrap_outlines.length ||
+        a->column_frames.length != a->columns.length ||
+        b->column_frames.length != b->columns.length)
+    {
+        return false;
+    }
+    const litryn_publishing_flow_column *x = a->columns.data;
+    const litryn_publishing_flow_column *y = b->columns.data;
+    const column_frame *fx = a->column_frames.data;
+    const column_frame *fy = b->column_frames.data;
+    for (size_t k = 0; k < a->columns.length; ++k)
+    {
+        const litryn_publishing_path *px = &x[k].path;
+        const litryn_publishing_path *py = &y[k].path;
+        if (!same_box(&x[k].box, &y[k].box) || !same_region(&x[k].region, &y[k].region) ||
+            x[k].reserve != y[k].reserve || x[k].area_of != y[k].area_of ||
+            x[k].outline_first != y[k].outline_first || x[k].outline_count != y[k].outline_count ||
+            x[k].outline_inset != y[k].outline_inset || x[k].wrap_first != y[k].wrap_first ||
+            x[k].wrap_count != y[k].wrap_count || x[k].chord_first != y[k].chord_first ||
+            x[k].chord_count != y[k].chord_count || px->start != py->start || px->end != py->end ||
+            px->length != py->length || px->reversed != py->reversed || px->align != py->align ||
+            px->effect != py->effect || px->centre[0] != py->centre[0] ||
+            px->centre[1] != py->centre[1] || fx[k].first_baseline != fy[k].first_baseline ||
+            fx[k].along != fy[k].along || fx[k].first_length != fy[k].first_length)
+        {
+            return false;
+        }
+    }
+    const litryn_path_segment *sx = a->rings.data;
+    const litryn_path_segment *sy = b->rings.data;
+    for (size_t k = 0; k < a->rings.length; ++k)
+    {
+        if (sx[k].verb != sy[k].verb)
+        {
+            return false;
+        }
+        for (size_t d = 0; d < 3; ++d)
+        {
+            if (sx[k].x[d] != sy[k].x[d] || sx[k].y[d] != sy[k].y[d])
+            {
+                return false;
+            }
+        }
+    }
+    const litryn_path_chord *cx = a->chords.data;
+    const litryn_path_chord *cy = b->chords.data;
+    for (size_t k = 0; k < a->chords.length; ++k)
+    {
+        if (cx[k].x0 != cy[k].x0 || cx[k].y0 != cy[k].y0 || cx[k].x1 != cy[k].x1 ||
+            cx[k].y1 != cy[k].y1 || cx[k].start != cy[k].start || cx[k].length != cy[k].length)
+        {
+            return false;
+        }
+    }
+    const litryn_publishing_wrap_outline *wx = a->wrap_outlines.data;
+    const litryn_publishing_wrap_outline *wy = b->wrap_outlines.data;
+    for (size_t k = 0; k < a->wrap_outlines.length; ++k)
+    {
+        if (wx[k].first != wy[k].first || wx[k].count != wy[k].count || wx[k].keep != wy[k].keep ||
+            wx[k].gap[0] != wy[k].gap[0] || wx[k].gap[1] != wy[k].gap[1] ||
+            wx[k].gap[2] != wy[k].gap[2] || wx[k].gap[3] != wy[k].gap[3])
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Whether this flow, its columns made and its placement's inputs read (r->inputs), may take from
+ * the last one: the plan's values and the columns are its, the range lies within both flows'
+ * paragraphs, the note bodies start at the same paragraph moved, no pass moved its lines after it
+ * placed them, and it carried nothing open into the range. */
+static bool takes(const litryn_publishing_flow_result *r, const flow_take *t)
+{
+    const litryn_publishing_flow_result *w = t->was;
+    const placement_inputs *a = &r->inputs;
+    const placement_inputs *b = &w->inputs;
+    const size_t now = a->paragraphs;
+    if (t->changed > now || t->count > now - t->changed || t->changed > b->paragraphs ||
+        t->count_was > b->paragraphs - t->changed ||
+        b->paragraphs - t->changed - t->count_was != now - t->changed - t->count ||
+        w->cursors.length != b->paragraphs || t->changed >= b->paragraphs || w->realigned ||
+        a->g.increment != b->g.increment || a->g.start != b->g.start ||
+        a->g.tolerance != b->g.tolerance || a->opens_page != b->opens_page || a->grid != b->grid ||
+        a->wraps_ignored != b->wraps_ignored || a->note_gap != b->note_gap ||
+        a->area_count != b->area_count || a->note_count != b->note_count ||
+        r->view.balance.first_column != w->view.balance.first_column ||
+        r->view.balance.column_count != w->view.balance.column_count ||
+        r->view.balance.extent != w->view.balance.extent)
+    {
+        return false;
+    }
+    /* The bodies' first paragraph, moved as the range moves what follows it. */
+    const bool notes = b->notes_from < t->changed
+                           ? a->notes_from == b->notes_from
+                           : b->notes_from >= t->changed + t->count_was &&
+                                 a->notes_from == b->notes_from - t->count_was + t->count;
+    return notes && same_columns(r, w) && !((const flow_cursor *)w->cursors.data)[t->changed].open;
+}
+
+/* The last placement of the paragraphs before the range: their lines, their cursors, the columns
+ * before the one the range starts in as they ended, and that one as the range found it. */
+static litryn_result take_prefix(litryn_publishing_flow_result *r, const flow_take *t)
+{
+    const litryn_publishing_flow_result *w = t->was;
+    const flow_cursor *at = (const flow_cursor *)w->cursors.data + t->changed;
+    if (at->line > w->lines.length || at->column > r->columns.length || r->lines.length ||
+        r->cursors.length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    TRY(litryn_vector_append(&r->cursors, w->cursors.data, t->changed));
+    TRY(litryn_vector_append(&r->lines, w->lines.data, at->line));
+    litryn_publishing_flow_column *cs = r->columns.data;
+    const litryn_publishing_flow_column *ws = w->columns.data;
+    for (size_t k = 0; k < at->column; ++k)
+    {
+        cs[k].first_line = ws[k].first_line;
+        cs[k].line_count = ws[k].line_count;
+        cs[k].used = ws[k].used;
+    }
+    if (at->column < r->columns.length)
+    {
+        cs[at->column].first_line = at->column_first;
+        cs[at->column].line_count = at->column_lines;
+        cs[at->column].used = at->used;
+    }
+    r->view.placed_lines = at->placed;
+    return LITRYN_OK;
+}
+
+/* Whether placing carries into paragraph `pi`, after the range, what the last placement carried
+ * into the paragraph it was: then it places it and every later one as that one did. */
+static bool converged(const litryn_publishing_flow_result *r, const flow_take *t, size_t pi,
+                      const flow_cursor *here)
+{
+    const flow_cursor *was =
+        (const flow_cursor *)t->was->cursors.data + (pi - t->count + t->count_was);
+    return !here->open && !was->open && here->column == was->column &&
+           here->text_columns == was->text_columns && here->virtual_used == was->virtual_used &&
+           (here->column == r->columns.length ||
+            (here->used == was->used && !here->column_lines == !was->column_lines));
+}
+
+/* The rest of the last placement from paragraph `pi` on, whose cursor `here` has just been
+ * appended: its lines, cursors and columns, each line moved by the lines before it. */
+static litryn_result take_suffix(litryn_publishing_flow_result *r, const flow_take *t, size_t pi,
+                                 const flow_cursor *here)
+{
+    const litryn_publishing_flow_result *w = t->was;
+    const size_t j = pi - t->count + t->count_was;
+    const flow_cursor *cursors = w->cursors.data;
+    const flow_cursor *was = &cursors[j];
+    if (was->line > w->lines.length || was->placed > w->view.placed_lines ||
+        here->line != r->lines.length || r->cursors.length != pi + 1)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    TRY(litryn_vector_reserve(&r->cursors, r->cursors.length + (w->cursors.length - j - 1)));
+    const size_t from = r->lines.length;
+    TRY(litryn_vector_append(&r->lines,
+                             (const litryn_publishing_flow_line *)w->lines.data + was->line,
+                             w->lines.length - was->line));
+    for (size_t k = j + 1; k < w->cursors.length; ++k)
+    {
+        flow_cursor c = cursors[k];
+        c.line = c.line - was->line + here->line;
+        c.placed = c.placed - was->placed + here->placed;
+        if (c.column == was->column)
+        {
+            c.column_first = here->column_first;
+            c.column_lines = c.column_lines - was->column_lines + here->column_lines;
+        }
+        else if (c.column < w->columns.length)
+        {
+            c.column_first = c.column_first - was->line + here->line;
+        }
+        (void)litryn_vector_append(&r->cursors, &c, 1); /* Reserved above. */
+    }
+    litryn_publishing_flow_line *lines = r->lines.data;
+    for (size_t i = from; here->line != was->line && i < r->lines.length; ++i)
+    {
+        lines[i].input_line = lines[i].input_line - was->line + here->line;
+    }
+    litryn_publishing_flow_column *cs = r->columns.data;
+    const litryn_publishing_flow_column *ws = w->columns.data;
+    for (size_t k = here->column; k < r->columns.length; ++k)
+    {
+        if (k == here->column)
+        {
+            cs[k].line_count = ws[k].line_count - was->column_lines + here->column_lines;
+        }
+        else
+        {
+            /* Entered after the paragraph, or by no line: where the last placement's lines moved
+             * stand; else as this placement left it. */
+            cs[k].first_line = ws[k].first_line >= was->line
+                                   ? ws[k].first_line - was->line + here->line
+                                   : cs[k].first_line;
+            cs[k].line_count = ws[k].line_count;
+        }
+        cs[k].used = ws[k].used;
+    }
+    r->view.placed_lines = here->placed + (w->view.placed_lines - was->placed);
+    r->text_columns = w->text_columns;
+    return LITRYN_OK;
+}
+
 static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
                                       const litryn_block_layout_view *blocks,
                                       const litryn_line_compose_view *composed,
                                       const litryn_publishing_flow_plan *plan, table_row *row,
-                                      litryn_layout_unit *walked)
+                                      litryn_layout_unit *walked, const flow_take *take)
 {
     /* The grid is the publishing model's, not the plan's. */
     grid g = {.tolerance = plan->grid_tolerance};
@@ -1747,10 +2038,66 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     r->text_columns = plan->area_count ? thread : SIZE_MAX;
-    for (size_t pi = 0; pi < blocks->paragraph_count; ++pi)
+    r->inputs = (placement_inputs){.g = g,
+                                   .opens_page = plan->opens_page,
+                                   .grid = plan->grid_count != 0,
+                                   .wraps_ignored = r->wraps_ignored,
+                                   .note_gap = plan->note_gap,
+                                   .area_count = plan->area_count,
+                                   .note_count = plan->note_count,
+                                   .notes_from = notes_from,
+                                   .paragraphs = blocks->paragraph_count};
+    TRY(litryn_vector_reserve(&r->cursors, blocks->paragraph_count));
+    /* With the last flow: its placement of the paragraphs before the range (flow_take). Objects at
+     * a column's edge read the lines after them in their column: placed whole. */
+    take = take && !walked && takes(r, take) ? take : NULL;
+    size_t front = 0; /* The paragraphs taken before the range. */
+    if (take)
+    {
+        const flow_cursor *at = (const flow_cursor *)take->was->cursors.data + take->changed;
+        TRY(take_prefix(r, take));
+        front = take->changed;
+        column = at->column;
+        virtual_used = at->virtual_used;
+        r->text_columns = at->text_columns;
+    }
+    r->view.placed_from = front;
+    r->view.placed_end = blocks->paragraph_count;
+    for (size_t pi = front; pi < blocks->paragraph_count; ++pi)
     {
         const litryn_block_layout_paragraph *p = &blocks->paragraphs[pi];
         const bool note = pi >= notes_from;
+        {
+            /* The state carried into it, which a later flow compares (flow_cursor). */
+            const litryn_publishing_flow_column *at =
+                column < r->columns.length
+                    ? &((const litryn_publishing_flow_column *)r->columns.data)[column]
+                    : NULL;
+            const flow_cursor here = {.column = column,
+                                      .line = r->lines.length,
+                                      .placed = r->view.placed_lines,
+                                      .column_first = at ? at->first_line : 0,
+                                      .column_lines = at ? at->line_count : 0,
+                                      .text_columns = r->text_columns,
+                                      .used = at ? at->used : 0,
+                                      .virtual_used = virtual_used,
+                                      .open = marker_column != SIZE_MAX ||
+                                              (plan->cells && plan->cells[pi] &&
+                                               !(plan->cells[pi] & LITRYN_PUBLISHING_TABLE_OPENS))};
+            TRY(litryn_vector_append(&r->cursors, &here, 1));
+            if (take && pi >= take->changed + take->count && converged(r, take, pi, &here))
+            {
+                TRY(take_suffix(r, take, pi, &here));
+                if (r->lines.length != blocks->line_count)
+                {
+                    return LITRYN_ERROR_INVALID_ARGUMENT;
+                }
+                r->view.placed_end = pi;
+                r->view.taken_paragraphs = front + (blocks->paragraph_count - pi);
+                r->view.overset = r->view.placed_lines != blocks->line_count;
+                return LITRYN_OK;
+            }
+        }
         if (pi == notes_from)
         {
             /* The areas: past the thread's columns, or the virtual suffix when the text is
@@ -2172,6 +2519,7 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
     {
         ((litryn_publishing_flow_column *)r->columns.data)[i].first_line = blocks->line_count;
     }
+    r->view.taken_paragraphs = front;
     r->view.overset = r->view.placed_lines != blocks->line_count;
     return LITRYN_OK;
 }
@@ -2383,7 +2731,7 @@ static litryn_result place_anchors(litryn_publishing_flow_result *r,
 static litryn_result place_plan(litryn_publishing_flow_result *r,
                                 const litryn_block_layout_view *blocks,
                                 const litryn_line_compose_view *composed,
-                                const litryn_publishing_flow_plan *plan)
+                                const litryn_publishing_flow_plan *plan, const flow_take *take)
 {
     table_row row = {.column = SIZE_MAX};
     TRY(litryn_vector_init(&row.parts, r->allocator, sizeof(table_part_end),
@@ -2412,10 +2760,11 @@ static litryn_result place_plan(litryn_publishing_flow_result *r,
             walked[i] = 0;
         }
     }
-    litryn_result s = place_paragraphs(r, blocks, composed, plan, &row, walked);
+    litryn_result s = place_paragraphs(r, blocks, composed, plan, &row, walked, take);
     table_row_destroy(&row);
     if (s == LITRYN_OK && walked)
     {
+        r->realigned = true; /* Its lines move once every one is placed. */
         s = place_anchors(r, blocks, plan, walked, walked + lines);
     }
     if (walked)
@@ -2440,6 +2789,16 @@ static bool column_holds(const litryn_publishing_flow_result *r, size_t column, 
     return height <= 0 || (litryn_layout_unit)lines <= extent / height;
 }
 
+/* Whether paragraph `pi`'s keep chain goes on to the next: kept with it, in its band (a band
+ * change ends the chain, litryn_publishing_flow_plan.span_columns). */
+static bool chained(const litryn_publishing_flow_plan *plan, size_t pi)
+{
+    const bool changes = plan->span_count && pi + 1 < plan->span_count &&
+                         (plan->span_columns[pi] > 1 ? plan->span_columns[pi] : 0) !=
+                             (plan->span_columns[pi + 1] > 1 ? plan->span_columns[pi + 1] : 0);
+    return plan->keeps[pi].with_next && !changes;
+}
+
 /* Check physical placement, independently of the optimizer's retry decisions.
  * Virtual lines have no paint; a finite chain predecessor cannot be left behind
  * when the following paragraph becomes virtual. Empty paragraphs preserve a
@@ -2462,7 +2821,19 @@ static litryn_result check_keeps(const litryn_publishing_flow_result *r,
     const size_t keeps = plan->note_count && plan->note_paragraph < plan->keep_count
                              ? plan->note_paragraph
                              : plan->keep_count;
-    for (size_t pi = 0; pi < keeps; ++pi)
+    /* A chain this flow placed none of is a placement taken whole from a flow that checked it
+     * (litryn_publishing_flow_request.previous): the chains holding the paragraphs placed. */
+    size_t chain_from = r->view.placed_from < keeps ? r->view.placed_from : keeps;
+    size_t chain_end = r->view.placed_end < keeps ? r->view.placed_end : keeps;
+    while (chain_from && chained(plan, chain_from - 1))
+    {
+        --chain_from;
+    }
+    while (chain_end && chain_end < keeps && chained(plan, chain_end - 1))
+    {
+        ++chain_end;
+    }
+    for (size_t pi = chain_from; pi < chain_end; ++pi)
     {
         const litryn_block_layout_paragraph *p = &blocks->paragraphs[pi];
         const litryn_publishing_flow_keep keep = plan->keeps[pi];
@@ -2532,11 +2903,7 @@ static litryn_result check_keeps(const litryn_publishing_flow_result *r,
             previous = lines[end - 1].column;
             kept = keep.with_next;
         }
-        /* A band change ends the chain (litryn_publishing_flow_plan.span_columns). */
-        const bool changes = plan->span_count && pi + 1 < plan->span_count &&
-                             (plan->span_columns[pi] > 1 ? plan->span_columns[pi] : 0) !=
-                                 (plan->span_columns[pi + 1] > 1 ? plan->span_columns[pi + 1] : 0);
-        if (!keep.with_next || changes)
+        if (!chained(plan, pi))
         {
             previous = SIZE_MAX;
         }
@@ -2684,6 +3051,7 @@ static litryn_result align_frames(litryn_publishing_flow_result *r,
             {
                 continue;
             }
+            r->realigned = true; /* Its lines may move from where they were placed. */
             const litryn_layout_unit room = column_room(r, k);
             least = least < 0 || room < least ? room : least;
             if (align != LITRYN_PUBLISHING_ALIGN_JUSTIFY || !room)
@@ -2754,8 +3122,97 @@ void litryn_publishing_flow_destroy(litryn_publishing_flow_result *r)
         litryn_vector_destroy(&r->wrap_outlines);
         litryn_vector_destroy(&r->wrap_reads);
         litryn_vector_destroy(&r->wrap_blocks);
+        litryn_vector_destroy(&r->cursors);
+        litryn_vector_destroy(&r->column_frames);
         litryn_deallocate(r->allocator, r, sizeof(*r), _Alignof(litryn_publishing_flow_result));
     }
+}
+
+static bool same_line(const litryn_publishing_flow_line *a, const litryn_publishing_flow_line *b)
+{
+    return a->input_line == b->input_line && a->column == b->column &&
+           a->block_start == b->block_start && a->baseline == b->baseline &&
+           a->block_end == b->block_end && a->required_measure == b->required_measure &&
+           a->left == b->left && a->top == b->top && a->right == b->right &&
+           a->bottom == b->bottom && a->lane == b->lane && a->wrapped == b->wrapped;
+}
+
+static bool same_cursor(const flow_cursor *a, const flow_cursor *b)
+{
+    return a->column == b->column && a->line == b->line && a->placed == b->placed &&
+           a->column_first == b->column_first && a->column_lines == b->column_lines &&
+           a->text_columns == b->text_columns && a->used == b->used &&
+           a->virtual_used == b->virtual_used && a->open == b->open;
+}
+
+bool litryn_publishing_flow_equal(const litryn_publishing_flow_result *a,
+                                  const litryn_publishing_flow_result *b)
+{
+    const litryn_publishing_flow_view *x = &a->view;
+    const litryn_publishing_flow_view *y = &b->view;
+    if (x->story != y->story || a->lines.length != b->lines.length ||
+        x->placed_lines != y->placed_lines || x->first_width_mismatch != y->first_width_mismatch ||
+        x->mismatch_column != y->mismatch_column || x->overset != y->overset ||
+        x->grown != y->grown || a->cursors.length != b->cursors.length ||
+        a->realigned != b->realigned || a->text_columns != b->text_columns ||
+        a->narrowest != b->narrowest || !same_columns(a, b))
+    {
+        return false;
+    }
+    const litryn_publishing_flow_column *cx = a->columns.data;
+    const litryn_publishing_flow_column *cy = b->columns.data;
+    for (size_t k = 0; k < a->columns.length; ++k)
+    {
+        if (cx[k].first_line != cy[k].first_line || cx[k].line_count != cy[k].line_count ||
+            cx[k].used != cy[k].used)
+        {
+            return false;
+        }
+    }
+    const litryn_publishing_flow_line *lx = a->lines.data;
+    const litryn_publishing_flow_line *ly = b->lines.data;
+    for (size_t i = 0; i < a->lines.length; ++i)
+    {
+        if (!same_line(&lx[i], &ly[i]))
+        {
+            return false;
+        }
+    }
+    const flow_cursor *px = a->cursors.data;
+    const flow_cursor *py = b->cursors.data;
+    for (size_t i = 0; i < a->cursors.length; ++i)
+    {
+        if (!same_cursor(&px[i], &py[i]))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* What placement reads of each column's frame (column_frame), for a later flow to compare. */
+static litryn_result read_column_frames(litryn_publishing_flow_result *r,
+                                        const litryn_publishing_view *model)
+{
+    TRY(litryn_vector_reserve(&r->column_frames, r->columns.length));
+    const litryn_publishing_flow_column *cs = r->columns.data;
+    for (size_t k = 0; k < r->columns.length; ++k)
+    {
+        column_frame read = {0};
+        if (cs[k].box.frame < model->frame_count)
+        {
+            const litryn_publishing_frame *frame = &model->frames[cs[k].box.frame];
+            read.first_baseline = frame->first_baseline;
+            read.along = frame->along;
+            if (frame->first_baseline == LITRYN_PUBLISHING_BASELINE_LENGTH &&
+                frame->first_baseline_length.absolute.numerator)
+            {
+                TRY(litryn_layout_from_length(frame->first_baseline_length, &read.first_length));
+            }
+        }
+        TRY(litryn_vector_append(&r->column_frames, &read, 1));
+    }
+    return LITRYN_OK;
 }
 
 litryn_result litryn_publishing_flow_build(litryn_allocator allocator,
@@ -2892,6 +3349,16 @@ litryn_result litryn_publishing_flow_build(litryn_allocator allocator,
     }
     if (status == LITRYN_OK)
     {
+        status =
+            litryn_vector_init(&r->cursors, allocator, sizeof(flow_cursor), _Alignof(flow_cursor));
+    }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_vector_init(&r->column_frames, allocator, sizeof(column_frame),
+                                    _Alignof(column_frame));
+    }
+    if (status == LITRYN_OK)
+    {
         status = litryn_vector_reserve(&r->lines, blocks.line_count);
     }
     if (status == LITRYN_OK)
@@ -2910,7 +3377,15 @@ litryn_result litryn_publishing_flow_build(litryn_allocator allocator,
     }
     if (status == LITRYN_OK)
     {
-        status = q->plan ? place_plan(r, &blocks, &composed, q->plan)
+        status = read_column_frames(r, &model);
+    }
+    const flow_take take = {.was = q->previous,
+                            .changed = q->changed,
+                            .count = q->changed_count,
+                            .count_was = q->changed_was};
+    if (status == LITRYN_OK)
+    {
+        status = q->plan ? place_plan(r, &blocks, &composed, q->plan, q->previous ? &take : NULL)
                          : place_thread(r, &blocks, &composed);
     }
     /* The text's last line: with footnotes, before the notes' lines. */

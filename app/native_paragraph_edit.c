@@ -340,8 +340,9 @@ litryn_result litryn_native_edit_lines(const litryn_native_presentation *was,
     /* Every other line on the range's pages, and on a page not taken whole at its index (one
      * holding footnote bodies, set after the text, of marks before the range: their logical
      * places moved and the text's did not), built as taking a last line would build it, or on a
-     * page taken whole at its index (the range's bytes changed and its lines did not), with the
-     * signature and place of the last line at its index: the records that line had. */
+     * page taken whole at its index (the range's bytes changed and its lines did not), or on a
+     * pending page, which holds no records, with the signature and place of the last line at its
+     * index: the records that line had. */
     if (!y.line_signature_ends || !x.line_signature_ends)
     {
         return LITRYN_OK;
@@ -366,11 +367,12 @@ litryn_result litryn_native_edit_lines(const litryn_native_presentation *was,
             const size_t paragraph = o->paragraph >= edit->paragraph + edit->was_count
                                          ? o->paragraph + growth
                                          : o->paragraph;
-            if ((!built && y.matches[n->page] != n->page) || n->page != o->page ||
-                n->paragraph != paragraph || n->block_start != o->block_start ||
-                n->baseline != o->baseline || n->block_end != o->block_end ||
-                n->inline_origin != o->inline_origin || n->turned || !length ||
-                x.line_signature_ends[l] - xs != length ||
+            if ((!built && y.matches[n->page] != n->page &&
+                 litryn_text_display_page_exact(&y, n->page)) ||
+                n->page != o->page || n->paragraph != paragraph ||
+                n->block_start != o->block_start || n->baseline != o->baseline ||
+                n->block_end != o->block_end || n->inline_origin != o->inline_origin || n->turned ||
+                !length || x.line_signature_ends[l] - xs != length ||
                 memcmp(y.line_signatures + ys, x.line_signatures + xs, length))
             {
                 return LITRYN_OK;

@@ -32,24 +32,27 @@ static litryn_result add(litryn_layout_unit a, litryn_layout_unit b, litryn_layo
  * is a second linear pass, with no scan of preceding Paragraphs or glyph data. */
 static litryn_result validate(const litryn_line_geometry_view *v)
 {
-    if ((v->paragraph_count && !v->paragraphs) || (v->line_count && !v->lines))
+    if (v->paragraph_count && !v->segments)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     size_t next = 0;
     for (size_t pi = 0; pi < v->paragraph_count; ++pi)
     {
-        const litryn_line_geometry_paragraph *p = &v->paragraphs[pi];
-        if (p->first_line != next || p->line_count > v->line_count - next || p->block_extent < 0)
+        const litryn_line_geometry_segment *g = &v->segments[pi];
+        const litryn_line_geometry_paragraph pv = litryn_line_geometry_paragraph_at(v, pi);
+        const litryn_line_geometry_paragraph *p = &pv;
+        if (p->first_line != next || p->line_count > v->line_count - next || p->block_extent < 0 ||
+            g->first_line != next || g->line_count != p->line_count)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         litryn_layout_unit end = 0;
         for (size_t i = 0; i < p->line_count; ++i)
         {
-            const litryn_line_geometry_line *l = &v->lines[next + i];
-            if (l->paragraph != pi || l->block_start != end || l->baseline < l->block_start ||
-                l->block_end < l->baseline)
+            const litryn_line_geometry_line *l = &g->lines[i];
+            if (l->paragraph + g->paragraph_delta != pi || l->block_start != end ||
+                l->baseline < l->block_start || l->block_end < l->baseline)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
@@ -69,7 +72,9 @@ static litryn_result place(const litryn_block_layout_request *q, const litryn_li
 {
     for (size_t pi = 0; pi < v->paragraph_count; ++pi)
     {
-        const litryn_line_geometry_paragraph *p = &v->paragraphs[pi];
+        const litryn_line_geometry_segment *g = &v->segments[pi];
+        const litryn_line_geometry_paragraph pv = litryn_line_geometry_paragraph_at(v, pi);
+        const litryn_line_geometry_paragraph *p = &pv;
         litryn_block_layout_spacing s = {0};
         if (q->spacing)
         {
@@ -99,7 +104,7 @@ static litryn_result place(const litryn_block_layout_request *q, const litryn_li
         for (size_t i = 0; i < p->line_count; ++i)
         {
             size_t li = p->first_line + i;
-            const litryn_line_geometry_line *l = &v->lines[li];
+            const litryn_line_geometry_line *l = &g->lines[i]; /* Offsets need no numbers. */
             litryn_block_layout_line line = {.input_line = li, .paragraph = pi};
             TRY(add(out.content_start, l->block_start, &line.block_start));
             TRY(add(out.content_start, l->baseline, &line.baseline));
