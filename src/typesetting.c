@@ -25,6 +25,10 @@ struct litryn_typesetting_result
     litryn_vector signatures, marks;
     /* With request->retain, its request's environment, which `previous` must equal. */
     litryn_vector environment;
+    /* With request->retain, the strings of the typography store its runs' keys name by offset
+     * (litryn_typography_store_strings): a later shaping keeps its runs' keys as they are where
+     * its own store holds these, and reads them again otherwise (join). */
+    litryn_vector strings;
     /* The tab stop lists its tabs' runs name (litryn_typesetting_run.tab_stops). It only grows: a
      * kept run's handle stays good, and a middle shaped to join it names its lists. */
     litryn_tab_table tab_lists;
@@ -92,6 +96,8 @@ typedef struct builder
 
     /* A run's text and the margin notes it joins, as its shaper reads them (finish_joined). */
     litryn_shape_joined joined;
+    /* What sign_all signed of each values record it met (put_context), by its address. */
+    struct context_memo *memo;
 } builder;
 
 #define TRY(expression) \
@@ -2063,11 +2069,76 @@ static litryn_result put_u64(signer *w, litryn_u64 value)
     return put_u64s(w, &value, 1);
 }
 
-/* A typography context's key by value (the typography pool is rebuilt by every realization). */
-static litryn_result put_context(const builder *b, signer *out,
-                                 const litryn_typography_context *context)
+/* What sign_all has signed of each values record it met, by its address, which within its one
+ * typography store names one record (litryn_typography_context.values): `slots` an open-addressed
+ * table, at most half full, of where in `bytes` each record's signature lies. */
+typedef struct context_memo
 {
-    const litryn_typography_values *v = context->values;
+    litryn_allocator allocator;
+
+    struct memo_slot
+    {
+        const litryn_typography_values *values; /* NULL: empty. */
+        size_t start, length;
+    } *slots;
+
+    size_t capacity, count;
+    litryn_vector bytes;
+} context_memo;
+
+static void memo_destroy(context_memo *m)
+{
+    litryn_deallocate(m->allocator, m->slots, m->capacity * sizeof(*m->slots),
+                      _Alignof(struct memo_slot));
+    litryn_vector_destroy(&m->bytes);
+}
+
+static size_t memo_at(const context_memo *m, const litryn_typography_values *v)
+{
+    size_t at = (size_t)(((litryn_u64)(uintptr_t)v >> 4) * UINT64_C(0x9e3779b97f4a7c15) >> 32) &
+                (m->capacity - 1);
+    while (m->slots[at].values && m->slots[at].values != v)
+    {
+        at = (at + 1) & (m->capacity - 1);
+    }
+    return at;
+}
+
+/* Room for one more record: at most half full. */
+static litryn_result memo_room(context_memo *m)
+{
+    if (m->count < m->capacity / 2)
+    {
+        return LITRYN_OK;
+    }
+    const size_t capacity = m->capacity ? m->capacity * 2 : 64;
+    if (capacity > SIZE_MAX / sizeof(*m->slots))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    struct memo_slot *slots = NULL;
+    PUT(litryn_allocate(m->allocator, capacity * sizeof(*slots), _Alignof(struct memo_slot),
+                        (void **)&slots));
+    memset(slots, 0, capacity * sizeof(*slots));
+    const context_memo was = *m;
+    m->slots = slots;
+    m->capacity = capacity;
+    for (size_t i = 0; i < was.capacity; ++i)
+    {
+        if (was.slots[i].values)
+        {
+            m->slots[memo_at(m, was.slots[i].values)] = was.slots[i];
+        }
+    }
+    litryn_deallocate(m->allocator, was.slots, was.capacity * sizeof(*was.slots),
+                      _Alignof(struct memo_slot));
+    return LITRYN_OK;
+}
+
+/* A values record's shaping inputs by value (the typography store is rebuilt by every
+ * realization): fonts, size, features, tracking, script position and transforms. */
+static litryn_result sign_values(const builder *b, signer *out, const litryn_typography_values *v)
+{
     const char *family;
     const char *language;
     PUT(litryn_typography_get_text(b->input.typography, v->font_family, &family));
@@ -2104,6 +2175,43 @@ static litryn_result put_context(const builder *b, signer *out,
         PUT(put_u64(out, transforms[k].denominator));
         PUT(put_u64(out, transforms[k].negative));
     }
+    /* Maths' face family (`math-font`) and the other OpenType features (`features`), each a
+     * length and its bytes. */
+    const litryn_typography_text texts[] = {v->math_font, v->features};
+    for (size_t k = 0; k < 2; ++k)
+    {
+        const char *bytes = NULL;
+        PUT(litryn_typography_get_text(b->input.typography, texts[k], &bytes));
+        PUT(put_u64(out, texts[k].length));
+        PUT(put(out, bytes, texts[k].length));
+    }
+    return LITRYN_OK;
+}
+
+/* A typography context's key by value: its values record's (sign_values), signed once for every
+ * context pointing at it, as its length and bytes, then what is the context's own. */
+static litryn_result put_context(const builder *b, signer *out,
+                                 const litryn_typography_context *context)
+{
+    context_memo *m = b->memo;
+    PUT(memo_room(m));
+    struct memo_slot *slot = &m->slots[memo_at(m, context->values)];
+    if (!slot->values)
+    {
+        const size_t start = m->bytes.length;
+        signer w = {.out = &m->bytes};
+        litryn_result made = sign_values(b, &w, context->values);
+        made = made == LITRYN_OK ? flush(&w) : made;
+        if (made != LITRYN_OK)
+        {
+            m->bytes.length = start;
+            return made;
+        }
+        *slot = (struct memo_slot){context->values, start, m->bytes.length - start};
+        ++m->count;
+    }
+    PUT(put_u64(out, slot->length));
+    PUT(put(out, (const unsigned char *)m->bytes.data + slot->start, slot->length));
     /* Not a shaping input, but line breaking reads it: a paragraph kept here keeps its breaks. */
     PUT(put_u64(out, context->nobreak));
     /* Nor its paragraph's tab stops, which its tabs carry (tab_stops_of), leaders included. */
@@ -2121,24 +2229,6 @@ static litryn_result put_context(const builder *b, signer *out,
     for (litryn_u64 word = 0; litryn_tab_stops_word(&stops, &words, &word);)
     {
         PUT(put_u64(out, word));
-    }
-    /* Maths' face family (`math-font`), signed only where set so other contexts sign as before. */
-    if (v->math_font.length)
-    {
-        const char *math = NULL;
-        PUT(litryn_typography_get_text(b->input.typography, v->math_font, &math));
-        PUT(put_u64(out, UINT64_C(0x6d617468)));
-        PUT(put_u64(out, v->math_font.length));
-        PUT(put(out, math, v->math_font.length));
-    }
-    /* The other OpenType features (`features`), a shaping input, signed only where set. */
-    if (v->features.length)
-    {
-        const char *features = NULL;
-        PUT(litryn_typography_get_text(b->input.typography, v->features, &features));
-        PUT(put_u64(out, UINT64_C(0x66656174)));
-        PUT(put_u64(out, v->features.length));
-        PUT(put(out, features, v->features.length));
     }
     return LITRYN_OK;
 }
@@ -2716,8 +2806,9 @@ typedef struct shift
 } shift;
 
 /* A kept paragraph's run keys, read again from each run's first scalar's item (its record's item
- * plus `item`): the key's strings are ranges of the new typography pool. Paragraph `at` of `v`;
- * with `keys` NULL, only whether every key can be read. */
+ * plus `item`): the key's strings are ranges of the new typography store, where its strings
+ * differ from the old one's (join). Paragraph `at` of `v`; with `keys` NULL, only whether every
+ * key can be read. */
 static litryn_result rekey(builder *b, const litryn_typesetting_view *v, size_t at, size_t item,
                            litryn_typesetting_run *keys)
 {
@@ -2920,6 +3011,10 @@ static litryn_result join(builder *b, litryn_typesetting_result *old,
     const litryn_typesetting_view seen = view_of(old);
     const litryn_typesetting_view made = view_of(middle);
     const paragraph_mark *was_marks = old->marks.data;
+    /* A kept run's key names strings by offset (litryn_typesetting_key): where this store holds
+     * the strings the old one did, at the same offsets, they name the same bytes. */
+    const bool same_strings = litryn_typography_store_same_strings(
+        litryn_typography_store_of(b->input.typography), old->strings.data, old->strings.length);
     const counts moved = {head.scalar + mid.scalar - tail.scalar,
                           head.grapheme + mid.grapheme - tail.grapheme,
                           head.run + mid.run - tail.run, head.glyph + mid.glyph - tail.glyph,
@@ -2954,9 +3049,9 @@ static litryn_result join(builder *b, litryn_typesetting_result *old,
             d.index = at < front ? (counts){0} : moved;
             s = place(&seen, from, at, &d, &paragraphs, &runs);
             s = s == LITRYN_OK ? add_piece(&pieces, piece_at(&seen, from), at, &d) : s;
-            if (s == LITRYN_OK)
+            if (s == LITRYN_OK && !same_strings)
             {
-                /* Every kept run's key read again: each run's first scalar's. */
+                /* Every kept run's key read again, each run's first scalar's: its strings moved. */
                 const litryn_typesetting_paragraph *p =
                     (const litryn_typesetting_paragraph *)paragraphs.data + at;
                 s = rekey(b, &seen, from, d.item,
@@ -3094,6 +3189,10 @@ static litryn_result init_result(litryn_allocator allocator, const litryn_typese
     }
     if (status == LITRYN_OK)
     {
+        status = litryn_vector_init(&result->strings, allocator, 1, 1);
+    }
+    if (status == LITRYN_OK)
+    {
         status = litryn_tab_table_init(&result->tab_lists, allocator);
     }
     if (status == LITRYN_OK && q->retain && q->environment_length)
@@ -3177,10 +3276,17 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
         status = litryn_vector_reserve_exact(&result->signatures,
                                              last > SIZE_MAX - last / 64 ? last : last + last / 64);
     }
+    context_memo memo = {.allocator = allocator};
+    b.memo = &memo;
     if (status == LITRYN_OK && request->retain)
     {
-        status = sign_all(&b, result);
+        status = litryn_typography_store_strings(litryn_typography_store_of(input.typography),
+                                                 &result->strings);
+        status = status == LITRYN_OK ? litryn_vector_init(&memo.bytes, allocator, 1, 1) : status;
+        status = status == LITRYN_OK ? sign_all(&b, result) : status;
     }
+    memo_destroy(&memo);
+    b.memo = NULL;
     /* The longest equal runs of paragraphs at the front and the back, not overlapping. */
     size_t front = 0;
     size_t back = 0;
@@ -3264,6 +3370,9 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
             swap = previous->marks;
             previous->marks = result->marks;
             result->marks = swap;
+            swap = previous->strings;
+            previous->strings = result->strings;
+            result->strings = swap;
             litryn_typesetting_destroy(result);
             result = previous;
             ++result->generation;
@@ -3322,6 +3431,7 @@ void litryn_typesetting_destroy(litryn_typesetting_result *result)
     }
     litryn_vector_destroy(&result->marks);
     litryn_vector_destroy(&result->environment);
+    litryn_vector_destroy(&result->strings);
     litryn_deallocate(result->allocator, result, sizeof(*result),
                       _Alignof(litryn_typesetting_result));
 }

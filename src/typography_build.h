@@ -27,6 +27,13 @@ typedef struct litryn_typography_pool
     bool distinct; /* A control: no record found, each one made anew. */
 } litryn_typography_pool;
 
+/* A string of a store's text (litryn_typography_store.strings); length zero: an empty slot. */
+typedef struct litryn_typography_string
+{
+    size_t offset, length;
+    litryn_u64 hash;
+} litryn_typography_string;
+
 #define LITRYN_TYPOGRAPHY_POOL_BLOCK 256u
 
 struct litryn_typography_store
@@ -34,6 +41,11 @@ struct litryn_typography_store
     litryn_allocator allocator;
     size_t references;
     litryn_vector contexts, text;
+    /* Its text's strings, each distinct one once, by content (open addressing, at most half
+     * full): an equal string asked again is the one it has, so the text holds each once, in the
+     * order the resolution first asked for them. */
+    litryn_typography_string *strings;
+    size_t string_slots, string_count;
     /* litryn_paragraph_box, the block scopes' that have one, each named by its contexts'
      * paragraph defaults (litryn_typography_box_at): with them, so a store taken whole keeps them.
      */

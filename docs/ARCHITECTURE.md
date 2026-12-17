@@ -54,7 +54,8 @@ no trust.
 Generated output can expose proved forwarded input, while otherwise remaining read-only.
 [SCRIPTING](SCRIPTING.md) owns these contracts.
 
-Typography resolves current source settings. Shaping, line breaking, paragraph
+Typography resolves current source settings into a store each resolution builds afresh, its
+strings held once each at offsets its content determines. Shaping, line breaking, paragraph
 selection, reconstruction, page placement and glyph display use native quantities
 and immutable font identity. The browser never substitutes text metrics.
 [TEXT_COMPOSITION](TEXT_COMPOSITION.md), [PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md)

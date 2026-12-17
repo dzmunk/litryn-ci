@@ -1166,11 +1166,7 @@ static const unsigned char *output_at(const litryn_vector *html, const litryn_ve
 }
 
 /* A unit made for output bytes at a logical offset, for the snapshot units of this publication. */
-typedef struct made_unit
-{
-    size_t at;
-    litryn_section_unit *unit;
-} made_unit;
+typedef litryn_snapshot_made made_unit;
 
 static int made_order(const void *x, const void *y)
 {
@@ -2039,6 +2035,9 @@ static litryn_result verify_cold(litryn_native_publication *p, litryn_evaluated_
             fresh[i].context_units = NULL;
             fresh[i].context_unit_count = 0;
             fresh[i].context_ranges = NULL;
+            fresh[i].written = NULL;
+            fresh[i].writing = NULL;
+            fresh[i].made = NULL;
         }
     }
     parts.source_cuts = NULL;
@@ -3651,6 +3650,32 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
                                    _Alignof(size_t));
         }
     }
+    /* And what each fresh story's write leaves, with the units it made of its bytes. */
+    litryn_snapshot_written **writings = NULL;
+    litryn_vector *made_lists = NULL;
+    if (r == LITRYN_OK && sections && chunk_children)
+    {
+        r = litryn_allocate(p->allocator, chunk_children * sizeof(*writings),
+                            _Alignof(litryn_snapshot_written *), (void **)&writings);
+        for (size_t i = 0; r == LITRYN_OK && i < chunk_children; ++i)
+        {
+            writings[i] = NULL;
+        }
+        if (r == LITRYN_OK)
+        {
+            r = litryn_allocate(p->allocator, chunk_children * sizeof(*made_lists),
+                                _Alignof(litryn_vector), (void **)&made_lists);
+        }
+        if (r == LITRYN_OK)
+        {
+            memset(made_lists, 0, chunk_children * sizeof(*made_lists));
+        }
+        for (size_t i = 0; r == LITRYN_OK && i < chunk_children; ++i)
+        {
+            r = litryn_vector_init(&made_lists[i], p->allocator, sizeof(litryn_snapshot_made),
+                                   _Alignof(litryn_snapshot_made));
+        }
+    }
     for (size_t i = 0; r == LITRYN_OK && i < p->children.length; ++i)
     {
         const litryn_native_presentation *child = children[i].current;
@@ -3675,7 +3700,13 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
             .context_ranges =
                 contexts_ranges && child->context_units.element_size && !children[i].retained
                     ? &contexts_ranges[i]
-                    : NULL};
+                    : NULL,
+            .written = child->written,
+            .writing = made_lists && child->chunk_units.element_size && !children[i].retained
+                           ? &writings[i]
+                           : NULL,
+            .written_allocator = child->records,
+            .made = made_lists ? &made_lists[i] : NULL};
         ++parts.story_reuse[children[i].retained ? 1 : 0];
         /* A retained story composed nothing for this publication. */
         if (!children[i].retained)
@@ -4026,6 +4057,26 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
             r = LITRYN_OK;
         }
     }
+    /* What each fresh story's write left, for its next capture to carry, and the units it made,
+     * listed for snapshot_reuse. */
+    for (size_t i = 0; r == LITRYN_OK && writings && i < chunk_children; ++i)
+    {
+        if (!stories[i].writing)
+        {
+            continue;
+        }
+        litryn_native_presentation *child = (litryn_native_presentation *)children[i].current;
+        litryn_snapshot_written_drop(child->written);
+        child->written = writings[i];
+        writings[i] = NULL;
+        if (child->written && made.element_size &&
+            litryn_vector_append(&made, made_lists[i].data, made_lists[i].length) != LITRYN_OK)
+        {
+            /* Not listed, they are copied as any other unit written: none is held twice. */
+            litryn_snapshot_written_drop(child->written);
+            child->written = NULL;
+        }
+    }
     /* Made units by output offset, as snapshot_reuse reads them: each story's chunks were
      * appended before every story's contexts. */
     if (made.length > 1)
@@ -4329,6 +4380,21 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     {
         litryn_deallocate(p->allocator, contexts_ranges, chunk_children * sizeof(*contexts_ranges),
                           _Alignof(litryn_vector));
+    }
+    for (size_t i = 0; made_lists && i < chunk_children; ++i)
+    {
+        litryn_snapshot_written_drop(writings[i]);
+        litryn_vector_destroy(&made_lists[i]);
+    }
+    if (made_lists)
+    {
+        litryn_deallocate(p->allocator, made_lists, chunk_children * sizeof(*made_lists),
+                          _Alignof(litryn_vector));
+    }
+    if (writings)
+    {
+        litryn_deallocate(p->allocator, writings, chunk_children * sizeof(*writings),
+                          _Alignof(litryn_snapshot_written *));
     }
     /* Units the retention did not take over. */
     units_release(p->allocator, fresh, units);

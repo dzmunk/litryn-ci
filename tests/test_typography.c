@@ -2036,6 +2036,144 @@ static bool document_property_work(void)
     return true;
 }
 
+/* `text` resolved into `out`, with `allocator`. */
+static litryn_result resolve_text(const char *text, litryn_allocator allocator, fixture *f,
+                                  litryn_typography_resolution *out)
+{
+    if (!create(f, text, 0))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_typography_request request = request_for(f);
+    const litryn_result status = litryn_typography_resolve(allocator, &request, out);
+    if (status != LITRYN_OK)
+    {
+        destroy(f);
+    }
+    return status;
+}
+
+/* Whether `b` holds `a`'s strings at their offsets (litryn_typography_store_strings). */
+static bool same_strings(const litryn_typography_store *a, const litryn_typography_store *b)
+{
+    litryn_vector bytes;
+    CHECK(litryn_vector_init(&bytes, litryn_allocator_system(), 1, 1) == LITRYN_OK &&
+          litryn_typography_store_strings(a, &bytes) == LITRYN_OK);
+    const bool same = litryn_typography_store_same_strings(b, bytes.data, bytes.length);
+    litryn_vector_destroy(&bytes);
+    return same;
+}
+
+/* Whether every context of `a` reads its strings at the offsets its counterpart in `b` does. */
+static bool same_offsets(const litryn_typography_store *a, const litryn_typography_store *b)
+{
+    size_t na = 0;
+    size_t nb = 0;
+    const litryn_typography_context *ca = litryn_typography_store_contexts(a, &na);
+    const litryn_typography_context *cb = litryn_typography_store_contexts(b, &nb);
+    CHECK(na == nb && na != 0);
+    for (size_t i = 0; i < na; ++i)
+    {
+        const litryn_typography_values *u = ca[i].values;
+        const litryn_typography_values *v = cb[i].values;
+        CHECK(!memcmp(&u->font_family, &v->font_family, sizeof(u->font_family)) &&
+              !memcmp(&u->language, &v->language, sizeof(u->language)) &&
+              !memcmp(&u->features, &v->features, sizeof(u->features)) &&
+              !memcmp(&u->math_font, &v->math_font, sizeof(u->math_font)) &&
+              ca[i].semantic_text == cb[i].semantic_text &&
+              ca[i].semantic_text_length == cb[i].semantic_text_length);
+    }
+    return true;
+}
+
+/* A store's strings are interned, so its text holds each distinct string once, and an offset is
+ * determined by content: the same text resolved again, independently, holds the same strings at
+ * the same offsets (what litryn_typesetting_rebind relies on), and so does text whose strings
+ * are the same; text asking for another string does not. Every allocation failure is clean. */
+static bool store_strings(void)
+{
+    static const char base[] = "\\style(basic, font-family: \"Alpha Sans\", language: \"da\")\n"
+                               "\\document(style: basic)\n\nOne \\strong{two} "
+                               "\\format(font-family: \"Beta\"){three} "
+                               "\\format(font-family: \"Alpha Sans\"){four}";
+    static const char edited[] = "\\style(basic, font-family: \"Alpha Sans\", language: \"da\")\n"
+                                 "\\document(style: basic)\n\nOne more \\strong{two} "
+                                 "\\format(font-family: \"Beta\"){three} "
+                                 "\\format(font-family: \"Alpha Sans\"){four}\n\nfive";
+    static const char other[] = "\\style(basic, font-family: \"Alpha Sans\", language: \"da\")\n"
+                                "\\document(style: basic)\n\nOne \\strong{two} "
+                                "\\format(font-family: \"Gamma\"){three} "
+                                "\\format(font-family: \"Alpha Sans\"){four}";
+    const litryn_allocator system = litryn_allocator_system();
+    fixture f[4];
+    litryn_typography_resolution r[4];
+    CHECK(resolve_text(base, system, &f[0], &r[0]) == LITRYN_OK &&
+          resolve_text(base, system, &f[1], &r[1]) == LITRYN_OK &&
+          resolve_text(edited, system, &f[2], &r[2]) == LITRYN_OK &&
+          resolve_text(other, system, &f[3], &r[3]) == LITRYN_OK);
+    const litryn_typography_store *s[4];
+    for (size_t i = 0; i < 4; ++i)
+    {
+        CHECK(r[i].outcome == LITRYN_TYPOGRAPHY_RESOLVED);
+        s[i] = litryn_typography_store_of(r[i].result);
+    }
+    /* Each distinct string once: "Alpha Sans", asked for twice, is held once. */
+    size_t length = 0;
+    const unsigned char *text = litryn_typography_store_text(s[0], &length);
+    size_t found = 0;
+    for (size_t at = 0; at + 10 <= length; ++at)
+    {
+        found += !memcmp(text + at, "Alpha Sans", 10);
+    }
+    CHECK(found == 1);
+    CHECK(same_strings(s[0], s[1]) && same_offsets(s[0], s[1]));
+    CHECK(same_strings(s[0], s[2]));
+    CHECK(!same_strings(s[0], s[3]));
+    CHECK(!litryn_typography_store_same_strings(s[0], NULL, 0));
+    /* Distinct records change nothing of the strings. */
+    fixture fd;
+    CHECK(create(&fd, base, 0));
+    litryn_typography_request distinct = request_for(&fd);
+    distinct.distinct_records = true;
+    litryn_typography_resolution rd;
+    CHECK(litryn_typography_resolve(system, &distinct, &rd) == LITRYN_OK &&
+          rd.outcome == LITRYN_TYPOGRAPHY_RESOLVED);
+    CHECK(same_strings(s[0], litryn_typography_store_of(rd.result)) &&
+          same_offsets(s[0], litryn_typography_store_of(rd.result)));
+    litryn_typography_destroy(rd.result);
+    destroy(&fd);
+    /* Every allocation failure frees all it made; then the same strings again. */
+    test_allocator_state state = {0};
+    fixture ff;
+    litryn_typography_resolution rf;
+    CHECK(resolve_text(edited, test_allocator_make(&state), &ff, &rf) == LITRYN_OK);
+    const size_t attempts = state.attempts;
+    litryn_typography_destroy(rf.result);
+    destroy(&ff);
+    CHECK(state.live_count == 0 && !state.metadata_error && attempts != 0);
+    for (size_t fail = 1; fail <= attempts; ++fail)
+    {
+        state = (test_allocator_state){.fail_on_attempt = fail};
+        const litryn_result status = resolve_text(edited, test_allocator_make(&state), &ff, &rf);
+        CHECK(status == LITRYN_ERROR_OUT_OF_MEMORY || status == LITRYN_ERROR_LIMIT);
+        CHECK(state.live_count == 0 && !state.metadata_error);
+    }
+    state = (test_allocator_state){0};
+    CHECK(resolve_text(edited, test_allocator_make(&state), &ff, &rf) == LITRYN_OK &&
+          same_strings(s[2], litryn_typography_store_of(rf.result)) &&
+          same_offsets(s[2], litryn_typography_store_of(rf.result)));
+    litryn_typography_destroy(rf.result);
+    destroy(&ff);
+    CHECK(state.live_count == 0 && !state.metadata_error);
+    for (size_t i = 0; i < 4; ++i)
+    {
+        litryn_typography_destroy(r[i].result);
+        destroy(&f[i]);
+    }
+    puts("PASS: a store holds each string once, at an offset its content determines");
+    return true;
+}
+
 int main(void)
 {
     return document_property_work() && document_updates() && document_work_and_failures() &&
@@ -2045,7 +2183,7 @@ int main(void)
                    marks_and_inheritance() && opentype_properties() && features_property() &&
                    tracking_property() && transform_properties() && weight_and_width() &&
                    properties_and_provenance() && refusals() && lifetime_failures_and_work() &&
-                   baseline_validation_and_projection()
+                   baseline_validation_and_projection() && store_strings()
                ? 0
                : 1;
 }

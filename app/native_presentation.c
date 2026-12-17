@@ -3954,6 +3954,7 @@ void litryn_native_presentation_destroy(litryn_native_presentation *p)
     }
     litryn_vector_destroy(&p->context_units);
     litryn_vector_destroy(&p->context_firsts);
+    litryn_snapshot_written_drop(p->written);
     litryn_native_inspection_destroy(p->inspection);
     litryn_forward_targets_destroy(&p->edits);
     litryn_visual_answers_destroy(&p->answers);
@@ -6952,6 +6953,14 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             }
         }
         litryn_deallocate(a, match, count * sizeof(size_t), _Alignof(size_t));
+    }
+    /* What the last presentation's write left, which the next write compares its units with. */
+    if (s == LITRYN_OK && capture && recent && recent->written &&
+        policy->records_allocator.allocate && p.records.allocate == recent->records.allocate &&
+        p.records.user == recent->records.user)
+    {
+        litryn_snapshot_written_hold(recent->written);
+        p.written = recent->written;
     }
     /* Context units that write what one of the last presentation's did keep its unit. */
     if (s == LITRYN_OK && capture && recent && recent->frame && recent->context_units.length &&

@@ -263,6 +263,96 @@ static void pool_hold(const void *record)
     }
 }
 
+/* The slot of a store's string table holding the string of `length` bytes at `bytes` with hash
+ * `hash`, or the empty slot it would take. */
+static size_t string_slot(const litryn_typography_store *s, const unsigned char *bytes,
+                          size_t length, litryn_u64 hash)
+{
+    size_t at = (size_t)hash & (s->string_slots - 1);
+    for (; s->strings[at].length; at = (at + 1) & (s->string_slots - 1))
+    {
+        const litryn_typography_string *t = &s->strings[at];
+        if (t->hash == hash && t->length == length &&
+            !memcmp((const unsigned char *)s->text.data + t->offset, bytes, length))
+        {
+            break;
+        }
+    }
+    return at;
+}
+
+/* Room in a store's string table for one more string: at most half full. */
+static litryn_result string_room(litryn_typography_store *s)
+{
+    if (s->string_count < s->string_slots / 2)
+    {
+        return LITRYN_OK;
+    }
+    const size_t slots = s->string_slots ? s->string_slots * 2 : 16;
+    if (slots > SIZE_MAX / sizeof(litryn_typography_string))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    litryn_typography_string *table = NULL;
+    const litryn_result status = litryn_allocate(
+        s->allocator, slots * sizeof(*table), _Alignof(litryn_typography_string), (void **)&table);
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    memset(table, 0, slots * sizeof(*table));
+    for (size_t i = 0; i < s->string_slots; ++i)
+    {
+        if (s->strings[i].length)
+        {
+            size_t at = (size_t)s->strings[i].hash & (slots - 1);
+            while (table[at].length)
+            {
+                at = (at + 1) & (slots - 1);
+            }
+            table[at] = s->strings[i];
+        }
+    }
+    litryn_deallocate(s->allocator, s->strings, s->string_slots * sizeof(*table),
+                      _Alignof(litryn_typography_string));
+    s->strings = table;
+    s->string_slots = slots;
+    return LITRYN_OK;
+}
+
+/* The string a store's text holds from `start` to its end, interned: an equal string it holds
+ * already is that one, the bytes from `start` dropped, else these bytes are a string of its own.
+ * An empty string is {0, 0}. */
+static litryn_result text_intern(litryn_typography_store *s, size_t start,
+                                 litryn_typography_text *out)
+{
+    const size_t length = s->text.length - start;
+    if (!length)
+    {
+        *out = (litryn_typography_text){0};
+        return LITRYN_OK;
+    }
+    const litryn_result status = string_room(s);
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    const unsigned char *bytes = (const unsigned char *)s->text.data + start;
+    const litryn_u64 hash = record_hash(bytes, length);
+    litryn_typography_string *t = &s->strings[string_slot(s, bytes, length, hash)];
+    if (t->length)
+    {
+        s->text.length = start;
+    }
+    else
+    {
+        *t = (litryn_typography_string){.offset = start, .length = length, .hash = hash};
+        ++s->string_count;
+    }
+    *out = (litryn_typography_text){.offset = t->offset, .length = t->length};
+    return LITRYN_OK;
+}
+
 static void plain_paragraph(litryn_publishing_paragraph *out);
 
 /* The store's paragraph record equal to `block`, its style names held again in the store's names
@@ -1949,11 +2039,7 @@ static litryn_result resolve_features(builder *b, candidate item, litryn_typogra
         return refuse(b, LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE, item.value, item.property);
     }
     b->resolution.work.decoded_bytes += pool->length - start;
-    values->features =
-        pool->length > start
-            ? (litryn_typography_text){.offset = start, .length = pool->length - start}
-            : (litryn_typography_text){0};
-    return LITRYN_OK;
+    return text_intern(b->result->store, start, &values->features);
 }
 
 static litryn_result finish_text(builder *b, size_t start, litryn_authored_handle supplier,
@@ -1973,8 +2059,7 @@ static litryn_result finish_text(builder *b, size_t start, litryn_authored_handl
         return refuse(b, LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE, supplier, property);
     }
     b->resolution.work.decoded_bytes += length;
-    *out = (litryn_typography_text){.offset = start, .length = length};
-    return LITRYN_OK;
+    return text_intern(b->result->store, start, out);
 }
 
 static litryn_result append_origin(builder *b, litryn_authored_origin origin)
@@ -2675,10 +2760,7 @@ static litryn_result apply_winner(builder *b, candidate item, size_t parent, sta
             {
                 TRY(litryn_vector_append(&b->result->store->text, item.typed.as.text.data, length));
             }
-            context->values.features =
-                length ? (litryn_typography_text){.offset = start, .length = length}
-                       : (litryn_typography_text){0};
-            return LITRYN_OK;
+            return text_intern(b->result->store, start, &context->values.features);
         }
         if (item.native)
         {
@@ -3819,21 +3901,26 @@ static litryn_result finish_context(builder *b, litryn_authored_handle node, siz
         out_shape->field_ordinal;
     if (out_shape->semantic)
     {
-        const size_t at = b->result->store->text.length;
+        litryn_typography_store *store = b->result->store;
+        litryn_typography_text text = {0};
+        litryn_typography_text held = {0};
+        size_t at = store->text.length;
         if (out_shape->semantic_text_length)
         {
-            TRY(litryn_vector_append(&b->result->store->text, out_shape->semantic_text,
+            TRY(litryn_vector_append(&store->text, out_shape->semantic_text,
                                      out_shape->semantic_text_length));
         }
+        TRY(text_intern(store, at, &text));
         const char *label = out_shape->semantic_label ? out_shape->semantic_label : "";
-        const litryn_typography_text held = {b->result->store->text.length, strlen(label)};
-        TRY(litryn_vector_append(&b->result->store->text, label, held.length));
+        at = store->text.length;
+        TRY(litryn_vector_append(&store->text, label, strlen(label)));
+        TRY(text_intern(store, at, &held));
         litryn_typography_context *context =
-            &((litryn_typography_context *)b->result->store->contexts.data)[*out_context];
+            &((litryn_typography_context *)store->contexts.data)[*out_context];
         context->semantic = out_shape->semantic;
         context->semantic_label = held;
-        context->semantic_text = at;
-        context->semantic_text_length = out_shape->semantic_text_length;
+        context->semantic_text = text.offset;
+        context->semantic_text_length = text.length;
         context->semantic_has_text = out_shape->semantic_text != NULL;
     }
     if (out_shape->list)
@@ -3854,8 +3941,10 @@ static litryn_result finish_context(builder *b, litryn_authored_handle node, siz
                 ? litryn_vector_append(text, (const char *)b->generated.data + out_shape->label_at,
                                        out_shape->label_length)
                 : LITRYN_OK);
+        litryn_typography_text label = {0};
+        TRY(text_intern(b->result->store, start, &label));
         ((litryn_typography_context *)b->result->store->contexts.data)[*out_context].item_label =
-            (litryn_typography_text){.offset = start, .length = out_shape->label_length};
+            label;
     }
     if (out_shape->literal != LITRYN_TYPOGRAPHY_LITERAL_NONE)
     {
@@ -4472,9 +4561,37 @@ size_t litryn_typography_basis(const litryn_typography_context *contexts, size_t
                                                                         : LITRYN_TYPOGRAPHY_NONE;
 }
 
+/* Its strings as litryn_typography_store_strings gives them: its text's length, its text, and the
+ * table cutting it into strings, which equal bytes cut into other strings would not match. */
+litryn_result litryn_typography_store_strings(const litryn_typography_store *s, litryn_vector *out)
+{
+    const size_t length = s->text.length;
+    litryn_result status = litryn_vector_append(out, &length, sizeof(length));
+    status = status == LITRYN_OK ? litryn_vector_append(out, s->text.data, length) : status;
+    return status == LITRYN_OK
+               ? litryn_vector_append(out, s->strings, s->string_slots * sizeof(*s->strings))
+               : status;
+}
+
+bool litryn_typography_store_same_strings(const litryn_typography_store *s, const void *strings,
+                                          size_t bytes)
+{
+    const unsigned char *at = strings;
+    if (!s || !at)
+    {
+        return false;
+    }
+    const size_t length = s->text.length;
+    const size_t table = s->string_slots * sizeof(*s->strings);
+    return bytes == sizeof(length) + length + table && !memcmp(at, &length, sizeof(length)) &&
+           (!length || !memcmp(at + sizeof(length), s->text.data, length)) &&
+           (!table || !memcmp(at + sizeof(length) + length, s->strings, table));
+}
+
 size_t litryn_typography_store_bytes(const litryn_typography_store *s)
 {
     return s ? sizeof(*s) + s->contexts.capacity * s->contexts.element_size + s->text.capacity +
+                   s->string_slots * sizeof(litryn_typography_string) +
                    s->boxes.capacity * s->boxes.element_size + pool_bytes(&s->properties) +
                    pool_bytes(&s->paragraphs) + pool_bytes(&s->values) +
                    litryn_held_names_bytes(&s->names) + litryn_tab_table_bytes(&s->tab_lists) +
@@ -4544,6 +4661,8 @@ void litryn_typography_store_drop(const litryn_typography_store *store)
     litryn_vector_destroy(&s->contexts);
     litryn_vector_destroy(&s->boxes);
     litryn_vector_destroy(&s->text);
+    litryn_deallocate(s->allocator, s->strings, s->string_slots * sizeof(*s->strings),
+                      _Alignof(litryn_typography_string));
     pool_destroy(&s->properties);
     pool_destroy(&s->paragraphs);
     pool_destroy(&s->values);

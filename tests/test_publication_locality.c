@@ -55,6 +55,8 @@ static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t rete
     native.serialization = &serialization;
     native.update_sections = true;
     native.story_retention_bytes = retention;
+    /* The worker's: the host answers queries, the paint is lines of glyph run text. */
+    native.queries_elsewhere = native.glyph_runs = true;
     /* The pages in view, as the editor states them: LITRYN_PROFILE_VIEW "FROM,END" makes those
      * exact with the edit's, every other page pending; unset, every page is exact. */
     const char *view = getenv("LITRYN_PROFILE_VIEW");
@@ -1236,6 +1238,149 @@ static bool inserted_paragraph_keeps_other_context_units(void)
         session_close(&t);
     }
     puts("PASS a paragraph inserted writes only its own typography context units");
+    return true;
+}
+
+/* Of the snapshot units (kind 3) of the last publication starting with `head` and then a byte of
+ * `next` (any, when NULL): how many there are, and how many were written rather than referred
+ * to (a piece of the output). */
+static bool written_units(litryn_editor_session *s, const char *head, const char *next,
+                          size_t *count, size_t *written)
+{
+    litryn_live_snapshot snap;
+    litryn_vector now = {0};
+    litryn_vector units = {0};
+    CHECK(litryn_editor_session_snapshot(s, &snap) == LITRYN_OK && snapshot_whole(&snap, &now) &&
+          kind_units(&now, 3, &units));
+    const size_t *u = units.data;
+    const size_t n = strlen(head);
+    *count = *written = 0;
+    for (size_t k = 0; k < units.length / 2; ++k)
+    {
+        const unsigned char *bytes = (const unsigned char *)now.data + u[2 * k];
+        const size_t length = u[2 * k + 1] - u[2 * k];
+        if (length <= n || memcmp(bytes, head, n) || (next && !strchr(next, bytes[n])))
+        {
+            continue;
+        }
+        ++*count;
+        bool piece = false;
+        for (size_t i = 0; i < snap.piece_count && !piece; ++i)
+        {
+            piece = snap.pieces[i].at <= u[2 * k] &&
+                    u[2 * k] + length <= snap.pieces[i].at + snap.pieces[i].length;
+        }
+        *written += !piece;
+    }
+    litryn_vector_destroy(&units);
+    litryn_vector_destroy(&now);
+    return true;
+}
+
+/* A letter writes the snapshot's bindings and edit target units of its own paragraph alone: every
+ * other unit has the values the last write's had, and is referred to, unread. So does a paragraph
+ * inserted, but for the units beside it. Under verify the output equals a cold one; and with each
+ * allocation of a letter failing in turn, a write that could not keep what it wrote leaves the next
+ * one to write it, equal to cold. */
+static bool a_letter_writes_its_own_bindings_and_targets(void)
+{
+    for (int verify = 0; verify < 2; ++verify)
+    {
+        session t = {0};
+        size_t n = (size_t)snprintf(source, CAP, "\\paginate(body,margin:0.75in){");
+        for (size_t p = 0; p < 400; ++p)
+        {
+            n += (size_t)snprintf(source + n, CAP - n, "Paragraph %zu has a few words.\n\n", p);
+        }
+        n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
+        t.native = session_native;
+        t.native.reuse_plans = true;
+        t.native.update_sections = true;
+        t.native.publication_reuse =
+            verify ? LITRYN_PUBLICATION_REUSE_VERIFY : LITRYN_PUBLICATION_REUSE_ON;
+        t.native.retention_allocator = litryn_allocator_system();
+        t.policy = session_policy();
+        t.policy.native = &t.native;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t.memory), 8, &t.policy,
+                                                      source, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+              t.report.phase == LITRYN_LIVE_READY);
+        const size_t letter = offset_of(t.s, "Paragraph 200 ") + 10;
+        CHECK(session_edit(&t, letter, letter, "x"));
+        CHECK(session_edit(&t, letter, letter, "y"));
+        size_t bindings = 0;
+        size_t targets = 0;
+        size_t written[2] = {0};
+        /* A bindings unit's first source base is a quoted number; a target's start is not. */
+        CHECK(written_units(t.s, "[[\"", NULL, &bindings, &written[0]));
+        CHECK(written_units(t.s, "[[", "-0123456789", &targets, &written[1]));
+        CHECK(bindings > 6 && targets > 6 && written[0] <= 2 && written[1] <= 1);
+        const size_t at = offset_of(t.s, "Paragraph 300 ");
+        CHECK(session_edit(&t, at, at, "A paragraph inserted.\n\n"));
+        CHECK(written_units(t.s, "[[\"", NULL, &bindings, &written[0]));
+        CHECK(written_units(t.s, "[[", "-0123456789", &targets, &written[1]));
+        CHECK(written[0] <= 3 && written[1] <= 2);
+        session_close(&t);
+        CHECK(!t.memory.live_count && !t.memory.metadata_error);
+    }
+    /* Each allocation of a letter fails in turn: a failed edit leaves the session as it was, and
+     * one committed despite a failure (a write that could not keep what it wrote) published what
+     * a cold build does, and so does the next letter. */
+    session t = {0};
+    size_t n = (size_t)snprintf(source, CAP, "\\paginate(body,margin:0.75in){");
+    for (size_t p = 0; p < 60; ++p)
+    {
+        n += (size_t)snprintf(source + n, CAP - n, "Paragraph %zu has a few words.\n\n", p);
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
+    t.native = session_native;
+    t.native.reuse_plans = true;
+    t.native.update_sections = true;
+    t.native.publication_reuse = LITRYN_PUBLICATION_REUSE_ON;
+    t.native.retention_allocator = litryn_allocator_system();
+    t.policy = session_policy();
+    t.policy.native = &t.native;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t.memory), 8, &t.policy,
+                                                  source, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+          t.report.phase == LITRYN_LIVE_READY);
+    size_t sites = 0;
+    size_t committed = 0;
+    for (;; ++sites)
+    {
+        const size_t typed = offset_of(t.s, "Paragraph 30 ") + 10;
+        const litryn_editor_source_change change = {typed, typed, "z", 1};
+        litryn_editor_command command = {.sequence = ++t.sequence,
+                                         .revision = t.report.revision,
+                                         .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                         .changes = &change,
+                                         .count = 1};
+        litryn_editor_receipt receipt;
+        t.memory.fail_on_attempt = t.memory.attempts + 1 + sites;
+        const size_t started = t.memory.attempts;
+        const litryn_result r = litryn_editor_session_execute(t.s, &command, &receipt);
+        const bool reached = t.memory.attempts >= started + 1 + sites;
+        t.memory.fail_on_attempt = 0;
+        CHECK(!t.memory.metadata_error);
+        if (r == LITRYN_OK && receipt.status == LITRYN_OK && receipt.update.committed)
+        {
+            ++committed;
+            CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+                  t.report.phase == LITRYN_LIVE_READY);
+            CHECK(equals_cold(t.s, &t.report));
+            CHECK(session_edit(&t, typed, typed + 1, ""));
+        }
+        if (!reached)
+        {
+            break;
+        }
+        CHECK(sites < 400000);
+    }
+    session_close(&t);
+    CHECK(!t.memory.live_count && !t.memory.metadata_error);
+    printf("PASS a letter writes only its own snapshot bindings and edit target units; %zu "
+           "allocation failures of a letter, %zu committed, cold-equal\n",
+           sites, committed);
     return true;
 }
 
@@ -7459,6 +7604,7 @@ int main(int argc, char **argv)
                     margin_story_order() && margin_moves_body() &&
                     snapshot_chunks_keep_their_bytes() &&
                     inserted_paragraph_keeps_other_context_units() &&
+                    a_letter_writes_its_own_bindings_and_targets() &&
                     pending_pages_keep_their_paint() && pending_pages_copy_no_line() &&
                     pending_pages_keep_their_pictures() &&
                     completions_continue_the_stopped_layout() && burst_then_completion(100, 6, 1) &&

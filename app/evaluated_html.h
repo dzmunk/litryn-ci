@@ -36,6 +36,22 @@ litryn_result litryn_section_unit_restore(litryn_section_unit *, const unsigned 
 /* Drops a reference; the last frees the unit. NULL is ignored. */
 void litryn_section_unit_drop(litryn_section_unit *);
 
+/* What a story's snapshot write left for the next one: its bindings units and its edit targets'
+ * units, each held with the values it was written from as written (relative to the chunk or target
+ * before), so a later write whose unit has the same values refers to that unit, unread
+ * (litryn_native_html_story.written). Immutable once made and reference counted. */
+typedef struct litryn_snapshot_written litryn_snapshot_written;
+void litryn_snapshot_written_hold(litryn_snapshot_written *);
+/* Drops a reference; the last lets its units go and frees it. NULL is ignored. */
+void litryn_snapshot_written_drop(litryn_snapshot_written *);
+
+/* A snapshot unit a write made of bytes it wrote, standing at logical offset `at` of the output. */
+typedef struct litryn_snapshot_made
+{
+    size_t at;
+    litryn_section_unit *unit;
+} litryn_snapshot_made;
+
 typedef struct litryn_native_html_kept_unit
 {
     const unsigned char *bytes;
@@ -199,6 +215,17 @@ typedef struct litryn_native_html_story
     /* Optional out, an initialized vector of size_t: each context unit's first context and its
      * [start, end) in the output. */
     litryn_vector *context_ranges;
+    /* Optional, sections: what this story's last write left. A bindings or edit targets unit
+     * whose values equal those of the unit as many units from the start, or from the end, of that
+     * write's is referred to (a piece of kind 3), unread; the others are written. */
+    const litryn_snapshot_written *written;
+    /* Optional out, sections: what this write leaves, in written_allocator, the units it wrote
+     * made of their bytes and listed in `made` (an initialized vector of litryn_snapshot_made, by
+     * ascending offset), the units it referred to held. NULL when it could not all be kept, which
+     * costs the next write only its reuse. The caller owns it, also when the write fails. */
+    litryn_snapshot_written **writing;
+    litryn_allocator written_allocator;
+    litryn_vector *made;
 } litryn_native_html_story;
 
 /* The end of the snapshot source chunk starting at `at`: after the first blank line ending past

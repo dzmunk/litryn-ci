@@ -362,7 +362,8 @@ static bool spans(void)
                           litryn_text_item_get(&s.text, litryn_typesetting_scalar_at(&s.tv, 5).item)
                               .context,
                           &z) == LITRYN_OK);
-                CHECK(a.values->language.offset != z.values->language.offset);
+                /* Equal languages written apart are one string of the store. */
+                CHECK(a.values->language.offset == z.values->language.offset);
             }
             provider p = {.values = {{0, 0, 13, 5}, {0, 0, 13, 8}}, .count = 2};
             litryn_hyphenation_report r;

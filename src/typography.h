@@ -686,8 +686,10 @@ typedef struct litryn_typography_context
     /* Its values, and where each came from (LITRYN_TYPOGRAPHY_PROPERTY_COUNT records): shared,
      * read-only and interned with the records equal to them in its result's store
      * (litryn_typography_store), so contexts with the same values or provenance cost one copy
-     * (DEVELOPMENT "No artificial limits"). An address is no identity: readers compare the records,
-     * never the pointers. */
+     * (DEVELOPMENT "No artificial limits"). Within one store, one address is one value (save under
+     * distinct_records, where equal records have addresses of their own), so a reader may
+     * remember what it read of a record by its address for as long as it reads that store; across
+     * stores an address is no identity, and readers compare the records. */
     const litryn_typography_values *values;
     const litryn_typography_provenance *properties;
 } litryn_typography_context;
@@ -717,11 +719,25 @@ typedef struct litryn_typography_result litryn_typography_result;
  * font, features, semantic text), immutable once the result is resolved. The result holds it,
  * and anything that outlives the result holds it too (an evaluated view), so neither copies a
  * context: hold and drop count its holders, the last drop frees it. Its allocator must outlive
- * every holder. */
+ * every holder.
+ *
+ * Every resolution builds its store anew, and its strings are interned: a string asked for again
+ * is the one already held, so the text holds each distinct string once, in the order the
+ * resolution first asked for it. An offset is thereby determined by content: resolutions asking
+ * for the same strings in the same order hold the same text, and an offset names the same bytes
+ * in both. Two stores holding the same strings (litryn_typography_store_same_strings) therefore
+ * read any litryn_typography_text of either the same, and give an equal string the same offset,
+ * whatever else differs between them; an address, though, is no identity across stores. */
 typedef struct litryn_typography_store litryn_typography_store;
 const litryn_typography_store *litryn_typography_store_of(const litryn_typography_result *);
 void litryn_typography_store_hold(const litryn_typography_store *);
 void litryn_typography_store_drop(const litryn_typography_store *);
+/* Its strings at their offsets, as bytes appended to `out` (of bytes), for a reader keeping
+ * offsets past the store's life; and whether a store holds the strings such bytes describe, at
+ * the same offsets. */
+litryn_result litryn_typography_store_strings(const litryn_typography_store *, litryn_vector *out);
+bool litryn_typography_store_same_strings(const litryn_typography_store *, const void *strings,
+                                          size_t bytes);
 /* Its contexts in order (litryn_typography_context_at's) and its string pool, by which a
  * litryn_typography_text's offset and length are read. */
 const litryn_typography_context *litryn_typography_store_contexts(const litryn_typography_store *,

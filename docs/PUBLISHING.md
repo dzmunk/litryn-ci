@@ -1357,9 +1357,12 @@ the paragraph-local edit again.
   keepable holds that chunk in place of its bytes and records, so a letter neither copies nor
   compares them for a paragraph whose chunk the last itemization's is: one chunk at one place is
   equal, and another chunk's part is signed from its records when compared. Its contexts, objects
-  and plan inputs are signed again each time, since the typography pool they come from is rebuilt
-  by every realization. Kept paragraphs' paragraph and run records are copied and renumbered, each
-  run's key read again from the new pool. Stores end when fonts change. Line-break and
+  and plan inputs are signed again each time, since the typography store they come from is rebuilt
+  by every realization; a values record is signed once a shaping, and every context pointing at it
+  copies those bytes. Kept paragraphs' paragraph and run records are copied and renumbered. A run's
+  key names strings by offset, which the store's content determines: the shaping keeps its store's
+  strings (`litryn_typography_store_strings`), and a kept run's key is read again from the new
+  store only where that store's strings differ. Stores end when fonts change. Line-break and
   hyphenation analyses of kept paragraphs follow the patch, each recording the shaping generation it
   was made from, so one left by a failed layout is never kept from. A paragraph's line-break
   opportunities are an immutable reference-counted chunk relative to the paragraph's start; a later
@@ -1454,8 +1457,13 @@ the paragraph-local edit again.
 - **Page count changes** keep every story's last result as a source, take retained units for every
   page the retention holds, and try the implied counts first ([Continuation](#continuation)).
 - **Serialization.** A page whose records are the retained page's takes its packed unit and paint
-  unread; equal snapshot chunks keep their written units (`litryn_section_unit`). The worker builds no
-  index it never queries.
+  unread; equal snapshot chunks, and context, bindings and edit targets units of equal values, keep
+  their written units (`litryn_section_unit`), so a letter writes only the snapshot units of its own
+  paragraph and those beside it ([Update transport](#update-transport)). The rest of the reply is
+  still assembled unit by unit: every unit has its piece and directory entry, every holder (the
+  capture, the output's pieces, the retention) holds each unit it keeps, the source's chunks are
+  cut and kept again, and every pending page writes its section. The worker builds no index it
+  never queries.
 
 #### The paragraph-local edit
 
@@ -1648,7 +1656,14 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   place there): a paragraph inserted changes the units of its own contexts, not every later one.
   The producer writes only those: at capture each context unit is compared, value by value, with
   the last presentation's unit at the same place and the one as far from the end, and an equal one
-  keeps its written bytes, which the snapshot refers to unread. The sections reply then states a
+  keeps its written bytes, which the snapshot refers to unread. A story's write keeps each bindings
+  and edit targets unit it wrote, with the values it wrote them from, relative as written
+  (`litryn_snapshot_written`, which the story's next capture holds); the next write compares each
+  of its units' values with the unit at the same place and the one as far from the end, refers to
+  an equal one unread and writes only the others, so a letter writes the units of its own
+  paragraph and the bindings unit after it. One walk over a story's chunks finds every unit's cuts
+  and bases, a chunk's records ending where the next chunk's begin, so no chunk is read for them. A
+  unit holding a forwarded input's target is always written. The sections reply then states a
   unit equal to any of the last publication's units, by content, as that unit.
   The reader rebinds it to version 3 first (`litrynExpandSnapshot`), and
   `LITRYN_SNAPSHOT_SEGMENTS=off` emits version 3 as the same-build control. A page's section tag

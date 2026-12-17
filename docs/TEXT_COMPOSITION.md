@@ -86,7 +86,14 @@ The store (`litryn_typography_store`) interns each context's values, provenance 
 equal records once (compared by bytes, padding zeroed), in blocks that never move (two, doubling to
 256). Every context and text paragraph (`litryn_text_paragraph`) holds each of its records exactly
 once, as the document oracle counts; `distinct_records` gives every context its own records, so an
-address is never an identity. Provenance tags each property authored, generated or baseline, with its
+address names a record, never a value: within one store a reader may remember what it derived from a
+record by its address (shaping signs each values record once so), and across stores it compares
+values. Every resolution builds its store afresh. Its strings (font family, language, features,
+maths font, semantic text, labels) are interned: the text holds each distinct string once, in the
+order the resolution first asked for it, so an offset is determined by content. Resolutions asking
+for the same strings in the same order hold the same text cut into the same strings, and
+`litryn_typography_store_strings` gives that as bytes a later reader compares
+(`litryn_typography_store_same_strings`) to know its offsets still name the same bytes. Provenance tags each property authored, generated or baseline, with its
 route, rank and supplier; `litryn_typography_basis` finds an em size's basis. A requested subtree
 supplies an indexed ownership path; unrelated siblings are never visited.
 
