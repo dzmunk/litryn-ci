@@ -282,12 +282,15 @@ static uint64_t fingerprint(const litryn_hyphenation_view *v, const litryn_hyphe
     H(v->candidate_count);
     for (size_t i = 0; i < v->span_count; ++i)
     {
-        const litryn_hyphenation_span *s = &v->spans[i];
+        const litryn_hyphenation_span s_value = litryn_hyphenation_span_at(v, &(size_t){0}, i);
+        const litryn_hyphenation_span *s = &s_value;
+        litryn_typography_text language = {0};
+        (void)litryn_hyphenation_span_language(v, s, &language);
         H(s->paragraph);
         H(s->logical_start);
         H(s->logical_length);
-        H(s->language.offset);
-        H(s->language.length);
+        H(language.offset);
+        H(language.length);
         H(s->first_scalar);
         H(s->scalar_count);
         H(s->first_grapheme);
@@ -298,7 +301,9 @@ static uint64_t fingerprint(const litryn_hyphenation_view *v, const litryn_hyphe
     }
     for (size_t i = 0; i < v->candidate_count; ++i)
     {
-        const litryn_hyphenation_candidate *c = &v->candidates[i];
+        const litryn_hyphenation_candidate c_value =
+            litryn_hyphenation_candidate_at(v, &(size_t){0}, i);
+        const litryn_hyphenation_candidate *c = &c_value;
         H(c->paragraph);
         H(c->span);
         H(c->word_start);
@@ -363,10 +368,12 @@ static bool spans(void)
             litryn_hyphenation_report r;
             litryn_hyphenation_view v;
             CHECK(discover(&s, &p, &r, &v));
-            CHECK(p.calls == 1 && v.span_count == 1 && v.spans[0].logical_length == 13 &&
+            CHECK(p.calls == 1 && v.span_count == 1 &&
+                  litryn_hyphenation_span_at(&v, &(size_t){0}, 0).logical_length == 13 &&
                   v.candidate_count == 2);
-            CHECK(strcmp(p.languages[0], "en-us") == 0 && v.candidates[0].word_length == 13 &&
-                  v.candidates[1].logical_boundary == 8);
+            CHECK(strcmp(p.languages[0], "en-us") == 0 &&
+                  litryn_hyphenation_candidate_at(&v, &(size_t){0}, 0).word_length == 13 &&
+                  litryn_hyphenation_candidate_at(&v, &(size_t){0}, 1).logical_boundary == 8);
             finish_case(&r, &v);
             cleanup(&s);
         }
@@ -382,7 +389,8 @@ static bool spans(void)
           r.work.paragraphs == 2);
     CHECK(strcmp(p.languages[0], "en-us") == 0 && strcmp(p.languages[1], "de") == 0 &&
           strcmp(p.languages[2], "en-us") == 0);
-    CHECK(v.spans[3].logical_start == 7 && v.spans[4].paragraph == 1);
+    CHECK(litryn_hyphenation_span_at(&v, &(size_t){0}, 3).logical_start == 7 &&
+          litryn_hyphenation_span_at(&v, &(size_t){0}, 4).paragraph == 1);
     finish_case(&r, &v);
     cleanup(&s);
     const char *empty[] = {"", "\\strong{ }", "\\newline()\\newline()"};
@@ -398,14 +406,15 @@ static bool spans(void)
     CHECK(prepare(&s, "ab\\format(language: \"zz\"){cd}ef", 0, &b, LITRYN_TYPESETTING_AUTO));
     p = (provider){.mode = 1};
     CHECK(discover(&s, &p, &r, &v));
-    CHECK(v.span_count == 3 && !v.spans[1].available && v.candidate_count == 2 &&
-          r.work.unavailable_spans == 1);
+    CHECK(v.span_count == 3 && !litryn_hyphenation_span_at(&v, &(size_t){0}, 1).available &&
+          v.candidate_count == 2 && r.work.unavailable_spans == 1);
     finish_case(&r, &v);
     cleanup(&s);
     CHECK(prepare(&s, "abcd", 0, &b, LITRYN_TYPESETTING_AUTO));
     p = (provider){0};
     CHECK(discover(&s, &p, &r, &v));
-    CHECK(v.span_count == 1 && v.spans[0].available && !v.candidate_count);
+    CHECK(v.span_count == 1 && litryn_hyphenation_span_at(&v, &(size_t){0}, 0).available &&
+          !v.candidate_count);
     finish_case(&r, &v);
     cleanup(&s);
     return true;
@@ -432,10 +441,12 @@ static bool collisions_and_unicode(void)
         CHECK(v.span_count == 1 && p.calls == 1);
         if (i < 2)
             CHECK(r.work.base_duplicates == 1 && v.candidate_count == 1 &&
-                  v.candidates[0].logical_boundary == values[i][1].boundary);
+                  litryn_hyphenation_candidate_at(&v, &(size_t){0}, 0).logical_boundary ==
+                      values[i][1].boundary);
         if (i == 2)
-            CHECK(v.candidate_count == 2 && v.candidates[0].logical_boundary == 2 &&
-                  v.candidates[1].logical_boundary == 6);
+            CHECK(v.candidate_count == 2 &&
+                  litryn_hyphenation_candidate_at(&v, &(size_t){0}, 0).logical_boundary == 2 &&
+                  litryn_hyphenation_candidate_at(&v, &(size_t){0}, 1).logical_boundary == 6);
         if (i == 3)
             CHECK(v.candidate_count == 2);
         finish_case(&r, &v);
@@ -449,7 +460,8 @@ static bool collisions_and_unicode(void)
     litryn_hyphenation_report r;
     litryn_hyphenation_view v;
     CHECK(discover(&s, &p, &r, &v));
-    CHECK(v.candidate_count == 4 && v.candidates[2].word_start == 5);
+    CHECK(v.candidate_count == 4 &&
+          litryn_hyphenation_candidate_at(&v, &(size_t){0}, 2).word_start == 5);
     finish_case(&r, &v);
     cleanup(&s);
     return true;
@@ -480,7 +492,8 @@ static bool nobreak_runs(void)
         CHECK(v.candidate_count == cases[i].count);
         for (size_t c = 0; c < v.candidate_count; ++c)
         {
-            CHECK(v.candidates[c].logical_boundary == cases[i].boundaries[c]);
+            CHECK(litryn_hyphenation_candidate_at(&v, &(size_t){0}, c).logical_boundary ==
+                  cases[i].boundaries[c]);
         }
         finish_case(&r, &v);
         cleanup(&s);
@@ -567,7 +580,13 @@ static uint64_t snapshot(const setup *s)
         h = bytes(h, records, length);
     }
     h = bytes(h, s->tv.runs, s->tv.run_count * sizeof(*s->tv.runs));
-    return bytes(h, s->bv.opportunities, s->bv.opportunity_count * sizeof(*s->bv.opportunities));
+    /* Each paragraph's line-break opportunities, in its chunk. */
+    for (size_t i = 0; i < s->bv.paragraph_count; ++i)
+    {
+        const litryn_linebreak_paragraph *p = &s->bv.paragraphs[i];
+        h = bytes(h, p->chunk->records, p->opportunity_count * sizeof(*p->chunk->records));
+    }
+    return h;
 }
 
 static bool failures(void)
@@ -851,7 +870,7 @@ static void story_close(story *s)
 }
 
 /* A discovery over a patched shaping keeps the paragraphs the patch kept whose key is unchanged,
- * renumbered, with each span's language read from the new pool, and equals a full discovery. */
+ * each span's language read from the new pool, and equals a full discovery. */
 static bool kept_discovery(void)
 {
     static const char base[] = "international\n\nhyphen\\format(language: \"de\"){ation} test\n\n"
@@ -938,11 +957,187 @@ static bool kept_discovery(void)
     return true;
 }
 
+/* A kept paragraph's spans and candidates are held, not copied: its chunk is the one the earlier
+ * discovery made, read back with the numbers of its new place and the language of the new
+ * itemization, alive while any discovery holds it; a discovery that fails holds none. */
+static bool kept_chunks(void)
+{
+    static const char base[] = "international\n\nhyphen\\format(language: \"de\"){ation} test\n\n"
+                               "third paragraph words\n\nfourth zz\\format(language: \"zz\"){none}";
+    static const char edited[] =
+        "international\n\nhyphen\\format(language: \"de\"){ation} test\n\n"
+        "third paraXgraph words\n\nfourth zz\\format(language: \"zz\"){none}";
+    story before;
+    story after;
+    CHECK(story_open(&before, base) && story_open(&after, edited));
+    backend b = {0};
+    litryn_typesetting_request q = {.itemization = before.input.result,
+                                    .resolve_font = font,
+                                    .font_user = &b,
+                                    .shape = shape,
+                                    .shape_user = &b,
+                                    .retain = true};
+    litryn_typesetting_report kept;
+    CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &kept) == LITRYN_OK &&
+          kept.result);
+    litryn_linebreak_report breaks;
+    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), kept.result, NULL, &breaks) ==
+          LITRYN_OK);
+    litryn_u64 keys[4] = {1, 1, 1, 1};
+    provider p = {.mode = 2};
+    litryn_hyphenation_request hq = {.linebreak = breaks.result,
+                                     .provider = provide,
+                                     .provider_user = &p,
+                                     .paragraph_keys = keys,
+                                     .paragraph_key_count = 4};
+    litryn_hyphenation_report first;
+    CHECK(litryn_hyphenation_discover(litryn_allocator_system(), &hq, &first) == LITRYN_OK &&
+          first.result);
+    litryn_hyphenation_view was;
+    CHECK(litryn_hyphenation_get(first.result, &was) == LITRYN_OK && was.paragraph_count == 4);
+    /* The records as the earlier discovery numbered them, before its shaping is patched. */
+    litryn_hyphenation_paragraph old[4];
+    memcpy(old, was.paragraphs, sizeof old);
+    litryn_hyphenation_span old_spans[16];
+    litryn_hyphenation_candidate old_candidates[64];
+    CHECK(was.span_count <= 16 && was.candidate_count <= 64 && was.candidate_count != 0);
+    for (size_t i = 0; i < was.span_count; ++i)
+        old_spans[i] = litryn_hyphenation_span_at(&was, &(size_t){0}, i);
+    for (size_t i = 0; i < was.candidate_count; ++i)
+        old_candidates[i] = litryn_hyphenation_candidate_at(&was, &(size_t){0}, i);
+    for (size_t i = 0; i < 4; ++i)
+        CHECK(old[i].chunk && old[i].chunk->references == 1);
+    q.itemization = after.input.result;
+    q.previous = kept.result;
+    litryn_typesetting_report patched;
+    CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &patched) == LITRYN_OK &&
+          patched.front == 2 && patched.back == 1 && patched.was == 4);
+    litryn_linebreak_report now_breaks;
+    CHECK(litryn_linebreak_analyze_kept(litryn_allocator_system(), patched.result, NULL, &patched,
+                                        breaks.result, &now_breaks) == LITRYN_OK);
+    hq.linebreak = now_breaks.result;
+    hq.shaped = &patched;
+    hq.previous = first.result;
+
+    /* Every allocation failure leaves nothing allocated, the output untouched and every held
+     * chunk as it was. */
+    test_allocator_state a = {0};
+    litryn_hyphenation_report partial;
+    CHECK(litryn_hyphenation_discover(test_allocator_make(&a), &hq, &partial) == LITRYN_OK &&
+          partial.result);
+    const size_t attempts = a.attempts;
+    const litryn_hyphenation_work work = partial.work;
+    litryn_hyphenation_destroy(partial.result);
+    CHECK(a.live_count == 0 && !a.metadata_error && attempts != 0);
+    for (size_t fail = 1; fail <= attempts; ++fail)
+    {
+        a = (test_allocator_state){.fail_on_attempt = fail};
+        litryn_hyphenation_report sentinel;
+        memset(&sentinel, 0x5a, sizeof sentinel);
+        memcpy(&partial, &sentinel, sizeof partial);
+        CHECK(litryn_hyphenation_discover(test_allocator_make(&a), &hq, &partial) ==
+              LITRYN_ERROR_OUT_OF_MEMORY);
+        CHECK(memcmp(&partial, &sentinel, sizeof partial) == 0 && a.live_count == 0 &&
+              !a.metadata_error);
+        for (size_t i = 0; i < 4; ++i)
+            CHECK(old[i].chunk->references == 1);
+    }
+
+    a = (test_allocator_state){0};
+    CHECK(litryn_hyphenation_discover(test_allocator_make(&a), &hq, &partial) == LITRYN_OK &&
+          partial.result);
+    CHECK(!memcmp(&partial.work, &work, sizeof work) && partial.work.kept_paragraphs == 3);
+    litryn_hyphenation_view now;
+    CHECK(litryn_hyphenation_get(partial.result, &now) == LITRYN_OK && now.paragraph_count == 4);
+    /* The edited paragraph's chunk is new; every other is the earlier one, held once more. */
+    CHECK(now.paragraphs[2].chunk != old[2].chunk);
+    for (size_t i = 0; i < 4; ++i)
+        CHECK(i == 2 || (now.paragraphs[i].chunk == old[i].chunk &&
+                         now.paragraphs[i].chunk->references == 2));
+    /* The earlier discovery gone, the kept chunks live on in the later one, read with its bases:
+     * the paragraph after the edit a byte, a scalar and a grapheme on, its spans and candidates
+     * renumbered by what the edited paragraph gained. */
+    litryn_hyphenation_destroy(first.result);
+    const size_t added_spans = now.paragraphs[2].span_count - old[2].span_count;
+    const size_t added = now.paragraphs[2].candidate_count - old[2].candidate_count;
+    for (size_t pi = 0; pi < 4; ++pi)
+    {
+        if (pi == 2)
+            continue;
+        const litryn_hyphenation_paragraph *n = &now.paragraphs[pi];
+        const litryn_hyphenation_paragraph *o = &old[pi];
+        const size_t moved = pi < 2 ? 0 : 1;
+        CHECK(n->paragraph == pi && n->logical_start == o->logical_start + moved &&
+              n->first_scalar == o->first_scalar + moved &&
+              n->first_grapheme == o->first_grapheme + moved &&
+              n->first_span == o->first_span + (pi < 2 ? 0 : added_spans) &&
+              n->first_candidate == o->first_candidate + (pi < 2 ? 0 : added) &&
+              n->span_count == o->span_count && n->candidate_count == o->candidate_count);
+        size_t cursor = pi;
+        for (size_t k = 0; k < n->span_count; ++k)
+        {
+            const litryn_hyphenation_span x = old_spans[o->first_span + k];
+            const litryn_hyphenation_span y =
+                litryn_hyphenation_span_at(&now, &cursor, n->first_span + k);
+            CHECK(cursor == pi && y.paragraph == pi && y.logical_start == x.logical_start + moved &&
+                  y.first_scalar == x.first_scalar + moved &&
+                  y.first_grapheme == x.first_grapheme + moved &&
+                  y.first_candidate == x.first_candidate + (pi < 2 ? 0 : added) &&
+                  y.logical_length == x.logical_length && y.available == x.available &&
+                  y.candidate_count == x.candidate_count);
+        }
+        for (size_t k = 0; k < n->candidate_count; ++k)
+        {
+            const litryn_hyphenation_candidate x = old_candidates[o->first_candidate + k];
+            const litryn_hyphenation_candidate y =
+                litryn_hyphenation_candidate_at(&now, &cursor, n->first_candidate + k);
+            const litryn_hyphenation_candidate z = litryn_hyphenation_paragraph_candidate(n, k);
+            CHECK(cursor == pi && y.paragraph == pi && z.logical_boundary == y.logical_boundary &&
+                  y.span == x.span + (pi < 2 ? 0 : added_spans) &&
+                  y.word_start == x.word_start + moved &&
+                  y.logical_boundary == x.logical_boundary + moved &&
+                  y.word_length == x.word_length);
+        }
+    }
+    /* Equal to a fresh discovery, languages included: none of its chunks is the kept one's. */
+    hq.previous = NULL;
+    hq.shaped = NULL;
+    litryn_hyphenation_report full;
+    CHECK(litryn_hyphenation_discover(litryn_allocator_system(), &hq, &full) == LITRYN_OK &&
+          full.result);
+    litryn_hyphenation_view fresh;
+    CHECK(litryn_hyphenation_get(full.result, &fresh) == LITRYN_OK);
+    CHECK(litryn_hyphenation_equal(partial.result, full.result) &&
+          fresh.paragraphs[0].chunk != now.paragraphs[0].chunk);
+    for (size_t i = now.span_count; i-- > 0;)
+    {
+        size_t cursor = (i * 3) % 4;
+        const litryn_hyphenation_span y = litryn_hyphenation_span_at(&now, &cursor, i);
+        const litryn_hyphenation_span z = litryn_hyphenation_span_at(&fresh, &(size_t){0}, i);
+        litryn_typography_text yl;
+        litryn_typography_text zl;
+        CHECK(litryn_hyphenation_span_language(&now, &y, &yl) == LITRYN_OK &&
+              litryn_hyphenation_span_language(&fresh, &z, &zl) == LITRYN_OK &&
+              yl.offset == zl.offset && yl.length == zl.length && y.paragraph == cursor);
+    }
+    litryn_hyphenation_destroy(full.result);
+    litryn_hyphenation_destroy(partial.result);
+    CHECK(a.live_count == 0 && !a.metadata_error);
+    litryn_linebreak_destroy(now_breaks.result);
+    litryn_linebreak_destroy(breaks.result);
+    litryn_typesetting_destroy(patched.result);
+    story_close(&before);
+    story_close(&after);
+    puts("PASS: hyphenation discovery holds a kept paragraph's spans and candidates, read at its "
+         "new place");
+    return true;
+}
+
 int main(void)
 {
     if (!realized_language() || !spans() || !collisions_and_unicode() || !nobreak_runs() ||
         !invalid_output() || !failures() || !locality() || !document_defaults() ||
-        !kept_discovery())
+        !kept_discovery() || !kept_chunks())
         return 1;
     printf("hyphenation suite fingerprint=%016llx\n", (unsigned long long)suite);
     puts("PASS hyphenation language spans, provider topology, EGCs, base collisions, "

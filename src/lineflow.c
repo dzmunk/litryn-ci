@@ -78,7 +78,9 @@ static litryn_result build(builder *b)
         for (size_t last = first;
              last < paragraph->first_opportunity + paragraph->opportunity_count; ++last)
         {
-            if (b->breaks.opportunities[last].kind != LITRYN_LINEBREAK_MANDATORY)
+            if (litryn_linebreak_paragraph_opportunity(paragraph,
+                                                       last - paragraph->first_opportunity)
+                    .kind != LITRYN_LINEBREAK_MANDATORY)
             {
                 continue;
             }
@@ -99,7 +101,10 @@ static litryn_result build(builder *b)
                 TRY(litryn_vector_append(&b->result->lines, &s.line, 1));
                 if (s.opportunity == last)
                 {
-                    const litryn_linebreak_opportunity *o = &b->breaks.opportunities[last];
+                    const litryn_linebreak_opportunity o_value =
+                        litryn_linebreak_paragraph_opportunity(paragraph,
+                                                               last - paragraph->first_opportunity);
+                    const litryn_linebreak_opportunity *o = &o_value;
                     if (o->terminal && o->separator_length)
                     {
                         litryn_lineflow_line empty = {.paragraph = p,

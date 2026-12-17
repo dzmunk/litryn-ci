@@ -26,6 +26,13 @@ typedef struct fixture
 
 static const litryn_source_id source_id = {103};
 
+/* Opportunity i of an analysis, found afresh. */
+static litryn_linebreak_opportunity opportunity(const litryn_linebreak_view *v, size_t i)
+{
+    size_t at = 0;
+    return litryn_linebreak_opportunity_at(v, &at, i);
+}
+
 static void destroy(fixture *f)
 {
     litryn_authored_result_destroy(f->authored);
@@ -252,7 +259,8 @@ static bool semantics(void)
                   v.opportunity_count == cases[k].count);
             for (size_t i = 0; i < v.opportunity_count; ++i)
             {
-                const litryn_linebreak_opportunity *o = &v.opportunities[i];
+                const litryn_linebreak_opportunity o_value = opportunity(&v, i);
+                const litryn_linebreak_opportunity *o = &o_value;
                 CHECK(o->logical_boundary == cases[k].boundaries[i]);
                 CHECK((o->kind == LITRYN_LINEBREAK_MANDATORY) ==
                       ((cases[k].mandatory & (1U << i)) != 0));
@@ -275,25 +283,26 @@ static bool semantics(void)
                       p->logical_start == s.view.paragraphs[i].logical_start);
                 CHECK(p->logical_length == s.view.paragraphs[i].logical_length &&
                       p->opportunity_count > 0);
-                const litryn_linebreak_opportunity *end =
-                    &v.opportunities[p->first_opportunity + p->opportunity_count - 1];
+                const litryn_linebreak_opportunity end_value =
+                    opportunity(&v, p->first_opportunity + p->opportunity_count - 1);
+                const litryn_linebreak_opportunity *end = &end_value;
                 CHECK(end->terminal &&
                       end->logical_boundary == p->logical_start + p->logical_length);
                 for (size_t j = 0; j < p->opportunity_count; ++j)
-                    CHECK(v.opportunities[p->first_opportunity + j].paragraph == i);
+                    CHECK(opportunity(&v, p->first_opportunity + j).paragraph == i);
                 /* The admission offsets equal a scan of the paragraph's opportunities. */
                 for (size_t j = 0; j < p->opportunity_count; ++j)
                 {
                     size_t through = 0, from = p->opportunity_count;
                     for (size_t m = 0; m <= j; ++m)
-                        if (v.opportunities[p->first_opportunity + m].kind ==
+                        if (opportunity(&v, p->first_opportunity + m).kind ==
                             LITRYN_LINEBREAK_MANDATORY)
                             through = m + 1;
                     for (size_t m = p->opportunity_count; m-- > j;)
-                        if (v.opportunities[p->first_opportunity + m].separator_length)
+                        if (opportunity(&v, p->first_opportunity + m).separator_length)
                             from = m;
-                    CHECK(v.opportunities[p->first_opportunity + j].mandatory_through == through &&
-                          v.opportunities[p->first_opportunity + j].separator_from == from);
+                    CHECK(opportunity(&v, p->first_opportunity + j).mandatory_through == through &&
+                          opportunity(&v, p->first_opportunity + j).separator_from == from);
                 }
             }
             CHECK(r.work.paragraphs == v.paragraph_count && r.work.scalars == s.view.scalar_count);
@@ -318,11 +327,11 @@ static bool safety_mapping(void)
               LITRYN_OK);
         litryn_linebreak_view v;
         CHECK(litryn_linebreak_get(r.result, &v) == LITRYN_OK);
-        CHECK(v.opportunity_count == 2 && v.opportunities[0].logical_boundary == 2);
-        CHECK(v.opportunities[0].kind == LITRYN_LINEBREAK_OPTIONAL);
-        CHECK(v.opportunities[0].safety ==
+        CHECK(v.opportunity_count == 2 && opportunity(&v, 0).logical_boundary == 2);
+        CHECK(opportunity(&v, 0).kind == LITRYN_LINEBREAK_OPTIONAL);
+        CHECK(opportunity(&v, 0).safety ==
               (mode == 0 ? LITRYN_LINEBREAK_SHAPE_SAFE : LITRYN_LINEBREAK_REQUIRES_RESHAPE));
-        CHECK(v.opportunities[1].safety == LITRYN_LINEBREAK_SHAPE_SAFE);
+        CHECK(opportunity(&v, 1).safety == LITRYN_LINEBREAK_SHAPE_SAFE);
         CHECK(r.work.requires_reshape == (mode == 0 ? 0U : 1U));
         /* Boundary -> cluster -> itemization -> two real, noncontiguous source pieces. */
         size_t pieces = 0;
@@ -356,11 +365,11 @@ static bool safety_mapping(void)
           LITRYN_OK);
     litryn_linebreak_view v;
     CHECK(litryn_linebreak_get(r.result, &v) == LITRYN_OK);
-    CHECK(v.opportunity_count == 3 && v.opportunities[0].logical_boundary == 2);
-    CHECK(v.opportunities[0].safety == LITRYN_LINEBREAK_REQUIRES_RESHAPE);
-    CHECK(v.opportunities[1].hard_break &&
-          v.opportunities[1].safety == LITRYN_LINEBREAK_SHAPE_SAFE);
-    CHECK(v.opportunities[2].terminal && v.opportunities[2].safety == LITRYN_LINEBREAK_SHAPE_SAFE);
+    CHECK(v.opportunity_count == 3 && opportunity(&v, 0).logical_boundary == 2);
+    CHECK(opportunity(&v, 0).safety == LITRYN_LINEBREAK_REQUIRES_RESHAPE);
+    CHECK(opportunity(&v, 1).hard_break &&
+          opportunity(&v, 1).safety == LITRYN_LINEBREAK_SHAPE_SAFE);
+    CHECK(opportunity(&v, 2).terminal && opportunity(&v, 2).safety == LITRYN_LINEBREAK_SHAPE_SAFE);
     litryn_linebreak_destroy(r.result);
     cleanup(&s);
     return true;
@@ -377,7 +386,7 @@ static bool egc_restriction(void)
           LITRYN_OK);
     litryn_linebreak_view v;
     CHECK(litryn_linebreak_get(r.result, &v) == LITRYN_OK);
-    CHECK(r.work.egc_restricted == 1 && v.opportunity_count == 1 && v.opportunities[0].terminal);
+    CHECK(r.work.egc_restricted == 1 && v.opportunity_count == 1 && opportunity(&v, 0).terminal);
     litryn_linebreak_destroy(r.result);
     cleanup(&s);
     /* Final Unicode-18 GraphemeBreakTest lines 871/875/879. */
@@ -389,7 +398,7 @@ static bool egc_restriction(void)
         CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, NULL, &r) ==
               LITRYN_OK);
         CHECK(litryn_linebreak_get(r.result, &v) == LITRYN_OK);
-        CHECK(v.opportunity_count == 1 && v.opportunities[0].terminal);
+        CHECK(v.opportunity_count == 1 && opportunity(&v, 0).terminal);
         litryn_linebreak_destroy(r.result);
         cleanup(&s);
     }
@@ -439,14 +448,14 @@ static bool nobreak_runs(void)
         bool same = v.opportunity_count == cases[c].count;
         for (size_t i = 0; same && i < v.opportunity_count; ++i)
         {
-            same = v.opportunities[i].logical_boundary == cases[c].boundaries[i];
+            same = opportunity(&v, i).logical_boundary == cases[c].boundaries[i];
         }
         if (!same)
         {
             fprintf(stderr, "%s:", cases[c].text);
             for (size_t i = 0; i < v.opportunity_count; ++i)
             {
-                fprintf(stderr, " %zu", v.opportunities[i].logical_boundary);
+                fprintf(stderr, " %zu", opportunity(&v, i).logical_boundary);
             }
             fputc('\n', stderr);
         }
@@ -570,7 +579,8 @@ static bool forced_metadata(void)
         CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, NULL, &r) ==
               LITRYN_OK);
         CHECK(litryn_linebreak_get(r.result, &v) == LITRYN_OK);
-        const litryn_linebreak_opportunity *o = &v.opportunities[0];
+        const litryn_linebreak_opportunity o_value = opportunity(&v, 0);
+        const litryn_linebreak_opportunity *o = &o_value;
         CHECK(!o->hard_break);
         CHECK(o->uax_mandatory == (i < 4));
         if (i < 4)
@@ -678,6 +688,148 @@ static bool kept_analysis(void)
     return true;
 }
 
+/* A kept paragraph's opportunities are held, not copied: its chunk is the one the earlier
+ * analysis made, read back with the numbers of its new place, alive while any analysis holds it,
+ * and an analysis that fails holds none. */
+static bool kept_chunks(void)
+{
+    static const char base[] = "one alpha, beta\n\ntwo gamma-delta\n\nthree (epsilon)\n\n"
+                               "four zeta\n\nfive eta";
+    static const char edited[] = "one alpha, beta\n\ntwo gamma-delta and more\n\nthree "
+                                 "(epsilon)\n\nfour zeta\n\nfive eta";
+    story before;
+    story after;
+    CHECK(story_open(&before, base) && story_open(&after, edited));
+    backend b = {0};
+    litryn_typesetting_request q = {.itemization = before.input.result,
+                                    .resolve_font = font,
+                                    .font_user = &b,
+                                    .shape = shape,
+                                    .shape_user = &b,
+                                    .retain = true};
+    litryn_typesetting_report kept;
+    CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &kept) == LITRYN_OK &&
+          kept.result);
+    litryn_linebreak_report first;
+    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), kept.result, NULL, &first) ==
+          LITRYN_OK);
+    litryn_linebreak_view was;
+    CHECK(litryn_linebreak_get(first.result, &was) == LITRYN_OK && was.paragraph_count == 5);
+    /* The opportunities as the earlier analysis numbered them, before its shaping is patched. */
+    litryn_linebreak_opportunity old[64];
+    CHECK(was.opportunity_count <= 64);
+    for (size_t i = 0; i < was.opportunity_count; ++i)
+        old[i] = opportunity(&was, i);
+    const size_t old_count = was.opportunity_count;
+    litryn_linebreak_paragraph old_paragraphs[5];
+    memcpy(old_paragraphs, was.paragraphs, sizeof old_paragraphs);
+    q.itemization = after.input.result;
+    q.previous = kept.result;
+    litryn_typesetting_report patched;
+    CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &patched) == LITRYN_OK &&
+          patched.result == kept.result && patched.front == 1 && patched.back == 3 &&
+          patched.was == 5);
+
+    /* Every allocation failure leaves nothing allocated and every held chunk as it was. */
+    test_allocator_state a = {0};
+    litryn_linebreak_report partial;
+    CHECK(litryn_linebreak_analyze_kept(test_allocator_make(&a), patched.result, NULL, &patched,
+                                        first.result, &partial) == LITRYN_OK);
+    const size_t attempts = a.attempts;
+    const litryn_linebreak_work work = partial.work;
+    litryn_linebreak_destroy(partial.result);
+    CHECK(a.live_count == 0 && !a.metadata_error && attempts != 0);
+    for (size_t i = 0; i < 5; ++i)
+        CHECK(old_paragraphs[i].chunk->references == 1);
+    for (size_t fail = 1; fail <= attempts; ++fail)
+    {
+        a = (test_allocator_state){.fail_on_attempt = fail};
+        litryn_linebreak_report sentinel;
+        memset(&sentinel, 0x5a, sizeof sentinel);
+        memcpy(&partial, &sentinel, sizeof partial);
+        CHECK(litryn_linebreak_analyze_kept(test_allocator_make(&a), patched.result, NULL, &patched,
+                                            first.result, &partial) == LITRYN_ERROR_OUT_OF_MEMORY);
+        CHECK(memcmp(&partial, &sentinel, sizeof partial) == 0 && a.live_count == 0 &&
+              !a.metadata_error);
+        for (size_t i = 0; i < 5; ++i)
+            CHECK(old_paragraphs[i].chunk->references == 1);
+    }
+
+    a = (test_allocator_state){0};
+    CHECK(litryn_linebreak_analyze_kept(test_allocator_make(&a), patched.result, NULL, &patched,
+                                        first.result, &partial) == LITRYN_OK);
+    CHECK(!memcmp(&partial.work, &work, sizeof work) && partial.work.kept_paragraphs == 4 &&
+          partial.work.paragraphs == 1);
+    litryn_linebreak_view now;
+    CHECK(litryn_linebreak_get(partial.result, &now) == LITRYN_OK && now.paragraph_count == 5);
+    /* The edited paragraph's chunk is new; every other is the earlier one, held once more. */
+    CHECK(now.paragraphs[1].chunk != old_paragraphs[1].chunk);
+    for (size_t i = 0; i < 5; ++i)
+        CHECK(i == 1 || (now.paragraphs[i].chunk == old_paragraphs[i].chunk &&
+                         now.paragraphs[i].chunk->references == 2));
+    /* The earlier analysis gone, the kept chunks live on in the later one, read with its bases:
+     * the paragraphs after the edit at moved boundaries and opportunity numbers. */
+    litryn_linebreak_destroy(first.result);
+    const size_t bytes = strlen(edited) - strlen(base);
+    const size_t added = now.paragraphs[1].opportunity_count - old_paragraphs[1].opportunity_count;
+    CHECK(now.opportunity_count == old_count + added && added != 0);
+    for (size_t pi = 0; pi < 5; ++pi)
+    {
+        if (pi == 1)
+            continue;
+        const litryn_linebreak_paragraph *p = &now.paragraphs[pi];
+        const litryn_linebreak_paragraph *o = &old_paragraphs[pi];
+        const size_t moved = pi < 1 ? 0 : bytes;
+        const size_t renumbered = pi < 1 ? 0 : added;
+        CHECK(p->input_paragraph == pi && p->logical_start == o->logical_start + moved &&
+              p->first_opportunity == o->first_opportunity + renumbered &&
+              p->opportunity_count == o->opportunity_count);
+        size_t cursor = pi;
+        for (size_t k = 0; k < p->opportunity_count; ++k)
+        {
+            const litryn_linebreak_opportunity x = old[o->first_opportunity + k];
+            const litryn_linebreak_opportunity y =
+                litryn_linebreak_opportunity_at(&now, &cursor, p->first_opportunity + k);
+            const litryn_linebreak_opportunity z = litryn_linebreak_paragraph_opportunity(p, k);
+            CHECK(cursor == pi && y.paragraph == pi && z.paragraph == pi);
+            CHECK(y.logical_boundary == x.logical_boundary + moved &&
+                  z.logical_boundary == y.logical_boundary);
+            CHECK(y.separator_start == x.separator_start + moved &&
+                  y.separator_length == x.separator_length && y.kind == x.kind &&
+                  y.safety == x.safety && y.terminal == x.terminal &&
+                  y.mandatory_through == x.mandatory_through &&
+                  y.separator_from == x.separator_from);
+        }
+    }
+    /* Equal to a fresh analysis, by value: none of its chunks is the kept analysis's. */
+    litryn_linebreak_report full;
+    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), patched.result, NULL, &full) ==
+          LITRYN_OK);
+    litryn_linebreak_view fresh;
+    CHECK(litryn_linebreak_get(full.result, &fresh) == LITRYN_OK);
+    CHECK(litryn_linebreak_equal(partial.result, full.result) &&
+          fresh.paragraphs[0].chunk != now.paragraphs[0].chunk);
+    /* A jump reads through a binary search, from any cursor. */
+    for (size_t i = now.opportunity_count; i-- > 0;)
+    {
+        size_t cursor = (i * 7) % 5;
+        const litryn_linebreak_opportunity y = litryn_linebreak_opportunity_at(&now, &cursor, i);
+        const litryn_linebreak_opportunity z = opportunity(&fresh, i);
+        CHECK(y.paragraph == z.paragraph && y.logical_boundary == z.logical_boundary &&
+              now.paragraphs[cursor].first_opportunity <= i &&
+              i - now.paragraphs[cursor].first_opportunity <
+                  now.paragraphs[cursor].opportunity_count);
+    }
+    litryn_linebreak_destroy(full.result);
+    litryn_linebreak_destroy(partial.result);
+    CHECK(a.live_count == 0 && !a.metadata_error);
+    litryn_typesetting_destroy(patched.result);
+    story_close(&before);
+    story_close(&after);
+    puts("PASS: line-break analysis holds a kept paragraph's opportunities, read at its new place");
+    return true;
+}
+
 /* The release's word lists, read once each, as a host's registry gives them; or none. */
 typedef struct word_lists
 {
@@ -730,11 +882,11 @@ static size_t inner_breaks(const litryn_linebreak_result *result, size_t *out, s
     size_t count = 0;
     for (size_t i = 0; i < v.opportunity_count; ++i)
     {
-        if (!v.opportunities[i].terminal && v.opportunities[i].kind == LITRYN_LINEBREAK_OPTIONAL)
+        if (!opportunity(&v, i).terminal && opportunity(&v, i).kind == LITRYN_LINEBREAK_OPTIONAL)
         {
             if (count == capacity)
                 return SIZE_MAX;
-            out[count++] = v.opportunities[i].logical_boundary;
+            out[count++] = opportunity(&v, i).logical_boundary;
         }
     }
     return count;
@@ -975,7 +1127,7 @@ int main(void)
 {
     if (!semantics() || !forced_metadata() || !safety_mapping() || !egc_restriction() ||
         !nobreak_runs() || !failures_lifetime() || !locality() || !kept_analysis() ||
-        !dictionary_packs() || !dictionary_breaks())
+        !kept_chunks() || !dictionary_packs() || !dictionary_breaks())
         return 1;
     puts("PASS: logical line-break opportunities, EGC restriction and independent shape safety");
     return 0;

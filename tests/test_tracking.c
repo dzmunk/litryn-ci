@@ -798,9 +798,9 @@ static bool provenance(void)
         size_t indexes[2] = {SIZE_MAX, SIZE_MAX};
         for (size_t k = 0; k < s.bv.opportunity_count; ++k)
         {
-            if (s.bv.opportunities[k].logical_boundary == 5)
+            if (litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, k).logical_boundary == 5)
                 indexes[0] = k;
-            if (s.bv.opportunities[k].logical_boundary == 9)
+            if (litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, k).logical_boundary == 9)
                 indexes[1] = k;
         }
         CHECK(indexes[0] != SIZE_MAX && indexes[1] != SIZE_MAX);

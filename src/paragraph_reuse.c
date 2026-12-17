@@ -2099,26 +2099,6 @@ static litryn_paragraph_splice splice_refusal(const litryn_optimizer_builder *b,
     return LITRYN_PARAGRAPH_SPLICE_TAKEN;
 }
 
-/* The first automatic hyphenation candidate of paragraph `pi` or later. */
-static size_t first_hyphen(const litryn_optimizer_builder *b, size_t pi)
-{
-    size_t lo = 0;
-    size_t hi = b->hyphens.candidate_count;
-    while (lo < hi)
-    {
-        const size_t mid = lo + (hi - lo) / 2;
-        if (b->hyphens.candidates[mid].paragraph < pi)
-        {
-            lo = mid + 1;
-        }
-        else
-        {
-            hi = mid;
-        }
-    }
-    return lo;
-}
-
 /* Paragraphs [first, end) restored from the last generation's [from, from + end - first) where
  * its records place them, and staged as its entries, keys and lines, as a build that keyed and
  * found each would. */
@@ -2178,16 +2158,11 @@ static litryn_result splice_range(litryn_optimizer_builder *b, size_t first, siz
     {
         TRY(litryn_vector_reserve(&out->tracking_lines, out->tracking_lines.length + lines));
     }
-    size_t automatic = first_hyphen(b, first);
+    size_t automatic = litryn_hyphenation_first_candidate(&b->hyphens, first);
     for (size_t pi = first; pi < end; ++pi)
     {
         b->hyphen_base = automatic;
-        b->hyphen_count = 0;
-        while (automatic + b->hyphen_count < b->hyphens.candidate_count &&
-               b->hyphens.candidates[automatic + b->hyphen_count].paragraph == pi)
-        {
-            ++b->hyphen_count;
-        }
+        b->hyphen_count = litryn_hyphenation_candidates_from(&b->hyphens, pi, automatic);
         automatic += b->hyphen_count;
         TRY(restore(b, pi, &es[pi - first], was, NULL));
         litryn_paragraph_optimizer_paragraph *loaded =
@@ -2222,7 +2197,7 @@ litryn_result litryn_optimizer_splice_begin(litryn_optimizer_builder *b, size_t 
      * build that ends before it is, or rewinds past it, placed every later paragraph itself. */
     b->splice = LITRYN_PARAGRAPH_SPLICE_PLACEMENT;
     *paragraph = p;
-    *automatic = first_hyphen(b, p);
+    *automatic = litryn_hyphenation_first_candidate(&b->hyphens, p);
     return LITRYN_OK;
 }
 

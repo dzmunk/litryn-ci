@@ -254,15 +254,25 @@ static litryn_result collect(builder *b, size_t paragraph, size_t *automatic_at)
     size_t base = p->first_opportunity;
     size_t end = base + p->opportunity_count;
     size_t scalar = b->text.paragraphs[paragraph].first_scalar;
-    while (base < end || (*automatic_at < b->hyphens.candidate_count &&
-                          b->hyphens.candidates[*automatic_at].paragraph == paragraph))
+    /* The paragraph's automatic candidates, from *automatic_at on. */
+    const litryn_hyphenation_paragraph *hp =
+        paragraph < b->hyphens.paragraph_count ? &b->hyphens.paragraphs[paragraph] : NULL;
+    const size_t hyphen_first = hp ? hp->first_candidate : 0;
+    const size_t hyphen_end = hp ? hyphen_first + hp->candidate_count : 0;
+    while (base < end || (*automatic_at >= hyphen_first && *automatic_at < hyphen_end))
     {
-        const litryn_hyphenation_candidate *a = *automatic_at < b->hyphens.candidate_count
-                                                    ? &b->hyphens.candidates[*automatic_at]
-                                                    : NULL;
-        bool automatic =
-            a && a->paragraph == paragraph &&
-            (base == end || a->logical_boundary < b->breaks.opportunities[base].logical_boundary);
+        litryn_hyphenation_candidate a_value = {0};
+        const litryn_hyphenation_candidate *a = NULL;
+        if (*automatic_at >= hyphen_first && *automatic_at < hyphen_end)
+        {
+            a_value = litryn_hyphenation_paragraph_candidate(hp, *automatic_at - hyphen_first);
+            a = &a_value;
+        }
+        bool automatic = a && a->paragraph == paragraph &&
+                         (base == end ||
+                          a->logical_boundary <
+                              litryn_linebreak_paragraph_opportunity(p, base - p->first_opportunity)
+                                  .logical_boundary);
         candidate c = {0};
         c.line.paragraph = paragraph;
         if (automatic)
@@ -276,13 +286,16 @@ static litryn_result collect(builder *b, size_t paragraph, size_t *automatic_at)
         }
         else
         {
-            if (base == end ||
-                (a && a->paragraph == paragraph &&
-                 a->logical_boundary == b->breaks.opportunities[base].logical_boundary))
+            if (base == end || (a && a->paragraph == paragraph &&
+                                a->logical_boundary == litryn_linebreak_paragraph_opportunity(
+                                                           p, base - p->first_opportunity)
+                                                           .logical_boundary))
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            const litryn_linebreak_opportunity *o = &b->breaks.opportunities[base];
+            const litryn_linebreak_opportunity o_value =
+                litryn_linebreak_paragraph_opportunity(p, base - p->first_opportunity);
+            const litryn_linebreak_opportunity *o = &o_value;
             c.line.source_index = base++;
             c.line.visible_end = o->separator_length ? o->separator_start : o->logical_boundary;
             c.line.consumed_boundary = o->logical_boundary;
@@ -1035,10 +1048,9 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
     if (note_phase)
     {
         pi = group = b->notes_from;
-        while (automatic < b->hyphens.candidate_count &&
-               b->hyphens.candidates[automatic].paragraph < pi)
+        if (automatic < litryn_hyphenation_first_candidate(&b->hyphens, pi))
         {
-            ++automatic;
+            automatic = litryn_hyphenation_first_candidate(&b->hyphens, pi);
         }
         b->cursor = (litryn_optimizer_cursor){.region = b->request->flow->region_count};
         TRY(litryn_optimizer_reuse_bodies(b, true));
@@ -1205,12 +1217,7 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
                              b->report.interactive.compact_prefix_safe_edges;
         observe(b, 0, pi);
         b->hyphen_base = automatic;
-        b->hyphen_count = 0;
-        while (automatic + b->hyphen_count < b->hyphens.candidate_count &&
-               b->hyphens.candidates[automatic + b->hyphen_count].paragraph == pi)
-        {
-            ++b->hyphen_count;
-        }
+        b->hyphen_count = litryn_hyphenation_candidates_from(&b->hyphens, pi, automatic);
         const bool kept_paragraph = litryn_optimizer_reuse_kept(b, pi);
         b->candidates_kept =
             kept_paragraph ? b->breaks.paragraphs[pi].opportunity_count + b->hyphen_count : 0;
@@ -2019,10 +2026,9 @@ static litryn_result first_fit_all(builder *b, size_t *ends)
     size_t automatic = 0;
     for (size_t pi = 0; pi < b->breaks.paragraph_count; ++pi)
     {
-        while (automatic < b->hyphens.candidate_count &&
-               b->hyphens.candidates[automatic].paragraph < pi)
+        if (automatic < litryn_hyphenation_first_candidate(&b->hyphens, pi))
         {
-            ++automatic;
+            automatic = litryn_hyphenation_first_candidate(&b->hyphens, pi);
         }
         if (ends[pi] != LITRYN_PARAGRAPH_FIRST_LINE_ASKED &&
             ends[pi] != LITRYN_PARAGRAPH_FIRST_LINE_HYPHENATED)
@@ -2167,10 +2173,9 @@ static litryn_result unbroken_all(builder *b, litryn_layout_unit *widths)
     size_t automatic = 0;
     for (size_t pi = 0; pi < b->breaks.paragraph_count; ++pi)
     {
-        while (automatic < b->hyphens.candidate_count &&
-               b->hyphens.candidates[automatic].paragraph < pi)
+        if (automatic < litryn_hyphenation_first_candidate(&b->hyphens, pi))
         {
-            ++automatic;
+            automatic = litryn_hyphenation_first_candidate(&b->hyphens, pi);
         }
         if (widths[pi] == 0)
         {

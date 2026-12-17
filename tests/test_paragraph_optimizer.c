@@ -1117,9 +1117,12 @@ static bool exhaustive(setup *s, const litryn_paragraph_optimizer_request *q,
         litryn_line_plan_line c = {0};
         if (hyphen < hv.candidate_count &&
             (base == s->bv.opportunity_count ||
-             hv.candidates[hyphen].logical_boundary < s->bv.opportunities[base].logical_boundary))
+             litryn_hyphenation_candidate_at(&hv, &(size_t){0}, hyphen).logical_boundary <
+                 litryn_linebreak_opportunity_at(&s->bv, &(size_t){0}, base).logical_boundary))
         {
-            const litryn_hyphenation_candidate *h = &hv.candidates[hyphen];
+            const litryn_hyphenation_candidate h_value =
+                litryn_hyphenation_candidate_at(&hv, &(size_t){0}, hyphen);
+            const litryn_hyphenation_candidate *h = &h_value;
             c.source = LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION;
             c.source_index = hyphen++;
             c.visible_end = c.consumed_boundary = h->logical_boundary;
@@ -1129,7 +1132,9 @@ static bool exhaustive(setup *s, const litryn_paragraph_optimizer_request *q,
         }
         else
         {
-            const litryn_linebreak_opportunity *o = &s->bv.opportunities[base];
+            const litryn_linebreak_opportunity o_value =
+                litryn_linebreak_opportunity_at(&s->bv, &(size_t){0}, base);
+            const litryn_linebreak_opportunity *o = &o_value;
             CHECK(!o->terminal || (!o->separator_length && !o->hard_break));
             c.source_index = base++;
             c.consumed_boundary = o->logical_boundary;
@@ -1829,15 +1834,33 @@ static uint64_t lower_snapshot(const setup *s, const litryn_hyphenation_result *
     litryn_hyphenation_view hv;
     if (litryn_hyphenation_get(h, &hv) != LITRYN_OK)
         return 0;
-    const void *arrays[] = {s->text.utf8, s->tv.runs, s->bv.opportunities, hv.spans, hv.candidates};
-    const size_t sizes[] = {s->text.utf8_length, s->tv.run_count * sizeof(*s->tv.runs),
-                            s->bv.opportunity_count * sizeof(*s->bv.opportunities),
-                            hv.span_count * sizeof(*hv.spans),
-                            hv.candidate_count * sizeof(*hv.candidates)};
-    for (size_t i = 0; i < 5; ++i)
+    const void *arrays[] = {s->text.utf8, s->tv.runs};
+    const size_t sizes[] = {s->text.utf8_length, s->tv.run_count * sizeof(*s->tv.runs)};
+    for (size_t i = 0; i < 2; ++i)
     {
         const unsigned char *bytes = arrays[i];
         for (size_t j = 0; j < sizes[i]; ++j)
+            value = hash_value(value, bytes[j]);
+    }
+    /* Each paragraph's spans and candidates, in its chunk. */
+    for (size_t i = 0; i < hv.paragraph_count; ++i)
+    {
+        const litryn_hyphenation_paragraph *p = &hv.paragraphs[i];
+        if (!p->chunk)
+            continue;
+        const unsigned char *bytes = (const unsigned char *)p->chunk->spans;
+        for (size_t j = 0; j < p->span_count * sizeof(*p->chunk->spans); ++j)
+            value = hash_value(value, bytes[j]);
+        bytes = (const unsigned char *)p->chunk->candidates;
+        for (size_t j = 0; j < p->candidate_count * sizeof(*p->chunk->candidates); ++j)
+            value = hash_value(value, bytes[j]);
+    }
+    /* Each paragraph's line-break opportunities, in its chunk. */
+    for (size_t i = 0; i < s->bv.paragraph_count; ++i)
+    {
+        const litryn_linebreak_paragraph *p = &s->bv.paragraphs[i];
+        const unsigned char *bytes = (const unsigned char *)p->chunk->records;
+        for (size_t j = 0; j < p->opportunity_count * sizeof(*p->chunk->records); ++j)
             value = hash_value(value, bytes[j]);
     }
     /* Each paragraph's scalars, graphemes and clusters, in its piece. */
@@ -5306,8 +5329,10 @@ static bool first_line_breaks(unsigned variant)
                 for (size_t o = bp->first_opportunity;
                      o < bp->first_opportunity + bp->opportunity_count; ++o)
                 {
-                    boundaries[count++] = s.bv.opportunities[o].logical_boundary;
-                    if (s.bv.opportunities[o].kind == LITRYN_LINEBREAK_MANDATORY)
+                    boundaries[count++] =
+                        litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, o).logical_boundary;
+                    if (litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, o).kind ==
+                        LITRYN_LINEBREAK_MANDATORY)
                         break;
                 }
                 size_t expected = SIZE_MAX, last_fit = SIZE_MAX;
@@ -5355,13 +5380,17 @@ static bool first_line_breaks(unsigned variant)
                 for (size_t o = bp->first_opportunity;
                      o < bp->first_opportunity + bp->opportunity_count; ++o)
                 {
-                    boundaries[count++] = s.bv.opportunities[o].logical_boundary;
-                    if (s.bv.opportunities[o].kind == LITRYN_LINEBREAK_MANDATORY)
+                    boundaries[count++] =
+                        litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, o).logical_boundary;
+                    if (litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, o).kind ==
+                        LITRYN_LINEBREAK_MANDATORY)
                         break;
                 }
                 for (size_t c = 0; c < hv.candidate_count; ++c)
                 {
-                    const litryn_hyphenation_candidate *hc = &hv.candidates[c];
+                    const litryn_hyphenation_candidate hc_value =
+                        litryn_hyphenation_candidate_at(&hv, &(size_t){0}, c);
+                    const litryn_hyphenation_candidate *hc = &hc_value;
                     if (hc->paragraph != pi || hc->logical_boundary >= boundaries[count - 1])
                         continue;
                     size_t at = count++;

@@ -123,14 +123,20 @@ static size_t run_lower(const builder *b, size_t byte)
     return lo;
 }
 
-static size_t opportunity_lower(const builder *b, const litryn_linebreak_paragraph *p, size_t byte)
+/* Opportunity `i` of the analysis, one of paragraph `p`'s. */
+static litryn_linebreak_opportunity opportunity(const litryn_linebreak_paragraph *p, size_t i)
+{
+    return litryn_linebreak_paragraph_opportunity(p, i - p->first_opportunity);
+}
+
+static size_t opportunity_lower(const litryn_linebreak_paragraph *p, size_t byte)
 {
     size_t lo = p->first_opportunity;
     size_t hi = lo + p->opportunity_count;
     while (lo < hi)
     {
         size_t m = lo + (hi - lo) / 2;
-        if (b->breaks.opportunities[m].logical_boundary < byte)
+        if (opportunity(p, m).logical_boundary < byte)
         {
             lo = m + 1;
         }
@@ -191,9 +197,9 @@ static litryn_result admission(builder *b)
     {
         return refuse(b, LITRYN_LINE_DISCRETIONARY_INVALID_BOUNDARY);
     }
-    size_t oi = opportunity_lower(b, p, h->boundary);
+    size_t oi = opportunity_lower(p, h->boundary);
     size_t end = p->first_opportunity + p->opportunity_count;
-    if (!b->automatic && (oi == end || b->breaks.opportunities[oi].logical_boundary != h->boundary))
+    if (!b->automatic && (oi == end || opportunity(p, oi).logical_boundary != h->boundary))
     {
         return refuse(b, LITRYN_LINE_DISCRETIONARY_INVALID_BOUNDARY);
     }
@@ -214,21 +220,19 @@ static litryn_result admission(builder *b)
     {
         return refuse(b, LITRYN_LINE_DISCRETIONARY_INVALID_BOUNDARY);
     }
-    size_t start = opportunity_lower(b, p, h->line_start);
+    size_t start = opportunity_lower(p, h->line_start);
     if (h->line_start != p->logical_start && !b->request->has_left_splice_floor &&
-        (start == end || b->breaks.opportunities[start].logical_boundary != h->line_start ||
-         (b->breaks.opportunities[start].safety != LITRYN_LINEBREAK_SHAPE_SAFE &&
+        (start == end || opportunity(p, start).logical_boundary != h->line_start ||
+         (opportunity(p, start).safety != LITRYN_LINEBREAK_SHAPE_SAFE &&
           !b->request->has_left_splice_floor)))
     {
         return refuse(b, LITRYN_LINE_DISCRETIONARY_INVALID_BOUNDARY);
     }
     /* No mandatory break after the line's start and before the boundary: the last one before
      * the boundary, if any, is the latest, and boundaries rise. */
-    const size_t through =
-        oi > p->first_opportunity ? b->breaks.opportunities[oi - 1].mandatory_through : 0;
+    const size_t through = oi > p->first_opportunity ? opportunity(p, oi - 1).mandatory_through : 0;
     if (through && p->first_opportunity + through - 1 >= start &&
-        b->breaks.opportunities[p->first_opportunity + through - 1].logical_boundary >
-            h->line_start)
+        opportunity(p, p->first_opportunity + through - 1).logical_boundary > h->line_start)
     {
         return refuse(b, LITRYN_LINE_DISCRETIONARY_INVALID_BOUNDARY);
     }
@@ -298,10 +302,10 @@ static litryn_result admission(builder *b)
          * starts never fall from one opportunity to the next). */
         const size_t from = oi + (b->automatic ? 0U : 1U);
         const size_t separator =
-            from < end ? p->first_opportunity + b->breaks.opportunities[from].separator_from : end;
-        if (separator < end && b->breaks.opportunities[separator].separator_start < b->ceiling)
+            from < end ? p->first_opportunity + opportunity(p, from).separator_from : end;
+        if (separator < end && opportunity(p, separator).separator_start < b->ceiling)
         {
-            b->ceiling = b->breaks.opportunities[separator].separator_start;
+            b->ceiling = opportunity(p, separator).separator_start;
             b->ceiling_edge = true;
         }
     }

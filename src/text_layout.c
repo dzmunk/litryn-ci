@@ -6082,22 +6082,32 @@ shaping:
             bool open = false, unloaded = false;
             size_t run_start = 0;
             size_t run_end = 0;
+            size_t found_at = 0;
+            size_t last_paragraph = SIZE_MAX; /* The span before's. */
             for (size_t i = 0; i <= found.span_count; ++i)
             {
-                const litryn_hyphenation_span *span = i < found.span_count ? &found.spans[i] : NULL;
+                litryn_hyphenation_span span_value = {0};
+                const litryn_hyphenation_span *span = NULL;
+                if (i < found.span_count)
+                {
+                    span_value = litryn_hyphenation_span_at(&found, &found_at, i);
+                    span = &span_value;
+                }
                 bool missing = false;
 #ifdef LITRYN_TEXT_LIANG
                 if (span && !span->available && q->hyphenation)
                 {
                     const char *language = NULL;
-                    RUN(litryn_typography_get_text(items.typography, span->language, &language));
+                    litryn_typography_text text = {0};
+                    RUN(litryn_hyphenation_span_language(&found, span, &text));
+                    RUN(litryn_typography_get_text(items.typography, text, &language));
                     missing = litryn_hyphenation_liang_registry_state(q->hyphenation, language,
-                                                                      span->language.length) ==
+                                                                      text.length) ==
                               LITRYN_HYPHENATION_LIANG_UNAVAILABLE;
                 }
 #endif
                 const bool joins = span && !span->available && open && missing == unloaded &&
-                                   span->paragraph == found.spans[i - 1].paragraph;
+                                   span->paragraph == last_paragraph;
                 if (open && !joins)
                 {
                     size_t *const count =
@@ -6109,6 +6119,7 @@ shaping:
                     }
                     open = false;
                 }
+                last_paragraph = span ? span->paragraph : SIZE_MAX;
                 if (!span || span->available)
                 {
                     continue;

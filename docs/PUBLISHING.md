@@ -1353,9 +1353,19 @@ the paragraph-local edit again.
   built composition keeps no copy of the clusters and glyphs it took from shaping: a run whose
   records equal what its shaping records make of them (checked when it is built) reads them there,
   holding their chunk, and only the other runs keep their own. A paragraph is equal when its signature (its chunk's bytes and records, its place,
-  its contexts by value and its plan inputs) is. Stores end when fonts change. Line-break and
+  its contexts by value and its plan inputs) is. The signature of a paragraph whose text chunk is
+  keepable holds that chunk in place of its bytes and records, so a letter neither copies nor
+  compares them for a paragraph whose chunk the last itemization's is: one chunk at one place is
+  equal, and another chunk's part is signed from its records when compared. Its contexts, objects
+  and plan inputs are signed again each time, since the typography pool they come from is rebuilt
+  by every realization. Kept paragraphs' paragraph and run records are copied and renumbered, each
+  run's key read again from the new pool. Stores end when fonts change. Line-break and
   hyphenation analyses of kept paragraphs follow the patch, each recording the shaping generation it
-  was made from, so one left by a failed layout is never kept from.
+  was made from, so one left by a failed layout is never kept from. A paragraph's line-break
+  opportunities are an immutable reference-counted chunk relative to the paragraph's start; a later
+  analysis holds a kept paragraph's chunk and writes only its descriptor (its logical start and the
+  number of its first opportunity), so a letter copies no other paragraph's opportunities. Hyphenation
+  spans and candidates are held the same way, a paragraph's chunk with its key.
 - **Plans and composition.** Each stored paragraph has a stable identity, numbered in its store's own
   range. Paragraphs the shaping kept take their key and candidates from the stored entry, and when
   the key and placement equal the entry's the plan is restored without hashing. The store's retained

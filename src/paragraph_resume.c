@@ -425,29 +425,38 @@ static void clusters_differ(const litryn_optimizer_resume *r, const litryn_types
 }
 
 /* An opportunity's forced separator, which its admission reads: the boundary of the first
- * opportunity at or after it holding one (SIZE_MAX none). */
+ * opportunity at or after it holding one (SIZE_MAX none), of the kept ones and of the paragraph's
+ * now. */
 static size_t separator(const litryn_linebreak_opportunity *all, size_t count, size_t i)
 {
     const size_t from = all[i].separator_from;
     return from < count ? all[from].logical_boundary : SIZE_MAX;
 }
 
-static void opportunities_differ(const litryn_optimizer_resume *r, const litryn_linebreak_view *v,
+static size_t separator_now(const litryn_linebreak_paragraph *lp, size_t i)
+{
+    const size_t from = litryn_linebreak_paragraph_opportunity(lp, i).separator_from;
+    return from < lp->opportunity_count
+               ? litryn_linebreak_paragraph_opportunity(lp, from).logical_boundary
+               : SIZE_MAX;
+}
+
+static void opportunities_differ(const litryn_optimizer_resume *r,
                                  const litryn_linebreak_paragraph *lp, size_t *at)
 {
     const litryn_linebreak_opportunity *was = r->opportunities.data;
-    const litryn_linebreak_opportunity *now = v->opportunities + lp->first_opportunity;
     const size_t n = minimum(r->opportunities.length, lp->opportunity_count);
     for (size_t i = 0; i < n; ++i)
     {
         const litryn_linebreak_opportunity *x = &was[i];
-        const litryn_linebreak_opportunity *y = &now[i];
+        const litryn_linebreak_opportunity y_value = litryn_linebreak_paragraph_opportunity(lp, i);
+        const litryn_linebreak_opportunity *y = &y_value;
         if (x->paragraph != y->paragraph || x->logical_boundary != y->logical_boundary ||
             x->kind != y->kind || x->safety != y->safety || x->uax_mandatory != y->uax_mandatory ||
             x->separator_start != y->separator_start ||
             x->separator_length != y->separator_length || x->hard_break != y->hard_break ||
             x->terminal != y->terminal || x->mandatory_through != y->mandatory_through ||
-            separator(was, r->opportunities.length, i) != separator(now, lp->opportunity_count, i))
+            separator(was, r->opportunities.length, i) != separator_now(lp, i))
         {
             *at = minimum(*at, minimum(x->logical_boundary, y->logical_boundary));
         }
@@ -458,8 +467,15 @@ static void opportunities_differ(const litryn_optimizer_resume *r, const litryn_
     }
     for (size_t i = n; i < lp->opportunity_count; ++i)
     {
-        *at = minimum(*at, now[i].logical_boundary);
+        *at = minimum(*at, litryn_linebreak_paragraph_opportunity(lp, i).logical_boundary);
     }
+}
+
+/* The paragraph's automatic candidate k (below b->hyphen_count), as the discovery numbers it. */
+static litryn_hyphenation_candidate hyphen(const builder *b, size_t k)
+{
+    size_t at = 0;
+    return litryn_hyphenation_candidate_at(&b->hyphens, &at, b->hyphen_base + k);
 }
 
 /* A hyphenation point as its edges read it: where it breaks, not how far its word runs (an edge
@@ -468,12 +484,12 @@ static void opportunities_differ(const litryn_optimizer_resume *r, const litryn_
 static void hyphens_differ(const litryn_optimizer_resume *r, const builder *b, size_t *at)
 {
     const litryn_hyphenation_candidate *was = r->hyphens.data;
-    const litryn_hyphenation_candidate *now = b->hyphens.candidates + b->hyphen_base;
     const size_t n = minimum(r->hyphens.length, b->hyphen_count);
     for (size_t i = 0; i < n; ++i)
     {
         const litryn_hyphenation_candidate *x = &was[i];
-        const litryn_hyphenation_candidate *y = &now[i];
+        const litryn_hyphenation_candidate y_value = hyphen(b, i);
+        const litryn_hyphenation_candidate *y = &y_value;
         if (x->paragraph != y->paragraph || x->span != y->span ||
             x->logical_boundary != y->logical_boundary)
         {
@@ -486,7 +502,7 @@ static void hyphens_differ(const litryn_optimizer_resume *r, const builder *b, s
     }
     for (size_t i = n; i < b->hyphen_count; ++i)
     {
-        *at = minimum(*at, now[i].logical_boundary);
+        *at = minimum(*at, hyphen(b, i).logical_boundary);
     }
 }
 
@@ -733,19 +749,20 @@ static void clusters_tail(const litryn_optimizer_resume *r, const litryn_typeset
     }
 }
 
-static void opportunities_tail(const litryn_optimizer_resume *r, const litryn_linebreak_view *v,
+static void opportunities_tail(const litryn_optimizer_resume *r,
                                const litryn_linebreak_paragraph *lp, const tail_shift *d,
                                size_t *last)
 {
     const litryn_linebreak_opportunity *was = r->opportunities.data;
-    const litryn_linebreak_opportunity *now = v->opportunities + lp->first_opportunity;
     const size_t a = r->opportunities.length;
     const size_t z = lp->opportunity_count;
     const size_t n = minimum(a, z);
     for (size_t i = 1; i <= n; ++i)
     {
         const litryn_linebreak_opportunity *x = &was[a - i];
-        const litryn_linebreak_opportunity *y = &now[z - i];
+        const litryn_linebreak_opportunity y_value =
+            litryn_linebreak_paragraph_opportunity(lp, z - i);
+        const litryn_linebreak_opportunity *y = &y_value;
         if (x->paragraph != y->paragraph || y->logical_boundary != x->logical_boundary + d->bytes ||
             x->kind != y->kind || x->safety != y->safety || x->uax_mandatory != y->uax_mandatory ||
             (x->separator_length && y->separator_start != x->separator_start + d->bytes) ||
@@ -762,7 +779,8 @@ static void opportunities_tail(const litryn_optimizer_resume *r, const litryn_li
     if (a != z)
     {
         const size_t end =
-            a < z ? now[z - n - 1].logical_boundary : was[a - n - 1].logical_boundary;
+            a < z ? litryn_linebreak_paragraph_opportunity(lp, z - n - 1).logical_boundary
+                  : was[a - n - 1].logical_boundary;
         later(last, a < z ? end : 0, a < z ? 0 : end, d->bytes);
     }
 }
@@ -771,15 +789,15 @@ static void hyphens_tail(const litryn_optimizer_resume *r, const builder *b, con
                          size_t *last)
 {
     const litryn_hyphenation_candidate *was = r->hyphens.data;
-    const litryn_hyphenation_candidate *now = b->hyphens.candidates + b->hyphen_base;
     const size_t a = r->hyphens.length;
     const size_t z = b->hyphen_count;
     const size_t n = minimum(a, z);
-    const size_t span = n ? now[z - 1].span - was[a - 1].span : 0;
+    const size_t span = n ? hyphen(b, z - 1).span - was[a - 1].span : 0;
     for (size_t i = 1; i <= n; ++i)
     {
         const litryn_hyphenation_candidate *x = &was[a - i];
-        const litryn_hyphenation_candidate *y = &now[z - i];
+        const litryn_hyphenation_candidate y_value = hyphen(b, z - i);
+        const litryn_hyphenation_candidate *y = &y_value;
         if (x->paragraph != y->paragraph || y->span != x->span + span ||
             y->logical_boundary != x->logical_boundary + d->bytes)
         {
@@ -789,7 +807,8 @@ static void hyphens_tail(const litryn_optimizer_resume *r, const builder *b, con
     }
     if (a != z)
     {
-        const litryn_hyphenation_candidate *e = a < z ? &now[z - n - 1] : &was[a - n - 1];
+        const litryn_hyphenation_candidate e_value = a < z ? hyphen(b, z - n - 1) : was[a - n - 1];
+        const litryn_hyphenation_candidate *e = &e_value;
         later(last, a < z ? e->logical_boundary : 0, a < z ? 0 : e->logical_boundary, d->bytes);
     }
 }
@@ -878,7 +897,7 @@ static void tail(builder *b, const litryn_optimizer_resume *r, size_t last,
     graphemes_tail(r, &b->text, p, &d, &at);
     runs_tail(r, &b->text, p, &d, &at);
     clusters_tail(r, &b->text, p, &d, &at);
-    opportunities_tail(r, &b->breaks, lp, &d, &at);
+    opportunities_tail(r, lp, &d, &at);
     hyphens_tail(r, b, &d, &at);
     /* On from the last difference by the context a patch's shaping is given. */
     size_t s = 0;
@@ -945,7 +964,7 @@ litryn_result litryn_optimizer_resume_find(builder *b, size_t last, size_t start
     graphemes_differ(r, &b->text, p, &at);
     runs_differ(r, &b->text, p, &at);
     clusters_differ(r, &b->text, p, &at);
-    opportunities_differ(r, &b->breaks, &b->breaks.paragraphs[pi], &at);
+    opportunities_differ(r, &b->breaks.paragraphs[pi], &at);
     hyphens_differ(r, b, &at);
     /* Back from the first difference by the context a patch's shaping is given. */
     size_t s = 0;
@@ -1068,11 +1087,21 @@ static litryn_result keep(builder *b, size_t last, litryn_optimizer_resumption *
     }
     TRY(copy_shaped(&r->glyphs, a, &b->text, LITRYN_TYPESETTING_GLYPHS, glyph_first, glyph_count));
     TRY(copy(&r->opportunities, a, sizeof(litryn_linebreak_opportunity),
-             _Alignof(litryn_linebreak_opportunity),
-             b->breaks.opportunities + lp->first_opportunity, lp->opportunity_count));
+             _Alignof(litryn_linebreak_opportunity), NULL, 0));
+    TRY(litryn_vector_reserve_exact(&r->opportunities, lp->opportunity_count));
+    for (size_t i = 0; i < lp->opportunity_count; ++i)
+    {
+        const litryn_linebreak_opportunity o = litryn_linebreak_paragraph_opportunity(lp, i);
+        TRY(litryn_vector_append(&r->opportunities, &o, 1)); /* Reserved: cannot fail. */
+    }
     TRY(copy(&r->hyphens, a, sizeof(litryn_hyphenation_candidate),
-             _Alignof(litryn_hyphenation_candidate), b->hyphens.candidates + b->hyphen_base,
-             b->hyphen_count));
+             _Alignof(litryn_hyphenation_candidate), NULL, 0));
+    TRY(litryn_vector_reserve_exact(&r->hyphens, b->hyphen_count));
+    for (size_t i = 0; i < b->hyphen_count; ++i)
+    {
+        const litryn_hyphenation_candidate h = hyphen(b, i);
+        TRY(litryn_vector_append(&r->hyphens, &h, 1)); /* Reserved: cannot fail. */
+    }
     TRY(litryn_vector_init(&r->candidates, a, sizeof(kept_candidate), _Alignof(kept_candidate)));
     TRY(litryn_vector_reserve_exact(&r->candidates, last + 1));
     /* What a resumed search took from its kept one, which read the same (moved, after the edit):

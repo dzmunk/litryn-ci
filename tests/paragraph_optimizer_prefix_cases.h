@@ -379,8 +379,10 @@ static bool prefix_queries(litryn_font_expansion_policy_fn expansion, void *expa
     size_t oi = s.bv.opportunity_count - 1;
     litryn_optimizer_candidate safe = {
         .line = {.source_index = oi,
-                 .visible_end = s.bv.opportunities[oi].logical_boundary,
-                 .consumed_boundary = s.bv.opportunities[oi].logical_boundary,
+                 .visible_end =
+                     litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, oi).logical_boundary,
+                 .consumed_boundary =
+                     litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, oi).logical_boundary,
                  .end = LITRYN_LINEFLOW_PARAGRAPH_END},
         .terminal = true};
     if (expansion)
@@ -525,7 +527,8 @@ static bool prefix_unsafe_origin(void)
     {
         CHECK(litryn_optimizer_fast_paragraph(&b, paragraph) == LITRYN_OK);
     }
-    CHECK(s.bv.opportunities[0].safety == LITRYN_LINEBREAK_REQUIRES_RESHAPE);
+    CHECK(litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, 0).safety ==
+          LITRYN_LINEBREAK_REQUIRES_RESHAPE);
     litryn_line_plan_line line = {.source_index = 0,
                                   .visible_end = 3,
                                   .consumed_boundary = 3,

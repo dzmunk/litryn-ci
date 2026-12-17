@@ -76,14 +76,20 @@ static bool egc_boundary(const builder *b, size_t byte)
     return g->logical_start == byte;
 }
 
-static size_t opportunity_lower(const builder *b, const litryn_linebreak_paragraph *p, size_t byte)
+/* Opportunity `i` of the analysis, one of paragraph `p`'s. */
+static litryn_linebreak_opportunity opportunity(const litryn_linebreak_paragraph *p, size_t i)
+{
+    return litryn_linebreak_paragraph_opportunity(p, i - p->first_opportunity);
+}
+
+static size_t opportunity_lower(const litryn_linebreak_paragraph *p, size_t byte)
 {
     size_t low = p->first_opportunity;
     size_t high = low + p->opportunity_count;
     while (low < high)
     {
         size_t mid = low + (high - low) / 2;
-        if (b->breaks.opportunities[mid].logical_boundary < byte)
+        if (opportunity(p, mid).logical_boundary < byte)
         {
             low = mid + 1;
         }
@@ -175,27 +181,27 @@ static litryn_result validate(builder *b, size_t *left, size_t *right)
     {
         return refuse(b, LITRYN_LINE_RECONSTRUCT_INVALID_BOUNDARY, h->boundary, 0);
     }
-    size_t oi = opportunity_lower(b, p, h->boundary);
+    size_t oi = opportunity_lower(p, h->boundary);
     if (oi == p->first_opportunity + p->opportunity_count ||
-        b->breaks.opportunities[oi].logical_boundary != h->boundary)
+        opportunity(p, oi).logical_boundary != h->boundary)
     {
         return refuse(b, LITRYN_LINE_RECONSTRUCT_INVALID_BOUNDARY, h->boundary, 0);
     }
-    size_t first_op = opportunity_lower(b, p, h->line_start);
+    size_t first_op = opportunity_lower(p, h->line_start);
     for (size_t i = first_op; i < oi; ++i)
     {
-        if (b->breaks.opportunities[i].logical_boundary > h->line_start &&
-            b->breaks.opportunities[i].kind == LITRYN_LINEBREAK_MANDATORY)
+        if (opportunity(p, i).logical_boundary > h->line_start &&
+            opportunity(p, i).kind == LITRYN_LINEBREAK_MANDATORY)
         {
             return refuse(b, LITRYN_LINE_RECONSTRUCT_INVALID_BOUNDARY, h->line_start, 0);
         }
     }
     if (h->line_start != p->logical_start && !b->request->has_left_splice_floor)
     {
-        size_t si = opportunity_lower(b, p, h->line_start);
+        size_t si = opportunity_lower(p, h->line_start);
         if (si == p->first_opportunity + p->opportunity_count ||
-            b->breaks.opportunities[si].logical_boundary != h->line_start ||
-            (b->breaks.opportunities[si].safety != LITRYN_LINEBREAK_SHAPE_SAFE &&
+            opportunity(p, si).logical_boundary != h->line_start ||
+            (opportunity(p, si).safety != LITRYN_LINEBREAK_SHAPE_SAFE &&
              !b->request->has_left_splice_floor))
         {
             return refuse(b, LITRYN_LINE_RECONSTRUCT_INVALID_BOUNDARY, h->line_start, 0);
@@ -209,8 +215,8 @@ static litryn_result validate(builder *b, size_t *left, size_t *right)
         return refuse(b, LITRYN_LINE_RECONSTRUCT_DISCRETIONARY_TEXT_REQUIRED, h->boundary, 0);
     }
     if (shy || h->reason != LITRYN_LINEFLOW_UNSAFE_SHAPING ||
-        b->breaks.opportunities[oi].safety != LITRYN_LINEBREAK_REQUIRES_RESHAPE ||
-        b->breaks.opportunities[oi].separator_length != 0)
+        opportunity(p, oi).safety != LITRYN_LINEBREAK_REQUIRES_RESHAPE ||
+        opportunity(p, oi).separator_length != 0)
     {
         return refuse(b, LITRYN_LINE_RECONSTRUCT_INVALID_BOUNDARY, h->boundary, 0);
     }

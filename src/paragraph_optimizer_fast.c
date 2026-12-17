@@ -397,14 +397,22 @@ static size_t scalar_at(const builder *b, size_t logical)
     return lo;
 }
 
-static size_t opportunity_after(const builder *b, size_t logical)
+/* The first opportunity whose boundary is past `logical`: in the first paragraph whose last one is
+ * past it, *at left at that paragraph. */
+static size_t opportunity_after(const builder *b, size_t logical, size_t *at)
 {
+    const litryn_linebreak_paragraph *ps = b->breaks.paragraphs;
     size_t lo = 0;
-    size_t hi = b->breaks.opportunity_count;
+    size_t hi = b->breaks.paragraph_count;
     while (lo < hi)
     {
         const size_t mid = lo + (hi - lo) / 2;
-        if (b->breaks.opportunities[mid].logical_boundary <= logical)
+        const size_t end =
+            ps[mid].opportunity_count
+                ? litryn_linebreak_paragraph_opportunity(&ps[mid], ps[mid].opportunity_count - 1)
+                      .logical_boundary
+                : ps[mid].logical_start;
+        if (end <= logical)
         {
             lo = mid + 1;
         }
@@ -413,7 +421,27 @@ static size_t opportunity_after(const builder *b, size_t logical)
             hi = mid;
         }
     }
-    return lo;
+    *at = lo;
+    if (lo == b->breaks.paragraph_count)
+    {
+        return b->breaks.opportunity_count;
+    }
+    const litryn_linebreak_paragraph *p = &ps[lo];
+    size_t first = 0;
+    size_t last = p->opportunity_count;
+    while (first < last)
+    {
+        const size_t mid = first + (last - first) / 2;
+        if (litryn_linebreak_paragraph_opportunity(p, mid).logical_boundary <= logical)
+        {
+            first = mid + 1;
+        }
+        else
+        {
+            last = mid;
+        }
+    }
+    return p->first_opportunity + first;
 }
 
 static bool tracking_indexed(const builder *b)
@@ -438,9 +466,10 @@ static bool paragraph_tracking_indexed(const builder *b, size_t paragraph)
         return false;
     }
     const litryn_linebreak_paragraph *p = &b->breaks.paragraphs[paragraph];
-    for (size_t o = p->first_opportunity; o < p->first_opportunity + p->opportunity_count; ++o)
+    for (size_t o = 0; o < p->opportunity_count; ++o)
     {
-        if (b->breaks.opportunities[o].safety == LITRYN_LINEBREAK_REQUIRES_RESHAPE)
+        if (litryn_linebreak_paragraph_opportunity(p, o).safety ==
+            LITRYN_LINEBREAK_REQUIRES_RESHAPE)
         {
             return true;
         }
@@ -536,8 +565,9 @@ static litryn_result tracking_index(builder *b, size_t paragraph, size_t first, 
     size_t bad = 0;
     size_t uncertified = 0;
     size_t negative_glyphs = 0;
-    size_t opportunity =
-        opportunity_after(b, litryn_typesetting_cluster_at(&b->text, first).logical_start);
+    size_t opportunity_paragraph = 0;
+    size_t opportunity = opportunity_after(
+        b, litryn_typesetting_cluster_at(&b->text, first).logical_start, &opportunity_paragraph);
     tracking_total stretch = {0};
     tracking_total shrink = {0};
     tracking_point *points = NULL;
@@ -551,10 +581,15 @@ static litryn_result tracking_index(builder *b, size_t paragraph, size_t first, 
         const litryn_typesetting_run *r = &b->text.runs[c->run];
         unsigned char base = b->text.paragraphs[r->paragraph].base_level;
         bool barrier = false;
-        while (opportunity < b->breaks.opportunity_count &&
-               b->breaks.opportunities[opportunity].logical_boundary <= c->logical_start)
+        while (opportunity < b->breaks.opportunity_count)
         {
-            barrier |= b->breaks.opportunities[opportunity].kind == LITRYN_LINEBREAK_MANDATORY;
+            const litryn_linebreak_opportunity o =
+                litryn_linebreak_opportunity_at(&b->breaks, &opportunity_paragraph, opportunity);
+            if (o.logical_boundary > c->logical_start)
+            {
+                break;
+            }
+            barrier |= o.kind == LITRYN_LINEBREAK_MANDATORY;
             ++opportunity;
         }
         while (scalar < b->text.scalar_count &&
@@ -1745,8 +1780,9 @@ static litryn_result space_index(builder *b, size_t first, size_t end)
     size_t scalar = scalar_at(b, litryn_typesetting_cluster_at(&b->text, first).logical_start);
     size_t previous_paragraph = SIZE_MAX;
     size_t bad = 0;
-    size_t opportunity =
-        opportunity_after(b, litryn_typesetting_cluster_at(&b->text, first).logical_start);
+    size_t opportunity_paragraph = 0;
+    size_t opportunity = opportunity_after(
+        b, litryn_typesetting_cluster_at(&b->text, first).logical_start, &opportunity_paragraph);
     int64_t stretch = 0;
     int64_t shrink = 0;
     size_t unsuppressed = 0;
@@ -1768,10 +1804,15 @@ static litryn_result space_index(builder *b, size_t first, size_t end)
         const litryn_typesetting_cluster *c = &c_value;
         const litryn_typesetting_run *r = &b->text.runs[c->run];
         bool barrier = r->paragraph != previous_paragraph;
-        while (opportunity < b->breaks.opportunity_count &&
-               b->breaks.opportunities[opportunity].logical_boundary <= c->logical_start)
+        while (opportunity < b->breaks.opportunity_count)
         {
-            barrier |= b->breaks.opportunities[opportunity].kind == LITRYN_LINEBREAK_MANDATORY;
+            const litryn_linebreak_opportunity o =
+                litryn_linebreak_opportunity_at(&b->breaks, &opportunity_paragraph, opportunity);
+            if (o.logical_boundary > c->logical_start)
+            {
+                break;
+            }
+            barrier |= o.kind == LITRYN_LINEBREAK_MANDATORY;
             ++opportunity;
         }
         if (barrier)
@@ -2286,7 +2327,8 @@ litryn_result litryn_optimizer_fast_facts(builder *b, const candidate *c, size_t
     {
         return LITRYN_OK;
     }
-    const litryn_linebreak_opportunity *o = &b->breaks.opportunities[c->line.source_index];
+    const litryn_linebreak_opportunity o_value = litryn_optimizer_opportunity(b, c);
+    const litryn_linebreak_opportunity *o = &o_value;
     if (o->safety != LITRYN_LINEBREAK_SHAPE_SAFE || (c->terminal && o->separator_length))
     {
         return LITRYN_OK;
@@ -2401,7 +2443,7 @@ static litryn_result prepared_facts(builder *b, candidate *c, size_t start, size
 {
     bool reconstructed =
         !c->authored && c->line.source == LITRYN_LINE_PLAN_BASE_OPPORTUNITY &&
-        b->breaks.opportunities[c->line.source_index].safety == LITRYN_LINEBREAK_REQUIRES_RESHAPE &&
+        litryn_optimizer_opportunity(b, c).safety == LITRYN_LINEBREAK_REQUIRES_RESHAPE &&
         b->options.reconstructed_spacing_intrinsic;
     if ((!reconstructed &&
          (!b->options.discretionary_intrinsic ||
@@ -2505,7 +2547,7 @@ litryn_result litryn_optimizer_prefix_facts(builder *b, candidate *c, size_t sta
 {
     if (!prefix || (b->request->fitting && c->terminal &&
                     c->line.source == LITRYN_LINE_PLAN_BASE_OPPORTUNITY &&
-                    b->breaks.opportunities[c->line.source_index].separator_length))
+                    litryn_optimizer_opportunity(b, c).separator_length))
     {
         return LITRYN_OK;
     }
@@ -2555,7 +2597,7 @@ litryn_result litryn_optimizer_prefix_facts(builder *b, candidate *c, size_t sta
     bool discretionary = c->authored || c->line.source == LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION;
     bool reconstructed =
         !discretionary &&
-        b->breaks.opportunities[c->line.source_index].safety == LITRYN_LINEBREAK_REQUIRES_RESHAPE &&
+        litryn_optimizer_opportunity(b, c).safety == LITRYN_LINEBREAK_REQUIRES_RESHAPE &&
         b->options.reconstructed_spacing_intrinsic;
     size_t middle_end = c->line.visible_end;
     litryn_layout_unit left = 0;
@@ -2571,6 +2613,7 @@ litryn_result litryn_optimizer_prefix_facts(builder *b, candidate *c, size_t sta
     litryn_layout_unit patch_stretch = 0;
     litryn_layout_unit patch_shrink = 0;
     evaluated result = {.compact_prefix = true};
+    litryn_linebreak_opportunity ordinary_value = {0};
     const litryn_linebreak_opportunity *ordinary = NULL;
     if (discretionary || reconstructed)
     {
@@ -2648,7 +2691,8 @@ litryn_result litryn_optimizer_prefix_facts(builder *b, candidate *c, size_t sta
     }
     else
     {
-        ordinary = &b->breaks.opportunities[c->line.source_index];
+        ordinary_value = litryn_optimizer_opportunity(b, c);
+        ordinary = &ordinary_value;
         if (ordinary->safety != LITRYN_LINEBREAK_SHAPE_SAFE)
         {
             return LITRYN_OK;
@@ -3079,7 +3123,7 @@ static litryn_result retirement_midpoint(builder *b, const candidate *c, const e
     if (c->mandatory || c->authored || c->line.source != LITRYN_LINE_PLAN_BASE_OPPORTUNITY ||
         c->line.end != LITRYN_LINEFLOW_SOFT_WRAP || !edge->fast || edge->prepared ||
         edge->count != 1 ||
-        b->breaks.opportunities[c->line.source_index].safety != LITRYN_LINEBREAK_SHAPE_SAFE)
+        litryn_optimizer_opportunity(b, c).safety != LITRYN_LINEBREAK_SHAPE_SAFE)
     {
         return LITRYN_OK;
     }

@@ -16,18 +16,11 @@ struct litryn_hyphenation_result
 {
     litryn_allocator allocator;
     const litryn_linebreak_result *linebreak;
-    litryn_vector spans, candidates;
-    /* Per paragraph, what keeping it later needs; and the shaping's generation. */
-    litryn_vector marks;
+    /* Its paragraphs, each holding one reference to its chunk; the shaping's generation. */
+    litryn_vector paragraphs;
+    size_t span_count, candidate_count;
     litryn_u64 generation;
 };
-
-typedef struct paragraph_mark
-{
-    size_t first_span, span_count, first_candidate, candidate_count;
-    size_t logical_start, first_scalar, first_grapheme;
-    litryn_u64 key;
-} paragraph_mark;
 
 typedef struct builder
 {
@@ -37,8 +30,17 @@ typedef struct builder
     litryn_linebreak_view breaks;
     litryn_typesetting_view text;
     litryn_text_itemization_view items;
+    /* The paragraph's spans and candidates, relative to it, before they become its chunk; the
+     * span being gathered (with the discovery's numbers), its language and that language's
+     * bytes. */
+    litryn_vector spans, candidates;
+    const litryn_typesetting_paragraph *paragraph;
     litryn_hyphenation_span span;
+    litryn_typography_text span_language;
     const char *language;
+    /* The paragraph's line-break opportunities, the next of them at or after the last boundary
+     * read (a paragraph offset), and how many. */
+    const litryn_linebreak_paragraph *base_paragraph;
     size_t base, base_end, emissions;
     bool previous;
     size_t word_start, word_length, boundary;
@@ -53,7 +55,7 @@ static void invalid(builder *b, size_t start, size_t length, size_t boundary)
     }
     b->report.outcome = LITRYN_HYPHENATION_INVALID_PROVIDER_OUTPUT;
     b->report.paragraph = b->span.paragraph;
-    b->report.span = b->result->spans.length;
+    b->report.span = b->result->span_count + b->spans.length;
     b->report.word_start = start;
     b->report.word_length = length;
     b->report.logical_boundary = boundary;
@@ -168,12 +170,16 @@ static litryn_result emit(void *sink, size_t start, size_t length, size_t bounda
     b->boundary = boundary;
     /* Validate ordering even for suppressed base/SHY duplicates. The cursor is
      * Paragraph-scoped and monotonically shared across all its language spans. */
-    while (b->base < b->base_end && b->breaks.opportunities[b->base].logical_boundary < boundary)
+    while (b->base < b->base_end &&
+           litryn_linebreak_paragraph_opportunity(b->base_paragraph, b->base).logical_boundary <
+               boundary)
     {
         ++b->base;
         ++b->report.work.base_breaks_advanced;
     }
-    if (b->base < b->base_end && b->breaks.opportunities[b->base].logical_boundary == boundary)
+    if (b->base < b->base_end &&
+        litryn_linebreak_paragraph_opportunity(b->base_paragraph, b->base).logical_boundary ==
+            boundary)
     {
         ++b->report.work.base_duplicates;
         return LITRYN_OK;
@@ -182,12 +188,12 @@ static litryn_result emit(void *sink, size_t start, size_t length, size_t bounda
     {
         return LITRYN_OK; /* Inside \\nobreak: its text stays on one line. */
     }
-    litryn_hyphenation_candidate c = {.paragraph = b->span.paragraph,
-                                      .span = b->result->spans.length,
-                                      .word_start = start,
-                                      .word_length = length,
-                                      .logical_boundary = boundary};
-    b->emit_status = litryn_vector_append(&b->result->candidates, &c, 1);
+    const size_t from = b->paragraph->logical_start;
+    const litryn_hyphenation_candidate_record c = {.span = b->spans.length,
+                                                   .word_start = start - from,
+                                                   .word_length = length,
+                                                   .logical_boundary = boundary - from};
+    b->emit_status = litryn_vector_append(&b->candidates, &c, 1);
     if (b->emit_status == LITRYN_OK)
     {
         ++b->report.work.candidates;
@@ -201,7 +207,7 @@ static litryn_result publish_span(builder *b)
     {
         return LITRYN_OK;
     }
-    b->span.first_candidate = b->result->candidates.length;
+    b->span.first_candidate = b->candidates.length;
     b->previous = false;
     b->emissions = 0;
     b->emit_status = LITRYN_OK;
@@ -209,7 +215,7 @@ static litryn_result publish_span(builder *b)
                                              .logical_start = b->span.logical_start,
                                              .logical_length = b->span.logical_length,
                                              .language = b->language,
-                                             .language_length = b->span.language.length,
+                                             .language_length = b->span_language.length,
                                              .utf8 = b->items.utf8,
                                              .utf8_length = b->items.utf8_length,
                                              .typesetting = &b->text,
@@ -237,12 +243,23 @@ static litryn_result publish_span(builder *b)
         return LITRYN_OK;
     }
     b->span.available = available;
-    b->span.candidate_count = b->result->candidates.length - b->span.first_candidate;
+    b->span.candidate_count = b->candidates.length - b->span.first_candidate;
     if (!available)
     {
         ++b->report.work.unavailable_spans;
     }
-    TRY(litryn_vector_append(&b->result->spans, &b->span, 1));
+    const litryn_typesetting_paragraph *p = b->paragraph;
+    const litryn_hyphenation_span_record record = {
+        .logical_start = b->span.logical_start - p->logical_start,
+        .logical_length = b->span.logical_length,
+        .first_scalar = b->span.first_scalar - p->first_scalar,
+        .scalar_count = b->span.scalar_count,
+        .first_grapheme = b->span.first_grapheme - p->first_grapheme,
+        .grapheme_count = b->span.grapheme_count,
+        .first_candidate = b->span.first_candidate,
+        .candidate_count = b->span.candidate_count,
+        .available = available};
+    TRY(litryn_vector_append(&b->spans, &record, 1));
     ++b->report.work.spans;
     b->span.grapheme_count = 0;
     return LITRYN_OK;
@@ -255,64 +272,139 @@ static litryn_u64 key_of(const builder *b, size_t pi)
                : 0;
 }
 
-/* Paragraph `from` of `old` as paragraph `pi`: its spans and candidates moved by the change in
- * its start and shaping indexes; each span's language read again from its first scalar's item
- * (the typography pool is rebuilt by every realization). */
-static litryn_result copy_paragraph(builder *b, const litryn_hyphenation_result *old,
-                                    const paragraph_mark *m, size_t pi)
+static void chunk_drop(const litryn_hyphenation_chunk *held)
+{
+    litryn_hyphenation_chunk *c = (litryn_hyphenation_chunk *)(void *)held;
+    if (c && !--c->references)
+    {
+        litryn_deallocate(c->allocator, c, c->bytes, _Alignof(litryn_hyphenation_chunk));
+    }
+}
+
+/* The paragraph's gathered spans and candidates become its chunk (none without a span). */
+static litryn_result chunk_make(builder *b, litryn_allocator allocator,
+                                litryn_hyphenation_paragraph *mark)
+{
+    mark->span_count = b->spans.length;
+    mark->candidate_count = b->candidates.length;
+    if (!mark->span_count)
+    {
+        return mark->candidate_count ? LITRYN_ERROR_INVALID_ARGUMENT : LITRYN_OK;
+    }
+    const size_t span_size = sizeof(litryn_hyphenation_span_record);
+    const size_t candidate_size = sizeof(litryn_hyphenation_candidate_record);
+    _Static_assert(sizeof(litryn_hyphenation_chunk) % _Alignof(litryn_hyphenation_span_record) ==
+                           0 &&
+                       sizeof(litryn_hyphenation_span_record) %
+                               _Alignof(litryn_hyphenation_candidate_record) ==
+                           0,
+                   "a chunk's arrays follow its header aligned");
+    const size_t head = sizeof(litryn_hyphenation_chunk);
+    if (mark->span_count > (SIZE_MAX - head) / span_size ||
+        mark->candidate_count > (SIZE_MAX - head - mark->span_count * span_size) / candidate_size)
+    {
+        return LITRYN_ERROR_OUT_OF_MEMORY;
+    }
+    const size_t bytes =
+        head + mark->span_count * span_size + mark->candidate_count * candidate_size;
+    unsigned char *memory = NULL;
+    TRY(litryn_allocate(allocator, bytes, _Alignof(litryn_hyphenation_chunk), (void **)&memory));
+    litryn_hyphenation_span_record *spans =
+        (litryn_hyphenation_span_record *)(void *)(memory + head);
+    litryn_hyphenation_candidate_record *candidates =
+        (litryn_hyphenation_candidate_record *)(void *)(memory + head +
+                                                        mark->span_count * span_size);
+    memcpy(spans, b->spans.data, mark->span_count * span_size);
+    if (mark->candidate_count)
+    {
+        memcpy(candidates, b->candidates.data, mark->candidate_count * candidate_size);
+    }
+    litryn_hyphenation_chunk *c = (litryn_hyphenation_chunk *)(void *)memory;
+    *c = (litryn_hyphenation_chunk){.allocator = allocator,
+                                    .references = 1,
+                                    .bytes = bytes,
+                                    .spans = spans,
+                                    .candidates = candidates};
+    mark->chunk = c;
+    return LITRYN_OK;
+}
+
+/* The paragraph's descriptor, made the result's last (reserved: the append cannot fail). */
+static void append_paragraph(builder *b, const litryn_hyphenation_paragraph *mark)
+{
+    (void)litryn_vector_append(&b->result->paragraphs, mark, 1);
+    b->result->span_count += mark->span_count;
+    b->result->candidate_count += mark->candidate_count;
+}
+
+static litryn_result discover_paragraph(builder *b, size_t pi)
 {
     const litryn_typesetting_paragraph *p = &b->text.paragraphs[pi];
-    const size_t byte = p->logical_start - m->logical_start; /* Modulo: in range after. */
-    const size_t scalar = p->first_scalar - m->first_scalar;
-    const size_t grapheme = p->first_grapheme - m->first_grapheme;
-    const size_t span = b->result->spans.length - m->first_span;
-    const size_t candidate = b->result->candidates.length - m->first_candidate;
-    TRY(litryn_vector_append(&b->result->spans,
-                             (const litryn_hyphenation_span *)old->spans.data + m->first_span,
-                             m->span_count));
-    TRY(litryn_vector_append(&b->result->candidates,
-                             (const litryn_hyphenation_candidate *)old->candidates.data +
-                                 m->first_candidate,
-                             m->candidate_count));
-    litryn_hyphenation_span *spans =
-        (litryn_hyphenation_span *)b->result->spans.data + b->result->spans.length - m->span_count;
-    for (size_t i = 0; i < m->span_count; ++i)
+    const litryn_linebreak_paragraph *bp = &b->breaks.paragraphs[pi];
+    b->paragraph = p;
+    b->spans.length = 0;
+    b->candidates.length = 0;
+    b->base_paragraph = bp;
+    b->base = 0;
+    b->base_end = bp->opportunity_count;
+    for (size_t gi = p->first_grapheme; gi < p->first_grapheme + p->grapheme_count; ++gi)
     {
-        litryn_hyphenation_span *x = &spans[i];
-        x->paragraph = pi;
-        x->logical_start += byte;
-        x->first_scalar += scalar;
-        x->first_grapheme += grapheme;
-        x->first_candidate += candidate;
-        if (x->first_scalar >= b->text.scalar_count)
+        const litryn_typesetting_grapheme g_value = litryn_typesetting_grapheme_at(&b->text, gi);
+        const litryn_typesetting_grapheme *g = &g_value;
+        ++b->report.work.graphemes;
+        if (g->hard_break)
         {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
+            ++b->report.work.hard_breaks;
+            TRY(publish_span(b));
+            if (b->report.outcome != LITRYN_HYPHENATION_READY)
+            {
+                return LITRYN_OK;
+            }
+            continue;
         }
+        /* Typesetting already rejects mixed shape keys (including language)
+         * inside an EGC. The first scalar's authoritative item context suffices. */
         const litryn_text_item item_value = litryn_text_item_get(
-            &b->items, litryn_typesetting_scalar_at(&b->text, x->first_scalar).item);
+            &b->items, litryn_typesetting_scalar_at(&b->text, g->first_scalar).item);
         const litryn_text_item *item = &item_value;
         const litryn_typography_context *context =
             litryn_typography_context_at(b->items.typography, item->context);
-        if (!context || context->values->language.length != x->language.length)
+        if (!context)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        x->language = context->values->language;
+        litryn_typography_text language = context->values->language;
+        const char *bytes;
+        TRY(litryn_typography_get_text(b->items.typography, language, &bytes));
+        if (b->span.grapheme_count)
+        {
+            ++b->report.work.language_comparisons;
+            bool equal = language.length == b->span_language.length &&
+                         (language.offset == b->span_language.offset ||
+                          memcmp(bytes, b->language, language.length) == 0);
+            if (!equal)
+            {
+                TRY(publish_span(b));
+                if (b->report.outcome != LITRYN_HYPHENATION_READY)
+                {
+                    return LITRYN_OK;
+                }
+            }
+        }
+        if (!b->span.grapheme_count)
+        {
+            b->span = (litryn_hyphenation_span){.paragraph = pi,
+                                                .logical_start = g->logical_start,
+                                                .first_scalar = g->first_scalar,
+                                                .first_grapheme = gi};
+            b->span_language = language;
+            b->language = bytes;
+        }
+        ++b->span.grapheme_count;
+        b->span.scalar_count = g->first_scalar + g->scalar_count - b->span.first_scalar;
+        b->span.logical_length = g->logical_start + g->logical_length - b->span.logical_start;
     }
-    litryn_hyphenation_candidate *candidates =
-        (litryn_hyphenation_candidate *)b->result->candidates.data + b->result->candidates.length -
-        m->candidate_count;
-    for (size_t i = 0; i < m->candidate_count; ++i)
-    {
-        candidates[i].paragraph = pi;
-        candidates[i].span += span;
-        candidates[i].word_start += byte;
-        candidates[i].logical_boundary += byte;
-    }
-    b->report.work.spans += m->span_count;
-    b->report.work.candidates += m->candidate_count;
-    ++b->report.work.kept_paragraphs;
-    return LITRYN_OK;
+    return publish_span(b);
 }
 
 static litryn_result build(builder *b)
@@ -322,107 +414,68 @@ static litryn_result build(builder *b)
     const litryn_hyphenation_result *old = q->previous;
     const bool keep =
         old && shaped && shaped->work.kept_paragraphs && shaped->result == b->breaks.typesetting &&
-        old->generation == shaped->previous_generation && old->marks.length == shaped->was &&
+        old->generation == shaped->previous_generation && old->paragraphs.length == shaped->was &&
         shaped->front + shaped->back <= shaped->was &&
         shaped->front + shaped->back <= b->text.paragraph_count;
-    TRY(litryn_vector_reserve_exact(&b->result->marks, b->text.paragraph_count));
-    for (size_t pi = 0; pi < b->text.paragraph_count; ++pi)
+    const size_t now = b->text.paragraph_count;
+    if (b->breaks.paragraph_count != now)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    TRY(litryn_vector_reserve_exact(&b->result->paragraphs, now));
+    for (size_t pi = 0; pi < now; ++pi)
     {
         const litryn_typesetting_paragraph *p = &b->text.paragraphs[pi];
-        const litryn_linebreak_paragraph *bp = &b->breaks.paragraphs[pi];
-        paragraph_mark mark = {.first_span = b->result->spans.length,
-                               .first_candidate = b->result->candidates.length,
-                               .logical_start = p->logical_start,
-                               .first_scalar = p->first_scalar,
-                               .first_grapheme = p->first_grapheme,
-                               .key = key_of(b, pi)};
-        const size_t now = b->text.paragraph_count;
+        litryn_hyphenation_paragraph mark = {.key = key_of(b, pi),
+                                             .paragraph = pi,
+                                             .logical_start = p->logical_start,
+                                             .logical_length = p->logical_length,
+                                             .first_scalar = p->first_scalar,
+                                             .scalar_count = p->scalar_count,
+                                             .first_grapheme = p->first_grapheme,
+                                             .grapheme_count = p->grapheme_count,
+                                             .first_span = b->result->span_count,
+                                             .first_candidate = b->result->candidate_count};
         if (keep && (pi < shaped->front || pi >= now - shaped->back))
         {
+            /* Held: its chunk was made for a paragraph of the same lengths, so its records lie
+             * within this one. */
             const size_t from = pi < shaped->front ? pi : pi - now + shaped->was;
-            const paragraph_mark *m = &((const paragraph_mark *)old->marks.data)[from];
+            const litryn_hyphenation_paragraph *m =
+                &((const litryn_hyphenation_paragraph *)old->paragraphs.data)[from];
             if (m->key == mark.key)
             {
-                TRY(copy_paragraph(b, old, m, pi));
+                if (m->logical_length != p->logical_length || m->scalar_count != p->scalar_count ||
+                    m->grapheme_count != p->grapheme_count)
+                {
+                    return LITRYN_ERROR_INVALID_ARGUMENT;
+                }
+                mark.chunk = m->chunk;
+                mark.span_count = m->span_count;
+                mark.candidate_count = m->candidate_count;
+                if (mark.chunk)
+                {
+                    ++((litryn_hyphenation_chunk *)(void *)mark.chunk)->references;
+                }
+                append_paragraph(b, &mark);
+                b->report.work.spans += mark.span_count;
+                b->report.work.candidates += mark.candidate_count;
                 ++b->report.work.paragraphs;
+                ++b->report.work.kept_paragraphs;
                 b->report.work.front += pi < shaped->front && pi == b->report.work.front;
                 ++b->report.work.back;
-                mark.span_count = b->result->spans.length - mark.first_span;
-                mark.candidate_count = b->result->candidates.length - mark.first_candidate;
-                TRY(litryn_vector_append(&b->result->marks, &mark, 1));
                 continue;
             }
         }
         b->report.work.back = 0;
-        b->base = bp->first_opportunity;
-        b->base_end = b->base + bp->opportunity_count;
         ++b->report.work.paragraphs;
-        for (size_t gi = p->first_grapheme; gi < p->first_grapheme + p->grapheme_count; ++gi)
-        {
-            const litryn_typesetting_grapheme g_value =
-                litryn_typesetting_grapheme_at(&b->text, gi);
-            const litryn_typesetting_grapheme *g = &g_value;
-            ++b->report.work.graphemes;
-            if (g->hard_break)
-            {
-                ++b->report.work.hard_breaks;
-                TRY(publish_span(b));
-                if (b->report.outcome != LITRYN_HYPHENATION_READY)
-                {
-                    return LITRYN_OK;
-                }
-                continue;
-            }
-            /* Typesetting already rejects mixed shape keys (including language)
-             * inside an EGC. The first scalar's authoritative item context suffices. */
-            const litryn_text_item item_value = litryn_text_item_get(
-                &b->items, litryn_typesetting_scalar_at(&b->text, g->first_scalar).item);
-            const litryn_text_item *item = &item_value;
-            const litryn_typography_context *context =
-                litryn_typography_context_at(b->items.typography, item->context);
-            if (!context)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            litryn_typography_text language = context->values->language;
-            const char *bytes;
-            TRY(litryn_typography_get_text(b->items.typography, language, &bytes));
-            if (b->span.grapheme_count)
-            {
-                ++b->report.work.language_comparisons;
-                bool equal = language.length == b->span.language.length &&
-                             (language.offset == b->span.language.offset ||
-                              memcmp(bytes, b->language, language.length) == 0);
-                if (!equal)
-                {
-                    TRY(publish_span(b));
-                    if (b->report.outcome != LITRYN_HYPHENATION_READY)
-                    {
-                        return LITRYN_OK;
-                    }
-                }
-            }
-            if (!b->span.grapheme_count)
-            {
-                b->span = (litryn_hyphenation_span){.paragraph = pi,
-                                                    .logical_start = g->logical_start,
-                                                    .language = language,
-                                                    .first_scalar = g->first_scalar,
-                                                    .first_grapheme = gi};
-                b->language = bytes;
-            }
-            ++b->span.grapheme_count;
-            b->span.scalar_count = g->first_scalar + g->scalar_count - b->span.first_scalar;
-            b->span.logical_length = g->logical_start + g->logical_length - b->span.logical_start;
-        }
-        TRY(publish_span(b));
+        TRY(discover_paragraph(b, pi));
         if (b->report.outcome != LITRYN_HYPHENATION_READY)
         {
             return LITRYN_OK;
         }
-        mark.span_count = b->result->spans.length - mark.first_span;
-        mark.candidate_count = b->result->candidates.length - mark.first_candidate;
-        TRY(litryn_vector_append(&b->result->marks, &mark, 1));
+        TRY(chunk_make(b, b->result->allocator, &mark));
+        append_paragraph(b, &mark);
     }
     if (keep && b->report.work.back > shaped->back)
     {
@@ -456,23 +509,25 @@ litryn_result litryn_hyphenation_discover(litryn_allocator allocator,
         .linebreak = request->linebreak,
         .generation = litryn_typesetting_generation(b.breaks.typesetting)};
     litryn_result status =
-        litryn_vector_init(&b.result->spans, allocator, sizeof(litryn_hyphenation_span),
-                           _Alignof(litryn_hyphenation_span));
+        litryn_vector_init(&b.result->paragraphs, allocator, sizeof(litryn_hyphenation_paragraph),
+                           _Alignof(litryn_hyphenation_paragraph));
     if (status == LITRYN_OK)
     {
-        status = litryn_vector_init(&b.result->marks, allocator, sizeof(paragraph_mark),
-                                    _Alignof(paragraph_mark));
+        status = litryn_vector_init(&b.spans, allocator, sizeof(litryn_hyphenation_span_record),
+                                    _Alignof(litryn_hyphenation_span_record));
     }
     if (status == LITRYN_OK)
     {
-        status = litryn_vector_init(&b.result->candidates, allocator,
-                                    sizeof(litryn_hyphenation_candidate),
-                                    _Alignof(litryn_hyphenation_candidate));
+        status = litryn_vector_init(&b.candidates, allocator,
+                                    sizeof(litryn_hyphenation_candidate_record),
+                                    _Alignof(litryn_hyphenation_candidate_record));
     }
     if (status == LITRYN_OK)
     {
         status = build(&b);
     }
+    litryn_vector_destroy(&b.spans);
+    litryn_vector_destroy(&b.candidates);
     if (status != LITRYN_OK || b.report.outcome != LITRYN_HYPHENATION_READY)
     {
         litryn_hyphenation_destroy(b.result);
@@ -494,9 +549,12 @@ void litryn_hyphenation_destroy(litryn_hyphenation_result *result)
     {
         return;
     }
-    litryn_vector_destroy(&result->spans);
-    litryn_vector_destroy(&result->candidates);
-    litryn_vector_destroy(&result->marks);
+    const litryn_hyphenation_paragraph *paragraphs = result->paragraphs.data;
+    for (size_t i = 0; i < result->paragraphs.length; ++i)
+    {
+        chunk_drop(paragraphs[i].chunk);
+    }
+    litryn_vector_destroy(&result->paragraphs);
     litryn_deallocate(result->allocator, result, sizeof(*result),
                       _Alignof(litryn_hyphenation_result));
 }
@@ -509,45 +567,94 @@ litryn_result litryn_hyphenation_get(const litryn_hyphenation_result *result,
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     *out = (litryn_hyphenation_view){.linebreak = result->linebreak,
-                                     .spans = result->spans.data,
-                                     .span_count = result->spans.length,
-                                     .candidates = result->candidates.data,
-                                     .candidate_count = result->candidates.length};
+                                     .paragraphs = result->paragraphs.data,
+                                     .paragraph_count = result->paragraphs.length,
+                                     .span_count = result->span_count,
+                                     .candidate_count = result->candidate_count};
+    return LITRYN_OK;
+}
+
+litryn_result litryn_hyphenation_span_language(const litryn_hyphenation_view *view,
+                                               const litryn_hyphenation_span *span,
+                                               litryn_typography_text *out)
+{
+    litryn_linebreak_view breaks;
+    litryn_typesetting_view text;
+    litryn_text_itemization_view items;
+    if (!view || !span || !out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    TRY(litryn_linebreak_get(view->linebreak, &breaks));
+    TRY(litryn_typesetting_get(breaks.typesetting, &text));
+    TRY(litryn_text_itemization_get(text.itemization, &items));
+    if (span->first_scalar >= text.scalar_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_text_item item =
+        litryn_text_item_get(&items, litryn_typesetting_scalar_at(&text, span->first_scalar).item);
+    const litryn_typography_context *context =
+        litryn_typography_context_at(items.typography, item.context);
+    if (!context)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out = context->values->language;
     return LITRYN_OK;
 }
 
 bool litryn_hyphenation_equal(const litryn_hyphenation_result *a,
                               const litryn_hyphenation_result *c)
 {
-    if (!a || !c || a->spans.length != c->spans.length ||
-        a->candidates.length != c->candidates.length)
+    if (!a || !c || a->paragraphs.length != c->paragraphs.length ||
+        a->span_count != c->span_count || a->candidate_count != c->candidate_count)
     {
         return false;
     }
-    for (size_t i = 0; i < a->spans.length; ++i)
+    litryn_hyphenation_view va;
+    litryn_hyphenation_view vc;
+    if (litryn_hyphenation_get(a, &va) != LITRYN_OK || litryn_hyphenation_get(c, &vc) != LITRYN_OK)
     {
-        const litryn_hyphenation_span *x = &((const litryn_hyphenation_span *)a->spans.data)[i];
-        const litryn_hyphenation_span *y = &((const litryn_hyphenation_span *)c->spans.data)[i];
-        if (x->paragraph != y->paragraph || x->logical_start != y->logical_start ||
-            x->logical_length != y->logical_length || x->language.offset != y->language.offset ||
-            x->language.length != y->language.length || x->first_scalar != y->first_scalar ||
-            x->scalar_count != y->scalar_count || x->first_grapheme != y->first_grapheme ||
-            x->grapheme_count != y->grapheme_count || x->available != y->available ||
-            x->first_candidate != y->first_candidate || x->candidate_count != y->candidate_count)
+        return false;
+    }
+    for (size_t i = 0; i < a->paragraphs.length; ++i)
+    {
+        const litryn_hyphenation_paragraph *p = &va.paragraphs[i];
+        const litryn_hyphenation_paragraph *q = &vc.paragraphs[i];
+        if (p->paragraph != q->paragraph || p->first_span != q->first_span ||
+            p->span_count != q->span_count || p->first_candidate != q->first_candidate ||
+            p->candidate_count != q->candidate_count)
         {
             return false;
         }
-    }
-    for (size_t i = 0; i < a->candidates.length; ++i)
-    {
-        const litryn_hyphenation_candidate *x =
-            &((const litryn_hyphenation_candidate *)a->candidates.data)[i];
-        const litryn_hyphenation_candidate *y =
-            &((const litryn_hyphenation_candidate *)c->candidates.data)[i];
-        if (x->paragraph != y->paragraph || x->span != y->span || x->word_start != y->word_start ||
-            x->word_length != y->word_length || x->logical_boundary != y->logical_boundary)
+        for (size_t k = 0; k < p->span_count; ++k)
         {
-            return false;
+            const litryn_hyphenation_span x = litryn_hyphenation_paragraph_span(p, k);
+            const litryn_hyphenation_span y = litryn_hyphenation_paragraph_span(q, k);
+            litryn_typography_text xl;
+            litryn_typography_text yl;
+            if (x.paragraph != y.paragraph || x.logical_start != y.logical_start ||
+                x.logical_length != y.logical_length || x.first_scalar != y.first_scalar ||
+                x.scalar_count != y.scalar_count || x.first_grapheme != y.first_grapheme ||
+                x.grapheme_count != y.grapheme_count || x.available != y.available ||
+                x.first_candidate != y.first_candidate || x.candidate_count != y.candidate_count ||
+                litryn_hyphenation_span_language(&va, &x, &xl) != LITRYN_OK ||
+                litryn_hyphenation_span_language(&vc, &y, &yl) != LITRYN_OK ||
+                xl.offset != yl.offset || xl.length != yl.length)
+            {
+                return false;
+            }
+        }
+        for (size_t k = 0; k < p->candidate_count; ++k)
+        {
+            const litryn_hyphenation_candidate x = litryn_hyphenation_paragraph_candidate(p, k);
+            const litryn_hyphenation_candidate y = litryn_hyphenation_paragraph_candidate(q, k);
+            if (x.paragraph != y.paragraph || x.span != y.span || x.word_start != y.word_start ||
+                x.word_length != y.word_length || x.logical_boundary != y.logical_boundary)
+            {
+                return false;
+            }
         }
     }
     return true;

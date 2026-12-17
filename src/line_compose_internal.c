@@ -1759,6 +1759,12 @@ static size_t scalar_at(const builder *b, size_t byte)
     return lo;
 }
 
+/* Opportunity `i` of the analysis, one of paragraph `p`'s. */
+static litryn_linebreak_opportunity opportunity(const litryn_linebreak_paragraph *p, size_t i)
+{
+    return litryn_linebreak_paragraph_opportunity(p, i - p->first_opportunity);
+}
+
 static litryn_result selected_line(builder *b, const litryn_line_plan_line *p,
                                    litryn_layout_unit continuation_measure)
 {
@@ -1787,7 +1793,8 @@ static litryn_result selected_line(builder *b, const litryn_line_plan_line *p,
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        const litryn_linebreak_opportunity *o = &b->breaks.opportunities[p->source_index];
+        const litryn_linebreak_opportunity o_value = opportunity(paragraph, p->source_index);
+        const litryn_linebreak_opportunity *o = &o_value;
         litryn_lineflow_end reason = o->hard_break         ? LITRYN_LINEFLOW_HARD_BREAK
                                      : o->separator_length ? LITRYN_LINEFLOW_UNICODE_FORCED_BREAK
                                      : o->terminal         ? LITRYN_LINEFLOW_PARAGRAPH_END
@@ -2640,9 +2647,9 @@ static litryn_result build_plan(builder *b, const litryn_line_plan *plan, bool m
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
             while (oi < p->first_opportunity + p->opportunity_count &&
-                   b->breaks.opportunities[oi].logical_boundary < l->consumed_boundary)
+                   opportunity(p, oi).logical_boundary < l->consumed_boundary)
             {
-                if (b->breaks.opportunities[oi].kind == LITRYN_LINEBREAK_MANDATORY)
+                if (opportunity(p, oi).kind == LITRYN_LINEBREAK_MANDATORY)
                 {
                     return LITRYN_ERROR_INVALID_ARGUMENT;
                 }
@@ -2674,7 +2681,7 @@ static litryn_result build_plan(builder *b, const litryn_line_plan *plan, bool m
                 }
             }
             finished = l->source == LITRYN_LINE_PLAN_BASE_OPPORTUNITY &&
-                       b->breaks.opportunities[l->source_index].terminal;
+                       opportunity(p, l->source_index).terminal;
             if (!finished && l->consumed_boundary <= start)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -2729,7 +2736,8 @@ static litryn_result build_paragraph(builder *b, size_t pi)
     b->report.paragraph = pi;
     for (size_t last = first; last < p->first_opportunity + p->opportunity_count; ++last)
     {
-        const litryn_linebreak_opportunity *terminal = &b->breaks.opportunities[last];
+        const litryn_linebreak_opportunity terminal_value = opportunity(p, last);
+        const litryn_linebreak_opportunity *terminal = &terminal_value;
         if (terminal->kind != LITRYN_LINEBREAK_MANDATORY)
         {
             continue;
@@ -2746,9 +2754,9 @@ static litryn_result build_paragraph(builder *b, size_t pi)
                 litryn_flow_join unused;
                 TRY(patch_measure(b, &b->active, 1, &prefix_width, &unused, &before));
             }
-            while (first <= last && b->breaks.opportunities[first].logical_boundary < prefix_end)
+            while (first <= last && opportunity(p, first).logical_boundary < prefix_end)
             {
-                if (b->breaks.opportunities[first].kind == LITRYN_LINEBREAK_MANDATORY)
+                if (opportunity(p, first).kind == LITRYN_LINEBREAK_MANDATORY)
                 {
                     return LITRYN_ERROR_INVALID_ARGUMENT;
                 }
@@ -2770,7 +2778,8 @@ static litryn_result build_paragraph(builder *b, size_t pi)
             if (transformed)
             {
                 TRY(reconstruct(b, &s, start, prefix_end));
-                const litryn_linebreak_opportunity *o = &b->breaks.opportunities[s.opportunity];
+                const litryn_linebreak_opportunity o_value = opportunity(p, s.opportunity);
+                const litryn_linebreak_opportunity *o = &o_value;
                 s.line = (litryn_lineflow_line){.paragraph = pi,
                                                 .logical_start = start,
                                                 .logical_length = s.boundary - start,

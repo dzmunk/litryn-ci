@@ -1754,7 +1754,7 @@ static bool flow_retirement_point(const builder *b, const candidate *c)
 {
     return !c->mandatory && !c->authored && c->line.source == LITRYN_LINE_PLAN_BASE_OPPORTUNITY &&
            c->line.end == LITRYN_LINEFLOW_SOFT_WRAP &&
-           b->breaks.opportunities[c->line.source_index].safety == LITRYN_LINEBREAK_SHAPE_SAFE;
+           litryn_optimizer_opportunity(b, c).safety == LITRYN_LINEBREAK_SHAPE_SAFE;
 }
 
 /* A paragraph's window (builder.window): from its incoming cursor on, every place where a line

@@ -492,7 +492,8 @@ static bool measured_plan(void)
     for (size_t i = 0; i < 3; ++i)
     {
         size_t oi = 0;
-        while (oi < s.bv.opportunity_count && s.bv.opportunities[oi].logical_boundary != ends[i])
+        while (oi < s.bv.opportunity_count &&
+               litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, oi).logical_boundary != ends[i])
             ++oi;
         CHECK(oi < s.bv.opportunity_count);
         lines[i] = (litryn_line_plan_line){.logical_start = i ? ends[i - 1] : 0,
@@ -1275,7 +1276,9 @@ static bool joined_selection(void)
         const size_t last = s.bv.opportunity_count - 1;
         for (size_t si = 0; si < last; ++si)
         {
-            const size_t start = si ? s.bv.opportunities[si - 1].logical_boundary : 0;
+            const size_t start =
+                si ? litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, si - 1).logical_boundary
+                   : 0;
             const int64_t designs[] = {1, 3, 4, 6, 11};
             for (size_t di = 0; di < sizeof designs / sizeof *designs; ++di)
             {
@@ -1296,7 +1299,9 @@ static bool joined_selection(void)
                 CHECK(last < 64);
                 for (size_t k = si; k <= last; ++k)
                 {
-                    const litryn_linebreak_opportunity *o = &s.bv.opportunities[k];
+                    const litryn_linebreak_opportunity o_value =
+                        litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, k);
+                    const litryn_linebreak_opportunity *o = &o_value;
                     const size_t end =
                         o->separator_length ? o->separator_start : o->logical_boundary;
                     widths[k] = INT64_MAX;

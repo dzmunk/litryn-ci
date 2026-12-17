@@ -1368,6 +1368,188 @@ static bool retained_pieces(void)
     return true;
 }
 
+/* A Text's locator: what makes a realized paragraph's chunk keepable. */
+static bool locate(void *user, litryn_authored_handle text, litryn_u64 *token)
+{
+    litryn_authored_locator locator;
+    if (litryn_authored_locator_from_handle(user, text, &locator) != LITRYN_OK)
+        return false;
+    *token = locator.token;
+    return true;
+}
+
+typedef struct realized
+{
+    litryn_content_binding binding;
+    litryn_content_value *value;
+    litryn_content_realization *result;
+    litryn_text_itemization_view text;
+} realized;
+
+/* The fixture's document realized as Content, its Texts located, taking the chunks `previous`
+ * holds where it may. */
+static bool realize(fixture *f, const litryn_text_chunk_set *previous, realized *out)
+{
+    litryn_authored_reference root;
+    CHECK(litryn_authored_result_reference(f->authored, litryn_authored_result_root(f->authored), 0,
+                                           &root) == LITRYN_OK);
+    *out = (realized){.binding = {.source = f->source,
+                                  .authored = f->authored,
+                                  .reference = {.input_ordinal = 0,
+                                                .source_id = source_id,
+                                                .revision = litryn_source_revision(f->source),
+                                                .source_length = litryn_source_length(f->source),
+                                                .content = root.target}}};
+    litryn_content_builder *b = NULL;
+    litryn_content_outcome outcome;
+    litryn_content_handle h;
+    CHECK(litryn_content_builder_create(
+              litryn_allocator_system(), (litryn_content_limits){1000000, 100, 100, 10000, 100},
+              (litryn_content_generator){.identity = 5}, &b) == LITRYN_OK);
+    CHECK(litryn_content_authored(b, &out->binding, &outcome, &h) == LITRYN_OK &&
+          outcome == LITRYN_CONTENT_BUILT);
+    CHECK(litryn_content_finish(b, h, &outcome, &out->value) == LITRYN_OK &&
+          outcome == LITRYN_CONTENT_BUILT);
+    litryn_content_builder_destroy(b);
+    litryn_content_realize_request q = realization_request(out->value);
+    q.bindings = &out->binding;
+    q.binding_count = 1;
+    q.text = (litryn_text_reuse){.previous = previous,
+                                 .locate = locate,
+                                 .locate_user = f->authored,
+                                 .chunks = litryn_allocator_system()};
+    litryn_content_realize_report r;
+    CHECK(litryn_content_realize(litryn_allocator_system(), &q, &r) == LITRYN_OK &&
+          r.outcome == LITRYN_CONTENT_REALIZED);
+    out->result = r.result;
+    CHECK(litryn_text_itemization_get(litryn_content_realization_items(r.result), &out->text) ==
+          LITRYN_OK);
+    return true;
+}
+
+static void unrealize(realized *r)
+{
+    litryn_content_realization_destroy(r->result);
+    litryn_content_destroy(r->value);
+}
+
+static bool shape_realized(const realized *r, backend *b, litryn_allocator a,
+                           litryn_typesetting_result *previous, litryn_typesetting_report *out)
+{
+    litryn_typesetting_request q = shaping(litryn_content_realization_items(r->result), b);
+    q.retain = true;
+    q.previous = previous;
+    CHECK(litryn_typesetting_shape(a, &q, out) == LITRYN_OK &&
+          out->outcome == LITRYN_TYPESETTING_SHAPED && out->result);
+    return true;
+}
+
+/* Each chunk of `r` held `kept` times besides its itemization's hold when keepable. */
+static bool held(const realized *r, size_t extra, size_t kept)
+{
+    for (size_t i = 0; i < r->text.paragraph_count; ++i)
+    {
+        const litryn_text_chunk *c = r->text.chunks[i].chunk;
+        CHECK(c->keepable && c->references == extra + kept);
+    }
+    return true;
+}
+
+/* A retained result's signatures hold each keepable paragraph's text chunk instead of its bytes:
+ * shaping again over the same chunks, as a later itemization takes them, keeps every paragraph by
+ * their identity, and over other chunks of equal text, keepable or not, by their records signed
+ * again; the result holds each chunk once while its signature does, and a failed shaping holds
+ * what it held. */
+static bool kept_chunks(void)
+{
+    fixture f;
+    CHECK(create(&f, "one alpha\n\ntwo b\\format{e}ta\n\nthree gamma\n\nfour delta", 1));
+    realized first;
+    CHECK(realize(&f, NULL, &first));
+    const size_t paragraphs = first.text.paragraph_count;
+    CHECK(paragraphs == 4 && held(&first, 1, 0));
+    /* A later itemization holding the first one's chunks, and one with chunks of its own. */
+    litryn_text_chunk_set *set = NULL;
+    CHECK(litryn_text_chunk_set_create(litryn_allocator_system(),
+                                       litryn_content_realization_items(first.result),
+                                       &set) == LITRYN_OK);
+    realized taken;
+    realized other;
+    CHECK(realize(&f, set, &taken) && realize(&f, NULL, &other));
+    litryn_text_chunk_set_destroy(set);
+    for (size_t i = 0; i < paragraphs; ++i)
+        CHECK(taken.text.chunks[i].chunk == first.text.chunks[i].chunk &&
+              other.text.chunks[i].chunk != first.text.chunks[i].chunk);
+    CHECK(held(&first, 2, 0) && held(&other, 1, 0));
+
+    backend b = {0};
+    litryn_typesetting_report shaped;
+    CHECK(shape_realized(&first, &b, litryn_allocator_system(), NULL, &shaped));
+    CHECK(held(&first, 2, 1));
+    /* The same chunks: every paragraph kept, each chunk held once as before. */
+    litryn_typesetting_report same;
+    CHECK(shape_realized(&taken, &b, litryn_allocator_system(), shaped.result, &same));
+    CHECK(same.result == shaped.result && same.work.kept_paragraphs == paragraphs &&
+          same.work.paragraphs == 0 && held(&first, 2, 1));
+    /* Other chunks of the same text: every paragraph kept by its records, the new chunks held and
+     * the old let go; every allocation failure leaves them held as they were. */
+    test_allocator_state state = {0};
+    const litryn_allocator a = test_allocator_make(&state);
+    litryn_typesetting_report patched;
+    CHECK(shape_realized(&taken, &b, a, NULL, &patched));
+    CHECK(held(&first, 2, 2));
+    for (size_t fail = 1;; ++fail)
+    {
+        state.fail_on_attempt = state.attempts + fail;
+        litryn_typesetting_report r;
+        litryn_typesetting_request q = shaping(litryn_content_realization_items(other.result), &b);
+        q.retain = true;
+        q.previous = patched.result;
+        const litryn_result status = litryn_typesetting_shape(a, &q, &r);
+        state.fail_on_attempt = 0;
+        if (status == LITRYN_OK)
+        {
+            CHECK(r.outcome == LITRYN_TYPESETTING_SHAPED && r.result == patched.result &&
+                  r.work.kept_paragraphs == paragraphs && r.work.paragraphs == 0);
+            break;
+        }
+        CHECK(status == LITRYN_ERROR_OUT_OF_MEMORY && held(&first, 2, 2) && held(&other, 1, 0));
+    }
+    CHECK(held(&first, 2, 1) && held(&other, 1, 1));
+    litryn_typesetting_report cold;
+    litryn_typesetting_request q = shaping(litryn_content_realization_items(other.result), &b);
+    CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &cold) == LITRYN_OK &&
+          cold.outcome == LITRYN_TYPESETTING_SHAPED);
+    CHECK(litryn_typesetting_equal(patched.result, cold.result) &&
+          litryn_typesetting_equal(shaped.result, cold.result));
+    /* An itemization of the text alone, whose chunks are not keepable: kept by the bytes signed
+     * for them, equal to those signed again from the kept chunks. */
+    setup plain;
+    CHECK(prepare(&plain, "one alpha\n\ntwo b\\format{e}ta\n\nthree gamma\n\nfour delta", 1));
+    CHECK(!plain.text.chunks[0].chunk->keepable);
+    litryn_typesetting_report bytes;
+    CHECK(shape_retained(&plain, &b, a, patched.result, &bytes));
+    CHECK(bytes.result == patched.result && bytes.work.kept_paragraphs == paragraphs &&
+          held(&other, 1, 0));
+    litryn_typesetting_report alone;
+    CHECK(execute(&plain, &b, LITRYN_TYPESETTING_AUTO, &alone, &(litryn_typesetting_view){0}));
+    CHECK(litryn_typesetting_equal(patched.result, alone.result));
+    litryn_typesetting_destroy(alone.result);
+    litryn_typesetting_destroy(patched.result);
+    CHECK(state.live_count == 0 && !state.metadata_error && held(&other, 1, 0));
+    cleanup(&plain);
+    litryn_typesetting_destroy(shaped.result);
+    litryn_typesetting_destroy(cold.result);
+    CHECK(held(&first, 2, 0));
+    unrealize(&taken);
+    unrealize(&other);
+    unrealize(&first);
+    destroy(&f);
+    puts("PASS: a retained shaping's signatures hold its keepable chunks: the same chunks keep "
+         "every paragraph by identity, others of equal text by their records");
+    return true;
+}
+
 int main(void)
 {
 #ifdef LITRYN_TEST_LUAJIT
@@ -1376,7 +1558,8 @@ int main(void)
 #endif
     if (!realized_content() || !basics() || !unicode_generation() || !bidi_scripts() ||
         !compatibility() || !refusals() || !failures_lifetime() || !locality() ||
-        !groups_and_growth() || !document_defaults() || !retained_patch() || !retained_pieces())
+        !groups_and_growth() || !document_defaults() || !retained_patch() || !retained_pieces() ||
+        !kept_chunks())
         return 1;
     puts("PASS: generic Unicode/fallback/shaping service");
     return 0;

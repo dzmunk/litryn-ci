@@ -320,6 +320,15 @@ typedef struct litryn_optimizer_builder
     size_t splice_lines[2];
 } litryn_optimizer_builder;
 
+/* The line-break opportunity a candidate at a base opportunity (line.source_index) ends at: read
+ * from its own paragraph in a step. */
+static inline litryn_linebreak_opportunity
+litryn_optimizer_opportunity(const litryn_optimizer_builder *b, const litryn_optimizer_candidate *c)
+{
+    size_t at = c->line.paragraph;
+    return litryn_linebreak_opportunity_at(&b->breaks, &at, c->line.source_index);
+}
+
 typedef struct litryn_optimizer_evaluated
 {
     litryn_compose_evaluation composed;

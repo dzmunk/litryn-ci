@@ -637,8 +637,9 @@ static bool admission(void)
     CHECK(prepare(&s, "a b c", &b, 0, 15));
     litryn_linebreak_view bv;
     CHECK(litryn_linebreak_get(s.breaks.result, &bv) == LITRYN_OK);
-    CHECK(bv.opportunities[1].logical_boundary == 4 &&
-          bv.opportunities[1].safety == LITRYN_LINEBREAK_SHAPE_SAFE);
+    CHECK(litryn_linebreak_opportunity_at(&bv, &(size_t){0}, 1).logical_boundary == 4 &&
+          litryn_linebreak_opportunity_at(&bv, &(size_t){0}, 1).safety ==
+              LITRYN_LINEBREAK_SHAPE_SAFE);
     cleanup(&s);
     return true;
 }

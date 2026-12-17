@@ -1134,7 +1134,9 @@ static bool allocation_free_facts(void)
     for (size_t i = 0; i < 10000; ++i)
     {
         size_t index = i % s.bv.opportunity_count;
-        const litryn_linebreak_opportunity *o = &s.bv.opportunities[index];
+        const litryn_linebreak_opportunity o_value =
+            litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, index);
+        const litryn_linebreak_opportunity *o = &o_value;
         litryn_optimizer_candidate c = {.line = {.source = LITRYN_LINE_PLAN_BASE_OPPORTUNITY,
                                                  .source_index = index,
                                                  .visible_end = o->logical_boundary,
@@ -1193,7 +1195,7 @@ static bool multiple_suppressed_certificates(void)
     {
         CHECK(litryn_optimizer_fast_paragraph(&b, paragraph) == LITRYN_OK);
     }
-    CHECK(s.bv.opportunities[0].logical_boundary == 3);
+    CHECK(litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, 0).logical_boundary == 3);
     litryn_optimizer_candidate c = {.line = {.source_index = 0,
                                              .visible_end = 3,
                                              .consumed_boundary = 3,
@@ -1353,7 +1355,8 @@ static bool history_independent_frontier(void)
         CHECK(hyphenate(&s, &language_policy, &h));
         size_t terminals = 0;
         for (size_t i = 0; i < s.bv.opportunity_count; ++i)
-            terminals += s.bv.opportunities[i].kind == LITRYN_LINEBREAK_MANDATORY;
+            terminals += litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, i).kind ==
+                         LITRYN_LINEBREAK_MANDATORY;
         for (unsigned start = 0; start < 2; ++start)
             for (unsigned history = 0; history < 4; ++history)
                 for (litryn_layout_unit width = 25; width <= 85; width += 15)

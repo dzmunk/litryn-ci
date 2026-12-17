@@ -388,6 +388,17 @@ opportunity inside a shaping cluster, or at a cluster start flagged
 `LITRYN_TYPESETTING_UNSAFE_TO_BREAK`, is `REQUIRES_RESHAPE`, else `SHAPE_SAFE`; paragraph ends and
 hard breaks are safe. Unsafe opportunities are kept, never deleted.
 
+Each paragraph's opportunities are one immutable, reference-counted chunk whose boundaries count
+from the paragraph's logical start (a separator ends at its boundary). The analysis's paragraphs
+are descriptors: the chunk, its count, the paragraph's logical start and the number of its first
+opportunity, the count of those before it. Readers keep analysis-wide opportunity numbers and read
+an opportunity by value with analysis-wide boundaries, through `litryn_linebreak_opportunity_at`
+(a paragraph cursor: the same or the next paragraph in a step, a jump by binary search over the
+descriptors) or, with the descriptor in hand, `litryn_linebreak_paragraph_opportunity`. After a
+shaping patch, `litryn_linebreak_analyze_kept` holds the chunk of each paragraph the patch kept and
+analyzes only the others; the earlier analysis's allocator outlives the chunks it made.
+`litryn_linebreak_equal`, the oracle under verify, compares every opportunity by value.
+
 ### Dictionary line breaking
 
 Thai, Lao, Khmer and Burmese write no space between words (UAX #14 class SA). Litryn resolves SA as
@@ -428,6 +439,16 @@ itemization coordinates or reporting unavailable. Words must be nonempty, inside
 boundaries with `word_start < candidate < word_end`, in order, or the whole operation refuses
 INVALID_PROVIDER_OUTPUT. A candidate equal to a UAX #14 opportunity is suppressed. A candidate only
 authorizes a discretionary. Each paragraph's hyphenation rules join its discovery key.
+
+As with line breaks, each paragraph's spans and candidates are one immutable, reference-counted
+chunk, numbered from the paragraph (logical offsets from its start, scalars, graphemes, spans and
+candidates from its first), and the discovery's paragraphs are descriptors holding the chunk, the
+key and those bases. A span's language is not stored: it is its first scalar's
+(`litryn_hyphenation_span_language`), so a kept span reads the current itemization's pool. Readers
+use `litryn_hyphenation_span_at` and `litryn_hyphenation_candidate_at` (a paragraph cursor) or the
+paragraph accessors, and find a paragraph's candidates by its descriptor. A paragraph that the
+shaping patch kept and whose key is unchanged is held, its chunk checked against its paragraph's
+lengths, and only the others are discovered.
 
 ### Liang patterns
 

@@ -425,7 +425,8 @@ static bool forced(void)
             if (l->logical_length == 0)
                 CHECK(l->bidi_run_count == 0 && l->visual_cluster_count == 0);
         }
-        CHECK(s.bv.opportunities[0].uax_mandatory && s.bv.opportunities[0].separator_length != 0);
+        CHECK(litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, 0).uax_mandatory &&
+              litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, 0).separator_length != 0);
         litryn_lineflow_destroy(r.result);
         cleanup(&s);
     }
@@ -911,12 +912,15 @@ static bool greedy_oracle(void)
                 while (first < s.bv.opportunity_count)
                 {
                     size_t last = first;
-                    while (s.bv.opportunities[last].kind != LITRYN_LINEBREAK_MANDATORY)
+                    while (litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, last).kind !=
+                           LITRYN_LINEBREAK_MANDATORY)
                         ++last;
                     size_t chosen = SIZE_MAX;
                     for (size_t i = first; i <= last; ++i)
                     {
-                        const litryn_linebreak_opportunity *o = &s.bv.opportunities[i];
+                        const litryn_linebreak_opportunity o_value =
+                            litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, i);
+                        const litryn_linebreak_opportunity *o = &o_value;
                         int64_t width;
                         CHECK(reference_width(&s, start,
                                               o->separator_length ? o->separator_start
@@ -927,7 +931,9 @@ static bool greedy_oracle(void)
                     }
                     if (chosen == SIZE_MAX)
                         chosen = first;
-                    const litryn_linebreak_opportunity *o = &s.bv.opportunities[chosen];
+                    const litryn_linebreak_opportunity o_value =
+                        litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, chosen);
+                    const litryn_linebreak_opportunity *o = &o_value;
                     size_t end = o->separator_length ? o->separator_start : o->logical_boundary;
                     int64_t width;
                     CHECK(reference_width(&s, start, end, &width));

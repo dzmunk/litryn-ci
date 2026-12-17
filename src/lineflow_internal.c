@@ -72,6 +72,7 @@ struct litryn_flow_engine
     litryn_allocator allocator;
     litryn_layout_unit measure;
     litryn_linebreak_view breaks;
+    size_t break_at; /* Paragraph cursor of opportunity reads (opportunity). */
     litryn_typesetting_view text;
     litryn_lineflow_work work;
     litryn_vector runs, clusters, candidates, scratch, radix_scratch;
@@ -116,6 +117,12 @@ typedef struct desired_point
 } desired_point;
 
 typedef litryn_flow_engine builder;
+
+/* Opportunity `i` of the analysis. */
+static litryn_linebreak_opportunity opportunity(builder *b, size_t i)
+{
+    return litryn_linebreak_opportunity_at(&b->breaks, &b->break_at, i);
+}
 
 static litryn_result add_signed(int64_t a, int64_t c, int64_t *out)
 {
@@ -906,7 +913,8 @@ static size_t fitting(builder *b, point start, size_t minimum, litryn_layout_uni
  * before the last opportunity's boundary, in this paragraph or an earlier one. */
 static void candidate_at(builder *b, size_t i, size_t *scalar, litryn_typesetting_reader *reader)
 {
-    const litryn_linebreak_opportunity *o = &b->breaks.opportunities[i];
+    const litryn_linebreak_opportunity o_value = opportunity(b, i);
+    const litryn_linebreak_opportunity *o = &o_value;
     while (*scalar < b->text.scalar_count &&
            litryn_typesetting_scalar_in(litryn_typesetting_reader_piece(reader, *scalar), *scalar)
                    .logical_start < o->logical_boundary)
@@ -963,8 +971,8 @@ static litryn_result position(builder *b, size_t first, size_t last)
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     candidate *c = b->candidates.data;
-    for (size_t p = b->breaks.opportunities[first].paragraph;
-         p <= b->breaks.opportunities[last].paragraph; ++p)
+    const size_t through = opportunity(b, last).paragraph;
+    for (size_t p = opportunity(b, first).paragraph; p <= through; ++p)
     {
         const litryn_linebreak_paragraph *q = &b->breaks.paragraphs[p];
         TRY(prepare(b, p));
@@ -974,8 +982,9 @@ static litryn_result position(builder *b, size_t first, size_t last)
         }
         for (size_t i = q->first_opportunity; i < q->first_opportunity + q->opportunity_count; ++i)
         {
-            const litryn_linebreak_opportunity *o = &b->breaks.opportunities[i];
-            TRY(point_at(b, o->separator_length ? o->separator_start : o->logical_boundary,
+            const litryn_linebreak_opportunity o =
+                litryn_linebreak_paragraph_opportunity(q, i - q->first_opportunity);
+            TRY(point_at(b, o.separator_length ? o.separator_start : o.logical_boundary,
                          &c[i].position));
         }
         c[q->first_opportunity].positioned = true;
@@ -991,6 +1000,7 @@ litryn_result litryn_flow_segment(litryn_flow_engine *b, size_t first, size_t la
     candidate *c = b->candidates.data;
     size_t safe = LITRYN_LINEFLOW_NONE;
     size_t deferred = LITRYN_LINEFLOW_NONE;
+    const size_t paragraph = opportunity(b, first).paragraph;
     for (size_t i = last + 1; i > first;)
     {
         --i;
@@ -1011,7 +1021,7 @@ litryn_result litryn_flow_segment(litryn_flow_engine *b, size_t first, size_t la
                        .key = signed_key(c[i].position.prefix)};
             TRY(litryn_vector_append(&b->prefix_index.entries, &e, 1));
             e.group = 0;
-            if (!distance_in(b, c[i].position, b->breaks.opportunities[first].paragraph, &e.key))
+            if (!distance_in(b, c[i].position, paragraph, &e.key))
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
@@ -1477,7 +1487,8 @@ litryn_result litryn_flow_select(litryn_flow_engine *b, size_t paragraph, size_t
     *out = (litryn_flow_selection){0};
     TRY(position(b, first, last));
     const candidate *c = b->candidates.data;
-    const litryn_linebreak_opportunity *terminal = &b->breaks.opportunities[last];
+    const litryn_linebreak_opportunity terminal_value = opportunity(b, last);
+    const litryn_linebreak_opportunity *terminal = &terminal_value;
     size_t finish =
         terminal->separator_length ? terminal->separator_start : terminal->logical_boundary;
     if (prefix_end < start || prefix_end > finish || prefix_width < 0 || first > last)
@@ -1508,7 +1519,8 @@ litryn_result litryn_flow_select(litryn_flow_engine *b, size_t paragraph, size_t
         litryn_flow_tracking_asked(b, cluster_lower(b, prefix_end), cluster_lower(b, finish));
     for (size_t k = last + 1; tabs && k-- > first;)
     {
-        const litryn_linebreak_opportunity *o = &b->breaks.opportunities[k];
+        const litryn_linebreak_opportunity o_value = opportunity(b, k);
+        const litryn_linebreak_opportunity *o = &o_value;
         const size_t at = o->separator_length ? o->separator_start : o->logical_boundary;
         if (c[k].deferred || !c[k].position.aligned || at < prefix_end)
         {
@@ -1547,7 +1559,7 @@ litryn_result litryn_flow_select(litryn_flow_engine *b, size_t paragraph, size_t
         {
             out->outcome = LITRYN_LINEFLOW_RESHAPE_REQUIRED;
             out->opportunity = deferred;
-            out->boundary = b->breaks.opportunities[deferred].logical_boundary;
+            out->boundary = opportunity(b, deferred).logical_boundary;
             out->reason = c[deferred].reason;
             return LITRYN_OK;
         }
@@ -1557,7 +1569,8 @@ litryn_result litryn_flow_select(litryn_flow_engine *b, size_t paragraph, size_t
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
     }
-    const litryn_linebreak_opportunity *o = &b->breaks.opportunities[chosen];
+    const litryn_linebreak_opportunity o_value = opportunity(b, chosen);
+    const litryn_linebreak_opportunity *o = &o_value;
     size_t end = o->separator_length ? o->separator_start : o->logical_boundary;
     if (!c[chosen].position.aligned)
     {
@@ -1809,7 +1822,6 @@ bool litryn_flow_serves(const litryn_flow_engine *b, const litryn_linebreak_resu
     litryn_linebreak_view v;
     return b && input && b->measure == measure && litryn_linebreak_get(input, &v) == LITRYN_OK &&
            v.typesetting == b->breaks.typesetting && v.paragraphs == b->breaks.paragraphs &&
-           v.opportunities == b->breaks.opportunities &&
            v.opportunity_count == b->breaks.opportunity_count;
 }
 
