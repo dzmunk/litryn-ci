@@ -3,38 +3,7 @@
 #include "evaluated_view.h"
 #include "forward_targets.h"
 #include "litryn/vector.h"
-
-/* Bytes of a publication kept for later ones: a page's paint or key, a packet unit, a story's
- * snapshot chunk. Immutable once made and reference counted. Its allocator outlives every holder
- * (a story store's, or the publication's caller's). A unit whose bytes its publication can make
- * again from records it holds may let them go between uses (litryn_section_unit_release): then
- * `bytes` is NULL, and its length and identity stay, until they are given back exactly. */
-typedef struct litryn_section_unit
-{
-    litryn_allocator allocator;
-    size_t references, length;
-    unsigned char *bytes;
-} litryn_section_unit;
-
-static inline const unsigned char *litryn_section_unit_bytes(const litryn_section_unit *u)
-{
-    return u->bytes;
-}
-
-/* A unit holding a copy of length bytes, with one reference. */
-litryn_result litryn_section_unit_create(litryn_allocator, const unsigned char *bytes,
-                                         size_t length, litryn_section_unit **);
-/* A unit of `length` bytes not yet held: released from the start (litryn_section_unit_restore). */
-litryn_result litryn_section_unit_create_released(litryn_allocator, size_t length,
-                                                  litryn_section_unit **);
-void litryn_section_unit_hold(litryn_section_unit *);
-/* Lets a unit's bytes go; its length stays. */
-void litryn_section_unit_release(litryn_section_unit *);
-/* Gives a released unit its bytes again: `length` bytes equal to its length, copied. */
-litryn_result litryn_section_unit_restore(litryn_section_unit *, const unsigned char *bytes,
-                                          size_t length);
-/* Drops a reference; the last frees the unit. NULL is ignored. */
-void litryn_section_unit_drop(litryn_section_unit *);
+#include "section_units.h"
 
 /* What a story's snapshot write left for the next one: its bindings units and its edit targets'
  * units, each held with the values it was written from as written (relative to the chunk or target
@@ -77,7 +46,9 @@ typedef struct litryn_section_piece
      * and `length` its encoded length, encoded only as it is written out. */
     size_t base64;
     /* 0, bytes the output's owner holds (complete output); the directory kind otherwise: 1, page
-     * `unit`'s paint; 2, packet unit `unit`; 3, a story's snapshot chunk, whose unit is `held`. */
+     * `unit`'s paint; 2, packet unit `unit`; 3, a story's snapshot chunk, whose unit is `held`.
+     * LITRYN_SECTION_GROUP_PIECE: page group `unit`, taken whole from the last sections'
+     * segments (litryn_native_html_parts.held_groups), its bytes written nowhere. */
     unsigned kind;
     litryn_section_unit *held;
 } litryn_section_piece;
@@ -93,6 +64,19 @@ typedef struct litryn_native_html_parts
     size_t packet_end_count;
     /* Optional, one per unit: its retained bytes, proved current by the caller. */
     const litryn_native_html_kept_unit *packet_reuse;
+    /* Optional, sections with page_spans and packet_ends: per page and one more, the index of its
+     * head among the packet's page units (those after its table and components), ascending. */
+    const size_t *packet_page_first;
+    /* Optional, sections with page_spans: an initialized vector of litryn_section_group receiving
+     * each page's directory entries in the body (its paint), then, with packet_page_first, each
+     * page's in the packet (its head and lines). */
+    litryn_vector *groups;
+    /* Optional, with groups and pieces: per group (body groups, then packet groups), whether the
+     * sections take its stretch whole from the last publication's segments, the caller having
+     * proved its units theirs. Such a group is written as one piece of no bytes
+     * (LITRYN_SECTION_GROUP_PIECE) and has no directory entries; its group says so (held). Its
+     * page's paint is external, and its packet units kept and external. */
+    const bool *held_groups;
     /* Optional: an initialized vector of litryn_section_piece that receives what the output
      * refers to rather than copies. In sections, the external units; in a complete output with
      * `held`, the svg, the packet (as base64) and the writer's buffers as they fill. */

@@ -1450,12 +1450,14 @@ static void sort_indices(const litryn_semantic_entry *entries, size_t *items, si
 }
 
 static litryn_result build_stories(walker *w, litryn_semantic_index *x,
-                                   const litryn_semantic_story *stories, size_t count);
+                                   const litryn_semantic_story *stories, size_t count,
+                                   const litryn_semantic_visit *visits);
 
 litryn_result litryn_semantic_index_build(litryn_semantic_index *x, const litryn_source *source,
                                           litryn_source_id id,
                                           const litryn_authored_result *authored,
                                           const litryn_semantic_story *stories, size_t count,
+                                          const litryn_semantic_visit *visits,
                                           litryn_semantic_artworks artworks,
                                           litryn_semantic_elements elements)
 {
@@ -1483,7 +1485,7 @@ litryn_result litryn_semantic_index_build(litryn_semantic_index *x, const litryn
                 .footnotes = &footnotes,
                 .picture = litryn_authored_handle_null(),
                 .artworks = artworks};
-    const litryn_result r = build_stories(&w, x, stories, count);
+    const litryn_result r = build_stories(&w, x, stories, count, visits);
     litryn_vector_destroy(&endnotes);
     litryn_vector_destroy(&footnotes);
     TRY(r);
@@ -1491,7 +1493,8 @@ litryn_result litryn_semantic_index_build(litryn_semantic_index *x, const litryn
 }
 
 static litryn_result build_stories(walker *w, litryn_semantic_index *x,
-                                   const litryn_semantic_story *stories, size_t count)
+                                   const litryn_semantic_story *stories, size_t count,
+                                   const litryn_semantic_visit *visits)
 {
     const litryn_authored_result *authored = w->authored;
     for (size_t s = 0; s < count; ++s)
@@ -1505,12 +1508,19 @@ static litryn_result build_stories(walker *w, litryn_semantic_index *x,
         /* Each text's own notes: footnotes entered after it, as assembly enters them, whatever
          * \\endnotes it holds. */
         w->endnotes->length = w->footnotes->length = 0;
-        litryn_authored_node_info info;
-        TRY(litryn_authored_result_node(authored, story.body, &info));
-        for (size_t i = 0; i < info.child_count; ++i)
+        const litryn_semantic_visit all = {.all = true};
+        const litryn_semantic_visit *read = visits ? visits + s : &all;
+        litryn_authored_node_info info = {0};
+        if (read->all)
+        {
+            TRY(litryn_authored_result_node(authored, story.body, &info));
+        }
+        const size_t children = read->all ? info.child_count : read->count;
+        for (size_t i = 0; i < children; ++i)
         {
             litryn_authored_handle child;
-            TRY(litryn_authored_result_child(authored, story.body, i, &child));
+            TRY(litryn_authored_result_child(authored, story.body,
+                                             read->all ? i : read->children[i], &child));
             TRY(visit(w, child, 1));
         }
         /* Footnote bodies are entered after their text (the assembly's order): what they hold

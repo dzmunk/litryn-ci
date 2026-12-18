@@ -75,6 +75,8 @@ static bool blank_navigation_frames(void)
         CHECK(d.inline_measure == r.inline_measure && d.mapping_count == r.mapping_count &&
               d.display_length == r.display_length);
 #define SAME(records, field) CHECK(d.records[i].field == r.records[i].field)
+#define SAME_LINE(field) \
+    CHECK(litryn_text_display_line_at(&d, i).field == litryn_text_display_line_at(&r, i).field)
 #define SAME_CLUSTER(field) \
     CHECK(litryn_text_display_cluster_at(&d, i).field == \
           litryn_text_display_cluster_at(&r, i).field)
@@ -95,21 +97,21 @@ static bool blank_navigation_frames(void)
         }
         for (size_t i = 0; i < d.line_count; ++i)
         {
-            SAME(lines, input_line);
-            SAME(lines, composition_line);
-            SAME(lines, page);
-            SAME(lines, paragraph);
-            SAME(lines, block_start);
-            SAME(lines, baseline);
-            SAME(lines, block_end);
-            SAME(lines, logical_inline_advance);
-            SAME(lines, optical_inline_advance);
-            SAME(lines, left_protrusion);
-            SAME(lines, right_protrusion);
-            SAME(lines, first_cluster);
-            SAME(lines, cluster_count);
-            SAME(lines, first_glyph);
-            SAME(lines, glyph_count);
+            SAME_LINE(input_line);
+            SAME_LINE(composition_line);
+            SAME_LINE(page);
+            SAME_LINE(paragraph);
+            SAME_LINE(block_start);
+            SAME_LINE(baseline);
+            SAME_LINE(block_end);
+            SAME_LINE(logical_inline_advance);
+            SAME_LINE(optical_inline_advance);
+            SAME_LINE(left_protrusion);
+            SAME_LINE(right_protrusion);
+            SAME_LINE(first_cluster);
+            SAME_LINE(cluster_count);
+            SAME_LINE(first_glyph);
+            SAME_LINE(glyph_count);
         }
         for (size_t i = 0; i < d.cluster_count; ++i)
         {
@@ -157,6 +159,7 @@ static bool blank_navigation_frames(void)
                   ds.units_per_em == rs.units_per_em);
         }
 #undef SAME
+#undef SAME_LINE
 #undef SAME_CLUSTER
 #undef SAME_DRAW
         litryn_native_edit_view edit;
@@ -166,10 +169,11 @@ static bool blank_navigation_frames(void)
         size_t last = SIZE_MAX;
         for (size_t i = 0; i < edit.count; ++i)
         {
-            CHECK(test_cell(frame.interaction.geometry, i).target < frame.edits.targets.length);
-            const litryn_forward_target *t =
-                &((const litryn_forward_target *)
-                      frame.edits.targets.data)[test_cell(frame.interaction.geometry, i).target];
+            CHECK(test_cell(frame.interaction.geometry, i).target <
+                  litryn_forward_target_count(&frame.edits));
+            const litryn_forward_target held = litryn_forward_target_at(
+                &frame.edits, NULL, test_cell(frame.interaction.geometry, i).target);
+            const litryn_forward_target *t = &held;
             CHECK(test_cell(frame.interaction.geometry, i).navigation_group == t->authority);
             if (first == SIZE_MAX)
                 first = t->authority;

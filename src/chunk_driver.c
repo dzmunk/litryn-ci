@@ -736,6 +736,15 @@ litryn_result litryn_driver_sequence_chunk(const litryn_driver_sequence *s, size
     return LITRYN_OK;
 }
 
+size_t litryn_driver_sequence_find(const litryn_driver_sequence *s, size_t space, size_t unit)
+{
+    if (!s || space >= LITRYN_DRIVER_SPACES || unit >= s->chunks.total[space])
+    {
+        return s ? s->chunks.count : 0;
+    }
+    return litryn_blocks_find(&s->chunks, space, unit);
+}
+
 size_t litryn_driver_sequence_bytes(const litryn_driver_sequence *s)
 {
     if (!s)

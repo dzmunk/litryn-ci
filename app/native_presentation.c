@@ -285,7 +285,7 @@ static litryn_result relocate(const litryn_native_presentation *p,
                     /* An emptied story's caret line is a blank cell reached as a gap. */
                     const bool empty_story =
                         source.position != SIZE_MAX &&
-                        ((const litryn_forward_target *)p->edits.targets.data)[cell.target].kind ==
+                        litryn_forward_target_at(&p->edits, NULL, cell.target).kind ==
                             LITRYN_FORWARD_TARGET_EMPTY_STORY;
                     /* Undo's and Redo's place, which may stand anywhere, takes no side without a
                      * stop (an inline formula's inside). */
@@ -401,9 +401,10 @@ static litryn_result relocate(const litryn_native_presentation *p,
      * empty-body recovery. No synthetic line or source edit is created.
      * Generic/forward targets do not qualify. */
     if (s == LITRYN_OK && (!post || !post->source_id.value) && initial_marker &&
-        p->edits.targets.length == 1 && p->interaction.geometry)
+        litryn_forward_target_count(&p->edits) == 1 && p->interaction.geometry)
     {
-        const litryn_forward_target *target = p->edits.targets.data;
+        const litryn_forward_target only_target = litryn_forward_target_at(&p->edits, NULL, 0);
+        const litryn_forward_target *target = &only_target;
         const litryn_visual_authority *authorities = p->edits.authorities.data;
         litryn_native_edit_view geometry;
         s = litryn_native_edit_get(p->interaction.geometry, &geometry);
@@ -522,15 +523,43 @@ static litryn_native_placement placement_of(const litryn_text_itemization_view *
     return placement;
 }
 
-/* With a paragraph-local edit (paragraph_edit), every other paragraph's authored bytes are the
- * last capture's, moved past the range by the edit's source difference: only the range's own are
- * read. */
+/* The paragraphs a capture's view made again of the last one's: the last view's [first, first +
+ * was) became [first, first + count), every later one moved by their difference. */
+typedef struct paragraph_range
+{
+    size_t first, count, was;
+} paragraph_range;
+
+/* The paragraphs of `paragraphs` a view made again of the last view's, as `taken` states them
+ * (litryn_evaluated_taken_from): its range, widened to every other chunk it made again. False when
+ * it made none of the last view's paragraphs again, which leaves no place to derive from. */
+static bool taken_range(const litryn_evaluated_taken *taken, size_t paragraphs,
+                        paragraph_range *out)
+{
+    size_t first = taken->first;
+    size_t end = taken->first + taken->count;
+    bool any = taken->count || taken->was_count; /* Else no paragraph moved: the range is none. */
+    for (size_t k = 0; k < taken->made_count && taken->made[k] < paragraphs; ++k)
+    {
+        const size_t i = taken->made[k];
+        first = any && first < i ? first : i;
+        end = any && end > i + 1 ? end : i + 1;
+        any = true;
+    }
+    const size_t was = end - first - taken->count + taken->was_count;
+    *out = (paragraph_range){first, end - first, was};
+    return was != 0;
+}
+
+/* Every paragraph's placement. With `was`, the last capture, the paragraphs `edit` its view made
+ * again and `map` the realization's edit: every other paragraph's authored bytes are the last
+ * capture's, moved through the map, and only the range's own are read. */
 static litryn_result collect_placements(litryn_allocator a, litryn_native_presentation *p,
                                         const litryn_vector *composed, const litryn_vector *keeps,
                                         const litryn_vector *breaks,
                                         const litryn_document_result *document,
                                         const litryn_native_presentation *was,
-                                        const paragraph_edit *edit)
+                                        const paragraph_range *edit, const litryn_edit_map *map)
 {
     litryn_text_itemization_view items;
     TRY_PLACEMENT(litryn_text_itemization_get(
@@ -542,33 +571,45 @@ static litryn_result collect_placements(litryn_allocator a, litryn_native_presen
     {
         return LITRYN_OK;
     }
-    TRY_PLACEMENT(litryn_vector_reserve_exact(&p->placements, composed->length));
-    const bool local = was && edit->count &&
-                       was->placements.length + edit->count == composed->length + edit->was_count;
+    const size_t n = composed->length;
+    TRY_PLACEMENT(litryn_vector_reserve_exact(&p->placements, n));
+    const bool local = was && edit->first + edit->count <= n &&
+                       was->placements.length + edit->count == n + edit->was;
+    const size_t first = local ? edit->first : n;
+    const size_t end = local ? edit->first + edit->count : n;
     const litryn_native_placement *last = local ? was->placements.data : NULL;
-    for (size_t i = 0; i < composed->length; ++i)
+    /* Reserved: the appends cannot fail. */
+    if (local)
     {
-        litryn_native_placement placement;
-        const bool after = i >= edit->paragraph + edit->count;
-        if (local && (i < edit->paragraph || after))
+        (void)litryn_vector_append(&p->placements, last, first);
+    }
+    for (size_t i = local ? first : 0; i < end; ++i)
+    {
+        const litryn_native_placement placement = placement_of(&items, i, composed, keeps, breaks);
+        (void)litryn_vector_append(&p->placements, &placement, 1);
+    }
+    if (local)
+    {
+        (void)litryn_vector_append(&p->placements, last + first + edit->was, n - end);
+    }
+    litryn_native_placement *placed = p->placements.data;
+    for (size_t i = first ? 0 : end; local && i < n; i = i + 1 == first ? end : i + 1)
+    {
+        litryn_native_placement *x = &placed[i];
+        x->composed = ((const litryn_text_layout_placement *)composed->data)[i];
+        x->keep = ((const litryn_publishing_flow_keep *)keeps->data)[i];
+        x->transition = ((const unsigned char *)breaks->data)[i];
+        size_t now = x->source;
+        const litryn_edit_side side =
+            x->generated ? LITRYN_EDIT_BEFORE
+                         : litryn_edit_map_side(map, LITRYN_EDIT_SOURCE, x->source, &now);
+        x->source = now;
+        if (side != LITRYN_EDIT_BEFORE && side != LITRYN_EDIT_AFTER)
         {
-            placement = last[after ? i - edit->count + edit->was_count : i];
-            placement.composed = ((const litryn_text_layout_placement *)composed->data)[i];
-            placement.keep = ((const litryn_publishing_flow_keep *)keeps->data)[i];
-            placement.transition = ((const unsigned char *)breaks->data)[i];
-            if (after && !placement.generated && placement.source >= edit->source_from)
-            {
-                placement.source = (size_t)((litryn_i64)placement.source + edit->source);
-            }
+            *x = placement_of(&items, i, composed, keeps, breaks);
         }
-        else
-        {
-            placement = placement_of(&items, i, composed, keeps, breaks);
-        }
-        TRY_PLACEMENT(litryn_vector_append(&p->placements, &placement, 1));
     }
     /* A list item's break, which its marker took to stand with it, is the item's to explain. */
-    litryn_native_placement *placed = p->placements.data;
     for (size_t i = 0; i < p->placements.length; ++i)
     {
         size_t item = i;
@@ -742,28 +783,6 @@ static litryn_result table_edge(const litryn_native_table_grid *g, unsigned k,
         return k ? litryn_layout_scale_ratio(g->rest, k, g->parts, out) : LITRYN_OK;
     }
     return litryn_native_table_walk_edges(g, k, NULL, out);
-}
-
-/* Only paragraphs whose position depends on the eventual page need this array.
- * Allocate once for the whole flow so that frames can borrow it until layout ends. */
-static litryn_result side_offset(litryn_allocator a, litryn_text_layout_frames *frames,
-                                 litryn_glyph_side_offset **offsets, size_t count, size_t index,
-                                 litryn_glyph_side_offset offset)
-{
-    if (!*offsets)
-    {
-        if (count > SIZE_MAX / sizeof(**offsets))
-        {
-            return LITRYN_ERROR_OVERFLOW;
-        }
-        const size_t bytes = count * sizeof(**offsets);
-        TRY(litryn_allocate(a, bytes, _Alignof(litryn_glyph_side_offset), (void **)offsets));
-        memset(*offsets, 0, bytes);
-        frames->side_count = count;
-        frames->side_offsets = *offsets;
-    }
-    (*offsets)[index] = offset;
-    return LITRYN_OK;
 }
 
 /* One paragraph's place in a table, or none (table NULL): its table, row and cell, its
@@ -980,33 +999,33 @@ static litryn_result margin_place(const litryn_publishing *publishing,
     *fits = false;
     litryn_publishing_view model;
     TRY(litryn_publishing_get(publishing, &model));
-    if (!display->line_frames || display->line_frames[line] >= model.frame_count)
+    if (!display->framed || litryn_text_display_line_frame(display, line) >= model.frame_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const size_t frame = display->line_frames[line];
+    const size_t frame = litryn_text_display_line_frame(display, line);
     const litryn_publishing_frame *f = &model.frames[frame];
     if (f->page >= model.page_count || !f->columns)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const size_t paragraph = display->lines[line].paragraph;
+    const size_t paragraph = litryn_text_display_line_paragraph(display, line);
     /* Its anchor line: the next paragraph's first line, on its page. */
-    litryn_layout_unit top = display->lines[line].block_start;
+    litryn_layout_unit top = litryn_text_display_line_placed(display, line)->block_start;
     size_t anchor = SIZE_MAX;
     for (size_t j = 0; !in_line && j < display->line_count; ++j)
     {
-        if (display->lines[j].paragraph == paragraph + 1 &&
-            (anchor == SIZE_MAX ||
-             display->lines[j].logical_start < display->lines[anchor].logical_start))
+        if (litryn_text_display_line_paragraph(display, j) == paragraph + 1 &&
+            (anchor == SIZE_MAX || litryn_text_display_line_logical_start(display, j) <
+                                       litryn_text_display_line_logical_start(display, anchor)))
         {
             anchor = j;
         }
     }
-    if (anchor != SIZE_MAX && display->line_frames[anchor] < model.frame_count &&
-        model.frames[display->line_frames[anchor]].page == f->page)
+    if (anchor != SIZE_MAX && litryn_text_display_line_frame(display, anchor) < model.frame_count &&
+        model.frames[litryn_text_display_line_frame(display, anchor)].page == f->page)
     {
-        top = display->lines[anchor].block_start;
+        top = litryn_text_display_line_placed(display, anchor)->block_start;
     }
     litryn_publishing_column_box first;
     litryn_publishing_column_box last;
@@ -1056,7 +1075,8 @@ static litryn_result margin_place(const litryn_publishing *publishing,
                                                                      : top + height};
         unfit->marked = true;
         unfit->mark_owner = SIZE_MAX;
-        unfit->mark_page = display->line_boxes ? display->line_boxes[line].page : f->page;
+        unfit->mark_page =
+            display->framed ? litryn_text_display_line_box(display, line).page : f->page;
         unfit->mark_frame = frame;
         memcpy(unfit->mark, box, sizeof(box));
         return LITRYN_OK;
@@ -1081,37 +1101,36 @@ static litryn_result free_place(const litryn_publishing *publishing,
 {
     litryn_publishing_view model;
     TRY(litryn_publishing_get(publishing, &model));
-    if (!display->line_frames || !display->line_boxes ||
-        display->line_frames[line] >= model.frame_count)
+    if (!display->framed || litryn_text_display_line_frame(display, line) >= model.frame_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const size_t paragraph = display->lines[line].paragraph;
+    const size_t paragraph = litryn_text_display_line_paragraph(display, line);
     size_t anchor = line;
     for (size_t j = 0; !in_line && j < display->line_count; ++j)
     {
-        if (display->lines[j].paragraph == paragraph + 1 &&
-            (anchor == line ||
-             display->lines[j].logical_start < display->lines[anchor].logical_start))
+        if (litryn_text_display_line_paragraph(display, j) == paragraph + 1 &&
+            (anchor == line || litryn_text_display_line_logical_start(display, j) <
+                                   litryn_text_display_line_logical_start(display, anchor)))
         {
             anchor = j;
         }
     }
-    if (display->line_frames[anchor] >= model.frame_count ||
-        model.frames[display->line_frames[anchor]].page !=
-            model.frames[display->line_frames[line]].page)
+    if (litryn_text_display_line_frame(display, anchor) >= model.frame_count ||
+        model.frames[litryn_text_display_line_frame(display, anchor)].page !=
+            model.frames[litryn_text_display_line_frame(display, line)].page)
     {
         anchor = line;
     }
-    const size_t frame = display->line_frames[anchor];
+    const size_t frame = litryn_text_display_line_frame(display, anchor);
     const litryn_publishing_frame *f = &model.frames[frame];
-    const litryn_line_box *box = &display->line_boxes[anchor];
-    litryn_layout_unit left = box->left;
+    const litryn_line_box box = litryn_text_display_line_box(display, anchor);
+    litryn_layout_unit left = box.left;
     for (size_t k = 0; k < f->columns; ++k)
     {
         litryn_publishing_column_box column;
         TRY(litryn_publishing_column_materialize(publishing, frame, k, &column));
-        if (column.left <= box->left && box->left < column.right)
+        if (column.left <= box.left && box.left < column.right)
         {
             left = column.left;
             break;
@@ -1119,7 +1138,7 @@ static litryn_result free_place(const litryn_publishing *publishing,
     }
     figure->margin = figure->free = true;
     figure->margin_x = left;
-    figure->margin_y = display->lines[anchor].block_start;
+    figure->margin_y = litryn_text_display_line_placed(display, anchor)->block_start;
     return LITRYN_OK;
 }
 
@@ -1163,11 +1182,11 @@ static litryn_result stand_place(const litryn_publishing *publishing,
                                  const litryn_text_paragraph *q, litryn_vector *reaches,
                                  litryn_native_figure *figure)
 {
-    if (!display->line_boxes || !display->line_frames)
+    if (!display->framed || !display->framed)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_line_box column = display->line_boxes[line];
+    const litryn_line_box column = litryn_text_display_line_box(display, line);
     litryn_layout_unit width = 0;
     litryn_layout_unit height = 0;
     litryn_layout_unit above = 0;
@@ -1230,17 +1249,18 @@ static litryn_result stand_place(const litryn_publishing *publishing,
     {
         for (size_t k = line; k-- > 0;)
         {
-            if (!in_column(&display->line_boxes[k], &column))
+            const litryn_line_box box = litryn_text_display_line_box(display, k);
+            if (!in_column(&box, &column))
             {
                 break;
             }
-            const size_t before = display->lines[k].paragraph;
+            const size_t before = litryn_text_display_line_paragraph(display, k);
             const litryn_text_paragraph *b =
                 before < items->paragraph_count ? &items->paragraphs[before] : NULL;
             if (b && !b->list_marker && !litryn_text_edge_beside(b->edge) &&
                 !(b->object && b->object_wrap.kind != LITRYN_PUBLISHING_WRAP_NONE))
             {
-                y = display->lines[k].block_end + above;
+                y = litryn_text_display_line_placed(display, k)->block_end + above;
                 break;
             }
         }
@@ -1274,7 +1294,7 @@ static litryn_result collect_figures(litryn_allocator a, litryn_native_presentat
                                      const litryn_publishing *publishing)
 {
     litryn_text_itemization_view items;
-    litryn_text_display_view display;
+    litryn_text_display_view display = {0};
     litryn_held_text_init(&p->names, a);
     litryn_result s = litryn_text_itemization_get(
         litryn_content_realization_items(litryn_document_realization(document)), &items);
@@ -1282,6 +1302,7 @@ static litryn_result collect_figures(litryn_allocator a, litryn_native_presentat
     {
         s = litryn_text_display_get(litryn_render_frame_display(p->frame), &display);
     }
+    litryn_text_display_reader display_read = litryn_text_display_read(&display);
     if (s == LITRYN_OK)
     {
         s = litryn_vector_init(&p->figures, a, sizeof(litryn_native_figure),
@@ -1304,7 +1325,7 @@ static litryn_result collect_figures(litryn_allocator a, litryn_native_presentat
     }
     for (size_t i = 0; s == LITRYN_OK && i < display.line_count; ++i)
     {
-        const size_t paragraph = display.lines[i].paragraph;
+        const size_t paragraph = litryn_text_display_read_paragraph(&display_read, i);
         if (paragraph >= items.paragraph_count)
         {
             s = LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1380,7 +1401,9 @@ static litryn_result collect_figures(litryn_allocator a, litryn_native_presentat
         }
         /* Its inline objects (LANGUAGE §5): each where its one cluster stands, on an exact page
          * (a pending page is not painted). */
-        const litryn_glyph_geometry_line *line = &display.lines[i];
+        const litryn_glyph_geometry_line line_value =
+            litryn_text_display_read_line(&display_read, i);
+        const litryn_glyph_geometry_line *line = &line_value;
         for (size_t at = litryn_text_object_from(&items, line->logical_start);
              s == LITRYN_OK && litryn_text_display_line_exact(&display, i) &&
              at < items.object_count &&
@@ -1621,12 +1644,12 @@ static litryn_result collect_boxes(litryn_allocator a, litryn_native_presentatio
     litryn_line_box area = {0};
     for (size_t l = 0; s == LITRYN_OK && l < display.line_count; ++l)
     {
-        const litryn_glyph_geometry_line *line = &display.lines[l];
+        const litryn_glyph_geometry_line line_value = litryn_text_display_line_at(&display, l);
+        const litryn_glyph_geometry_line *line = &line_value;
         size_t run = line->paragraph < items.paragraph_count ? runs[line->paragraph] : 0;
-        if (run && display.line_boxes && footnote_body(&items, line->paragraph))
+        if (run && display.framed && footnote_body(&items, line->paragraph))
         {
-            const litryn_line_box column =
-                display.line_columns ? display.line_columns[l] : display.line_boxes[l];
+            const litryn_line_box column = litryn_text_display_line_column(&display, l);
             if (!area_run || area_of != run || column.page != area.page ||
                 column.frame != area.frame || column.left != area.left || column.top != area.top)
             {
@@ -1650,7 +1673,7 @@ static litryn_result collect_boxes(litryn_allocator a, litryn_native_presentatio
         const bool held_apart =
             line->paragraph < items.paragraph_count && !run && apart(&items, line->paragraph);
         s = s == LITRYN_OK ? litryn_vector_append(&p->line_apart, &held_apart, 1) : s;
-        if (s != LITRYN_OK || !run || !display.line_boxes)
+        if (s != LITRYN_OK || !run || !display.framed)
         {
             continue;
         }
@@ -1665,8 +1688,7 @@ static litryn_result collect_boxes(litryn_allocator a, litryn_native_presentatio
         {
             /* Where layout placed it: a nudged line's box moved with it, its column did not. */
             const litryn_layout_unit column_left =
-                display.line_columns ? display.line_columns[l].left
-                                     : display.line_boxes[l].left - line->nudge[0];
+                litryn_text_display_line_column(&display, l).left;
             const litryn_layout_unit left = line->inline_origin - line->nudge[0] - column_left;
             const litryn_layout_unit right = left + line->logical_inline_advance;
             r->text_left = left < r->text_left ? left : r->text_left;
@@ -1760,12 +1782,14 @@ typedef struct placed_row
  * caption in a cell moves no row, and a table's own nudge moves its paint once (paint_table). */
 static litryn_layout_unit placed_top(const litryn_text_display_view *d, size_t line)
 {
-    return d->lines[line].block_start - d->lines[line].nudge[1];
+    return litryn_text_display_line_placed(d, line)->block_start -
+           litryn_text_display_line_placed(d, line)->nudge[1];
 }
 
 static litryn_layout_unit placed_bottom(const litryn_text_display_view *d, size_t line)
 {
-    return d->lines[line].block_end - d->lines[line].nudge[1];
+    return litryn_text_display_line_placed(d, line)->block_end -
+           litryn_text_display_line_placed(d, line)->nudge[1];
 }
 
 /* Where layout placed the lowest of display lines [first, last]: a split paragraph's longest
@@ -1784,11 +1808,11 @@ static litryn_layout_unit placed_lowest(const litryn_text_display_view *d, size_
 
 static litryn_line_box placed_box(const litryn_text_display_view *d, size_t line)
 {
-    litryn_line_box box = d->line_boxes[line];
-    box.left -= d->lines[line].nudge[0];
-    box.right -= d->lines[line].nudge[0];
-    box.top -= d->lines[line].nudge[1];
-    box.bottom -= d->lines[line].nudge[1];
+    litryn_line_box box = litryn_text_display_line_box(d, line);
+    box.left -= litryn_text_display_line_placed(d, line)->nudge[0];
+    box.right -= litryn_text_display_line_placed(d, line)->nudge[0];
+    box.top -= litryn_text_display_line_placed(d, line)->nudge[1];
+    box.bottom -= litryn_text_display_line_placed(d, line)->nudge[1];
     return box;
 }
 
@@ -1854,7 +1878,8 @@ static litryn_result measure_row(const litryn_text_itemization_view *iv,
          * turn in, on each of them) and its insets deep. */
         const litryn_layout_unit cell_height =
             cell.cell && (cell.cell->turn & 1u)
-                ? d->lines[lines[at][0]].turn_measure + cell.inset[0] + cell.inset[2]
+                ? litryn_text_display_line_placed(d, lines[at][0])->turn_measure + cell.inset[0] +
+                      cell.inset[2]
                 : placed_lowest(d, lines[last][0], lines[last][1]) + reach[1] - cell_top;
         /* A cell spanning rows stands down to its last row's foot: not this row's measure. */
         if (!(cell.cell && cell.cell->row_span > 1))
@@ -1915,7 +1940,7 @@ static litryn_result paint_table(litryn_native_presentation *p,
     TRY(table_edge(&grid, t->columns, &right));
     /* The cell line includes the table's horizontal nudge and its page side.
      * Its rows already include the vertical nudge (collect_table). */
-    const litryn_layout_unit x0 = d->line_boxes[anchor].left + left;
+    const litryn_layout_unit x0 = litryn_text_display_line_box(d, anchor).left + left;
     const litryn_layout_unit x1 = x0 + right;
     const litryn_layout_unit whole[4] = {x0, rows[0].top, x1, rows[count - 1].bottom};
     TRY(table_part(p, from, anchor, &t->box, 1, whole));
@@ -2129,11 +2154,11 @@ static litryn_result collect_table(litryn_allocator a, litryn_native_presentatio
                 const span_down held = {
                     .last = r + cell.cell->row_span - 1,
                     .top = rows[r].top,
-                    .height =
-                        cell.cell->turn & 1u
-                            ? d->lines[lines[i][0]].turn_measure + cell.inset[0] + cell.inset[2]
-                            : placed_lowest(d, lines[last][0], lines[last][1]) + reach[1] -
-                                  (placed_top(d, lines[i][0]) - reach[0])};
+                    .height = cell.cell->turn & 1u
+                                  ? litryn_text_display_line_placed(d, lines[i][0])->turn_measure +
+                                        cell.inset[0] + cell.inset[2]
+                                  : placed_lowest(d, lines[last][0], lines[last][1]) + reach[1] -
+                                        (placed_top(d, lines[i][0]) - reach[0])};
                 if (spans < spanning.length)
                 {
                     ((span_down *)spanning.data)[spans] = held;
@@ -2233,7 +2258,7 @@ static litryn_result collect_table(litryn_allocator a, litryn_native_presentatio
             {
                 continue;
             }
-            const litryn_line_box at = d->line_boxes[lines[from[0].first][0]];
+            const litryn_line_box at = litryn_text_display_line_box(d, lines[from[0].first][0]);
             /* The band they stand in, read-only for a point there. */
             const litryn_inspection_band band = {
                 .line = side ? last : anchor,
@@ -2245,7 +2270,7 @@ static litryn_result collect_table(litryn_allocator a, litryn_native_presentatio
             const litryn_native_table_repeat base = {
                 .anchor = side ? last : anchor,
                 .page = column.page,
-                .inline_offset = d->line_boxes[anchor].left - at.left,
+                .inline_offset = litryn_text_display_line_box(d, anchor).left - at.left,
                 .block_offset =
                     side ? rows[e - 1].bottom - from[0].top : rows[r].top - header - from[0].top,
                 .after = side != 0};
@@ -2324,8 +2349,7 @@ static litryn_result collect_tables(litryn_allocator a, litryn_native_presentati
     TRY(litryn_text_itemization_get(
         litryn_content_realization_items(litryn_document_realization(document)), &items));
     TRY(litryn_text_display_get(litryn_render_frame_display(p->frame), &display));
-    if (!items.typography || !litryn_typography_table_at(items.typography, 0) ||
-        !display.line_boxes)
+    if (!items.typography || !litryn_typography_table_at(items.typography, 0) || !display.framed)
     {
         return LITRYN_OK;
     }
@@ -2357,7 +2381,7 @@ static litryn_result collect_tables(litryn_allocator a, litryn_native_presentati
     }
     for (size_t l = 0; l < display.line_count; ++l)
     {
-        const size_t paragraph = display.lines[l].paragraph;
+        const size_t paragraph = litryn_text_display_line_paragraph(&display, l);
         if (paragraph < items.paragraph_count)
         {
             lines[paragraph][0] = lines[paragraph][0] == SIZE_MAX ? l : lines[paragraph][0];
@@ -2419,6 +2443,292 @@ static bool locate_text(const void *user, litryn_authored_handle text, const voi
     return true;
 }
 
+/* What paragraph_inputs makes of each input paragraph, in its flags: each a reason layout reads one
+ * of the arrays, or a stand-in it reports. */
+enum input_flag
+{
+    INPUT_INDENTS,
+    INPUT_INSETS,
+    INPUT_KEPT,
+    INPUT_LINES,
+    INPUT_LANES,
+    INPUT_CELLS,
+    INPUT_SPANS,
+    INPUT_GRID,
+    INPUT_ROLES,
+    INPUT_ROW_SPANS,
+    INPUT_ANCHORS,
+    INPUT_TURNS,
+    INPUT_NUDGES,
+    INPUT_FLOORS,
+    INPUT_KEEPS,
+    INPUT_SIDES,
+    INPUT_STOOD,
+    INPUT_FLAGS
+};
+
+enum input_column
+{
+    COLUMN_SPACING,
+    COLUMN_STRUTS,
+    COLUMN_KEEPS,
+    COLUMN_SIDES,
+    COLUMN_INSETS,
+    COLUMN_LINES,
+    COLUMN_SPACES,
+    COLUMN_CELL_EDGES,
+    COLUMN_NUDGES,
+    COLUMN_FLOORS,
+    COLUMN_INDENTS,
+    COLUMN_HANGING,
+    COLUMN_KEPT,
+    COLUMN_GUTTERS,
+    COLUMN_ROWS,
+    COLUMN_ABOVE,
+    COLUMN_LANES,
+    COLUMN_SPANS,
+    COLUMN_ROW_SPANS,
+    COLUMN_FLAGS,
+    COLUMN_BREAKS,
+    COLUMN_CELLS,
+    COLUMN_ROLES,
+    COLUMN_TURNS,
+    COLUMN_ANCHORS,
+    COLUMN_COMPOSERS,
+    COLUMN_FIRSTS,
+    COLUMN_GRID,
+    INPUT_COLUMNS
+};
+
+/* A story's layout inputs (litryn_native_presentation.inputs): an array of `count` per column, one
+ * entry per input paragraph, as paragraph_inputs makes them, before breaks and keeps move between
+ * paragraphs; counted[k] paragraphs set flag k. Its arrays share one block. */
+struct litryn_native_layout_inputs
+{
+    litryn_allocator allocator;
+    size_t story, count, bytes;
+    unsigned char *columns[INPUT_COLUMNS];
+    size_t counted[INPUT_FLAGS];
+    litryn_block_layout_spacing *spacing;
+    litryn_line_geometry_strut *struts;
+    litryn_publishing_flow_keep *keeps;
+    litryn_glyph_side_offset *sides; /* An object's `align` and a table's offset. */
+    /* A box's left and right insets; the first line's indent (signed) and the end indent
+     * (LANGUAGE §4); the space above and below a table; a cell's content edges; a captioned
+     * figure's nudge. */
+    litryn_layout_unit (*insets)[2], (*lines)[2], (*spaces)[2], (*cell_edges)[2], (*nudges)[2];
+    /* The first floor (first_floors), the indent and hanging end, the top inset a region's top
+     * keeps, the lanes' gutter, a row's least height on its last paragraph. */
+    litryn_layout_unit *floors, *indents, *hanging, *kept, *gutters, *rows;
+    litryn_layout_unit *above; /* The space each leaves the next (table_spaces). */
+    /* Its lanes (`split`) and the columns it spans (`span`), zero for none; the rows its cell
+     * spans, zero for one; its input_flag bits. */
+    unsigned *lanes, *spans, *row_spans, *flags;
+    /* Its break before; its place in a table (LANGUAGE §8), its row's part of its table and its
+     * cell's quarter turns; its column edge (LITRYN_TEXT_EDGE_*). */
+    unsigned char *breaks, *cells, *roles, *turns, *anchors;
+    /* Line-oriented composing; whether a page its break opens is a `first` page; on the baseline
+     * grid. */
+    bool *composers, *firsts, *grid;
+};
+typedef struct litryn_native_layout_inputs layout_inputs;
+
+static const size_t column_sizes[INPUT_COLUMNS] = {
+    sizeof(litryn_block_layout_spacing),
+    sizeof(litryn_line_geometry_strut),
+    sizeof(litryn_publishing_flow_keep),
+    sizeof(litryn_glyph_side_offset),
+    2 * sizeof(litryn_layout_unit),
+    2 * sizeof(litryn_layout_unit),
+    2 * sizeof(litryn_layout_unit),
+    2 * sizeof(litryn_layout_unit),
+    2 * sizeof(litryn_layout_unit),
+    sizeof(litryn_layout_unit),
+    sizeof(litryn_layout_unit),
+    sizeof(litryn_layout_unit),
+    sizeof(litryn_layout_unit),
+    sizeof(litryn_layout_unit),
+    sizeof(litryn_layout_unit),
+    sizeof(litryn_layout_unit),
+    sizeof(unsigned),
+    sizeof(unsigned),
+    sizeof(unsigned),
+    sizeof(unsigned),
+    sizeof(unsigned char),
+    sizeof(unsigned char),
+    sizeof(unsigned char),
+    sizeof(unsigned char),
+    sizeof(unsigned char),
+    sizeof(bool),
+    sizeof(bool),
+    sizeof(bool),
+};
+
+/* Each column starts at a multiple of this, which every entry's alignment divides. */
+#define INPUT_ALIGN 16u
+_Static_assert(INPUT_ALIGN % _Alignof(litryn_layout_unit) == 0 &&
+                   INPUT_ALIGN % _Alignof(litryn_line_geometry_strut) == 0 &&
+                   INPUT_ALIGN % _Alignof(litryn_publishing_flow_keep) == 0 &&
+                   INPUT_ALIGN % _Alignof(litryn_glyph_side_offset) == 0,
+               "layout input columns' alignment");
+
+static size_t input_round(size_t bytes)
+{
+    return (bytes + INPUT_ALIGN - 1) / INPUT_ALIGN * INPUT_ALIGN;
+}
+
+static void layout_inputs_drop(layout_inputs *in)
+{
+    if (in)
+    {
+        litryn_deallocate(in->allocator, in, in->bytes, INPUT_ALIGN);
+    }
+}
+
+/* Inputs for `count` paragraphs of `story`, all zero. */
+static litryn_result layout_inputs_make(litryn_allocator a, size_t story, size_t count,
+                                        layout_inputs **out)
+{
+    *out = NULL;
+    size_t bytes = input_round(sizeof(layout_inputs));
+    for (size_t k = 0; k < INPUT_COLUMNS; ++k)
+    {
+        if (count > (SIZE_MAX - bytes - INPUT_ALIGN) / column_sizes[k])
+        {
+            return LITRYN_ERROR_OVERFLOW;
+        }
+        bytes += input_round(count * column_sizes[k]);
+    }
+    void *block = NULL;
+    TRY(litryn_allocate(a, bytes, INPUT_ALIGN, &block));
+    memset(block, 0, bytes);
+    layout_inputs *in = block;
+    in->allocator = a;
+    in->story = story;
+    in->count = count;
+    in->bytes = bytes;
+    unsigned char *at = (unsigned char *)block + input_round(sizeof(layout_inputs));
+    for (size_t k = 0; k < INPUT_COLUMNS; ++k)
+    {
+        in->columns[k] = at;
+        at += input_round(count * column_sizes[k]);
+    }
+    in->spacing = (void *)in->columns[COLUMN_SPACING];
+    in->struts = (void *)in->columns[COLUMN_STRUTS];
+    in->keeps = (void *)in->columns[COLUMN_KEEPS];
+    in->sides = (void *)in->columns[COLUMN_SIDES];
+    in->insets = (void *)in->columns[COLUMN_INSETS];
+    in->lines = (void *)in->columns[COLUMN_LINES];
+    in->spaces = (void *)in->columns[COLUMN_SPACES];
+    in->cell_edges = (void *)in->columns[COLUMN_CELL_EDGES];
+    in->nudges = (void *)in->columns[COLUMN_NUDGES];
+    in->floors = (void *)in->columns[COLUMN_FLOORS];
+    in->indents = (void *)in->columns[COLUMN_INDENTS];
+    in->hanging = (void *)in->columns[COLUMN_HANGING];
+    in->kept = (void *)in->columns[COLUMN_KEPT];
+    in->gutters = (void *)in->columns[COLUMN_GUTTERS];
+    in->rows = (void *)in->columns[COLUMN_ROWS];
+    in->above = (void *)in->columns[COLUMN_ABOVE];
+    in->lanes = (void *)in->columns[COLUMN_LANES];
+    in->spans = (void *)in->columns[COLUMN_SPANS];
+    in->row_spans = (void *)in->columns[COLUMN_ROW_SPANS];
+    in->flags = (void *)in->columns[COLUMN_FLAGS];
+    in->breaks = in->columns[COLUMN_BREAKS];
+    in->cells = in->columns[COLUMN_CELLS];
+    in->roles = in->columns[COLUMN_ROLES];
+    in->turns = in->columns[COLUMN_TURNS];
+    in->anchors = in->columns[COLUMN_ANCHORS];
+    in->composers = (void *)in->columns[COLUMN_COMPOSERS];
+    in->firsts = (void *)in->columns[COLUMN_FIRSTS];
+    in->grid = (void *)in->columns[COLUMN_GRID];
+    *out = in;
+    return LITRYN_OK;
+}
+
+/* Entries [from, from + length) of every column of `was` as entries [to, ...) of `in`. */
+static void layout_inputs_copy(layout_inputs *in, size_t to, const layout_inputs *was, size_t from,
+                               size_t length)
+{
+    for (size_t k = 0; length && k < INPUT_COLUMNS; ++k)
+    {
+        memcpy(in->columns[k] + to * column_sizes[k], was->columns[k] + from * column_sizes[k],
+               length * column_sizes[k]);
+    }
+}
+
+/* Paragraph i's flags counted in, or out. */
+static void count_flags(layout_inputs *in, unsigned flags, bool out)
+{
+    for (size_t k = 0; flags && k < INPUT_FLAGS; ++k)
+    {
+        if (flags & (1u << k))
+        {
+            in->counted[k] = out ? in->counted[k] - 1 : in->counted[k] + 1;
+        }
+    }
+}
+
+static bool keeps_equal(litryn_publishing_flow_keep x, litryn_publishing_flow_keep y)
+{
+    return x.minimum_before == y.minimum_before && x.minimum_after == y.minimum_after &&
+           x.with_next == y.with_next && x.together == y.together;
+}
+
+/* Whether two stories' inputs are the same, entry by entry. */
+static bool layout_inputs_equal(const layout_inputs *x, const layout_inputs *y)
+{
+    if (x->count != y->count || memcmp(x->counted, y->counted, sizeof(x->counted)))
+    {
+        return false;
+    }
+    for (size_t k = 0; k < INPUT_COLUMNS; ++k)
+    {
+        if (k != COLUMN_KEEPS && memcmp(x->columns[k], y->columns[k], x->count * column_sizes[k]))
+        {
+            return false;
+        }
+    }
+    for (size_t i = 0; i < x->count; ++i)
+    {
+        if (!keeps_equal(x->keeps[i], y->keeps[i]))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* The paragraphs paragraph_inputs reads beside paragraph i, [*first, *last]: its neighbours past
+ * the list markers and objects standing apart from the text between them (a marker's item, the
+ * run a paragraph box spans), and the paragraphs of a table it is in or captions, with their own
+ * neighbours. */
+static void paragraph_reach(const litryn_text_itemization_view *iv, size_t i, size_t *first,
+                            size_t *last)
+{
+    const size_t n = iv->paragraph_count;
+    size_t before = i;
+    while (before > 0 && (iv->paragraphs[before - 1].list_marker || apart(iv, before - 1)))
+    {
+        --before;
+    }
+    size_t after = i + 1;
+    while (after < n && (iv->paragraphs[after].list_marker || apart(iv, after)))
+    {
+        ++after;
+    }
+    const size_t table = context_table(iv, i).table;
+    while (table && before > 0 && context_table(iv, before - 1).table == table)
+    {
+        --before;
+    }
+    while (table && after < n && context_table(iv, after).table == table)
+    {
+        ++after;
+    }
+    *first = before ? before - 1 : 0;
+    *last = after < n ? after : n - 1;
+}
+
 void litryn_native_presentation_destroy(litryn_native_presentation *p)
 {
     if (!p)
@@ -2478,6 +2788,7 @@ void litryn_native_presentation_destroy(litryn_native_presentation *p)
     litryn_vector_destroy(&p->table_bands);
     litryn_vector_destroy(&p->table_spans);
     litryn_vector_destroy(&p->line_tables);
+    layout_inputs_drop(p->inputs);
     *p = (litryn_native_presentation){0};
 }
 
@@ -2617,12 +2928,12 @@ static void optimizer_stage(void *user, unsigned stage, size_t paragraph)
 static litryn_result declared_strut(void *user, const litryn_line_geometry_strut_request *request,
                                     litryn_line_geometry_strut *out)
 {
-    const litryn_vector *struts = user;
-    if (request->paragraph >= struts->length)
+    const layout_inputs *in = user;
+    if (request->paragraph >= in->count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    *out = ((const litryn_line_geometry_strut *)struts->data)[request->paragraph];
+    *out = in->struts[request->paragraph];
     return LITRYN_OK;
 }
 
@@ -2644,23 +2955,24 @@ static litryn_result unband_moves(litryn_allocator a, const litryn_text_display_
     for (size_t k = 0; s == LITRYN_OK && k < now->length; ++k)
     {
         s = bands[k].line < shown->line_count &&
-                    shown->lines[bands[k].line].page < shown->page_count
+                    litryn_text_display_line_page(shown, bands[k].line) < shown->page_count
                 ? LITRYN_OK
                 : LITRYN_ERROR_INVALID_ARGUMENT;
         if (s == LITRYN_OK)
         {
-            banded[shown->lines[bands[k].line].page] = true;
+            banded[litryn_text_display_line_page(shown, bands[k].line)] = true;
         }
     }
     bands = before->data;
     for (size_t k = 0; s == LITRYN_OK && k < before->length; ++k)
     {
-        s = bands[k].line < last.line_count && last.lines[bands[k].line].page < last.page_count
+        s = bands[k].line < last.line_count &&
+                    litryn_text_display_line_page(&last, bands[k].line) < last.page_count
                 ? LITRYN_OK
                 : LITRYN_ERROR_INVALID_ARGUMENT;
         if (s == LITRYN_OK)
         {
-            banded[shown->page_count + last.lines[bands[k].line].page] = true;
+            banded[shown->page_count + litryn_text_display_line_page(&last, bands[k].line)] = true;
         }
     }
     litryn_line_move *m = moves->data;
@@ -2670,13 +2982,15 @@ static litryn_result unband_moves(litryn_allocator a, const litryn_text_display_
         {
             continue;
         }
-        if (m[i].from >= last.line_count || shown->lines[i].page >= shown->page_count ||
-            last.lines[m[i].from].page >= last.page_count)
+        if (m[i].from >= last.line_count ||
+            litryn_text_display_line_page(shown, i) >= shown->page_count ||
+            litryn_text_display_line_page(&last, m[i].from) >= last.page_count)
         {
             s = LITRYN_ERROR_INVALID_ARGUMENT;
             break;
         }
-        if (banded[shown->lines[i].page] || banded[shown->page_count + last.lines[m[i].from].page])
+        if (banded[litryn_text_display_line_page(shown, i)] ||
+            banded[shown->page_count + litryn_text_display_line_page(&last, m[i].from)])
         {
             m[i].from = SIZE_MAX;
         }
@@ -2703,7 +3017,7 @@ static litryn_result turned_fit(const litryn_document_result *document,
     TRY(litryn_text_display_get(layout->display, &shown));
     for (size_t l = 0; l < shown.line_count && at == SIZE_MAX;)
     {
-        const size_t paragraph = shown.lines[l].paragraph;
+        const size_t paragraph = litryn_text_display_line_paragraph(&shown, l);
         table_place here = {0};
         if (paragraph < items.paragraph_count)
         {
@@ -2714,19 +3028,23 @@ static litryn_result turned_fit(const litryn_document_result *document,
             ++l;
             continue;
         }
-        const litryn_layout_unit top = shown.lines[l].block_start;
-        litryn_layout_unit bottom = shown.lines[l].block_end;
+        const litryn_layout_unit top = litryn_text_display_line_placed(&shown, l)->block_start;
+        litryn_layout_unit bottom = litryn_text_display_line_placed(&shown, l)->block_end;
         size_t next = l + 1;
-        for (; next < shown.line_count && shown.lines[next].paragraph < items.paragraph_count;
+        for (; next < shown.line_count &&
+               litryn_text_display_line_paragraph(&shown, next) < items.paragraph_count;
              ++next)
         {
             table_place there;
-            TRY(table_place_of(&items, shown.lines[next].paragraph, measures, &there));
+            TRY(table_place_of(&items, litryn_text_display_line_paragraph(&shown, next), measures,
+                               &there));
             if (!same_cell(&here, &there))
             {
                 break;
             }
-            bottom = shown.lines[next].block_end > bottom ? shown.lines[next].block_end : bottom;
+            bottom = litryn_text_display_line_placed(&shown, next)->block_end > bottom
+                         ? litryn_text_display_line_placed(&shown, next)->block_end
+                         : bottom;
         }
         const litryn_layout_unit across = here.right - here.inset[1] - here.left - here.inset[3];
         if (bottom - top > across)
@@ -2783,19 +3101,20 @@ static void stand_in_mark(const litryn_text_display_view *d, size_t start,
     size_t first = SIZE_MAX;
     for (size_t l = 0; d->framed && l < d->line_count && first == SIZE_MAX; ++l)
     {
-        first = d->lines[l].logical_start == start ? l : SIZE_MAX;
+        first = litryn_text_display_line_logical_start(d, l) == start ? l : SIZE_MAX;
     }
     if (first == SIZE_MAX)
     {
         return;
     }
-    const litryn_line_box at = d->line_boxes[first];
+    const litryn_line_box at = litryn_text_display_line_box(d, first);
     litryn_i64 box[4] = {at.left, at.top, at.right, at.bottom};
     for (size_t l = 0; l < d->line_count; ++l)
     {
-        const litryn_line_box b = d->line_boxes[l];
-        if (d->lines[l].paragraph != d->lines[first].paragraph || b.frame != at.frame ||
-            b.page != at.page)
+        const litryn_line_box b = litryn_text_display_line_box(d, l);
+        if (litryn_text_display_line_paragraph(d, l) !=
+                litryn_text_display_line_paragraph(d, first) ||
+            b.frame != at.frame || b.page != at.page)
         {
             continue;
         }
@@ -2908,7 +3227,9 @@ static litryn_result malformed_problems(const litryn_text_itemization_view *plac
                                                  .origin = m.origin};
             for (size_t l = 0; shown.framed && l < shown.line_count && !problem.marked; ++l)
             {
-                const litryn_glyph_geometry_line *line = &shown.lines[l];
+                const litryn_glyph_geometry_line line_value =
+                    litryn_text_display_line_at(&shown, l);
+                const litryn_glyph_geometry_line *line = &line_value;
                 if (m.logical_start < line->logical_start ||
                     m.logical_start - line->logical_start >= line->logical_length)
                 {
@@ -2917,7 +3238,7 @@ static litryn_result malformed_problems(const litryn_text_itemization_view *plac
                 if (!litryn_text_display_line_exact(&shown, l))
                 {
                     /* A pending page holds no character's place: its line's, until it is exact. */
-                    const litryn_line_box at = shown.line_boxes[l];
+                    const litryn_line_box at = litryn_text_display_line_box(&shown, l);
                     const litryn_i64 whole[4] = {at.left, line->block_start, at.right,
                                                  line->block_end};
                     problem.marked = true;
@@ -2944,8 +3265,8 @@ static litryn_result malformed_problems(const litryn_text_itemization_view *plac
                         line->block_end};
                     problem.marked = true;
                     problem.mark_owner = SIZE_MAX;
-                    problem.mark_page = shown.line_boxes[l].page;
-                    problem.mark_frame = shown.line_boxes[l].frame;
+                    problem.mark_page = litryn_text_display_line_box(&shown, l).page;
+                    problem.mark_frame = litryn_text_display_line_box(&shown, l).frame;
                     memcpy(problem.mark, box, sizeof(box));
                 }
             }
@@ -2977,8 +3298,8 @@ static litryn_result unplaced_problem(const litryn_evaluated_snapshot *view,
     if (shown.framed && shown.line_count)
     {
         const size_t last = shown.line_count - 1;
-        const litryn_line_box column = shown.line_boxes[last];
-        const litryn_layout_unit top = shown.lines[last].block_start;
+        const litryn_line_box column = litryn_text_display_line_box(&shown, last);
+        const litryn_layout_unit top = litryn_text_display_line_placed(&shown, last)->block_start;
         const litryn_i64 box[4] = {column.left, top < column.bottom ? top : column.top,
                                    column.right, column.bottom};
         problem.marked = true;
@@ -3083,6 +3404,699 @@ static litryn_result prefix_check(litryn_allocator a, const litryn_document_resu
     litryn_native_presentation_destroy(&story->shown);
     litryn_deallocate(a, held, sizeof(whole_story), _Alignof(whole_story));
     return s == LITRYN_OK && !equal ? LITRYN_ERROR_INVALID_ARGUMENT : s;
+}
+
+/* What every paragraph's layout inputs read beside its own and its neighbours' (paragraph_inputs):
+ * the story's settings and measures. */
+typedef struct inputs_context
+{
+    const litryn_text_itemization_view *iv;
+    const litryn_text_itemization *items;
+    const litryn_publishing_paragraph *paragraph; /* The story's. */
+    const litryn_layout_unit *lengths;            /* Its absolute lengths. */
+    litryn_quantity_length notes_space;
+    litryn_line_geometry_strut story_strut, body_strut;
+    bool has_story_strut, table_unequal;
+    const litryn_vector *table_spans;
+    const litryn_composition_spec *composition;
+    const litryn_evaluated_snapshot *view;
+    litryn_native_report *report;
+} inputs_context;
+
+/* Input paragraph i's layout inputs, its flags among them, from its own settings, its neighbours'
+ * (paragraph_reach) and *above, the space the paragraphs before it left, which it carries on. */
+static litryn_result paragraph_inputs(const inputs_context *c, layout_inputs *in, size_t i,
+                                      litryn_layout_unit *carried)
+{
+    const litryn_text_itemization_view *iv = c->iv;
+    const litryn_publishing_paragraph *paragraph = c->paragraph;
+    const litryn_layout_unit *lengths = c->lengths;
+    const litryn_evaluated_snapshot *view = c->view;
+    litryn_native_report *report = c->report;
+    litryn_layout_unit above = *carried;
+    unsigned flags = 0;
+    /* This built-in spacing policy depends only on resolved paragraph
+     * identity/style, never on a provisional line count or geometry. */
+    const litryn_block_layout_spacing_request q = {.input_paragraph = i};
+    litryn_block_layout_spacing spacing;
+    litryn_result s = litryn_native_spacing((void *)c->items, &q, &spacing);
+    /* The story's space before and after, an em of each paragraph's own font size. */
+    for (size_t field = LITRYN_PUBLISHING_SPACE_BEFORE;
+         s == LITRYN_OK && field <= LITRYN_PUBLISHING_SPACE_AFTER; ++field)
+    {
+        litryn_layout_unit *into =
+            field == LITRYN_PUBLISHING_SPACE_BEFORE ? &spacing.before : &spacing.after;
+        if (!(paragraph->specified & (1u << field)))
+        {
+            continue;
+        }
+        *into = lengths[field];
+        if (paragraph->lengths[field].em.numerator)
+        {
+            s = paragraph_length(iv, i, paragraph->lengths[field], into);
+        }
+    }
+    const litryn_publishing_paragraph *local = iv->paragraphs[i].paragraph_defaults;
+    litryn_layout_unit local_lengths[LITRYN_PUBLISHING_PARAGRAPH_LENGTHS] = {0};
+    for (size_t field = 0; s == LITRYN_OK && field < LITRYN_PUBLISHING_PARAGRAPH_LENGTHS; ++field)
+    {
+        if (local->specified & (1u << field))
+        {
+            s = paragraph_length(iv, i, local->lengths[field], &local_lengths[field]);
+        }
+    }
+    litryn_line_geometry_strut strut = c->story_strut;
+    if (s == LITRYN_OK && !c->has_story_strut)
+    {
+        /* The default leading, 1.2em of the paragraph's own font size (LANGUAGE §6). */
+        litryn_layout_unit leading = 0;
+        s = paragraph_length(iv, i, default_leading(), &leading);
+        s = s == LITRYN_OK ? leading_strut(leading, &strut) : s;
+    }
+    /* A marker shares its item's first line, and so its strut: the item's leading. The
+     * markers of an item opening with a list (LANGUAGE §12) all share the line after
+     * them, the innermost item's first. */
+    size_t line_of = i + 1;
+    while (iv->paragraphs[i].list_marker && line_of + 1 < iv->paragraph_count &&
+           iv->paragraphs[line_of].list_marker)
+    {
+        ++line_of;
+    }
+    const size_t leads_at = iv->paragraphs[i].list_marker && line_of < iv->paragraph_count &&
+                                    (iv->paragraphs[line_of].paragraph_defaults->specified &
+                                     (1u << LITRYN_PUBLISHING_LEADING))
+                                ? line_of
+                                : i;
+    const litryn_publishing_paragraph *leads = iv->paragraphs[leads_at].paragraph_defaults;
+    if (s == LITRYN_OK && (leads->specified & (1u << LITRYN_PUBLISHING_LEADING)))
+    {
+        litryn_layout_unit leading = local_lengths[LITRYN_PUBLISHING_LEADING];
+        if (leads_at != i)
+        {
+            s = paragraph_length(iv, line_of, leads->lengths[LITRYN_PUBLISHING_LEADING], &leading);
+        }
+        s = s == LITRYN_OK ? leading_strut(leading, &strut) : s;
+    }
+    if (s == LITRYN_OK && footnote_body(iv, i))
+    {
+        /* A note's space before is the space above its footnote area, its text owner's
+         * `footnote-space:` (LANGUAGE "Notes"). */
+        s = paragraph_length(iv, i, c->notes_space, &spacing.before);
+    }
+    else if (local->specified & (1u << LITRYN_PUBLISHING_SPACE_BEFORE))
+    {
+        spacing.before = local_lengths[LITRYN_PUBLISHING_SPACE_BEFORE];
+    }
+    if (local->specified & (1u << LITRYN_PUBLISHING_SPACE_AFTER))
+    {
+        spacing.after = local_lengths[LITRYN_PUBLISHING_SPACE_AFTER];
+    }
+    /* 24pt after the last paragraph of a title block (litryn_typography_title_end). */
+    if (s == LITRYN_OK && litryn_typography_title_end(
+                              iv->typography, iv->paragraphs[i].context,
+                              i + 1 < iv->paragraph_count ? iv->paragraphs[i + 1].context : 0))
+    {
+        s = paragraph_length(
+            iv, i, (litryn_quantity_length){.absolute = {1, 3, false}, .em = {0, 1, false}},
+            &spacing.after);
+    }
+    /* The text after a block inside its paragraph goes on from it (LANGUAGE §12): no
+     * space before, and no first indent below. */
+    const bool continues = iv->paragraphs[i].continues;
+    if (continues)
+    {
+        spacing.before = 0;
+    }
+    litryn_layout_unit indent = 0;
+    if (s == LITRYN_OK && (local->specified & (1u << LITRYN_PUBLISHING_START_INDENT)))
+    {
+        s = paragraph_length(iv, i, local->start_indent, &indent);
+    }
+    litryn_layout_unit hanging = 0;
+    if (s == LITRYN_OK && iv->paragraphs[i].list_marker)
+    {
+        /* The marker ends its item's `marker-gap:` (LANGUAGE §6), else 0.5em, an em of
+         * the item's font size, before the item's indent. A marker before
+         * another, of an item opening with a list (LANGUAGE §12), or before a table's
+         * cell, of an item opening with a table, hangs at its own item's indent, which
+         * its context holds: the next paragraph is the inner item's marker, of no indent,
+         * or a cell's, whose table the item's indent places. */
+        litryn_layout_unit gap = 0;
+        const litryn_publishing_paragraph *next =
+            i + 1 < iv->paragraph_count ? iv->paragraphs[i + 1].paragraph_defaults : NULL;
+        /* Its item's paragraph, whose font size an em of its indent takes. */
+        size_t item = i + 1;
+        if (next && (iv->paragraphs[i + 1].list_marker || context_table(iv, i + 1).row))
+        {
+            const litryn_typography_context *own =
+                litryn_typography_context_at(iv->typography, iv->paragraphs[i].context);
+            next = own && own->list_item ? own->paragraph_defaults : NULL;
+            item = i;
+        }
+        if (!next || (!next->start_indent.absolute.numerator && !next->start_indent.em.numerator))
+        {
+            s = LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        if (s == LITRYN_OK)
+        {
+            const litryn_quantity_length half = {.absolute = {0, 1, false}, .em = {1, 2, false}};
+            s = paragraph_length(
+                iv, item,
+                (next->specified & (1u << LITRYN_PUBLISHING_MARKER_GAP)) ? next->marker_gap : half,
+                &gap);
+        }
+        if (s == LITRYN_OK)
+        {
+            s = paragraph_length(iv, item, next->start_indent, &hanging);
+        }
+        hanging = hanging > gap ? hanging - gap : 1;
+        spacing = (litryn_block_layout_spacing){0};
+    }
+    /* A margin note (`outside`, `inside`, LANGUAGE §5) or a free object (`free`) is placed
+     * as a marker is: its line, of no extent, shares the next line's place, its anchor's,
+     * and it paints in the page margin beside it or at its column's left edge
+     * (collect_figures). Text after it is its anchor line: one written last in its text
+     * has none. */
+    const bool margin = litryn_text_edge_beside(iv->paragraphs[i].edge);
+    /* An object on lines of its own with a wrap (LANGUAGE "Text wrap") takes no room in
+     * its text: its line is placed as a margin note's, sharing its anchor line's place,
+     * and its box stands where the text before it ends, or at its column's top or
+     * bottom, the text going around it (collect_figures). */
+    const bool unroomed = iv->paragraphs[i].object && !margin &&
+                          iv->paragraphs[i].object_wrap.kind != LITRYN_PUBLISHING_WRAP_NONE;
+    if (s == LITRYN_OK && (margin || unroomed))
+    {
+        /* In the margin, no indent of a list or block around it reaches it. Written last
+         * in its text, with no line after it to hang on, it takes its own line there, a
+         * problem (collect_figures). */
+        indent = 0;
+        hanging = i + 1 < iv->paragraph_count ? 1 : 0;
+        spacing = (litryn_block_layout_spacing){0};
+    }
+    /* Its first and end indents (LANGUAGE §4), which a marker never takes: the end one
+     * narrows every line, the first one only its first line of text, and not a drop cap's
+     * nor a block object's. */
+    litryn_layout_unit first = 0;
+    litryn_layout_unit end = 0;
+    if (s == LITRYN_OK && !hanging && !iv->paragraphs[i].object && !continues &&
+        (local->specified & (1u << LITRYN_PUBLISHING_FIRST_INDENT)) &&
+        !((local->specified & (1u << LITRYN_PUBLISHING_DROP_CAP)) && local->drop_cap))
+    {
+        /* Its parts take one sign (the reader refuses mixed ones). */
+        const litryn_quantity_length f = local->first_indent;
+        s = paragraph_length(iv, i, f, &first);
+        first = (f.absolute.numerator ? f.absolute.negative : f.em.negative) ? -first : first;
+        /* The first paragraph of a text, or one directly after a heading or an element
+         * whose `indent-after` is false, takes no positive first indent its scope
+         * inherits; a hang stays (LANGUAGE §4). */
+        first = iv->paragraphs[i].unindented && first > 0 ? 0 : first;
+    }
+    if (s == LITRYN_OK && !hanging && (local->specified & (1u << LITRYN_PUBLISHING_END_INDENT)))
+    {
+        s = paragraph_length(iv, i, local->end_indent, &end);
+    }
+    if (s == LITRYN_OK && end)
+    {
+        s = indent > INT64_MAX - end ? LITRYN_ERROR_LIMIT : LITRYN_OK;
+        indent += s == LITRYN_OK ? end : 0;
+    }
+    /* Typography refused a first indent reaching past the start edge; an end indent and
+     * rounding never make it so. */
+    if (s == LITRYN_OK && first < 0 && indent - end + first < 0)
+    {
+        s = LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    flags |= (first != 0 || end != 0) ? 1u << INPUT_LINES : 0u;
+    in->lines[i][0] = first;
+    in->lines[i][1] = end;
+    /* Its paragraph box (LANGUAGE §6): the left and right insets narrow its measure,
+     * the left one moving its lines; the top inset opens a run of paragraphs sharing
+     * the box and the bottom one closes it, after and before their own spacing. */
+    litryn_layout_unit sides[4] = {0};
+    bool opens = false, closes = false;
+    if (s == LITRYN_OK)
+    {
+        s = paragraph_box_sides(iv, i, sides, &opens, &closes);
+    }
+    /* A table's cell (LANGUAGE §8): narrowed and moved to its cell by the box's left and
+     * right insets, its cell's top inset space inside its first paragraph (a marker's
+     * item's) and its bottom inset after its last, where the paragraph's own spacing
+     * stops. Its row and cell open and close where its neighbours leave them. */
+    table_place here = {0};
+    unsigned char cell = 0;
+    litryn_layout_unit row_height = 0;
+    if (s == LITRYN_OK)
+    {
+        s = table_place_of(iv, i, c->table_spans, &here);
+    }
+    /* An anchored object's `align` in its column (LANGUAGE §5): the left inset moves
+     * its line, and so its paint, within the narrowest column's measure. */
+    litryn_glyph_side_offset offset = {.table = here.side_offset};
+    const unsigned place = iv->paragraphs[i].object_place & LITRYN_TYPOGRAPHY_ALIGN_MASK;
+    if (s == LITRYN_OK && iv->paragraphs[i].object && place)
+    {
+        litryn_layout_unit width = 0;
+        s = litryn_layout_from_length(iv->paragraphs[i].object_width, &width);
+        /* Within the columns it spans (LANGUAGE §5), as a spanning table's measure. */
+        const unsigned spanned =
+            local->specified & (1u << LITRYN_PUBLISHING_SPAN) ? local->span : 0;
+        const litryn_layout_unit column = span_measure(c->table_spans, spanned);
+        if (s == LITRYN_OK && width < column)
+        {
+            const litryn_layout_unit room = column - width;
+            if (place < LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE)
+            {
+                sides[3] += place == 1 ? room / 2 : room;
+            }
+            else
+            {
+                /* Its empty line breaks the same on either side. Move it
+                 * when the flow gives it a page, with its ink and tag. */
+                offset.object = place == LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE ? room : -room;
+            }
+        }
+    }
+    in->sides[i] = offset;
+    flags |= offset.object || offset.table ? 1u << INPUT_SIDES : 0u;
+    /* A table's paragraphs span as it does (LANGUAGE §8): a cell's own other span stands
+     * in set without it, at its text (problem 3086). */
+    const unsigned own_span = local->specified & (1u << LITRYN_PUBLISHING_SPAN) ? local->span : 0;
+    flags |= here.table && own_span && own_span != here.table->span ? 1u << INPUT_STOOD : 0u;
+    /* A turned cell (`rotation`, LANGUAGE §8): text layout learns a quarter turn's
+     * measure from its text. */
+    const unsigned char turn = here.table && here.cell ? here.cell->turn : 0;
+    if (s == LITRYN_OK && here.table && (c->table_unequal || !here.fits))
+    {
+        /* Not set: a table wider than its column, or in a thread of unequal ones; refused
+         * at the cell's text, or at the call that made a generated table (doc.table,
+         * LANGUAGE §9). */
+        const size_t start = iv->paragraphs[i].logical_start;
+        size_t at = 0;
+        for (size_t k = 0; k < view->mapping_count && !report->has_origin; ++k)
+        {
+            const litryn_evaluated_mapping m = litryn_evaluated_mapping_at(view, &at, k);
+            if (start < m.source.logical_start ||
+                start - m.source.logical_start >= m.source.logical_length)
+            {
+                continue;
+            }
+            if (m.component != SIZE_MAX)
+            {
+                report->origin = view->calls[view->components[m.component].call].whole;
+                report->has_origin = true;
+            }
+            else if (m.source.origin.length)
+            {
+                report->origin = m.source.origin;
+                report->has_origin = true;
+            }
+        }
+        s = LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (s == LITRYN_OK && here.table)
+    {
+        table_place before = {0};
+        table_place after = {0};
+        table_place spaced = {0};
+        s = i ? table_place_of(iv, i - 1, c->table_spans, &before) : LITRYN_OK;
+        s = s == LITRYN_OK ? table_place_of(iv, i + 1, c->table_spans, &after) : s;
+        size_t prior = i;
+        while (prior > 0 && iv->paragraphs[prior - 1].list_marker)
+        {
+            --prior;
+        }
+        s = s == LITRYN_OK && prior ? table_place_of(iv, prior - 1, c->table_spans, &spaced) : s;
+        cell = (unsigned char)((same_cell(&before, &here) ? 0 : LITRYN_PUBLISHING_CELL_OPENS) |
+                               (same_row(&before, &here) ? 0 : LITRYN_PUBLISHING_ROW_OPENS) |
+                               (same_cell(&here, &after) ? 0 : LITRYN_PUBLISHING_CELL_CLOSES) |
+                               (same_row(&here, &after) ? 0 : LITRYN_PUBLISHING_ROW_CLOSES) |
+                               (same_table(&before, &here) ? 0 : LITRYN_PUBLISHING_TABLE_OPENS) |
+                               (same_table(&here, &after) ? 0 : LITRYN_PUBLISHING_TABLE_CLOSES) |
+                               (here.align + 1) << LITRYN_PUBLISHING_CELL_ALIGN_SHIFT);
+        if (s == LITRYN_OK && (cell & LITRYN_PUBLISHING_ROW_CLOSES) &&
+            here.row->min_height.absolute.numerator)
+        {
+            s = litryn_layout_from_length(here.row->min_height, &row_height);
+        }
+        const bool cell_opens = !same_cell(&spaced, &here);
+        const bool cell_closes = (cell & LITRYN_PUBLISHING_CELL_CLOSES) != 0;
+        spacing.before = cell_opens && !iv->paragraphs[i].list_marker ? 0 : spacing.before;
+        spacing.after = cell_closes ? 0 : spacing.after;
+        /* A paragraph box in the cell (LANGUAGE "Where blocks stand") stands inside the
+         * cell's insets: its own insets add to them where its run opens and closes. */
+        sides[0] = (cell_opens ? here.inset[0] : 0) + (opens ? sides[0] : 0);
+        sides[2] = (cell_closes ? here.inset[2] : 0) + (closes ? sides[2] : 0);
+        /* An upright cell's lanes (LANGUAGE "Where blocks stand") stand in its content
+         * (its edges, below): its insets narrow and move the lanes, not each lane. */
+        const bool laned =
+            !turn && (local->specified & (1u << LITRYN_PUBLISHING_SPLIT)) && local->split;
+        sides[3] += laned ? 0 : here.left + here.inset[3];
+        sides[1] += laned ? 0 : here.measure - here.right + here.inset[1];
+        opens = cell_opens || opens;
+        closes = cell_closes || closes;
+        flags |= 1u << INPUT_CELLS;
+    }
+    in->cells[i] = cell;
+    in->rows[i] = row_height;
+    /* Header and footer rows repeat after every break (LANGUAGE §8). */
+    const unsigned char role = !here.table        ? LITRYN_PUBLISHING_ROW_BODY
+                               : here.row->header ? LITRYN_PUBLISHING_ROW_HEADER
+                               : here.row->footer ? LITRYN_PUBLISHING_ROW_FOOTER
+                                                  : LITRYN_PUBLISHING_ROW_BODY;
+    flags |= (role != LITRYN_PUBLISHING_ROW_BODY) ? 1u << INPUT_ROLES : 0u;
+    in->roles[i] = role;
+    /* A cell spanning rows (LANGUAGE §8): its rows, its own first. */
+    const unsigned row_span =
+        here.table && here.cell && here.cell->row_span > 1 ? here.cell->row_span : 0;
+    flags |= (row_span != 0) ? 1u << INPUT_ROW_SPANS : 0u;
+    in->row_spans[i] = row_span;
+    /* A cell's content's edges from the column's left, inside its insets: a turned cell's
+     * (`rotation`, LANGUAGE §8), which glyph geometry turns its lines in, and an upright
+     * one's lanes' area. */
+    const litryn_layout_unit edges[2] = {here.table ? here.left + here.inset[3] : 0,
+                                         here.table ? here.right - here.inset[1] : 0};
+    flags |= (turn != 0) ? 1u << INPUT_TURNS : 0u;
+    in->turns[i] = turn;
+    memcpy(in->cell_edges[i], edges, sizeof(in->cell_edges[i]));
+    /* A list's marker hangs at its item's indent, moved by the left inset alone: it
+     * takes the whole column's measure, as every marker does. */
+    flags |= (sides[1] || sides[3]) ? 1u << INPUT_INSETS : 0u;
+    if (s == LITRYN_OK && (sides[1] || sides[3]) && !hanging)
+    {
+        s = indent > INT64_MAX - sides[1] - sides[3] ? LITRYN_ERROR_LIMIT : LITRYN_OK;
+        indent += s == LITRYN_OK ? sides[1] + sides[3] : 0;
+    }
+    /* Space inside the box, not before it: a region's top keeps the top inset where it
+     * drops the space-before (LANGUAGE §7). */
+    const litryn_layout_unit kept = opens && !hanging ? sides[0] : 0;
+    if (s == LITRYN_OK && kept)
+    {
+        s = spacing.before > INT64_MAX - kept ? LITRYN_ERROR_LIMIT : LITRYN_OK;
+        spacing.before += s == LITRYN_OK ? kept : 0;
+    }
+    flags |= (kept != 0) ? 1u << INPUT_KEPT : 0u;
+    /* An object at its column's top or bottom (LANGUAGE §5), with its caption, takes no
+     * space before it where it is written: its space-after stands between it and the
+     * text. */
+    /* A margin note is no block at a column's edge (above). */
+    const unsigned char edge = margin ? 0 : iv->paragraphs[i].edge;
+    if (edge && (!i || iv->paragraphs[i - 1].edge != edge))
+    {
+        spacing.before = kept;
+    }
+    flags |= (edge != 0) ? 1u << INPUT_ANCHORS : 0u;
+    in->anchors[i] = edge;
+    /* A captioned figure's caption moves with its picture by the figure's `x` and `y`
+     * (LANGUAGE §5): its lines stand that far from where the flow sets them, as the
+     * picture's paint does (collect_figures); its object's line keeps its place. */
+    litryn_layout_unit nudge[2] = {0, 0};
+    if (s == LITRYN_OK && !iv->paragraphs[i].object && iv->paragraphs[i].object_nudged)
+    {
+        s = figure_nudge(iv->paragraphs[i].object_nudge, nudge);
+    }
+    /* A table's cells and caption move with its rules and fills (paint_table). */
+    const litryn_typography_table_place in_table = context_table(iv, i);
+    const litryn_table *nudged_table =
+        in_table.table ? litryn_typography_table_at(iv->typography, in_table.table - 1) : NULL;
+    if (s == LITRYN_OK && nudged_table && nudged_table->nudged)
+    {
+        litryn_layout_unit more[2];
+        s = figure_nudge(nudged_table->nudge, more);
+        for (size_t k = 0; s == LITRYN_OK && k < 2; ++k)
+        {
+            s = (more[k] > 0 && nudge[k] > INT64_MAX - more[k]) ||
+                        (more[k] < 0 && nudge[k] < INT64_MIN - more[k])
+                    ? LITRYN_ERROR_LIMIT
+                    : LITRYN_OK;
+            nudge[k] += s == LITRYN_OK ? more[k] : 0;
+        }
+    }
+    flags |= (nudge[0] || nudge[1]) ? 1u << INPUT_NUDGES : 0u;
+    memcpy(in->nudges[i], nudge, sizeof(in->nudges[i]));
+    /* Its lanes (LANGUAGE §4), their gutter 1 em of its own font size unless written,
+     * an em of it resolved the same way. */
+    unsigned lanes = 0;
+    litryn_layout_unit gutter = 0;
+    if (s == LITRYN_OK && (local->specified & (1u << LITRYN_PUBLISHING_SPLIT)))
+    {
+        lanes = local->split;
+        const litryn_typography_context *context =
+            litryn_typography_context_at(iv->typography, iv->paragraphs[i].context);
+        const litryn_quantity_length em = {.absolute = {0, 1, false}, .em = {1, 1, false}};
+        litryn_quantity_outcome outcome = LITRYN_QUANTITY_CONTEXT_REQUIRED;
+        litryn_quantity_length resolved = {0};
+        s = context ? litryn_quantity_resolve_em(local->specified &
+                                                         (1u << LITRYN_PUBLISHING_SPLIT_GUTTER)
+                                                     ? local->split_gutter
+                                                     : em,
+                                                 context->values->font_size, &outcome, &resolved)
+                    : LITRYN_ERROR_INVALID_ARGUMENT;
+        if (s == LITRYN_OK && outcome != LITRYN_QUANTITY_EVALUATED)
+        {
+            s = LITRYN_ERROR_LIMIT;
+        }
+        if (s == LITRYN_OK && resolved.absolute.numerator)
+        {
+            s = litryn_layout_from_length(resolved, &gutter);
+        }
+    }
+    flags |= (lanes != 0) ? 1u << INPUT_LANES : 0u;
+    in->lanes[i] = lanes;
+    /* The columns it spans (LANGUAGE §4), all of them as LITRYN_PUBLISHING_SPAN_ALL. A
+     * table's paragraphs span as the table does (§8), and so does its caption when the
+     * table spans. */
+    const size_t caption_of = here.table ? 0 : caption_table(iv, i);
+    const litryn_table *spanning = here.table ? here.table
+                                   : caption_of
+                                       ? litryn_typography_table_at(iv->typography, caption_of - 1)
+                                       : NULL;
+    const unsigned span = here.table || (spanning && spanning->span) ? spanning->span : own_span;
+    flags |= (span != 0) ? 1u << INPUT_SPANS : 0u;
+    in->spans[i] = span;
+    /* On the document's baseline grid (LANGUAGE §4). */
+    const bool aligned = (local->specified & (1u << LITRYN_PUBLISHING_BASELINE_GRID_ALIGN)) &&
+                         local->baseline_grid_align;
+    flags |= aligned ? 1u << INPUT_GRID : 0u;
+    in->grid[i] = aligned;
+    in->gutters[i] = gutter;
+    in->kept[i] = kept;
+    if (s == LITRYN_OK)
+    {
+        litryn_layout_unit spaces[2] = {0, 0};
+        if (here.table)
+        {
+            s = table_spaces(iv, i, here.table_index, cell, above, spaces);
+        }
+        /* What the next paragraph stands below: not a marker, nor an object its text goes
+         * around. */
+        if (here.table)
+        {
+            above = spaces[1];
+        }
+        else if (!hanging && !margin && !unroomed && !iv->paragraphs[i].edge)
+        {
+            above = spacing.after;
+        }
+        memcpy(in->spaces[i], spaces, sizeof(spaces));
+    }
+    if (s == LITRYN_OK && closes && !hanging)
+    {
+        s = spacing.after > INT64_MAX - sides[2] ? LITRYN_ERROR_LIMIT : LITRYN_OK;
+        spacing.after += s == LITRYN_OK ? sides[2] : 0;
+    }
+    in->insets[i][0] = sides[3];
+    in->insets[i][1] = sides[1];
+    flags |= (indent != 0 || sides[1] || sides[3] || first != 0 || hanging != 0)
+                 ? 1u << INPUT_INDENTS
+                 : 0u;
+    /* A margin note's line keeps its text's strut: its box paints in the margin; so does
+     * an object's with a wrap, which takes no room. */
+    if (s == LITRYN_OK && iv->paragraphs[i].object && !margin && !unroomed)
+    {
+        litryn_layout_unit height = 0;
+        s = litryn_layout_from_length(iv->paragraphs[i].object_height, &height);
+        strut = (litryn_line_geometry_strut){.above_baseline = height};
+    }
+    /* At a column's top its line stands by the body text's leading above the baseline,
+     * or its content's ascent where that is more, never lower than by its own height
+     * (LANGUAGE "Frame alignment"); an object's, a note's or a table's by its own height.
+     * Without a paragraph whose own leading reaches higher, every line stands by its own
+     * height alike. */
+    const litryn_layout_unit floor = iv->paragraphs[i].object || here.table || footnote_body(iv, i)
+                                         ? -1
+                                         : c->body_strut.above_baseline;
+    flags |= (floor >= 0 && floor < strut.above_baseline) ? 1u << INPUT_FLOORS : 0u;
+    in->floors[i] = floor;
+    /* A generated marker is one short line placed against its item. */
+    /* Its composer (LANGUAGE §6): its own composition's, else the story's; a ragged
+     * paragraph balancing its lines weighs them all at once, by the paragraph's. */
+    const litryn_composition_spec *own = &iv->paragraphs[i].paragraph_composition;
+    const litryn_composition_spec *chosen = own->present ? own : c->composition;
+    const litryn_publishing_paragraph *defaults = iv->paragraphs[i].paragraph_defaults;
+    const bool balanced = defaults &&
+                          (defaults->specified & (1u << LITRYN_PUBLISHING_BALANCE_LINES)) &&
+                          defaults->balance_lines && !(chosen->present && chosen->justify);
+    const bool composer =
+        hanging || (!balanced && chosen->present && chosen->composer == LITRYN_COMPOSER_LINE);
+    in->indents[i] = indent;
+    in->hanging[i] = hanging;
+    in->spacing[i] = spacing;
+    in->struts[i] = strut;
+    in->composers[i] = composer;
+    /* A table's paragraphs break nowhere of their own. */
+    in->breaks[i] = here.table
+                        ? 0
+                        : (unsigned char)(local->specified & (1u << LITRYN_PUBLISHING_BREAK_BEFORE)
+                                              ? local->break_before
+                                              : paragraph->break_before);
+    /* `first` is where a `break-before` starts a page, not a `\\break` alone (LANGUAGE §7). */
+    in->firsts[i] = !iv->paragraphs[i].written_break;
+    if (s == LITRYN_OK)
+    {
+        /* Orphans and widows are 2 unless written (LANGUAGE §6); 0 turns them off. */
+        const unsigned orphans = (1u << LITRYN_PUBLISHING_ORPHANS);
+        const unsigned widows = (1u << LITRYN_PUBLISHING_WIDOWS);
+        const litryn_publishing_flow_keep keep = {
+            .minimum_before = (unsigned char)(local->specified & orphans       ? local->orphans
+                                              : paragraph->specified & orphans ? paragraph->orphans
+                                                                               : 2u),
+            .minimum_after = (unsigned char)(local->specified & widows       ? local->widows
+                                             : paragraph->specified & widows ? paragraph->widows
+                                                                             : 2u),
+            .with_next = local->specified & (1u << LITRYN_PUBLISHING_KEEP_WITH_NEXT)
+                             ? local->keep_with_next
+                             : paragraph->keep_with_next,
+            .together = local->specified & (1u << LITRYN_PUBLISHING_KEEP_TOGETHER)
+                            ? local->keep_together
+                            : paragraph->keep_together};
+        litryn_publishing_flow_keep kept_keep = keep;
+        /* A table's row keeps together, and breaks from the next row (LANGUAGE §8)
+         * but where a header row precedes it, a footer row follows or a cell spans into
+         * the next: its header rows keep with its first body row, its last body row with
+         * its footer rows, so every part holds a body row, and the rows a cell spans keep
+         * together. Its caption keeps with the row beside it. */
+        const size_t captioned = caption_table(iv, i);
+        if (here.table || captioned)
+        {
+            table_place next = {0};
+            s = table_place_of(iv, i + 1, c->table_spans, &next);
+            /* Its own count where it keeps anyway, at least a line. */
+            const unsigned held = keep.with_next ? keep.with_next : 1;
+            kept_keep.with_next =
+                here.table
+                    ? (!(cell & LITRYN_PUBLISHING_ROW_CLOSES) ? 1
+                       : (cell & LITRYN_PUBLISHING_TABLE_CLOSES)
+                           ? (caption_table(iv, i + 1) == here.table_index + 1 ? held
+                                                                               : keep.with_next)
+                       : here.row->header || (next.row && (next.row->footer || next.row->covered))
+                           ? 1
+                           : 0)
+                : next.table && next.table_index + 1 == captioned ? held
+                                                                  : keep.with_next;
+        }
+        /* A hanging list marker has no extent and shares its item's first line, so a
+         * chain kept into it (a heading's keep with next) goes on to the item: else the
+         * optimizer holds the chain where the marker fits, at a column's very end, and
+         * the marker then stands on its item's line in the next. */
+        if (iv->paragraphs[i].list_marker && !kept_keep.with_next)
+        {
+            kept_keep.with_next = 1;
+        }
+        /* An object at its column's top or bottom stands in the column of the line it is
+         * written before, its anchor (LANGUAGE §5): it keeps with that line, and its
+         * caption keeps whole. */
+        if (iv->paragraphs[i].edge)
+        {
+            kept_keep.with_next = kept_keep.with_next ? kept_keep.with_next : 1;
+            if (!iv->paragraphs[i].object)
+            {
+                kept_keep.minimum_before = kept_keep.minimum_after = 8;
+            }
+        }
+        flags |= (kept_keep.minimum_before > 1 || kept_keep.minimum_after > 1 ||
+                  kept_keep.with_next || kept_keep.together || here.table)
+                     ? 1u << INPUT_KEEPS
+                     : 0u;
+        in->keeps[i] = kept_keep;
+    }
+    in->flags[i] = flags;
+    in->above[i] = above;
+    *carried = above;
+    return s;
+}
+
+/* Every paragraph's layout inputs (paragraph_inputs). With `was`, the story's last inputs, of a
+ * view whose story's settings are the capture's, and the paragraphs `edit` the capture's view made
+ * again: a paragraph whose reads (paragraph_reach) miss them and whose carried space is the one it
+ * had keeps its inputs, moved past them; only the others are made. Under `verify` every
+ * paragraph's are made too, and must be the same. */
+static litryn_result collect_inputs(const inputs_context *c, const layout_inputs *was,
+                                    const paragraph_range *edit, bool verify, layout_inputs *in)
+{
+    const litryn_text_itemization_view *iv = c->iv;
+    const size_t count = in->count;
+    size_t lo = 0;
+    size_t hi = count;
+    const size_t p = was ? edit->first : 0;
+    const size_t n = was ? edit->count : 0;
+    const size_t m = was ? edit->was : 0;
+    if (was && (was->count + n != count + m || p + n > count || !m || p + m > was->count))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (was)
+    {
+        size_t first = 0;
+        size_t last = 0;
+        lo = p;
+        for (; lo > 0; --lo)
+        {
+            paragraph_reach(iv, lo - 1, &first, &last);
+            if (last < p)
+            {
+                break;
+            }
+        }
+        hi = p + n;
+        for (; hi < count; ++hi)
+        {
+            paragraph_reach(iv, hi, &first, &last);
+            if (first >= p + n)
+            {
+                break;
+            }
+        }
+        layout_inputs_copy(in, 0, was, 0, lo);
+        layout_inputs_copy(in, hi, was, hi - n + m, count - hi);
+        memcpy(in->counted, was->counted, sizeof(in->counted));
+        for (size_t i = lo; i < hi - n + m; ++i)
+        {
+            count_flags(in, was->flags[i], true);
+        }
+    }
+    litryn_layout_unit above = lo ? was->above[lo - 1] : -1;
+    for (size_t i = lo; i < hi; ++i)
+    {
+        TRY(paragraph_inputs(c, in, i, &above));
+        count_flags(in, in->flags[i], false);
+    }
+    /* Past them, a paragraph whose carried space is not the one its last inputs had. */
+    for (; was && hi < count && above != was->above[hi - n + m - 1]; ++hi)
+    {
+        count_flags(in, was->flags[hi - n + m], true);
+        TRY(paragraph_inputs(c, in, hi, &above));
+        count_flags(in, in->flags[hi], false);
+    }
+    if (!was || !verify)
+    {
+        return LITRYN_OK;
+    }
+    layout_inputs *whole = NULL;
+    TRY(layout_inputs_make(in->allocator, in->story, count, &whole));
+    litryn_result s = collect_inputs(c, NULL, edit, false, whole);
+    const bool same = s == LITRYN_OK && layout_inputs_equal(in, whole);
+    layout_inputs_drop(whole);
+    return s == LITRYN_OK && !same ? LITRYN_ERROR_INVALID_ARGUMENT : s;
 }
 
 /* A paragraph's break moved to another (its anchored object's or list marker's) takes whether it
@@ -3198,42 +4212,13 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     litryn_vector packet_ends = {0};
     size_t packet_length = 0;
     litryn_vector svg = {0};
-    litryn_vector frame_spacing = {0};
-    litryn_vector frame_struts = {0};
-    litryn_vector frame_composers = {0};
     litryn_vector frame_breaks = {0};
     /* Per paragraph, for on_layout only: whether a page its break opens is a `first` page. */
     litryn_vector frame_firsts = {0};
-    litryn_vector frame_floors = {0}; /* Per paragraph: its first floor (first_floors). */
-    bool has_floors = false;
     litryn_vector frame_keeps = {0};
     litryn_vector frame_placements = {0};
-    litryn_vector stood = {0}; /* litryn_text_layout_stand_in: paragraphs set without lanes. */
-    bool has_keeps = false;
-    litryn_vector frame_indents = {0};
-    litryn_vector frame_hanging = {0};
-    litryn_vector frame_insets = {0}; /* Two per paragraph: its box's left and right insets. */
-    litryn_vector frame_kept = {0};   /* Per paragraph: the box's top inset a region's top keeps. */
-    /* Per paragraph: its first line's indent (signed) and its end indent (LANGUAGE §4). */
-    litryn_vector frame_lines = {0};
-    litryn_vector frame_lanes = {0};      /* Per paragraph: its lanes (`split`), zero for none. */
-    litryn_vector frame_gutters = {0};    /* Per paragraph: its lanes' gutter, resolved. */
-    litryn_vector frame_cells = {0};      /* Per paragraph: its place in a table (LANGUAGE §8). */
-    litryn_vector frame_rows = {0};       /* Per paragraph: a row's least height, on its last. */
-    litryn_vector frame_spaces = {0};     /* Per paragraph: space above and below its table. */
-    litryn_vector frame_roles = {0};      /* Per paragraph: its row's part of its table. */
-    litryn_vector frame_row_spans = {0};  /* Per paragraph: the rows its cell spans, 0: one. */
-    litryn_vector frame_turns = {0};      /* Per paragraph: its cell's quarter turns. */
-    litryn_vector frame_cell_edges = {0}; /* Per paragraph: its cell's content edges, two. */
-    litryn_vector frame_anchors = {0};    /* Per paragraph: its column edge (LITRYN_TEXT_EDGE_*). */
-    litryn_glyph_side_offset *side_offsets = NULL;
-    litryn_vector frame_nudges = {0}; /* Per paragraph: a captioned figure's nudge, two. */
-    litryn_vector frame_spans = {0};  /* Per paragraph: the columns it spans (`span`). */
-    litryn_vector frame_grid = {0};   /* Per paragraph: on the baseline grid. */
-    bool has_indents = false, has_insets = false, has_kept = false, has_lines = false,
-         has_lanes = false, has_cells = false, has_spans = false, has_grid = false,
-         has_roles = false, has_row_spans = false, has_anchors = false, has_turns = false,
-         has_nudges = false;
+    litryn_vector stood = {0};      /* litryn_text_layout_stand_in: paragraphs set without lanes. */
+    litryn_vector frame_kept = {0}; /* Per paragraph: the box's top inset a region's top keeps. */
     litryn_line_geometry_strut story_strut = {0};
     litryn_line_geometry_strut body_strut = {0};
     bool has_story_strut = false;
@@ -3273,6 +4258,15 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     {
         s = LITRYN_ERROR_REVISION_MISMATCH;
     }
+    /* The paragraphs the view made again of the last capture's, when it took the rest and the
+     * realization was driven from it: every byte changed stands in the story's text
+     * (litryn_document_driven_from), so the story's settings are the last ones. */
+    litryn_evaluated_taken view_kept = {0};
+    paragraph_range range = {0};
+    const bool ranged = s == LITRYN_OK && last_view && recent &&
+                        litryn_evaluated_taken_from(semantics.view, last_view, &view_kept) &&
+                        taken_range(&view_kept, view.paragraph_count, &range) &&
+                        litryn_document_driven_from(document, last_view);
     /* The paragraph proof: against the last capture, whose display the new one is matched to. */
     paragraph_edit edit = {.ask_alone = policy->hold_lines};
     if (s == LITRYN_OK && capture && syntax && authored && policy->publishing && recent &&
@@ -3365,156 +4359,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         }
         if (s == LITRYN_OK)
         {
-            s = litryn_vector_init(&frame_spacing, a, sizeof(litryn_block_layout_spacing),
-                                   _Alignof(litryn_block_layout_spacing));
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_reserve(&frame_spacing, iv.paragraph_count);
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_struts, a, sizeof(litryn_line_geometry_strut),
-                                   _Alignof(litryn_line_geometry_strut));
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_reserve(&frame_struts, iv.paragraph_count);
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_composers, a, sizeof(bool), _Alignof(bool));
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_reserve(&frame_composers, iv.paragraph_count);
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_breaks, a, sizeof(unsigned char),
-                                   _Alignof(unsigned char));
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_reserve(&frame_breaks, iv.paragraph_count);
-        }
-        if (s == LITRYN_OK && policy->on_layout)
-        {
-            s = litryn_vector_init(&frame_firsts, a, sizeof(bool), _Alignof(bool));
-        }
-        if (s == LITRYN_OK && policy->on_layout)
-        {
-            s = litryn_vector_reserve(&frame_firsts, iv.paragraph_count);
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_floors, a, sizeof(litryn_layout_unit),
-                                   _Alignof(litryn_layout_unit));
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_reserve(&frame_floors, iv.paragraph_count);
-        }
-        if (s == LITRYN_OK)
-        {
             s = litryn_vector_init(&frame_placements, a, sizeof(litryn_text_layout_placement),
                                    _Alignof(litryn_text_layout_placement));
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_keeps, a, sizeof(litryn_publishing_flow_keep),
-                                   _Alignof(litryn_publishing_flow_keep));
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_reserve(&frame_keeps, iv.paragraph_count);
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_indents, a, sizeof(litryn_layout_unit),
-                                   _Alignof(litryn_layout_unit));
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_hanging, a, sizeof(litryn_layout_unit),
-                                   _Alignof(litryn_layout_unit));
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_insets, a, sizeof(litryn_layout_unit),
-                                   _Alignof(litryn_layout_unit));
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_kept, a, sizeof(litryn_layout_unit),
-                                   _Alignof(litryn_layout_unit));
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_lines, a, sizeof(litryn_layout_unit),
-                                   _Alignof(litryn_layout_unit));
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_lanes, a, sizeof(unsigned), _Alignof(unsigned));
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_spans, a, sizeof(unsigned), _Alignof(unsigned));
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&stood, a, sizeof(litryn_text_layout_stand_in),
-                                   _Alignof(litryn_text_layout_stand_in));
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_grid, a, sizeof(bool), _Alignof(bool));
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_gutters, a, sizeof(litryn_layout_unit),
-                                   _Alignof(litryn_layout_unit));
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_cells, a, 1, 1);
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_rows, a, sizeof(litryn_layout_unit),
-                                   _Alignof(litryn_layout_unit));
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_spaces, a, sizeof(litryn_layout_unit),
-                                   _Alignof(litryn_layout_unit));
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_roles, a, 1, 1);
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_row_spans, a, sizeof(unsigned), _Alignof(unsigned));
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_turns, a, 1, 1);
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_cell_edges, a, sizeof(litryn_layout_unit),
-                                   _Alignof(litryn_layout_unit));
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_anchors, a, 1, 1);
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_nudges, a, sizeof(litryn_layout_unit),
-                                   _Alignof(litryn_layout_unit));
         }
         /* A table's columns resolve against its thread's narrowest column (LANGUAGE §8), as
          * lanes and spans do, in a thread whose frames' columns are exactly as wide: columns of one
@@ -3573,748 +4419,142 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             }
             s = s == LITRYN_OK ? litryn_vector_append(&p.table_spans, &spanned, 1) : s;
         }
-        litryn_layout_unit above = -1; /* The space what came before left (table_spaces). */
-        for (size_t i = 0; s == LITRYN_OK && i < iv.paragraph_count; ++i)
+        const inputs_context context = {.iv = &iv,
+                                        .items = items,
+                                        .paragraph = paragraph,
+                                        .lengths = lengths,
+                                        .notes_space = model.stories[policy->story].notes.space,
+                                        .story_strut = story_strut,
+                                        .body_strut = body_strut,
+                                        .has_story_strut = has_story_strut,
+                                        .table_unequal = table_unequal,
+                                        .table_spans = &p.table_spans,
+                                        .composition = &composition,
+                                        .view = &view,
+                                        .report = report};
+        /* The last capture's, with the paragraphs the view made again (ranged): the story's
+         * settings are the last ones. */
+        const layout_inputs *was =
+            ranged && recent->inputs && recent->inputs->story == policy->story &&
+                    range.first + range.count <= iv.paragraph_count &&
+                    recent->inputs->count + range.count == iv.paragraph_count + range.was
+                ? recent->inputs
+                : NULL;
+        if (s == LITRYN_OK)
         {
-            /* This built-in spacing policy depends only on resolved paragraph
-             * identity/style, never on a provisional line count or geometry. */
-            const litryn_block_layout_spacing_request q = {.input_paragraph = i};
-            litryn_block_layout_spacing spacing;
-            s = litryn_native_spacing((void *)items, &q, &spacing);
-            /* The story's space before and after, an em of each paragraph's own font size. */
-            for (size_t field = LITRYN_PUBLISHING_SPACE_BEFORE;
-                 s == LITRYN_OK && field <= LITRYN_PUBLISHING_SPACE_AFTER; ++field)
-            {
-                litryn_layout_unit *into =
-                    field == LITRYN_PUBLISHING_SPACE_BEFORE ? &spacing.before : &spacing.after;
-                if (!(paragraph->specified & (1u << field)))
-                {
-                    continue;
-                }
-                *into = lengths[field];
-                if (paragraph->lengths[field].em.numerator)
-                {
-                    s = paragraph_length(&iv, i, paragraph->lengths[field], into);
-                }
-            }
-            const litryn_publishing_paragraph *local = iv.paragraphs[i].paragraph_defaults;
-            litryn_layout_unit local_lengths[LITRYN_PUBLISHING_PARAGRAPH_LENGTHS] = {0};
-            for (size_t field = 0; s == LITRYN_OK && field < LITRYN_PUBLISHING_PARAGRAPH_LENGTHS;
-                 ++field)
-            {
-                if (local->specified & (1u << field))
-                {
-                    s = paragraph_length(&iv, i, local->lengths[field], &local_lengths[field]);
-                }
-            }
-            litryn_line_geometry_strut strut = story_strut;
-            if (s == LITRYN_OK && !has_story_strut)
-            {
-                /* The default leading, 1.2em of the paragraph's own font size (LANGUAGE §6). */
-                litryn_layout_unit leading = 0;
-                s = paragraph_length(&iv, i, default_leading(), &leading);
-                s = s == LITRYN_OK ? leading_strut(leading, &strut) : s;
-            }
-            /* A marker shares its item's first line, and so its strut: the item's leading. The
-             * markers of an item opening with a list (LANGUAGE §12) all share the line after
-             * them, the innermost item's first. */
-            size_t line_of = i + 1;
-            while (iv.paragraphs[i].list_marker && line_of + 1 < iv.paragraph_count &&
-                   iv.paragraphs[line_of].list_marker)
-            {
-                ++line_of;
-            }
-            const size_t leads_at = iv.paragraphs[i].list_marker && line_of < iv.paragraph_count &&
-                                            (iv.paragraphs[line_of].paragraph_defaults->specified &
-                                             (1u << LITRYN_PUBLISHING_LEADING))
-                                        ? line_of
-                                        : i;
-            const litryn_publishing_paragraph *leads = iv.paragraphs[leads_at].paragraph_defaults;
-            if (s == LITRYN_OK && (leads->specified & (1u << LITRYN_PUBLISHING_LEADING)))
-            {
-                litryn_layout_unit leading = local_lengths[LITRYN_PUBLISHING_LEADING];
-                if (leads_at != i)
-                {
-                    s = paragraph_length(&iv, line_of, leads->lengths[LITRYN_PUBLISHING_LEADING],
-                                         &leading);
-                }
-                s = s == LITRYN_OK ? leading_strut(leading, &strut) : s;
-            }
-            if (s == LITRYN_OK && footnote_body(&iv, i))
-            {
-                /* A note's space before is the space above its footnote area, its text owner's
-                 * `footnote-space:` (LANGUAGE "Notes"). */
-                s = paragraph_length(&iv, i, model.stories[policy->story].notes.space,
-                                     &spacing.before);
-            }
-            else if (local->specified & (1u << LITRYN_PUBLISHING_SPACE_BEFORE))
-            {
-                spacing.before = local_lengths[LITRYN_PUBLISHING_SPACE_BEFORE];
-            }
-            if (local->specified & (1u << LITRYN_PUBLISHING_SPACE_AFTER))
-            {
-                spacing.after = local_lengths[LITRYN_PUBLISHING_SPACE_AFTER];
-            }
-            /* 24pt after the last paragraph of a title block (litryn_typography_title_end). */
-            if (s == LITRYN_OK &&
-                litryn_typography_title_end(
-                    iv.typography, iv.paragraphs[i].context,
-                    i + 1 < iv.paragraph_count ? iv.paragraphs[i + 1].context : 0))
-            {
-                s = paragraph_length(
-                    &iv, i,
-                    (litryn_quantity_length){.absolute = {1, 3, false}, .em = {0, 1, false}},
-                    &spacing.after);
-            }
-            /* The text after a block inside its paragraph goes on from it (LANGUAGE §12): no
-             * space before, and no first indent below. */
-            const bool continues = iv.paragraphs[i].continues;
-            if (continues)
-            {
-                spacing.before = 0;
-            }
-            litryn_layout_unit indent = 0;
-            if (s == LITRYN_OK && (local->specified & (1u << LITRYN_PUBLISHING_START_INDENT)))
-            {
-                s = paragraph_length(&iv, i, local->start_indent, &indent);
-            }
-            litryn_layout_unit hanging = 0;
-            if (s == LITRYN_OK && iv.paragraphs[i].list_marker)
-            {
-                /* The marker ends its item's `marker-gap:` (LANGUAGE §6), else 0.5em, an em of
-                 * the item's font size, before the item's indent. A marker before
-                 * another, of an item opening with a list (LANGUAGE §12), or before a table's
-                 * cell, of an item opening with a table, hangs at its own item's indent, which
-                 * its context holds: the next paragraph is the inner item's marker, of no indent,
-                 * or a cell's, whose table the item's indent places. */
-                litryn_layout_unit gap = 0;
-                const litryn_publishing_paragraph *next =
-                    i + 1 < iv.paragraph_count ? iv.paragraphs[i + 1].paragraph_defaults : NULL;
-                /* Its item's paragraph, whose font size an em of its indent takes. */
-                size_t item = i + 1;
-                if (next && (iv.paragraphs[i + 1].list_marker || context_table(&iv, i + 1).row))
-                {
-                    const litryn_typography_context *own =
-                        litryn_typography_context_at(iv.typography, iv.paragraphs[i].context);
-                    next = own && own->list_item ? own->paragraph_defaults : NULL;
-                    item = i;
-                }
-                if (!next ||
-                    (!next->start_indent.absolute.numerator && !next->start_indent.em.numerator))
-                {
-                    s = LITRYN_ERROR_INVALID_ARGUMENT;
-                }
-                if (s == LITRYN_OK)
-                {
-                    const litryn_quantity_length half = {.absolute = {0, 1, false},
-                                                         .em = {1, 2, false}};
-                    s = paragraph_length(&iv, item,
-                                         (next->specified & (1u << LITRYN_PUBLISHING_MARKER_GAP))
-                                             ? next->marker_gap
-                                             : half,
-                                         &gap);
-                }
-                if (s == LITRYN_OK)
-                {
-                    s = paragraph_length(&iv, item, next->start_indent, &hanging);
-                }
-                hanging = hanging > gap ? hanging - gap : 1;
-                spacing = (litryn_block_layout_spacing){0};
-            }
-            /* A margin note (`outside`, `inside`, LANGUAGE §5) or a free object (`free`) is placed
-             * as a marker is: its line, of no extent, shares the next line's place, its anchor's,
-             * and it paints in the page margin beside it or at its column's left edge
-             * (collect_figures). Text after it is its anchor line: one written last in its text
-             * has none. */
-            const bool margin = litryn_text_edge_beside(iv.paragraphs[i].edge);
-            /* An object on lines of its own with a wrap (LANGUAGE "Text wrap") takes no room in
-             * its text: its line is placed as a margin note's, sharing its anchor line's place,
-             * and its box stands where the text before it ends, or at its column's top or
-             * bottom, the text going around it (collect_figures). */
-            const bool unroomed = iv.paragraphs[i].object && !margin &&
-                                  iv.paragraphs[i].object_wrap.kind != LITRYN_PUBLISHING_WRAP_NONE;
-            if (s == LITRYN_OK && (margin || unroomed))
-            {
-                /* In the margin, no indent of a list or block around it reaches it. Written last
-                 * in its text, with no line after it to hang on, it takes its own line there, a
-                 * problem (collect_figures). */
-                indent = 0;
-                hanging = i + 1 < iv.paragraph_count ? 1 : 0;
-                spacing = (litryn_block_layout_spacing){0};
-            }
-            /* Its first and end indents (LANGUAGE §4), which a marker never takes: the end one
-             * narrows every line, the first one only its first line of text, and not a drop cap's
-             * nor a block object's. */
-            litryn_layout_unit first = 0;
-            litryn_layout_unit end = 0;
-            if (s == LITRYN_OK && !hanging && !iv.paragraphs[i].object && !continues &&
-                (local->specified & (1u << LITRYN_PUBLISHING_FIRST_INDENT)) &&
-                !((local->specified & (1u << LITRYN_PUBLISHING_DROP_CAP)) && local->drop_cap))
-            {
-                /* Its parts take one sign (the reader refuses mixed ones). */
-                const litryn_quantity_length f = local->first_indent;
-                s = paragraph_length(&iv, i, f, &first);
-                first =
-                    (f.absolute.numerator ? f.absolute.negative : f.em.negative) ? -first : first;
-                /* The first paragraph of a text, or one directly after a heading or an element
-                 * whose `indent-after` is false, takes no positive first indent its scope
-                 * inherits; a hang stays (LANGUAGE §4). */
-                first = iv.paragraphs[i].unindented && first > 0 ? 0 : first;
-            }
-            if (s == LITRYN_OK && !hanging &&
-                (local->specified & (1u << LITRYN_PUBLISHING_END_INDENT)))
-            {
-                s = paragraph_length(&iv, i, local->end_indent, &end);
-            }
-            if (s == LITRYN_OK && end)
-            {
-                s = indent > INT64_MAX - end ? LITRYN_ERROR_LIMIT : LITRYN_OK;
-                indent += s == LITRYN_OK ? end : 0;
-            }
-            /* Typography refused a first indent reaching past the start edge; an end indent and
-             * rounding never make it so. */
-            if (s == LITRYN_OK && first < 0 && indent - end + first < 0)
-            {
-                s = LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            has_lines |= first != 0 || end != 0;
-            if (s == LITRYN_OK)
-            {
-                const litryn_layout_unit pair[2] = {first, end};
-                s = litryn_vector_append(&frame_lines, pair, 2);
-            }
-            /* Its paragraph box (LANGUAGE §6): the left and right insets narrow its measure,
-             * the left one moving its lines; the top inset opens a run of paragraphs sharing
-             * the box and the bottom one closes it, after and before their own spacing. */
-            litryn_layout_unit sides[4] = {0};
-            bool opens = false, closes = false;
-            if (s == LITRYN_OK)
-            {
-                s = paragraph_box_sides(&iv, i, sides, &opens, &closes);
-            }
-            /* A table's cell (LANGUAGE §8): narrowed and moved to its cell by the box's left and
-             * right insets, its cell's top inset space inside its first paragraph (a marker's
-             * item's) and its bottom inset after its last, where the paragraph's own spacing
-             * stops. Its row and cell open and close where its neighbours leave them. */
-            table_place here = {0};
-            unsigned char cell = 0;
-            litryn_layout_unit row_height = 0;
-            if (s == LITRYN_OK)
-            {
-                s = table_place_of(&iv, i, &p.table_spans, &here);
-            }
-            /* An anchored object's `align` in its column (LANGUAGE §5): the left inset moves
-             * its line, and so its paint, within the narrowest column's measure. */
-            litryn_glyph_side_offset offset = {.table = here.side_offset};
-            const unsigned place = iv.paragraphs[i].object_place & LITRYN_TYPOGRAPHY_ALIGN_MASK;
-            if (s == LITRYN_OK && iv.paragraphs[i].object && place)
-            {
-                litryn_layout_unit width = 0;
-                s = litryn_layout_from_length(iv.paragraphs[i].object_width, &width);
-                /* Within the columns it spans (LANGUAGE §5), as a spanning table's measure. */
-                const unsigned spanned =
-                    local->specified & (1u << LITRYN_PUBLISHING_SPAN) ? local->span : 0;
-                const litryn_layout_unit column = span_measure(&p.table_spans, spanned);
-                if (s == LITRYN_OK && width < column)
-                {
-                    const litryn_layout_unit room = column - width;
-                    if (place < LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE)
-                    {
-                        sides[3] += place == 1 ? room / 2 : room;
-                    }
-                    else
-                    {
-                        /* Its empty line breaks the same on either side. Move it
-                         * when the flow gives it a page, with its ink and tag. */
-                        offset.object = place == LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE ? room : -room;
-                    }
-                }
-            }
-            if (s == LITRYN_OK && (offset.object || offset.table))
-            {
-                s = side_offset(a, &frames, &side_offsets, iv.paragraph_count, i, offset);
-            }
-            /* A table's paragraphs span as it does (LANGUAGE §8): a cell's own other span stands
-             * in set without it, at its text (problem 3086). */
-            const unsigned own_span =
-                local->specified & (1u << LITRYN_PUBLISHING_SPAN) ? local->span : 0;
-            if (s == LITRYN_OK && here.table && own_span && own_span != here.table->span)
+            s = layout_inputs_make(a, policy->story, iv.paragraph_count, &p.inputs);
+        }
+        if (s == LITRYN_OK)
+        {
+            s = collect_inputs(&context, was, &range, policy->verify_pages, p.inputs);
+        }
+        const layout_inputs *in = p.inputs;
+        const size_t *counted = in ? in->counted : NULL;
+        /* Each paragraph set without a span it could not take, at its text. */
+        if (s == LITRYN_OK)
+        {
+            s = litryn_vector_init(&stood, a, sizeof(litryn_text_layout_stand_in),
+                                   _Alignof(litryn_text_layout_stand_in));
+        }
+        for (size_t i = 0; s == LITRYN_OK && counted[INPUT_STOOD] && i < in->count; ++i)
+        {
+            if (in->flags[i] & (1u << INPUT_STOOD))
             {
                 const litryn_text_layout_stand_in found = {
                     LITRYN_TEXT_LAYOUT_REFUSAL_SPAN_PARAGRAPH, iv.paragraphs[i].logical_start};
                 s = litryn_vector_append(&stood, &found, 1);
             }
-            /* A turned cell (`rotation`, LANGUAGE §8): text layout learns a quarter turn's
-             * measure from its text. */
-            const unsigned char turn = here.table && here.cell ? here.cell->turn : 0;
-            if (s == LITRYN_OK && here.table && (table_unequal || !here.fits))
-            {
-                /* Not set: a table wider than its column, or in a thread of unequal ones; refused
-                 * at the cell's text, or at the call that made a generated table (doc.table,
-                 * LANGUAGE §9). */
-                const size_t start = iv.paragraphs[i].logical_start;
-                size_t at = 0;
-                for (size_t k = 0; k < view.mapping_count && !report->has_origin; ++k)
-                {
-                    const litryn_evaluated_mapping m = litryn_evaluated_mapping_at(&view, &at, k);
-                    if (start < m.source.logical_start ||
-                        start - m.source.logical_start >= m.source.logical_length)
-                    {
-                        continue;
-                    }
-                    if (m.component != SIZE_MAX)
-                    {
-                        report->origin = view.calls[view.components[m.component].call].whole;
-                        report->has_origin = true;
-                    }
-                    else if (m.source.origin.length)
-                    {
-                        report->origin = m.source.origin;
-                        report->has_origin = true;
-                    }
-                }
-                s = LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            if (s == LITRYN_OK && here.table)
-            {
-                table_place before = {0};
-                table_place after = {0};
-                table_place spaced = {0};
-                s = i ? table_place_of(&iv, i - 1, &p.table_spans, &before) : LITRYN_OK;
-                s = s == LITRYN_OK ? table_place_of(&iv, i + 1, &p.table_spans, &after) : s;
-                size_t prior = i;
-                while (prior > 0 && iv.paragraphs[prior - 1].list_marker)
-                {
-                    --prior;
-                }
-                s = s == LITRYN_OK && prior
-                        ? table_place_of(&iv, prior - 1, &p.table_spans, &spaced)
-                        : s;
-                cell =
-                    (unsigned char)((same_cell(&before, &here) ? 0 : LITRYN_PUBLISHING_CELL_OPENS) |
-                                    (same_row(&before, &here) ? 0 : LITRYN_PUBLISHING_ROW_OPENS) |
-                                    (same_cell(&here, &after) ? 0 : LITRYN_PUBLISHING_CELL_CLOSES) |
-                                    (same_row(&here, &after) ? 0 : LITRYN_PUBLISHING_ROW_CLOSES) |
-                                    (same_table(&before, &here) ? 0
-                                                                : LITRYN_PUBLISHING_TABLE_OPENS) |
-                                    (same_table(&here, &after) ? 0
-                                                               : LITRYN_PUBLISHING_TABLE_CLOSES) |
-                                    (here.align + 1) << LITRYN_PUBLISHING_CELL_ALIGN_SHIFT);
-                if (s == LITRYN_OK && (cell & LITRYN_PUBLISHING_ROW_CLOSES) &&
-                    here.row->min_height.absolute.numerator)
-                {
-                    s = litryn_layout_from_length(here.row->min_height, &row_height);
-                }
-                const bool cell_opens = !same_cell(&spaced, &here);
-                const bool cell_closes = (cell & LITRYN_PUBLISHING_CELL_CLOSES) != 0;
-                spacing.before = cell_opens && !iv.paragraphs[i].list_marker ? 0 : spacing.before;
-                spacing.after = cell_closes ? 0 : spacing.after;
-                /* A paragraph box in the cell (LANGUAGE "Where blocks stand") stands inside the
-                 * cell's insets: its own insets add to them where its run opens and closes. */
-                sides[0] = (cell_opens ? here.inset[0] : 0) + (opens ? sides[0] : 0);
-                sides[2] = (cell_closes ? here.inset[2] : 0) + (closes ? sides[2] : 0);
-                /* An upright cell's lanes (LANGUAGE "Where blocks stand") stand in its content
-                 * (its edges, below): its insets narrow and move the lanes, not each lane. */
-                const bool laned =
-                    !turn && (local->specified & (1u << LITRYN_PUBLISHING_SPLIT)) && local->split;
-                sides[3] += laned ? 0 : here.left + here.inset[3];
-                sides[1] += laned ? 0 : here.measure - here.right + here.inset[1];
-                opens = cell_opens || opens;
-                closes = cell_closes || closes;
-                has_cells = true;
-            }
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&frame_cells, &cell, 1);
-            }
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&frame_rows, &row_height, 1);
-            }
-            /* Header and footer rows repeat after every break (LANGUAGE §8). */
-            const unsigned char role = !here.table        ? LITRYN_PUBLISHING_ROW_BODY
-                                       : here.row->header ? LITRYN_PUBLISHING_ROW_HEADER
-                                       : here.row->footer ? LITRYN_PUBLISHING_ROW_FOOTER
-                                                          : LITRYN_PUBLISHING_ROW_BODY;
-            has_roles |= role != LITRYN_PUBLISHING_ROW_BODY;
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&frame_roles, &role, 1);
-            }
-            /* A cell spanning rows (LANGUAGE §8): its rows, its own first. */
-            const unsigned row_span =
-                here.table && here.cell && here.cell->row_span > 1 ? here.cell->row_span : 0;
-            has_row_spans |= row_span != 0;
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&frame_row_spans, &row_span, 1);
-            }
-            /* A cell's content's edges from the column's left, inside its insets: a turned cell's
-             * (`rotation`, LANGUAGE §8), which glyph geometry turns its lines in, and an upright
-             * one's lanes' area. */
-            const litryn_layout_unit edges[2] = {here.table ? here.left + here.inset[3] : 0,
-                                                 here.table ? here.right - here.inset[1] : 0};
-            has_turns |= turn != 0;
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&frame_turns, &turn, 1);
-            }
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&frame_cell_edges, edges, 2);
-            }
-            /* A list's marker hangs at its item's indent, moved by the left inset alone: it
-             * takes the whole column's measure, as every marker does. */
-            has_insets |= sides[1] || sides[3];
-            if (s == LITRYN_OK && (sides[1] || sides[3]) && !hanging)
-            {
-                s = indent > INT64_MAX - sides[1] - sides[3] ? LITRYN_ERROR_LIMIT : LITRYN_OK;
-                indent += s == LITRYN_OK ? sides[1] + sides[3] : 0;
-            }
-            /* Space inside the box, not before it: a region's top keeps the top inset where it
-             * drops the space-before (LANGUAGE §7). */
-            const litryn_layout_unit kept = opens && !hanging ? sides[0] : 0;
-            if (s == LITRYN_OK && kept)
-            {
-                s = spacing.before > INT64_MAX - kept ? LITRYN_ERROR_LIMIT : LITRYN_OK;
-                spacing.before += s == LITRYN_OK ? kept : 0;
-            }
-            has_kept |= kept != 0;
-            /* An object at its column's top or bottom (LANGUAGE §5), with its caption, takes no
-             * space before it where it is written: its space-after stands between it and the
-             * text. */
-            /* A margin note is no block at a column's edge (above). */
-            const unsigned char edge = margin ? 0 : iv.paragraphs[i].edge;
-            if (edge && (!i || iv.paragraphs[i - 1].edge != edge))
-            {
-                spacing.before = kept;
-            }
-            has_anchors |= edge != 0;
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&frame_anchors, &edge, 1);
-            }
-            /* A captioned figure's caption moves with its picture by the figure's `x` and `y`
-             * (LANGUAGE §5): its lines stand that far from where the flow sets them, as the
-             * picture's paint does (collect_figures); its object's line keeps its place. */
-            litryn_layout_unit nudge[2] = {0, 0};
-            if (s == LITRYN_OK && !iv.paragraphs[i].object && iv.paragraphs[i].object_nudged)
-            {
-                s = figure_nudge(iv.paragraphs[i].object_nudge, nudge);
-            }
-            /* A table's cells and caption move with its rules and fills (paint_table). */
-            const litryn_typography_table_place in_table = context_table(&iv, i);
-            const litryn_table *nudged_table =
-                in_table.table ? litryn_typography_table_at(iv.typography, in_table.table - 1)
-                               : NULL;
-            if (s == LITRYN_OK && nudged_table && nudged_table->nudged)
-            {
-                litryn_layout_unit more[2];
-                s = figure_nudge(nudged_table->nudge, more);
-                for (size_t k = 0; s == LITRYN_OK && k < 2; ++k)
-                {
-                    s = (more[k] > 0 && nudge[k] > INT64_MAX - more[k]) ||
-                                (more[k] < 0 && nudge[k] < INT64_MIN - more[k])
-                            ? LITRYN_ERROR_LIMIT
-                            : LITRYN_OK;
-                    nudge[k] += s == LITRYN_OK ? more[k] : 0;
-                }
-            }
-            has_nudges |= nudge[0] || nudge[1];
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&frame_nudges, nudge, 2);
-            }
-            /* Its lanes (LANGUAGE §4), their gutter 1 em of its own font size unless written,
-             * an em of it resolved the same way. */
-            unsigned lanes = 0;
-            litryn_layout_unit gutter = 0;
-            if (s == LITRYN_OK && (local->specified & (1u << LITRYN_PUBLISHING_SPLIT)))
-            {
-                lanes = local->split;
-                const litryn_typography_context *context =
-                    litryn_typography_context_at(iv.typography, iv.paragraphs[i].context);
-                const litryn_quantity_length em = {.absolute = {0, 1, false}, .em = {1, 1, false}};
-                litryn_quantity_outcome outcome = LITRYN_QUANTITY_CONTEXT_REQUIRED;
-                litryn_quantity_length resolved = {0};
-                s = context ? litryn_quantity_resolve_em(
-                                  local->specified & (1u << LITRYN_PUBLISHING_SPLIT_GUTTER)
-                                      ? local->split_gutter
-                                      : em,
-                                  context->values->font_size, &outcome, &resolved)
-                            : LITRYN_ERROR_INVALID_ARGUMENT;
-                if (s == LITRYN_OK && outcome != LITRYN_QUANTITY_EVALUATED)
-                {
-                    s = LITRYN_ERROR_LIMIT;
-                }
-                if (s == LITRYN_OK && resolved.absolute.numerator)
-                {
-                    s = litryn_layout_from_length(resolved, &gutter);
-                }
-            }
-            has_lanes |= lanes != 0;
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&frame_lanes, &lanes, 1);
-            }
-            /* The columns it spans (LANGUAGE §4), all of them as LITRYN_PUBLISHING_SPAN_ALL. A
-             * table's paragraphs span as the table does (§8), and so does its caption when the
-             * table spans. */
-            const size_t caption_of = here.table ? 0 : caption_table(&iv, i);
-            const litryn_table *spanning =
-                here.table   ? here.table
-                : caption_of ? litryn_typography_table_at(iv.typography, caption_of - 1)
-                             : NULL;
-            const unsigned span =
-                here.table || (spanning && spanning->span) ? spanning->span : own_span;
-            has_spans |= span != 0;
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&frame_spans, &span, 1);
-            }
-            /* On the document's baseline grid (LANGUAGE §4). */
-            const bool aligned =
-                (local->specified & (1u << LITRYN_PUBLISHING_BASELINE_GRID_ALIGN)) &&
-                local->baseline_grid_align;
-            has_grid |= aligned;
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&frame_grid, &aligned, 1);
-            }
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&frame_gutters, &gutter, 1);
-            }
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&frame_kept, &kept, 1);
-            }
-            if (s == LITRYN_OK)
-            {
-                litryn_layout_unit spaces[2] = {0, 0};
-                if (here.table)
-                {
-                    s = table_spaces(&iv, i, here.table_index, cell, above, spaces);
-                }
-                /* What the next paragraph stands below: not a marker, nor an object its text goes
-                 * around. */
-                if (here.table)
-                {
-                    above = spaces[1];
-                }
-                else if (!hanging && !margin && !unroomed && !iv.paragraphs[i].edge)
-                {
-                    above = spacing.after;
-                }
-                s = s == LITRYN_OK ? litryn_vector_append(&frame_spaces, spaces, 2) : s;
-            }
-            if (s == LITRYN_OK && closes && !hanging)
-            {
-                s = spacing.after > INT64_MAX - sides[2] ? LITRYN_ERROR_LIMIT : LITRYN_OK;
-                spacing.after += s == LITRYN_OK ? sides[2] : 0;
-            }
-            if (s == LITRYN_OK)
-            {
-                const litryn_layout_unit pair[2] = {sides[3], sides[1]};
-                s = litryn_vector_append(&frame_insets, pair, 2);
-            }
-            has_indents |= indent != 0 || sides[1] || sides[3] || first != 0 || hanging != 0;
-            /* A margin note's line keeps its text's strut: its box paints in the margin; so does
-             * an object's with a wrap, which takes no room. */
-            if (s == LITRYN_OK && iv.paragraphs[i].object && !margin && !unroomed)
-            {
-                litryn_layout_unit height = 0;
-                s = litryn_layout_from_length(iv.paragraphs[i].object_height, &height);
-                strut = (litryn_line_geometry_strut){.above_baseline = height};
-            }
-            /* At a column's top its line stands by the body text's leading above the baseline,
-             * or its content's ascent where that is more, never lower than by its own height
-             * (LANGUAGE "Frame alignment"); an object's, a note's or a table's by its own height.
-             * Without a paragraph whose own leading reaches higher, every line stands by its own
-             * height alike. */
-            const litryn_layout_unit floor =
-                iv.paragraphs[i].object || here.table || footnote_body(&iv, i)
-                    ? -1
-                    : body_strut.above_baseline;
-            has_floors |= floor >= 0 && floor < strut.above_baseline;
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&frame_floors, &floor, 1);
-            }
-            /* A generated marker is one short line placed against its item. */
-            /* Its composer (LANGUAGE §6): its own composition's, else the story's; a ragged
-             * paragraph balancing its lines weighs them all at once, by the paragraph's. */
-            const litryn_composition_spec *own = &iv.paragraphs[i].paragraph_composition;
-            const litryn_composition_spec *chosen = own->present ? own : &composition;
-            const litryn_publishing_paragraph *defaults = iv.paragraphs[i].paragraph_defaults;
-            const bool balanced = defaults &&
-                                  (defaults->specified & (1u << LITRYN_PUBLISHING_BALANCE_LINES)) &&
-                                  defaults->balance_lines && !(chosen->present && chosen->justify);
-            const bool composer = hanging || (!balanced && chosen->present &&
-                                              chosen->composer == LITRYN_COMPOSER_LINE);
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&frame_indents, &indent, 1);
-            }
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&frame_hanging, &hanging, 1);
-            }
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&frame_spacing, &spacing, 1);
-            }
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&frame_struts, &strut, 1);
-            }
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&frame_composers, &composer, 1);
-            }
-            if (s == LITRYN_OK)
-            {
-                /* A table's paragraphs break nowhere of their own. */
-                const unsigned char transition =
-                    here.table
-                        ? 0
-                        : (unsigned char)(local->specified & (1u << LITRYN_PUBLISHING_BREAK_BEFORE)
-                                              ? local->break_before
-                                              : paragraph->break_before);
-                s = litryn_vector_append(&frame_breaks, &transition, 1);
-            }
-            if (s == LITRYN_OK && policy->on_layout)
-            {
-                /* `first` is where a `break-before` starts a page, not a `\\break` alone
-                 * (LANGUAGE §7). */
-                const bool opens_first = !iv.paragraphs[i].written_break;
-                s = litryn_vector_append(&frame_firsts, &opens_first, 1);
-            }
-            if (s == LITRYN_OK)
-            {
-                /* Orphans and widows are 2 unless written (LANGUAGE §6); 0 turns them off. */
-                const unsigned orphans = (1u << LITRYN_PUBLISHING_ORPHANS);
-                const unsigned widows = (1u << LITRYN_PUBLISHING_WIDOWS);
-                const litryn_publishing_flow_keep keep = {
-                    .minimum_before =
-                        (unsigned char)(local->specified & orphans       ? local->orphans
-                                        : paragraph->specified & orphans ? paragraph->orphans
-                                                                         : 2u),
-                    .minimum_after =
-                        (unsigned char)(local->specified & widows       ? local->widows
-                                        : paragraph->specified & widows ? paragraph->widows
-                                                                        : 2u),
-                    .with_next = local->specified & (1u << LITRYN_PUBLISHING_KEEP_WITH_NEXT)
-                                     ? local->keep_with_next
-                                     : paragraph->keep_with_next,
-                    .together = local->specified & (1u << LITRYN_PUBLISHING_KEEP_TOGETHER)
-                                    ? local->keep_together
-                                    : paragraph->keep_together};
-                litryn_publishing_flow_keep kept_keep = keep;
-                /* A table's row keeps together, and breaks from the next row (LANGUAGE §8)
-                 * but where a header row precedes it, a footer row follows or a cell spans into
-                 * the next: its header rows keep with its first body row, its last body row with
-                 * its footer rows, so every part holds a body row, and the rows a cell spans keep
-                 * together. Its caption keeps with the row beside it. */
-                const size_t captioned = caption_table(&iv, i);
-                if (here.table || captioned)
-                {
-                    table_place next = {0};
-                    s = table_place_of(&iv, i + 1, &p.table_spans, &next);
-                    /* Its own count where it keeps anyway, at least a line. */
-                    const unsigned held = keep.with_next ? keep.with_next : 1;
-                    kept_keep.with_next =
-                        here.table ? (!(cell & LITRYN_PUBLISHING_ROW_CLOSES) ? 1
-                                      : (cell & LITRYN_PUBLISHING_TABLE_CLOSES)
-                                          ? (caption_table(&iv, i + 1) == here.table_index + 1
-                                                 ? held
-                                                 : keep.with_next)
-                                      : here.row->header ||
-                                              (next.row && (next.row->footer || next.row->covered))
-                                          ? 1
-                                          : 0)
-                        : next.table && next.table_index + 1 == captioned ? held
-                                                                          : keep.with_next;
-                }
-                /* A hanging list marker has no extent and shares its item's first line, so a
-                 * chain kept into it (a heading's keep with next) goes on to the item: else the
-                 * optimizer holds the chain where the marker fits, at a column's very end, and
-                 * the marker then stands on its item's line in the next. */
-                if (iv.paragraphs[i].list_marker && !kept_keep.with_next)
-                {
-                    kept_keep.with_next = 1;
-                }
-                /* An object at its column's top or bottom stands in the column of the line it is
-                 * written before, its anchor (LANGUAGE §5): it keeps with that line, and its
-                 * caption keeps whole. */
-                if (iv.paragraphs[i].edge)
-                {
-                    kept_keep.with_next = kept_keep.with_next ? kept_keep.with_next : 1;
-                    if (!iv.paragraphs[i].object)
-                    {
-                        kept_keep.minimum_before = kept_keep.minimum_after = 8;
-                    }
-                }
-                has_keeps |= kept_keep.minimum_before > 1 || kept_keep.minimum_after > 1 ||
-                             kept_keep.with_next || kept_keep.together || here.table;
-                s = s == LITRYN_OK ? litryn_vector_append(&frame_keeps, &kept_keep, 1) : s;
-            }
         }
-        if (has_indents && s == LITRYN_OK)
+        /* Breaks and keeps move between paragraphs below: on copies. */
+        if (s == LITRYN_OK)
         {
-            frames.indents = frame_indents.data;
-            frames.hanging_ends = frame_hanging.data;
-            frames.indent_count = frame_indents.length;
-            frames.insets = has_insets ? frame_insets.data : NULL;
-            frames.line_indents = has_lines ? frame_lines.data : NULL;
+            s = litryn_vector_init(&frame_breaks, a, 1, 1);
         }
-        frames.spacing = frame_spacing.data;
-        frames.spacing_count = frame_spacing.length;
-        frames.kept_before = has_kept ? frame_kept.data : NULL;
-        if (has_spans)
+        s = s == LITRYN_OK ? litryn_vector_append(&frame_breaks, in->breaks, in->count) : s;
+        if (s == LITRYN_OK)
         {
-            frames.span_columns = frame_spans.data;
-            frames.span_count = frame_spans.length;
+            s = litryn_vector_init(&frame_kept, a, sizeof(litryn_layout_unit),
+                                   _Alignof(litryn_layout_unit));
         }
-        if (has_grid)
+        s = s == LITRYN_OK ? litryn_vector_append(&frame_kept, in->kept, in->count) : s;
+        if (s == LITRYN_OK)
         {
-            frames.grid_align = frame_grid.data;
-            frames.grid_count = frame_grid.length;
+            s = litryn_vector_init(&frame_keeps, a, sizeof(litryn_publishing_flow_keep),
+                                   _Alignof(litryn_publishing_flow_keep));
         }
-        if (has_lanes)
+        s = s == LITRYN_OK ? litryn_vector_append(&frame_keeps, in->keeps, in->count) : s;
+        if (s == LITRYN_OK && policy->on_layout)
         {
-            frames.split_lanes = frame_lanes.data;
-            frames.split_gutters = frame_gutters.data;
-            frames.split_count = frame_lanes.length;
+            s = litryn_vector_init(&frame_firsts, a, sizeof(bool), _Alignof(bool));
         }
-        frames.cells = has_cells ? frame_cells.data : NULL;
-        frames.row_heights = has_cells ? frame_rows.data : NULL;
-        frames.table_spaces = has_cells ? frame_spaces.data : NULL;
-        frames.row_roles = has_cells && has_roles ? frame_roles.data : NULL;
-        frames.row_spans = has_cells && has_row_spans ? frame_row_spans.data : NULL;
-        frames.cell_turns = has_cells && has_turns ? frame_turns.data : NULL;
-        frames.cell_edges = has_cells ? frame_cell_edges.data : NULL;
-        if (has_nudges && frame_nudges.length == 2 * iv.paragraph_count)
+        if (s == LITRYN_OK && policy->on_layout)
         {
-            frames.nudges = frame_nudges.data;
-            frames.nudge_count = iv.paragraph_count;
+            s = litryn_vector_append(&frame_firsts, in->firsts, in->count);
         }
-        if (has_anchors && s == LITRYN_OK && frame_breaks.length == frame_anchors.length)
+        if (s == LITRYN_OK && counted[INPUT_SIDES])
+        {
+            frames.side_offsets = in->sides;
+            frames.side_count = in->count;
+        }
+        if (s == LITRYN_OK && counted[INPUT_INDENTS])
+        {
+            frames.indents = in->indents;
+            frames.hanging_ends = in->hanging;
+            frames.indent_count = in->count;
+            frames.insets = counted[INPUT_INSETS] ? in->insets[0] : NULL;
+            frames.line_indents = counted[INPUT_LINES] ? in->lines[0] : NULL;
+        }
+        if (s == LITRYN_OK)
+        {
+            frames.spacing = in->spacing;
+            frames.spacing_count = in->count;
+            frames.kept_before = counted[INPUT_KEPT] ? frame_kept.data : NULL;
+            if (counted[INPUT_SPANS])
+            {
+                frames.span_columns = in->spans;
+                frames.span_count = in->count;
+            }
+            if (counted[INPUT_GRID])
+            {
+                frames.grid_align = in->grid;
+                frames.grid_count = in->count;
+            }
+            if (counted[INPUT_LANES])
+            {
+                frames.split_lanes = in->lanes;
+                frames.split_gutters = in->gutters;
+                frames.split_count = in->count;
+            }
+            const bool cells = counted[INPUT_CELLS] != 0;
+            frames.cells = cells ? in->cells : NULL;
+            frames.row_heights = cells ? in->rows : NULL;
+            frames.table_spaces = cells ? in->spaces[0] : NULL;
+            frames.row_roles = cells && counted[INPUT_ROLES] ? in->roles : NULL;
+            frames.row_spans = cells && counted[INPUT_ROW_SPANS] ? in->row_spans : NULL;
+            frames.cell_turns = cells && counted[INPUT_TURNS] ? in->turns : NULL;
+            frames.cell_edges = cells ? in->cell_edges[0] : NULL;
+            if (counted[INPUT_NUDGES])
+            {
+                frames.nudges = in->nudges[0];
+                frames.nudge_count = in->count;
+            }
+        }
+        if (counted && counted[INPUT_ANCHORS] && s == LITRYN_OK)
         {
             /* A break before an object's anchor line is the object's: the two stand in one
              * column, so the object goes where the break takes its anchor. */
-            const unsigned char *edges = frame_anchors.data;
+            const unsigned char *edges = in->anchors;
             unsigned char *breaks = frame_breaks.data;
-            for (size_t i = 0; i < frame_anchors.length; ++i)
+            for (size_t i = 0; i < in->count; ++i)
             {
                 if (edges[i] && (!i || edges[i - 1] != edges[i]))
                 {
                     size_t past = i;
-                    while (past < frame_anchors.length && edges[past] == edges[i])
+                    while (past < in->count && edges[past] == edges[i])
                     {
                         ++past;
                     }
-                    if (past < frame_anchors.length && breaks[past] && !breaks[i])
+                    if (past < in->count && breaks[past] && !breaks[i])
                     {
                         breaks[i] = breaks[past];
                         breaks[past] = 0;
@@ -4322,11 +4562,11 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                     }
                 }
             }
-            frames.anchors = frame_anchors.data;
-            frames.anchor_count = frame_anchors.length;
+            frames.anchors = in->anchors;
+            frames.anchor_count = in->count;
         }
         if (s == LITRYN_OK && frame_breaks.length == iv.paragraph_count &&
-            frame_kept.length == iv.paragraph_count && frame_spacing.length == iv.paragraph_count)
+            frame_kept.length == iv.paragraph_count)
         {
             /* A break before a list item is its marker's, which shares the item's first line: the
              * two stand in one column, so the marker goes where the break takes its item (the
@@ -4335,7 +4575,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
              * does (LANGUAGE §7). */
             unsigned char *breaks = frame_breaks.data;
             litryn_layout_unit *kept = frame_kept.data;
-            const litryn_block_layout_spacing *spaces = frame_spacing.data;
+            const litryn_block_layout_spacing *spaces = in->spacing;
             for (size_t i = frame_breaks.length; i-- > 1;)
             {
                 if (iv.paragraphs[i - 1].list_marker && breaks[i] && !breaks[i - 1])
@@ -4351,8 +4591,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                 }
             }
         }
-        if (has_keeps && s == LITRYN_OK && frame_keeps.length == frame_breaks.length &&
-            frame_keeps.length == iv.paragraph_count)
+        if (counted && counted[INPUT_KEEPS] && s == LITRYN_OK &&
+            frame_keeps.length == frame_breaks.length)
         {
             /* A break ends a keep with next (LANGUAGE §7): the paragraph it starts opens its
              * column, frame or page whatever stands before it, so the paragraph before keeps
@@ -4371,18 +4611,18 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         }
         /* A paginate starts on a new page (LANGUAGE §7), like an explicit page break. */
         frames.opens_page = model.stories[policy->story].paginated;
-        frames.line_oriented = frame_composers.data;
-        frames.composer_count = frame_composers.length;
+        frames.line_oriented = in ? in->composers : NULL;
+        frames.composer_count = in ? in->count : 0;
         frames.break_before = frame_breaks.data;
         frames.break_count = frame_breaks.length;
-        frames.first_floors =
-            has_floors && frame_floors.length == iv.paragraph_count ? frame_floors.data : NULL;
-        if (has_keeps)
+        frames.first_floors = counted && counted[INPUT_FLOORS] ? in->floors : NULL;
+        if (counted && counted[INPUT_KEEPS])
         {
             frames.keeps = frame_keeps.data;
             frames.keep_count = frame_keeps.length;
         }
     }
+
     /* `kerning: optical`'s glyph profiles, read once each for every shaping of this layout, and
      * HarfBuzz's buffers and each font's kerning facts, made once for it. */
     litryn_optical_cache optical;
@@ -4419,7 +4659,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             .math_family = LITRYN_MATH_RELEASE_FAMILY,
             .math_family_length = sizeof(LITRYN_MATH_RELEASE_FAMILY) - 1,
             .strut = policy->publishing ? declared_strut : litryn_native_strut,
-            .strut_user = policy->publishing ? &frame_struts : NULL,
+            .strut_user = policy->publishing ? p.inputs : NULL,
             .spacing = policy->publishing ? NULL : litryn_native_spacing,
             .spacing_user =
                 (void *)litryn_content_realization_items(litryn_document_realization(document)),
@@ -4566,7 +4806,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                 s = LITRYN_ERROR_INVALID_ARGUMENT;
             }
         }
-        if (s == LITRYN_OK && layout->display && authored && has_turns)
+        if (s == LITRYN_OK && layout->display && authored && p.inputs &&
+            p.inputs->counted[INPUT_TURNS])
         {
             s = turned_fit(document, &p.table_spans, layout);
         }
@@ -4737,7 +4978,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     /* Its second part, once the paragraph is laid out. */
     if (s == LITRYN_OK && edit.outcome == LITRYN_PARAGRAPH_EDIT_TAKEN && layout->display)
     {
-        s = litryn_native_edit_lines(policy->previous, layout->display, &edit);
+        s = litryn_native_edit_lines(policy->previous, layout->display, policy->verify_pages,
+                                     &edit);
     }
     const bool local = s == LITRYN_OK && edit.outcome == LITRYN_PARAGRAPH_EDIT_TAKEN;
     p.paragraph_edit = edit.outcome;
@@ -4753,7 +4995,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     {
         s = litryn_render_frame_create(
             a, layout->display, semantics.view,
-            litryn_content_realization_items(litryn_document_realization(document)), &p.frame);
+            litryn_content_realization_items(litryn_document_realization(document)),
+            policy->verify_pages, &p.frame);
     }
     if (p.frame)
     {
@@ -4802,11 +5045,18 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                                   _Alignof(litryn_native_presentation));
             }
         }
+        /* The source as the realization's edit moved it, made from the last view's. */
+        litryn_edit_map moved_source = {0};
+        const size_t *driven = NULL;
+        size_t driven_count = 0;
+        const bool placed_from =
+            ranged && litryn_content_realization_driven(litryn_document_realization(document),
+                                                        &driven, &driven_count, &moved_source);
         s = s == LITRYN_OK
                 ? collect_placements(a, &p, &frame_placements, &frame_keeps, &frame_breaks,
-                                     document, records_local ? recent : NULL, &edit)
+                                     document, placed_from ? recent : NULL, &range, &moved_source)
                 : s;
-        if (s == LITRYN_OK && records_local && policy->verify_pages)
+        if (s == LITRYN_OK && placed_from && policy->verify_pages)
         {
             void *held = NULL;
             s = litryn_allocate(a, sizeof(litryn_native_presentation),
@@ -4816,7 +5066,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             {
                 *cold = (litryn_native_presentation){0};
                 s = collect_placements(a, cold, &frame_placements, &frame_keeps, &frame_breaks,
-                                       document, NULL, &edit);
+                                       document, NULL, &range, NULL);
             }
             const litryn_native_placement *x = p.placements.data;
             const litryn_native_placement *y = cold ? cold->placements.data : NULL;
@@ -4926,7 +5176,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                                           .locate = locate_text,
                                           .locate_user = authored,
                                           .verify_answers = policy->verify_pages,
-                                          .local = taking ? &moved : NULL},
+                                          .local = taking ? &moved : NULL,
+                                          .records = policy->records_allocator},
                 &p.edits);
             p.taken |= s == LITRYN_OK && p.edits.taken ? 1u << LITRYN_PARAGRAPH_STAGE_TARGETS : 0u;
         }
@@ -4989,7 +5240,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                 litryn_evaluated_get(litryn_render_frame_semantics(p.frame), &now_view) ==
                     LITRYN_OK &&
                 (edit.count != edit.was_count ||
-                 p.edits.targets.length == previous.targets->targets.length) &&
+                 litryn_forward_target_count(&p.edits) ==
+                     litryn_forward_target_count(previous.targets)) &&
                 now_view.component_count == previous.view->component_count &&
                 edit.paragraph + edit.count < now_view.records.chunk_count)
             {
@@ -5001,7 +5253,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                     .first_item = chunks[edit.paragraph].item,
                     .item_count = chunks[end].item - chunks[edit.paragraph].item,
                     .source = (size_t)edit.source,
-                    .targets = p.edits.targets.length - previous.targets->targets.length,
+                    .targets = litryn_forward_target_count(&p.edits) -
+                               litryn_forward_target_count(previous.targets),
                     .later = local && edit.uniform};
                 previous.local = &moved;
             }
@@ -5042,7 +5295,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             const litryn_inspection_band *bands = p.table_bands.data;
             for (size_t k = 0; s == LITRYN_OK && k < p.table_bands.length; ++k)
             {
-                const size_t page = shown.lines[bands[k].line].page;
+                const size_t page = litryn_text_display_line_page(&shown, bands[k].line);
                 same -= page < page_count && same_pages[page] != SIZE_MAX;
                 if (page < page_count)
                 {
@@ -5470,35 +5723,12 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     litryn_vector_destroy(&packet);
     litryn_vector_destroy(&packet_ends);
     litryn_vector_destroy(&svg);
-    litryn_vector_destroy(&frame_spacing);
-    litryn_vector_destroy(&frame_struts);
-    litryn_vector_destroy(&frame_composers);
     litryn_vector_destroy(&frame_breaks);
     litryn_vector_destroy(&frame_firsts);
-    litryn_vector_destroy(&frame_floors);
     litryn_vector_destroy(&frame_keeps);
     litryn_vector_destroy(&frame_placements);
     litryn_vector_destroy(&stood);
-    litryn_vector_destroy(&frame_indents);
-    litryn_vector_destroy(&frame_insets);
-    litryn_vector_destroy(&frame_cells);
-    litryn_vector_destroy(&frame_rows);
-    litryn_vector_destroy(&frame_spaces);
-    litryn_vector_destroy(&frame_roles);
-    litryn_vector_destroy(&frame_row_spans);
-    litryn_vector_destroy(&frame_turns);
-    litryn_vector_destroy(&frame_cell_edges);
-    litryn_vector_destroy(&frame_anchors);
-    litryn_vector_destroy(&frame_nudges);
-    litryn_deallocate(a, side_offsets, frames.side_count * sizeof(*side_offsets),
-                      _Alignof(litryn_glyph_side_offset));
     litryn_vector_destroy(&frame_kept);
-    litryn_vector_destroy(&frame_lines);
-    litryn_vector_destroy(&frame_lanes);
-    litryn_vector_destroy(&frame_spans);
-    litryn_vector_destroy(&frame_grid);
-    litryn_vector_destroy(&frame_gutters);
-    litryn_vector_destroy(&frame_hanging);
     litryn_deallocate(a, edit.chunks, edit.chunk_count * sizeof(size_t), _Alignof(size_t));
     litryn_evaluated_destroy(semantics.view);
     litryn_text_display_destroy(layout->display);

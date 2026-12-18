@@ -87,7 +87,7 @@ static bool story_native_authority(void)
                                                     f.source, f.syntax, f.authored, mode + 1,
                                                     &policy, limits, 16000000, NULL, &frames[mode],
                                                     &reports[mode]) == LITRYN_OK);
-            CHECK(frames[mode].edits.targets.length ==
+            CHECK(litryn_forward_target_count(&frames[mode].edits) ==
                   rows[row].forward_targets + (mode ? rows[row].story_targets : 0));
         }
         litryn_text_display_view display[2];
@@ -124,10 +124,10 @@ static bool story_native_authority(void)
             }
         }
         CHECK(direct != 0);
-        for (size_t i = 0; i < frames[1].edits.targets.length; ++i)
+        for (size_t i = 0; i < litryn_forward_target_count(&frames[1].edits); ++i)
         {
             const litryn_forward_target target =
-                ((const litryn_forward_target *)frames[1].edits.targets.data)[i];
+                litryn_forward_target_at(&frames[1].edits, NULL, i);
             if (target.kind != LITRYN_FORWARD_TARGET_BLANKLINE)
                 continue;
             const bool sole = !strcmp(rows[row].body, "\\blankline()");
@@ -212,14 +212,14 @@ static bool story_native_authority(void)
         }
         if (rows[row].barrier)
         {
-            const litryn_forward_target *targets = frames[1].edits.targets.data;
             size_t first = SIZE_MAX;
             size_t last = SIZE_MAX;
-            for (size_t i = 0; i < frames[1].edits.targets.length; ++i)
+            for (size_t i = 0; i < litryn_forward_target_count(&frames[1].edits); ++i)
             {
                 const litryn_visual_authority a =
                     ((const litryn_visual_authority *)frames[1]
-                         .edits.authorities.data)[targets[i].authority];
+                         .edits.authorities
+                         .data)[litryn_forward_target_at(&frames[1].edits, NULL, i).authority];
                 if (a.kind == LITRYN_VISUAL_DIRECT_STORY)
                 {
                     if (first == SIZE_MAX)
@@ -230,8 +230,12 @@ static bool story_native_authority(void)
             CHECK(first != SIZE_MAX && last != first);
             litryn_authored_origin a;
             litryn_authored_origin b;
-            CHECK(litryn_edit_node_whole(f.authored, targets[first].owner, &a) == LITRYN_OK);
-            CHECK(litryn_edit_node_whole(f.authored, targets[last].owner, &b) == LITRYN_OK);
+            CHECK(litryn_edit_node_whole(
+                      f.authored, litryn_forward_target_at(&frames[1].edits, NULL, first).owner,
+                      &a) == LITRYN_OK);
+            CHECK(litryn_edit_node_whole(
+                      f.authored, litryn_forward_target_at(&frames[1].edits, NULL, last).owner,
+                      &b) == LITRYN_OK);
             litryn_authored_text_edit_plan *plan = NULL;
             litryn_authored_edit_disposition disposition;
             litryn_authored_edit_capability capability;
@@ -293,7 +297,7 @@ static bool story_capture_locality(void)
         CHECK(litryn_native_presentation_create(test_allocator_make(&memory), document.result,
                                                 f.source, f.syntax, f.authored, 1, &policy, limits,
                                                 16000000, NULL, &frame, &report) == LITRYN_OK);
-        CHECK(frame.edits.targets.length == counts[row]);
+        CHECK(litryn_forward_target_count(&frame.edits) == counts[row]);
         size_t levels = 0;
         for (size_t n = counts[row]; n; n /= 2)
             ++levels;
@@ -366,7 +370,7 @@ static bool story_native_packet(const char *packet_path, const char *answers_pat
     CHECK(litryn_native_presentation_create(test_allocator_make(&memory), document.result, f.source,
                                             f.syntax, f.authored, 1, &policy, limits, 16000000,
                                             NULL, &frame, &report) == LITRYN_OK);
-    CHECK(frame.edits.targets.length == 5);
+    CHECK(litryn_forward_target_count(&frame.edits) == 5);
     if (composition)
     {
         CHECK(report.layout.optimized);

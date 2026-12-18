@@ -1373,6 +1373,20 @@ static bool count_bytes(void *user, const void *bytes, size_t length)
     return true;
 }
 
+/* What a sections response writes, in order: a run of units the host holds (`from`, 1 + the
+ * index of its first one there, and `count` of them), or a literal unit at logical offset `at`
+ * of the sections, its bytes those of its segment where they are held (else NULL, read from the
+ * sections). `index` is its first unit's in the sections' directory. */
+/* A run of the host's units (from: 1 + the first's index there), or a literal unit: entry `entry`
+ * of `segment`, of its kind. */
+struct litryn_editor_section_span
+{
+    size_t from, count, at, length, index;
+    const litryn_section_segment *segment;
+    size_t entry;
+    unsigned kind;
+};
+
 litryn_result litryn_editor_section_transport_init(litryn_editor_section_transport *t,
                                                    litryn_allocator allocator)
 {
@@ -1391,21 +1405,33 @@ litryn_result litryn_editor_section_transport_init(litryn_editor_section_transpo
 static void wire_free(litryn_editor_section_transport *t)
 {
     litryn_deallocate(t->allocator, t->wire, t->wire_capacity, 1);
-    litryn_deallocate(t->allocator, t->matches,
-                      t->match_count ? t->match_count * sizeof(size_t) : 1, _Alignof(size_t));
     t->wire = NULL;
-    t->matches = NULL;
-    t->wire_capacity = t->wire_length = t->match_count = t->wire_entries = 0;
+    t->wire_capacity = t->wire_length = t->wire_entries = t->span_count = 0;
 }
 
 static void held_free(litryn_editor_section_transport *t)
 {
-    litryn_deallocate(t->allocator, t->directory, t->directory_length, 1);
+    for (size_t j = 0; j < t->sent_count; ++j)
+    {
+        litryn_section_segment_drop(t->sent[j]);
+    }
+    if (t->sent)
+    {
+        litryn_deallocate(t->allocator, t->sent, t->sent_count * sizeof(*t->sent),
+                          _Alignof(litryn_section_segment *));
+        litryn_deallocate(t->allocator, t->sent_first, t->sent_count * sizeof(size_t),
+                          _Alignof(size_t));
+        litryn_deallocate(t->allocator, t->sent_at, t->sent_count * sizeof(size_t),
+                          _Alignof(size_t));
+        litryn_deallocate(t->allocator, t->sent_table, t->sent_slots * sizeof(size_t),
+                          _Alignof(size_t));
+    }
     litryn_deallocate(t->allocator, t->last, t->last_length, 1);
-    litryn_deallocate(t->allocator, t->plain, t->plain_length ? t->plain_length : 1, 1);
-    t->directory = t->last = t->plain = NULL;
-    t->directory_length = t->last_length = t->plain_length = 0;
-    t->generation = 0;
+    t->sent = NULL;
+    t->sent_first = t->sent_at = t->sent_table = NULL;
+    t->sent_count = t->sent_slots = 0;
+    t->last = NULL;
+    t->last_length = 0;
     t->held = false;
 }
 
@@ -1421,6 +1447,13 @@ void litryn_editor_section_transport_reset(litryn_editor_section_transport *t)
 void litryn_editor_section_transport_destroy(litryn_editor_section_transport *t)
 {
     litryn_editor_section_transport_reset(t);
+    if (t)
+    {
+        litryn_deallocate(t->allocator, t->spans, t->span_capacity * sizeof(*t->spans),
+                          _Alignof(litryn_editor_section_span));
+        t->spans = NULL;
+        t->span_capacity = 0;
+    }
 }
 
 litryn_result litryn_editor_source_transport_init(litryn_editor_source_transport *t,
@@ -1641,7 +1674,7 @@ static size_t utf16_units(const unsigned char *text, size_t length)
     return units;
 }
 
-#define SECTION_HEADER 48u
+#define SECTION_HEADER LITRYN_SECTIONS_HEADER
 
 static litryn_u64 be64(const unsigned char *p)
 {
@@ -1653,98 +1686,22 @@ static litryn_u64 be64(const unsigned char *p)
     return value;
 }
 
-/* Producer sections as written: a buffer, with pieces held elsewhere standing between its bytes
- * at their logical offsets. A unit never straddles a piece. */
-typedef struct sections_view
+/* A complete output as written: a buffer, with pieces held elsewhere standing between its bytes
+ * at their logical offsets, each holding its bytes. */
+typedef struct pieces_view
 {
     const unsigned char *buffer;
-    size_t buffer_length, length;
+    size_t length;
     const litryn_live_piece *pieces;
     size_t piece_count;
-    /* Gives a piece without bytes its bytes as a writer reaches it (litryn_live_piece_bytes),
-     * letting go those it gave before; NULL: every piece holds its bytes. */
-    litryn_editor_session *fill;
-} sections_view;
-
-/* Whether piece k holds its bytes, given them when it has none. */
-static bool piece_ready(const sections_view *v, size_t k, const unsigned char *wanted)
-{
-    return v->pieces[k].bytes || !v->pieces[k].length ||
-           (v->fill &&
-            litryn_editor_session_piece_bytes(v->fill, k, wanted, wanted ? v->piece_count : 0) ==
-                LITRYN_OK &&
-            v->pieces[k].bytes);
-}
-
-/* Where the last sections_at stopped: its piece, and the bytes of the pieces before it. A caller
- * reading in increasing order passes the pieces once; an earlier offset starts again. */
-typedef struct sections_cursor
-{
-    size_t piece, before;
-} sections_cursor;
-
-/* Whether [at, at + n) lies in one piece not written encoded or in the buffer between two, and
- * where its bytes are: NULL in a piece whose retained bytes are released
- * (litryn_live_restore_units). */
-static bool sections_find(const sections_view *v, sections_cursor *c, size_t at, size_t n,
-                          const unsigned char **bytes)
-{
-    *bytes = NULL;
-    if (c->piece && at < v->pieces[c->piece - 1].at + v->pieces[c->piece - 1].length)
-    {
-        *c = (sections_cursor){0};
-    }
-    for (; c->piece < v->piece_count; ++c->piece)
-    {
-        const litryn_live_piece *p = &v->pieces[c->piece];
-        if (at >= p->at && at < p->at + p->length)
-        {
-            if (p->base64 || n > p->length - (at - p->at))
-            {
-                return false;
-            }
-            *bytes = p->bytes ? p->bytes + (at - p->at) : NULL;
-            return true;
-        }
-        if (p->at >= at)
-        {
-            if (n > p->at - at)
-            {
-                return false;
-            }
-            break;
-        }
-        c->before += p->length;
-    }
-    const size_t offset = at - c->before;
-    if (offset > v->buffer_length || n > v->buffer_length - offset)
-    {
-        return false;
-    }
-    *bytes = v->buffer + offset;
-    return true;
-}
-
-/* The bytes of [at, at + n) (sections_find); NULL when they are not there or are released. */
-static const unsigned char *sections_at(const sections_view *v, sections_cursor *c, size_t at,
-                                        size_t n)
-{
-    const unsigned char *bytes;
-    return sections_find(v, c, at, n, &bytes) ? bytes : NULL;
-}
+} pieces_view;
 
 /* A piece's bytes as they are written out: its own, or the base64 of them (4 characters a 3
  * bytes, the last group padded with '='), made a block at a time. */
-static bool piece_write(const litryn_live_piece *p, litryn_editor_write_fn write, void *user,
-                        unsigned char *out)
+static bool piece_write(const litryn_live_piece *p, litryn_editor_write_fn write, void *user)
 {
     if (!p->base64)
     {
-        if (out)
-        {
-            memcpy(out, p->bytes, p->length);
-            return true;
-        }
         return !p->length || write(user, p->bytes, p->length);
     }
     static const char alphabet[] =
@@ -1763,12 +1720,7 @@ static bool piece_write(const litryn_live_piece *p, litryn_editor_write_fn write
         block[used++] = (unsigned char)(n > 2 ? alphabet[value & 63u] : '=');
         if (used == sizeof(block) || i + 3 >= p->base64)
         {
-            if (out)
-            {
-                memcpy(out, block, used);
-                out += used;
-            }
-            else if (!write(user, block, used))
+            if (!write(user, block, used))
             {
                 return false;
             }
@@ -1778,27 +1730,8 @@ static bool piece_write(const litryn_live_piece *p, litryn_editor_write_fn write
     return true;
 }
 
-/* The whole sections in one buffer, for a reader that needs them contiguous. */
-static void sections_copy(const sections_view *v, unsigned char *out)
-{
-    size_t logical = 0;
-    size_t buffer = 0;
-    for (size_t k = 0; k <= v->piece_count; ++k)
-    {
-        const size_t end = k < v->piece_count ? v->pieces[k].at : v->length;
-        memcpy(out + logical, v->buffer + buffer, end - logical);
-        buffer += end - logical;
-        logical = end;
-        if (k < v->piece_count)
-        {
-            (void)piece_write(&v->pieces[k], NULL, NULL, out + logical);
-            logical += v->pieces[k].length;
-        }
-    }
-}
-
-/* The whole sections written in order from the buffer and the pieces, never joined. */
-static bool sections_stream(const sections_view *v, litryn_editor_write_fn write, void *user)
+/* The whole output written in order from the buffer and the pieces, never joined. */
+static bool pieces_stream(const pieces_view *v, litryn_editor_write_fn write, void *user)
 {
     size_t logical = 0;
     size_t buffer = 0;
@@ -1813,7 +1746,7 @@ static bool sections_stream(const sections_view *v, litryn_editor_write_fn write
         logical = end;
         if (k < v->piece_count)
         {
-            if (!piece_ready(v, k, NULL) || !piece_write(&v->pieces[k], write, user, NULL))
+            if (!piece_write(&v->pieces[k], write, user))
             {
                 return false;
             }
@@ -1823,268 +1756,521 @@ static bool sections_stream(const sections_view *v, litryn_editor_write_fn write
     return true;
 }
 
-/* Bytes before the directory and the directory, of checked producer sections. The directory is
- * the buffer's end. */
-static void section_parts(const sections_view *v, size_t *content, const unsigned char **directory,
-                          size_t *entries)
+/* Producer sections: their header and the segments standing for the rest, in order
+ * (litryn_native_publication_sections), and their whole length with the directory. */
+typedef struct sections_view
 {
-    const size_t directory_bytes = (size_t)be64(v->buffer + 40);
-    *content = v->length - directory_bytes;
-    *directory = v->buffer + v->buffer_length - directory_bytes;
-    *entries = directory_bytes / 16;
+    const unsigned char *header;
+    litryn_section_segment *const *segments;
+    size_t count, entries, length;
+    /* Gives a packet unit without bytes its bytes as a writer reaches it
+     * (litryn_live_unit_bytes), letting go those it gave before; NULL: every unit holds its
+     * bytes. */
+    litryn_editor_session *fill;
+} sections_view;
+
+/* The bytes of entry k of s, a released unit's given back first; NULL when they cannot be. */
+static const unsigned char *entry_made(const sections_view *v, const litryn_section_segment *s,
+                                       size_t k)
+{
+    const unsigned char *bytes = litryn_section_entry_bytes(s, k);
+    const litryn_section_entry *e = &s->entries[k];
+    if (!bytes && e->unit && v->fill &&
+        litryn_editor_session_unit_bytes(v->fill, e->unit) == LITRYN_OK)
+    {
+        bytes = litryn_section_entry_bytes(s, k);
+    }
+    return bytes;
 }
 
-#define SECTION_KINDS 6u
-
-/* Each unit's index and length, in directory order, for the units of one kind. */
-static size_t directory_units(const unsigned char *directory, size_t entries, unsigned kind,
-                              size_t *index, size_t *offset, size_t *length)
+/* The directory the segments' entries make, written a block at a time. */
+static bool directory_stream(const sections_view *v, litryn_editor_write_fn write, void *user)
 {
-    size_t count = 0;
-    size_t at = SECTION_HEADER;
-    for (size_t i = 0; i < entries; ++i)
+    unsigned char block[256 * LITRYN_SECTIONS_ENTRY];
+    size_t used = 0;
+    for (size_t j = 0; j < v->count; ++j)
     {
-        const size_t size = (size_t)be64(directory + i * 16 + 8);
-        if (directory[i * 16 + 7] == kind)
+        const litryn_section_segment *s = v->segments[j];
+        for (size_t k = 0; k < s->count; ++k)
         {
-            index[count] = i;
-            offset[count] = at;
-            length[count] = size;
-            ++count;
-        }
-        at += size;
-    }
-    return count;
-}
-
-/* The kind 0 units equal to a held one at their ordinal, counted from the start or from the
- * end (a page added or removed before them moves them), compared byte for byte. The n new units
- * and the m held ones are as directory_units gives them; the held ones' offsets are overwritten
- * with their places in `plain`. False when a unit's bytes cannot be read. */
-static bool plain_matches(const litryn_editor_section_transport *t, const sections_view *v,
-                          size_t n, const size_t *index, const size_t *offset, const size_t *length,
-                          size_t m, const size_t *old_index, size_t *old_offset,
-                          const size_t *old_length, size_t from, size_t *matches)
-{
-    size_t total = from;
-    for (size_t j = 0; j < m; ++j)
-    {
-        old_offset[j] = total;
-        total += old_length[j];
-    }
-    if (!t->plain || total > t->plain_length)
-    {
-        return true;
-    }
-    sections_cursor cursor = {0};
-    for (size_t i = 0; i < n; ++i)
-    {
-        const size_t tried[2] = {i, i + m >= n ? i + m - n : SIZE_MAX};
-        for (size_t k = 0; k < 2; ++k)
-        {
-            const size_t j = tried[k];
-            if (j >= m || (k && j == tried[0]) || old_length[j] != length[i])
+            litryn_section_directory_entry(block + used, s->entries[k].kind, s->entries[k].length);
+            used += LITRYN_SECTIONS_ENTRY;
+            if (used == sizeof(block))
             {
-                continue;
-            }
-            const unsigned char *unit = sections_at(v, &cursor, offset[i], length[i]);
-            if (!unit && length[i])
-            {
-                return false;
-            }
-            if (!length[i] || !memcmp(t->plain + old_offset[j], unit, length[i]))
-            {
-                matches[index[i]] = old_index[j] + 1;
-                break;
+                if (!write(user, block, used))
+                {
+                    return false;
+                }
+                used = 0;
             }
         }
     }
-    return true;
+    return !used || write(user, block, used);
 }
 
-/* The wire's header and directory, and which units it refers to: every literal unit is found
- * here, so wire_write cannot fail on the sections. Failure leaves the transport unused and the
- * response is sent whole. */
-static bool section_wire(litryn_editor_section_transport *t, const sections_view *v,
-                         const litryn_live_snapshot *snapshot)
+/* The whole sections written in order: the header, each entry's bytes (consecutive ones in one
+ * write where they lie together) and the directory. */
+static bool sections_stream(const sections_view *v, litryn_editor_write_fn write, void *user)
 {
-    if (!t->held || v->buffer_length < SECTION_HEADER || memcmp(v->buffer, "LITRYNU3", 8))
+    if (!write(user, v->header, SECTION_HEADER))
     {
         return false;
     }
-    size_t content;
-    size_t entries;
-    const unsigned char *directory;
-    section_parts(v, &content, &directory, &entries);
+    const unsigned char *run = NULL;
+    size_t run_length = 0;
+    for (size_t j = 0; j < v->count; ++j)
+    {
+        const litryn_section_segment *s = v->segments[j];
+        for (size_t k = 0; k < s->count; ++k)
+        {
+            const size_t length = s->entries[k].length;
+            if (!length)
+            {
+                continue;
+            }
+            const unsigned char *bytes = litryn_section_entry_bytes(s, k);
+            if (!bytes)
+            {
+                /* Giving a unit its bytes may let go the bytes the run so far lies in. */
+                if (run_length && !write(user, run, run_length))
+                {
+                    return false;
+                }
+                run = NULL;
+                run_length = 0;
+                bytes = entry_made(v, s, k);
+                if (!bytes)
+                {
+                    return false;
+                }
+            }
+            if (run && bytes == run + run_length)
+            {
+                run_length += length;
+                continue;
+            }
+            if (run_length && !write(user, run, run_length))
+            {
+                return false;
+            }
+            run = bytes;
+            run_length = length;
+        }
+    }
+    return (!run_length || write(user, run, run_length)) && directory_stream(v, write, user);
+}
+
+typedef struct copy_sink
+{
+    unsigned char *out;
+    size_t at, length;
+} copy_sink;
+
+static bool copy_write(void *user, const void *bytes, size_t length)
+{
+    copy_sink *c = user;
+    if (length > c->length - c->at)
+    {
+        return false;
+    }
+    memcpy(c->out + c->at, bytes, length);
+    c->at += length;
+    return true;
+}
+
+/* The whole sections in one buffer of v->length bytes, for a reader that needs them contiguous.
+ * False when a unit's bytes cannot be made. */
+static bool sections_copy(const sections_view *v, unsigned char *out)
+{
+    copy_sink c = {out, 0, v->length};
+    return sections_stream(v, copy_write, &c) && c.at == v->length;
+}
+
+static litryn_u64 address_hash(const void *p)
+{
+    return (litryn_u64)(uintptr_t)p * 0x9E3779B97F4A7C15u;
+}
+
+/* The held segment holding the host's unit h (below the units it holds), and its place there. */
+static size_t sent_segment(const litryn_editor_section_transport *t, size_t h, size_t *k)
+{
+    size_t lo = 0;
+    size_t hi = t->sent_count;
+    while (hi - lo > 1)
+    {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (t->sent_first[mid] <= h)
+        {
+            lo = mid;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    *k = h - t->sent_first[lo];
+    return lo;
+}
+
+static bool span_add(litryn_editor_section_transport *t, const litryn_editor_section_span *s)
+{
+    litryn_editor_section_span *last = t->span_count ? &t->spans[t->span_count - 1] : NULL;
+    if (last && s->from && last->from && last->from + last->count == s->from)
+    {
+        last->count += s->count;
+        last->length += s->length;
+        return true;
+    }
+    if (t->span_count == t->span_capacity)
+    {
+        const size_t more = t->span_capacity ? t->span_capacity * 2 : 64;
+        void *grown = NULL;
+        if (more > SIZE_MAX / sizeof(*t->spans) ||
+            litryn_allocate(t->allocator, more * sizeof(*t->spans),
+                            _Alignof(litryn_editor_section_span), &grown) != LITRYN_OK)
+        {
+            return false;
+        }
+        if (t->span_count)
+        {
+            memcpy(grown, t->spans, t->span_count * sizeof(*t->spans));
+        }
+        litryn_deallocate(t->allocator, t->spans, t->span_capacity * sizeof(*t->spans),
+                          _Alignof(litryn_editor_section_span));
+        t->spans = grown;
+        t->span_capacity = more;
+    }
+    t->spans[t->span_count++] = *s;
+    return true;
+}
+
+/* An entry of the segments sent before and no longer in the sections, found by what it stands
+ * for: the same bytes of the same unit, or (`by_bytes`) the same bytes. */
+typedef struct entry_key
+{
+    litryn_u64 hash;
+    size_t host; /* 1 + its index among the host's units; 0: an empty slot. */
+} entry_key;
+
+static litryn_u64 bytes_hash(const unsigned char *bytes, size_t length, unsigned kind)
+{
+    litryn_u64 h = 0xCBF29CE484222325u ^ kind ^ ((litryn_u64)length << 8);
+    size_t i = 0;
+    for (; i + 8 <= length; i += 8)
+    {
+        litryn_u64 v;
+        memcpy(&v, bytes + i, 8);
+        h = (h ^ v) * 0x100000001B3u;
+        h ^= h >> 29;
+    }
+    for (; i < length; ++i)
+    {
+        h = (h ^ bytes[i]) * 0x100000001B3u;
+    }
+    return h | 1u;
+}
+
+static litryn_u64 unit_key(const litryn_section_entry *e)
+{
+    return (address_hash(e->unit) ^ ((litryn_u64)e->offset * 0xC2B2AE3D27D4EB4Fu) ^
+            ((litryn_u64)e->length << 3) ^ e->kind) &
+           ~(litryn_u64)1u;
+}
+
+static void key_put(entry_key *table, size_t slots, litryn_u64 hash, size_t host)
+{
+    size_t at = (size_t)(hash >> 7) & (slots - 1);
+    while (table[at].host)
+    {
+        at = (at + 1) & (slots - 1);
+    }
+    table[at] = (entry_key){hash, host};
+}
+
+/* The bytes entry k of s is matched by, where it has any: a packet unit's (kind 2) may be let go
+ * between responses (litryn_live_restore_units), so matching it by bytes would depend on whether
+ * they are, and it is matched by unit alone. */
+static const unsigned char *keyed_bytes(const litryn_section_segment *s, size_t k)
+{
+    const litryn_section_entry *e = &s->entries[k];
+    return e->length && e->kind != 2 ? litryn_section_entry_bytes(s, k) : NULL;
+}
+
+/* The host's unit (1 + its index) standing for what entry k of s stands for, 0: none. */
+static size_t key_find(const litryn_editor_section_transport *t, const entry_key *table,
+                       size_t slots, const litryn_section_segment *s, size_t k)
+{
+    if (!table)
+    {
+        return 0;
+    }
+    const litryn_section_entry *e = &s->entries[k];
+    const unsigned char *bytes = keyed_bytes(s, k);
+    const litryn_u64 keys[2] = {e->unit ? unit_key(e) : 0,
+                                bytes ? bytes_hash(bytes, e->length, e->kind) : 0};
+    for (size_t i = 0; i < 2; ++i)
+    {
+        if (!keys[i] && i)
+        {
+            continue;
+        }
+        if (!i && !e->unit)
+        {
+            continue;
+        }
+        for (size_t at = (size_t)(keys[i] >> 7) & (slots - 1); table[at].host;
+             at = (at + 1) & (slots - 1))
+        {
+            if (table[at].hash != keys[i])
+            {
+                continue;
+            }
+            size_t j;
+            const size_t seg = sent_segment(t, table[at].host - 1, &j);
+            const litryn_section_segment *o = t->sent[seg];
+            const litryn_section_entry *f = &o->entries[j];
+            if (f->kind != e->kind || f->length != e->length)
+            {
+                continue;
+            }
+            if (!i ? f->unit == e->unit && f->offset == e->offset
+                   : (litryn_section_entry_bytes(o, j) &&
+                      !memcmp(litryn_section_entry_bytes(o, j), bytes, e->length)))
+            {
+                return table[at].host;
+            }
+        }
+    }
+    return 0;
+}
+
+/* The wire's header and directory and the spans it writes: every literal unit is found here, so
+ * wire_write cannot fail on the sections. Failure leaves the transport unused and the response is
+ * sent whole. */
+static bool section_wire(litryn_editor_section_transport *t, const sections_view *v)
+{
+    if (!t->held || !v->count || memcmp(v->header, "LITRYNU3", 8))
+    {
+        return false;
+    }
+    const size_t entries = v->entries;
+    litryn_section_segment *const *list = v->segments;
+    const size_t count = v->count;
     void *memory = NULL;
+    void *marks = NULL;
     if (entries > (SIZE_MAX - SECTION_HEADER) / 16 ||
-        v->piece_count > SIZE_MAX - SECTION_HEADER - entries * 16 ||
-        litryn_allocate(t->allocator, SECTION_HEADER + entries * 16 + v->piece_count, 1, &memory) !=
-            LITRYN_OK)
+        litryn_allocate(t->allocator, SECTION_HEADER + entries * 16, 1, &memory) != LITRYN_OK)
     {
         return false;
     }
     wire_free(t);
     t->wire = memory;
-    t->wire_capacity = SECTION_HEADER + entries * 16 + v->piece_count;
-    /* After the largest possible directory, mark the pieces containing literals.
-     * This map is private to the writer. It never grants a reference. */
-    unsigned char *wanted = t->wire + SECTION_HEADER + entries * 16;
-    memset(wanted, 0, v->piece_count);
-    const size_t old_entries = t->directory_length / 16;
-    const bool mapped = snapshot->unit_reuse && snapshot->unit_reuse_count == entries &&
-                        t->generation && snapshot->reuse_base == t->generation;
-    /* Scratch: units of one kind, new then old (index, offset, length each), and the matches. */
-    const size_t slots = entries + old_entries;
-    const size_t scratch = 3 * slots * sizeof(size_t);
-    const size_t match_bytes = entries * sizeof(size_t);
-    unsigned char *work = NULL;
-    size_t *matches = NULL;
-    if (litryn_allocate(t->allocator, scratch ? scratch : 1, _Alignof(size_t), (void **)&work) !=
-        LITRYN_OK)
+    t->wire_capacity = SECTION_HEADER + entries * 16;
+    /* Which held segments the sections keep, and what each segment of the sections is there. */
+    if (litryn_allocate(t->allocator, t->sent_count + count + 1, 1, &marks) != LITRYN_OK)
     {
         wire_free(t);
         return false;
     }
-    if (litryn_allocate(t->allocator, match_bytes ? match_bytes : 1, _Alignof(size_t),
-                        (void **)&matches) != LITRYN_OK)
+    unsigned char *present = marks;
+    memset(present, 0, t->sent_count + count + 1);
+    unsigned char *fresh = present + t->sent_count;
+    size_t dropped = 0;
+    for (size_t j = 0; j < count; ++j)
     {
-        litryn_deallocate(t->allocator, work, scratch ? scratch : 1, _Alignof(size_t));
-        wire_free(t);
-        return false;
-    }
-    memset(matches, 0, match_bytes);
-    size_t *index = (size_t *)(void *)work;
-    size_t *offset = index + slots;
-    size_t *lengths = offset + slots;
-    bool failed = false;
-    sections_cursor cursor = {0};
-    size_t plain_from = 0; /* The held page table's place in `plain`, after the kind 0 units. */
-    for (unsigned kind = 0; kind < SECTION_KINDS && !failed; ++kind)
-    {
-        const size_t n = directory_units(directory, entries, kind, index, offset, lengths);
-        const size_t m = directory_units(t->directory, old_entries, kind, index + entries,
-                                         offset + entries, lengths + entries);
-        /* Kind 0 units and the page table, which the publication states nothing about, are the
-         * held ones where their bytes are. */
-        if (kind == 0 || kind == 4)
+        fresh[j] = 1;
+        for (size_t at = (size_t)(address_hash(list[j]) >> 7) & (t->sent_slots - 1);
+             t->sent_table[at]; at = (at + 1) & (t->sent_slots - 1))
         {
-            failed = !plain_matches(t, v, n, index, offset, lengths, m, index + entries,
-                                    offset + entries, lengths + entries, plain_from, matches);
-            for (size_t j = 0; kind == 0 && j < m; ++j)
+            if (t->sent[t->sent_table[at] - 1] == list[j])
             {
-                plain_from += lengths[entries + j];
-            }
-            continue;
-        }
-        /* What the publication proved equal, by the previous unit's ordinal within its kind. */
-        for (size_t i = 0; mapped && i < n; ++i)
-        {
-            const size_t o = snapshot->unit_reuse[index[i]];
-            if (!o || o > m || lengths[i] != lengths[entries + o - 1])
-            {
-                continue;
-            }
-            const size_t old = entries + o - 1;
-            /* A reference needs no bytes but verify's. */
-            const unsigned char *unit = NULL;
-            const bool there = sections_find(v, &cursor, offset[i], lengths[i], &unit);
-            if (!there || (t->verify && (!unit || !t->last || offset[old] > t->last_length ||
-                                         lengths[i] > t->last_length - offset[old] ||
-                                         memcmp(unit, t->last + offset[old], lengths[i]))))
-            {
-                ++t->verify_failures;
-                failed = true;
+                present[t->sent_table[at] - 1] = 1;
+                fresh[j] = 0;
                 break;
             }
-            matches[index[i]] = index[old] + 1;
         }
     }
-    /* An empty unit beside a reference, where the last sections hold an empty unit of its kind
-     * beside the referenced one, is that unit: runs are not cut by the empty units between a
-     * page's (about 18 a page). */
-    for (size_t pass = 0; !failed && pass < 2; ++pass)
+    bool any_fresh = false;
+    for (size_t j = 0; j < count; ++j)
     {
-        for (size_t k = 0; k < entries; ++k)
-        {
-            const size_t i = pass ? entries - 1 - k : k;
-            const size_t near =
-                pass ? (i + 1 < entries ? matches[i + 1] : 0) : (i ? matches[i - 1] : 0);
-            if (matches[i] || !near || be64(directory + i * 16 + 8) || (pass && near < 2))
-            {
-                continue;
-            }
-            const size_t old = pass ? near - 2 : near; /* Its index in the last sections. */
-            if (old < old_entries && !be64(t->directory + old * 16 + 8) &&
-                !memcmp(t->directory + old * 16 + 6, directory + i * 16 + 6, 2))
-            {
-                matches[i] = old + 1;
-            }
-        }
+        any_fresh = any_fresh || fresh[j];
     }
-    size_t written = SECTION_HEADER;
-    if (!failed)
+    for (size_t i = 0; any_fresh && i < t->sent_count; ++i)
     {
-        unsigned char *out = t->wire;
-        cursor = (sections_cursor){0};
-        memcpy(out, "LITRYNR1", 8);
-        memcpy(out + 8, v->buffer + 8, SECTION_HEADER - 8);
-        size_t at = SECTION_HEADER;
-        for (size_t i = 0; i < entries; ++i)
-        {
-            const size_t size = (size_t)be64(directory + i * 16 + 8);
-            if (!matches[i])
-            {
-                const unsigned char *unit; /* Bytes a piece is given as it is written. */
-                if (!sections_find(v, &cursor, at, size, &unit))
-                {
-                    failed = true;
-                    break;
-                }
-                if (size && cursor.piece < v->piece_count && v->pieces[cursor.piece].at <= at)
-                {
-                    wanted[cursor.piece] = 1;
-                }
-                written += size;
-            }
-            at += size;
-        }
-        /* A literal unit's entry as the sections hold it; each run of references to consecutive
-         * units of the last sections one entry: 1 + its first unit's index, the run marker, and
-         * its unit count. */
-        size_t wired = 0;
-        for (size_t i = 0; !failed && i < entries; ++wired)
-        {
-            unsigned char *entry = out + SECTION_HEADER + wired * 16;
-            if (!matches[i])
-            {
-                memcpy(entry, directory + i * 16, 16);
-                ++i;
-                continue;
-            }
-            size_t count = 1;
-            while (i + count < entries && matches[i + count] == matches[i] + count)
-            {
-                ++count;
-            }
-            encode(entry, 6, matches[i]);
-            entry[6] = entry[7] = 0xFFu;
-            encode(entry + 8, 8, count);
-            i += count;
-        }
-        encode(out + 40, 8, (litryn_u64)wired * 16u);
-        t->wire_entries = wired;
+        dropped += present[i] ? 0 : 2 * t->sent[i]->count;
     }
-    litryn_deallocate(t->allocator, work, scratch ? scratch : 1, _Alignof(size_t));
-    if (failed)
+    /* The dropped segments' entries by what they stand for. */
+    size_t slots = 16;
+    while (slots / 2 < dropped && slots <= SIZE_MAX / 4 / sizeof(entry_key))
     {
-        litryn_deallocate(t->allocator, matches, match_bytes ? match_bytes : 1, _Alignof(size_t));
+        slots *= 2;
+    }
+    entry_key *table = NULL;
+    if (dropped && litryn_allocate(t->allocator, slots * sizeof(entry_key), _Alignof(entry_key),
+                                   (void **)&table) != LITRYN_OK)
+    {
+        litryn_deallocate(t->allocator, marks, t->sent_count + count + 1, 1);
         wire_free(t);
         return false;
     }
-    t->matches = matches;
-    t->match_count = entries;
-    t->wire_length = written + t->wire_entries * 16;
+    if (table)
+    {
+        memset(table, 0, slots * sizeof(entry_key));
+        for (size_t i = 0; i < t->sent_count; ++i)
+        {
+            const litryn_section_segment *o = t->sent[i];
+            for (size_t k = 0; !present[i] && k < o->count; ++k)
+            {
+                const litryn_section_entry *e = &o->entries[k];
+                const unsigned char *bytes = keyed_bytes(o, k);
+                if (e->unit)
+                {
+                    key_put(table, slots, unit_key(e), t->sent_first[i] + k + 1);
+                }
+                if (bytes)
+                {
+                    key_put(table, slots, bytes_hash(bytes, e->length, e->kind),
+                            t->sent_first[i] + k + 1);
+                }
+            }
+        }
+    }
+    t->span_count = 0;
+    memset(t->literal_units, 0, sizeof(t->literal_units));
+    memset(t->literal_bytes, 0, sizeof(t->literal_bytes));
+    bool failed = false;
+    size_t at = SECTION_HEADER;
+    size_t index = 0;
+    size_t written = SECTION_HEADER;
+    for (size_t j = 0; j < count && !failed; ++j)
+    {
+        const litryn_section_segment *s = list[j];
+        if (!fresh[j])
+        {
+            size_t i = 0;
+            for (size_t a = (size_t)(address_hash(s) >> 7) & (t->sent_slots - 1); t->sent_table[a];
+                 a = (a + 1) & (t->sent_slots - 1))
+            {
+                if (t->sent[t->sent_table[a] - 1] == s)
+                {
+                    i = t->sent_table[a] - 1;
+                    break;
+                }
+            }
+            const litryn_editor_section_span span = {.from = t->sent_first[i] + 1,
+                                                     .count = s->count,
+                                                     .at = at,
+                                                     .length = s->length,
+                                                     .index = index};
+            failed = !span_add(t, &span);
+            at += s->length;
+            index += s->count;
+            continue;
+        }
+        for (size_t k = 0; k < s->count && !failed; ++k)
+        {
+            const litryn_section_entry *e = &s->entries[k];
+            size_t host = key_find(t, table, slots, s, k);
+            /* An empty unit after a run, where the host's next unit is an empty one of its kind,
+             * joins the run: runs are not cut by the empty units between a page's. */
+            litryn_editor_section_span *last = t->span_count ? &t->spans[t->span_count - 1] : NULL;
+            if (!host && !e->length && last && last->from)
+            {
+                const size_t next = last->from - 1 + last->count;
+                size_t place;
+                const size_t seg =
+                    next < t->sent_first[t->sent_count - 1] + t->sent[t->sent_count - 1]->count
+                        ? sent_segment(t, next, &place)
+                        : SIZE_MAX;
+                if (seg != SIZE_MAX && !t->sent[seg]->entries[place].length &&
+                    t->sent[seg]->entries[place].kind == e->kind)
+                {
+                    host = next + 1;
+                }
+            }
+            litryn_editor_section_span span = {
+                .at = at, .length = e->length, .index = index, .kind = e->kind};
+            if (host)
+            {
+                span.from = host;
+                span.count = 1;
+            }
+            else
+            {
+                span.segment = s;
+                span.entry = k;
+                written += e->length;
+                t->literal_units[e->kind < 6 ? e->kind : 0] += 1;
+                t->literal_bytes[e->kind < 6 ? e->kind : 0] += e->length;
+            }
+            failed = !span_add(t, &span);
+            at += e->length;
+            ++index;
+        }
+    }
+    litryn_deallocate(t->allocator, marks, t->sent_count + count + 1, 1);
+    if (table)
+    {
+        litryn_deallocate(t->allocator, table, slots * sizeof(entry_key), _Alignof(entry_key));
+    }
+    /* Under verify every reference's bytes are compared with the held sections. */
+    unsigned char *now = NULL;
+    if (!failed && t->verify)
+    {
+        failed = litryn_allocate(t->allocator, v->length, 1, (void **)&now) != LITRYN_OK ||
+                 !sections_copy(v, now);
+    }
+    for (size_t i = 0; !failed && t->verify && i < t->span_count; ++i)
+    {
+        const litryn_editor_section_span *span = &t->spans[i];
+        if (!span->from)
+        {
+            continue;
+        }
+        size_t k;
+        const size_t seg = sent_segment(t, span->from - 1, &k);
+        size_t old = t->sent_at[seg];
+        for (size_t q = 0; q < k; ++q)
+        {
+            old += t->sent[seg]->entries[q].length;
+        }
+        if (span->at > v->length || span->length > v->length - span->at || !t->last ||
+            old > t->last_length || span->length > t->last_length - old ||
+            memcmp(now + span->at, t->last + old, span->length))
+        {
+            ++t->verify_failures;
+            failed = true;
+        }
+    }
+    if (now)
+    {
+        litryn_deallocate(t->allocator, now, v->length, 1);
+    }
+    if (failed)
+    {
+        wire_free(t);
+        return false;
+    }
+    unsigned char *out = t->wire;
+    memcpy(out, "LITRYNR1", 8);
+    memcpy(out + 8, v->header + 8, SECTION_HEADER - 8);
+    size_t wired = 0;
+    for (size_t i = 0; i < t->span_count; ++i, ++wired)
+    {
+        const litryn_editor_section_span *span = &t->spans[i];
+        unsigned char *entry = out + SECTION_HEADER + wired * 16;
+        if (!span->from)
+        {
+            litryn_section_directory_entry(entry, span->kind, span->length);
+            continue;
+        }
+        encode(entry, 6, span->from);
+        entry[6] = entry[7] = 0xFFu;
+        encode(entry + 8, 8, span->count);
+    }
+    encode(out + 40, 8, (litryn_u64)wired * 16u);
+    t->wire_entries = wired;
+    t->wire_length = written + wired * 16;
     return true;
 }
 
@@ -2093,132 +2279,131 @@ static bool section_wire(litryn_editor_section_transport *t, const sections_view
 static bool wire_write(const litryn_editor_section_transport *t, const sections_view *v,
                        litryn_editor_write_fn write, void *user)
 {
-    size_t content;
-    size_t entries;
-    const unsigned char *directory;
-    section_parts(v, &content, &directory, &entries);
-    if (entries != t->match_count || v->piece_count > t->wire_capacity ||
-        t->wire_capacity - v->piece_count != SECTION_HEADER + entries * 16 ||
-        !write(user, t->wire, SECTION_HEADER))
+    if (!write(user, t->wire, SECTION_HEADER))
     {
         return false;
     }
-    const unsigned char *wanted = t->wire + SECTION_HEADER + entries * 16;
-    sections_cursor cursor = {0};
     const unsigned char *run = NULL;
     size_t run_length = 0;
-    size_t at = SECTION_HEADER;
-    for (size_t i = 0; i < t->match_count; ++i)
+    for (size_t i = 0; i < t->span_count; ++i)
     {
-        const size_t size = (size_t)be64(directory + i * 16 + 8);
-        if (!t->matches[i] && size)
+        const litryn_editor_section_span *span = &t->spans[i];
+        if (span->from || !span->length)
         {
-            const unsigned char *unit = NULL;
-            if (!sections_find(v, &cursor, at, size, &unit))
+            continue;
+        }
+        const unsigned char *unit = litryn_section_entry_bytes(span->segment, span->entry);
+        if (!unit)
+        {
+            /* A unit given its bytes here: the run so far is written first, since giving them
+             * may let go the bytes it lies in. */
+            if (run_length && !write(user, run, run_length))
             {
                 return false;
             }
-            /* A piece given its bytes here: the run so far is written first, since giving them
-             * may let go the bytes it lies in. */
+            run = NULL;
+            run_length = 0;
+            unit = entry_made(v, span->segment, span->entry);
             if (!unit)
             {
-                if (run_length && !write(user, run, run_length))
-                {
-                    return false;
-                }
-                run = NULL;
-                run_length = 0;
-                const size_t k = cursor.piece;
-                if (k >= v->piece_count || !piece_ready(v, k, wanted) ||
-                    !sections_find(v, &cursor, at, size, &unit) || !unit)
-                {
-                    return false;
-                }
-            }
-            if (run && unit == run + run_length)
-            {
-                run_length += size;
-            }
-            else
-            {
-                if (run_length && !write(user, run, run_length))
-                {
-                    return false;
-                }
-                run = unit;
-                run_length = size;
+                return false;
             }
         }
-        at += size;
+        if (run && unit == run + run_length)
+        {
+            run_length += span->length;
+        }
+        else
+        {
+            if (run_length && !write(user, run, run_length))
+            {
+                return false;
+            }
+            run = unit;
+            run_length = span->length;
+        }
     }
     return (!run_length || write(user, run, run_length)) &&
            write(user, t->wire + SECTION_HEADER, t->wire_entries * 16);
 }
 
-/* Keeps what the next response refers to: the directory and generation of the sections the host
- * now holds, and with verify the whole sections. Failure holds nothing, so the next response is
- * sent whole. */
-static void section_hold(litryn_editor_section_transport *t, const sections_view *v,
-                         litryn_u64 generation)
+/* Keeps what the next response refers to: the segments the host now holds, and with verify the
+ * whole sections. Failure holds nothing, so the next response is sent whole. */
+static void section_hold(litryn_editor_section_transport *t, const sections_view *v)
 {
     held_free(t);
-    const size_t length = v->length;
-    size_t content;
-    size_t entries;
-    const unsigned char *directory;
-    section_parts(v, &content, &directory, &entries);
-    void *d = NULL;
-    void *l = NULL;
-    if (litryn_allocate(t->allocator, entries ? entries * 16 : 1, 1, &d) != LITRYN_OK ||
-        (t->verify && litryn_allocate(t->allocator, length, 1, &l) != LITRYN_OK))
+    const size_t count = v->count;
+    if (!count || count > SIZE_MAX / 4 / sizeof(size_t))
     {
-        litryn_deallocate(t->allocator, d, entries ? entries * 16 : 1, 1);
         return;
     }
-    memcpy(d, directory, entries * 16);
-    /* The kind 0 units' bytes, in order, then the page table's (kind 4, the last unit); without
-     * room or readable bytes none are held, and the next sections send them literally. */
-    size_t plain = 0;
-    for (size_t i = 0; i < entries; ++i)
+    size_t slots = 16;
+    while (slots / 2 < count)
     {
-        const unsigned kind = directory[i * 16 + 7];
-        plain += kind == 0 || kind == 4 ? (size_t)be64(directory + i * 16 + 8) : 0;
+        slots *= 2;
     }
-    void *p = NULL;
-    if (litryn_allocate(t->allocator, plain ? plain : 1, 1, &p) == LITRYN_OK)
+    void *sent = NULL;
+    void *first = NULL;
+    void *starts = NULL;
+    void *table = NULL;
+    void *l = NULL;
+    if (litryn_allocate(t->allocator, count * sizeof(*t->sent), _Alignof(litryn_section_segment *),
+                        &sent) != LITRYN_OK ||
+        litryn_allocate(t->allocator, count * sizeof(size_t), _Alignof(size_t), &first) !=
+            LITRYN_OK ||
+        litryn_allocate(t->allocator, count * sizeof(size_t), _Alignof(size_t), &starts) !=
+            LITRYN_OK ||
+        litryn_allocate(t->allocator, slots * sizeof(size_t), _Alignof(size_t), &table) !=
+            LITRYN_OK ||
+        (t->verify && litryn_allocate(t->allocator, v->length, 1, &l) != LITRYN_OK))
     {
-        sections_cursor cursor = {0};
-        size_t at = SECTION_HEADER;
-        size_t written = 0;
-        for (size_t i = 0; p && i < entries; ++i)
+        litryn_deallocate(t->allocator, sent, sent ? count * sizeof(*t->sent) : 0,
+                          _Alignof(litryn_section_segment *));
+        litryn_deallocate(t->allocator, first, first ? count * sizeof(size_t) : 0,
+                          _Alignof(size_t));
+        litryn_deallocate(t->allocator, starts, starts ? count * sizeof(size_t) : 0,
+                          _Alignof(size_t));
+        litryn_deallocate(t->allocator, table, table ? slots * sizeof(size_t) : 0,
+                          _Alignof(size_t));
+        return;
+    }
+    t->sent = sent;
+    t->sent_first = first;
+    t->sent_at = starts;
+    t->sent_table = table;
+    t->sent_count = count;
+    t->sent_slots = slots;
+    memset(table, 0, slots * sizeof(size_t));
+    size_t index = 0;
+    size_t at = SECTION_HEADER;
+    for (size_t j = 0; j < count; ++j)
+    {
+        litryn_section_segment *s = v->segments[j];
+        litryn_section_segment_hold(s);
+        t->sent[j] = s;
+        t->sent_first[j] = index;
+        t->sent_at[j] = at;
+        index += s->count;
+        at += s->length;
+        size_t a = (size_t)(address_hash(s) >> 7) & (slots - 1);
+        while (t->sent_table[a])
         {
-            const size_t size = (size_t)be64(directory + i * 16 + 8);
-            if ((directory[i * 16 + 7] == 0 || directory[i * 16 + 7] == 4) && size)
-            {
-                const unsigned char *unit = sections_at(v, &cursor, at, size);
-                if (!unit)
-                {
-                    litryn_deallocate(t->allocator, p, plain ? plain : 1, 1);
-                    p = NULL;
-                    break;
-                }
-                memcpy((unsigned char *)p + written, unit, size);
-                written += size;
-            }
-            at += size;
+            a = (a + 1) & (slots - 1);
         }
+        t->sent_table[a] = j + 1;
     }
-    t->plain = p;
-    t->plain_length = p ? plain : 0;
+    if (l && !sections_copy(v, l))
+    {
+        litryn_deallocate(t->allocator, l, v->length, 1);
+        l = NULL;
+        held_free(t);
+        return;
+    }
     if (l)
     {
-        sections_copy(v, l);
         t->last = l;
-        t->last_length = length;
+        t->last_length = v->length;
     }
-    t->directory = d;
-    t->directory_length = entries ? entries * 16 : 1;
-    t->generation = generation;
     t->held = true;
 }
 
@@ -2369,23 +2554,38 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     {
         snapshot = (litryn_live_snapshot){0};
     }
-    const sections_view complete = {.buffer = snapshot.html,
-                                    .buffer_length = snapshot.html_length,
-                                    .length = snapshot.piece_count ? snapshot.sections_length
-                                                                   : snapshot.html_length,
-                                    .pieces = snapshot.pieces,
-                                    .piece_count = snapshot.piece_count,
-                                    .fill = s};
-    const litryn_u64 sections_generation = snapshot.sections_generation;
-    /* Sections go out as the wire's literal units, or whole from the buffer and the retained
-     * units it refers to: neither is copied into one buffer first. A packet unit without its bytes
-     * is made as the writer reaches it (piece_ready). */
+    sections_view sections = {0};
+    if (snapshot.segment_count && snapshot.html_length == SECTION_HEADER)
+    {
+        sections = (sections_view){.header = snapshot.html,
+                                   .segments = snapshot.segments,
+                                   .count = snapshot.segment_count,
+                                   .length = snapshot.sections_length,
+                                   .fill = s};
+        for (size_t j = 0; j < sections.count; ++j)
+        {
+            sections.entries += sections.segments[j]->count;
+        }
+    }
+    const pieces_view complete = {.buffer = snapshot.html,
+                                  .length = snapshot.sections_length,
+                                  .pieces = snapshot.pieces,
+                                  .piece_count = snapshot.piece_count};
+    /* Sections go out as the wire's literal units, or whole from their segments; a complete
+     * output from its buffer and pieces: none is copied into one buffer first. A packet unit
+     * without its bytes is made as the writer reaches it (entry_made). */
     bool wired = false;
+    bool segmented = false;
     bool pieced = false;
-    if (transport && complete.length && section_wire(transport, &complete, &snapshot))
+    if (transport && sections.count && section_wire(transport, &sections))
     {
         wired = true;
         snapshot.html_length = transport->wire_length;
+    }
+    else if (sections.count)
+    {
+        segmented = true;
+        snapshot.html_length = sections.length;
     }
     else if (complete.piece_count)
     {
@@ -2399,8 +2599,9 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     }
     if (snapshot.revision != state.revision)
     {
-        wired = pieced = false;
+        wired = segmented = pieced = false;
         snapshot = (litryn_live_snapshot){0};
+        sections = (sections_view){0};
     }
     /* Every problem, read in windows (DEVELOPMENT "No artificial limits"): counted here, written in
      * order below. */
@@ -2805,9 +3006,10 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     const bool sent = write(user, header, sizeof(header)) && write(user, source, source_length) &&
                       write(user, text, text_length) &&
                       write_atoms(s, atoms_start, atoms_sent, write, user) &&
-                      (wired    ? wire_write(transport, &complete, write, user)
-                       : pieced ? sections_stream(&complete, write, user)
-                                : write(user, snapshot.html, snapshot.html_length)) &&
+                      (wired       ? wire_write(transport, &sections, write, user)
+                       : segmented ? sections_stream(&sections, write, user)
+                       : pieced    ? pieces_stream(&complete, write, user)
+                                   : write(user, snapshot.html, snapshot.html_length)) &&
                       (!diagnostic || write(user, report->document.diagnostic, diagnostic)) &&
                       write_problems(s, report, problem_count, problems, write, user) &&
                       write(user, composition.language.text, composition.language.length) &&
@@ -2824,9 +3026,9 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     {
         wire_free(transport);
     }
-    if (sent && transport && complete.length)
+    if (sent && transport && sections.count)
     {
-        section_hold(transport, &complete, sections_generation);
+        section_hold(transport, &sections);
     }
     /* The host now holds this source and projection, whole: the next response replaces them. */
     if (sent && sources && sources->replaces)

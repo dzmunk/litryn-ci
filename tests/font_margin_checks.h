@@ -77,10 +77,14 @@ static bool margin_failures(const litryn_text_layout_request *base, const margin
                       view.line_count == count);
                 for (size_t i = 0; i < count; ++i)
                 {
-                    CHECK(view.lines[i].left_protrusion == expect[i].left &&
-                          view.lines[i].right_protrusion == expect[i].right &&
-                          view.lines[i].left_source == expect[i].left_source &&
-                          view.lines[i].right_source == expect[i].right_source);
+                    CHECK(litryn_text_display_line_placed(&view, i)->left_protrusion ==
+                              expect[i].left &&
+                          litryn_text_display_line_placed(&view, i)->right_protrusion ==
+                              expect[i].right &&
+                          litryn_text_display_line_placed(&view, i)->left_source ==
+                              expect[i].left_source &&
+                          litryn_text_display_line_placed(&view, i)->right_source ==
+                              expect[i].right_source);
                 }
                 litryn_text_display_destroy(report.display);
             }
@@ -149,10 +153,10 @@ static bool margin_layout_with(bool bounds, const char *styles, const char *body
     CHECK(litryn_text_display_get(report.display, &view) == LITRYN_OK && view.line_count <= 16);
     for (size_t i = 0; i < view.line_count; ++i)
     {
-        const litryn_glyph_geometry_line *l = &view.lines[i];
-        out[i] = (margin_line){l->paragraph,     l->left_protrusion,        l->right_protrusion,
-                               l->inline_origin, l->logical_inline_advance, l->left_source,
-                               l->right_source};
+        const litryn_glyph_geometry_line l = litryn_text_display_line_at(&view, i);
+        out[i] = (margin_line){l.paragraph,     l.left_protrusion,        l.right_protrusion,
+                               l.inline_origin, l.logical_inline_advance, l.left_source,
+                               l.right_source};
     }
     *count = view.line_count;
     /* A plan store's second layout takes the first's plans and sets the same records. */
@@ -171,11 +175,11 @@ static bool margin_layout_with(bool bounds, const char *styles, const char *body
               again.line_count == view.line_count);
         for (size_t i = 0; i < view.line_count; ++i)
         {
-            const litryn_glyph_geometry_line *x = &view.lines[i];
-            const litryn_glyph_geometry_line *y = &again.lines[i];
-            CHECK(x->left_protrusion == y->left_protrusion &&
-                  x->right_protrusion == y->right_protrusion && x->left_source == y->left_source &&
-                  x->right_source == y->right_source && x->inline_origin == y->inline_origin);
+            const litryn_glyph_geometry_line x = litryn_text_display_line_at(&view, i);
+            const litryn_glyph_geometry_line y = litryn_text_display_line_at(&again, i);
+            CHECK(x.left_protrusion == y.left_protrusion &&
+                  x.right_protrusion == y.right_protrusion && x.left_source == y.left_source &&
+                  x.right_source == y.right_source && x.inline_origin == y.inline_origin);
         }
         litryn_text_display_destroy(warm.display);
     }

@@ -757,11 +757,169 @@ static bool script_storage(void)
     return true;
 }
 
+/* Edits of random bytes, most of them the edges of UTF-8's forms, line endings and plain text:
+ * each derived projection, from the last one derived, equals the one made whole, and its patch
+ * the difference's; a projection derived from a long plain text scans the span about the edit
+ * alone; every allocation of a derivation fails in turn with its outputs untouched. */
+static bool derived_projections(void)
+{
+    static const unsigned char alphabet[] = {0x00, 0x0a, 0x0d, 0x41, 0x7f, 0x80, 0x8f, 0x90,
+                                             0x9f, 0xa0, 0xbf, 0xc0, 0xc2, 0xdf, 0xe0, 0xe1,
+                                             0xed, 0xef, 0xf0, 0xf4, 0xf5, 0xff, 0xbb, 0xbd,
+                                             'a',  'b',  ' ',  '\n', 0x0d, 0x0a, 0xd0, 0xb0};
+    /* Two-byte steps: scalars, CRLFs and atoms of two bytes share them. */
+    static const char *const pairs[] = {"\xd0\xb0", "\xd0\xb1", "\r\n", "\xc3\xa9",
+                                        "\xe9\xe9", "\xd0\xb0", "\n",   "\xe9"};
+    litryn_u32 random = 20261218u;
+    size_t edits = 0;
+    for (size_t round = 0; round < 1200; ++round)
+    {
+        unsigned char bytes[96], next[96];
+        random = random * 1664525u + 1013904223u;
+        size_t length = (random >> 8) % 64;
+        /* Plain rounds, BOM rounds, rounds of every form and of two-byte steps. */
+        const size_t kind = round % 4;
+        for (size_t i = 0; i < length; ++i)
+        {
+            random = random * 1664525u + 1013904223u;
+            bytes[i] = kind == 0 ? alphabet[24 + (random >> 8) % 8]
+                                 : alphabet[(random >> 8) % sizeof(alphabet)];
+        }
+        for (size_t i = 0; kind == 3 && i < length;)
+        {
+            random = random * 1664525u + 1013904223u;
+            const char *pair = pairs[(random >> 8) % 8];
+            for (size_t k = 0; pair[k] && i < length; ++k)
+            {
+                bytes[i++] = (unsigned char)pair[k];
+            }
+        }
+        if (kind == 1 && length >= 3)
+        {
+            memcpy(bytes, "\xef\xbb\xbf", 3);
+        }
+        test_allocator_state state = {0};
+        const litryn_allocator allocator = test_allocator_make(&state);
+        litryn_source_projection *p = NULL;
+        CHECK(litryn_source_projection_create(allocator, bytes, length, 1, SIZE_MAX, &p) ==
+              LITRYN_OK);
+        for (litryn_u64 step = 2; step < 10; ++step)
+        {
+            random = random * 1664525u + 1013904223u;
+            const size_t from = length ? (random >> 8) % (length + 1) : 0;
+            random = random * 1664525u + 1013904223u;
+            const size_t to = from + (random >> 8) % (length - from + 1) % 6;
+            random = random * 1664525u + 1013904223u;
+            size_t inserted = (random >> 8) % 6;
+            if (length - (to - from) + inserted > 64)
+            {
+                inserted = 0;
+            }
+            memcpy(next, bytes, from);
+            for (size_t i = 0; i < inserted; ++i)
+            {
+                random = random * 1664525u + 1013904223u;
+                next[from + i] = kind == 0   ? alphabet[24 + (random >> 8) % 8]
+                                 : kind == 3 ? (unsigned char)pairs[(random >> 8) % 8][0]
+                                             : alphabet[(random >> 8) % sizeof(alphabet)];
+            }
+            memcpy(next + from + inserted, bytes + to, length - to);
+            const size_t after = length - (to - from) + inserted;
+            litryn_source_projection *whole = NULL, *derived = NULL;
+            CHECK(litryn_source_projection_create(allocator, next, after, step, SIZE_MAX, &whole) ==
+                  LITRYN_OK);
+            litryn_source_projection_patch expected, patch;
+            CHECK(litryn_source_projection_difference(p, bytes, whole, next, &expected) ==
+                  LITRYN_OK);
+            CHECK(litryn_source_projection_derive(allocator, p, bytes, next, after, from, to,
+                                                  from + inserted, step, SIZE_MAX, &derived,
+                                                  &patch) == LITRYN_OK);
+            if (!litryn_source_projection_equal(derived, whole) || patch.from != expected.from ||
+                patch.to != expected.to || patch.inserted != expected.inserted)
+            {
+                fprintf(stderr, "round %zu step %llu: [%zu, %zu) by %zu of %zu bytes\n", round,
+                        (unsigned long long)step, from, to, inserted, length);
+            }
+            CHECK(litryn_source_projection_equal(derived, whole));
+            CHECK(patch.from == expected.from && patch.to == expected.to &&
+                  patch.inserted == expected.inserted);
+            litryn_source_projection_destroy(whole);
+            litryn_source_projection_destroy(p);
+            p = derived;
+            memcpy(bytes, next, after);
+            length = after;
+            ++edits;
+        }
+        litryn_source_projection_destroy(p);
+        CHECK(!state.live_count && !state.metadata_error);
+    }
+
+    /* A letter in the middle of a long plain text, with a line ending in each line. */
+    enum
+    {
+        LONG = 1 << 20
+    };
+
+    void *memory = NULL;
+    CHECK(litryn_allocate(litryn_allocator_system(), 2 * LONG + 1, 1, &memory) == LITRYN_OK);
+    unsigned char *text = memory, *typed = text + LONG;
+    for (size_t i = 0; i < LONG; ++i)
+    {
+        text[i] = i % 64 == 63 ? '\n' : (unsigned char)('a' + i % 26);
+    }
+    memcpy(typed, text, LONG / 2);
+    typed[LONG / 2] = 'x';
+    memcpy(typed + LONG / 2 + 1, text + LONG / 2, LONG / 2);
+    litryn_source_projection *p = NULL, *derived = NULL, *whole = NULL;
+    CHECK(litryn_source_projection_create(litryn_allocator_system(), text, LONG, 1, SIZE_MAX, &p) ==
+          LITRYN_OK);
+    litryn_source_projection_patch patch;
+    CHECK(litryn_source_projection_derive(litryn_allocator_system(), p, text, typed, LONG + 1,
+                                          LONG / 2, LONG / 2, LONG / 2 + 1, 2, SIZE_MAX, &derived,
+                                          &patch) == LITRYN_OK);
+    CHECK(litryn_source_projection_create(litryn_allocator_system(), typed, LONG + 1, 2, SIZE_MAX,
+                                          &whole) == LITRYN_OK);
+    const litryn_source_projection_info info = litryn_source_projection_get(derived);
+    CHECK(litryn_source_projection_equal(derived, whole) && info.visited_bytes <= 16 &&
+          patch.from == LONG / 2 && patch.to == LONG / 2 && patch.inserted == 1 &&
+          patch.visited_bytes <= 64);
+    litryn_source_projection_destroy(whole);
+    /* Each allocation of the derivation failed in turn: out of memory, the outputs untouched. */
+    size_t sites = 0;
+    for (size_t fail = 1;; ++fail)
+    {
+        test_allocator_state state = {.fail_on_attempt = fail};
+        litryn_source_projection *sentinel = (litryn_source_projection *)(uintptr_t)1,
+                                 *out = sentinel;
+        litryn_source_projection_patch untouched = {7, 7, 7, 7}, got = untouched;
+        const litryn_result r = litryn_source_projection_derive(
+            test_allocator_make(&state), p, text, typed, LONG + 1, LONG / 2, LONG / 2, LONG / 2 + 1,
+            2, SIZE_MAX, &out, &got);
+        if (r == LITRYN_OK)
+        {
+            CHECK(litryn_source_projection_equal(out, derived));
+            litryn_source_projection_destroy(out);
+            CHECK(!state.live_count && !state.metadata_error);
+            break;
+        }
+        CHECK(r == LITRYN_ERROR_OUT_OF_MEMORY && out == sentinel && got.from == 7 &&
+              got.visited_bytes == 7 && !state.live_count && !state.metadata_error);
+        ++sites;
+    }
+    litryn_source_projection_destroy(derived);
+    litryn_source_projection_destroy(p);
+    litryn_deallocate(litryn_allocator_system(), memory, 2 * LONG + 1, 1);
+    printf("projection derivations=%zu equal to whole; a letter in %d bytes visits %zu, "
+           "%zu allocation sites\n",
+           edits, LONG, info.visited_bytes, sites);
+    return true;
+}
+
 int main(void)
 {
     return mapping() && atoms() && long_run() && atom_fuzz() && failures() && insertion() &&
                    projection_patches() && generated_boundary_oracle() && projection_scaling() &&
-                   script_storage()
+                   script_storage() && derived_projections()
                ? 0
                : 1;
 }

@@ -136,13 +136,13 @@ static void shade_text_release(litryn_native_scene *s, shade_text *x)
 }
 
 /* The display line a scene line is, and its page's records. */
-static const litryn_glyph_geometry_line *scene_line(const litryn_native_scene *s, size_t line,
-                                                    const litryn_text_display_view **display)
+static litryn_glyph_geometry_line scene_line(const litryn_native_scene *s, size_t line,
+                                             const litryn_text_display_view **display)
 {
     const litryn_native_scene_ref ref =
         ((const litryn_native_scene_line *)s->lines.data)[line].owner;
     *display = &((const child *)s->children.data)[ref.story].display;
-    return &(*display)->lines[ref.local];
+    return litryn_text_display_line_at(*display, ref.local);
 }
 
 /* Its glyph's outline, read once (litryn_text_svg_glyph_outline). */
@@ -180,7 +180,7 @@ static litryn_result text_prepare(paint_stream *t, shade_text *x, size_t from, s
     for (size_t l = from; l < to; ++l)
     {
         const litryn_text_display_view *d;
-        draws += scene_line(s, l, &d)->glyph_count;
+        draws += scene_line(s, l, &d).glyph_count;
     }
     TRY(charge(s, draws));
     x->slots = 2;
@@ -200,7 +200,7 @@ static litryn_result text_prepare(paint_stream *t, shade_text *x, size_t from, s
     for (size_t l = from; l < to; ++l)
     {
         const litryn_text_display_view *d;
-        const litryn_glyph_geometry_line *gl = scene_line(s, l, &d);
+        const litryn_glyph_geometry_line gl_value = scene_line(s, l, &d), *gl = &gl_value;
         const litryn_text_display_page_records *r = &d->page_records[gl->page];
         const size_t story = lines[l].owner.story;
         if (!x->readers[story])
@@ -280,7 +280,7 @@ static litryn_result text_items(paint_stream *t, shade_text *x, size_t l, const 
     litryn_native_scene *s = t->s;
     const litryn_native_scene_line *lines = s->lines.data;
     const litryn_text_display_view *d;
-    const litryn_glyph_geometry_line *gl = scene_line(s, l, &d);
+    const litryn_glyph_geometry_line gl_value = scene_line(s, l, &d), *gl = &gl_value;
     const litryn_text_display_page_records *r = &d->page_records[gl->page];
     for (size_t k = gl->first_glyph; k < gl->first_glyph + gl->glyph_count; ++k)
     {
@@ -360,7 +360,7 @@ static litryn_result text_copies(paint_stream *t, shade_text *x, litryn_vector *
     for (size_t l = x->from; l < x->to; ++l)
     {
         const litryn_text_display_view *d;
-        const litryn_glyph_geometry_line *gl = scene_line(s, l, &d);
+        const litryn_glyph_geometry_line gl_value = scene_line(s, l, &d), *gl = &gl_value;
         for (size_t k = 0; k < d->rule_count; ++k)
         {
             if (d->rules[k].page == gl->page && d->rules[k].line == lines[l].owner.local)

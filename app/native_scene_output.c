@@ -611,7 +611,7 @@ static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator 
             const litryn_text_display_view *display = &children[story].display;
             for (size_t k = 0; k < display->line_count; ++k)
             {
-                logical[at++] = global[first[story] + display->source_lines[k]];
+                logical[at++] = global[first[story] + litryn_text_display_source_line(display, k)];
             }
         }
     }

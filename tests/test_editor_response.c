@@ -865,11 +865,11 @@ static bool sections_prepared(litryn_editor_session *s, litryn_editor_section_tr
     return true;
 }
 
-/* The sections a publication's units are matched against are its own session's last ones. Each
- * session numbers its sections publications from the start, so a new document's can reach the
- * number of the sections the host holds of the last document, with units of the same lengths and
- * other bytes; the worker resets its transport when it opens a document, and the new document's
- * first sections are sent whole. The verify control refuses a reference to other bytes. */
+/* The sections a response refers to are the ones its host holds. The worker resets its transport
+ * when it opens a document: a host holding none is sent the new document's sections whole, every
+ * unit literal, though they are segments and units of the same lengths as the last document's.
+ * Then an edit's sections refer to what that host now holds, and the verify control finds every
+ * reference the same bytes. */
 static bool sections_across_sessions(void)
 {
     litryn_live_native_policy native = session_native;
@@ -904,31 +904,48 @@ static bool sections_across_sessions(void)
                                                   &first) == LITRYN_OK);
     litryn_live_snapshot snapshot;
     CHECK(sections_prepared(first, &transport, &snapshot) && transport.held &&
-          transport.generation == 1);
-    litryn_editor_session_destroy(first);
+          snapshot.segment_count);
     /* The worker opens the second document. */
     litryn_editor_section_transport_reset(&transport);
-    CHECK(!transport.held && !transport.generation);
+    CHECK(!transport.held && !transport.sent_count);
+    litryn_editor_session_destroy(first);
     litryn_editor_session *second = NULL;
     CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 23, &policy,
                                                   source[1], length[1], NULL, 0, NULL,
                                                   &second) == LITRYN_OK);
-    /* Its first sections are not sent (a prepare whose response was not written), so the second's
-     * base is the generation the last document's sections had, each of its units its first's. */
+    /* Its first sections are not sent (a prepare whose response was not written); the next are,
+     * whole, to the host that holds none. */
     CHECK(sections_prepared(second, NULL, &snapshot));
-    CHECK(sections_prepared(second, &transport, &snapshot) && snapshot.reuse_base == 1 &&
-          snapshot.unit_reuse_count && transport.held && transport.generation == 2);
-    size_t referred = 0;
-    for (size_t i = 0; i < snapshot.unit_reuse_count; ++i)
-    {
-        referred += snapshot.unit_reuse[i] != 0;
-    }
-    CHECK(referred);
-    litryn_editor_session_destroy(second);
+    CHECK(sections_prepared(second, &transport, &snapshot) && transport.held);
+    /* A letter: its sections refer to the host's. */
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(second, &report) == LITRYN_OK);
+    const litryn_editor_source_change change = {length[1] - 4, length[1] - 4, "z", 1};
+    litryn_editor_command command = {.sequence = 1,
+                                     .revision = report.revision,
+                                     .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                     .changes = &change,
+                                     .count = 1};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(second, &command, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK && receipt.update.committed);
+    CHECK(litryn_editor_session_prepare(second, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    litryn_vector response;
+    CHECK(litryn_vector_init(&response, litryn_allocator_system(), 1, 1) == LITRYN_OK);
+    const litryn_editor_receipt sent_receipt = {.update = {.revision = report.revision}};
+    CHECK(litryn_editor_write_sections_response(
+        second, LITRYN_APP_OP_PREPARE_SECTIONS, 23, LITRYN_OK, &sent_receipt, &report, true, 0, 0,
+        NULL, 0, NULL, NULL, NULL, NULL, &transport, NULL, keep, &response));
+    CHECK(litryn_editor_session_snapshot(second, &snapshot) == LITRYN_OK);
+    const size_t referred = snapshot.sections_length - (size_t)paint_length(&response);
+    CHECK(!transport.verify_failures && paint_length(&response) * 2 < snapshot.sections_length);
+    litryn_vector_destroy(&response);
     litryn_editor_section_transport_destroy(&transport);
+    litryn_editor_session_destroy(second);
     CHECK(!memory.live_count && !memory.metadata_error);
-    printf("PASS a new session's sections are sent whole, never matched against the last one's "
-           "(%zu units its publication matched)\n",
+    printf("PASS a new session's sections are sent whole, never matched against the last one's, "
+           "and its next refer to them (%zu bytes not sent)\n",
            referred);
     return true;
 }

@@ -171,6 +171,36 @@ litryn_result litryn_plan_stores_take(litryn_plan_stores *p, const litryn_publis
             litryn_text_layout_reuse_partner(s->store, s->sizing);
         }
         out[k] = sizing ? s->sizing : s->store;
+        if (p->open)
+        {
+            litryn_text_layout_reuse_begin(out[k]);
+        }
     }
     return LITRYN_OK;
+}
+
+void litryn_plan_stores_begin(litryn_plan_stores *p)
+{
+    p->open = true;
+}
+
+static void stores_end(litryn_plan_stores *p, void (*end)(litryn_paragraph_reuse *))
+{
+    const slot *slots = p->slots.data;
+    for (size_t i = 0; i < p->slots.length; ++i)
+    {
+        end(slots[i].store);
+        end(slots[i].sizing);
+    }
+    p->open = false;
+}
+
+void litryn_plan_stores_settle(litryn_plan_stores *p)
+{
+    stores_end(p, litryn_text_layout_reuse_settle);
+}
+
+void litryn_plan_stores_restore(litryn_plan_stores *p)
+{
+    stores_end(p, litryn_text_layout_reuse_restore);
 }

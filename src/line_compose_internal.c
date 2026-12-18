@@ -1985,8 +1985,8 @@ static bool paragraph_in(const litryn_line_compose_result *o, size_t q, paragrap
            f.visual <= t.visual && t.visual <= c->visual.length;
 }
 
-/* Earlier paragraph q's lines must be the plan's for input paragraph pi from `at`, relative to
- * their paragraphs; *count is their number. */
+/* Earlier paragraph q's lines must be the plan's for input paragraph pi from `at`, as many, and
+ * under the reuse's `verify` the same relative to their paragraphs; *count is their number. */
 static litryn_result lines_match(const builder *b, const litryn_line_compose_result *o,
                                  const litryn_line_plan *plan, size_t at, size_t pi, size_t q,
                                  size_t *count_out)
@@ -2004,11 +2004,12 @@ static litryn_result lines_match(const builder *b, const litryn_line_compose_res
     const litryn_line_compose_line *was =
         (const litryn_line_compose_line *)o->lines.data + from.lines;
     if (count > plan->line_count - at ||
-        (at + count < plan->line_count && plan->lines[at + count].paragraph == pi))
+        (at + count < plan->line_count && plan->lines[at + count].paragraph == pi) ||
+        (count && (plan->lines[at].paragraph != pi || plan->lines[at + count - 1].paragraph != pi)))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    for (size_t k = 0; k < count; ++k)
+    for (size_t k = 0; b->request->reuse->verify && k < count; ++k)
     {
         const litryn_line_plan_line *l = &plan->lines[at + k];
         const litryn_line_compose_line *x = &was[k];
@@ -3442,7 +3443,8 @@ litryn_result litryn_line_compose_get(const litryn_line_compose_result *r,
                                       .bidi_runs = r->bidi.data,
                                       .bidi_run_count = r->bidi.length,
                                       .pieces = r->pieces.data,
-                                      .piece_count = r->pieces.length};
+                                      .piece_count = r->pieces.length,
+                                      .result = r};
     if (r->pieces.length)
     {
         const paragraph_base end = ((const paragraph_base *)r->bases.data)[r->bases.length - 1];

@@ -860,7 +860,7 @@ static bool doc_open_values(doc *d, const char *text, litryn_publishing_lua_valu
     CHECK(litryn_syntax_tree_parse(d->syntax, d->source, d->tokens, d->revision) == LITRYN_OK);
     CHECK(litryn_authored_lower_full(a, d->source, d->syntax, ID, &d->authored) == LITRYN_OK);
     CHECK(litryn_publishing_build_values(a, d->source, ID, d->authored, NULL, NULL, values, NULL,
-                                         &d->report) == LITRYN_OK);
+                                         NULL, &d->report) == LITRYN_OK);
     graph_first_problem(&d->report);
     if (d->report.result)
     {
@@ -929,7 +929,7 @@ static bool lua_visuals(void)
         litryn_publishing_report report = {0};
         const litryn_result r =
             litryn_publishing_build_values(test_allocator_make(&memory), d.source, ID, d.authored,
-                                           NULL, NULL, values, NULL, &report);
+                                           NULL, NULL, values, NULL, NULL, &report);
         const bool built = r == LITRYN_OK && report.outcome == LITRYN_PUBLISHING_READY;
         if (built)
         {
@@ -1171,7 +1171,7 @@ static bool drawn_pictures(void)
         litryn_publishing_report report = {0};
         const litryn_result r =
             litryn_publishing_build_values(test_allocator_make(&memory), d.source, ID, d.authored,
-                                           NULL, NULL, NULL, NULL, &report);
+                                           NULL, NULL, NULL, NULL, NULL, &report);
         const bool built = r == LITRYN_OK && report.outcome == LITRYN_PUBLISHING_READY;
         litryn_publishing_report_destroy(&report);
         CHECK(!memory.live_count && !memory.metadata_error);

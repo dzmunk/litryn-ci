@@ -68,7 +68,14 @@ display as LF; UTF-16 positions map only at whole scalars and line endings; an i
 first original line ending (LF if none). The projection is a revision-bound presentation, built and
 indexed in O(N) with no source cap ([DEVELOPMENT](DEVELOPMENT.md#no-artificial-limits)) and mapped
 by binary search over runs, each a stretch of one byte width and one UTF-16 width (a paragraph of
-Chinese is one run, a position inside it arithmetic). Staging may stream a batch into temporary bytes but never creates another
+Chinese is one run, a position inside it arithmetic), each holding its first boundary's text byte.
+An edit's projection is derived from the last one (`litryn_source_projection_derive`): the bytes
+from the boundary before the change that follows a one-byte scalar to the next such after it are
+scanned again, the text before and after copied, the runs after it moved once a run starts where it
+did, and the atoms after it moved; its patch compares the texts from that span outward. The whole
+paragraph control and publication reuse off build it whole, and verify builds it whole too and
+compares. Open: the text is copied whole each edit, as the session's bytes are, and every run and
+atom after the edit is moved, a record each (plain ASCII text is one run). Staging may stream a batch into temporary bytes but never creates another
 committed Source. The receipt carries one scalar-safe changed interval (`patch_from`, `patch_to`,
 `patch_inserted`, `patch_visits`), computed before commit within the reserved projection and applied
 to the CodeMirror view; full snapshots serve document changes and resynchronization.

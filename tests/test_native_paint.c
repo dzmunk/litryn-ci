@@ -259,7 +259,7 @@ static bool make_frame(const char *text, unsigned mode, litryn_font_opentype *fo
     CHECK(litryn_text_layout(litryn_allocator_system(), &q, &layout) == LITRYN_OK &&
           layout.display);
     CHECK(litryn_render_frame_create(litryn_allocator_system(), layout.display, semantic.view,
-                                     q.items, frame) == LITRYN_OK);
+                                     q.items, true, frame) == LITRYN_OK);
     *callbacks = document.work.callbacks;
     litryn_document_destroy(document.result);
     litryn_publishing_report_destroy(&graph);
@@ -316,14 +316,13 @@ static bool inspect_frame(const litryn_render_frame *frame)
     litryn_inspection_hit hit;
     for (size_t i = 0; i < d.region_count; ++i)
     {
-        const litryn_inspection_region r_value = test_region(v, i);
-        const litryn_inspection_region *r = &r_value;
-        if (r->kind != LITRYN_INSPECTION_CELL || r->line != 1)
+        const litryn_inspection_region r = test_region(v, i);
+        if (r.kind != LITRYN_INSPECTION_CELL || r.line != 1)
             continue;
-        CHECK(litryn_native_inspection_hit(
-                  v, d.identity, r->page, r->left + (r->right - r->left) / 2,
-                  r->top + (r->bottom - r->top) / 2, (litryn_inspection_scratch){scratch, 1000},
-                  targets, 1000, &hit) == LITRYN_OK);
+        CHECK(litryn_native_inspection_hit(v, d.identity, r.page, r.left + (r.right - r.left) / 2,
+                                           r.top + (r.bottom - r.top) / 2,
+                                           (litryn_inspection_scratch){scratch, 1000}, targets,
+                                           1000, &hit) == LITRYN_OK);
         CHECK(hit.outcome == LITRYN_INSPECTION_UNIQUE && hit.count == 1 && targets[0] == 0);
     }
     size_t count;
@@ -401,7 +400,7 @@ static bool main_example(const char *text)
             const litryn_text_draw *g = &g_record;
             const litryn_text_draw_style style_record = litryn_text_display_style_at(&d, g->style);
             const litryn_text_draw_style *style = &style_record;
-            size_t paragraph = d.lines[g->geometry.line].paragraph;
+            size_t paragraph = litryn_text_display_line_paragraph(&d, g->geometry.line);
             if (paragraph == 1 || paragraph == 2)
                 CHECK(g->geometry.face.value == 2 && style->size.absolute.numerator == 1 &&
                       style->size.absolute.denominator == 6);
@@ -593,7 +592,7 @@ static bool strike_paint(void)
         CHECK(test_draws_equal(&x, &y));
     }
     const litryn_text_rule r = struck.rules[0];
-    const litryn_glyph_geometry_line *line = &struck.lines[r.line];
+    const litryn_glyph_geometry_line line = litryn_text_display_line_at(&struck, r.line);
     size_t first = SIZE_MAX, last = SIZE_MAX;
     for (size_t i = 0; i < struck.cluster_count; ++i)
     {
@@ -607,7 +606,7 @@ static bool strike_paint(void)
     CHECK(first != SIZE_MAX && last != SIZE_MAX);
     CHECK(r.inline_start == litryn_text_display_cluster_at(&struck, first).geometry.inline_start &&
           r.inline_end == litryn_text_display_cluster_at(&struck, last).geometry.inline_end &&
-          r.baseline == line->baseline && r.units_per_em == upem &&
+          r.baseline == line.baseline && r.units_per_em == upem &&
           r.face.value == litryn_text_display_draw_at(&struck, 0).geometry.face.value);
     test_allocator_state a = {0};
     litryn_vector html = {0};
@@ -764,18 +763,17 @@ static bool seams(unsigned variant, bool shared)
     unsigned checked = 0;
     for (size_t i = 0; i < descriptors.region_count; ++i)
     {
-        const litryn_inspection_region region_value = test_region(inspection, i);
-        const litryn_inspection_region *region = &region_value;
+        const litryn_inspection_region region = test_region(inspection, i);
         const litryn_text_display_cluster cluster_record =
-            litryn_text_display_cluster_at(&d, region->cluster);
+            litryn_text_display_cluster_at(&d, region.cluster);
         const litryn_text_display_cluster *cluster = &cluster_record;
-        if (region->kind != LITRYN_INSPECTION_CELL ||
+        if (region.kind != LITRYN_INSPECTION_CELL ||
             (cluster->logical_start != 0 && cluster->logical_start != 3))
             continue;
         litryn_inspection_hit hit;
-        CHECK(litryn_native_inspection_hit(inspection, descriptors.identity, region->page,
-                                           region->left + (region->right - region->left) / 2,
-                                           region->top + (region->bottom - region->top) / 2,
+        CHECK(litryn_native_inspection_hit(inspection, descriptors.identity, region.page,
+                                           region.left + (region.right - region.left) / 2,
+                                           region.top + (region.bottom - region.top) / 2,
                                            (litryn_inspection_scratch){scratch, 10}, candidates, 10,
                                            &hit) == LITRYN_OK);
         CHECK(hit.outcome == LITRYN_INSPECTION_AMBIGUOUS && hit.ordinary == !shared &&
@@ -850,7 +848,7 @@ static bool pipeline_retry(const char *text)
         wrong.view);
     litryn_render_frame *frame = NULL;
     CHECK(litryn_render_frame_create(test_allocator_make(&a), old.display, wrong.view, q.items,
-                                     &frame) == LITRYN_ERROR_INVALID_ARGUMENT &&
+                                     true, &frame) == LITRYN_ERROR_INVALID_ARGUMENT &&
           !frame && a.live_count == retained);
     litryn_evaluated_destroy(wrong.view);
     /* Same publication, source, revision, text and style are insufficient:
@@ -864,23 +862,23 @@ static bool pipeline_retry(const char *text)
                                 &wrong) == LITRYN_OK &&
         wrong.view);
     CHECK(litryn_render_frame_create(test_allocator_make(&a), old.display, wrong.view, q.items,
-                                     &frame) == LITRYN_ERROR_INVALID_ARGUMENT &&
+                                     true, &frame) == LITRYN_ERROR_INVALID_ARGUMENT &&
           !frame);
     CHECK(litryn_render_frame_create(
               test_allocator_make(&a), old.display, semantic.view,
               litryn_content_realization_items(litryn_document_realization(independent.result)),
-              &frame) == LITRYN_ERROR_INVALID_ARGUMENT &&
+              true, &frame) == LITRYN_ERROR_INVALID_ARGUMENT &&
           !frame);
     litryn_evaluated_destroy(wrong.view);
     litryn_document_destroy(independent.result);
     litryn_publishing_report_destroy(&independent_graph);
     a.fail_on_attempt = a.attempts + 1;
     CHECK(litryn_render_frame_create(test_allocator_make(&a), old.display, semantic.view, q.items,
-                                     &frame) == LITRYN_ERROR_OUT_OF_MEMORY &&
+                                     true, &frame) == LITRYN_ERROR_OUT_OF_MEMORY &&
           !frame && a.live_count == retained);
     a.fail_on_attempt = 0;
     CHECK(litryn_render_frame_create(test_allocator_make(&a), old.display, semantic.view, q.items,
-                                     &frame) == LITRYN_OK);
+                                     true, &frame) == LITRYN_OK);
     litryn_document_destroy(document.result);
     litryn_publishing_report_destroy(&graph);
     destroy(&f);
@@ -1666,11 +1664,10 @@ static bool empty_paint(void)
         litryn_i64 y = 0;
         if (i)
         {
-            const litryn_inspection_region r_value = test_region(inspection, 2);
-            const litryn_inspection_region *r = &r_value;
-            CHECK(r->kind == LITRYN_INSPECTION_OUTLINE);
-            x = r->left + (r->right - r->left) / 2;
-            y = r->top + (r->bottom - r->top) / 2;
+            const litryn_inspection_region r = test_region(inspection, 2);
+            CHECK(r.kind == LITRYN_INSPECTION_OUTLINE);
+            x = r.left + (r.right - r.left) / 2;
+            y = r.top + (r.bottom - r.top) / 2;
         }
         CHECK(litryn_native_inspection_hit(inspection, d.identity, 0, x, y,
                                            (litryn_inspection_scratch){scratch, 10}, out, 10,
@@ -1871,26 +1868,26 @@ static bool forward_geometry(void)
               x->geometry.horizontal_scale_numerator == y->geometry.horizontal_scale_numerator &&
               x->geometry.horizontal_scale_denominator == y->geometry.horizontal_scale_denominator);
     }
-    CHECK(frames[0].edits.targets.length == 0 && frames[1].edits.targets.length == 2);
+    CHECK(litryn_forward_target_count(&frames[0].edits) == 0 &&
+          litryn_forward_target_count(&frames[1].edits) == 2);
     litryn_inspection_view d;
     litryn_inspection_work work;
     CHECK(litryn_native_inspection_get(frames[1].inspection, &d, &work) == LITRYN_OK);
     size_t checked = 0;
     for (size_t i = 0; i < d.region_count; ++i)
     {
-        const litryn_inspection_region r_value = test_region(frames[1].inspection, i);
-        const litryn_inspection_region *r = &r_value;
-        if (r->kind != LITRYN_INSPECTION_CELL ||
-            (litryn_text_display_cluster_at(&b, r->cluster).logical_start != 0 &&
-             litryn_text_display_cluster_at(&b, r->cluster).logical_start != 3))
+        const litryn_inspection_region r = test_region(frames[1].inspection, i);
+        if (r.kind != LITRYN_INSPECTION_CELL ||
+            (litryn_text_display_cluster_at(&b, r.cluster).logical_start != 0 &&
+             litryn_text_display_cluster_at(&b, r.cluster).logical_start != 3))
             continue;
         size_t scratch[16];
         size_t out[16];
         litryn_inspection_hit hit;
         CHECK(litryn_native_inspection_hit(
-                  frames[1].inspection, d.identity, r->page, r->left + (r->right - r->left) / 2,
-                  r->top + (r->bottom - r->top) / 2, (litryn_inspection_scratch){scratch, 16}, out,
-                  16, &hit) == LITRYN_OK &&
+                  frames[1].inspection, d.identity, r.page, r.left + (r.right - r.left) / 2,
+                  r.top + (r.bottom - r.top) / 2, (litryn_inspection_scratch){scratch, 16}, out, 16,
+                  &hit) == LITRYN_OK &&
               hit.outcome == LITRYN_INSPECTION_UNIQUE &&
               hit.edit_state == LITRYN_INSPECTION_EDIT_MIXED);
         ++checked;
@@ -1944,7 +1941,7 @@ static bool blank_authority(void)
         CHECK(litryn_text_display_get(litryn_render_frame_display(frame.frame), &display) ==
               LITRYN_OK);
         CHECK(!display.draw_count && !display.cluster_count &&
-              frame.edits.targets.length == (mode == 0 ? 2u : 0u));
+              litryn_forward_target_count(&frame.edits) == (mode == 0 ? 2u : 0u));
         CHECK(display.line_count == (mode == 2 ? 4u : mode == 3 ? 1u : mode == 4 ? 0u : 2u));
         if (mode == 0)
         {
@@ -1961,7 +1958,8 @@ static bool blank_authority(void)
                       test_allocator_make(&memory), litryn_render_frame_semantics(frame.frame),
                       f.source, f.syntax, f.authored, limits, (litryn_visual_admission){0},
                       &candidate) == LITRYN_ERROR_LIMIT &&
-                  candidate.targets.data == frame.edits.targets.data);
+                  candidate.spine == frame.edits.spine &&
+                  candidate.extras.data == frame.edits.extras.data);
             for (size_t bound = 2; bound <= 3; ++bound)
             {
                 limits.blank_targets = bound;
@@ -1969,7 +1967,7 @@ static bool blank_authority(void)
                           test_allocator_make(&memory), litryn_render_frame_semantics(frame.frame),
                           f.source, f.syntax, f.authored, limits, (litryn_visual_admission){0},
                           &candidate) == LITRYN_OK &&
-                      candidate.targets.length == 2);
+                      litryn_forward_target_count(&candidate) == 2);
                 litryn_forward_targets_destroy(&candidate);
             }
         }
@@ -2034,11 +2032,12 @@ static bool blank_paint_translation(void)
         }
         else
         {
-            const litryn_glyph_geometry_line *blank = &d.lines[1];
-            CHECK(!blank->cluster_count && !blank->glyph_count &&
-                  blank->block_end > blank->block_start);
-            const litryn_layout_unit gap = d.lines[1].block_start - d.lines[0].block_end;
-            const litryn_layout_unit contribution = blank->block_end - blank->block_start + gap;
+            const litryn_glyph_geometry_line blank = litryn_text_display_line_at(&d, 1);
+            CHECK(!blank.cluster_count && !blank.glyph_count &&
+                  blank.block_end > blank.block_start);
+            const litryn_layout_unit gap = litryn_text_display_line_placed(&d, 1)->block_start -
+                                           litryn_text_display_line_placed(&d, 0)->block_end;
+            const litryn_layout_unit contribution = blank.block_end - blank.block_start + gap;
             CHECK(contribution > 0);
             if (markers == 1)
                 increment = contribution;
@@ -2135,9 +2134,8 @@ static bool blank_history(void)
                 size_t blanks = 0;
                 for (size_t i = 0; i < d.count; ++i)
                 {
-                    const litryn_native_edit_cell c_value = test_cell(snap.interaction, i);
-                    const litryn_native_edit_cell *c = &c_value;
-                    if (c->kind != LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH)
+                    const litryn_native_edit_cell c = test_cell(snap.interaction, i);
+                    if (c.kind != LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH)
                         continue;
                     ++blanks;
                     if (chosen == SIZE_MAX)
@@ -2150,8 +2148,8 @@ static bool blank_history(void)
                               (litryn_quantity_length){.absolute = {796, 127, false},
                                                        .em = {0, 1, false}},
                               &measure) == LITRYN_OK);
-                    CHECK(c->cluster == SIZE_MAX && !c->length && c->left == margin &&
-                          c->right == margin + measure && c->bottom > c->top);
+                    CHECK(c.cluster == SIZE_MAX && !c.length && c.left == margin &&
+                          c.right == margin + measure && c.bottom > c.top);
                     litryn_native_edit_stop stop;
                     CHECK(litryn_native_edit_stop_get(snap.interaction, d.identity, 2 * i + 1,
                                                       &stop) == LITRYN_ERROR_INVALID_ARGUMENT);
@@ -2159,9 +2157,9 @@ static bool blank_history(void)
                     {
                         litryn_native_edit_hit hit;
                         CHECK(litryn_native_edit_frame_point(
-                                  snap.interaction, d.identity, c->target, SIZE_MAX, c->page,
-                                  c->left + x * ((c->right - c->left) / 3),
-                                  c->top + (c->bottom - c->top) / 2, &hit) == LITRYN_OK &&
+                                  snap.interaction, d.identity, c.target, SIZE_MAX, c.page,
+                                  c.left + x * ((c.right - c.left) / 3),
+                                  c.top + (c.bottom - c.top) / 2, &hit) == LITRYN_OK &&
                               hit.outcome == LITRYN_NATIVE_EDIT_CARET && hit.stop.id == 2 * i &&
                               hit.stop.x == margin);
                         CHECK(litryn_native_edit_adjacent(snap.interaction, d.identity, 2 * i,
@@ -2338,7 +2336,8 @@ static bool forwarded_pages(void)
     destroy(&f);
     litryn_font_opentype_destroy(fonts);
     CHECK(frame.source.length == strlen(source) &&
-          !memcmp(frame.source.data, source, strlen(source)) && frame.edits.targets.length == 2);
+          !memcmp(frame.source.data, source, strlen(source)) &&
+          litryn_forward_target_count(&frame.edits) == 2);
     litryn_evaluated_snapshot semantic;
     CHECK(litryn_evaluated_get(litryn_render_frame_semantics(frame.frame), &semantic) ==
               LITRYN_OK &&
@@ -2353,23 +2352,22 @@ static bool forwarded_pages(void)
     size_t checked = 0;
     for (size_t i = 0; i < d.region_count; ++i)
     {
-        const litryn_inspection_region r_value = test_region(frame.inspection, i);
-        const litryn_inspection_region *r = &r_value;
-        if (r->kind != LITRYN_INSPECTION_CELL || r->edit_state != LITRYN_INSPECTION_EDIT_TARGET)
+        const litryn_inspection_region r = test_region(frame.inspection, i);
+        if (r.kind != LITRYN_INSPECTION_CELL || r.edit_state != LITRYN_INSPECTION_EDIT_TARGET)
             continue;
         size_t scratch[16];
         size_t out[16];
         litryn_inspection_hit hit;
         CHECK(litryn_native_inspection_hit(
-                  frame.inspection, d.identity, r->page, r->left + (r->right - r->left) / 2,
-                  r->top + (r->bottom - r->top) / 2, (litryn_inspection_scratch){scratch, 16}, out,
-                  16, &hit) == LITRYN_OK &&
+                  frame.inspection, d.identity, r.page, r.left + (r.right - r.left) / 2,
+                  r.top + (r.bottom - r.top) / 2, (litryn_inspection_scratch){scratch, 16}, out, 16,
+                  &hit) == LITRYN_OK &&
               hit.outcome == LITRYN_INSPECTION_UNIQUE &&
-              hit.edit_state == LITRYN_INSPECTION_EDIT_TARGET &&
-              hit.edit_target == r->edit_target && hit.edit_target < 2 && out[0] == 0);
+              hit.edit_state == LITRYN_INSPECTION_EDIT_TARGET && hit.edit_target == r.edit_target &&
+              hit.edit_target < 2 && out[0] == 0);
         if (first[hit.edit_target] == SIZE_MAX)
-            first[hit.edit_target] = r->page;
-        last[hit.edit_target] = r->page;
+            first[hit.edit_target] = r.page;
+        last[hit.edit_target] = r.page;
         ++checked;
     }
     CHECK(checked > 20 && first[0] != SIZE_MAX && first[1] != SIZE_MAX && last[0] > first[0] &&
@@ -2383,16 +2381,16 @@ static bool forwarded_pages(void)
         litryn_native_edit_stop stop;
         CHECK(litryn_native_edit_stop_get(frame.interaction.geometry, edit.identity, i, &stop) ==
               LITRYN_OK);
-        const litryn_forward_target *target =
-            (const litryn_forward_target *)frame.edits.targets.data + stop.target;
+        const litryn_forward_target held =
+            litryn_forward_target_at(&frame.edits, NULL, stop.target);
+        const litryn_forward_target *target = &held;
         size_t expected_source = (size_t)(strstr(source, expected[stop.target + 1]) - source) +
                                  stop.logical - target->logical_start;
         const litryn_native_edit_source private_stop = test_stop_source(&frame.interaction, i);
         CHECK(private_stop.position == expected_source &&
               private_stop.affinity == (stop.after ? LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS
                                                    : LITRYN_AUTHORED_EDIT_BEFORE_NEXT));
-        const litryn_native_edit_cell cell_value = test_cell(frame.interaction.geometry, i / 2);
-        const litryn_native_edit_cell *cell = &cell_value;
+        const litryn_native_edit_cell cell = test_cell(frame.interaction.geometry, i / 2);
         bool hangs;
         CHECK(litryn_native_edit_hanging(frame.interaction.geometry, i / 2, &hangs) == LITRYN_OK);
         if (hangs)
@@ -2402,8 +2400,8 @@ static bool forwarded_pages(void)
         litryn_native_edit_hit caret;
         CHECK(litryn_native_edit_frame_point(
                   frame.interaction.geometry, edit.identity, stop.target, SIZE_MAX, stop.page,
-                  cell->left + (cell->right - cell->left) / 4,
-                  cell->top + (cell->bottom - cell->top) / 2, &caret) == LITRYN_OK &&
+                  cell.left + (cell.right - cell.left) / 4, cell.top + (cell.bottom - cell.top) / 2,
+                  &caret) == LITRYN_OK &&
               caret.outcome == LITRYN_NATIVE_EDIT_CARET && caret.stop.id == i / 2 * 2);
     }
 
@@ -3126,9 +3124,10 @@ int main(int argc, char **argv)
                    : 1;
     if (argc == 2 && !strcmp(argv[1], "--plan-reuse"))
         return plan_reuse_pipeline() && plan_reuse_bounds() && plan_reuse_partner() &&
-                       plan_reuse_generations() && plan_reuse_composition() &&
-                       plan_reuse_amounts() && plan_reuse_splice() && plan_reuse_flow() &&
-                       plan_reuse_moved_lines() && plan_reuse_continuation_store()
+                       plan_reuse_generations() && plan_reuse_transaction() &&
+                       plan_reuse_composition() && plan_reuse_amounts() && plan_reuse_splice() &&
+                       plan_reuse_flow() && plan_reuse_moved_lines() &&
+                       plan_reuse_continuation_store()
                    ? 0
                    : 1;
 #endif

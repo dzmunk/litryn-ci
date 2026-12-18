@@ -494,6 +494,7 @@ void litryn_text_display_signer_destroy(litryn_text_display_signer *g)
     litryn_deallocate(g->allocator, g->bytes, g->capacity, 1);
     litryn_deallocate(g->allocator, g->ends, g->pages * sizeof(size_t), _Alignof(size_t));
     litryn_deallocate(g->allocator, g->matches, g->pages * sizeof(size_t), _Alignof(size_t));
+    litryn_deallocate(g->allocator, g->lines_from, g->pages * sizeof(size_t), _Alignof(size_t));
     litryn_deallocate(g->allocator, g->deferred, g->pages * sizeof(bool), _Alignof(bool));
     litryn_deallocate(g->allocator, g->table, g->slots * sizeof(size_t), _Alignof(size_t));
     litryn_vector_destroy(&g->line_bytes);
@@ -540,12 +541,18 @@ litryn_result litryn_text_display_signer_create(litryn_allocator a,
     }
     if (s == LITRYN_OK)
     {
+        s = litryn_text_display_copy(a, NULL, pages, sizeof(size_t), _Alignof(size_t),
+                                     (const void **)&g->lines_from);
+    }
+    if (s == LITRYN_OK)
+    {
         s = litryn_text_display_copy(a, NULL, pages, sizeof(bool), _Alignof(bool),
                                      (const void **)&g->deferred);
     }
     for (size_t i = 0; s == LITRYN_OK && i < pages; ++i)
     {
         g->matches[i] = SIZE_MAX;
+        g->lines_from[i] = SIZE_MAX;
         g->deferred[i] = false;
     }
     const litryn_text_display *previous = q->previous;
@@ -655,6 +662,25 @@ litryn_result litryn_text_display_signer_create(litryn_allocator a,
 }
 
 /* Room for `more` signature bytes after the signer's. */
+/* The previous display's page `source`, whose lines are named for page `page`: its line chunk's,
+ * read by geometry for their placement, advances and counts. */
+static const litryn_glyph_geometry_line *named_lines(litryn_text_display_signer *g,
+                                                     const litryn_text_display_view *o, size_t page,
+                                                     size_t source)
+{
+    static const litryn_glyph_geometry_line none = {0};
+    g->lines_from[page] = source;
+    const litryn_text_display_line_chunk *k = o->page_lines[source].chunk;
+    return k ? k->lines : &none;
+}
+
+/* The previous display's line i as its page's line chunk holds it, for its advances and counts. */
+static const litryn_glyph_geometry_line *line_of(const litryn_text_display_view *o, size_t i)
+{
+    const litryn_text_display_page_lines *e = &o->page_lines[litryn_text_display_line_page(o, i)];
+    return &e->chunk->lines[i - e->first_line];
+}
+
 static litryn_result signature_room(litryn_text_display_signer *g, size_t more)
 {
     if (more <= g->capacity - g->length)
@@ -1019,7 +1045,7 @@ litryn_result litryn_text_display_sign_page(void *user, size_t page,
         ++g->matched;
         ++g->taken;
         *previous_page = page;
-        *previous_lines = source->lines + source->pages[page].first_line;
+        *previous_lines = named_lines(g, source, page, page);
         return LITRYN_OK;
     }
     const size_t n = g->length - start;
@@ -1038,7 +1064,7 @@ litryn_result litryn_text_display_sign_page(void *user, size_t page,
             g->matches[page] = page;
             ++g->matched;
             *previous_page = page;
-            *previous_lines = o->lines + o->pages[page].first_line;
+            *previous_lines = named_lines(g, o, page, page);
         }
         return LITRYN_OK;
     }
@@ -1051,7 +1077,7 @@ litryn_result litryn_text_display_sign_page(void *user, size_t page,
         ++g->matched;
         g->taken += local;
         *previous_page = i;
-        *previous_lines = o->lines + o->pages[i].first_line;
+        *previous_lines = named_lines(g, o, page, i);
     }
     return LITRYN_OK;
 }
@@ -1138,7 +1164,7 @@ litryn_result litryn_text_display_take_page(void *user, size_t page,
     {
         return LITRYN_OK;
     }
-    *previous = source->lines + source->pages[page].first_line;
+    *previous = named_lines(g, source, page, page);
     /* Under verify, placed and signed as any page, then compared with what is taken here: only the
      * page it would take is named, for the stop. Otherwise its signatures are taken in page order
      * (litryn_text_display_took_page). */
@@ -1171,7 +1197,7 @@ litryn_result litryn_text_display_take_page(void *user, size_t page,
             g->matches[page] = i;
             ++g->matched;
             ++g->taken;
-            *previous = o->lines + o->pages[i].first_line;
+            *previous = named_lines(g, o, page, i);
         }
     }
     return LITRYN_OK;
@@ -1288,7 +1314,7 @@ litryn_result litryn_text_display_sign_deferred(void *user, size_t page,
             g->matches[page] = page;
             ++g->matched;
             *previous_page = page;
-            *previous_lines = o->lines + o->pages[page].first_line;
+            *previous_lines = named_lines(g, o, page, page);
         }
         return LITRYN_OK;
     }
@@ -1299,7 +1325,7 @@ litryn_result litryn_text_display_sign_deferred(void *user, size_t page,
         g->matches[page] = i;
         ++g->matched;
         *previous_page = i;
-        *previous_lines = o->lines + o->pages[i].first_line;
+        *previous_lines = named_lines(g, o, page, i);
     }
     return LITRYN_OK;
 }
@@ -1310,7 +1336,7 @@ static bool line_signed_as(const litryn_text_display_view *o, size_t i, const un
 {
     const size_t at = line_signature_start(o, i);
     return o->line_signature_ends[i] - at == n && !memcmp(o->line_signatures + at, bytes, n) &&
-           o->lines[i].cluster_count == record->cluster_count;
+           litryn_text_display_line_placed(o, i)->cluster_count == record->cluster_count;
 }
 
 litryn_result litryn_text_display_sign_line(void *user, size_t line,
@@ -1347,11 +1373,11 @@ litryn_result litryn_text_display_sign_line(void *user, size_t line,
         const size_t at = exact ? line_signature_start(o, was) : 0;
         if (exact && o->line_signature_ends[was] - at == n &&
             !memcmp(o->line_signatures + at, bytes, n) &&
-            o->lines[was].cluster_count == record->cluster_count)
+            litryn_text_display_line_placed(o, was)->cluster_count == record->cluster_count)
         {
             ++g->matched_lines;
             *previous_line = was;
-            *previous = &o->lines[was];
+            *previous = line_of(o, was);
         }
         return LITRYN_OK;
     }
@@ -1383,7 +1409,7 @@ litryn_result litryn_text_display_sign_line(void *user, size_t line,
     {
         ++g->matched_lines;
         *previous_line = best;
-        *previous = &o->lines[best];
+        *previous = line_of(o, best);
         g->line_moved_later = best < line;
         g->line_moved = best < line ? line - best : best - line;
     }

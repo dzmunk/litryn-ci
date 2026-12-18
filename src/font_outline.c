@@ -516,6 +516,7 @@ litryn_result litryn_font_outline_bounds_pages(litryn_allocator a,
     }
     litryn_text_display_view d;
     TRY(litryn_text_display_get(display, &d));
+    litryn_text_display_reader d_read = litryn_text_display_read(&d);
     bool *skip_draws = NULL; /* The skipped lines' draws. */
     if (skip_lines && d.exact_draws)
     {
@@ -525,18 +526,17 @@ litryn_result litryn_font_outline_bounds_pages(litryn_allocator a,
     litryn_result s = LITRYN_OK;
     for (size_t l = 0; skip_draws && l < d.exact_lines; ++l)
     {
-        const litryn_glyph_geometry_line *line = &d.lines[l];
         if (!skip_lines[l])
         {
             continue;
         }
-        if (line->first_glyph > d.exact_draws ||
-            line->glyph_count > d.exact_draws - line->first_glyph)
+        const litryn_glyph_geometry_line line = litryn_text_display_read_line(&d_read, l);
+        if (line.first_glyph > d.exact_draws || line.glyph_count > d.exact_draws - line.first_glyph)
         {
             s = LITRYN_ERROR_INVALID_ARGUMENT;
             break;
         }
-        memset(skip_draws + line->first_glyph, 1, line->glyph_count * sizeof(bool));
+        memset(skip_draws + line.first_glyph, 1, line.glyph_count * sizeof(bool));
     }
     /* The draws visited: a pending page's have no records and no outlines, and neither a skipped
      * page's nor a skipped line's are read. */
@@ -568,19 +568,45 @@ litryn_result litryn_font_outline_bounds_pages(litryn_allocator a,
         s = litryn_vector_init(&starts, a, sizeof(litryn_u32), _Alignof(litryn_u32));
         s = s == LITRYN_OK ? litryn_vector_reserve(&starts, d.exact_lines) : s;
         size_t at = 0, draw = 0;
-        for (size_t l = 0; s == LITRYN_OK && l < d.exact_lines; ++l)
+        litryn_u32 *start = starts.data;
+        for (size_t p = 0; s == LITRYN_OK && p < d.exact_pages; ++p)
         {
-            const litryn_glyph_geometry_line *line = &d.lines[l];
-            const bool visited = !(skip && skip[line->page]) && !(skip_lines && skip_lines[l]);
-            if (line->first_glyph != draw || line->glyph_count > d.exact_draws - draw ||
-                at >= UINT32_MAX)
+            const size_t first = d.pages[p].first_line;
+            const size_t count = d.pages[p].line_count;
+            if (first > d.exact_lines || count > d.exact_lines - first)
             {
                 s = LITRYN_ERROR_INVALID_ARGUMENT;
                 break;
             }
-            ((litryn_u32 *)starts.data)[l] = visited ? (litryn_u32)at : UINT32_MAX;
-            draw += line->glyph_count;
-            at += visited ? line->glyph_count : 0;
+            /* A skipped page's lines hold none, its draws its page's, which its lines partition
+             * (each line checked where its display built it). */
+            const litryn_text_display_page_lines *e = &d.page_lines[p];
+            if (skip && skip[p] && count && !e->pending)
+            {
+                const size_t glyphs = d.page_records[p].draw_count;
+                if (e->glyph != draw || glyphs > d.exact_draws - draw)
+                {
+                    s = LITRYN_ERROR_INVALID_ARGUMENT;
+                    break;
+                }
+                memset(start + first, 0xff, count * sizeof(*start));
+                draw += glyphs;
+                continue;
+            }
+            for (size_t l = first; l < first + count; ++l)
+            {
+                const litryn_glyph_geometry_line line = litryn_text_display_read_line(&d_read, l);
+                const bool visited = !(skip && skip[p]) && !(skip_lines && skip_lines[l]);
+                if (line.first_glyph != draw || line.glyph_count > d.exact_draws - draw ||
+                    at >= UINT32_MAX)
+                {
+                    s = LITRYN_ERROR_INVALID_ARGUMENT;
+                    break;
+                }
+                start[l] = visited ? (litryn_u32)at : UINT32_MAX;
+                draw += line.glyph_count;
+                at += visited ? line.glyph_count : 0;
+            }
         }
         starts.length = s == LITRYN_OK ? d.exact_lines : 0;
     }

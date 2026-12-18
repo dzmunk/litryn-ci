@@ -537,8 +537,14 @@ litryn_result litryn_publish_held_numbered(litryn_publishing *m, const char *pre
                                            const char **out)
 {
     char digits[24];
-    snprintf(digits, sizeof(digits), "%zu", n);
-    const char *parts[] = {prefix, digits};
+    char *at = digits + sizeof(digits) - 1;
+    *at = 0;
+    do
+    {
+        *--at = (char)('0' + n % 10);
+        n /= 10;
+    } while (n);
+    const char *parts[] = {prefix, at};
     return litryn_publish_held_join(m, parts, 2, out);
 }
 
@@ -1451,6 +1457,7 @@ static litryn_result collect(collector *c)
          * includes none: its admission refuses an \\include first. */
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    TRY(litryn_publish_text_chunks(c));
     TRY(litryn_publish_collect_names(c));
     /* `house.margin` reads a library and `card.width` a record: a value and a library may not
      * share a name (LANGUAGE §12, "Names"). */
@@ -1884,6 +1891,7 @@ void litryn_publishing_destroy(litryn_publishing *p)
         litryn_vector_destroy(&p->values);
         litryn_vector_destroy(&p->value_uses);
         litryn_vector_destroy(&p->warnings);
+        litryn_publish_text_chunks_destroy(&p->text_chunks);
         litryn_vector_destroy(&p->problems);
         litryn_vector_destroy(&p->missing);
         if (p->left_out)
@@ -2076,13 +2084,12 @@ static litryn_result left_out_marks(collector *c, const left_out_set *set)
     return LITRYN_OK;
 }
 
-static litryn_result build(litryn_allocator allocator, const litryn_source *source,
-                           litryn_source_id id, const litryn_authored_result *authored,
-                           const litryn_publishing_occurrences *occurrences,
-                           const litryn_library_bank *libraries, bool module,
-                           litryn_publishing_lua_values *lua,
-                           const litryn_publishing_pictures *pictures, const left_out_set *left_out,
-                           litryn_publishing_report *out)
+static litryn_result
+build(litryn_allocator allocator, const litryn_source *source, litryn_source_id id,
+      const litryn_authored_result *authored, const litryn_publishing_occurrences *occurrences,
+      const litryn_library_bank *libraries, bool module, litryn_publishing_lua_values *lua,
+      const litryn_publishing_pictures *pictures, const left_out_set *left_out,
+      const litryn_publishing_derivation *derive, litryn_publishing_report *out)
 {
     if (!litryn_allocator_is_valid(allocator) || !source || !authored || !out ||
         (occurrences && occurrences->count && !occurrences->counts))
@@ -2118,6 +2125,7 @@ static litryn_result build(litryn_allocator allocator, const litryn_source *sour
                    .module = module,
                    .lua = lua,
                    .pictures = pictures,
+                   .derive = derive,
                    .left_out = left_out ? left_out->hidden : NULL,
                    .left_out_count = left_out ? left_out->count : 0,
                    .occurrences = occurrences,
@@ -2410,6 +2418,17 @@ static litryn_result build(litryn_allocator allocator, const litryn_source *sour
     }
     if (status == LITRYN_OK)
     {
+        status =
+            litryn_vector_init(&p->text_chunks, allocator, sizeof(litryn_publishing_text_chunks),
+                               _Alignof(litryn_publishing_text_chunks));
+    }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_vector_init(&c.graph_nodes, allocator, sizeof(litryn_authored_handle),
+                                    _Alignof(litryn_authored_handle));
+    }
+    if (status == LITRYN_OK)
+    {
         status = litryn_vector_init(&p->value_bindings, allocator,
                                     sizeof(litryn_publishing_value_binding),
                                     _Alignof(litryn_publishing_value_binding));
@@ -2555,6 +2574,7 @@ static litryn_result build(litryn_allocator allocator, const litryn_source *sour
         status = collect(&c);
     }
     litryn_vector_destroy(&c.figure_sites);
+    litryn_vector_destroy(&c.graph_nodes);
     litryn_vector_destroy(&c.element_sites);
     litryn_vector_destroy(&c.drawn_sites);
     litryn_vector_destroy(&c.tree_calls);
@@ -3081,6 +3101,7 @@ static litryn_result build_standing(litryn_allocator allocator, const litryn_sou
                                     const litryn_library_bank *libraries,
                                     litryn_publishing_lua_values *values,
                                     const litryn_publishing_pictures *pictures,
+                                    const litryn_publishing_derivation *derive,
                                     litryn_publishing_report *out)
 {
     left_out_set set = {.count = authored ? litryn_authored_result_node_count(authored) : 0};
@@ -3089,7 +3110,7 @@ static litryn_result build_standing(litryn_allocator allocator, const litryn_sou
     if (r == LITRYN_OK)
     {
         r = build(allocator, source, id, authored, occurrences, libraries, false, values, pictures,
-                  set.hidden ? &set : NULL, out);
+                  set.hidden ? &set : NULL, derive, out);
     }
     while (r == LITRYN_OK && out->outcome != LITRYN_PUBLISHING_READY &&
            (out->outcome != LITRYN_PUBLISHING_DEPENDENCY || missing_file(out)) &&
@@ -3218,7 +3239,7 @@ static litryn_result build_standing(litryn_allocator allocator, const litryn_sou
         {
             litryn_publishing_report_destroy(out); /* Refused: what it holds is its texts. */
             r = build(allocator, source, id, authored, occurrences, libraries, false, values,
-                      pictures, &set, out);
+                      pictures, &set, derive, out);
         }
     }
     if (r == LITRYN_OK && out->outcome != LITRYN_PUBLISHING_READY &&
@@ -3343,7 +3364,7 @@ litryn_result litryn_publishing_build_module(litryn_allocator allocator,
                                              const litryn_authored_result *authored,
                                              litryn_publishing_report *out)
 {
-    return build(allocator, source, id, authored, NULL, NULL, true, NULL, NULL, NULL, out);
+    return build(allocator, source, id, authored, NULL, NULL, true, NULL, NULL, NULL, NULL, out);
 }
 
 litryn_result litryn_publishing_build_libraries(litryn_allocator allocator,
@@ -3353,17 +3374,26 @@ litryn_result litryn_publishing_build_libraries(litryn_allocator allocator,
                                                 const litryn_library_bank *libraries,
                                                 litryn_publishing_report *out)
 {
-    return build_standing(allocator, source, id, authored, occurrences, libraries, NULL, NULL, out);
+    return build_standing(allocator, source, id, authored, occurrences, libraries, NULL, NULL, NULL,
+                          out);
 }
 
 litryn_result litryn_publishing_build_values(
     litryn_allocator allocator, const litryn_source *source, litryn_source_id id,
     const litryn_authored_result *authored, const litryn_publishing_occurrences *occurrences,
     const litryn_library_bank *libraries, litryn_publishing_lua_values *values,
-    const litryn_publishing_pictures *pictures, litryn_publishing_report *out)
+    const litryn_publishing_pictures *pictures, const litryn_publishing_derivation *from,
+    litryn_publishing_report *out)
 {
     return build_standing(allocator, source, id, authored, occurrences, libraries, values, pictures,
-                          out);
+                          from, out);
+}
+
+const litryn_publishing_text_chunks *litryn_publishing_text_chunks_of(const litryn_publishing *p,
+                                                                      size_t *count)
+{
+    *count = p ? p->text_chunks.length : 0;
+    return p ? p->text_chunks.data : NULL;
 }
 
 unsigned litryn_publishing_sequence_capacity(const litryn_publishing_view *view,

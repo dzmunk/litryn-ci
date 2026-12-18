@@ -99,6 +99,10 @@ const void *litryn_driver_sequence_prefix(const litryn_driver_sequence *s);
 /* Chunk `index`, its bases summed in time logarithmic in the chunks. */
 litryn_result litryn_driver_sequence_chunk(const litryn_driver_sequence *s, size_t index,
                                            litryn_driver_chunk *out);
+/* The chunk holding unit `unit` of space `space`, the first whose bases there and counts pass it:
+ * found in time logarithmic in the chunks, so a stage reads just the chunks that count something
+ * in a space. The count of chunks when `unit` is the space's total. */
+size_t litryn_driver_sequence_find(const litryn_driver_sequence *s, size_t space, size_t unit);
 /* What holding a sequence takes: its chunks' records and its index, those it shares with the
  * sequence it was walked from included. */
 size_t litryn_driver_sequence_bytes(const litryn_driver_sequence *s);

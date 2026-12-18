@@ -38,8 +38,8 @@ static litryn_native_edit_hit capture_word_expected(const litryn_native_edit *in
                                                     litryn_native_edit_stop from, bool forward)
 {
     litryn_native_edit_hit answer = {0};
-    const litryn_forward_target *t =
-        (const litryn_forward_target *)targets->targets.data + from.target;
+    const litryn_forward_target held = litryn_forward_target_at(targets, NULL, from.target);
+    const litryn_forward_target *t = &held;
     if (t->kind != LITRYN_FORWARD_TARGET_TEXT)
         return answer;
     size_t best = forward ? SIZE_MAX : 0;
@@ -121,8 +121,8 @@ static bool capture_word_beyond(const litryn_native_edit *index, size_t count,
                 continue;
             if (c.navigation_group != own.navigation_group)
                 return false;
-            const litryn_forward_target *t =
-                (const litryn_forward_target *)targets->targets.data + c.target;
+            const litryn_forward_target held = litryn_forward_target_at(targets, NULL, c.target);
+            const litryn_forward_target *t = &held;
             if (t->kind != LITRYN_FORWARD_TARGET_TEXT || c.kind != LITRYN_NATIVE_EDIT_TEXT_CLUSTER)
                 return false;
             if (c.suppressed || c.length == 0)
@@ -169,8 +169,8 @@ static bool capture_unit_checks(const litryn_native_edit *index, size_t count,
     const litryn_native_edit_cell own = test_cell(index, cell);
     if (own.suppressed || own.continuation || own.kind != LITRYN_NATIVE_EDIT_TEXT_CLUSTER)
         return true;
-    const litryn_forward_target *t =
-        (const litryn_forward_target *)targets->targets.data + own.target;
+    const litryn_forward_target held = litryn_forward_target_at(targets, NULL, own.target);
+    const litryn_forward_target *t = &held;
     size_t low = SIZE_MAX;
     size_t high = 0;
     size_t start = 0;
@@ -364,15 +364,19 @@ static bool capture_word_retry(const litryn_native_presentation *frame, const fi
     /* Corrupted optional lexical extent does not invent word edges or remove
      * already captured ordinary stops. These private copies are never submitted
      * to a source planner and grant no new authority. */
-    if (frame->edits.targets.length == 1)
+    if (litryn_forward_target_count(&frame->edits) == 1)
     {
         litryn_native_edit_view original;
         CHECK(litryn_native_edit_get(baseline.geometry, &original) == LITRYN_OK);
         for (unsigned mode = 0; mode < 3; ++mode)
         {
+            /* The capture's one target, damaged, read as one made at no mapping: each mapping
+             * still names target 0. */
             litryn_forward_targets targets = frame->edits;
-            litryn_forward_target target = *(const litryn_forward_target *)targets.targets.data;
-            targets.targets.data = &target;
+            litryn_forward_target target = litryn_forward_target_at(&frame->edits, NULL, 0);
+            targets.held_targets = 0;
+            targets.extras.data = &target;
+            targets.extras.length = 1;
             if (mode == 0)
             {
                 target.logical_length = 0;
@@ -418,8 +422,8 @@ static bool capture_word_retry(const litryn_native_presentation *frame, const fi
                                                 &no_cells) == LITRYN_OK);
         litryn_native_edit_view cells;
         CHECK(litryn_native_edit_get(no_cells.geometry, &cells) == LITRYN_OK && !cells.count &&
-              frame->edits.targets.length && !no_cells.word_bytes && !no_cells.word_visits &&
-              !litryn_native_edit_word_records(no_cells.geometry));
+              litryn_forward_target_count(&frame->edits) && !no_cells.word_bytes &&
+              !no_cells.word_visits && !litryn_native_edit_word_records(no_cells.geometry));
         litryn_native_edit_capture_destroy(&no_cells);
         litryn_native_inspection_destroy(empty);
     }
@@ -479,37 +483,36 @@ static bool page_query_answers(const litryn_native_edit *owner,
     CHECK(litryn_native_edit_get(owner, &d) == LITRYN_OK && d.count <= 128);
     for (size_t i = 0; i < d.count; ++i)
     {
-        const litryn_native_edit_cell c_value = test_cell(owner, i);
-        const litryn_native_edit_cell *c = &c_value;
-        const litryn_page_box *p = &d.page_boxes[c->page];
+        const litryn_native_edit_cell c = test_cell(owner, i);
+        const litryn_page_box *p = &d.page_boxes[c.page];
         const litryn_i64 xs[] = {0,
                                  p->body_left / 2,
-                                 c->left,
-                                 c->left + (c->right - c->left) / 2,
-                                 c->right,
+                                 c.left,
+                                 c.left + (c.right - c.left) / 2,
+                                 c.right,
                                  p->body_right + (p->paper_width - p->body_right) / 2,
                                  p->paper_width};
-        litryn_i64 y = c->top + (c->bottom - c->top) / 2;
+        litryn_i64 y = c.top + (c.bottom - c.top) / 2;
         for (size_t j = 0; j < sizeof(xs) / sizeof(*xs); ++j)
         {
             size_t scratch[256];
             size_t components[256];
             litryn_inspection_hit hit;
-            CHECK(litryn_native_inspection_hit(inspection, d.identity, c->page, xs[j], y,
+            CHECK(litryn_native_inspection_hit(inspection, d.identity, c.page, xs[j], y,
                                                (litryn_inspection_scratch){scratch, 256},
                                                components, 256, &hit) == LITRYN_OK);
             litryn_native_edit_hit caret = {0};
             if (hit.edit_state == LITRYN_INSPECTION_EDIT_TARGET)
             {
                 CHECK(litryn_native_edit_frame_point(owner, d.identity, hit.edit_target, SIZE_MAX,
-                                                     c->page, xs[j], y, &caret) == LITRYN_OK);
+                                                     c.page, xs[j], y, &caret) == LITRYN_OK);
             }
             if (j < 2 || j > 4)
             {
                 CHECK(caret.outcome == LITRYN_NATIVE_EDIT_NONE);
             }
-            CHECK(fprintf(file, "P %zu %" PRId64 " %" PRId64 " %u %zu %zu\n", (size_t)c->page,
-                          xs[j], y, (unsigned)caret.outcome, caret.stop.id,
+            CHECK(fprintf(file, "P %zu %" PRId64 " %" PRId64 " %u %zu %zu\n", (size_t)c.page, xs[j],
+                          y, (unsigned)caret.outcome, caret.stop.id,
                           hit.visits + caret.visits) > 0);
         }
     }
@@ -633,9 +636,12 @@ static bool capture_word_frame_page(const char *body, const char *expression, si
               litryn_text_display_draw_at(&paint, i).geometry.block_origin ==
                   litryn_text_display_draw_at(&plain, i).geometry.block_origin);
     for (size_t i = 0; i < paint.line_count; ++i)
-        CHECK(paint.lines[i].baseline == plain.lines[i].baseline &&
-              paint.lines[i].block_start == plain.lines[i].block_start &&
-              paint.lines[i].block_end == plain.lines[i].block_end);
+        CHECK(litryn_text_display_line_placed(&paint, i)->baseline ==
+                  litryn_text_display_line_placed(&plain, i)->baseline &&
+              litryn_text_display_line_placed(&paint, i)->block_start ==
+                  litryn_text_display_line_placed(&plain, i)->block_start &&
+              litryn_text_display_line_placed(&paint, i)->block_end ==
+                  litryn_text_display_line_placed(&plain, i)->block_end);
     FILE *answers = answers_path ? fopen(answers_path, "w") : NULL;
     CHECK(!answers_path || answers);
     size_t queries = 0;
@@ -646,22 +652,21 @@ static bool capture_word_frame_page(const char *body, const char *expression, si
     size_t attempts = memory.attempts;
     for (size_t i = 0; i < d.count; ++i)
     {
-        const litryn_native_edit_cell c_value = test_cell(frame.interaction.geometry, i);
-        const litryn_native_edit_cell *c = &c_value;
-        const litryn_forward_target *t =
-            (const litryn_forward_target *)frame.edits.targets.data + c->target;
-        rtl += c->rtl;
-        suppressed += c->suppressed;
+        const litryn_native_edit_cell c = test_cell(frame.interaction.geometry, i);
+        const litryn_forward_target held = litryn_forward_target_at(&frame.edits, NULL, c.target);
+        const litryn_forward_target *t = &held;
+        rtl += c.rtl;
+        suppressed += c.suppressed;
         if (d.count <= 128 || i == 0 || i == d.count / 2 || i == d.count - 1)
             CHECK(capture_unit_checks(frame.interaction.geometry, d.count, &sem, &frame.edits,
                                       d.identity, i));
         for (unsigned edge = 0; edge < 2; ++edge)
         {
             unsigned expected = 0;
-            if (!c->suppressed && c->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER)
+            if (!c.suppressed && c.kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER)
                 expected = capture_word_edge(sem.text + t->logical_start, t->logical_length,
-                                             c->start + (edge ? c->length : 0) - t->logical_start);
-            CHECK((unsigned)(edge ? c->logical_after_word : c->logical_before_word) == expected);
+                                             c.start + (edge ? c.length : 0) - t->logical_start);
+            CHECK((unsigned)(edge ? c.logical_after_word : c.logical_before_word) == expected);
             litryn_native_edit_stop from;
             if (litryn_native_edit_stop_get(frame.interaction.geometry, d.identity, 2 * i + edge,
                                             &from) != LITRYN_OK)
@@ -746,10 +751,10 @@ static bool capture_word_frame_page(const char *body, const char *expression, si
     if (suppressed && d.targets == 1)
         CHECK(capture_suppressed_words(&frame, &f, suppressed));
     size_t target_bytes = 0;
-    for (size_t i = 0; i < frame.edits.targets.length; ++i)
+    for (size_t i = 0; i < litryn_forward_target_count(&frame.edits); ++i)
     {
-        const litryn_forward_target *t =
-            (const litryn_forward_target *)frame.edits.targets.data + i;
+        const litryn_forward_target held = litryn_forward_target_at(&frame.edits, NULL, i);
+        const litryn_forward_target *t = &held;
         if (t->kind == LITRYN_FORWARD_TARGET_TEXT)
             target_bytes += t->logical_length;
     }

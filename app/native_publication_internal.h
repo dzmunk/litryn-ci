@@ -33,15 +33,24 @@ struct litryn_native_publication
     litryn_allocator caller, allocator;
     size_t live, peak, cap;
     bool limited;
-    litryn_vector children, source, html;
-    /* With html: litryn_section_piece the output refers to outside it; in sections, the
-     * litryn_section_unit * each holds a reference on; in a complete output, the buffers
+    /* A complete output: its buffer, with the litryn_section_piece it refers to outside it, the
+     * litryn_section_unit * each holds a reference on (a page's paint) and the buffers
      * (litryn_vector) they stand in: the svg, the packet and the writer's filled ones. */
+    litryn_vector children, source, html;
     litryn_vector pieces, piece_units, held;
-    /* The output's packet layout while it lives (litryn_native_publication_restore_units). */
-    litryn_vector piece_layout;
-    /* The pieces litryn_native_publication_piece_bytes last gave bytes, which its next call lets
-     * go; how many pages they are, and the page after them. */
+    /* Sections: their header (all zero for none), their whole length and the
+     * segments standing for the rest, each held (litryn_section_segment): a stretch equal to one
+     * of the last publication's is that segment. */
+    unsigned char sections_header[LITRYN_SECTIONS_HEADER];
+    size_t sections_length;
+    litryn_vector segments;
+    /* The sections' packet layout while they live (litryn_native_publication_restore_units), and
+     * their packet units by index (bindings and components first), found from the segments when a
+     * released one is first asked for. */
+    litryn_vector piece_layout, packet_units;
+    /* The packet units litryn_native_publication_unit_bytes last gave bytes (by index among the
+     * pages' units), which its next call lets go; how many pages they are, and the page after
+     * them. */
     size_t window_from, window_end, window_pages, window_next;
     bool keep_retained;
     litryn_document_semantics *semantics;
@@ -58,11 +67,6 @@ struct litryn_native_publication
     bool flat_snapshot;
     bool glyph_runs;
     bool one_buffer; /* The complete output's same-build control: no pieces. */
-    /* Sections only: per directory entry, 1 + the ordinal among the previous sections
-     * publication's units of the same kind whose bytes it is (retained paint, definitions, packet
-     * or snapshot unit), else 0; and the generations it is relative to and is. */
-    litryn_vector unit_reuse;
-    litryn_u64 reuse_base, generation;
     /* Where the text owners' headings were set (litryn_semantic_placement), built once they are
      * composed and before the repeated text whose running heads read it. */
     litryn_vector placed;
@@ -219,7 +223,8 @@ bool litryn_native_publication_counts_held(void *user, const litryn_text_layout_
 /* A copy of a vector's bytes. */
 litryn_result litryn_native_publication_vector_copy(litryn_vector *to, const litryn_vector *from,
                                                     litryn_allocator a);
-/* Releases an output's pieces, the units they hold references on and its held buffers. */
+/* Releases an output's pieces, the units they hold references on (`units`, or NULL) and its held
+ * buffers. */
 void litryn_native_publication_pieces_release(litryn_vector *pieces, litryn_vector *units,
                                               litryn_vector *held);
 

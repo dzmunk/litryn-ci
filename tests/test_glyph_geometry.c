@@ -1397,10 +1397,10 @@ static bool frame_paint(void)
 #ifdef LITRYN_TEST_TEXT_DISPLAY
     litryn_text_display_view detached_view;
     CHECK(litryn_text_display_get(detached, &detached_view) == LITRYN_OK && detached_view.framed &&
-          detached_view.overset && detached_view.source_lines[0] == 4 &&
+          detached_view.overset && litryn_text_display_source_line(&detached_view, 0) == 4 &&
           litryn_text_display_draw_at(&detached_view, 0).geometry.inline_origin == 210 &&
           litryn_text_display_draw_at(&detached_view, 0).geometry.glyph == 'e' &&
-          detached_view.mappings[0].line == 4);
+          litryn_text_display_mapping(&detached_view, 0).line == 4);
     litryn_font_resource retained;
     CHECK(litryn_font_resources_get(detached_view.resources, 77, 1, &retained) == LITRYN_OK &&
           *retained.bytes == 7);

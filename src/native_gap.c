@@ -195,16 +195,16 @@ static litryn_result build(const litryn_text_display_view *d, const litryn_evalu
         TRY(visit(v, l));
         const litryn_text_display_page_records *shown =
             litryn_text_display_seek(d, &cluster_page, i, 0);
-        const litryn_text_display_cluster c_value =
+        const litryn_text_display_cluster c =
             litryn_text_display_page_cluster(shown, i - shown->first_cluster);
-        const litryn_text_display_cluster *c = &c_value;
-        const litryn_glyph_geometry_cluster *g = &c->geometry;
+        const litryn_glyph_geometry_cluster *g = &c.geometry;
         if (g->line >= d->line_count || g->page >= d->page_count ||
-            d->lines[g->line].page != g->page || c->logical_length > SIZE_MAX - c->logical_start)
+            litryn_text_display_line_page(d, g->line) != g->page ||
+            c.logical_length > SIZE_MAX - c.logical_start)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        if (g->suppressed || !c->logical_length || g->display_empty)
+        if (g->suppressed || !c.logical_length || g->display_empty)
         {
             continue;
         }
@@ -221,27 +221,28 @@ static litryn_result build(const litryn_text_display_view *d, const litryn_evalu
         }
         box->occupied = true;
         bool original = true;
-        for (size_t j = c->first_mapping; j < c->first_mapping + c->mapping_count; ++j)
+        for (size_t j = c.first_mapping; j < c.first_mapping + c.mapping_count; ++j)
         {
             TRY(visit(v, l));
-            original &= d->mappings[j].origin == LITRYN_LINE_DISCRETIONARY_ORIGINAL;
+            original &=
+                litryn_text_display_mapping(d, j).origin == LITRYN_LINE_DISCRETIONARY_ORIGINAL;
         }
         for (size_t side = 0; side < 2; ++side)
         {
-            size_t pos = c->logical_start + (side ? c->logical_length : 0);
+            size_t pos = c.logical_start + (side ? c.logical_length : 0);
             size_t component = SIZE_MAX;
             size_t last_component = SIZE_MAX;
             if (original)
             {
                 TRY(edge_components(s, side ? pos - 1 : pos, v, l, &component, &last_component));
             }
-            bool right_edge = (side != 0) != (c->direction == LITRYN_TYPESETTING_RTL);
+            bool right_edge = (side != 0) != (c.direction == LITRYN_TYPESETTING_RTL);
             edge e = {.logical = pos,
                       .component = component,
                       .last_component = last_component,
                       .page = g->page,
                       .line = g->line,
-                      .end = side ? 0 : c->logical_start + c->logical_length,
+                      .end = side ? 0 : c.logical_start + c.logical_length,
                       .x = right_edge ? right : left};
             TRY(litryn_vector_append(ev, &e, 1));
         }
@@ -281,11 +282,12 @@ static litryn_result build(const litryn_text_display_view *d, const litryn_evalu
         maximum_end = next_end;
         i = end;
     }
-    const litryn_forward_target *ts = targets->targets.data;
-    for (size_t i = 0; i < targets->targets.length; ++i)
+    size_t hint = 0;
+    for (size_t i = 0; i < litryn_forward_target_count(targets); ++i)
     {
         TRY(visit(v, l));
-        const litryn_forward_target *t = &ts[i];
+        const litryn_forward_target held = litryn_forward_target_at(targets, &hint, i);
+        const litryn_forward_target *t = &held;
         if (t->kind != LITRYN_FORWARD_TARGET_GAP)
         {
             continue;
@@ -333,11 +335,12 @@ static litryn_result build(const litryn_text_display_view *d, const litryn_evalu
         {
             continue;
         }
-        const litryn_glyph_geometry_line *line = &d->lines[e->line];
+        const litryn_glyph_geometry_line line_value = litryn_text_display_line_at(d, e->line);
+        const litryn_glyph_geometry_line *line = &line_value;
         const extent *box = &((const extent *)lv->data)[e->line];
         const litryn_page_box *page = &d->page_boxes[e->page];
         const litryn_line_box bounds =
-            d->framed ? d->line_boxes[e->line]
+            d->framed ? litryn_text_display_line_box(d, e->line)
                       : (litryn_line_box){page->body_left,   page->body_top, page->body_right,
                                           page->body_bottom, e->page,        e->line,
                                           SIZE_MAX};

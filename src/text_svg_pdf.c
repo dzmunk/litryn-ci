@@ -2168,7 +2168,7 @@ static void pdf_user_point(const writer *w, const litryn_text_display_view *v, s
         x = X;
         y = Y;
     }
-    const litryn_page_box *box = &v->page_boxes[v->lines[line].page];
+    const litryn_page_box *box = &v->page_boxes[litryn_text_display_line_page(v, line)];
     out[0] = x * 72;
     out[1] = (double)box->paper_height / 4294967296.0 * 72 - y * 72;
 }
@@ -2243,14 +2243,13 @@ static litryn_result pdf_text_index(writer *w, const litryn_text_display_view *v
     {
         const litryn_text_display_page_records *records =
             litryn_text_display_seek(v, &cluster_page, i, 0);
-        const litryn_text_display_cluster c_value =
+        const litryn_text_display_cluster c =
             litryn_text_display_page_cluster(records, i - records->first_cluster);
-        const litryn_text_display_cluster *c = &c_value;
         w->text_codes[i] = (litryn_u32)i;
         w->text_entries[i] = (pdf_text_entry){NULL, 0};
-        if (!c->text_length || !v->display || c->geometry.suppressed || c->geometry.display_empty ||
-            c->geometry.first_glyph >= v->draw_count || c->text_start > v->display_length ||
-            c->text_length > v->display_length - c->text_start)
+        if (!c.text_length || !v->display_length || c.geometry.suppressed ||
+            c.geometry.display_empty || c.geometry.first_glyph >= v->draw_count ||
+            c.text_start > v->display_length || c.text_length > v->display_length - c.text_start)
         {
             continue;
         }
@@ -2258,17 +2257,19 @@ static litryn_result pdf_text_index(writer *w, const litryn_text_display_view *v
          * PDF's incidental hyphen, so the word it divides is still one word (ISO 32000 14.8.2.2).
          */
         static const unsigned char incidental[] = {0xc2, 0xad};
-        const bool inserted = !c->logical_length;
-        w->text_entries[i] = (pdf_text_entry){inserted ? incidental : v->display + c->text_start,
-                                              inserted ? sizeof(incidental) : c->text_length};
+        const bool inserted = !c.logical_length;
+        size_t held = 0;
+        const unsigned char *text = litryn_text_display_text(v, c.text_start, &held);
+        w->text_entries[i] = (pdf_text_entry){inserted ? incidental : text,
+                                              inserted ? sizeof(incidental) : c.text_length};
         /* A mark or a format character (a soft hyphen, a joiner) set with no width of its own
          * has no box a reader could find a word's letters in: it reads with the cluster on its
          * line whose text it continues, which reads as both. */
         litryn_u32 first = 0;
-        (void)litryn_text_svg_utf8_scalar(v->display + c->text_start, c->text_length, &first);
+        (void)litryn_text_svg_utf8_scalar(text, c.text_length, &first);
         const hb_unicode_general_category_t category =
             hb_unicode_general_category(hb_unicode_funcs_get_default(), first);
-        if (c->geometry.inline_start != c->geometry.inline_end || inserted ||
+        if (c.geometry.inline_start != c.geometry.inline_end || inserted ||
             (category != HB_UNICODE_GENERAL_CATEGORY_NON_SPACING_MARK &&
              category != HB_UNICODE_GENERAL_CATEGORY_SPACING_MARK &&
              category != HB_UNICODE_GENERAL_CATEGORY_ENCLOSING_MARK &&
@@ -2287,12 +2288,11 @@ static litryn_result pdf_text_index(writer *w, const litryn_text_display_view *v
             const litryn_text_display_page_records *at = litryn_text_display_seek(v, &page, j, 0);
             const litryn_text_display_cluster other =
                 litryn_text_display_page_cluster(at, j - at->first_cluster);
-            if (other.geometry.page == c->geometry.page &&
-                other.geometry.line == c->geometry.line && other.logical_length &&
-                other.text_length && !other.geometry.suppressed && !other.geometry.display_empty &&
-                other.text_start <= v->display_length &&
+            if (other.geometry.page == c.geometry.page && other.geometry.line == c.geometry.line &&
+                other.logical_length && other.text_length && !other.geometry.suppressed &&
+                !other.geometry.display_empty && other.text_start <= v->display_length &&
                 other.text_length <= v->display_length - other.text_start &&
-                other.text_start + other.text_length == c->text_start)
+                other.text_start + other.text_length == c.text_start)
             {
                 w->text_codes[i] = (litryn_u32)j;
                 break;
@@ -2373,8 +2373,10 @@ static litryn_result pdf_plan(writer *w, const litryn_text_display_view *v)
     {
         /* The final pass closes what follows the last line. */
         while (next < w->graphic_count &&
-               (l == v->line_count || w->graphics[next].page < v->lines[l].page ||
-                (w->graphics[next].page == v->lines[l].page && w->graphics[next].before_line <= l)))
+               (l == v->line_count ||
+                w->graphics[next].page < litryn_text_display_line_page(v, l) ||
+                (w->graphics[next].page == litryn_text_display_line_page(v, l) &&
+                 w->graphics[next].before_line <= l)))
         {
             const litryn_text_svg_graphic *g = &w->graphics[next];
             if (g->op == LITRYN_TEXT_SVG_OPEN)
@@ -2425,7 +2427,7 @@ static litryn_result pdf_plan(writer *w, const litryn_text_display_view *v)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        const size_t page = v->lines[line].page;
+        const size_t page = litryn_text_display_line_page(v, line);
         if (w->page_cursor[page] == v->pages[page].first_line + v->pages[page].line_count)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT; /* Not a permutation of the lines. */
@@ -2458,11 +2460,11 @@ static litryn_result pdf_plan_links(writer *w, const litryn_text_display_view *v
                 {
                     continue;
                 }
-                const litryn_glyph_geometry_line *l = &v->lines[line];
+                const litryn_glyph_geometry_line l = litryn_text_display_line_at(v, line);
                 size_t current = SIZE_MAX;
-                for (size_t c = l->first_cluster; c < l->first_cluster + l->cluster_count; ++c)
+                for (size_t c = l.first_cluster; c < l.first_cluster + l.cluster_count; ++c)
                 {
-                    const litryn_text_display_cluster cluster_value = cluster_on(v, l->page, c);
+                    const litryn_text_display_cluster cluster_value = cluster_on(v, l.page, c);
                     const litryn_text_display_cluster *cluster = &cluster_value;
                     if (w->text_codes[c] == UINT32_MAX)
                     {
@@ -2482,9 +2484,8 @@ static litryn_result pdf_plan_links(writer *w, const litryn_text_display_view *v
                         {
                             pdf_fragment f = {
                                 .link = link, .line = line, .left = left, .right = right};
-                            f.turned = l->turned &&
-                                       litryn_text_display_cluster_turn(&v->page_records[l->page],
-                                                                        cluster, &f.turn);
+                            f.turned = l.turned && litryn_text_display_cluster_turn(
+                                                       &v->page_records[l.page], cluster, &f.turn);
                             w->fragments[count] = f;
                         }
                         ++count;
@@ -3014,7 +3015,8 @@ static litryn_result pdf_structure_objects(writer *w, const litryn_text_display_
             {
                 const pdf_fragment *f = &w->fragments[kid->index];
                 TRY(literal(w, "<< /Type /OBJR /Pg "));
-                TRY(pdf_reference(w, w->page_object_base + v->lines[f->line].page * 3));
+                TRY(pdf_reference(w, w->page_object_base +
+                                         litryn_text_display_line_page(v, f->line) * 3));
                 TRY(literal(w, "/Obj "));
                 TRY(pdf_reference(w, w->annotation_base + kid->index));
                 TRY(literal(w, ">> "));
@@ -3080,10 +3082,10 @@ static litryn_result pdf_destination_objects(writer *w, const litryn_text_displa
         size_t page = d->page;
         if (d->line != SIZE_MAX)
         {
-            const litryn_glyph_geometry_line *line = &v->lines[d->line];
-            pdf_user_point(w, v, d->line, (double)line->inline_origin / 4294967296.0,
-                           (double)line->block_start / 4294967296.0, at);
-            page = line->page;
+            const litryn_glyph_geometry_line line = litryn_text_display_line_at(v, d->line);
+            pdf_user_point(w, v, d->line, (double)line.inline_origin / 4294967296.0,
+                           (double)line.block_start / 4294967296.0, at);
+            page = line.page;
         }
         else if (page < v->page_count)
         {
@@ -3204,12 +3206,12 @@ static litryn_result pdf_outline_objects(writer *w, const litryn_text_display_vi
             TRY(integer(w, m->descendants));
             TRY(literal(w, " "));
         }
-        const litryn_glyph_geometry_line *line = &v->lines[m->line];
+        const litryn_glyph_geometry_line line = litryn_text_display_line_at(v, m->line);
         double at[2];
-        pdf_user_point(w, v, m->line, (double)line->inline_origin / 4294967296.0,
-                       (double)line->block_start / 4294967296.0, at);
+        pdf_user_point(w, v, m->line, (double)line.inline_origin / 4294967296.0,
+                       (double)line.block_start / 4294967296.0, at);
         TRY(literal(w, "/Dest ["));
-        TRY(pdf_reference(w, w->page_object_base + line->page * 3));
+        TRY(pdf_reference(w, w->page_object_base + line.page * 3));
         TRY(literal(w, " /XYZ "));
         TRY(litryn_text_svg_pdf_numbers(w, at, 2));
         TRY(literal(w, "null] >>\nendobj\n"));
@@ -3264,16 +3266,16 @@ static litryn_result pdf_mathml_objects(writer *w, size_t *offsets)
  * (upright, or a turned table cell's). */
 static bool pdf_line_bent(const litryn_text_display_view *v, size_t line)
 {
-    const litryn_glyph_geometry_line *l = &v->lines[line];
+    const litryn_glyph_geometry_line l = litryn_text_display_line_at(v, line);
     bool first = true;
     litryn_glyph_turn a;
     int64_t origin[2] = {0, 0};
-    for (size_t c = l->first_cluster; c < l->first_cluster + l->cluster_count; ++c)
+    for (size_t c = l.first_cluster; c < l.first_cluster + l.cluster_count; ++c)
     {
-        const litryn_text_display_cluster cluster = cluster_on(v, l->page, c);
+        const litryn_text_display_cluster cluster = cluster_on(v, l.page, c);
         litryn_glyph_turn t;
         int64_t at[2];
-        if (!litryn_text_display_cluster_turn(&v->page_records[l->page], &cluster, &t))
+        if (!litryn_text_display_cluster_turn(&v->page_records[l.page], &cluster, &t))
         {
             continue;
         }
@@ -3302,22 +3304,22 @@ static bool pdf_line_bent(const litryn_text_display_view *v, size_t line)
 static litryn_result pdf_bent_quads(writer *w, const litryn_text_display_view *v,
                                     const pdf_fragment *f, double rect[4], bool write)
 {
-    const litryn_glyph_geometry_line *l = &v->lines[f->line];
-    for (size_t c = l->first_cluster; c < l->first_cluster + l->cluster_count; ++c)
+    const litryn_glyph_geometry_line l = litryn_text_display_line_at(v, f->line);
+    for (size_t c = l.first_cluster; c < l.first_cluster + l.cluster_count; ++c)
     {
-        const litryn_text_display_cluster cluster = cluster_on(v, l->page, c);
+        const litryn_text_display_cluster cluster = cluster_on(v, l.page, c);
         const litryn_layout_unit a = cluster.geometry.inline_start, b = cluster.geometry.inline_end;
         const litryn_layout_unit left = a < b ? a : b, right = a < b ? b : a;
         litryn_glyph_turn t;
         if (w->text_codes[c] == UINT32_MAX || left < f->left || right > f->right ||
             w->order[f->line].repeated ||
             pdf_link_at(w, w->order[f->line].display, cluster.logical_start) != f->link ||
-            !litryn_text_display_cluster_turn(&v->page_records[l->page], &cluster, &t))
+            !litryn_text_display_cluster_turn(&v->page_records[l.page], &cluster, &t))
         {
             continue;
         }
         const litryn_layout_unit xs[2] = {left, right};
-        const litryn_layout_unit ys[2] = {l->block_start, l->block_end};
+        const litryn_layout_unit ys[2] = {l.block_start, l.block_end};
         double corners[4][2];
         for (unsigned k = 0; k < 4; ++k)
         {
@@ -3356,7 +3358,8 @@ static litryn_result pdf_annotation_objects(writer *w, const litryn_text_display
             continue;
         }
         const pdf_fragment *f = &w->fragments[i];
-        const litryn_glyph_geometry_line *line = &v->lines[f->line];
+        const litryn_glyph_geometry_line line_value = litryn_text_display_line_at(v, f->line);
+        const litryn_glyph_geometry_line *line = &line_value;
         const litryn_text_svg_link *link = &w->structure->links[f->link];
         /* Its extent and its line's box, turned with a turned cell's text. */
         const litryn_layout_unit xs[2] = {f->left, f->right};

@@ -75,7 +75,7 @@ litryn_result litryn_live_free_anchor(litryn_live_session *s, litryn_u64 revisio
     {
         return r;
     }
-    if (!d.line_frames || !d.line_boxes)
+    if (!d.framed || !d.framed)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -93,18 +93,19 @@ litryn_result litryn_live_free_anchor(litryn_live_session *s, litryn_u64 revisio
         {
             continue;
         }
-        const litryn_glyph_geometry_line *line = &d.lines[l];
-        const size_t frame = d.line_frames[l];
+        const litryn_glyph_geometry_line line = litryn_text_display_line_at(&d, l);
+        const size_t frame = litryn_text_display_line_frame(&d, l);
         size_t written = 0;
-        if (frame >= model.frame_count || line->paragraph >= v.paragraph_count || line->turned ||
-            v.paragraphs[line->paragraph].object || v.paragraphs[line->paragraph].list_marker ||
-            v.paragraphs[line->paragraph].kind != LITRYN_TEXT_PARAGRAPH_TEXT ||
-            !free_source(&v, &v.paragraphs[line->paragraph], line->logical_start,
+        if (frame >= model.frame_count || line.paragraph >= v.paragraph_count || line.turned ||
+            v.paragraphs[line.paragraph].object || v.paragraphs[line.paragraph].list_marker ||
+            v.paragraphs[line.paragraph].kind != LITRYN_TEXT_PARAGRAPH_TEXT ||
+            !free_source(&v, &v.paragraphs[line.paragraph], line.logical_start,
                          s->state.source_length, &written))
         {
             continue;
         }
-        if (first == SIZE_MAX || line->logical_start < d.lines[first].logical_start)
+        if (first == SIZE_MAX ||
+            line.logical_start < litryn_text_display_line_logical_start(&d, first))
         {
             first = l;
             first_at = written;
@@ -113,13 +114,13 @@ litryn_result litryn_live_free_anchor(litryn_live_session *s, litryn_u64 revisio
         {
             continue;
         }
-        const litryn_line_box *box = &d.line_boxes[l];
-        const litryn_layout_unit down = y < line->block_start ? line->block_start - y
-                                        : y > line->block_end ? y - line->block_end
-                                                              : 0;
-        const litryn_layout_unit across = x < box->left    ? box->left - x
-                                          : x > box->right ? x - box->right
-                                                           : 0;
+        const litryn_line_box box = litryn_text_display_line_box(&d, l);
+        const litryn_layout_unit down = y < line.block_start ? line.block_start - y
+                                        : y > line.block_end ? y - line.block_end
+                                                             : 0;
+        const litryn_layout_unit across = x < box.left    ? box.left - x
+                                          : x > box.right ? x - box.right
+                                                          : 0;
         if (best == SIZE_MAX || down < best_down || (down == best_down && across < best_across))
         {
             best = l;
@@ -137,8 +138,8 @@ litryn_result litryn_live_free_anchor(litryn_live_session *s, litryn_u64 revisio
     if (best != SIZE_MAX)
     {
         /* Its column: the one of its frame holding the line's start (a wrap's stretch is not). */
-        const size_t frame = d.line_frames[best];
-        litryn_layout_unit left = d.line_boxes[best].left;
+        const size_t frame = litryn_text_display_line_frame(&d, best);
+        litryn_layout_unit left = litryn_text_display_line_box(&d, best).left;
         for (size_t k = 0; k < model.frames[frame].columns; ++k)
         {
             litryn_publishing_column_box column;
@@ -147,17 +148,19 @@ litryn_result litryn_live_free_anchor(litryn_live_session *s, litryn_u64 revisio
             {
                 return r;
             }
-            if (column.left <= d.line_boxes[best].left && d.line_boxes[best].left < column.right)
+            if (column.left <= litryn_text_display_line_box(&d, best).left &&
+                litryn_text_display_line_box(&d, best).left < column.right)
             {
                 left = column.left;
                 break;
             }
         }
-        *out = (litryn_live_free_place){.at = at,
-                                        .x = grid_length(x - left),
-                                        .y = grid_length(y - d.lines[best].block_start),
-                                        .story = story,
-                                        .paragraph = on_page ? d.lines[best].paragraph : SIZE_MAX};
+        *out = (litryn_live_free_place){
+            .at = at,
+            .x = grid_length(x - left),
+            .y = grid_length(y - litryn_text_display_line_placed(&d, best)->block_start),
+            .story = story,
+            .paragraph = on_page ? litryn_text_display_line_paragraph(&d, best) : SIZE_MAX};
         return LITRYN_OK;
     }
     /* A text holding no line: inside its braces, at its first frame's first column there. */
@@ -232,13 +235,13 @@ static void list_place(const litryn_evaluated_snapshot *v, const litryn_text_dis
                        size_t occurrence, size_t *line, litryn_live_text_object *out)
 {
     size_t chunk = 0;
-    for (; display->line_frames && *line < display->exact_lines; ++*line)
+    for (; display->framed && *line < display->exact_lines; ++*line)
     {
         if (!litryn_text_display_line_exact(display, *line))
         {
             continue;
         }
-        const size_t p = display->lines[*line].paragraph;
+        const size_t p = litryn_text_display_line_paragraph(display, *line);
         if (p >= v->paragraph_count || !v->paragraphs[p].mapping_count)
         {
             continue;
@@ -257,7 +260,7 @@ static void list_place(const litryn_evaluated_snapshot *v, const litryn_text_dis
         if (owner == occurrence)
         {
             out->paragraph = p;
-            out->frame = display->line_frames[*line];
+            out->frame = litryn_text_display_line_frame(display, *line);
             return;
         }
         if (m.owner.occurrence > occurrence)
@@ -342,13 +345,13 @@ static litryn_result read_object(litryn_live_session *s, litryn_u64 revision, si
     /* An object on lines of its own, a \\figure included, is its paragraph's, one in a line of
      * text the object at its logical byte. */
     const litryn_native_figure *f = (const litryn_native_figure *)child->figures.data + figure;
-    if (!litryn_text_display_line_exact(&display, f->line) || !display.line_frames)
+    if (!litryn_text_display_line_exact(&display, f->line) || !display.framed)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     litryn_authored_handle owner = {0};
     litryn_authored_origin origin = {0};
-    const size_t paragraph = display.lines[f->line].paragraph;
+    const size_t paragraph = litryn_text_display_line_paragraph(&display, f->line);
     if (!f->in_text && paragraph < v.paragraph_count && v.paragraphs[paragraph].object)
     {
         owner = v.paragraphs[paragraph].owner;
@@ -386,8 +389,8 @@ static litryn_result read_object(litryn_live_session *s, litryn_u64 revision, si
     }
     litryn_layout_unit left = 0;
     litryn_layout_unit top = 0;
-    const bool placed =
-        litryn_native_figure_top_left(f, &display.lines[f->line], &left, &top) == LITRYN_OK;
+    const litryn_glyph_geometry_line line = litryn_text_display_line_at(&display, f->line);
+    const bool placed = litryn_native_figure_top_left(f, &line, &left, &top) == LITRYN_OK;
     *out = (litryn_live_text_object){.at = origin.start,
                                      .length = origin.length,
                                      .command = owner,
@@ -396,7 +399,7 @@ static litryn_result read_object(litryn_live_session *s, litryn_u64 revision, si
                                      .in_line = f->in_text,
                                      .size = {f->width, f->height},
                                      .sized = f->sized,
-                                     .frame = display.line_frames[f->line],
+                                     .frame = litryn_text_display_line_frame(&display, f->line),
                                      .story = story,
                                      .paragraph = anchored,
                                      .placed = placed,

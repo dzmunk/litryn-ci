@@ -1,13 +1,15 @@
 #ifndef LITRYN_TEST_OUTPUT_WHOLE_H
 #define LITRYN_TEST_OUTPUT_WHOLE_H
-/* A publication's whole output as a reader receives it, joined here by the test's own code: its
- * buffer, with each piece held outside it at its logical offset, a base64 piece encoded by the
- * encoder below rather than the worker's. A NUL follows the bytes (not counted), so a reader may
+/* A publication's whole output as a reader receives it, joined here by the test's own code: a
+ * complete output's buffer, with each piece held outside it at its logical offset, a base64 piece
+ * encoded by the encoder below rather than the worker's; sections from their header and
+ * segments. A NUL follows the bytes (not counted), so a reader may
  * scan them as a string up to the first byte the output holds. */
 #include "live_session.h"
 #include "native_publication.h"
 #include "test.h"
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 
 static inline bool whole_base64(litryn_vector *out, const unsigned char *bytes, size_t length)
@@ -29,13 +31,10 @@ static inline bool whole_base64(litryn_vector *out, const unsigned char *bytes, 
 }
 
 /* buffer's bytes with count pieces between them; piece k is at[k], length[k], bytes[k], base64[k]
- * read through a stride, so either piece type serves. A piece without bytes is given them by
- * fill(user, k), as a writer reaches it, where there is one. */
+ * read through a stride, so either piece type serves. */
 static inline bool whole_join(const unsigned char *buffer, size_t buffer_length, const void *pieces,
                               size_t count, size_t stride, size_t at_offset, size_t length_offset,
-                              size_t bytes_offset, size_t base64_offset,
-                              bool (*fill)(const void *user, size_t k), const void *user,
-                              litryn_vector *out)
+                              size_t bytes_offset, size_t base64_offset, litryn_vector *out)
 {
     CHECK(litryn_vector_init(out, litryn_allocator_system(), 1, 1) == LITRYN_OK);
     size_t logical = 0;
@@ -62,11 +61,7 @@ static inline bool whole_join(const unsigned char *buffer, size_t buffer_length,
             memcpy(&length, piece + length_offset, sizeof(length));
             memcpy(&base64, piece + base64_offset, sizeof(base64));
             memcpy(&bytes, piece + bytes_offset, sizeof(bytes));
-            if (!bytes && length && fill)
-            {
-                CHECK(fill(user, k));
-                memcpy(&bytes, piece + bytes_offset, sizeof(bytes));
-            }
+            CHECK(bytes || !length);
             const size_t was = out->length;
             CHECK(base64 ? whole_base64(out, bytes, base64)
                          : litryn_vector_append(out, bytes, length) == LITRYN_OK);
@@ -80,37 +75,100 @@ static inline bool whole_join(const unsigned char *buffer, size_t buffer_length,
     return true;
 }
 
-static inline bool snapshot_fill(const void *user, size_t k)
+/* Sections whole: their header, each segment entry's bytes in order, a unit without bytes given
+ * them by fill(user, unit) as a writer reaches it, and the directory, each entry's kind in byte 7
+ * and its big-endian length in bytes 8 to 15, written here. */
+static inline bool sections_join(const unsigned char *header,
+                                 litryn_section_segment *const *segments, size_t count,
+                                 size_t length,
+                                 bool (*fill)(const void *user, const litryn_section_unit *unit),
+                                 const void *user, litryn_vector *out)
 {
-    return litryn_live_snapshot_piece_bytes(user, k) == LITRYN_OK;
+    CHECK(litryn_vector_init(out, litryn_allocator_system(), 1, 1) == LITRYN_OK);
+    CHECK(litryn_vector_append(out, header, 48) == LITRYN_OK);
+    size_t entries = 0;
+    for (size_t j = 0; j < count; ++j)
+    {
+        const litryn_section_segment *s = segments[j];
+        for (size_t k = 0; k < s->count; ++k, ++entries)
+        {
+            const litryn_section_entry *e = &s->entries[k];
+            const unsigned char *bytes = litryn_section_entry_bytes(s, k);
+            if (!bytes && e->length)
+            {
+                CHECK(e->unit && fill && fill(user, e->unit));
+                bytes = litryn_section_entry_bytes(s, k);
+            }
+            CHECK(bytes || !e->length);
+            CHECK(litryn_vector_append(out, bytes, e->length) == LITRYN_OK);
+        }
+    }
+    for (size_t j = 0; j < count; ++j)
+    {
+        for (size_t k = 0; k < segments[j]->count; ++k)
+        {
+            unsigned char entry[16] = {0};
+            entry[7] = (unsigned char)segments[j]->entries[k].kind;
+            size_t value = segments[j]->entries[k].length;
+            for (size_t b = 16; b > 8; --b, value >>= 8)
+            {
+                entry[b - 1] = (unsigned char)(value & 255u);
+            }
+            CHECK(litryn_vector_append(out, entry, sizeof(entry)) == LITRYN_OK);
+        }
+    }
+    size_t directory = 0;
+    for (size_t b = 40; b < 48; ++b)
+    {
+        directory = directory << 8 | header[b];
+    }
+    CHECK(!memcmp(header, "LITRYNU3", 8) && directory == entries * 16);
+    CHECK(out->length == length);
+    CHECK(litryn_vector_append(out, "", 1) == LITRYN_OK);
+    --out->length;
+    return true;
+}
+
+static inline bool snapshot_fill(const void *user, const litryn_section_unit *unit)
+{
+    return litryn_live_snapshot_unit_bytes(user, unit) == LITRYN_OK;
 }
 
 /* A session snapshot's paint, whole. */
 static inline bool snapshot_whole(const litryn_live_snapshot *s, litryn_vector *out)
 {
+    if (s->segment_count)
+    {
+        CHECK(s->html_length == 48);
+        return sections_join(s->html, s->segments, s->segment_count, s->sections_length,
+                             snapshot_fill, s, out);
+    }
     CHECK(whole_join(s->html, s->html_length, s->pieces, s->piece_count, sizeof(litryn_live_piece),
                      offsetof(litryn_live_piece, at), offsetof(litryn_live_piece, length),
-                     offsetof(litryn_live_piece, bytes), offsetof(litryn_live_piece, base64),
-                     snapshot_fill, s, out));
+                     offsetof(litryn_live_piece, bytes), offsetof(litryn_live_piece, base64), out));
     CHECK(!s->piece_count || out->length == s->sections_length);
     return true;
 }
 
-typedef struct publication_filler
+static inline bool publication_fill(const void *user, const litryn_section_unit *unit)
 {
-    litryn_native_publication *publication;
-} publication_filler;
-
-static inline bool publication_fill(const void *user, size_t k)
-{
-    const publication_filler *f = user;
-    return litryn_native_publication_piece_bytes(f->publication, k, NULL, 0) == LITRYN_OK;
+    return litryn_native_publication_unit_bytes((litryn_native_publication *)(uintptr_t)user,
+                                                unit) == LITRYN_OK;
 }
 
 /* A serialized publication's output, whole: a packet unit made without its bytes is given them. */
 static inline bool publication_whole(litryn_native_publication *p, litryn_vector *out)
 {
-    const publication_filler filler = {p};
+    const unsigned char *header;
+    litryn_section_segment *const *segments;
+    size_t segment_count;
+    size_t sections_length;
+    if (litryn_native_publication_sections(p, &header, &segments, &segment_count,
+                                           &sections_length) == LITRYN_OK)
+    {
+        return sections_join(header, segments, segment_count, sections_length, publication_fill, p,
+                             out);
+    }
     const unsigned char *html;
     size_t length;
     const litryn_section_piece *pieces;
@@ -121,7 +179,7 @@ static inline bool publication_whole(litryn_native_publication *p, litryn_vector
     CHECK(whole_join(html, length, pieces, count, sizeof(litryn_section_piece),
                      offsetof(litryn_section_piece, at), offsetof(litryn_section_piece, length),
                      offsetof(litryn_section_piece, bytes), offsetof(litryn_section_piece, base64),
-                     publication_fill, &filler, out));
+                     out));
     CHECK(out->length == total);
     return true;
 }

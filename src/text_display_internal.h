@@ -56,6 +56,9 @@ struct litryn_text_display_signer
     unsigned char *bytes;
     size_t length, capacity;
     size_t *ends, *matches;
+    /* Per page, the previous display's page whose lines were named for it (taken or reused), or
+     * SIZE_MAX: the display then holds that page's line chunk (litryn_text_display_line_chunk). */
+    size_t *lines_from;
     size_t pages, signed_pages, matched;
     size_t *table; /* Over the previous display's signatures: page + 1, zero empty. */
     size_t slots;

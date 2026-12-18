@@ -741,15 +741,15 @@ litryn_result litryn_native_scene_frame_unit(litryn_quantity_length v, litryn_la
  * line's box stands moved with it (litryn_glyph_geometry_line.nudge), its box does not. */
 static litryn_line_box box_column(const litryn_text_display_view *d, size_t local)
 {
-    if (d->line_columns)
+    if (d->lanes)
     {
-        return d->line_columns[local];
+        return litryn_text_display_line_column(d, local);
     }
-    litryn_line_box box = d->line_boxes[local];
-    box.left -= d->lines[local].nudge[0];
-    box.right -= d->lines[local].nudge[0];
-    box.top -= d->lines[local].nudge[1];
-    box.bottom -= d->lines[local].nudge[1];
+    litryn_line_box box = litryn_text_display_line_box(d, local);
+    box.left -= litryn_text_display_line_placed(d, local)->nudge[0];
+    box.right -= litryn_text_display_line_placed(d, local)->nudge[0];
+    box.top -= litryn_text_display_line_placed(d, local)->nudge[1];
+    box.bottom -= litryn_text_display_line_placed(d, local)->nudge[1];
     return box;
 }
 
@@ -823,12 +823,13 @@ static litryn_result paint_frame_rules(paint_stream *t, const litryn_publishing_
         TRY(charge(s, 1));
         const litryn_native_scene_ref ref = lines[k].owner;
         const litryn_text_display_view *d = &children[ref.story].display;
-        const litryn_publishing_frame *at = &t->model->frames[d->line_frames[ref.local]];
+        const litryn_publishing_frame *at =
+            &t->model->frames[litryn_text_display_line_frame(d, ref.local)];
         if (at->page != f->page || at->paint != f->paint)
         {
             break;
         }
-        if (at != f || !d->line_boxes)
+        if (at != f || !d->framed)
         {
             continue;
         }
@@ -842,8 +843,8 @@ static litryn_result paint_frame_rules(paint_stream *t, const litryn_publishing_
         const litryn_layout_unit pitch = column + gutter;
         litryn_layout_unit index = pitch > 0 ? (box.left - left + pitch / 2) / pitch : 0;
         index = index < 0 ? 0 : index >= columns ? columns - 1 : index;
-        const litryn_glyph_geometry_line *line = &d->lines[ref.local];
-        const litryn_layout_unit line_foot = line->block_end - line->nudge[1];
+        const litryn_glyph_geometry_line line = litryn_text_display_line_at(d, ref.local);
+        const litryn_layout_unit line_foot = line.block_end - line.nudge[1];
         if (!held)
         {
             top = box.top;
@@ -1060,7 +1061,8 @@ static litryn_result paint_paragraph_boxes(paint_stream *t, size_t page, unsigne
         const litryn_native_scene_ref ref = lines[k].owner;
         const child *c = &children[ref.story];
         const litryn_text_display_view *d = &c->display;
-        const litryn_publishing_frame *f = &t->model->frames[d->line_frames[ref.local]];
+        const litryn_publishing_frame *f =
+            &t->model->frames[litryn_text_display_line_frame(d, ref.local)];
         if (f->page != page || f->paint != paint)
         {
             break;
@@ -1077,7 +1079,7 @@ static litryn_result paint_paragraph_boxes(paint_stream *t, size_t page, unsigne
         const size_t run = owner && ref.local < owner->line_runs.length
                                ? ((const size_t *)owner->line_runs.data)[ref.local]
                                : 0;
-        if (!run || !d->line_boxes)
+        if (!run || !d->framed)
         {
             ++k;
             continue;
@@ -1088,12 +1090,14 @@ static litryn_result paint_paragraph_boxes(paint_stream *t, size_t page, unsigne
         REQUIRE(r->box < owner->boxes.length);
         const litryn_paragraph_box *box =
             &((const litryn_paragraph_box *)owner->boxes.data)[r->box];
-        /* Lanes paint their box across their column (litryn_text_display_view.line_columns); a
+        /* Lanes paint their box across their column (litryn_text_display_view.lanes); a
          * nudged line stands in it where layout placed it (box_column). */
         const litryn_line_box column = box_column(d, ref.local);
-        litryn_layout_unit top = d->lines[ref.local].block_start - d->lines[ref.local].nudge[1];
-        litryn_layout_unit bottom = d->lines[ref.local].block_end - d->lines[ref.local].nudge[1];
-        size_t first = d->lines[ref.local].input_line, last = first;
+        litryn_layout_unit top = litryn_text_display_line_placed(d, ref.local)->block_start -
+                                 litryn_text_display_line_placed(d, ref.local)->nudge[1];
+        litryn_layout_unit bottom = litryn_text_display_line_placed(d, ref.local)->block_end -
+                                    litryn_text_display_line_placed(d, ref.local)->nudge[1];
+        size_t first = litryn_text_display_line_at(d, ref.local).input_line, last = first;
         size_t e = k + 1;
         for (; e < s->lines.length; ++e)
         {
@@ -1110,13 +1114,13 @@ static litryn_result paint_paragraph_boxes(paint_stream *t, size_t page, unsigne
                 break;
             }
             TRY(charge(s, 1));
-            const litryn_glyph_geometry_line *line = &d->lines[next.local];
-            const litryn_layout_unit line_top = line->block_start - line->nudge[1];
-            const litryn_layout_unit line_bottom = line->block_end - line->nudge[1];
+            const litryn_glyph_geometry_line line = litryn_text_display_line_at(d, next.local);
+            const litryn_layout_unit line_top = line.block_start - line.nudge[1];
+            const litryn_layout_unit line_bottom = line.block_end - line.nudge[1];
             top = line_top < top ? line_top : top;
             bottom = line_bottom > bottom ? line_bottom : bottom;
-            first = line->input_line < first ? line->input_line : first;
-            last = line->input_line > last ? line->input_line : last;
+            first = line.input_line < first ? line.input_line : first;
+            last = line.input_line > last ? line.input_line : last;
         }
         const bool open_top = first > r->first, open_bottom = last < r->last;
         litryn_layout_unit inset[4] = {0};
@@ -1141,7 +1145,7 @@ static litryn_result paint_paragraph_boxes(paint_stream *t, size_t page, unsigne
         /* In a table's cell, the cell's content stands for the column, moved with its table's
          * nudge as the cell's own paint is (litryn_native_box_run.cell_left). */
         const bool in_cell = r->cell_left < r->cell_right;
-        const litryn_layout_unit *nudge = d->lines[ref.local].nudge;
+        const litryn_layout_unit *nudge = litryn_text_display_line_placed(d, ref.local)->nudge;
         const litryn_layout_unit left =
             in_cell ? column.left + r->cell_left + nudge[0] : column.left;
         const litryn_layout_unit right =
@@ -1163,7 +1167,7 @@ static litryn_result paint_paragraph_boxes(paint_stream *t, size_t page, unsigne
              * to left. */
             litryn_layout_unit width = 0;
             TRY(litryn_layout_from_length(box->width, &width));
-            if (d->lines[ref.local].right_to_left)
+            if (litryn_text_display_line_placed(d, ref.local)->right_to_left)
             {
                 rect[0] = right - width;
             }
@@ -1172,16 +1176,15 @@ static litryn_result paint_paragraph_boxes(paint_stream *t, size_t page, unsigne
                 rect[2] = left + width;
             }
         }
-        if (f->along && d->lines[ref.local].turned)
+        if (f->along && litryn_text_display_line_placed(d, ref.local)->turned)
         {
             /* On a path: its anchor line, where its clusters' anchors stand (litryn_glyph_turn);
              * an empty line's is its baseline, as it has no face to move it by. */
-            litryn_layout_unit anchor = d->lines[ref.local].baseline;
-            const litryn_glyph_geometry_line *on = &d->lines[ref.local];
+            litryn_layout_unit anchor = litryn_text_display_line_placed(d, ref.local)->baseline;
+            const litryn_glyph_geometry_line on = litryn_text_display_line_at(d, ref.local);
             /* A pending page's line has no records, and the page keeps its last paint. */
-            const size_t held =
-                litryn_text_display_line_exact(d, ref.local) ? on->cluster_count : 0;
-            for (size_t q = on->first_cluster; q < on->first_cluster + held; ++q)
+            const size_t held = litryn_text_display_line_exact(d, ref.local) ? on.cluster_count : 0;
+            for (size_t q = on.first_cluster; q < on.first_cluster + held; ++q)
             {
                 TRY(charge(s, 1));
                 const litryn_text_display_page_records *pr = litryn_text_display_page_of(d, q, 0);
@@ -1197,8 +1200,8 @@ static litryn_result paint_paragraph_boxes(paint_stream *t, size_t page, unsigne
             const litryn_stop_table *graph = t->stops;
             t->stops = &owner->stops;
             const litryn_result painted =
-                paint_bent_box(t, box, rect, open_top, open_bottom, d->line_frames[ref.local],
-                               column.left, anchor);
+                paint_bent_box(t, box, rect, open_top, open_bottom,
+                               litryn_text_display_line_frame(d, ref.local), column.left, anchor);
             t->stops = graph;
             TRY(painted);
         }
@@ -1837,12 +1840,14 @@ static litryn_result collect_text_places(litryn_native_scene *s,
         {
             TRY(charge(s, 1));
             REQUIRE(list[f].line < c->placed_lines);
-            const size_t host = c->display.line_frames[list[f].line];
+            const size_t host = litryn_text_display_line_frame(&c->display, list[f].line);
             REQUIRE(host < model->frame_count);
             litryn_publishing_text_place place;
             bool found = false;
-            TRY(text_place_of(model, &list[f], &c->display.lines[list[f].line], host,
-                              model->frames[host].page, &place, &found));
+            const litryn_glyph_geometry_line line =
+                litryn_text_display_line_at(&c->display, list[f].line);
+            TRY(text_place_of(model, &list[f], &line, host, model->frames[host].page, &place,
+                              &found));
             if (found)
             {
                 TRY(litryn_vector_append(&s->text_places, &place, 1));
@@ -1870,7 +1875,7 @@ static litryn_result collect_text_places(litryn_native_scene *s,
             {
                 TRY(charge(s, 1));
                 /* Moved as its line is onto the repeat's page (repeat_figures). */
-                litryn_glyph_geometry_line line = c->display.lines[r->line];
+                litryn_glyph_geometry_line line = litryn_text_display_line_at(&c->display, r->line);
                 line.page = r->page;
                 line.block_start += r->block_offset;
                 line.baseline += r->block_offset;
@@ -1882,7 +1887,7 @@ static litryn_result collect_text_places(litryn_native_scene *s,
                 moved.place[1] += r->block_offset;
                 moved.anchor[0] += r->inline_offset;
                 moved.anchor[1] += r->block_offset;
-                const size_t host = c->display.line_frames[r->anchor];
+                const size_t host = litryn_text_display_line_frame(&c->display, r->anchor);
                 REQUIRE(host < model->frame_count);
                 litryn_publishing_text_place place;
                 bool found = false;
@@ -1918,12 +1923,14 @@ static litryn_result collect_anchor_wraps(litryn_native_scene *s,
                 continue;
             }
             TRY(charge(s, 1));
-            REQUIRE(list[f].line < c->placed_lines && c->display.line_frames);
-            const size_t frame = c->display.line_frames[list[f].line];
+            REQUIRE(list[f].line < c->placed_lines && c->display.framed);
+            const size_t frame = litryn_text_display_line_frame(&c->display, list[f].line);
             REQUIRE(frame < model->frame_count);
             litryn_layout_unit x, y, width, height;
             litryn_affine turn;
-            TRY(figure_origin(&list[f], &c->display.lines[list[f].line], &x, &y, &turn));
+            const litryn_glyph_geometry_line line =
+                litryn_text_display_line_at(&c->display, list[f].line);
+            TRY(figure_origin(&list[f], &line, &x, &y, &turn));
             TRY(litryn_layout_from_length(list[f].width, &width));
             TRY(litryn_layout_from_length(list[f].height, &height));
             if (x > INT64_MAX - width || y > INT64_MAX - height)
@@ -2159,8 +2166,10 @@ static litryn_result line_figures(paint_stream *t, size_t at, size_t sorted)
         }
 #if LITRYN_NATIVE_RASTER
         const litryn_publishing_view *model = t->model;
-        const litryn_glyph_geometry_line *line = &owner->display.lines[list[f].line];
-        t->page = model->frames[owner->display.line_frames[list[f].line]].page;
+        const litryn_glyph_geometry_line line_value =
+            litryn_text_display_line_at(&owner->display, list[f].line);
+        const litryn_glyph_geometry_line *line = &line_value;
+        t->page = model->frames[litryn_text_display_line_frame(&owner->display, list[f].line)].page;
         t->before = at;
         t->masks = 0;
         for (size_t k = 0; k < s->graphics.length; ++k)
@@ -2287,7 +2296,7 @@ static litryn_result repeat_figures(paint_stream *t, size_t story, const size_t 
         {
             TRY(charge(s, 1));
             const size_t anchor = scene[first[story] + r->anchor];
-            litryn_glyph_geometry_line line = owner->display.lines[r->line];
+            litryn_glyph_geometry_line line = litryn_text_display_line_at(&owner->display, r->line);
             line.page = r->page;
             line.block_start += r->block_offset;
             line.baseline += r->block_offset;
@@ -2540,9 +2549,7 @@ litryn_result litryn_native_scene_collect_graphics(litryn_native_scene *s,
     while (t.before < s->lines.length) \
     { \
         TRY(charge(s, 1)); \
-        const litryn_native_scene_ref ref = lines[t.before].owner; \
-        const litryn_text_display_view *display = &children[ref.story].display; \
-        const litryn_publishing_frame *f = &model->frames[display->line_frames[ref.local]]; \
+        const litryn_native_scene_line *f = &lines[t.before]; \
         if (f->page > page || (f->page == page && (!painted || f->paint > last))) \
         { \
             break; \
@@ -2744,9 +2751,7 @@ litryn_result litryn_native_scene_collect_graphics(litryn_native_scene *s,
         /* Every line of this page precedes the next page's records. */
         while (t.before < s->lines.length)
         {
-            const litryn_native_scene_ref ref = lines[t.before].owner;
-            const litryn_text_display_view *display = &children[ref.story].display;
-            if (model->frames[display->line_frames[ref.local]].page > page)
+            if (lines[t.before].page > page)
             {
                 break;
             }

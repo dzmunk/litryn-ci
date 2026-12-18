@@ -1158,11 +1158,11 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                 receipt.refusal_problem = r != LITRYN_OK ? problem : 0;
                 if (r == LITRYN_OK)
                 {
+                    /* The host's sections are the last document's, held from its session. */
+                    litryn_editor_section_transport_reset(&w->transport);
                     litryn_editor_session_destroy(session);
                     session = candidate;
                     document = id;
-                    /* The host's sections are the last document's. */
-                    litryn_editor_section_transport_reset(&w->transport);
                 }
                 /* Request staging becomes the bounded lifecycle receipt.
                  * This ownership transfer cannot fail after replacement. */

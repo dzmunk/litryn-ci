@@ -20,6 +20,10 @@ void litryn_text_layout_reuse_destroy(litryn_paragraph_reuse *);
 void litryn_text_layout_reuse_identities(litryn_paragraph_reuse *, litryn_u64 base, litryn_u64 end);
 /* See litryn_paragraph_reuse_partner. */
 void litryn_text_layout_reuse_partner(litryn_paragraph_reuse *, litryn_paragraph_reuse *);
+/* litryn_paragraph_reuse_begin, _settle and _restore. */
+void litryn_text_layout_reuse_begin(litryn_paragraph_reuse *);
+void litryn_text_layout_reuse_settle(litryn_paragraph_reuse *);
+void litryn_text_layout_reuse_restore(litryn_paragraph_reuse *);
 #endif
 
 typedef enum litryn_text_layout_phase

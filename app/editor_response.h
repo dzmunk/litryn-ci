@@ -7,35 +7,40 @@
  * this service neither commits source nor performs process or filesystem I/O. */
 typedef bool (*litryn_editor_write_fn)(void *user, const void *bytes, size_t length);
 
-/* What this host last received of complete sections, so a sections response carries only
- * units the publication did not state equal to a unit of the last one: LITRYNR1, the sections
- * header with the wire's directory length in place of the complete one's, the literal units in
- * order, and the wire's directory (PUBLISHING "Update transport"): a literal unit's entry
- * as in the sections, and for each run of units the host copies from consecutive units of its
- * last sections one entry, its first six bytes holding 1 + the index there of the run's first
- * unit, its kind 0xFFFF and its length the run's unit count. The transport is only an encoding:
- * the host reconstructs identical sections. */
-/* What the host last received: that sections' directory and its sections generation. A unit the
- * publication marks as equal to the previous one's of its kind (litryn_live_snapshot.unit_reuse:
- * the outline definitions, a page's paint, a packet or a snapshot unit) is sent as a reference
- * by kind and ordinal; a plain (kind 0) unit or the page table equal to the held one at its ordinal
- * from the start or the end is sent as a reference to it. `verify` also keeps the whole sections
- * and compares every reference byte for byte, counting mismatches; a mismatch sends the response
- * whole. The wire (its header and directory; literal units are written from the sections
- * themselves) lives only while its response is written. */
+/* What this host last received of complete sections, so a sections response carries only what
+ * it lacks: LITRYNR1, the sections header with the wire's directory length in place of the
+ * complete one's, the literal units in order, and the wire's directory (PUBLISHING "Update
+ * transport"): a literal unit's entry as in the sections, and for each run of units the host
+ * copies from consecutive units of its last sections one entry, its first six bytes holding 1 +
+ * the index there of the run's first unit, its kind 0xFFFF and its length the run's unit count.
+ * The transport is only an encoding: the host reconstructs identical sections.
+ *
+ * The sections are segments (litryn_live_snapshot.segments): a segment the host holds, the very
+ * one sent before, is a run of its units there. Of the others, an entry standing for the same
+ * bytes of the same unit as an entry of a segment sent before and no longer in the sections, or
+ * for the same bytes (a packet unit by its unit alone), is that entry; the rest are literal. The
+ * sent segments are held, so none of them is freed and made again while the host holds it; they are
+ * their session's, so the transport is reset before that session is destroyed. `verify` also keeps
+ * the whole sections and compares every reference byte for byte, counting mismatches; a mismatch
+ * sends nothing. The wire (its header and directory, and the spans the response writes) lives only
+ * while its response is written. */
+typedef struct litryn_editor_section_span litryn_editor_section_span;
+
 typedef struct litryn_editor_section_transport
 {
     litryn_allocator allocator;
-    unsigned char *directory, *last, *wire;
-    size_t directory_length, last_length, wire_capacity, wire_length;
-    /* The held sections' kind 0 units (header, section tags and other plain parts), in order,
-     * then their page table (kind 4): a unit of the next sections equal to one of its kind at its
-     * ordinal, from the start or the end, is sent as a reference to it. */
-    unsigned char *plain;
-    size_t plain_length;
-    size_t *matches, match_count; /* The wire's references, by the sections' directory entry. */
-    size_t wire_entries;          /* The wire's directory entries: literal units and runs. */
-    litryn_u64 generation;
+    /* The segments the host holds, each held, the index of each one's first unit there and
+     * where its bytes begin, and a table of them by address (1 + the index, 0: none). */
+    litryn_section_segment **sent;
+    size_t *sent_first, *sent_at, *sent_table;
+    size_t sent_count, sent_slots;
+    unsigned char *last, *wire;
+    size_t last_length, wire_capacity, wire_length;
+    litryn_editor_section_span *spans; /* What the response writes, in order. */
+    size_t span_count, span_capacity;
+    size_t wire_entries; /* The wire's directory entries: literal units and runs. */
+    /* Of the last wire: its literal units and their bytes, by kind (the directory's, 0 to 5). */
+    size_t literal_units[6], literal_bytes[6];
     bool held, verify;
     size_t verify_failures;
 } litryn_editor_section_transport;

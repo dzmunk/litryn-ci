@@ -15,7 +15,7 @@ static litryn_result format_source_targets(litryn_live_session *s,
                                            size_t *last)
 {
     const litryn_forward_targets *targets = &owner->edits;
-    const litryn_forward_target *t = targets->targets.data;
+    size_t hint = 0;
     size_t found[2] = {SIZE_MAX, SIZE_MAX};
     if (!selection.length || selection.start > s->state.source_length ||
         selection.length > s->state.source_length - selection.start)
@@ -23,14 +23,15 @@ static litryn_result format_source_targets(litryn_live_session *s,
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const size_t end = selection.start + selection.length;
-    for (size_t i = 0; i < targets->targets.length; ++i)
+    for (size_t i = 0; i < litryn_forward_target_count(targets); ++i)
     {
-        if (t[i].kind != LITRYN_FORWARD_TARGET_TEXT)
+        const litryn_forward_target t = litryn_forward_target_at(targets, &hint, i);
+        if (t.kind != LITRYN_FORWARD_TARGET_TEXT)
         {
             continue;
         }
         litryn_authored_origin origin;
-        litryn_result r = litryn_edit_node_whole(document_authored(s), t[i].owner, &origin);
+        litryn_result r = litryn_edit_node_whole(document_authored(s), t.owner, &origin);
         if (r != LITRYN_OK)
         {
             return r;
@@ -80,13 +81,14 @@ static int shown_order(const void *a, const void *b)
  * on, ascending and merged. */
 static litryn_result format_external_style(const litryn_evaluated_snapshot *view,
                                            const litryn_authored_result *authored,
-                                           const litryn_forward_target *targets, size_t first,
+                                           const litryn_forward_targets *targets, size_t first,
                                            size_t last, size_t body_start, size_t body_end,
                                            litryn_authored_wrapper_kind kind, bool *external,
                                            bool *all_on, bool *any_on, litryn_vector *shown)
 {
-    const size_t start = targets[first].logical_start;
-    const size_t end = targets[last].logical_start + targets[last].logical_length;
+    const size_t start = litryn_forward_target_at(targets, NULL, first).logical_start;
+    const litryn_forward_target closing = litryn_forward_target_at(targets, NULL, last);
+    const size_t end = closing.logical_start + closing.logical_length;
     size_t at = 0;
     size_t probes = 0;
     const size_t low = litryn_text_item_search(&view->records, &at, LITRYN_TEXT_ITEM_ENDS_PAST,
@@ -405,7 +407,7 @@ static litryn_result paragraph_selection(native_selection *proof, size_t index)
         {
             return status;
         }
-        if (stop.target >= proof->owner->edits.targets.length ||
+        if (stop.target >= litryn_forward_target_count(&proof->owner->edits) ||
             litryn_live_selection_paragraph(proof, stop.target) != index)
         {
             continue;
@@ -416,7 +418,7 @@ static litryn_result paragraph_selection(native_selection *proof, size_t index)
         {
             return status;
         }
-        if (((const litryn_forward_target *)proof->owner->edits.targets.data)[stop.target].kind ==
+        if (litryn_forward_target_at(&proof->owner->edits, NULL, stop.target).kind ==
             LITRYN_FORWARD_TARGET_TEXT)
         {
             if (first_text == SIZE_MAX || source.position < first_text_position)
@@ -1822,9 +1824,8 @@ static litryn_result format_planned(litryn_live_session *s, litryn_live_format_s
                 : r;
         if (r == LITRYN_OK)
         {
-            r = format_external_style(&view, document_authored(s), targets->targets.data, first,
-                                      last, body_start, body_end, kind, &external, &all_on, &any_on,
-                                      &shown);
+            r = format_external_style(&view, document_authored(s), targets, first, last, body_start,
+                                      body_end, kind, &external, &all_on, &any_on, &shown);
         }
         /* A mark from outside the profile (a named style's, a `strike` property's, a named style
          * taking a wrapper's away): the wrappers alone cannot set or clear it, so each direction
@@ -2032,7 +2033,8 @@ static litryn_result paragraph_text_bounds(const native_selection *proof, size_t
                                            size_t (*bounds)[2])
 {
     const litryn_native_edit_capture *capture = &proof->owner->interaction;
-    const litryn_forward_target *targets = proof->owner->edits.targets.data;
+    const litryn_forward_targets *targets = &proof->owner->edits;
+    size_t hint = 0;
     litryn_native_edit_view descriptors;
     litryn_result r = litryn_native_edit_get(capture->geometry, &descriptors);
     if (r != LITRYN_OK)
@@ -2068,8 +2070,9 @@ static litryn_result paragraph_text_bounds(const native_selection *proof, size_t
         {
             return r;
         }
-        if (stop.target >= proof->owner->edits.targets.length ||
-            targets[stop.target].kind != LITRYN_FORWARD_TARGET_TEXT)
+        if (stop.target >= litryn_forward_target_count(targets) ||
+            litryn_forward_target_at(targets, &hint, stop.target).kind !=
+                LITRYN_FORWARD_TARGET_TEXT)
         {
             continue;
         }

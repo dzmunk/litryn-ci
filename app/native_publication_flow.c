@@ -90,6 +90,7 @@ static litryn_result flow_anchors(const litryn_publishing *graph, size_t sequenc
     TRY(litryn_publishing_get(graph, &view));
     litryn_text_display_view d;
     TRY(litryn_text_display_get(display, &d));
+    litryn_text_display_reader d_read = litryn_text_display_read(&d);
     litryn_text_itemization_view text;
     TRY(litryn_text_itemization_get(
         litryn_content_realization_items(litryn_document_realization(document)), &text));
@@ -112,8 +113,8 @@ static litryn_result flow_anchors(const litryn_publishing *graph, size_t sequenc
         unsigned placed = 1;
         for (size_t i = 0; i < d.line_count; ++i)
         {
-            const size_t paint = d.source_lines ? d.source_lines[i] : i;
-            const size_t paragraph = d.lines[paint].paragraph;
+            const size_t paint = litryn_text_display_source_line(&d, i);
+            const size_t paragraph = litryn_text_display_read_paragraph(&d_read, paint);
             if (paragraph >= text.paragraph_count)
             {
                 continue;
@@ -123,7 +124,7 @@ static litryn_result flow_anchors(const litryn_publishing *graph, size_t sequenc
              * lies wholly before or after the page. A generated number or marker has no source
              * position. */
             const litryn_text_paragraph *record = &text.paragraphs[paragraph];
-            const size_t from = d.lines[paint].logical_start;
+            const size_t from = litryn_text_display_read_logical_start(&d_read, paint);
             size_t start = SIZE_MAX;
             for (size_t m = 0; m < record->mapping_count && start == SIZE_MAX; ++m)
             {
@@ -142,7 +143,9 @@ static litryn_result flow_anchors(const litryn_publishing *graph, size_t sequenc
                 continue;
             }
             const unsigned occurrence =
-                d.line_frames ? frame_occurrence(&view, d.line_frames[paint], sequence) : 0;
+                d.framed ? frame_occurrence(&view, litryn_text_display_read_frame(&d_read, paint),
+                                            sequence)
+                         : 0;
             if (start < view.pages[at].anchor && occurrence)
             {
                 placed = occurrence;
@@ -245,6 +248,7 @@ static litryn_result flow_marks(const litryn_publishing_view *view, size_t seque
 {
     litryn_text_display_view d;
     TRY(litryn_text_display_get(display, &d));
+    litryn_text_display_reader d_read = litryn_text_display_read(&d);
     const unsigned occurrences = view->sequences[sequence].occurrences;
     /* Per occurrence: bit 0 a line, bit 1 opened, bit 2 blank. Per paragraph: its first line
      * seen. Sized to them (DEVELOPMENT "No artificial limits"). */
@@ -256,15 +260,17 @@ static litryn_result flow_marks(const litryn_publishing_view *view, size_t seque
     unsigned char *seen = flags + occurrences + 1;
     for (size_t i = 0; i < d.line_count; ++i)
     {
-        const size_t paint = d.source_lines ? d.source_lines[i] : i;
+        const size_t paint = litryn_text_display_source_line(&d, i);
         const unsigned at =
-            d.line_frames ? frame_occurrence(view, d.line_frames[paint], sequence) : 0;
+            d.framed
+                ? frame_occurrence(view, litryn_text_display_read_frame(&d_read, paint), sequence)
+                : 0;
         if (!at || at > occurrences)
         {
             continue;
         }
         flags[at] |= 1u;
-        const size_t paragraph = d.lines[paint].paragraph;
+        const size_t paragraph = litryn_text_display_read_paragraph(&d_read, paint);
         if (paragraph < break_count && !seen[paragraph])
         {
             seen[paragraph] = 1;
@@ -278,14 +284,15 @@ static litryn_result flow_marks(const litryn_publishing_view *view, size_t seque
     }
     for (size_t i = 0; i < d.line_count; ++i)
     {
-        const size_t paint = d.source_lines ? d.source_lines[i] : i;
-        const size_t paragraph = d.lines[paint].paragraph;
+        const size_t paint = litryn_text_display_source_line(&d, i);
+        const size_t paragraph = litryn_text_display_read_paragraph(&d_read, paint);
         if (paragraph >= break_count || seen[paragraph] != 2)
         {
             continue;
         }
         seen[paragraph] = 1;
-        const unsigned at = frame_occurrence(view, d.line_frames[paint], sequence);
+        const unsigned at =
+            frame_occurrence(view, litryn_text_display_read_frame(&d_read, paint), sequence);
         if (!(flags[at - 1] & 1u))
         {
             flags[at - 1] |= 4u;

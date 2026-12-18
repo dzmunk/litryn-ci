@@ -83,6 +83,9 @@ struct litryn_publishing
         owners, nodes, layers, shapes, path_segments, placements, placement_overrides, values,
         value_uses, value_bindings, warnings, fonts, inputs, use_arguments, input_strings, strings,
         occurrence_pages, identity, spots, element_paragraphs, outline_spans;
+    /* The items of each root child's text (litryn_publishing_text_chunks), in root child order:
+     * what the walks over the text read of each item (PUBLISHING "The graph's text chunks"). */
+    litryn_vector text_chunks;
     /* What was left out to build the rest (litryn_publishing_problem), in the order found, and
      * per authored node whether it is left out (`left_out_count` bytes, NULL for none). */
     litryn_vector problems;
@@ -400,6 +403,13 @@ typedef struct collector
     bool use_in_text;
     /* What Lua in text made, drawn after what source wrote (generated_pictures); NULL for none. */
     const litryn_publishing_pictures *pictures;
+    /* What the text chunks are derived from (litryn_publishing_build_values); NULL: made whole. */
+    const litryn_publishing_derivation *derive;
+    /* The nodes the walks of every node read (litryn_publish_graph_node), ascending, when
+     * `nodes_listed`: those outside the texts' items and those the items' chunks list. Without it
+     * (a node left out, which the walks read as not written) every node is walked. */
+    litryn_vector graph_nodes;
+    bool nodes_listed;
 
     struct id_index
     {
@@ -1587,6 +1597,64 @@ static inline litryn_result node(collector *c, litryn_authored_handle h,
 {
     TRY(litryn_flow_charge(&c->budget, LITRYN_FLOW_LIMIT_VISITS, 1));
     return litryn_authored_result_node(c->authored, h, out);
+}
+
+/* A text chunk's counts (PUBLISHING "The graph's text chunks"): the nodes of its item the walks
+ * of every node read (litryn_publish_graph_node; its own node among them when this counts one
+ * more than its further identities), the nodes a reading of its text reads (invocations, empty
+ * inline formats, or one for an item so deep a reading stops in it), and its `\page` and
+ * `\spread` calls. */
+#define LITRYN_PUBLISH_TEXT_NODES 0u
+#define LITRYN_PUBLISH_TEXT_READ 1u
+#define LITRYN_PUBLISH_TEXT_PAGES 2u
+
+/* Each root child's text chunks, derived from c->derive where it can be, made whole otherwise;
+ * and, with nothing left out, the nodes the walks of every node read (c->graph_nodes). */
+litryn_result litryn_publish_text_chunks(collector *c);
+/* Lets go of a graph's text chunks (litryn_publishing.text_chunks). */
+void litryn_publish_text_chunks_destroy(litryn_vector *chunks);
+/* The text chunks of the text `body`, or NULL where it is no root child's. */
+const litryn_publishing_text_chunks *litryn_publish_text_chunks_of(const collector *c,
+                                                                   litryn_authored_handle body);
+/* Item `index` of a text's chunks counting something in `space`, from the chunk after `*at` on
+ * (start with *at SIZE_MAX); false past the last. Logarithmic in the items. */
+litryn_result litryn_publish_text_next(const litryn_publishing_text_chunks *t, size_t space,
+                                       size_t *at, bool *found);
+
+/* Walks every node a walk of every node reads, in handle order: c->graph_nodes when listed, else
+ * every handle. */
+typedef struct graph_node_walk
+{
+    size_t at, count;
+} graph_node_walk;
+
+static inline graph_node_walk graph_nodes_begin(const collector *c)
+{
+    return (graph_node_walk){.count = c->nodes_listed
+                                          ? c->graph_nodes.length
+                                          : litryn_authored_result_node_count(c->authored)};
+}
+
+static inline bool graph_nodes_next(const collector *c, graph_node_walk *w,
+                                    litryn_authored_handle *out)
+{
+    if (w->at >= w->count)
+    {
+        return false;
+    }
+    *out = c->nodes_listed ? ((const litryn_authored_handle *)c->graph_nodes.data)[w->at]
+                           : (litryn_authored_handle){(litryn_u32)w->at};
+    ++w->at;
+    return true;
+}
+
+/* Whether a walk of every node reads node `n`: a call, a symbol, a record or Lua, or a node in
+ * error or with issues. Every other node each such walk passes by. */
+static inline bool litryn_publish_graph_node(const litryn_authored_node_info *n)
+{
+    return n->kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION || n->kind == LITRYN_AUTHORED_SYMBOL ||
+           n->kind == LITRYN_AUTHORED_RECORD || n->kind == LITRYN_AUTHORED_LUA || n->flags ||
+           n->issue_count;
 }
 
 /* A refusal is always its problem's (protocol/problems.txt): every call names the code, at the

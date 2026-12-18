@@ -300,15 +300,13 @@ static bool native_scene_checks(const char *html_path, const char *proof_path)
         component_base += old[story].component_count;
     }
     /* Real overlapping native cells remain mixed, not authority inferred from z. */
-    const litryn_native_edit_cell overlap_value = test_cell(children[0].interaction.geometry, 1);
-    const litryn_native_edit_cell *overlap = &overlap_value;
+    const litryn_native_edit_cell overlap = test_cell(children[0].interaction.geometry, 1);
     size_t scratch[32], components[32];
     litryn_inspection_hit hit;
-    CHECK(litryn_native_inspection_hit(view.inspection, view.identity, 0,
-                                       overlap->left + (overlap->right - overlap->left) / 4,
-                                       overlap->top + (overlap->bottom - overlap->top) / 2,
-                                       (litryn_inspection_scratch){scratch, 32}, components, 32,
-                                       &hit) == LITRYN_OK &&
+    CHECK(litryn_native_inspection_hit(
+              view.inspection, view.identity, 0, overlap.left + (overlap.right - overlap.left) / 4,
+              overlap.top + (overlap.bottom - overlap.top) / 2,
+              (litryn_inspection_scratch){scratch, 32}, components, 32, &hit) == LITRYN_OK &&
           hit.edit_state == LITRYN_INSPECTION_EDIT_MIXED);
     bool generated = false, repeated = false;
     for (size_t i = 0; i < combined.region_count; ++i)
@@ -335,36 +333,34 @@ static bool native_scene_checks(const char *html_path, const char *proof_path)
             origin_base += old[i].component_count;
         }
         CHECK(view.lines[line].first_cluster == cluster_at);
-        const litryn_glyph_geometry_line *physical = &display.lines[ref.local];
+        const litryn_glyph_geometry_line physical =
+            litryn_text_display_line_at(&display, ref.local);
         while (region_cursor[ref.story] < old[ref.story].region_count &&
                test_region(children[ref.story].inspection, region_cursor[ref.story]).line ==
                    ref.local)
         {
-            const litryn_inspection_region a_value =
+            const litryn_inspection_region a =
                 test_region(children[ref.story].inspection, region_cursor[ref.story]++);
-            const litryn_inspection_region *a = &a_value;
-            const litryn_inspection_region b_value = test_region(view.inspection, region_at++);
-            const litryn_inspection_region *b = &b_value;
-            CHECK(a->left == b->left && a->top == b->top && a->right == b->right &&
-                  a->bottom == b->bottom && a->page == b->page && b->line == line &&
-                  a->kind == b->kind && a->ordinary == b->ordinary &&
-                  a->layout_generated == b->layout_generated &&
-                  a->direct_source == b->direct_source && a->edit_state == b->edit_state &&
-                  a->contributor_count == b->contributor_count);
-            CHECK(b->cluster == (a->cluster == SIZE_MAX
-                                     ? SIZE_MAX
-                                     : cluster_at + a->cluster - physical->first_cluster));
-            CHECK(b->edit_target == (a->edit_state == LITRYN_INSPECTION_EDIT_TARGET
-                                         ? target_base + a->edit_target
-                                         : 0));
-            for (size_t k = 0; k < a->contributor_count; ++k)
+            const litryn_inspection_region b = test_region(view.inspection, region_at++);
+            CHECK(a.left == b.left && a.top == b.top && a.right == b.right &&
+                  a.bottom == b.bottom && a.page == b.page && b.line == line && a.kind == b.kind &&
+                  a.ordinary == b.ordinary && a.layout_generated == b.layout_generated &&
+                  a.direct_source == b.direct_source && a.edit_state == b.edit_state &&
+                  a.contributor_count == b.contributor_count);
+            CHECK(b.cluster == (a.cluster == SIZE_MAX
+                                    ? SIZE_MAX
+                                    : cluster_at + a.cluster - physical.first_cluster));
+            CHECK(
+                b.edit_target ==
+                (a.edit_state == LITRYN_INSPECTION_EDIT_TARGET ? target_base + a.edit_target : 0));
+            for (size_t k = 0; k < a.contributor_count; ++k)
             {
-                CHECK(test_contributor(view.inspection, b->first_contributor + k) ==
+                CHECK(test_contributor(view.inspection, b.first_contributor + k) ==
                       origin_base + test_contributor(children[ref.story].inspection,
-                                                     a->first_contributor + k));
+                                                     a.first_contributor + k));
             }
         }
-        cluster_at += physical->cluster_count;
+        cluster_at += physical.cluster_count;
     }
     CHECK(region_at == combined.region_count && cluster_at == combined.clusters);
     litryn_vector packet;

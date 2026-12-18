@@ -490,16 +490,20 @@ static bool sections_paint_allocation_failures(void)
     return true;
 }
 
-/* Whether a current output's piece has its retained bytes released. */
+/* Whether a unit of the current sections has its bytes released. */
 static bool output_released(litryn_editor_session *session)
 {
     litryn_live_snapshot snap;
     CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK);
-    for (size_t k = 0; k < snap.piece_count; ++k)
+    for (size_t j = 0; j < snap.segment_count; ++j)
     {
-        if (!snap.pieces[k].bytes && snap.pieces[k].length)
+        const litryn_section_segment *s = snap.segments[j];
+        for (size_t k = 0; k < s->count; ++k)
         {
-            return true;
+            if (s->entries[k].unit && s->entries[k].length && !litryn_section_entry_bytes(s, k))
+            {
+                return true;
+            }
         }
     }
     return false;
@@ -515,66 +519,30 @@ static bool output_whole(litryn_editor_session *session, litryn_vector *out)
     return true;
 }
 
-/* The current output whole as a response writes it: each piece without bytes given them as it is
+typedef struct stream_fill
+{
+    litryn_editor_session *session;
+    size_t made;
+} stream_fill;
+
+static bool stream_made(const void *user, const litryn_section_unit *unit)
+{
+    stream_fill *f = (stream_fill *)(uintptr_t)user;
+    ++f->made;
+    return litryn_editor_session_unit_bytes(f->session, unit) == LITRYN_OK && unit->bytes;
+}
+
+/* The current output whole as a response writes it: each unit without bytes given them as it is
  * reached, a window of pages at a time, the window before let go; at most one window's are held. */
 static bool output_streamed(litryn_editor_session *session, litryn_vector *out)
 {
     litryn_live_snapshot snap;
-    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK);
-    CHECK(litryn_vector_init(out, litryn_allocator_system(), 1, 1) == LITRYN_OK);
-    size_t buffer = 0, logical = 0, made = 0;
-    for (size_t k = 0; k <= snap.piece_count; ++k)
-    {
-        const size_t end = k < snap.piece_count ? snap.pieces[k].at : snap.sections_length;
-        CHECK(end >= logical && buffer + (end - logical) <= snap.html_length);
-        CHECK(litryn_vector_append(out, snap.html + buffer, end - logical) == LITRYN_OK);
-        buffer += end - logical;
-        logical = end;
-        if (k == snap.piece_count)
-        {
-            break;
-        }
-        const litryn_live_piece *piece = &snap.pieces[k];
-        if (!piece->bytes && piece->length)
-        {
-            if (!made)
-            {
-                /* A response with one literal, the rest references. Check the
-                 * request before letting go any previous window. */
-                unsigned char *wanted = NULL;
-                const litryn_allocator a = litryn_allocator_system();
-                CHECK(litryn_allocate(a, snap.piece_count, 1, (void **)&wanted) == LITRYN_OK);
-                memset(wanted, 0, snap.piece_count);
-                CHECK(litryn_editor_session_piece_bytes(session, k, wanted, snap.piece_count) ==
-                          LITRYN_ERROR_INVALID_ARGUMENT &&
-                      !piece->bytes);
-                wanted[k] = 1;
-                CHECK(litryn_editor_session_piece_bytes(session, k, wanted, snap.piece_count - 1) ==
-                          LITRYN_ERROR_INVALID_ARGUMENT &&
-                      !piece->bytes);
-                CHECK(litryn_editor_session_piece_bytes(session, k, wanted, snap.piece_count) ==
-                          LITRYN_OK &&
-                      piece->bytes);
-                litryn_deallocate(a, wanted, snap.piece_count, 1);
-            }
-            else
-            {
-                CHECK(litryn_editor_session_piece_bytes(session, k, NULL, 0) == LITRYN_OK &&
-                      piece->bytes);
-            }
-            ++made;
-        }
-        CHECK(!piece->base64 &&
-              litryn_vector_append(out, piece->bytes, piece->length) == LITRYN_OK);
-        logical += piece->length;
-    }
+    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.segment_count);
+    stream_fill fill = {session, 0};
+    CHECK(sections_join(snap.html, snap.segments, snap.segment_count, snap.sections_length,
+                        stream_made, &fill, out));
     /* Earlier windows' bytes were let go as later ones were made. */
-    size_t released = 0;
-    for (size_t k = 0; k < snap.piece_count; ++k)
-    {
-        released += !snap.pieces[k].bytes && snap.pieces[k].length;
-    }
-    CHECK(out->length == snap.sections_length && made && (made == 1 || released));
+    CHECK(fill.made && (fill.made == 1 || output_released(session)));
     return true;
 }
 

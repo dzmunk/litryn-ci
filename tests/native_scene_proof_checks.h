@@ -3182,10 +3182,10 @@ static bool native_proof_paragraphs(litryn_font_opentype *fonts, const char *pro
     litryn_layout_unit left = INT64_MAX, right = INT64_MIN;
     for (size_t i = 0; i < 2; ++i)
     {
-        const litryn_glyph_geometry_line *l = &lines.lines[i];
-        left = l->inline_origin < left ? l->inline_origin : left;
-        right = l->inline_origin + l->logical_inline_advance > right
-                    ? l->inline_origin + l->logical_inline_advance
+        const litryn_glyph_geometry_line l = litryn_text_display_line_at(&lines, i);
+        left = l.inline_origin < left ? l.inline_origin : left;
+        right = l.inline_origin + l.logical_inline_advance > right
+                    ? l.inline_origin + l.logical_inline_advance
                     : right;
     }
     /* 2pt and 3pt, each rounded once to the nearest unit as a length is. */

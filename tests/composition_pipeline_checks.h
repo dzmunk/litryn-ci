@@ -97,7 +97,7 @@ static bool story_answers(void)
     litryn_forward_targets first;
     CHECK(litryn_visual_targets_create(system, semantic.view, f.source, f.syntax, f.authored,
                                        limits, admission, &first) == LITRYN_OK);
-    CHECK(first.targets.length && first_answers.count && !first.answers_kept);
+    CHECK(litryn_forward_target_count(&first) && first_answers.count && !first.answers_kept);
     /* Kept: the same targets, no query. */
     litryn_visual_answers second_answers = {0};
     admission.previous = &first_answers;
@@ -105,11 +105,24 @@ static bool story_answers(void)
     litryn_forward_targets second;
     CHECK(litryn_visual_targets_create(system, semantic.view, f.source, f.syntax, f.authored,
                                        limits, admission, &second) == LITRYN_OK);
-    CHECK(second.answers_kept == first_answers.count &&
-          second.targets.length == first.targets.length &&
-          !memcmp(second.targets.data, first.targets.data,
-                  first.targets.length * sizeof(litryn_forward_target)) &&
-          second.planner_records == 0);
+    bool same = litryn_forward_target_count(&second) == litryn_forward_target_count(&first);
+    for (size_t i = 0; same && i < litryn_forward_target_count(&first); ++i)
+    {
+        const litryn_forward_target a = litryn_forward_target_at(&second, NULL, i);
+        const litryn_forward_target b = litryn_forward_target_at(&first, NULL, i);
+        same = a.authority == b.authority && a.occurrence == b.occurrence &&
+               a.logical_start == b.logical_start && a.logical_length == b.logical_length &&
+               litryn_authored_handle_equal(a.owner, b.owner) && a.kind == b.kind &&
+               a.paragraph == b.paragraph && a.gap_position == b.gap_position &&
+               a.marker_origin.source_entry == b.marker_origin.source_entry &&
+               a.marker_origin.start == b.marker_origin.start &&
+               a.marker_origin.length == b.marker_origin.length &&
+               a.marker_origin.role == b.marker_origin.role &&
+               a.marker_origin.occurrence == b.marker_origin.occurrence &&
+               litryn_authored_handle_equal(a.scope, b.scope) && a.scoped == b.scoped &&
+               a.token == b.token;
+    }
+    CHECK(second.answers_kept == first_answers.count && same && second.planner_records == 0);
     /* Another lineage is not consulted. */
     litryn_visual_answers other_answers = {0};
     admission.lineage = 2;
@@ -135,7 +148,7 @@ static bool story_answers(void)
     litryn_forward_targets tampered;
     CHECK(litryn_visual_targets_create(system, semantic.view, f.source, f.syntax, f.authored,
                                        limits, admission, &tampered) == LITRYN_OK &&
-          tampered.targets.length + 1 == first.targets.length);
+          litryn_forward_target_count(&tampered) + 1 == litryn_forward_target_count(&first));
     litryn_forward_targets_destroy(&tampered);
     litryn_visual_answers_destroy(&tampered_answers);
     litryn_visual_answers verified_answers = {0};
@@ -182,7 +195,7 @@ static bool story_source_authority(fixture *f, const litryn_publishing *graph,
     CHECK(litryn_visual_targets_create(test_allocator_make(&memory), semantic.view, f->source,
                                        f->syntax, f->authored, limits, admission,
                                        &targets) == LITRYN_OK);
-    CHECK(targets.targets.length &&
+    CHECK(litryn_forward_target_count(&targets) &&
           litryn_authored_handle_equal(targets.story_content, view.story_content));
     const size_t attempts = memory.attempts;
     const size_t retained = memory.live_count;
@@ -214,7 +227,7 @@ static bool story_source_authority(fixture *f, const litryn_publishing *graph,
         if (litryn_evaluated_mapping_at(&view, &(size_t){0}, i).component != SIZE_MAX &&
             litryn_evaluated_mapping_at(&view, &(size_t){0}, i).forward == SIZE_MAX)
         {
-            CHECK(((const size_t *)targets.mappings.data)[i] == SIZE_MAX);
+            CHECK(litryn_forward_mapping_target(&targets, NULL, i) == SIZE_MAX);
             ++generated;
         }
     CHECK(generated && view.forward_count == 1);
@@ -248,7 +261,8 @@ static bool story_source_authority(fixture *f, const litryn_publishing *graph,
     CHECK(forwards == 1);
     litryn_publishing_report_destroy(&other_graph);
     litryn_authored_result_destroy(other);
-    const litryn_forward_target *target = targets.targets.data;
+    const litryn_forward_target first_target = litryn_forward_target_at(&targets, NULL, 0);
+    const litryn_forward_target *target = &first_target;
     CHECK(target->kind == LITRYN_FORWARD_TARGET_TEXT);
     CHECK(((const litryn_visual_authority *)targets.authorities.data)[target->authority].kind ==
           LITRYN_VISUAL_DIRECT_STORY);
@@ -329,7 +343,7 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
     litryn_render_frame *frame;
     CHECK(litryn_render_frame_create(
               a, display, semantic.view,
-              litryn_content_realization_items(litryn_document_realization(document)),
+              litryn_content_realization_items(litryn_document_realization(document)), true,
               &frame) == LITRYN_OK);
     litryn_forward_targets targets;
     CHECK(litryn_visual_targets_create(a, semantic.view, f->source, f->syntax, f->authored,
@@ -479,17 +493,17 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
     size_t current_stops = 0;
     for (size_t i = 0; i < edit.count; ++i)
     {
-        const litryn_native_edit_cell cell_value = test_cell(capture.geometry, i);
-        const litryn_native_edit_cell *cell = &cell_value;
-        CHECK(litryn_line_box_equal(edit.line_boxes[cell->line], paint.line_boxes[cell->line]));
-        CHECK(cell->top >= edit.line_boxes[cell->line].top &&
-              cell->bottom <= edit.line_boxes[cell->line].bottom);
-        if (cell->suppressed)
+        const litryn_native_edit_cell cell = test_cell(capture.geometry, i);
+        CHECK(litryn_line_box_equal(edit.line_boxes[cell.line],
+                                    litryn_text_display_line_box(&paint, cell.line)));
+        CHECK(cell.top >= edit.line_boxes[cell.line].top &&
+              cell.bottom <= edit.line_boxes[cell.line].bottom);
+        if (cell.suppressed)
             continue;
         litryn_native_edit_stop stop;
         CHECK(litryn_native_edit_stop_get(capture.geometry, edit.identity, 2 * i, &stop) ==
                   LITRYN_OK &&
-              stop.logical >= cell->start && stop.logical <= cell->start + cell->length);
+              stop.logical >= cell.start && stop.logical <= cell.start + cell.length);
         CHECK(test_stop_source(&capture, 2 * i).position <= litryn_source_length(f->source));
         ++current_stops;
     }
@@ -505,12 +519,11 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
         const size_t start = (size_t)(body - original) + strlen("\\story(s,through:[first,last]){");
         for (size_t i = 0; i < edit.count; ++i)
         {
-            const litryn_native_edit_cell cell_value = test_cell(capture.geometry, i);
-            const litryn_native_edit_cell *cell = &cell_value;
-            if (cell->suppressed)
+            const litryn_native_edit_cell cell = test_cell(capture.geometry, i);
+            if (cell.suppressed)
                 continue;
-            CHECK(cell->start == 0 || cell->start == 2);
-            const size_t expected = start + (cell->start == 0 ? 0u : 11u);
+            CHECK(cell.start == 0 || cell.start == 2);
+            const size_t expected = start + (cell.start == 0 ? 0u : 11u);
             CHECK(test_stop_source(&capture, 2 * i).position == expected &&
                   test_stop_source(&capture, 2 * i + 1).position == expected + 1);
         }
@@ -715,17 +728,21 @@ static bool story_presentation(const fixture *f, const litryn_publishing *graph,
           paint.line_count == (story == 1 || story == 3 ? 1u : 2u));
     if (story == 1)
     {
-        CHECK(paint.lines[0].page == 1 && paint.lines[0].block_start == 3 * LITRYN_LAYOUT_ONE_INCH);
+        CHECK(litryn_text_display_line_page(&paint, 0) == 1 &&
+              litryn_text_display_line_placed(&paint, 0)->block_start ==
+                  3 * LITRYN_LAYOUT_ONE_INCH);
     }
     else if (story == 3)
     {
-        CHECK(paint.lines[0].page == 0 &&
+        CHECK(litryn_text_display_line_page(&paint, 0) == 0 &&
               presentation_contains(&result.html, "\"relocation\":[0,0]"));
     }
     else
     {
-        CHECK(paint.source_lines[0] == 1 && paint.source_lines[1] == 0 &&
-              paint.lines[0].page == 0 && paint.lines[1].page == 1);
+        CHECK(litryn_text_display_source_line(&paint, 0) == 1 &&
+              litryn_text_display_source_line(&paint, 1) == 0 &&
+              litryn_text_display_line_page(&paint, 0) == 0 &&
+              litryn_text_display_line_page(&paint, 1) == 1);
     }
     litryn_native_edit_view edit;
     CHECK(litryn_native_edit_get(result.interaction.geometry, &edit) == LITRYN_OK && edit.framed &&
@@ -740,7 +757,8 @@ static bool story_presentation(const fixture *f, const litryn_publishing *graph,
         litryn_native_edit_stop stop;
         CHECK(litryn_native_edit_stop_get(result.interaction.geometry, edit.identity, 2 * i,
                                           &stop) == LITRYN_OK);
-        CHECK(stop.line < paint.line_count && stop.page == paint.lines[stop.line].page &&
+        CHECK(stop.line < paint.line_count &&
+              stop.page == litryn_text_display_line_page(&paint, stop.line) &&
               test_stop_source(&result.interaction, 2 * i).position <=
                   litryn_source_length(f->source));
         ++usable;
@@ -793,7 +811,7 @@ static bool story_presentation(const fixture *f, const litryn_publishing *graph,
     CHECK(litryn_native_presentation_create(allocator, document, f->source, NULL, NULL, 71, &policy,
                                             limits, 16000000, NULL, &control,
                                             &report) == LITRYN_OK &&
-          !control.interaction.geometry && !control.edits.targets.length);
+          !control.interaction.geometry && !litryn_forward_target_count(&control.edits));
     litryn_native_presentation_destroy(&control);
     policy.direct_story = true;
     if (story == 1)
@@ -898,22 +916,22 @@ static bool frame_box_insets(void)
     litryn_layout_unit plain_first[3] = {0}, boxed_first[3] = {0}, boxed_last_end[3] = {0};
     for (size_t i = 0; i < pv.line_count; ++i)
     {
-        const litryn_glyph_geometry_line *l = &pv.lines[i];
-        CHECK(l->paragraph < 3 && l->inline_origin == inch);
-        if (!plain_lines[l->paragraph]++)
-            plain_first[l->paragraph] = l->block_start;
+        const litryn_glyph_geometry_line l = litryn_text_display_line_at(&pv, i);
+        CHECK(l.paragraph < 3 && l.inline_origin == inch);
+        if (!plain_lines[l.paragraph]++)
+            plain_first[l.paragraph] = l.block_start;
     }
     for (size_t i = 0; i < bv.line_count; ++i)
     {
-        const litryn_glyph_geometry_line *l = &bv.lines[i];
-        CHECK(l->paragraph < 3);
+        const litryn_glyph_geometry_line l = litryn_text_display_line_at(&bv, i);
+        CHECK(l.paragraph < 3);
         /* The boxed paragraph's lines start half an inch in and end within its narrowed measure;
          * the others keep the column. */
-        CHECK(l->inline_origin == (l->paragraph == 1 ? inch + inch / 2 : inch));
-        CHECK(l->paragraph != 1 || l->logical_inline_advance <= 3 * inch - indents[1]);
-        if (!boxed_lines[l->paragraph]++)
-            boxed_first[l->paragraph] = l->block_start;
-        boxed_last_end[l->paragraph] = l->block_end;
+        CHECK(l.inline_origin == (l.paragraph == 1 ? inch + inch / 2 : inch));
+        CHECK(l.paragraph != 1 || l.logical_inline_advance <= 3 * inch - indents[1]);
+        if (!boxed_lines[l.paragraph]++)
+            boxed_first[l.paragraph] = l.block_start;
+        boxed_last_end[l.paragraph] = l.block_end;
     }
     /* Narrower, it takes more lines; the first paragraph is untouched; it starts six points
      * lower than the plain layout's and the next paragraph six points after its last line. */
@@ -932,8 +950,10 @@ static bool frame_box_insets(void)
     CHECK(litryn_text_display_get(swapped.display, &sv) == LITRYN_OK &&
           sv.line_count == bv.line_count);
     for (size_t i = 0; i < sv.line_count; ++i)
-        CHECK(sv.lines[i].inline_origin == (sv.lines[i].paragraph == 1 ? inch + inch / 4 : inch) &&
-              sv.lines[i].block_start == bv.lines[i].block_start);
+        CHECK(litryn_text_display_line_placed(&sv, i)->inline_origin ==
+                  (litryn_text_display_line_paragraph(&sv, i) == 1 ? inch + inch / 4 : inch) &&
+              litryn_text_display_line_placed(&sv, i)->block_start ==
+                  litryn_text_display_line_placed(&bv, i)->block_start);
     /* Plan reuse: what a store keeps equals a cold layout; equal insets hit, a changed or swapped
      * inset misses only its paragraph. */
     litryn_paragraph_reuse *reuse;
@@ -966,8 +986,9 @@ static bool frame_box_insets(void)
     litryn_text_display_view rv;
     CHECK(litryn_text_display_get(r.display, &rv) == LITRYN_OK);
     for (size_t i = 0; i < rv.line_count; ++i)
-        CHECK(rv.lines[i].block_start ==
-              bv.lines[i].block_start + (rv.lines[i].paragraph ? 3 * point : 0));
+        CHECK(litryn_text_display_line_placed(&rv, i)->block_start ==
+              litryn_text_display_line_placed(&bv, i)->block_start +
+                  (litryn_text_display_line_paragraph(&rv, i) ? 3 * point : 0));
     litryn_text_display_destroy(r.display);
     litryn_paragraph_reuse_destroy(reuse);
     /* Insets need indents to hold them. */
@@ -1059,11 +1080,11 @@ static bool indent_layout(const char *body, const litryn_layout_unit indents[3],
     size_t last = SIZE_MAX, ordinal = 0;
     for (size_t i = 0; i < view.line_count; ++i)
     {
-        const litryn_glyph_geometry_line *l = &view.lines[i];
-        ordinal = l->paragraph == last ? ordinal + 1 : 0;
-        last = l->paragraph;
-        out[i] = (indent_line){l->paragraph, ordinal, l->inline_origin, l->logical_inline_advance,
-                               l->block_start};
+        const litryn_glyph_geometry_line l = litryn_text_display_line_at(&view, i);
+        ordinal = l.paragraph == last ? ordinal + 1 : 0;
+        last = l.paragraph;
+        out[i] = (indent_line){l.paragraph, ordinal, l.inline_origin, l.logical_inline_advance,
+                               l.block_start};
     }
     *count = view.line_count;
     *hits = report.reuse_hits;
@@ -1261,7 +1282,10 @@ static bool frame_lines(const char *settings, const char *width, const char *bod
         }
         line = c.geometry.line;
         CHECK(c.text_length < capacity - at);
-        memcpy(text + at, view.display + c.text_start, c.text_length);
+        size_t held = 0;
+        const unsigned char *bytes = litryn_text_display_text(&view, c.text_start, &held);
+        CHECK(held >= c.text_length);
+        memcpy(text + at, bytes, c.text_length);
         at += c.text_length;
     }
     CHECK(at < capacity);
@@ -1337,7 +1361,7 @@ static bool path_layout(const char *along, const char *options, const char *body
     *out = (path_set){.glyphs = view.draw_count, .lines = view.line_count};
     for (size_t i = 0; i < view.line_count; ++i)
     {
-        out->along |= view.lines[i].turned;
+        out->along |= litryn_text_display_line_placed(&view, i)->turned;
     }
     for (size_t i = 0; i < view.draw_count; ++i)
     {
@@ -1807,7 +1831,7 @@ static bool tab_glyphs(const char *stops, const char *body, litryn_layout_unit *
     litryn_text_display_view view;
     CHECK(litryn_text_display_get(report.display, &view) == LITRYN_OK && view.line_count == 1 &&
           view.draw_count <= capacity);
-    const litryn_layout_unit start = view.lines[0].inline_origin;
+    const litryn_layout_unit start = litryn_text_display_line_placed(&view, 0)->inline_origin;
     for (size_t i = 0; i < view.draw_count; ++i)
     {
         const litryn_text_draw d = litryn_text_display_draw_at(&view, i);
@@ -2247,9 +2271,9 @@ static bool cap_layout_with(const char *styles, const char *frame, const char *b
           view.draw_count <= 512);
     for (size_t i = 0; i < view.line_count; ++i)
     {
-        const litryn_glyph_geometry_line *l = &view.lines[i];
-        out->lines[i] = (cap_line){l->paragraph,   l->inline_origin, l->logical_inline_advance,
-                                   l->block_start, l->baseline,      l->block_end};
+        const litryn_glyph_geometry_line l = litryn_text_display_line_at(&view, i);
+        out->lines[i] = (cap_line){l.paragraph,   l.inline_origin, l.logical_inline_advance,
+                                   l.block_start, l.baseline,      l.block_end};
     }
     for (size_t i = 0; i < view.draw_count; ++i)
     {
@@ -2861,15 +2885,15 @@ static bool styled_layout(const char *styles, const char *frames, const char *th
               view.line_count <= 48 && view.draw_count <= 1024);
         for (size_t i = 0; i < view.line_count; ++i)
         {
-            const litryn_glyph_geometry_line *l = &view.lines[i];
+            const litryn_glyph_geometry_line l = litryn_text_display_line_at(&view, i);
             out->lines[i] =
-                (styled_line){l->paragraph,
-                              l->logical_start,
-                              l->logical_length,
-                              l->inline_origin,
-                              l->logical_inline_advance,
-                              l->block_start,
-                              l->block_end,
+                (styled_line){l.paragraph,
+                              l.logical_start,
+                              l.logical_length,
+                              l.inline_origin,
+                              l.logical_inline_advance,
+                              l.block_start,
+                              l.block_end,
                               i < report.line_usage_count ? report.line_usage[i].flags : 0};
         }
         for (size_t i = 0; i < view.draw_count; ++i)
@@ -3630,13 +3654,16 @@ static bool frame_composition_pipeline(void)
     litryn_text_display_view view;
     CHECK(litryn_text_display_get(report.display, &view) == LITRYN_OK && view.framed &&
           view.overset && view.page_count == 2 && view.line_count == 2 && view.draw_count == 2 &&
-          view.source_lines[0] == 1 && view.source_lines[1] == 0);
-    CHECK(view.lines[0].composition_line == 1 && view.lines[0].page == 0 &&
-          view.lines[0].inline_origin == 2 * LITRYN_LAYOUT_ONE_INCH &&
-          view.lines[0].block_start == 2 * LITRYN_LAYOUT_ONE_INCH &&
-          view.lines[1].composition_line == 0 && view.lines[1].page == 1 &&
-          view.lines[1].inline_origin == LITRYN_LAYOUT_ONE_INCH &&
-          view.lines[1].block_start == LITRYN_LAYOUT_ONE_INCH);
+          litryn_text_display_source_line(&view, 0) == 1 &&
+          litryn_text_display_source_line(&view, 1) == 0);
+    CHECK(litryn_text_display_line_composition_line(&view, 0) == 1 &&
+          litryn_text_display_line_page(&view, 0) == 0 &&
+          litryn_text_display_line_placed(&view, 0)->inline_origin == 2 * LITRYN_LAYOUT_ONE_INCH &&
+          litryn_text_display_line_placed(&view, 0)->block_start == 2 * LITRYN_LAYOUT_ONE_INCH &&
+          litryn_text_display_line_composition_line(&view, 1) == 0 &&
+          litryn_text_display_line_page(&view, 1) == 1 &&
+          litryn_text_display_line_placed(&view, 1)->inline_origin == LITRYN_LAYOUT_ONE_INCH &&
+          litryn_text_display_line_placed(&view, 1)->block_start == LITRYN_LAYOUT_ONE_INCH);
     CHECK(report.line_usage[0].body == 3 * LITRYN_LAYOUT_ONE_INCH &&
           report.line_usage[1].body == 2 * LITRYN_LAYOUT_ONE_INCH &&
           view.page_boxes[0].paper_height == 8 * LITRYN_LAYOUT_ONE_INCH &&
@@ -3661,10 +3688,12 @@ static bool frame_composition_pipeline(void)
               moved.display && moved.overset && moved.placed_lines == 2);
         litryn_text_display_view mv;
         CHECK(litryn_text_display_get(moved.display, &mv) == LITRYN_OK && mv.line_count == 2 &&
-              mv.lines[0].page == 0 && mv.lines[0].composition_line == 1 &&
-              mv.lines[0].block_start == 2 * LITRYN_LAYOUT_ONE_INCH && mv.lines[1].page == 1 &&
-              mv.lines[1].composition_line == 0 &&
-              mv.lines[1].block_start == LITRYN_LAYOUT_ONE_INCH);
+              litryn_text_display_line_page(&mv, 0) == 0 &&
+              litryn_text_display_line_composition_line(&mv, 0) == 1 &&
+              litryn_text_display_line_placed(&mv, 0)->block_start == 2 * LITRYN_LAYOUT_ONE_INCH &&
+              litryn_text_display_line_page(&mv, 1) == 1 &&
+              litryn_text_display_line_composition_line(&mv, 1) == 0 &&
+              litryn_text_display_line_placed(&mv, 1)->block_start == LITRYN_LAYOUT_ONE_INCH);
         CHECK(frame_reuse_paint(&q, moved.display));
         if (transition == 3)
         {
@@ -3708,8 +3737,9 @@ static bool frame_composition_pipeline(void)
               kept.display && kept.overset && kept.placed_lines == 2 && kept.selected_lines == 5);
         litryn_text_display_view kv;
         CHECK(litryn_text_display_get(kept.display, &kv) == LITRYN_OK && kv.framed && kv.overset &&
-              kv.line_count == 2 && kv.page_count == 2 && kv.lines[0].page == 0 &&
-              kv.lines[1].page == 1);
+              kv.line_count == 2 && kv.page_count == 2 &&
+              litryn_text_display_line_page(&kv, 0) == 0 &&
+              litryn_text_display_line_page(&kv, 1) == 1);
         litryn_text_display_destroy(kept.display);
     }
     frames.line_oriented = NULL;
@@ -3811,7 +3841,8 @@ static bool frame_composition_pipeline(void)
     litryn_text_display_view whole;
     CHECK(litryn_text_display_get(second.display, &whole) == LITRYN_OK && whole.framed &&
           !whole.overset && whole.page_boxes[0].blank && whole.line_count == 1 &&
-          whole.lines[0].page == 1 && whole.lines[0].block_start == 3 * LITRYN_LAYOUT_ONE_INCH);
+          litryn_text_display_line_page(&whole, 0) == 1 &&
+          litryn_text_display_line_placed(&whole, 0)->block_start == 3 * LITRYN_LAYOUT_ONE_INCH);
     {
         const unsigned char page_break = 3;
         const litryn_layout_unit kept = LITRYN_LAYOUT_ONE_INCH / 16;
@@ -3825,7 +3856,7 @@ static bool frame_composition_pipeline(void)
             CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &spaced) == LITRYN_OK &&
                   spaced.display && litryn_text_display_get(spaced.display, &at) == LITRYN_OK &&
                   at.line_count == 1 &&
-                  at.lines[0].block_start ==
+                  litryn_text_display_line_placed(&at, 0)->block_start ==
                       3 * LITRYN_LAYOUT_ONE_INCH + (variant ? kept : spacing.before));
             litryn_text_display_destroy(spaced.display);
         }
@@ -3978,7 +4009,7 @@ static bool frame_composition_pipeline(void)
     destroy(&f);
     litryn_font_opentype_destroy(fonts);
     CHECK(litryn_text_display_get(report.display, &view) == LITRYN_OK && view.overset &&
-          view.lines[0].block_start == 2 * LITRYN_LAYOUT_ONE_INCH);
+          litryn_text_display_line_placed(&view, 0)->block_start == 2 * LITRYN_LAYOUT_ONE_INCH);
     litryn_text_display_destroy(report.display);
     CHECK(!memory.live_count && !memory.metadata_error && !fonts_memory.live_count &&
           !fonts_memory.metadata_error);
@@ -4096,10 +4127,13 @@ static bool composition_pipeline(void)
     CHECK(display.line_count == cv.line_count && display.cluster_count == cv.cluster_count);
     for (size_t i = 0; i < display.line_count; ++i)
     {
-        CHECK(litryn_text_display_cluster_at(&display, display.lines[i].first_cluster)
+        CHECK(litryn_text_display_cluster_at(&display,
+                                             litryn_text_display_line_at(&display, i).first_cluster)
                   .logical_start == cv.lines[i].logical_start);
-        CHECK(display.lines[i].logical_inline_advance == jv.lines[i].final_advance);
-        CHECK(display.lines[i].cluster_count == cv.lines[i].visual_cluster_count);
+        CHECK(litryn_text_display_line_placed(&display, i)->logical_inline_advance ==
+              jv.lines[i].final_advance);
+        CHECK(litryn_text_display_line_placed(&display, i)->cluster_count ==
+              cv.lines[i].visual_cluster_count);
     }
     policy.optimized = false;
     litryn_text_layout_report greedy;
@@ -4110,7 +4144,8 @@ static bool composition_pipeline(void)
     bool changed = gv.line_count != display.line_count;
     for (size_t i = 0; i < gv.line_count && i < display.line_count; ++i)
     {
-        changed |= gv.lines[i].cluster_count != display.lines[i].cluster_count;
+        changed |= litryn_text_display_line_placed(&gv, i)->cluster_count !=
+                   litryn_text_display_line_placed(&display, i)->cluster_count;
     }
     CHECK(changed);
     litryn_text_display_destroy(greedy.display);
@@ -4313,7 +4348,8 @@ static bool hyphenation_reference(const litryn_text_layout_request *q,
               ev.lines[i].fitting_target == fv.lines[i].fitting_target &&
               ev.lines[i].optical_right == fv.lines[i].optical_right);
         CHECK(ej.lines[i].final_advance == fj.lines[i].final_advance &&
-              ej.lines[i].final_advance == display->lines[i].logical_inline_advance);
+              ej.lines[i].final_advance ==
+                  litryn_text_display_line_placed(display, i)->logical_inline_advance);
     }
     litryn_paragraph_optimizer_destroy(fast.result);
     litryn_paragraph_optimizer_destroy(exact.result);
@@ -4356,16 +4392,17 @@ static bool hyphenation_pipeline(void)
     size_t selected_boundary = SIZE_MAX;
     for (size_t i = 0; i < display.mapping_count; ++i)
     {
-        const litryn_line_compose_mapping *m = &display.mappings[i];
-        if (m->origin == LITRYN_LINE_DISCRETIONARY_INSERTION)
+        const litryn_line_compose_mapping m = litryn_text_display_mapping(&display, i);
+        if (m.origin == LITRYN_LINE_DISCRETIONARY_INSERTION)
         {
-            CHECK(!m->logical_length && m->display_length == 3 &&
-                  !memcmp(display.display + m->display_start, "\xe2\x80\x90", 3));
-            selected_boundary = m->logical_start;
+            CHECK(!m.logical_length && m.display_length == 3 &&
+                  litryn_text_display_text_is(&display, m.display_start,
+                                              (const unsigned char *)"\xe2\x80\x90", 3));
+            selected_boundary = m.logical_start;
             ++marks;
         }
         else
-            CHECK(m->origin == LITRYN_LINE_DISCRETIONARY_ORIGINAL);
+            CHECK(m.origin == LITRYN_LINE_DISCRETIONARY_ORIGINAL);
     }
     /* Independently audited pack boundary: hyphen|ation is byte 6 in the
      * word after "Some ". The selected boundary itself comes from native layout. */
@@ -4856,9 +4893,9 @@ static bool profiles_pipeline(bool automatic)
             const litryn_layout_unit final = tr.lines   ? tr.lines[i].final_advance
                                              : ex.lines ? ex.lines[i].final_advance
                                                         : ej.lines[i].final_advance;
-            CHECK(display.lines[i].logical_inline_advance == final);
-            CHECK(display.lines[i].inline_origin == -x.optical_left);
-            CHECK(display.lines[i].optical_inline_advance ==
+            CHECK(litryn_text_display_line_placed(&display, i)->logical_inline_advance == final);
+            CHECK(litryn_text_display_line_placed(&display, i)->inline_origin == -x.optical_left);
+            CHECK(litryn_text_display_line_placed(&display, i)->optical_inline_advance ==
                   final - x.optical_left - x.optical_right);
             CHECK(x.fitting_target ==
                   q.measure + x.optical_left + (x.optical_justify ? x.optical_right : 0));

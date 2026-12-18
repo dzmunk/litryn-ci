@@ -89,40 +89,45 @@ static litryn_result facts_ink(facts_writer *w, const litryn_ink *ink)
 static litryn_result facts_display(facts_writer *w, const litryn_text_display_view *v)
 {
     FACTS(v->line_count, v->cluster_count, v->draw_count, v->display_length, v->overset);
-    TRY(facts_bytes(w, v->display, v->display_length));
+    for (size_t at = 0; at < v->display_length;)
+    {
+        size_t n = 0;
+        const unsigned char *text = litryn_text_display_text(v, at, &n);
+        TRY(facts_bytes(w, text, n));
+        at += n;
+    }
     for (size_t i = 0; i < v->line_count; ++i)
     {
-        const litryn_glyph_geometry_line *l = &v->lines[i];
-        const litryn_line_box *b = &v->line_boxes[i];
-        FACTS(v->line_frames[i], l->composition_line, l->page, l->paragraph, l->logical_start,
-              l->logical_length, (litryn_u64)l->block_start, (litryn_u64)l->baseline,
-              (litryn_u64)l->block_end, (litryn_u64)l->logical_inline_advance,
-              (litryn_u64)l->optical_inline_advance, (litryn_u64)l->inline_origin,
-              (litryn_u64)l->left_protrusion, (litryn_u64)l->right_protrusion, l->first_cluster,
-              l->cluster_count, l->first_glyph, l->glyph_count, (litryn_u64)b->left,
-              (litryn_u64)b->top, (litryn_u64)b->right, (litryn_u64)b->bottom, b->page, b->order);
+        const litryn_glyph_geometry_line l = litryn_text_display_line_at(v, i);
+        const litryn_line_box b = litryn_text_display_line_box(v, i);
+        FACTS(litryn_text_display_line_frame(v, i), l.composition_line, l.page, l.paragraph,
+              l.logical_start, l.logical_length, (litryn_u64)l.block_start, (litryn_u64)l.baseline,
+              (litryn_u64)l.block_end, (litryn_u64)l.logical_inline_advance,
+              (litryn_u64)l.optical_inline_advance, (litryn_u64)l.inline_origin,
+              (litryn_u64)l.left_protrusion, (litryn_u64)l.right_protrusion, l.first_cluster,
+              l.cluster_count, l.first_glyph, l.glyph_count, (litryn_u64)b.left, (litryn_u64)b.top,
+              (litryn_u64)b.right, (litryn_u64)b.bottom, b.page, b.order);
         /* Which amounts set its hangs (TEXT_COMPOSITION "Optical margin alignment") only where
          * the face's own data or a `protrusion-amounts` table set one, so facts without them
          * stay. */
-        if (l->left_source >= LITRYN_MARGIN_PROTRUSION_FONT ||
-            l->right_source >= LITRYN_MARGIN_PROTRUSION_FONT)
+        if (l.left_source >= LITRYN_MARGIN_PROTRUSION_FONT ||
+            l.right_source >= LITRYN_MARGIN_PROTRUSION_FONT)
         {
-            FACTS(l->left_source, l->right_source);
+            FACTS(l.left_source, l.right_source);
         }
     }
     size_t page = 0;
     for (size_t i = 0; i < v->cluster_count; ++i)
     {
         const litryn_text_display_page_records *r = litryn_text_display_seek(v, &page, i, 0);
-        const litryn_text_display_cluster c_value =
+        const litryn_text_display_cluster c =
             litryn_text_display_page_cluster(r, i - r->first_cluster);
-        const litryn_text_display_cluster *c = &c_value;
-        const litryn_glyph_geometry_cluster *g = &c->geometry;
+        const litryn_glyph_geometry_cluster *g = &c.geometry;
         FACTS(g->page, g->line, g->visual_ordinal, (litryn_u64)g->inline_start,
               (litryn_u64)g->shape_advance, (litryn_u64)g->word_space_delta,
               (litryn_u64)g->tracking_delta, (litryn_u64)g->fixed_tracking,
               (litryn_u64)g->inline_end, g->suppressed, g->display_empty, g->first_glyph,
-              g->glyph_count, c->logical_start, c->logical_length, c->level, c->direction);
+              g->glyph_count, c.logical_start, c.logical_length, c.level, c.direction);
         /* Desired spacing (LANGUAGE §6) only where some is set, so facts without it stay. */
         if (g->desired_word_space || g->desired_letter_spacing)
         {
@@ -138,10 +143,9 @@ static litryn_result facts_display(facts_writer *w, const litryn_text_display_vi
     for (size_t i = 0; i < v->draw_count; ++i)
     {
         const litryn_text_display_page_records *r = litryn_text_display_seek(v, &page, i, 1);
-        const litryn_text_draw d_value = litryn_text_display_page_draw(r, i - r->first_draw);
-        const litryn_text_draw *d = &d_value;
-        const litryn_text_draw_style *style = &r->styles[d->style - r->first_style];
-        const litryn_glyph_geometry_glyph *g = &d->geometry;
+        const litryn_text_draw d = litryn_text_display_page_draw(r, i - r->first_draw);
+        const litryn_text_draw_style *style = &r->styles[d.style - r->first_style];
+        const litryn_glyph_geometry_glyph *g = &d.geometry;
         FACTS(g->page, g->line, g->cluster, g->glyph, g->face.value, (litryn_u64)g->inline_origin,
               (litryn_u64)g->block_origin, (litryn_u64)g->inline_advance,
               (litryn_u64)g->block_advance, g->horizontal_scale_numerator,
@@ -190,7 +194,7 @@ static bool facts_hidden(const litryn_publishing_view *model, const litryn_text_
 {
     for (size_t k = 0; k < v->line_count; ++k)
     {
-        if (!model->frames[v->line_frames[k]].non_printing)
+        if (!model->frames[litryn_text_display_line_frame(v, k)].non_printing)
         {
             return false;
         }
@@ -603,11 +607,11 @@ litryn_result litryn_native_scene_explain(const litryn_native_scene *s, const li
         const litryn_text_display_view *d = &c->display;
         size_t last_paragraph = SIZE_MAX;
         size_t last_frame = SIZE_MAX;
-        for (size_t k = 0; d->line_frames && count && k < d->line_count; ++k)
+        for (size_t k = 0; d->framed && count && k < d->line_count; ++k)
         {
-            const size_t line = d->source_lines ? d->source_lines[k] : k;
-            const size_t paragraph = d->lines[line].paragraph;
-            const size_t frame = d->line_frames[line];
+            const size_t line = litryn_text_display_source_line(d, k);
+            const size_t paragraph = litryn_text_display_line_paragraph(d, line);
+            const size_t frame = litryn_text_display_line_frame(d, line);
             REQUIRE(paragraph < count && frame < model.frame_count);
             const litryn_native_placement *p = &placements[paragraph];
             const bool first = paragraph != last_paragraph;

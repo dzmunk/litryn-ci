@@ -481,6 +481,10 @@ typedef struct litryn_native_presentation
      * span past the frames' columns is all of them, and in frames of one column (one entry)
      * every span is the column. */
     litryn_vector table_spans;
+    /* Its story's layout inputs per input paragraph (native_presentation.c), for the story's next
+     * capture: an edit of one range of paragraphs makes only the range's and its neighbours'
+     * again. NULL without a publishing story. */
+    struct litryn_native_layout_inputs *inputs;
     size_t language, language_length;  /* The story's own, in the semantic bytes. */
     const litryn_font_opentype *fonts; /* Identity for Writing plan reuse. */
     litryn_font_outline_work bounds;

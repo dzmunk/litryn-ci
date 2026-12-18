@@ -76,6 +76,22 @@ litryn_result litryn_source_projection_difference(const litryn_source_projection
                                                   const void *after_bytes,
                                                   litryn_source_projection_patch *);
 
+/* The projection of `bytes`, whose [0, from) and [end, length) are the bytes `before` was made
+ * from, `before_bytes`, at [0, from) and [to, before's length): `before`'s text, map and atoms
+ * but for a span about the change, scanned again from the nearest boundary before it to the
+ * nearest after it that a whole one-byte scalar ends, the map's runs after it moved once a run
+ * starts where it did; equal to litryn_source_projection_create's, and the patch
+ * litryn_source_projection_difference's, its comparisons from the span on. Work and storage
+ * written follow the span, but for copying the text and moving what follows it. */
+litryn_result litryn_source_projection_derive(
+    litryn_allocator, const litryn_source_projection *before, const void *before_bytes,
+    const void *bytes, size_t length, size_t from, size_t to, size_t end, litryn_u64 revision,
+    size_t storage_limit, litryn_source_projection **, litryn_source_projection_patch *);
+
+/* Whether two projections hold the same text, map, atoms and counts (work aside). */
+bool litryn_source_projection_equal(const litryn_source_projection *,
+                                    const litryn_source_projection *);
+
 /* Newly inserted source text is well-formed LF-normalized UTF-8. CR/NUL refuse, so an
  * insertion never makes an atom.
  * No normalization except inserted LF -> chosen immutable insertion policy.

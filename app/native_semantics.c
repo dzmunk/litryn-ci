@@ -805,19 +805,18 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
     size_t mapping_at = i; /* Paragraph i's records are chunk i's. */
     for (size_t j = q->first_mapping; j < q->first_mapping + q->mapping_count; ++j)
     {
-        const litryn_text_mapping m_value = litryn_text_mapping_at(items, &mapping_at, j);
-        const litryn_text_mapping *m = &m_value;
-        if (!m->logical_length)
+        const litryn_text_mapping m = litryn_text_mapping_at(items, &mapping_at, j);
+        if (!m.logical_length)
         {
             continue;
         }
-        if (m->context != w->held_context)
+        if (m.context != w->held_context)
         {
             TRY(litryn_native_enclosing(
-                items->typography, authored, m->context, LITRYN_AUTHORED_CORE_LINK,
+                items->typography, authored, m.context, LITRYN_AUTHORED_CORE_LINK,
                 LITRYN_AUTHORED_CORE_REF, LITRYN_TYPOGRAPHY_SEMANTIC_LINK,
                 LITRYN_TYPOGRAPHY_SEMANTIC_LINK, &w->held, &w->held_generated));
-            w->held_context = m->context;
+            w->held_context = m.context;
         }
         if (!litryn_authored_handle_is_valid(w->held) && w->held_generated == SIZE_MAX)
         {
@@ -872,7 +871,7 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
         const size_t uri_length = p->semantic_bytes.length - uri;
         /* The same target directly after is the same link, across styled runs and spaces. */
         const bool same =
-            last && last->logical_start + last->logical_length == m->logical_start &&
+            last && last->logical_start + last->logical_length == m.logical_start &&
             !strcmp(last->label, label) && last->uri_length == uri_length &&
             (!uri_length ||
              !memcmp((const unsigned char *)p->semantic_bytes.data + last->uri,
@@ -880,7 +879,7 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
         if (same)
         {
             w->crossed |= p->links.length - 1 < w->first_link;
-            last->logical_length += m->logical_length;
+            last->logical_length += m.logical_length;
             p->semantic_bytes.length = uri;
             continue;
         }
@@ -888,11 +887,11 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
         if (tag != SIZE_MAX)
         {
             TRY(add_tag(p, LITRYN_TEXT_SVG_ROLE_LINK, 0, tag, &link_tag));
-            ((litryn_native_tag *)p->tags.data)[link_tag].key = m->logical_start;
+            ((litryn_native_tag *)p->tags.data)[link_tag].key = m.logical_start;
         }
         litryn_native_link link = {.tag = link_tag,
-                                   .logical_start = m->logical_start,
-                                   .logical_length = m->logical_length,
+                                   .logical_start = m.logical_start,
+                                   .logical_length = m.logical_length,
                                    .uri = uri,
                                    .uri_length = uri_length};
         link.label = label;
@@ -2107,6 +2106,7 @@ litryn_result litryn_native_semantics_collect(litryn_allocator a, litryn_native_
     TRY(litryn_text_itemization_get(
         litryn_content_realization_items(litryn_document_realization(document)), &items));
     TRY(litryn_text_display_get(litryn_render_frame_display(p->frame), &display));
+    litryn_text_display_reader display_read = litryn_text_display_read(&display);
     if (!display.framed || !policy->publishing || !items.typography || !authored || !source)
     {
         return LITRYN_OK; /* Only a publication's story is ever written to a PDF. */
@@ -2181,7 +2181,7 @@ litryn_result litryn_native_semantics_collect(litryn_allocator a, litryn_native_
     size_t *line_tags = p->line_tags.data;
     for (size_t l = 0; l < display.line_count; ++l)
     {
-        const size_t paragraph = display.lines[l].paragraph;
+        const size_t paragraph = litryn_text_display_read_paragraph(&display_read, l);
         if (paragraph >= p->paragraph_tags.length)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -2191,8 +2191,9 @@ litryn_result litryn_native_semantics_collect(litryn_allocator a, litryn_native_
     /* A figure's box: the line layout gave it, as wide as authored. */
     for (size_t k = 0; k < display.line_count; ++k)
     {
-        const size_t line = display.source_lines ? display.source_lines[k] : k;
-        const litryn_text_paragraph *q = &items.paragraphs[display.lines[line].paragraph];
+        const size_t line = litryn_text_display_source_line(&display, k);
+        const litryn_text_paragraph *q =
+            &items.paragraphs[litryn_text_display_read_paragraph(&display_read, line)];
         const size_t tag = ((const size_t *)p->line_tags.data)[line];
         if (!q->object || tag == SIZE_MAX || ((litryn_native_tag *)p->tags.data)[tag].boxed)
         {
@@ -2200,14 +2201,14 @@ litryn_result litryn_native_semantics_collect(litryn_allocator a, litryn_native_
         }
         litryn_layout_unit width = 0;
         TRY(litryn_layout_from_length(q->object_width, &width));
-        const litryn_glyph_geometry_line *l = &display.lines[line];
+        const litryn_glyph_geometry_line l = litryn_text_display_read_line(&display_read, line);
         litryn_native_tag *t = (litryn_native_tag *)p->tags.data + tag;
         t->boxed = true;
         t->line = line;
-        t->box[0] = l->inline_origin;
-        t->box[1] = l->block_start;
-        t->box[2] = l->inline_origin + width;
-        t->box[3] = l->block_end;
+        t->box[0] = l.inline_origin;
+        t->box[1] = l.block_start;
+        t->box[2] = l.inline_origin + width;
+        t->box[3] = l.block_end;
     }
     /* One with a wrap, of no extent, where its box stands (stand_place). */
     for (size_t f = 0; f < p->figures.length; ++f)
@@ -2262,11 +2263,12 @@ litryn_result litryn_native_semantics_collect(litryn_allocator a, litryn_native_
         litryn_layout_unit height = 0;
         TRY(litryn_layout_from_length(object->width, &width));
         TRY(litryn_layout_from_length(object->height, &height));
-        const litryn_glyph_geometry_line *l = &display.lines[object->line];
+        const litryn_glyph_geometry_line l =
+            litryn_text_display_read_line(&display_read, object->line);
         const litryn_layout_unit left =
             (object->margin ? object->margin_x : object->inline_start) + object->nudge[0];
         const litryn_layout_unit top =
-            (object->margin ? object->margin_y : l->baseline - height) + object->nudge[1];
+            (object->margin ? object->margin_y : l.baseline - height) + object->nudge[1];
         litryn_native_tag *t = (litryn_native_tag *)p->tags.data + tag;
         t->boxed = true;
         t->line = object->line;
@@ -2278,13 +2280,12 @@ litryn_result litryn_native_semantics_collect(litryn_allocator a, litryn_native_
     /* Each label's first placed line, in the story's source order. */
     for (size_t k = 0; k < display.line_count; ++k)
     {
-        const size_t line = display.source_lines ? display.source_lines[k] : k;
-        const size_t paragraph = display.lines[line].paragraph;
-        const size_t before = !k                     ? SIZE_MAX
-                              : display.source_lines ? display.source_lines[k - 1]
-                                                     : k - 1;
+        const size_t line = litryn_text_display_source_line(&display, k);
+        const size_t paragraph = litryn_text_display_read_paragraph(&display_read, line);
+        const size_t before = !k ? SIZE_MAX : litryn_text_display_source_line(&display, k - 1);
         if (paragraph >= items.paragraph_count ||
-            (before != SIZE_MAX && display.lines[before].paragraph == paragraph))
+            (before != SIZE_MAX &&
+             litryn_text_display_read_paragraph(&display_read, before) == paragraph))
         {
             continue;
         }

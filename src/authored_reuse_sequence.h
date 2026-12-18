@@ -20,6 +20,9 @@ litryn_result litryn_reuse_sequence_build(reuse_domain *domain, const reuse_rope
                                           litryn_authored_reuse_measurement *measurement);
 litryn_result litryn_reuse_sequence_get(const reuse_rope *rope, size_t index, reuse_rope_item *out,
                                         size_t *prefix);
+/* How many items start (their gap's first byte, the width before them) at or before `position`,
+ * or before it when `strict`: a descent by width, not a walk. */
+size_t litryn_reuse_sequence_count_starting(const reuse_rope *rope, size_t position, bool strict);
 litryn_result litryn_reuse_sequence_cursor_init(const reuse_rope *rope, reuse_rope_cursor *out);
 litryn_result litryn_reuse_sequence_cursor_next(reuse_rope_cursor *cursor, reuse_rope_item *out);
 bool litryn_reuse_sequence_local_summary_valid(const reuse_rope *rope);

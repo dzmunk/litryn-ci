@@ -57,24 +57,85 @@ typedef struct litryn_forward_target
     litryn_u64 token; /* A direct Text's locator token its answer is kept under, zero for none. */
 } litryn_forward_target;
 
+/* One chunk's targets and mappings, made once and shared by every capture holding it
+ * (litryn_forward_held): each target's occurrence, logical start and own source origin (an
+ * object's) relative to the chunk's, and each mapping's target relative to the chunk's first
+ * target. */
+typedef struct litryn_forward_chunk litryn_forward_chunk;
+
+/* A chunk of a capture's view and the chunk of targets it holds there, with the numbers its
+ * targets and mappings are relative to. */
+typedef struct litryn_forward_held
+{
+    litryn_forward_chunk *chunk; /* NULL: no target and no mapping. */
+    size_t target, mapping;      /* Its first target's number and its first mapping's. */
+    size_t occurrence, logical;
+    litryn_u64 source;
+} litryn_forward_held;
+
+/* A capture's held chunks, one per chunk of its view (one for a view without chunks), in order:
+ * shared by the answers taken from them (litryn_visual_answers). */
+typedef struct litryn_forward_spine
+{
+    litryn_allocator allocator;
+    size_t references, count;
+    litryn_forward_held held[];
+} litryn_forward_spine;
+
 typedef struct litryn_forward_targets
 {
     litryn_evaluated_identity identity;
-    const litryn_evaluated_view *view;           /* Association token; never dereferenced. */
-    litryn_vector targets, mappings, paragraphs; /* mapping -> target ID, SIZE_MAX means none */
+    const litryn_evaluated_view *view; /* Association token; never dereferenced. */
+    /* The targets made at mappings, by chunk; then those made at none (`extras`): a blank line's
+     * and an empty story's in paragraph order, then a forwarded input's gap. Read them through
+     * litryn_forward_target_at and the functions after it. */
+    litryn_forward_spine *spine;
+    litryn_vector extras;
+    size_t held_targets, mapping_count;
+    bool chunked; /* The view has chunks, each paragraph's and the one after them. */
     litryn_vector authorities;
     const litryn_source *story_source;            /* Comparison-only token. */
     const litryn_authored_result *story_authored; /* Exact live association, not ownership. */
     litryn_authored_handle story_content;
     size_t visits, planner_records, planner_bytes, gap_targets, placement_visits, placement_bytes;
-    size_t answers_kept; /* Text admissions taken from the story's last answers. */
-    /* Per chunk of the view (paragraph_count + 2 entries): the first target made at a mapping of
-     * that chunk; the last entry is the count of those made at mappings, a blank line's and a
-     * gap's following. Empty when the view has no chunks. */
-    litryn_vector chunk_targets;
+    size_t blank_targets; /* The blank lines' and empty stories' targets. */
+    size_t answers_kept;  /* Text admissions taken from the story's last answers. */
     size_t
         taken; /* Targets taken from the story's last targets by an edit (litryn_visual_local). */
 } litryn_forward_targets;
+
+/* How many targets a capture has: they are numbered from zero. */
+size_t litryn_forward_target_count(const litryn_forward_targets *);
+/* Target `id` (below the count), absolute. `hint` (optional) is a chunk a reader keeps between
+ * reads of near targets: read from and set to the chunk holding it. */
+litryn_forward_target litryn_forward_target_at(const litryn_forward_targets *, size_t *hint,
+                                               size_t id);
+/* The target mapping `mapping` of the view holds, SIZE_MAX for none; `hint` as above. */
+size_t litryn_forward_mapping_target(const litryn_forward_targets *, size_t *hint, size_t mapping);
+/* The blank line's or empty story's target of paragraph `paragraph`, SIZE_MAX for none. */
+size_t litryn_forward_paragraph_target(const litryn_forward_targets *, size_t paragraph);
+/* The first target made at chunk `chunk`'s mappings (the view's chunks, `chunk` up to their
+ * count, which gives the targets made at mappings): when the capture is `chunked`. */
+size_t litryn_forward_chunk_first(const litryn_forward_targets *, size_t chunk);
+
+/* Two captures' chunks holding one record of targets (litryn_forward_chunk_shared). */
+typedef struct litryn_forward_shared
+{
+    bool targets;              /* It holds a target: numbered from `target`, was `was_target`. */
+    size_t target, was_target; /* Each target id moved by their difference. */
+    size_t authority;          /* The one authority its targets name (alike), SIZE_MAX none. */
+    bool objects;              /* An object's origin moved by `source` less `was_source`. */
+    size_t source, was_source;
+} litryn_forward_shared;
+
+/* Whether chunk `i` of `t` and chunk `j` of `was` hold the same record, which then gives both
+ * the same targets but for where they are numbered from and where they begin in the source:
+ * every mapping's target is the same target moved by one difference. False when either is not
+ * chunked, one of its mappings holds a target before the chunk's, or the captures' authority is
+ * not the one of a kind each. */
+bool litryn_forward_chunk_shared(const litryn_forward_targets *t, size_t i,
+                                 const litryn_forward_targets *was, size_t j,
+                                 litryn_forward_shared *out);
 
 typedef struct litryn_forward_limits
 {
@@ -130,6 +191,11 @@ typedef struct litryn_visual_answers
     litryn_u64 *tokens;
     unsigned char *capable;
     size_t slots, count;
+    /* Every answer capable and each a target's token (a capture's that took its last one's). */
+    bool exact;
+    /* Held: the answers are a capable one for each token of these chunks' targets and none
+     * else, made into a table only when a capture asks them. */
+    litryn_forward_spine *spine;
 } litryn_visual_answers;
 
 void litryn_visual_answers_destroy(litryn_visual_answers *);
@@ -177,6 +243,10 @@ typedef struct litryn_visual_admission
     bool verify_answers;
     /* Optional: an edit the last capture's chunks state (PUBLISHING "Proportionate updates"). */
     const litryn_visual_local *local;
+    /* The chunks of targets (litryn_forward_spine), which a later capture may hold instead of
+     * making them again: it must outlive every capture that may hold them. Zero: they use the
+     * capture's allocator, and no later capture holds them. */
+    litryn_allocator records;
 } litryn_visual_admission;
 
 /* Explicit application admission; FORWARDED is precisely the reference profile.

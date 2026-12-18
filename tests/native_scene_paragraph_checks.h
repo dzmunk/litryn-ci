@@ -64,7 +64,8 @@ static bool native_named_composition(litryn_font_opentype *fonts)
           display[0].draw_count == display[1].draw_count);
     for (size_t i = 0; i < display[0].line_count; ++i)
     {
-        const litryn_glyph_geometry_line a = display[0].lines[i], b = display[1].lines[i];
+        const litryn_glyph_geometry_line a = litryn_text_display_line_at(&display[0], i),
+                                         b = litryn_text_display_line_at(&display[1], i);
         CHECK(a.logical_start == b.logical_start && a.logical_length == b.logical_length &&
               a.baseline == b.baseline && a.logical_inline_advance == b.logical_inline_advance);
     }
@@ -176,13 +177,15 @@ static bool native_paragraph_styles(litryn_font_opentype *fonts)
                           (i >= 2 ? 178956971 : 0);
                 if (variant == 2)
                 {
-                    CHECK(d.lines[i].block_end - d.lines[i].block_start > 59652324);
+                    CHECK(litryn_text_display_line_placed(&d, i)->block_end -
+                              litryn_text_display_line_placed(&d, i)->block_start >
+                          59652324);
                 }
                 else
                 {
-                    CHECK(d.lines[i].block_start == top &&
-                          d.lines[i].baseline == top + 1193046471 &&
-                          d.lines[i].block_end == top + 1550960412);
+                    CHECK(litryn_text_display_line_placed(&d, i)->block_start == top &&
+                          litryn_text_display_line_placed(&d, i)->baseline == top + 1193046471 &&
+                          litryn_text_display_line_placed(&d, i)->block_end == top + 1550960412);
                 }
             }
             /* Variants 4/5 have identical resolved text/metrics/flow despite different
@@ -265,15 +268,20 @@ static bool native_region_tops(litryn_font_opentype *fonts)
         CHECK(litryn_text_display_get(litryn_render_frame_display(p.frame), &d) == LITRYN_OK &&
               d.line_count >= 1);
         const size_t last = d.line_count - 1;
-        if (d.lines[last].block_start != LITRYN_LAYOUT_ONE_INCH + tops[variant])
+        if (litryn_text_display_line_placed(&d, last)->block_start !=
+            LITRYN_LAYOUT_ONE_INCH + tops[variant])
             fprintf(stderr, "region top variant %zu line %zu at %lld\n", variant, last,
-                    (long long)d.lines[last].block_start);
-        CHECK(d.lines[last].block_start == LITRYN_LAYOUT_ONE_INCH + tops[variant]);
+                    (long long)litryn_text_display_line_placed(&d, last)->block_start);
+        CHECK(litryn_text_display_line_placed(&d, last)->block_start ==
+              LITRYN_LAYOUT_ONE_INCH + tops[variant]);
         if (variant == 3)
         {
             /* A, B, C and D fill the first column; the item stands in the second. */
-            CHECK(d.lines[0].block_start == LITRYN_LAYOUT_ONE_INCH + tops[0] && d.line_boxes &&
-                  d.line_boxes[last].left > d.line_boxes[0].left);
+            CHECK(litryn_text_display_line_placed(&d, 0)->block_start ==
+                      LITRYN_LAYOUT_ONE_INCH + tops[0] &&
+                  d.framed &&
+                  litryn_text_display_line_box(&d, last).left >
+                      litryn_text_display_line_box(&d, 0).left);
         }
         litryn_native_presentation_destroy(&p);
         litryn_document_destroy(document.result);
@@ -338,21 +346,28 @@ static bool native_column_balance(litryn_font_opentype *fonts)
         CHECK(result == LITRYN_OK && !p.layout.overset);
         litryn_text_display_view d;
         CHECK(litryn_text_display_get(litryn_render_frame_display(p.frame), &d) == LITRYN_OK &&
-              d.line_boxes && d.line_count == (variant == 2 ? 22u : 6u));
+              d.framed && d.line_count == (variant == 2 ? 22u : 6u));
         /* Each column's lines stand one pitch apart from the frame's top, the first by the
          * body text's leading above its baseline, its own 18pt's extra dropped (LANGUAGE "Frame
          * alignment"): ten thirteenths of 18pt less ten thirteenths of 14.4pt higher. */
-        const litryn_layout_unit pitch = d.lines[1].block_start - d.lines[0].block_start;
-        CHECK(d.lines[0].block_start == LITRYN_LAYOUT_ONE_INCH - 165191050 && pitch > 0);
+        const litryn_layout_unit pitch = litryn_text_display_line_placed(&d, 1)->block_start -
+                                         litryn_text_display_line_placed(&d, 0)->block_start;
+        CHECK(litryn_text_display_line_placed(&d, 0)->block_start ==
+                  LITRYN_LAYOUT_ONE_INCH - 165191050 &&
+              pitch > 0);
         for (size_t i = 0; i < 6; ++i)
         {
             const size_t row = variant == 1 ? i % 3 : i;
-            if (d.lines[i].block_start != d.lines[0].block_start + (litryn_layout_unit)row * pitch)
+            if (litryn_text_display_line_placed(&d, i)->block_start !=
+                litryn_text_display_line_placed(&d, 0)->block_start +
+                    (litryn_layout_unit)row * pitch)
                 fprintf(stderr, "column balance variant %u line %zu at %lld\n", variant, i,
-                        (long long)d.lines[i].block_start);
-            CHECK(d.lines[i].block_start ==
-                  d.lines[0].block_start + (litryn_layout_unit)row * pitch);
-            CHECK((d.line_boxes[i].left > d.line_boxes[0].left) == (variant == 1 && i >= 3));
+                        (long long)litryn_text_display_line_placed(&d, i)->block_start);
+            CHECK(litryn_text_display_line_placed(&d, i)->block_start ==
+                  litryn_text_display_line_placed(&d, 0)->block_start +
+                      (litryn_layout_unit)row * pitch);
+            CHECK((litryn_text_display_line_box(&d, i).left >
+                   litryn_text_display_line_box(&d, 0).left) == (variant == 1 && i >= 3));
         }
         litryn_native_presentation_destroy(&p);
         litryn_document_destroy(document.result);
@@ -444,18 +459,23 @@ static bool native_split_lanes(litryn_font_opentype *fonts)
             litryn_text_display_view d;
             CHECK(result == LITRYN_OK && !p.layout.overset &&
                   litryn_text_display_get(litryn_render_frame_display(p.frame), &d) == LITRYN_OK &&
-                  d.line_boxes && d.line_count == 7);
-            const litryn_layout_unit lane = inch * 11 / 4, indent = d.lines[1].inline_origin - inch;
-            CHECK(indent > 0 && d.lines[0].inline_origin < d.lines[1].inline_origin &&
-                  d.lines[0].block_start == inch);
+                  d.framed && d.line_count == 7);
+            const litryn_layout_unit lane = inch * 11 / 4,
+                                     indent =
+                                         litryn_text_display_line_placed(&d, 1)->inline_origin -
+                                         inch;
+            CHECK(indent > 0 &&
+                  litryn_text_display_line_placed(&d, 0)->inline_origin <
+                      litryn_text_display_line_placed(&d, 1)->inline_origin &&
+                  litryn_text_display_line_placed(&d, 0)->block_start == inch);
             for (size_t i = 0; i < 6; ++i)
             {
                 const litryn_layout_unit left =
                     inch + (litryn_layout_unit)(i / 3) * (lane + inch / 2);
-                CHECK(d.lines[i + 1].block_start ==
+                CHECK(litryn_text_display_line_placed(&d, i + 1)->block_start ==
                           inch + (litryn_layout_unit)(i % 3) * (inch / 4) &&
-                      d.line_boxes[i + 1].left == left &&
-                      d.lines[i + 1].inline_origin == left + indent);
+                      litryn_text_display_line_box(&d, i + 1).left == left &&
+                      litryn_text_display_line_placed(&d, i + 1)->inline_origin == left + indent);
             }
             litryn_native_presentation_destroy(&p);
             litryn_document_destroy(document.result);
@@ -467,7 +487,7 @@ static bool native_split_lanes(litryn_font_opentype *fonts)
         CHECK(result == LITRYN_OK && !p.layout.overset);
         litryn_text_display_view d;
         CHECK(litryn_text_display_get(litryn_render_frame_display(p.frame), &d) == LITRYN_OK &&
-              d.line_boxes && d.line_columns && d.line_count == 6);
+              d.framed && d.lanes && d.line_count == 6);
         const litryn_layout_unit pitch = inch / 4; /* 18pt. */
         const litryn_layout_unit lane = inch * 11 / 4;
         for (size_t i = 0; i < 6; ++i)
@@ -476,20 +496,29 @@ static bool native_split_lanes(litryn_font_opentype *fonts)
             const litryn_layout_unit left =
                 inch + (rtl ? 1 - (litryn_layout_unit)which : (litryn_layout_unit)which) *
                            (lane + inch / 2);
-            if (d.lines[i].block_start != inch + (litryn_layout_unit)row * pitch ||
-                d.line_boxes[i].left != left)
+            if (litryn_text_display_line_placed(&d, i)->block_start !=
+                    inch + (litryn_layout_unit)row * pitch ||
+                litryn_text_display_line_box(&d, i).left != left)
                 fprintf(stderr, "split lanes variant %u line %zu at %lld, %lld\n", variant, i,
-                        (long long)d.lines[i].block_start, (long long)d.line_boxes[i].left);
-            CHECK(d.lines[i].block_start == inch + (litryn_layout_unit)row * pitch);
-            CHECK(d.line_boxes[i].left == left && d.line_boxes[i].right == left + lane &&
-                  d.line_boxes[i].top == inch && d.line_boxes[i].bottom == inch + 3 * pitch);
-            CHECK(d.line_columns[i].left == inch && d.line_columns[i].right == 7 * inch &&
-                  d.line_columns[i].top == inch && d.line_columns[i].bottom == 3 * inch);
+                        (long long)litryn_text_display_line_placed(&d, i)->block_start,
+                        (long long)litryn_text_display_line_box(&d, i).left);
+            CHECK(litryn_text_display_line_placed(&d, i)->block_start ==
+                  inch + (litryn_layout_unit)row * pitch);
+            CHECK(litryn_text_display_line_box(&d, i).left == left &&
+                  litryn_text_display_line_box(&d, i).right == left + lane &&
+                  litryn_text_display_line_box(&d, i).top == inch &&
+                  litryn_text_display_line_box(&d, i).bottom == inch + 3 * pitch);
+            CHECK(litryn_text_display_line_column(&d, i).left == inch &&
+                  litryn_text_display_line_column(&d, i).right == 7 * inch &&
+                  litryn_text_display_line_column(&d, i).top == inch &&
+                  litryn_text_display_line_column(&d, i).bottom == 3 * inch);
             /* Start-aligned: each line at its lane's start edge. */
-            CHECK(rtl ? d.lines[i].inline_origin >= left &&
-                            d.lines[i].inline_origin + d.lines[i].logical_inline_advance <=
-                                left + lane
-                      : d.lines[i].inline_origin == left);
+            CHECK(
+                rtl ? litryn_text_display_line_placed(&d, i)->inline_origin >= left &&
+                          litryn_text_display_line_placed(&d, i)->inline_origin +
+                                  litryn_text_display_line_placed(&d, i)->logical_inline_advance <=
+                              left + lane
+                    : litryn_text_display_line_placed(&d, i)->inline_origin == left);
         }
         litryn_native_presentation_destroy(&p);
         litryn_document_destroy(document.result);
@@ -576,20 +605,21 @@ static bool native_split_in_table(litryn_font_opentype *fonts)
             litryn_text_display_view d;
             CHECK(result == LITRYN_OK && !p.layout.overset &&
                   litryn_text_display_get(litryn_render_frame_display(p.frame), &d) == LITRYN_OK &&
-                  d.line_boxes && d.line_count == 6);
+                  d.framed && d.line_count == 6);
             const litryn_layout_unit lane = inch * 13 / 8, content = inch * 13 / 4;
             for (size_t i = 0; i < 4; ++i)
             {
                 const litryn_layout_unit left =
                     content + (litryn_layout_unit)(i / 2) * (lane + inch / 4);
-                CHECK(d.line_boxes[i + 1].left == left &&
-                      d.line_boxes[i + 1].right == left + lane &&
-                      d.lines[i + 1].inline_origin == left &&
-                      d.lines[i + 1].block_start ==
+                CHECK(litryn_text_display_line_box(&d, i + 1).left == left &&
+                      litryn_text_display_line_box(&d, i + 1).right == left + lane &&
+                      litryn_text_display_line_placed(&d, i + 1)->inline_origin == left &&
+                      litryn_text_display_line_placed(&d, i + 1)->block_start ==
                           inch * 5 / 4 + (litryn_layout_unit)(i % 2) * (inch / 4));
             }
             /* The next paragraph below the row: its band and bottom inset. */
-            CHECK(d.lines[5].block_start == inch * 5 / 4 + inch / 2 + inch / 4);
+            CHECK(litryn_text_display_line_placed(&d, 5)->block_start ==
+                  inch * 5 / 4 + inch / 2 + inch / 4);
         }
         litryn_native_presentation_destroy(&p);
         litryn_document_destroy(document.result);
@@ -623,7 +653,8 @@ static bool native_split_in_table(litryn_font_opentype *fonts)
     static const int tops[] = {0, 1, 0, 1, 2};
     for (size_t i = 0; i < 5; ++i)
     {
-        CHECK(d.lines[i].block_start == LITRYN_LAYOUT_ONE_INCH + tops[i] * quarter);
+        CHECK(litryn_text_display_line_placed(&d, i)->block_start ==
+              LITRYN_LAYOUT_ONE_INCH + tops[i] * quarter);
     }
     litryn_native_presentation_destroy(&p);
     litryn_document_destroy(document.result);
@@ -681,7 +712,7 @@ static bool native_split_rounding(litryn_font_opentype *fonts)
         CHECK(result == LITRYN_OK && !p.layout.overset);
         litryn_text_display_view d;
         CHECK(litryn_text_display_get(litryn_render_frame_display(p.frame), &d) == LITRYN_OK &&
-              d.line_columns && d.line_count == (columns ? 24u : 6u));
+              d.lanes && d.line_count == (columns ? 24u : 6u));
         if (indented)
         {
             /* Each lane is a column of 2.75in: its lines end a quarter inch short of it, and the
@@ -690,8 +721,10 @@ static bool native_split_rounding(litryn_font_opentype *fonts)
             for (size_t i = 0; i < 6; ++i)
             {
                 const litryn_layout_unit left = inch + (i < 3 ? 0 : lane + inch / 2);
-                CHECK(d.line_boxes[i].left == left && d.line_boxes[i].right == left + lane &&
-                      d.lines[i].inline_origin == left + (i ? 0 : inch / 4));
+                CHECK(litryn_text_display_line_box(&d, i).left == left &&
+                      litryn_text_display_line_box(&d, i).right == left + lane &&
+                      litryn_text_display_line_placed(&d, i)->inline_origin ==
+                          left + (i ? 0 : inch / 4));
             }
         }
         else if (!columns)
@@ -703,19 +736,25 @@ static bool native_split_rounding(litryn_font_opentype *fonts)
             for (size_t i = 0; i < 6; ++i)
             {
                 const litryn_layout_unit left = inch + (i < 3 ? 0 : lane + gutter);
-                if (d.line_boxes[i].left != left || d.line_boxes[i].right != left + lane)
+                if (litryn_text_display_line_box(&d, i).left != left ||
+                    litryn_text_display_line_box(&d, i).right != left + lane)
                     fprintf(stderr, "split rounding %u line %zu: %lld to %lld\n", variant, i,
-                            (long long)d.line_boxes[i].left, (long long)d.line_boxes[i].right);
-                CHECK(d.line_boxes[i].left == left && d.line_boxes[i].right == left + lane &&
-                      d.lines[i].block_start == d.lines[i % 3].block_start);
+                            (long long)litryn_text_display_line_box(&d, i).left,
+                            (long long)litryn_text_display_line_box(&d, i).right);
+                CHECK(litryn_text_display_line_box(&d, i).left == left &&
+                      litryn_text_display_line_box(&d, i).right == left + lane &&
+                      litryn_text_display_line_placed(&d, i)->block_start ==
+                          litryn_text_display_line_placed(&d, i % 3)->block_start);
             }
         }
         else
         {
-            const litryn_layout_unit lane = d.line_boxes[0].right - d.line_boxes[0].left;
+            const litryn_layout_unit lane = litryn_text_display_line_box(&d, 0).right -
+                                            litryn_text_display_line_box(&d, 0).left;
             for (size_t i = 0; i < 24; ++i)
             {
-                const litryn_line_box box = d.line_boxes[i], column = d.line_columns[i];
+                const litryn_line_box box = litryn_text_display_line_box(&d, i),
+                                      column = litryn_text_display_line_column(&d, i);
                 const bool first = (i % 8) < 4;
                 CHECK(box.right - box.left == lane && box.left >= column.left &&
                       box.right <= column.right && column.frame == box.frame);
@@ -723,9 +762,9 @@ static bool native_split_rounding(litryn_font_opentype *fonts)
                 CHECK(rtl ? box.right == column.right - (first ? 0 : lane + gutter)
                           : box.left == column.left + (first ? 0 : lane + gutter));
                 if (i % 8)
-                    CHECK(column.left == d.line_columns[i - 1].left);
+                    CHECK(column.left == litryn_text_display_line_column(&d, i - 1).left);
                 else if (i)
-                    CHECK(column.left > d.line_columns[i - 1].right);
+                    CHECK(column.left > litryn_text_display_line_column(&d, i - 1).right);
             }
         }
         litryn_native_presentation_destroy(&p);
@@ -815,14 +854,16 @@ static bool native_span_bands(litryn_font_opentype *fonts)
         CHECK(result == LITRYN_OK && !p.layout.overset);
         litryn_text_display_view d;
         CHECK(litryn_text_display_get(litryn_render_frame_display(p.frame), &d) == LITRYN_OK &&
-              d.line_boxes && d.line_count == 7);
+              d.framed && d.line_count == 7);
         const litryn_layout_unit pitch = inch / 4;
         if (variant == 1)
         {
             /* One column: the title is its first line, risen as below, the rest under it. */
             for (size_t i = 0; i < 7; ++i)
-                CHECK(d.lines[i].block_start == inch - 165191050 + (litryn_layout_unit)i * pitch &&
-                      d.line_boxes[i].left == inch && d.line_boxes[i].right == 7 * inch);
+                CHECK(litryn_text_display_line_placed(&d, i)->block_start ==
+                          inch - 165191050 + (litryn_layout_unit)i * pitch &&
+                      litryn_text_display_line_box(&d, i).left == inch &&
+                      litryn_text_display_line_box(&d, i).right == 7 * inch);
         }
         else
         {
@@ -830,21 +871,27 @@ static bool native_span_bands(litryn_font_opentype *fonts)
              * baseline, its own 18pt's extra dropped (LANGUAGE "Frame alignment"), `rise`
              * higher; the columns begin at its foot. */
             const litryn_layout_unit rise = 165191050, foot = inch + pitch - rise;
-            CHECK(d.line_boxes[0].left == inch && d.line_boxes[0].right == 7 * inch &&
-                  d.line_boxes[0].top == inch && d.line_boxes[0].bottom == foot &&
-                  d.lines[0].block_start == inch - rise);
+            CHECK(litryn_text_display_line_box(&d, 0).left == inch &&
+                  litryn_text_display_line_box(&d, 0).right == 7 * inch &&
+                  litryn_text_display_line_box(&d, 0).top == inch &&
+                  litryn_text_display_line_box(&d, 0).bottom == foot &&
+                  litryn_text_display_line_placed(&d, 0)->block_start == inch - rise);
             for (size_t i = 1; i < 7; ++i)
             {
                 const size_t row = (i - 1) % 3, column = (i - 1) / 3;
                 const litryn_layout_unit left = inch + (litryn_layout_unit)column * inch * 13 / 4;
-                if (d.lines[i].block_start != foot + (litryn_layout_unit)row * pitch ||
-                    d.line_boxes[i].left != left)
+                if (litryn_text_display_line_placed(&d, i)->block_start !=
+                        foot + (litryn_layout_unit)row * pitch ||
+                    litryn_text_display_line_box(&d, i).left != left)
                     fprintf(stderr, "span line %zu at %lld, %lld\n", i,
-                            (long long)d.lines[i].block_start, (long long)d.line_boxes[i].left);
-                CHECK(d.lines[i].block_start == foot + (litryn_layout_unit)row * pitch &&
-                      d.line_boxes[i].left == left &&
-                      d.line_boxes[i].right == left + inch * 11 / 4 &&
-                      d.line_boxes[i].top == foot && d.line_boxes[i].bottom == 3 * inch);
+                            (long long)litryn_text_display_line_placed(&d, i)->block_start,
+                            (long long)litryn_text_display_line_box(&d, i).left);
+                CHECK(litryn_text_display_line_placed(&d, i)->block_start ==
+                          foot + (litryn_layout_unit)row * pitch &&
+                      litryn_text_display_line_box(&d, i).left == left &&
+                      litryn_text_display_line_box(&d, i).right == left + inch * 11 / 4 &&
+                      litryn_text_display_line_box(&d, i).top == foot &&
+                      litryn_text_display_line_box(&d, i).bottom == 3 * inch);
             }
         }
         litryn_native_presentation_destroy(&p);
@@ -944,7 +991,7 @@ static bool native_span_edges(litryn_font_opentype *fonts)
             CHECK(result == LITRYN_OK && !p.layout.overset);
             litryn_text_display_view d;
             CHECK(litryn_text_display_get(litryn_render_frame_display(p.frame), &d) == LITRYN_OK &&
-                  d.line_boxes);
+                  d.framed);
             if (d.line_count != 19)
                 fprintf(stderr, "span edges %u: %zu lines\n", variant, d.line_count);
             CHECK(d.line_count == 19);
@@ -954,26 +1001,27 @@ static bool native_span_edges(litryn_font_opentype *fonts)
             for (size_t i = 1; i < 19; ++i)
             {
                 size_t c = 0;
-                while (c < found && lefts[c] != d.line_boxes[i].left)
+                while (c < found && lefts[c] != litryn_text_display_line_box(&d, i).left)
                     ++c;
                 if (c == found)
                 {
                     CHECK(found < 3);
-                    lefts[found] = d.line_boxes[i].left;
-                    rights[found++] = d.line_boxes[i].right;
+                    lefts[found] = litryn_text_display_line_box(&d, i).left;
+                    rights[found++] = litryn_text_display_line_box(&d, i).right;
                 }
-                CHECK(d.line_boxes[i].top == d.line_boxes[0].bottom);
+                CHECK(litryn_text_display_line_box(&d, i).top ==
+                      litryn_text_display_line_box(&d, 0).bottom);
             }
             CHECK(found == 3 && lefts[0] < lefts[1] && lefts[1] < lefts[2]);
             const litryn_layout_unit inch = LITRYN_LAYOUT_ONE_INCH;
             CHECK(lefts[0] == inch && rights[2] <= 7 * inch && rights[2] >= 7 * inch - 2);
-            const litryn_line_box box = d.line_boxes[0];
+            const litryn_line_box box = litryn_text_display_line_box(&d, 0);
             if (box.left != lefts[rtl ? 1 : 0] || box.right != rights[2])
                 fprintf(stderr, "span edges %u: title %lld to %lld\n", variant, (long long)box.left,
                         (long long)box.right);
             /* Risen at the frame's top by its own 18pt's extra leading (span bands above). */
             CHECK(box.left == lefts[rtl ? 1 : 0] && box.right == rights[2] && box.top == inch &&
-                  d.lines[0].block_start == inch - 165191050);
+                  litryn_text_display_line_placed(&d, 0)->block_start == inch - 165191050);
         }
         litryn_native_presentation_destroy(&p);
         litryn_document_destroy(document.result);
@@ -1027,18 +1075,28 @@ static bool native_span_tables(litryn_font_opentype *fonts)
     CHECK(result == LITRYN_OK && !p.layout.overset);
     litryn_text_display_view d;
     CHECK(litryn_text_display_get(litryn_render_frame_display(p.frame), &d) == LITRYN_OK &&
-          d.line_boxes && d.line_count == 5);
+          d.framed && d.line_count == 5);
     const litryn_layout_unit inch = LITRYN_LAYOUT_ONE_INCH, column = inch + inch * 11 / 4;
     for (size_t i = 0; i < 5; ++i)
         if (i != 2)
-            CHECK(d.line_boxes[i].left >= inch && d.line_boxes[i].right <= column);
+            CHECK(litryn_text_display_line_box(&d, i).left >= inch &&
+                  litryn_text_display_line_box(&d, i).right <= column);
     /* A cell's text stands below its inset: both cells' lines level, at or below the top. */
-    CHECK(d.lines[0].block_start >= inch && d.lines[1].block_start == d.lines[0].block_start);
-    CHECK(d.line_boxes[2].left == inch && d.line_boxes[2].right == 7 * inch &&
-          d.line_boxes[2].top == d.lines[2].block_start && d.lines[2].block_start > inch &&
-          d.lines[3].block_start >= d.line_boxes[2].bottom &&
-          d.lines[3].block_start - d.line_boxes[2].bottom == d.lines[0].block_start - inch &&
-          d.lines[4].block_start == d.lines[3].block_start);
+    CHECK(litryn_text_display_line_placed(&d, 0)->block_start >= inch &&
+          litryn_text_display_line_placed(&d, 1)->block_start ==
+              litryn_text_display_line_placed(&d, 0)->block_start);
+    CHECK(litryn_text_display_line_box(&d, 2).left == inch &&
+          litryn_text_display_line_box(&d, 2).right == 7 * inch &&
+          litryn_text_display_line_box(&d, 2).top ==
+              litryn_text_display_line_placed(&d, 2)->block_start &&
+          litryn_text_display_line_placed(&d, 2)->block_start > inch &&
+          litryn_text_display_line_placed(&d, 3)->block_start >=
+              litryn_text_display_line_box(&d, 2).bottom &&
+          litryn_text_display_line_placed(&d, 3)->block_start -
+                  litryn_text_display_line_box(&d, 2).bottom ==
+              litryn_text_display_line_placed(&d, 0)->block_start - inch &&
+          litryn_text_display_line_placed(&d, 4)->block_start ==
+              litryn_text_display_line_placed(&d, 3)->block_start);
     litryn_native_presentation_destroy(&p);
     litryn_document_destroy(document.result);
     litryn_document_report_release(&document);
@@ -1112,31 +1170,42 @@ static bool native_nested_list_first(litryn_font_opentype *fonts)
         {
             /* Spaced lists: the item opening with a list, its markers with it, stands as an item
              * of the inner list's own would, its before-space the innermost item's alone. */
-            CHECK(d.lines[1].baseline == d.lines[2].baseline &&
-                  d.lines[2].baseline - d.lines[0].baseline == spaced);
+            CHECK(litryn_text_display_line_placed(&d, 1)->baseline ==
+                      litryn_text_display_line_placed(&d, 2)->baseline &&
+                  litryn_text_display_line_placed(&d, 2)->baseline -
+                          litryn_text_display_line_placed(&d, 0)->baseline ==
+                      spaced);
         }
         if (variant == 3)
         {
-            spaced = d.lines[3].baseline - d.lines[0].baseline;
+            spaced = litryn_text_display_line_placed(&d, 3)->baseline -
+                     litryn_text_display_line_placed(&d, 0)->baseline;
         }
         /* The markers and the innermost item's first line: one baseline, a level a quarter
          * inch further in. */
         for (size_t k = 1; k <= depth; ++k)
         {
-            CHECK(d.lines[first + k].baseline == d.lines[first].baseline);
+            CHECK(litryn_text_display_line_placed(&d, first + k)->baseline ==
+                  litryn_text_display_line_placed(&d, first)->baseline);
         }
         for (size_t k = 1; k < depth; ++k)
         {
             /* A marker ends its gap before its item's indent, whatever its width. */
-            const litryn_glyph_geometry_line *m = d.lines + first + k;
-            CHECK(m[0].inline_origin + m[0].logical_inline_advance -
-                      (m[-1].inline_origin + m[-1].logical_inline_advance) ==
+            const litryn_glyph_geometry_line m = litryn_text_display_line_at(&d, first + k);
+            const litryn_glyph_geometry_line before =
+                litryn_text_display_line_at(&d, first + k - 1);
+            CHECK(m.inline_origin + m.logical_inline_advance -
+                      (before.inline_origin + before.logical_inline_advance) ==
                   inch / 4);
         }
         if (variant != 1 && variant != 4)
         {
             /* The inner list's second marker and text, then the outer list's second item. */
-            const litryn_glyph_geometry_line *l = d.lines + first;
+            litryn_glyph_geometry_line l[7];
+            for (size_t k = 0; k < 7; ++k)
+            {
+                l[k] = litryn_text_display_line_at(&d, first + k);
+            }
             CHECK(l[3].baseline > l[2].baseline && l[3].baseline == l[4].baseline &&
                   l[5].baseline > l[4].baseline && l[5].baseline == l[6].baseline);
             CHECK(l[3].inline_origin == l[1].inline_origin &&
@@ -1148,8 +1217,9 @@ static bool native_nested_list_first(litryn_font_opentype *fonts)
         if (variant == 2)
         {
             /* `Lead.` fills frame a: the item stands at frame b's top. */
-            CHECK(d.lines[1].baseline > 3 * inch && d.lines[1].baseline < 3 * inch + inch / 4 &&
-                  d.lines[0].baseline < inch + inch / 4);
+            CHECK(litryn_text_display_line_placed(&d, 1)->baseline > 3 * inch &&
+                  litryn_text_display_line_placed(&d, 1)->baseline < 3 * inch + inch / 4 &&
+                  litryn_text_display_line_placed(&d, 0)->baseline < inch + inch / 4);
         }
         litryn_native_presentation_destroy(&p);
         litryn_document_destroy(document.result);
@@ -1226,7 +1296,7 @@ static bool native_baseline_grid(litryn_font_opentype *fonts)
         CHECK(litryn_text_display_get(litryn_render_frame_display(p.frame), &d) == LITRYN_OK);
         const litryn_layout_unit start = variant == 1 ? inch / 12 : 0;
         /* Whether line i's baseline is on the grid. */
-#define ON_GRID(i) ((d.lines[i].baseline - inch - start) % step == 0)
+#define ON_GRID(i) ((litryn_text_display_line_placed(&d, i)->baseline - inch - start) % step == 0)
         const litryn_layout_unit pitch = (inch * 15 + 36) / 72; /* 15pt, rounded once. */
         if (variant <= 1)
         {
@@ -1237,42 +1307,62 @@ static bool native_baseline_grid(litryn_font_opentype *fonts)
                     continue;
                 if (!ON_GRID(i))
                     fprintf(stderr, "grid variant %u line %zu: baseline %lld\n", variant, i,
-                            (long long)d.lines[i].baseline);
+                            (long long)litryn_text_display_line_placed(&d, i)->baseline);
                 CHECK(ON_GRID(i));
             }
-            CHECK(d.lines[1].baseline - d.lines[0].baseline == step &&
-                  d.lines[2].baseline - d.lines[1].baseline == step &&
-                  d.lines[4].baseline - d.lines[3].baseline == pitch &&
-                  d.lines[6].baseline - d.lines[5].baseline == step);
-            CHECK(d.lines[3].baseline - d.lines[2].baseline == pitch);
+            CHECK(litryn_text_display_line_placed(&d, 1)->baseline -
+                          litryn_text_display_line_placed(&d, 0)->baseline ==
+                      step &&
+                  litryn_text_display_line_placed(&d, 2)->baseline -
+                          litryn_text_display_line_placed(&d, 1)->baseline ==
+                      step &&
+                  litryn_text_display_line_placed(&d, 4)->baseline -
+                          litryn_text_display_line_placed(&d, 3)->baseline ==
+                      pitch &&
+                  litryn_text_display_line_placed(&d, 6)->baseline -
+                          litryn_text_display_line_placed(&d, 5)->baseline ==
+                      step);
+            CHECK(litryn_text_display_line_placed(&d, 3)->baseline -
+                      litryn_text_display_line_placed(&d, 2)->baseline ==
+                  pitch);
         }
         else if (variant == 2)
         {
             /* The title across both columns, then four lines in the first column. */
             CHECK(d.line_count == 5);
             for (size_t i = 0; i < 5; ++i)
-                CHECK(ON_GRID(i) && d.line_boxes[i].left == inch);
-            CHECK(d.line_boxes[0].right == 7 * inch);
+                CHECK(ON_GRID(i) && litryn_text_display_line_box(&d, i).left == inch);
+            CHECK(litryn_text_display_line_box(&d, 0).right == 7 * inch);
         }
         else if (variant == 3)
         {
             /* Lanes two and two, each lane's first line on the grid, the next at the leading. */
             CHECK(d.line_count == 5);
-            CHECK(ON_GRID(1) && ON_GRID(3) && d.lines[1].baseline == d.lines[3].baseline &&
-                  d.lines[2].baseline - d.lines[1].baseline == pitch);
+            CHECK(ON_GRID(1) && ON_GRID(3) &&
+                  litryn_text_display_line_placed(&d, 1)->baseline ==
+                      litryn_text_display_line_placed(&d, 3)->baseline &&
+                  litryn_text_display_line_placed(&d, 2)->baseline -
+                          litryn_text_display_line_placed(&d, 1)->baseline ==
+                      pitch);
         }
         else if (variant == 4)
         {
             /* The cap's first line on the grid, the second at the pitch, the third on it again. */
             CHECK(d.line_count == 5);
             CHECK(ON_GRID(1) && ON_GRID(3) && ON_GRID(4) &&
-                  d.lines[2].baseline - d.lines[1].baseline == pitch &&
-                  d.lines[3].baseline > d.lines[2].baseline);
+                  litryn_text_display_line_placed(&d, 2)->baseline -
+                          litryn_text_display_line_placed(&d, 1)->baseline ==
+                      pitch &&
+                  litryn_text_display_line_placed(&d, 3)->baseline >
+                      litryn_text_display_line_placed(&d, 2)->baseline);
         }
         else
         {
             /* The cells' lines level; the paragraph after the table on the grid. */
-            CHECK(d.line_count == 4 && d.lines[1].baseline == d.lines[2].baseline && ON_GRID(3));
+            CHECK(d.line_count == 4 &&
+                  litryn_text_display_line_placed(&d, 1)->baseline ==
+                      litryn_text_display_line_placed(&d, 2)->baseline &&
+                  ON_GRID(3));
         }
 #undef ON_GRID
         litryn_native_presentation_destroy(&p);
@@ -1323,16 +1413,22 @@ static bool native_paragraph_inheritance(litryn_font_opentype *fonts)
     static const bool indented[6] = {false, false, false, true, false, true};
     for (size_t i = 0; i < 6; ++i)
     {
-        if (d.lines[i].inline_origin != inch + (indented[i] ? half : 0))
+        if (litryn_text_display_line_placed(&d, i)->inline_origin !=
+            inch + (indented[i] ? half : 0))
             fprintf(stderr, "inheritance line %zu: origin %lld\n", i,
-                    (long long)d.lines[i].inline_origin);
-        CHECK(d.lines[i].inline_origin == inch + (indented[i] ? half : 0));
+                    (long long)litryn_text_display_line_placed(&d, i)->inline_origin);
+        CHECK(litryn_text_display_line_placed(&d, i)->inline_origin ==
+              inch + (indented[i] ? half : 0));
     }
     /* The heading inside the block stands 40pt high, the block's leading; the level-2 heading
      * outside it takes its own 20pt (a strut under the heading's own font height takes that). */
     const litryn_layout_unit forty = inch * 40 / 72;
-    CHECK(d.lines[2].block_start - d.lines[1].block_start == forty);
-    CHECK(d.lines[5].block_end - d.lines[5].block_start < forty);
+    CHECK(litryn_text_display_line_placed(&d, 2)->block_start -
+              litryn_text_display_line_placed(&d, 1)->block_start ==
+          forty);
+    CHECK(litryn_text_display_line_placed(&d, 5)->block_end -
+              litryn_text_display_line_placed(&d, 5)->block_start <
+          forty);
     litryn_native_presentation_destroy(&p);
     litryn_document_destroy(document.result);
     litryn_document_report_release(&document);
@@ -1375,10 +1471,10 @@ static bool native_indent_after_heading(litryn_font_opentype *fonts)
     const litryn_layout_unit origins[4] = {inch, inch + inch / 4, inch, inch + inch / 4};
     for (size_t i = 0; i < 4; ++i)
     {
-        if (d.lines[i].inline_origin != origins[i])
+        if (litryn_text_display_line_placed(&d, i)->inline_origin != origins[i])
             fprintf(stderr, "indent after line %zu: origin %lld\n", i,
-                    (long long)d.lines[i].inline_origin);
-        CHECK(d.lines[i].inline_origin == origins[i]);
+                    (long long)litryn_text_display_line_placed(&d, i)->inline_origin);
+        CHECK(litryn_text_display_line_placed(&d, i)->inline_origin == origins[i]);
     }
     litryn_native_presentation_destroy(&p);
     litryn_document_destroy(document.result);
@@ -1468,10 +1564,12 @@ static bool native_paragraph_keeps(litryn_font_opentype *fonts)
                     {
                         const litryn_layout_unit at = i < early ? 1 : 2;
                         const size_t row = i < early ? i : i - early;
-                        CHECK(d.lines[i].page == 0 &&
-                              d.lines[i].inline_origin == at * LITRYN_LAYOUT_ONE_INCH &&
-                              d.lines[i].block_start == at * LITRYN_LAYOUT_ONE_INCH - rise +
-                                                            (litryn_layout_unit)row * 954437177 &&
+                        CHECK(litryn_text_display_line_page(&d, i) == 0 &&
+                              litryn_text_display_line_placed(&d, i)->inline_origin ==
+                                  at * LITRYN_LAYOUT_ONE_INCH &&
+                              litryn_text_display_line_placed(&d, i)->block_start ==
+                                  at * LITRYN_LAYOUT_ONE_INCH - rise +
+                                      (litryn_layout_unit)row * 954437177 &&
                               p.layout.line_usage[i].body ==
                                   (i < early ? 1 : 4) * LITRYN_LAYOUT_ONE_INCH);
                     }
@@ -1572,10 +1670,11 @@ static bool native_decorations(litryn_font_opentype *fonts)
             CHECK(edits.targets > 0 && child->edits.authorities.length == 1);
             continue;
         }
-        CHECK(!edits.targets && !child->edits.targets.length && !child->edits.authorities.length);
-        for (size_t k = 0; k < child->edits.mappings.length; ++k)
+        CHECK(!edits.targets && !litryn_forward_target_count(&child->edits) &&
+              !child->edits.authorities.length);
+        for (size_t k = 0; k < child->edits.mapping_count; ++k)
         {
-            CHECK(((const size_t *)child->edits.mappings.data)[k] == SIZE_MAX);
+            CHECK(litryn_forward_mapping_target(&child->edits, NULL, k) == SIZE_MAX);
         }
         for (size_t k = 0; k < edits.count * 2; ++k)
         {
@@ -1589,7 +1688,7 @@ static bool native_decorations(litryn_font_opentype *fonts)
         if (i == 1 || i == 5 || i == 4 || i == 8)
         {
             CHECK(display.line_count == 1 && display.draw_count > 0 &&
-                  display.lines[0].page == (i <= 4 ? 0 : 1));
+                  litryn_text_display_line_page(&display, 0) == (i <= 4 ? 0 : 1));
         }
         /* Even an explicit request cannot turn an instance into DIRECT_STORY. */
         litryn_forward_targets refused = {0};
@@ -1599,7 +1698,7 @@ static bool native_decorations(litryn_font_opentype *fonts)
                   (litryn_visual_admission){
                       .kind = LITRYN_VISUAL_ADMIT_STORY, .publishing = graph.result, .story = i},
                   &refused) == LITRYN_ERROR_INVALID_ARGUMENT &&
-              !refused.targets.data);
+              !refused.spine && !refused.extras.data);
     }
     litryn_vector svg;
     litryn_text_svg_work work;
@@ -1637,7 +1736,8 @@ static bool native_decorations(litryn_font_opentype *fonts)
             {
                 hits += child->layout.reuse_hits;
             }
-            CHECK(!i || (!child->edits.targets.length && !child->edits.authorities.length));
+            CHECK(!i || (!litryn_forward_target_count(&child->edits) &&
+                         !child->edits.authorities.length));
         }
         CHECK(!warm || hits > 0);
         litryn_vector_destroy(&actual);
@@ -1672,8 +1772,9 @@ static bool box_lines(litryn_font_opentype *fonts, const char *source, litryn_la
           v.line_count <= capacity);
     for (size_t i = 0; i < v.line_count; ++i)
     {
-        starts[i] = v.lines[i].inline_origin;
-        ends[i] = v.lines[i].inline_origin + v.lines[i].logical_inline_advance;
+        starts[i] = litryn_text_display_line_placed(&v, i)->inline_origin;
+        ends[i] = litryn_text_display_line_placed(&v, i)->inline_origin +
+                  litryn_text_display_line_placed(&v, i)->logical_inline_advance;
     }
     *count = v.line_count;
     litryn_vector_destroy(&svg);

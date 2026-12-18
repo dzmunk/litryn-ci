@@ -8,6 +8,7 @@
 #include "native_inspection.h"
 #include "native_proof.h"
 #include "publishing.h"
+#include "section_units.h"
 
 /* Optional native coordinator, no OS or EditorView dependency. Caller allocator
  * and baseline strings remain alive until destroy. Single-threaded; callbacks
@@ -90,6 +91,9 @@ typedef struct litryn_live_report
     /* Stories evaluated and captured for this publication, and stories that reused a retained
      * result instead. */
     size_t stories_evaluated, stories_retained;
+    /* The text items whose chunks the graph faces were selected on made, its others taken from
+     * the last such graph's (PUBLISHING "The graph's text chunks"). */
+    size_t text_items_made;
     litryn_u64 cpu_us[10], command_cpu_us;
     size_t line_usage_count, provider_calls, total_shaper_calls;
     litryn_composition_line_usage line_usage[LITRYN_COMPOSITION_DIAGNOSTIC_LINES];
@@ -154,22 +158,21 @@ typedef struct litryn_live_snapshot
     const litryn_evaluated_view *view;
     const unsigned char *source, *html;
     size_t source_length, html_length;
-    /* Bytes standing between html's (litryn_section_piece: retained units in sections; the svg,
-     * the packet and the writer's filled buffers in a complete publication), and the whole
-     * output's length counting them. Without pieces, html is the whole. */
+    /* A complete output's bytes standing between html's (litryn_section_piece: the svg, the
+     * packet and the writer's filled buffers), and the whole output's length counting them.
+     * Without pieces, html is the whole. Sections (segment_count nonzero): html is their header
+     * alone (LITRYN_SECTIONS_HEADER bytes), the segments in order stand for the rest
+     * (litryn_native_publication_sections), and sections_length is the whole with the directory
+     * their entries make. */
     const litryn_live_piece *pieces;
     size_t piece_count, sections_length;
-    /* The session holding the pieces: a retained piece may stand without bytes until it is read,
-     * and litryn_live_snapshot_piece_bytes gives it them, updating `pieces` in place. */
+    litryn_section_segment *const *segments;
+    size_t segment_count;
+    /* The session holding the sections: a packet unit of theirs may stand without bytes until it
+     * is read, and litryn_live_snapshot_unit_bytes gives it them. */
     litryn_live_session *owner;
     const litryn_native_edit *interaction;
     const litryn_native_inspection *inspection; /* The scene's, or the one story's. */
-    /* Sections of a complete publication: per directory entry, 1 + the ordinal of the previous
-     * sections publication's unit of its kind it equals (litryn_native_publication_unit_reuse),
-     * relative to sections generation reuse_base; this one is sections_generation. Else empty. */
-    const size_t *unit_reuse;
-    size_t unit_reuse_count;
-    litryn_u64 reuse_base, sections_generation;
 } litryn_live_snapshot;
 
 typedef struct litryn_live_state
@@ -334,6 +337,17 @@ bool litryn_live_composed_reads(const litryn_live_session *, litryn_u64 revision
 size_t litryn_live_resource_count(const litryn_live_session *);
 void litryn_live_destroy(litryn_live_session *session);
 litryn_live_state litryn_live_get(const litryn_live_session *session);
+
+/* How what the session derives from its last results follows an edit, by the publication reuse
+ * and paragraph edit controls: made whole, derived, or derived and compared with the whole. */
+typedef enum litryn_live_derivation
+{
+    LITRYN_LIVE_WHOLE,
+    LITRYN_LIVE_DERIVED,
+    LITRYN_LIVE_VERIFIED
+} litryn_live_derivation;
+
+litryn_live_derivation litryn_live_derivation_of(const litryn_live_session *session);
 /* The caller trusts the document's Lua (LANGUAGE §9 "Trust"): its graphs run the Lua-valued
  * calls in options; until then such a call is refused as needing trust. The grant is bound to the
  * digest of the Lua reached now (litryn_live_lua_digest): while the Lua reached has another
@@ -496,16 +510,16 @@ litryn_result litryn_live_snapshot_get(const litryn_live_session *session, bool 
  * preparation that produced it sends it, and the next preparation serializes again. Later
  * snapshots carry no paint. */
 void litryn_live_release_paint(litryn_live_session *session);
-/* The current publication's pieces whose retained bytes were released, given their bytes again
+/* The current sections' packet units whose bytes were released, given them again
  * (litryn_native_publication_restore_units): for a response that writes them literally. */
 litryn_result litryn_live_restore_units(litryn_live_session *session);
-/* Piece `piece` of the current output, given its bytes as a writer going through it in order
- * reaches it (litryn_native_publication_piece_bytes); the snapshot's pieces follow. */
-litryn_result litryn_live_piece_bytes(litryn_live_session *session, size_t piece,
-                                      const unsigned char *wanted, size_t count);
-/* As litryn_live_piece_bytes, for the snapshot's own pieces: the current publication's or the
+/* A packet unit of the current sections, given its bytes as a writer going through them in order
+ * reaches it (litryn_native_publication_unit_bytes). */
+litryn_result litryn_live_unit_bytes(litryn_live_session *session, const litryn_section_unit *unit);
+/* As litryn_live_unit_bytes, for the snapshot's own sections: the current publication's or the
  * candidate's. */
-litryn_result litryn_live_snapshot_piece_bytes(const litryn_live_snapshot *snapshot, size_t piece);
+litryn_result litryn_live_snapshot_unit_bytes(const litryn_live_snapshot *snapshot,
+                                              const litryn_section_unit *unit);
 /* Read-only canonical facts from the CURRENT adopted complete publication.
  * No implicit evaluation, preparation or adoption. Selected-story and stale
  * paint refuse. Failure preserves *out. Destroy the detached vector before the

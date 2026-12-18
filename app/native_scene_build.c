@@ -77,37 +77,31 @@ static litryn_result frame_gradient_box(const litryn_publishing_frame *f, litryn
     return LITRYN_OK;
 }
 
-static bool line_less(const litryn_native_scene_line *a, const litryn_native_scene_line *b,
-                      const child *children, const litryn_publishing_view *model)
+static bool line_less(const litryn_native_scene_line *a, const litryn_native_scene_line *b)
 {
-    const litryn_publishing_frame *x =
-        &model->frames[children[a->owner.story].display.line_frames[a->owner.local]];
-    const litryn_publishing_frame *y =
-        &model->frames[children[b->owner.story].display.line_frames[b->owner.local]];
-    if (x->page != y->page)
+    if (a->page != b->page)
     {
-        return x->page < y->page;
+        return a->page < b->page;
     }
-    if (x->paint != y->paint)
+    if (a->paint != b->paint)
     {
-        return x->paint < y->paint;
+        return a->paint < b->paint;
     }
     return a->owner.local < b->owner.local;
 }
 
-static litryn_result sift(litryn_native_scene *s, const litryn_publishing_view *model, size_t root,
-                          size_t count)
+static litryn_result sift(litryn_native_scene *s, size_t root, size_t count)
 {
     litryn_native_scene_line *lines = s->lines.data;
     while (root < count / 2)
     {
         TRY(charge(s, 2));
         size_t at = 2 * root + 1;
-        if (at + 1 < count && line_less(&lines[at], &lines[at + 1], s->children.data, model))
+        if (at + 1 < count && line_less(&lines[at], &lines[at + 1]))
         {
             ++at;
         }
-        if (!line_less(&lines[root], &lines[at], s->children.data, model))
+        if (!line_less(&lines[root], &lines[at]))
         {
             break;
         }
@@ -124,7 +118,7 @@ static litryn_result take_regions(litryn_native_scene *s, child *c, size_t i, si
                                   size_t cluster, litryn_vector *regions,
                                   litryn_vector *contributors)
 {
-    const litryn_glyph_geometry_line *line = &c->display.lines[local];
+    const litryn_glyph_geometry_line line = litryn_text_display_line_at(&c->display, local);
     while (c->region < c->inspection.region_count)
     {
         litryn_inspection_region r;
@@ -142,9 +136,9 @@ static litryn_result take_regions(litryn_native_scene *s, child *c, size_t i, si
         r.line = (litryn_u32)i;
         if (r.cluster != SIZE_MAX)
         {
-            REQUIRE(r.cluster >= line->first_cluster &&
-                    r.cluster - line->first_cluster < line->cluster_count);
-            r.cluster = cluster + r.cluster - line->first_cluster;
+            REQUIRE(r.cluster >= line.first_cluster &&
+                    r.cluster - line.first_cluster < line.cluster_count);
+            r.cluster = cluster + r.cluster - line.first_cluster;
         }
         if (r.edit_state == LITRYN_INSPECTION_EDIT_TARGET)
         {
@@ -201,7 +195,7 @@ static litryn_result scene_bends(litryn_native_scene *s, size_t first, size_t en
 static litryn_result take_cells(litryn_native_scene *s, child *c, size_t story, size_t i,
                                 size_t local, size_t cluster, litryn_vector *cells)
 {
-    const litryn_glyph_geometry_line *line = &c->display.lines[local];
+    const litryn_glyph_geometry_line line = litryn_text_display_line_at(&c->display, local);
     while (c->cell < c->edit.count)
     {
         litryn_native_edit_cell cell;
@@ -228,9 +222,9 @@ static litryn_result take_cells(litryn_native_scene *s, child *c, size_t story, 
         cell.navigation_group += c->groups;
         if (cell.cluster != SIZE_MAX)
         {
-            REQUIRE(cell.cluster >= line->first_cluster &&
-                    cell.cluster - line->first_cluster < line->cluster_count);
-            cell.cluster = cluster + cell.cluster - line->first_cluster;
+            REQUIRE(cell.cluster >= line.first_cluster &&
+                    cell.cluster - line.first_cluster < line.cluster_count);
+            cell.cluster = cluster + cell.cluster - line.first_cluster;
         }
         TRY(litryn_vector_append(cells, &cell, 1));
         TRY(litryn_vector_append(&s->cells, &ref, 1));
@@ -334,7 +328,7 @@ static litryn_result by_page(litryn_native_scene *s, child *children,
     {
         const size_t story = lines[i].owner.story;
         child *c0 = &children[story];
-        const size_t page = c0->display.lines[lines[i].owner.local].page;
+        const size_t page = litryn_text_display_line_page(&c0->display, lines[i].owner.local);
         size_t end = i + 1;
         /* A chunk can cover any of this story's lines here. Take it only for the
          * whole story on this page, even if another story paints between two frames. */
@@ -343,15 +337,17 @@ static litryn_result by_page(litryn_native_scene *s, child *children,
         for (; end < line_count && lines[end].owner.story == story; ++end)
         {
             const size_t local = lines[end].owner.local;
-            const litryn_glyph_geometry_line *line = &c0->display.lines[local];
-            if (line->page != page)
+            const litryn_glyph_geometry_line line =
+                litryn_text_display_line_at(&c0->display, local);
+            if (line.page != page)
             {
                 break;
             }
             const size_t previous = lines[end - 1].owner.local;
-            const litryn_glyph_geometry_line *before = &c0->display.lines[previous];
+            const litryn_glyph_geometry_line before =
+                litryn_text_display_line_at(&c0->display, previous);
             run = run && local == previous + 1 &&
-                  line->first_cluster == before->first_cluster + before->cluster_count;
+                  line.first_cluster == before.first_cluster + before.cluster_count;
         }
         run = run && part->line_count == end - i;
         bool single = run && c0->owner->interaction.geometry != NULL;
@@ -392,8 +388,8 @@ static litryn_result by_page(litryn_native_scene *s, child *children,
             TRY(charge(s, 1));
             child *c = &children[lines[i].owner.story];
             const size_t local = lines[i].owner.local;
-            const litryn_glyph_geometry_line *line = &c->display.lines[local];
-            litryn_line_box box = c->display.line_boxes[local];
+            const litryn_glyph_geometry_line line = litryn_text_display_line_at(&c->display, local);
+            litryn_line_box box = litryn_text_display_line_box(&c->display, local);
             box.order += c->reading;
             TRY(litryn_vector_append(boxes, &box, 1));
             lines[i].first_cluster = cluster;
@@ -405,18 +401,18 @@ static litryn_result by_page(litryn_native_scene *s, child *children,
             {
                 TRY(take_cells(s, c, lines[i].owner.story, i, local, cluster, cells));
             }
-            cluster += line->cluster_count;
+            cluster += line.cluster_count;
         }
         /* The story's segments for this page, each placed: one, or several where lines moved
          * onto it. */
         while (regions_found)
         {
-            const litryn_glyph_geometry_line *top =
-                &c0->display.lines[lines[first_line].owner.local];
+            const litryn_glyph_geometry_line top =
+                litryn_text_display_line_at(&c0->display, lines[first_line].owner.local);
             litryn_inspection_segment placed = regions_of;
             /* Unsigned arithmetic: each placed base is a number the scene's regions hold. */
             placed.line = regions_of.line - lines[first_line].owner.local + first_line;
-            placed.cluster = regions_of.cluster - top->first_cluster + first_cluster;
+            placed.cluster = regions_of.cluster - top.first_cluster + first_cluster;
             placed.component = regions_of.component + c0->components;
             placed.target = regions_of.target + c0->targets;
             c0->region += regions_of.region_count;
@@ -447,13 +443,13 @@ static litryn_result by_page(litryn_native_scene *s, child *children,
         const bool segmented = single && found;
         while (single && found)
         {
-            const litryn_glyph_geometry_line *top =
-                &c0->display.lines[lines[first_line].owner.local];
+            const litryn_glyph_geometry_line top =
+                litryn_text_display_line_at(&c0->display, lines[first_line].owner.local);
             litryn_native_edit_segment placed = g;
             /* Unsigned arithmetic: each placed base is a number the scene's cells hold. */
             placed.line = g.line - lines[first_line].owner.local + first_line;
             placed.cluster =
-                g.extent.has_clusters ? g.cluster - top->first_cluster + first_cluster : 0;
+                g.extent.has_clusters ? g.cluster - top.first_cluster + first_cluster : 0;
             placed.target = g.target + c0->targets;
             placed.navigation_group = g.navigation_group + c0->groups;
             TRY(charge(s, 1));
@@ -766,20 +762,23 @@ static litryn_result assemble(litryn_native_scene *s, const litryn_source *sourc
         }
         size_t boxed = SIZE_MAX;
         litryn_layout_unit box[4] = {0};
+        litryn_text_display_reader lines_read = litryn_text_display_read(&c->display);
         for (size_t k = 0; k < c->display.line_count; ++k)
         {
             TRY(charge(s, 1));
-            const size_t frame = c->display.line_frames[k];
+            const litryn_line_box line_box = litryn_text_display_read_box(&lines_read, k, false);
+            const size_t frame = line_box.frame;
             REQUIRE(frame < model.frame_count && model.frames[frame].story == i &&
-                    model.frames[frame].page == c->display.lines[k].page &&
+                    model.frames[frame].page == line_box.page &&
                     litryn_line_box_equal(c->inspection.line_boxes[k], c->edit.line_boxes[k]) &&
-                    litryn_line_box_equal(c->inspection.line_boxes[k], c->display.line_boxes[k]));
+                    litryn_line_box_equal(c->inspection.line_boxes[k], line_box));
             if (frame != boxed)
             {
                 TRY(frame_gradient_box(&model.frames[frame], box));
                 boxed = frame;
             }
             litryn_native_scene_line entry = {.owner = {i, k},
+                                              .page = model.frames[frame].page,
                                               .paint = model.frames[frame].paint,
                                               .non_printing = model.frames[frame].non_printing};
             memcpy(entry.box, box, sizeof(box));
@@ -793,18 +792,18 @@ static litryn_result assemble(litryn_native_scene *s, const litryn_source *sourc
     bool sorted = true;
     for (size_t i = 1; sorted && i < line_count; ++i)
     {
-        sorted = line_less(&lines[i - 1], &lines[i], s->children.data, &model);
+        sorted = line_less(&lines[i - 1], &lines[i]);
     }
     for (size_t i = line_count / 2; !sorted && i; --i)
     {
-        TRY(sift(s, &model, i - 1, line_count));
+        TRY(sift(s, i - 1, line_count));
     }
     for (size_t i = line_count; !sorted && i > 1; --i)
     {
         const litryn_native_scene_line swap = lines[0];
         lines[0] = lines[i - 1];
         lines[i - 1] = swap;
-        TRY(sift(s, &model, 0, i - 1));
+        TRY(sift(s, 0, i - 1));
     }
     /* One fresh story whose lines keep their own order, under the same identity and pages: every
      * base is zero and every renumbering the identity, so the descriptors built below would equal
@@ -828,15 +827,16 @@ static litryn_result assemble(litryn_native_scene *s, const litryn_source *sourc
     }
     for (size_t i = 0, first = 0; borrow && i < line_count; ++i)
     {
-        const litryn_glyph_geometry_line *line = &children[0].display.lines[i];
-        borrow = lines[i].owner.local == i && line->first_cluster == first;
-        first += line->cluster_count;
+        const litryn_glyph_geometry_line line =
+            litryn_text_display_line_at(&children[0].display, i);
+        borrow = lines[i].owner.local == i && line.first_cluster == first;
+        first += line.cluster_count;
     }
     for (size_t i = 0, first = 0; borrow && i < line_count; ++i)
     {
         TRY(charge(s, 1));
         lines[i].first_cluster = first;
-        first += children[0].display.lines[i].cluster_count;
+        first += litryn_text_display_line_placed(&children[0].display, i)->cluster_count;
     }
     if (borrow)
     {
@@ -918,13 +918,13 @@ static litryn_result assemble(litryn_native_scene *s, const litryn_source *sourc
         TRY(charge(s, 1));
         child *c = &children[lines[i].owner.story];
         const size_t local = lines[i].owner.local;
-        litryn_line_box box = c->display.line_boxes[local];
+        litryn_line_box box = litryn_text_display_line_box(&c->display, local);
         box.order += c->reading;
         TRY(litryn_vector_append(boxes, &box, 1));
         lines[i].first_cluster = cluster;
         TRY(take_regions(s, c, i, local, cluster, regions, contributors));
         TRY(take_cells(s, c, lines[i].owner.story, i, local, cluster, cells));
-        cluster += c->display.lines[local].cluster_count;
+        cluster += litryn_text_display_line_placed(&c->display, local)->cluster_count;
     }
     if (!paged)
     {

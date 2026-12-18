@@ -2099,9 +2099,86 @@ static bool story_body_groups(void)
     return true;
 }
 
+/* The body span of every change in a story of many paragraphs with gaps of several widths is the
+ * one a walk of its items finds: from the last item starting at or before the change to the first
+ * ending at or after it. */
+static bool body_span_matches_walk(void)
+{
+    enum
+    {
+        PARAGRAPHS = 150
+    };
+
+    char text[PARAGRAPHS * 32 + 64];
+    size_t length = (size_t)snprintf(text, sizeof(text), "\\story(s,through:[]){");
+    for (size_t i = 0; i < PARAGRAPHS; ++i)
+    {
+        const char *gap = i % 3 == 0 ? "\n\n" : i % 3 == 1 ? "\n\n\n" : "\n \n";
+        length += (size_t)snprintf(text + length, sizeof(text) - length, "%sP%zu%s", i ? gap : "",
+                                   i, i % 7 ? "" : " longer");
+    }
+    length += (size_t)snprintf(text + length, sizeof(text) - length, "}\n");
+    proof_fixture fixture;
+    litryn_authored_result *result = NULL;
+    CHECK(fixture_build(&fixture, text, length));
+    CHECK(litryn_authored_reuse_initialize(fixture.flat, &result, NULL) == LITRYN_OK);
+    litryn_authored_handle story, body = litryn_authored_handle_null();
+    litryn_authored_node_info info;
+    CHECK(body_child(result, 0, &story));
+    CHECK(litryn_authored_result_node(result, story, &info) == LITRYN_OK);
+    for (size_t i = 0; i < info.entry_count; ++i)
+    {
+        litryn_authored_entry entry;
+        CHECK(litryn_authored_result_entry(result, story, i, &entry) == LITRYN_OK);
+        body = entry.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT ? entry.target : body;
+    }
+    CHECK(litryn_authored_result_node(result, body, &info) == LITRYN_OK &&
+          info.child_count == PARAGRAPHS);
+    size_t starts[PARAGRAPHS], ends[PARAGRAPHS];
+    for (size_t k = 0; k < PARAGRAPHS; ++k)
+    {
+        litryn_authored_handle paragraph;
+        litryn_authored_origin whole;
+        CHECK(litryn_authored_result_child(result, body, k, &paragraph) == LITRYN_OK);
+        CHECK(litryn_authored_result_origin(result, paragraph, 0, &whole) == LITRYN_OK);
+        starts[k] = whole.start;
+        ends[k] = whole.start + whole.length;
+    }
+    static const size_t lengths[] = {0, 1, 2, 5, 40};
+    for (size_t start = 0; start <= length; ++start)
+    {
+        for (size_t l = 0; l < sizeof(lengths) / sizeof(*lengths); ++l)
+        {
+            if (lengths[l] > length - start)
+            {
+                continue;
+            }
+            const size_t end = start + lengths[l];
+            size_t first = SIZE_MAX, last = SIZE_MAX;
+            for (size_t k = 0; k < PARAGRAPHS; ++k)
+            {
+                first = starts[k] <= start ? k : first;
+                last = last == SIZE_MAX && ends[k] >= end ? k : last;
+            }
+            const bool expected = first != SIZE_MAX && last != SIZE_MAX && last >= first;
+            size_t root = 9, at = 0, count = 0, from = 0, to = 0;
+            bool found = true;
+            CHECK(litryn_authored_reuse_body_span(result, start, lengths[l], &root, &at, &count,
+                                                  &from, &to, &found) == LITRYN_OK);
+            CHECK(found == expected);
+            CHECK(!found || (root == 0 && at == first && count == last - first + 1 &&
+                             from == starts[first] && to == ends[last]));
+        }
+    }
+    litryn_authored_result_destroy(result);
+    fixture_destroy(&fixture);
+    return true;
+}
+
 static bool all_reuse_tests(void)
 {
     CHECK(story_body_groups());
+    CHECK(body_span_matches_walk());
     CHECK(multi_page_boundary_cases());
     CHECK(multi_page_replacement_and_shift());
     CHECK(cardinality_and_order_key_cases());

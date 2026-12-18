@@ -41,11 +41,12 @@ static bool scene_paint_checks(const litryn_native_scene *scene,
         litryn_text_display_view child;
         CHECK(litryn_text_display_get(litryn_render_frame_display(children[ref.owner.story].frame),
                                       &child) == LITRYN_OK);
-        const litryn_glyph_geometry_line *line = &child.lines[ref.owner.local];
-        for (size_t k = 0; k < line->glyph_count; ++k)
+        const litryn_glyph_geometry_line line =
+            litryn_text_display_line_at(&child, ref.owner.local);
+        for (size_t k = 0; k < line.glyph_count; ++k)
         {
             const litryn_text_draw d_record =
-                litryn_text_display_draw_at(&child, line->first_glyph + k);
+                litryn_text_display_draw_at(&child, line.first_glyph + k);
             const litryn_text_draw *d = &d_record;
             const litryn_glyph_geometry_glyph *g = &d->geometry;
             const litryn_text_display_cluster c_record =
@@ -67,7 +68,7 @@ static bool scene_paint_checks(const litryn_native_scene *scene,
             expected_draws[glyphs].page = page;
             expected_draws[glyphs].line = i;
             expected_draws[glyphs].paint = ref.paint;
-            expected_draws[glyphs].cluster = ref.first_cluster + g->cluster - line->first_cluster;
+            expected_draws[glyphs].cluster = ref.first_cluster + g->cluster - line.first_cluster;
             expected_draws[glyphs].logical = c->logical_start;
             expected_draws[glyphs].length = c->logical_length;
             const int n =
@@ -1015,10 +1016,12 @@ static bool publication_output_checks(litryn_native_publication *publication,
     ++post.revision;
     CHECK(litryn_native_publication_serialize(publication, true, 16000000, &post, SIZE_MAX, &report,
                                               NULL) == LITRYN_OK);
-    CHECK(litryn_native_publication_html(publication, &html, &length) == LITRYN_OK && length > 48 &&
-          !memcmp(html, "LITRYNU3", 8));
-    const litryn_vector borrowed = {.data = (void *)html, .length = length};
-    CHECK(scene_occurrences(&borrowed, "\"relocation\":null") == 1);
+    CHECK(litryn_native_publication_html(publication, &html, &length) != LITRYN_OK);
+    litryn_vector sections;
+    CHECK(publication_whole(publication, &sections) && sections.length > 48 &&
+          !memcmp(sections.data, "LITRYNU3", 8));
+    CHECK(scene_occurrences(&sections, "\"relocation\":null") == 1);
+    litryn_vector_destroy(&sections);
     printf("publication output: fresh global relocation, stale refusal, exact full/sections, %zu "
            "allocation refusals\n",
            sites);

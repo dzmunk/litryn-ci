@@ -14,6 +14,7 @@ typedef struct litryn_plan_stores
     litryn_vector slots; /* No fixed count (DEVELOPMENT "No artificial limits"). */
     const litryn_font_opentype *fonts;
     litryn_u64 made; /* Stores made, for their identity ranges. */
+    bool open;       /* In a transaction (litryn_plan_stores_begin). */
 } litryn_plan_stores;
 
 void litryn_plan_stores_init(litryn_plan_stores *, litryn_allocator);
@@ -28,6 +29,11 @@ void litryn_plan_stores_number(litryn_plan_stores *, litryn_paragraph_reuse *);
 litryn_result litryn_plan_stores_take(litryn_plan_stores *, const litryn_publishing_view *graph,
                                       const litryn_font_opentype *fonts, bool sizing,
                                       litryn_paragraph_reuse **out);
+/* A transaction over every store (litryn_paragraph_reuse_begin): those a take hands out while it
+ * is open join it. Settle or restore ends it. */
+void litryn_plan_stores_begin(litryn_plan_stores *);
+void litryn_plan_stores_settle(litryn_plan_stores *);
+void litryn_plan_stores_restore(litryn_plan_stores *);
 /* The final pass's store of the story `id` while the stores are of `fonts` (the last take's);
  * NULL when there is none. Makes and releases nothing: the store is valid until the next take or
  * clear, for a composition of that story beside the passes (a retained story made current). */

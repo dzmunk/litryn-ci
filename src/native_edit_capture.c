@@ -106,7 +106,9 @@ static litryn_result grapheme_boundary(const litryn_evaluated_snapshot *s, graph
 
 static int64_t framed_top(const litryn_text_display_view *d, size_t line, int64_t top)
 {
-    return d->framed && top < d->line_boxes[line].top ? d->line_boxes[line].top : top;
+    return d->framed && top < litryn_text_display_line_box(d, line).top
+               ? litryn_text_display_line_box(d, line).top
+               : top;
 }
 
 static litryn_result spend(size_t *visits, size_t cap, size_t count)
@@ -137,7 +139,7 @@ static litryn_result boundary(const litryn_evaluated_snapshot *s,
         logical, cache->item, &probes);
     TRY(spend(visits, cap, probes));
     cache->item = lo;
-    size_t mapped = at;
+    size_t mapped = at, hint = 0;
     for (size_t i = lo; i < s->item_count; ++i)
     {
         const litryn_text_item item = litryn_evaluated_item_at(s, &at, i);
@@ -161,12 +163,12 @@ static litryn_result boundary(const litryn_evaluated_snapshot *s,
             {
                 continue;
             }
-            if (((const size_t *)targets->mappings.data)[j] != target)
+            if (litryn_forward_mapping_target(targets, &hint, j) != target)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            const litryn_forward_target *object =
-                &((const litryn_forward_target *)targets->targets.data)[target];
+            const litryn_forward_target held = litryn_forward_target_at(targets, &hint, target);
+            const litryn_forward_target *object = &held;
             if (object->kind == LITRYN_FORWARD_TARGET_OBJECT)
             {
                 /* An inline object (LANGUAGE §5), or a field's generated label: its
@@ -244,7 +246,7 @@ static litryn_result target_at(const litryn_evaluated_snapshot *s,
     const size_t lo = litryn_text_item_search(&s->records, &at, LITRYN_TEXT_ITEM_ENDS_PAST, start,
                                               SIZE_MAX, &probes);
     TRY(spend(visits, limit, probes));
-    size_t mapped = 0;
+    size_t mapped = 0, hint = 0;
     for (size_t i = lo; i < s->item_count; ++i)
     {
         const litryn_text_item item = litryn_evaluated_item_at(s, &at, i);
@@ -266,7 +268,7 @@ static litryn_result target_at(const litryn_evaluated_snapshot *s,
             {
                 continue;
             }
-            size_t value = ((const size_t *)targets->mappings.data)[j];
+            size_t value = litryn_forward_mapping_target(targets, &hint, j);
             if (value == SIZE_MAX || (seen && value != id))
             {
                 *out = SIZE_MAX;
@@ -674,6 +676,19 @@ static int cell_key_order(const void *x, const void *y)
     return a->cell < b->cell ? -1 : a->cell > b->cell;
 }
 
+/* The keys in order: cells usually come by target and paragraph already, then they are left. */
+static void cell_keys_sort(cell_key *keys, size_t n)
+{
+    for (size_t i = 1; i < n; ++i)
+    {
+        if (cell_key_order(&keys[i - 1], &keys[i]) > 0)
+        {
+            qsort(keys, n, sizeof(*keys), cell_key_order);
+            return;
+        }
+    }
+}
+
 /* Whether the word and sentence edges of a capture made with reuse read only the targets its cells
  * hold and the paragraphs holding those, not every target and mapping of the text: the targets name
  * the first each chunk made (chunk i holding paragraph i and the records before it), and the cells
@@ -683,20 +698,19 @@ static bool sparse_edges(const litryn_evaluated_snapshot *s, const litryn_forwar
                          size_t cells)
 {
     return s->records.chunk_count && s->records.chunk_count == s->paragraph_count + 1 &&
-           targets->chunk_targets.length == s->records.chunk_count + 1 &&
-           cells < (targets->targets.length + s->mapping_count) / 4;
+           targets->chunked && targets->spine->count == s->records.chunk_count &&
+           cells < (litryn_forward_target_count(targets) + s->mapping_count) / 4;
 }
 
 /* The chunk whose mappings made target `id`: the last whose first target is at or before it. */
 static size_t target_chunk(const litryn_forward_targets *targets, size_t id)
 {
-    const size_t *first = targets->chunk_targets.data;
     size_t lo = 0;
-    size_t hi = targets->chunk_targets.length - 1;
+    size_t hi = targets->spine->count;
     while (hi - lo > 1)
     {
         const size_t mid = lo + (hi - lo) / 2;
-        if (first[mid] <= id)
+        if (litryn_forward_chunk_first(targets, mid) <= id)
         {
             lo = mid;
         }
@@ -712,14 +726,14 @@ static size_t target_chunk(const litryn_forward_targets *targets, size_t id)
  * them, and those start in logical order. */
 static size_t target_from(const litryn_forward_targets *targets, size_t at, size_t *visits)
 {
-    const litryn_forward_target *t = targets->targets.data;
+    size_t hint = 0;
     size_t lo = 0;
-    size_t hi = targets->targets.length;
+    size_t hi = litryn_forward_target_count(targets);
     while (lo < hi)
     {
         ++*visits;
         const size_t mid = lo + (hi - lo) / 2;
-        if (t[mid].logical_start < at)
+        if (litryn_forward_target_at(targets, &hint, mid).logical_start < at)
         {
             lo = mid + 1;
         }
@@ -840,9 +854,9 @@ static litryn_result annotate_words(litryn_allocator allocator,
 {
     *complete = true;
     *read = 0;
-    const size_t count = targets->targets.length;
+    const size_t count = litryn_forward_target_count(targets);
     const size_t n = cells->length;
-    const litryn_forward_target *t = targets->targets.data;
+    size_t hint = 0;
     litryn_native_edit_cell *c = cells->data;
     /* No accessible cells means no word edges, even when source authority has
      * admitted nonempty Text targets. Keep the empty case out of bucket
@@ -872,7 +886,7 @@ static litryn_result annotate_words(litryn_allocator allocator,
         {
             keys[i] = (cell_key){c[i].target, i};
         }
-        qsort(keys, n, sizeof(*keys), cell_key_order);
+        cell_keys_sort(keys, n);
         slots = 0;
         for (size_t i = 0; i < n; ++i)
         {
@@ -900,21 +914,22 @@ static litryn_result annotate_words(litryn_allocator allocator,
             goto done;
         }
         ++work.visits;
-        if (t[id].kind != LITRYN_FORWARD_TARGET_TEXT)
+        const litryn_forward_target target = litryn_forward_target_at(targets, &hint, id);
+        if (target.kind != LITRYN_FORWARD_TARGET_TEXT)
         {
             continue;
         }
-        if (t[id].logical_start > snapshot->text_length ||
-            t[id].logical_length > snapshot->text_length - t[id].logical_start)
+        if (target.logical_start > snapshot->text_length ||
+            target.logical_length > snapshot->text_length - target.logical_start)
         {
             *out = work;
             *complete = false;
             goto done; /* Invalid classification cannot revoke ordinary editing. */
         }
-        total += t[id].logical_length;
-        if (t[id].logical_length > largest)
+        total += target.logical_length;
+        if (target.logical_length > largest)
         {
-            largest = t[id].logical_length;
+            largest = target.logical_length;
         }
     }
     if (!largest)
@@ -958,23 +973,25 @@ static litryn_result annotate_words(litryn_allocator allocator,
         {
             if (!i || keys[i].key != keys[i - 1].key)
             {
-                const litryn_forward_target *at = &t[keys[i].key];
+                const litryn_forward_target at =
+                    litryn_forward_target_at(targets, &hint, keys[i].key);
                 states[k++] = (word_target){.target = keys[i].key,
                                             .first = i,
                                             .end = i,
-                                            .covered = at->logical_start,
-                                            .valid = at->kind == LITRYN_FORWARD_TARGET_TEXT};
+                                            .covered = at.logical_start,
+                                            .valid = at.kind == LITRYN_FORWARD_TARGET_TEXT};
             }
             order[i] = keys[i].cell;
             ++states[k - 1].end;
         }
         /* A target's mappings follow the one that made it, in its chunk (chunk_targets), and
          * start before its end: mappings start in logical order. */
-        const size_t *owners = targets->mappings.data;
         for (size_t k = 0; k < slots && result == LITRYN_OK; ++k)
         {
             word_target *state = &states[k];
-            const size_t end = t[state->target].logical_start + t[state->target].logical_length;
+            const litryn_forward_target own =
+                litryn_forward_target_at(targets, &hint, state->target);
+            const size_t end = own.logical_start + own.logical_length;
             size_t mapped = 0;
             for (size_t i = snapshot->records.chunks[target_chunk(targets, state->target)].mapping;
                  i < snapshot->mapping_count; ++i)
@@ -990,9 +1007,9 @@ static litryn_result annotate_words(litryn_allocator allocator,
                 {
                     break;
                 }
-                if (owners[i] == state->target)
+                if (litryn_forward_mapping_target(targets, &hint, i) == state->target)
                 {
-                    cover(state, &t[state->target], &m, snapshot->text_length);
+                    cover(state, &own, &m, snapshot->text_length);
                 }
             }
         }
@@ -1001,9 +1018,10 @@ static litryn_result annotate_words(litryn_allocator allocator,
     {
         for (size_t i = 0; i < count; ++i)
         {
+            const litryn_forward_target at = litryn_forward_target_at(targets, &hint, i);
             states[i] = (word_target){.target = i,
-                                      .covered = t[i].logical_start,
-                                      .valid = t[i].kind == LITRYN_FORWARD_TARGET_TEXT};
+                                      .covered = at.logical_start,
+                                      .valid = at.kind == LITRYN_FORWARD_TARGET_TEXT};
             ++work.visits;
         }
         for (size_t i = 0; i < n; ++i)
@@ -1029,7 +1047,7 @@ static litryn_result annotate_words(litryn_allocator allocator,
         for (size_t i = 0; i < snapshot->mapping_count; ++i)
         {
             ++work.visits;
-            size_t id = ((const size_t *)targets->mappings.data)[i];
+            size_t id = litryn_forward_mapping_target(targets, &hint, i);
             /* A target with no cell here takes no edges: its mappings go unread. */
             if (id == SIZE_MAX || id >= count || states[id].first == states[id].end)
             {
@@ -1037,7 +1055,8 @@ static litryn_result annotate_words(litryn_allocator allocator,
             }
             const litryn_text_mapping mapping =
                 litryn_text_mapping_at(&snapshot->records, &mapped, i);
-            cover(&states[id], &t[id], &mapping, snapshot->text_length);
+            const litryn_forward_target own = litryn_forward_target_at(targets, &hint, id);
+            cover(&states[id], &own, &mapping, snapshot->text_length);
         }
     }
     if (result == LITRYN_OK)
@@ -1048,11 +1067,12 @@ static litryn_result annotate_words(litryn_allocator allocator,
             ++work.visits;
             const word_target *state = &states[k];
             const size_t id = state->target;
+            const litryn_forward_target own = litryn_forward_target_at(targets, &hint, id);
             if (!state->valid || state->first == state->end ||
-                state->covered != t[id].logical_start + t[id].logical_length)
+                state->covered != own.logical_start + own.logical_length)
             {
                 /* Only a text target's cells take edges; one skipped leaves them unclassified. */
-                *complete &= state->first == state->end || t[id].kind != LITRYN_FORWARD_TARGET_TEXT;
+                *complete &= state->first == state->end || own.kind != LITRYN_FORWARD_TARGET_TEXT;
                 continue;
             }
             if (work.visits >= visit_limit)
@@ -1060,8 +1080,8 @@ static litryn_result annotate_words(litryn_allocator allocator,
                 result = LITRYN_ERROR_LIMIT;
                 break;
             }
-            const unsigned char *text = snapshot->text + t[id].logical_start;
-            const size_t length = t[id].logical_length;
+            const unsigned char *text = snapshot->text + own.logical_start;
+            const size_t length = own.logical_length;
             /* With cells copied from the last capture, which keep their edges, only the segments
              * holding a new cell are classified; the whole target is still checked first, so an
              * invalid one gets no edges, exactly as when classified at once. */
@@ -1085,12 +1105,12 @@ static litryn_result annotate_words(litryn_allocator allocator,
                 for (size_t i = state->first; i < state->end; ++i)
                 {
                     const litryn_native_edit_cell *cell = &c[order[i]];
-                    if (!kept_lines[cell->line] && cell->start >= t[id].logical_start &&
-                        cell->start - t[id].logical_start <= length &&
-                        cell->length <= length - (cell->start - t[id].logical_start))
+                    if (!kept_lines[cell->line] && cell->start >= own.logical_start &&
+                        cell->start - own.logical_start <= length &&
+                        cell->length <= length - (cell->start - own.logical_start))
                     {
-                        mark[cell->start - t[id].logical_start] = 1;
-                        mark[cell->start - t[id].logical_start + cell->length] = 1;
+                        mark[cell->start - own.logical_start] = 1;
+                        mark[cell->start - own.logical_start + cell->length] = 1;
                     }
                 }
                 result = classify_segments(text, length, edges, mark, visit_limit, &work);
@@ -1125,13 +1145,13 @@ static litryn_result annotate_words(litryn_allocator allocator,
                 litryn_native_edit_cell *cell = &c[order[i]];
                 if (cell->suppressed || cell->continuation ||
                     cell->kind != LITRYN_NATIVE_EDIT_TEXT_CLUSTER ||
-                    cell->start < t[id].logical_start ||
-                    cell->start - t[id].logical_start > t[id].logical_length ||
-                    cell->length > t[id].logical_length - (cell->start - t[id].logical_start))
+                    cell->start < own.logical_start ||
+                    cell->start - own.logical_start > own.logical_length ||
+                    cell->length > own.logical_length - (cell->start - own.logical_start))
                 {
                     continue;
                 }
-                size_t before = cell->start - t[id].logical_start;
+                size_t before = cell->start - own.logical_start;
                 if (kept_lines && (mark[before] != 2 || mark[before + cell->length] != 2))
                 {
                     continue; /* Copied, in a segment no new cell touches: its edges stand. */
@@ -1244,22 +1264,22 @@ static litryn_result paragraph_targets(const litryn_evaluated_snapshot *snapshot
                                        bool sparse, size_t visit_limit, size_t *visits, size_t *low,
                                        size_t *high)
 {
-    const litryn_forward_target *t = targets->targets.data;
+    size_t hint = 0;
     size_t first = SIZE_MAX;
     size_t last = 0;
     size_t read = SIZE_MAX;
     for (size_t i = 0; i < count; ++i)
     {
         const size_t target = made[i].target;
-        if (target == read || target >= targets->targets.length)
+        if (target == read || target >= litryn_forward_target_count(targets))
         {
             continue;
         }
         read = target;
-        const size_t p =
-            t[target].kind == LITRYN_FORWARD_TARGET_TEXT
-                ? paragraph_of(snapshot, t[target].logical_start, t[target].logical_length, visits)
-                : SIZE_MAX;
+        const litryn_forward_target t = litryn_forward_target_at(targets, &hint, target);
+        const size_t p = t.kind == LITRYN_FORWARD_TARGET_TEXT
+                             ? paragraph_of(snapshot, t.logical_start, t.logical_length, visits)
+                             : SIZE_MAX;
         first = p < first ? p : first;
         last = p != SIZE_MAX && p > last ? p : last;
     }
@@ -1271,14 +1291,17 @@ static litryn_result paragraph_targets(const litryn_evaluated_snapshot *snapshot
     const litryn_text_paragraph *to = &snapshot->paragraphs[last];
     const size_t end = to->logical_start + to->logical_length;
     for (size_t i = sparse ? target_from(targets, from->logical_start, visits) : 0;
-         i < targets->targets.length && (!sparse || t[i].logical_start <= end); ++i)
+         i < litryn_forward_target_count(targets) &&
+         (!sparse || litryn_forward_target_at(targets, &hint, i).logical_start <= end);
+         ++i)
     {
         if (++*visits >= visit_limit)
         {
             return LITRYN_ERROR_LIMIT;
         }
-        if (t[i].kind == LITRYN_FORWARD_TARGET_TEXT && t[i].logical_start >= from->logical_start &&
-            t[i].logical_start <= end)
+        const litryn_forward_target t = litryn_forward_target_at(targets, &hint, i);
+        if (t.kind == LITRYN_FORWARD_TARGET_TEXT && t.logical_start >= from->logical_start &&
+            t.logical_start <= end)
         {
             *low = i < *low ? i : *low;
             *high = i > *high ? i : *high;
@@ -1374,9 +1397,9 @@ static litryn_result whole_units(litryn_allocator allocator,
                                  size_t storage_limit, size_t visit_limit, size_t *visits,
                                  size_t *read)
 {
-    const size_t count = targets->targets.length;
+    const size_t count = litryn_forward_target_count(targets);
     const size_t paragraphs = snapshot->paragraph_count;
-    const litryn_forward_target *t = targets->targets.data;
+    size_t hint = 0;
     litryn_native_edit_cell *c = cells->data;
     /* A paragraph's slot in `first` and its text. */
     const size_t slots = 1 + sizeof(paragraph_text) / sizeof(size_t);
@@ -1421,12 +1444,13 @@ static litryn_result whole_units(litryn_allocator allocator,
         /* Each text target's paragraph; then the cells bucketed by paragraph, in cell order. */
         for (size_t i = 0; i < count; ++i)
         {
-            owner[i] = t[i].kind == LITRYN_FORWARD_TARGET_TEXT
-                           ? paragraph_of(snapshot, t[i].logical_start, t[i].logical_length, &work)
+            const litryn_forward_target t = litryn_forward_target_at(targets, &hint, i);
+            owner[i] = t.kind == LITRYN_FORWARD_TARGET_TEXT
+                           ? paragraph_of(snapshot, t.logical_start, t.logical_length, &work)
                            : SIZE_MAX;
             if (owner[i] != SIZE_MAX)
             {
-                paragraph_text_add(&text[owner[i]], snapshot, &t[i]);
+                paragraph_text_add(&text[owner[i]], snapshot, &t);
             }
         }
         memset(first, 0, (paragraphs + 1) * sizeof(size_t));
@@ -1497,9 +1521,9 @@ static litryn_result sparse_units(litryn_allocator allocator,
                                   size_t storage_limit, size_t visit_limit, size_t *visits,
                                   size_t *read)
 {
-    const size_t count = targets->targets.length;
+    const size_t count = litryn_forward_target_count(targets);
     const size_t n = cells->length;
-    const litryn_forward_target *t = targets->targets.data;
+    size_t hint = 0;
     litryn_native_edit_cell *c = cells->data;
     if (n > storage_limit / (sizeof(cell_key) + sizeof(size_t)) || n > visit_limit / 8)
     {
@@ -1532,11 +1556,12 @@ static litryn_result sparse_units(litryn_allocator allocator,
             {
                 if (c[i].target != keyed_target)
                 {
-                    const litryn_forward_target *k = &t[c[i].target];
+                    const litryn_forward_target k =
+                        litryn_forward_target_at(targets, &hint, c[i].target);
                     keyed_target = c[i].target;
                     keyed_paragraph =
-                        k->kind == LITRYN_FORWARD_TARGET_TEXT
-                            ? paragraph_of(snapshot, k->logical_start, k->logical_length, &work)
+                        k.kind == LITRYN_FORWARD_TARGET_TEXT
+                            ? paragraph_of(snapshot, k.logical_start, k.logical_length, &work)
                             : SIZE_MAX;
                 }
                 p = keyed_paragraph;
@@ -1551,7 +1576,7 @@ static litryn_result sparse_units(litryn_allocator allocator,
                 c[i].units = 0;
             }
         }
-        qsort(keys, held, sizeof(*keys), cell_key_order);
+        cell_keys_sort(keys, held);
         for (size_t i = 0; i < held; ++i)
         {
             ++work;
@@ -1575,14 +1600,17 @@ static litryn_result sparse_units(litryn_allocator allocator,
         const litryn_text_paragraph *g = &snapshot->paragraphs[p];
         paragraph_text text = {SIZE_MAX, 0};
         for (size_t k = target_from(targets, g->logical_start, &work);
-             k < count && t[k].logical_start <= g->logical_start + g->logical_length; ++k)
+             k < count && litryn_forward_target_at(targets, &hint, k).logical_start <=
+                              g->logical_start + g->logical_length;
+             ++k)
         {
             ++work;
             ++*read;
-            if (t[k].kind == LITRYN_FORWARD_TARGET_TEXT &&
-                paragraph_of(snapshot, t[k].logical_start, t[k].logical_length, &work) == p)
+            const litryn_forward_target t = litryn_forward_target_at(targets, &hint, k);
+            if (t.kind == LITRYN_FORWARD_TARGET_TEXT &&
+                paragraph_of(snapshot, t.logical_start, t.logical_length, &work) == p)
             {
-                paragraph_text_add(&text, snapshot, &t[k]);
+                paragraph_text_add(&text, snapshot, &t);
             }
         }
         r = work >= visit_limit
@@ -1632,9 +1660,9 @@ static litryn_i64 blank_caret(const litryn_text_display_view *d,
                               const litryn_glyph_geometry_line *line, size_t id)
 {
     const litryn_i64 left =
-        d->framed ? d->line_boxes[id].left : d->page_boxes[line->page].body_left;
-    const litryn_i64 right =
-        d->framed ? d->line_boxes[id].right : d->page_boxes[line->page].body_right;
+        d->framed ? litryn_text_display_line_box(d, id).left : d->page_boxes[line->page].body_left;
+    const litryn_i64 right = d->framed ? litryn_text_display_line_box(d, id).right
+                                       : d->page_boxes[line->page].body_right;
     return line->inline_origin < left    ? left
            : line->inline_origin > right ? right
                                          : line->inline_origin;
@@ -1682,25 +1710,26 @@ static litryn_result caret_cell(const litryn_text_display_view *d,
                                 const litryn_text_line_end *end, bool *too_wide,
                                 litryn_vector *cells, litryn_vector *bends, litryn_vector *sources)
 {
-    const litryn_glyph_geometry_line *line = &d->lines[line_id];
-    const size_t target = ((const size_t *)targets->paragraphs.data)[line->paragraph];
+    const litryn_glyph_geometry_line line = litryn_text_display_line_at(d, line_id);
+    const size_t target = litryn_forward_paragraph_target(targets, line.paragraph);
     if (target == SIZE_MAX)
     {
         return LITRYN_OK;
     }
-    const litryn_forward_target *t =
-        &((const litryn_forward_target *)targets->targets.data)[target];
-    const litryn_native_edit_cell cell = {.target = target,
-                                          .page = to32(line->page, too_wide),
-                                          .line = to32(line_id, too_wide),
-                                          .cluster = SIZE_MAX,
-                                          .start = p->logical_start + p->logical_length,
-                                          .left = left,
-                                          .right = d->framed ? d->line_boxes[line_id].right
-                                                             : d->page_boxes[line->page].body_right,
-                                          .top = framed_top(d, line_id, line->block_start),
-                                          .bottom = line->block_end,
-                                          .kind = LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH};
+    const litryn_forward_target held = litryn_forward_target_at(targets, NULL, target);
+    const litryn_forward_target *t = &held;
+    const litryn_native_edit_cell cell = {
+        .target = target,
+        .page = to32(line.page, too_wide),
+        .line = to32(line_id, too_wide),
+        .cluster = SIZE_MAX,
+        .start = p->logical_start + p->logical_length,
+        .left = left,
+        .right = d->framed ? litryn_text_display_line_box(d, line_id).right
+                           : d->page_boxes[line.page].body_right,
+        .top = framed_top(d, line_id, line.block_start),
+        .bottom = line.block_end,
+        .kind = LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH};
     /* The odd slot is padding, with no source position or authority. */
     const litryn_native_edit_source edges[2] = {
         {t->marker_origin.start, LITRYN_AUTHORED_EDIT_BEFORE_NEXT},
@@ -2141,14 +2170,16 @@ litryn_result litryn_native_edit_capture_create(
     litryn_inspection_view in;
     litryn_inspection_work w;
     TRY(litryn_text_display_get(litryn_render_frame_display(frame), &d));
+    litryn_text_display_reader d_read = litryn_text_display_read(&d);
     TRY(litryn_evaluated_get(litryn_render_frame_semantics(frame), &s));
     TRY(litryn_native_inspection_get(inspection, &in, &w));
     litryn_inspection_reader reader = {.inspection = inspection};
     if (targets->view != litryn_render_frame_semantics(frame) ||
         in.identity.frame != d.publication || in.identity.evaluation != s.identity.evaluation ||
         in.identity.resources != d.resource_namespace ||
-        in.edit_target_count != targets->targets.length || in.clusters != d.exact_clusters ||
-        in.pages != d.page_count || in.lines != d.exact_lines || in.framed != d.framed)
+        in.edit_target_count != litryn_forward_target_count(targets) ||
+        in.clusters != d.exact_clusters || in.pages != d.page_count || in.lines != d.exact_lines ||
+        in.framed != d.framed)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -2244,21 +2275,21 @@ litryn_result litryn_native_edit_capture_create(
     }
     for (size_t i = 0; i < d.line_count; ++i)
     {
-        const litryn_glyph_geometry_line *line = &d.lines[i];
-        if (line->paragraph >= s.paragraph_count || line->logical_start > s.text_length)
+        const litryn_glyph_geometry_line line = litryn_text_display_read_line(&d_read, i);
+        if (line.paragraph >= s.paragraph_count || line.logical_start > s.text_length)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        if (fast && line->page < d.page_count && reuse->pages[line->page] != SIZE_MAX)
+        if (fast && line.page < d.page_count && reuse->pages[line.page] != SIZE_MAX)
         {
             continue; /* Its cells are its page's chunk's, counted above. */
         }
-        const litryn_text_paragraph *p = &s.paragraphs[line->paragraph];
+        const litryn_text_paragraph *p = &s.paragraphs[line.paragraph];
         if (p->kind != LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY && p->logical_length &&
-            !line->logical_length && !line->cluster_count)
+            !line.logical_length && !line.cluster_count)
         {
             ++cell_bound;
-            if (line->logical_start && s.text[line->logical_start - 1] == '\n')
+            if (line.logical_start && s.text[line.logical_start - 1] == '\n')
             {
                 ++cell_bound;
             }
@@ -2371,8 +2402,8 @@ litryn_result litryn_native_edit_capture_create(
             bool *kept = kept_lines.data;
             for (size_t i = 0; i < d.line_count; ++i)
             {
-                kept[i] =
-                    d.lines[i].page < d.page_count && reuse->pages[d.lines[i].page] != SIZE_MAX;
+                kept[i] = litryn_text_display_reader_page(&d_read, i) < d.page_count &&
+                          reuse->pages[litryn_text_display_reader_page(&d_read, i)] != SIZE_MAX;
             }
         }
     }
@@ -2393,7 +2424,8 @@ litryn_result litryn_native_edit_capture_create(
         else
         {
             ++visits;
-            if (!litryn_line_box_equal(in.line_boxes[i], d.line_boxes[i]))
+            if (!litryn_line_box_equal(in.line_boxes[i],
+                                       litryn_text_display_read_box(&d_read, i, false)))
             {
                 r = LITRYN_ERROR_INVALID_ARGUMENT;
             }
@@ -2412,7 +2444,9 @@ litryn_result litryn_native_edit_capture_create(
             break;
         }
         const size_t line_cells = cells.length;
-        const litryn_glyph_geometry_line *physical = &d.lines[line_id];
+        const litryn_glyph_geometry_line physical_value =
+            litryn_text_display_read_line(&d_read, line_id);
+        const litryn_glyph_geometry_line *physical = &physical_value;
         if (!litryn_text_display_page_exact(&d, physical->page))
         {
             /* A pending page between exact ones: no cells, regions or gaps. */
@@ -2537,7 +2571,7 @@ litryn_result litryn_native_edit_capture_create(
                     .cluster = SIZE_MAX,
                     .start = at,
                     .left = blank_caret(&d, physical, line_id),
-                    .right = d.framed ? d.line_boxes[line_id].right
+                    .right = d.framed ? litryn_text_display_read_box(&d_read, line_id, false).right
                                       : d.page_boxes[physical->page].body_right,
                     .top = framed_top(&d, line_id, physical->block_start),
                     .bottom = physical->block_end,
@@ -2624,10 +2658,9 @@ litryn_result litryn_native_edit_capture_create(
                     break;
                 }
                 /* Only a text's own space hangs: one inside inline maths is the formula's. */
-                bridge = !opening_empty &&
-                         !(hanging && target != SIZE_MAX &&
-                           ((const litryn_forward_target *)targets->targets.data)[target].kind ==
-                               LITRYN_FORWARD_TARGET_TEXT);
+                bridge = !opening_empty && !(hanging && target != SIZE_MAX &&
+                                             litryn_forward_target_at(targets, NULL, target).kind ==
+                                                 LITRYN_FORWARD_TARGET_TEXT);
             }
             else if (regioned && at.edit_state == LITRYN_INSPECTION_EDIT_TARGET)
             {
@@ -2685,10 +2718,10 @@ litryn_result litryn_native_edit_capture_create(
                     {
                         break;
                     }
-                    const litryn_forward_target *t =
-                        piece == SIZE_MAX
-                            ? NULL
-                            : &((const litryn_forward_target *)targets->targets.data)[piece];
+                    const litryn_forward_target held =
+                        piece == SIZE_MAX ? (litryn_forward_target){0}
+                                          : litryn_forward_target_at(targets, NULL, piece);
+                    const litryn_forward_target *t = piece == SIZE_MAX ? NULL : &held;
                     whole = t && (authority == SIZE_MAX || t->authority == authority) &&
                             litryn_text_piece_box(left, right, k, n, rtl, &part_left, &part_right);
                     if (!whole)
@@ -2738,8 +2771,10 @@ litryn_result litryn_native_edit_capture_create(
                         .length = (litryn_u32)(piece_end - from), /* Within its cluster's. */
                         .left = part_left,
                         .right = part_right,
-                        .top = framed_top(&d, g->line, d.lines[g->line].block_start),
-                        .bottom = d.lines[g->line].block_end,
+                        .top = framed_top(
+                            &d, g->line,
+                            litryn_text_display_read_placed(&d_read, g->line)->block_start),
+                        .bottom = litryn_text_display_read_placed(&d_read, g->line)->block_end,
                         .rtl = rtl,
                         .bent = bent,
                         .joined_before = joined,
@@ -2796,8 +2831,8 @@ litryn_result litryn_native_edit_capture_create(
                 g->inline_start < g->inline_end ? g->inline_start : g->inline_end;
             bool continuation = false, continued = false, opening = false;
             {
-                const litryn_forward_target *object =
-                    &((const litryn_forward_target *)targets->targets.data)[target];
+                const litryn_forward_target held = litryn_forward_target_at(targets, NULL, target);
+                const litryn_forward_target *object = &held;
                 const size_t object_end = object->logical_start + object->logical_length;
                 if (!bridge && object->kind == LITRYN_FORWARD_TARGET_OBJECT &&
                     c->logical_length < object->logical_length)
@@ -2863,8 +2898,9 @@ litryn_result litryn_native_edit_capture_create(
                 .length = (litryn_u32)cell_length, /* At most its cluster run's: 32 bits. */
                 .left = cell_left,
                 .right = g->inline_start > g->inline_end ? g->inline_start : g->inline_end,
-                .top = framed_top(&d, g->line, d.lines[g->line].block_start),
-                .bottom = d.lines[g->line].block_end,
+                .top = framed_top(&d, g->line,
+                                  litryn_text_display_read_placed(&d_read, g->line)->block_start),
+                .bottom = litryn_text_display_read_placed(&d_read, g->line)->block_end,
                 .rtl = rtl,
                 .suppressed = bridge,
                 .bent = !bridge && bent,
@@ -2899,17 +2935,19 @@ litryn_result litryn_native_edit_capture_create(
                 litryn_native_edit_cell *before =
                     (litryn_native_edit_cell *)cells.data + cells.length - 1;
                 const size_t junction = rtl ? cell_start + cell_length : cell_start;
-                const litryn_forward_target *all = targets->targets.data;
-                const bool beside = before->line == cell.line && before->cluster != SIZE_MAX &&
-                                    before->kind == cell.kind && !before->suppressed &&
-                                    before->bent == cell.bent && !before->continuation &&
-                                    !before->continued && before->rtl == rtl &&
-                                    (rtl ? junction == before->start
-                                         : before->start + before->length == junction) &&
-                                    (before->target == cell.target ||
-                                     (all[before->target].kind == LITRYN_FORWARD_TARGET_TEXT &&
-                                      all[cell.target].kind == LITRYN_FORWARD_TARGET_TEXT &&
-                                      all[before->target].authority == all[cell.target].authority));
+                const bool beside =
+                    before->line == cell.line && before->cluster != SIZE_MAX &&
+                    before->kind == cell.kind && !before->suppressed && before->bent == cell.bent &&
+                    !before->continuation && !before->continued && before->rtl == rtl &&
+                    (rtl ? junction == before->start
+                         : before->start + before->length == junction) &&
+                    (before->target == cell.target ||
+                     (litryn_forward_target_at(targets, NULL, before->target).kind ==
+                          LITRYN_FORWARD_TARGET_TEXT &&
+                      litryn_forward_target_at(targets, NULL, cell.target).kind ==
+                          LITRYN_FORWARD_TARGET_TEXT &&
+                      litryn_forward_target_at(targets, NULL, before->target).authority ==
+                          litryn_forward_target_at(targets, NULL, cell.target).authority));
                 bool at_boundary = true;
                 if (beside)
                 {
@@ -2972,8 +3010,8 @@ litryn_result litryn_native_edit_capture_create(
             }
             const litryn_native_gap_placement *g =
                 &((const litryn_native_gap_placement *)gaps->placements.data)[gap_cursor++];
-            const litryn_forward_target *t =
-                &((const litryn_forward_target *)targets->targets.data)[g->target];
+            const litryn_forward_target held = litryn_forward_target_at(targets, NULL, g->target);
+            const litryn_forward_target *t = &held;
             litryn_native_edit_cell cell = {.target = g->target,
                                             .page = to32(g->page, &too_wide),
                                             .line = to32(g->line, &too_wide),
@@ -2998,6 +3036,7 @@ litryn_result litryn_native_edit_capture_create(
     if (r == LITRYN_OK)
     {
         litryn_native_edit_cell *captured = cells.data;
+        size_t hint = 0;
         for (size_t i = 0; i < cells.length; ++i)
         {
             if (visits++ == limits.construction_visits)
@@ -3005,14 +3044,13 @@ litryn_result litryn_native_edit_capture_create(
                 r = LITRYN_ERROR_LIMIT;
                 break;
             }
-            if (captured[i].target >= targets->targets.length)
+            if (captured[i].target >= litryn_forward_target_count(targets))
             {
                 r = LITRYN_ERROR_INVALID_ARGUMENT;
                 break;
             }
-            const litryn_forward_target *t =
-                &((const litryn_forward_target *)targets->targets.data)[captured[i].target];
-            captured[i].navigation_group = t->authority;
+            captured[i].navigation_group =
+                litryn_forward_target_at(targets, &hint, captured[i].target).authority;
         }
     }
     /* A passed page holding a target that a new page holds too, or another of that target's
@@ -3047,7 +3085,7 @@ litryn_result litryn_native_edit_capture_create(
             for (size_t i = 0; r == LITRYN_OK && i < pages[k].count; ++i)
             {
                 litryn_native_edit_cell c = litryn_native_edit_segment_cell(&pages[k].placed, i);
-                if (c.target >= targets->targets.length)
+                if (c.target >= litryn_forward_target_count(targets))
                 {
                     r = LITRYN_ERROR_INVALID_ARGUMENT;
                     break;
@@ -3060,14 +3098,15 @@ litryn_result litryn_native_edit_capture_create(
             }
             /* Its groups must be its targets' authorities, as a new cell's are. */
             const litryn_native_edit_cell *read = (const litryn_native_edit_cell *)cells.data;
+            size_t hint = 0;
             for (size_t i = pages[k].decoded; r == LITRYN_OK && i < cells.length; ++i)
             {
-                const litryn_forward_target *t =
-                    &((const litryn_forward_target *)targets->targets.data)[read[i].target];
-                if (read[i].navigation_group != t->authority)
+                const size_t authority =
+                    litryn_forward_target_at(targets, &hint, read[i].target).authority;
+                if (read[i].navigation_group != authority)
                 {
                     clean[read[i].line] = false;
-                    ((litryn_native_edit_cell *)cells.data)[i].navigation_group = t->authority;
+                    ((litryn_native_edit_cell *)cells.data)[i].navigation_group = authority;
                 }
             }
         }
@@ -3389,11 +3428,12 @@ static void sem_target(semantic_writer *w, const litryn_forward_targets *targets
                        bool sources)
 {
     sem_relative(w, id, &w->target, &w->base.target);
-    if (id == SIZE_MAX || id >= targets->targets.length)
+    if (id == SIZE_MAX || id >= litryn_forward_target_count(targets))
     {
         return;
     }
-    const litryn_forward_target *t = &((const litryn_forward_target *)targets->targets.data)[id];
+    const litryn_forward_target held = litryn_forward_target_at(targets, NULL, id);
+    const litryn_forward_target *t = &held;
     /* Not its extent: only word edges read that, and annotate_words reads each target whole. */
     sem_put(w, (litryn_u64)t->kind);
     sem_relative(w, t->authority, &w->authority, &w->base.authority);
@@ -3429,9 +3469,9 @@ static litryn_result sign_items(semantic_writer *w, const litryn_evaluated_snaps
                                 const litryn_authored_result *authored, size_t from, size_t lo,
                                 size_t hi)
 {
-    const size_t *mapped = targets->mappings.data;
     size_t at = 0;
     size_t cursor = 0;
+    size_t hint = 0;
     for (size_t i = lo; i < hi; ++i)
     {
         const litryn_text_item item = litryn_evaluated_item_at(s, &at, i);
@@ -3454,16 +3494,17 @@ static litryn_result sign_items(semantic_writer *w, const litryn_evaluated_snaps
             /* Only a target's mappings give cells their stops' source positions: an inline
              * object's (a field's generated label among them) its construct's whole origin. */
             litryn_authored_origin origin = m->source.origin;
-            if (mapped[j] != SIZE_MAX && mapped[j] < targets->targets.length &&
-                ((const litryn_forward_target *)targets->targets.data)[mapped[j]].kind ==
-                    LITRYN_FORWARD_TARGET_OBJECT)
+            const size_t mapped = litryn_forward_mapping_target(targets, &hint, j);
+            if (mapped != SIZE_MAX && mapped < litryn_forward_target_count(targets))
             {
+                const litryn_forward_target object =
+                    litryn_forward_target_at(targets, &hint, mapped);
                 origin =
-                    ((const litryn_forward_target *)targets->targets.data)[mapped[j]].marker_origin;
+                    object.kind == LITRYN_FORWARD_TARGET_OBJECT ? object.marker_origin : origin;
             }
-            sem_relative(w, mapped[j] != SIZE_MAX ? origin.start : SIZE_MAX, &w->source,
+            sem_relative(w, mapped != SIZE_MAX ? origin.start : SIZE_MAX, &w->source,
                          &w->base.source);
-            sem_put(w, mapped[j] != SIZE_MAX ? origin.length : 0);
+            sem_put(w, mapped != SIZE_MAX ? origin.length : 0);
             if (m->source.logical_length && m->source.owner.domain == LITRYN_FLOW_AUTHORED)
             {
                 if (!w->fragment || w->text.index != m->source.text.index ||
@@ -3485,7 +3526,7 @@ static litryn_result sign_items(semantic_writer *w, const litryn_evaluated_snaps
             }
             sem_relative(w, m->component, &w->component, &w->base.component);
             sem_forward(w, s, m->forward);
-            sem_target(w, targets, mapped[j], false);
+            sem_target(w, targets, mapped, false);
         }
     }
     sem_put(w, 0);
@@ -3606,25 +3647,28 @@ static bool same_target(const litryn_forward_targets *t, const litryn_forward_ta
     {
         return true;
     }
-    const litryn_forward_target *tx = t->targets.data;
-    const litryn_forward_target *ty = pt->targets.data;
     const litryn_visual_authority *ax = t->authorities.data;
     const litryn_visual_authority *ay = pt->authorities.data;
-    if (g >= t->targets.length || h >= pt->targets.length || tx[g].kind != ty[h].kind ||
-        !moved(tx[g].authority, ty[h].authority, d, 2))
+    if (g >= litryn_forward_target_count(t) || h >= litryn_forward_target_count(pt))
     {
         return false;
     }
-    if (tx[g].kind == LITRYN_FORWARD_TARGET_OBJECT &&
-        (tx[g].marker_origin.source_entry != ty[h].marker_origin.source_entry ||
-         tx[g].marker_origin.length != ty[h].marker_origin.length ||
-         !moved(tx[g].marker_origin.start, ty[h].marker_origin.start, d, 3)))
+    const litryn_forward_target x = litryn_forward_target_at(t, NULL, g);
+    const litryn_forward_target y = litryn_forward_target_at(pt, NULL, h);
+    if (x.kind != y.kind || !moved(x.authority, y.authority, d, 2))
     {
         return false;
     }
-    return tx[g].authority == SIZE_MAX ||
-           (tx[g].authority < t->authorities.length && ty[h].authority < pt->authorities.length &&
-            ax[tx[g].authority].kind == ay[ty[h].authority].kind);
+    if (x.kind == LITRYN_FORWARD_TARGET_OBJECT &&
+        (x.marker_origin.source_entry != y.marker_origin.source_entry ||
+         x.marker_origin.length != y.marker_origin.length ||
+         !moved(x.marker_origin.start, y.marker_origin.start, d, 3)))
+    {
+        return false;
+    }
+    return x.authority == SIZE_MAX ||
+           (x.authority < t->authorities.length && y.authority < pt->authorities.length &&
+            ax[x.authority].kind == ay[y.authority].kind);
 }
 
 /* Whether a supplier and the previous one add alike: domain, forward declaration's state and
@@ -3670,8 +3714,6 @@ static bool same_item_records(const litryn_evaluated_snapshot *s, const litryn_f
     {
         return false;
     }
-    const size_t *mx = t->mappings.data;
-    const size_t *my = pt->mappings.data;
     for (size_t m = 0; m < u->mapping_count; ++m)
     {
         const litryn_text_mapping_record xr = litryn_text_chunk_mapping(ka, u->first_mapping + m);
@@ -3702,8 +3744,9 @@ static bool same_item_records(const litryn_evaluated_snapshot *s, const litryn_f
         if (!same_supplier(s, us, ps, vs, d) ||
             !origin_moved(us, us->origin_base + x->origin_start, vs->origin_base + y->origin_start,
                           d) ||
-            !same_target(t, pt, mx[a->mapping + u->first_mapping + m],
-                         my[b->mapping + v->first_mapping + m], d))
+            !same_target(
+                t, pt, litryn_forward_mapping_target(t, NULL, a->mapping + u->first_mapping + m),
+                litryn_forward_mapping_target(pt, NULL, b->mapping + v->first_mapping + m), d))
         {
             return false;
         }
@@ -3730,8 +3773,8 @@ static bool same_items(const litryn_evaluated_snapshot *s, const litryn_forward_
     }
     const litryn_text_itemization_view *x = &s->records;
     const litryn_text_itemization_view *y = &ps->records;
-    const size_t *mx = t->mappings.data;
-    const size_t *my = pt->mappings.data;
+    size_t hx = 0;
+    size_t hy = 0;
     size_t cx = 0;
     size_t cy = 0;
     for (size_t i = lo, j = plo; i < hi;)
@@ -3764,6 +3807,21 @@ static bool same_items(const litryn_evaluated_snapshot *s, const litryn_forward_
             together =
                 same_supplier(s, u, ps, v, d) && origin_moved(u, u->origin_base, v->origin_base, d);
         }
+        /* One record of targets both hold moved whole: its ids, authority and objects' origins
+         * by one difference each. */
+        litryn_forward_shared shared;
+        if (together && litryn_forward_chunk_shared(t, cx, pt, cy, &shared))
+        {
+            together = (!shared.targets || moved(shared.target, shared.was_target, d, 1)) &&
+                       moved(shared.authority, shared.authority, d, 2) &&
+                       (!shared.objects || moved(shared.source, shared.was_source, d, 3));
+            if (together)
+            {
+                i += last - first;
+                j += last - first;
+                continue;
+            }
+        }
         if (!together)
         {
             *d = before;
@@ -3782,7 +3840,8 @@ static bool same_items(const litryn_evaluated_snapshot *s, const litryn_forward_
             const litryn_text_item_record *item = &record;
             for (size_t m = item->first_mapping; m < item->first_mapping + item->mapping_count; ++m)
             {
-                if (!same_target(t, pt, mx[a->mapping + m], my[b->mapping + m], d))
+                if (!same_target(t, pt, litryn_forward_mapping_target(t, &hx, a->mapping + m),
+                                 litryn_forward_mapping_target(pt, &hy, b->mapping + m), d))
                 {
                     return false;
                 }
@@ -3809,8 +3868,8 @@ static bool block_moved(const litryn_glyph_geometry_line *a, const litryn_glyph_
 static bool top_moved(const litryn_text_display_view *d, size_t li,
                       const litryn_text_display_view *o, size_t ml, litryn_i64 by)
 {
-    return framed_top(d, li, (int64_t)d->lines[li].block_start) -
-               framed_top(o, ml, (int64_t)o->lines[ml].block_start) ==
+    return framed_top(d, li, (int64_t)litryn_text_display_line_placed(d, li)->block_start) -
+               framed_top(o, ml, (int64_t)litryn_text_display_line_placed(o, ml)->block_start) ==
            by;
 }
 
@@ -3838,8 +3897,10 @@ prove_line(const litryn_text_display_view *d, const litryn_evaluated_snapshot *s
            size_t ml, item_walk *walks)
 {
     litryn_line_move m = {.from = SIZE_MAX};
-    const litryn_glyph_geometry_line *line = &d->lines[li];
-    const litryn_glyph_geometry_line *was = &o->lines[ml];
+    const litryn_glyph_geometry_line line_value = litryn_text_display_line_at(d, li);
+    const litryn_glyph_geometry_line *line = &line_value;
+    const litryn_glyph_geometry_line was_value = litryn_text_display_line_at(o, ml);
+    const litryn_glyph_geometry_line *was = &was_value;
     litryn_i64 dy = 0;
     if (!line->cluster_count || line->cluster_count != was->cluster_count ||
         line->logical_length != was->logical_length || !block_moved(line, was, &dy) ||
@@ -3899,8 +3960,8 @@ litryn_result litryn_line_moves_create(litryn_allocator a, const litryn_render_f
     TRY(litryn_evaluated_get(litryn_render_frame_semantics(previous), &ps));
     if (targets->view != litryn_render_frame_semantics(frame) ||
         previous_targets->view != litryn_render_frame_semantics(previous) ||
-        targets->mappings.length != s.mapping_count ||
-        previous_targets->mappings.length != ps.mapping_count)
+        targets->mapping_count != s.mapping_count ||
+        previous_targets->mapping_count != ps.mapping_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -3989,8 +4050,8 @@ litryn_result litryn_line_moves_add_pages(const litryn_render_frame *frame,
     TRY(litryn_evaluated_get(litryn_render_frame_semantics(previous), &ps));
     if (targets->view != litryn_render_frame_semantics(frame) ||
         previous_targets->view != litryn_render_frame_semantics(previous) ||
-        targets->mappings.length != s.mapping_count ||
-        previous_targets->mappings.length != ps.mapping_count || moves->length != d.line_count)
+        targets->mapping_count != s.mapping_count ||
+        previous_targets->mapping_count != ps.mapping_count || moves->length != d.line_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -4050,12 +4111,13 @@ static litryn_result pass_line(const litryn_text_display_view *d, const litryn_i
         return m->from == SIZE_MAX ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const size_t ml = m->from;
-    const litryn_glyph_geometry_line *line = &d->lines[li];
-    const litryn_glyph_geometry_line *was = &o.lines[ml];
+    const litryn_glyph_geometry_line line_value = litryn_text_display_line_at(d, li);
+    const litryn_glyph_geometry_line *line = &line_value;
+    const litryn_glyph_geometry_line was = litryn_text_display_line_at(&o, ml);
     /* Line ml's cells in the last index: a run of its page's segment, in line order. */
     size_t first = 0;
     size_t end = 0;
-    TRY(page_range(u->interaction->geometry, was->page, visits, limit, &first, &end));
+    TRY(page_range(u->interaction->geometry, was.page, visits, limit, &first, &end));
     litryn_native_edit_segment g = {0};
     size_t at = 0;
     size_t count = 0;
@@ -4131,8 +4193,8 @@ static litryn_result pass_line(const litryn_text_display_view *d, const litryn_i
         moved.page = line->page;
         moved.target = g.target + m->target;
         moved.line = g.line + (li - ml);
-        moved.cluster = g.cluster - was->first_cluster + line->first_cluster;
-        moved.start = g.start - was->logical_start + line->logical_start;
+        moved.cluster = g.cluster - was.first_cluster + line->first_cluster;
+        moved.start = g.start - was.logical_start + line->logical_start;
         moved.navigation_group = g.navigation_group + m->authority;
         moved.x = g.x + m->inline_by;
         moved.y = g.y + m->block_by;
@@ -4161,9 +4223,9 @@ static litryn_result pass_line(const litryn_text_display_view *d, const litryn_i
         c.line = (litryn_u32)li;
         if (c.cluster != SIZE_MAX)
         {
-            c.cluster = c.cluster - was->first_cluster + line->first_cluster;
+            c.cluster = c.cluster - was.first_cluster + line->first_cluster;
         }
-        c.start = c.start - was->logical_start + line->logical_start;
+        c.start = c.start - was.logical_start + line->logical_start;
         c.left += m->inline_by;
         c.right += m->inline_by;
         c.top += m->block_by;
@@ -4513,10 +4575,11 @@ static litryn_result sign_semantics(
     bool before = !!local, after = local && local->later;
     for (size_t l = 0; l < page->line_count; ++l)
     {
-        const litryn_glyph_geometry_line *line = &d->lines[page->first_line + l];
-        before = before && line->paragraph < local->paragraph;
-        after = after && line->paragraph >= local->paragraph + local->count;
-        page_extent e = {line->logical_start, line->logical_start + line->logical_length, l};
+        const litryn_glyph_geometry_line line =
+            litryn_text_display_line_at(d, page->first_line + l);
+        before = before && line.paragraph < local->paragraph;
+        after = after && line.paragraph >= local->paragraph + local->count;
+        page_extent e = {line.logical_start, line.logical_start + line.logical_length, l};
         size_t at = l;
         while (at > 0 && extents[at - 1].start > e.start)
         {
@@ -4655,10 +4718,9 @@ static litryn_result sign_semantics(
     mark->end = w->bytes->length;
     mark->set = (w->component ? SET_COMPONENT : 0u) | (w->target ? SET_TARGET : 0u) |
                 (w->authority ? SET_AUTHORITY : 0u) | (w->source ? SET_SOURCE : 0u);
-    const size_t *paragraph_targets = targets->paragraphs.data;
     for (size_t l = page->first_line; l < page->first_line + page->line_count; ++l)
     {
-        const size_t par = d->lines[l].paragraph;
+        const size_t par = litryn_text_display_line_paragraph(d, l);
         if (par >= s->paragraph_count)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -4671,7 +4733,7 @@ static litryn_result sign_semantics(
             const litryn_evaluated_occurrence *o = &s->occurrences[pp->identity.occurrence];
             sem_relative(w, o->component, &w->component, &w->base.component);
             sem_forward(w, s, o->forward);
-            sem_target(w, targets, paragraph_targets[par], true);
+            sem_target(w, targets, litryn_forward_paragraph_target(targets, par), true);
         }
     }
     const litryn_native_gap_placement *placed = gaps ? gaps->placements.data : NULL;
@@ -4728,10 +4790,10 @@ litryn_result litryn_page_semantics_create(litryn_allocator a, const litryn_rend
     litryn_text_display_view d;
     litryn_evaluated_snapshot s;
     TRY(litryn_text_display_get(litryn_render_frame_display(frame), &d));
+    litryn_text_display_reader d_read = litryn_text_display_read(&d);
     TRY(litryn_evaluated_get(litryn_render_frame_semantics(frame), &s));
     if (targets->view != litryn_render_frame_semantics(frame) ||
-        targets->mappings.length != s.mapping_count ||
-        targets->paragraphs.length != s.paragraph_count)
+        targets->mapping_count != s.mapping_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -4825,7 +4887,7 @@ litryn_result litryn_page_semantics_create(litryn_allocator a, const litryn_rend
         bool sorted = true;
         for (size_t l = 0; l < lines; ++l)
         {
-            starts[l] = d.lines[l].logical_start;
+            starts[l] = litryn_text_display_read_logical_start(&d_read, l);
             sorted = sorted && (!l || starts[l - 1] <= starts[l]);
         }
         if (!sorted) /* A page's notes, logically past the text, before the next page's text. */

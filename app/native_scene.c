@@ -15,6 +15,31 @@ static bool same_page_draws(const litryn_text_display_page_records *a,
            a->cluster_base == b->cluster_base && a->style_base == b->style_base;
 }
 
+/* Whether two displays hold the same lines and text. */
+static bool lines_same(const litryn_text_display_view *a, const litryn_text_display_view *b)
+{
+    for (size_t i = 0; i < a->line_count; ++i)
+    {
+        const litryn_glyph_geometry_line x = litryn_text_display_line_at(a, i);
+        const litryn_glyph_geometry_line y = litryn_text_display_line_at(b, i);
+        if (!litryn_glyph_geometry_line_equal(&x, &y))
+        {
+            return false;
+        }
+    }
+    for (size_t at = 0; at < a->display_length;)
+    {
+        size_t n = 0;
+        const unsigned char *bytes = litryn_text_display_text(a, at, &n);
+        if (!litryn_text_display_text_is(b, at, bytes, n))
+        {
+            return false;
+        }
+        at += n;
+    }
+    return true;
+}
+
 /* Whether two displays draw the same glyphs: every draw's every field, read by value, but for
  * pages whose draws are one chunk's read alike. */
 static bool draws_same(const litryn_text_display_view *a, const litryn_text_display_view *b)
@@ -104,9 +129,9 @@ litryn_result litryn_native_scene_child_check(
             c.display.cluster_count == c.inspection.clusters &&
             c.edit.clusters == c.inspection.clusters &&
             c.edit.targets == c.inspection.edit_target_count &&
-            c.edit.targets == p->edits.targets.length && c.edit.count <= SIZE_MAX / 2 &&
-            p->interaction.stop_count == 2 * c.edit.count &&
-            (!c.display.line_count || c.display.line_frames));
+            c.edit.targets == litryn_forward_target_count(&p->edits) &&
+            c.edit.count <= SIZE_MAX / 2 && p->interaction.stop_count == 2 * c.edit.count &&
+            (!c.display.line_count || c.display.framed));
     *out = c;
     return LITRYN_OK;
 }
@@ -460,12 +485,7 @@ litryn_result litryn_native_scene_replace_child(litryn_native_scene *s, const li
         fresh.display.cluster_count != old->display.cluster_count ||
         fresh.display.display_length != old->display.display_length ||
         fresh.edit.count != old->edit.count || fresh.edit.targets != old->edit.targets ||
-        !draws_same(&fresh.display, &old->display) ||
-        (fresh.display.line_count &&
-         memcmp(fresh.display.lines, old->display.lines,
-                fresh.display.line_count * sizeof(*fresh.display.lines))) ||
-        (fresh.display.display_length &&
-         memcmp(fresh.display.display, old->display.display, fresh.display.display_length)))
+        !draws_same(&fresh.display, &old->display) || !lines_same(&fresh.display, &old->display))
     {
         return LITRYN_ERROR_REVISION_MISMATCH;
     }

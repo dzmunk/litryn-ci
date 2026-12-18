@@ -90,9 +90,9 @@ range_plan(litryn_allocator allocator, const litryn_forward_targets *targets,
             status = litryn_edit_include_edit_measurement(&work, acquired);
             goto planned;
         }
-        const litryn_forward_target *ends = targets->targets.data;
-        if (status == LITRYN_OK && (ends[first].kind == LITRYN_FORWARD_TARGET_OBJECT ||
-                                    ends[last].kind == LITRYN_FORWARD_TARGET_OBJECT))
+        if (status == LITRYN_OK &&
+            (litryn_forward_target_at(targets, NULL, first).kind == LITRYN_FORWARD_TARGET_OBJECT ||
+             litryn_forward_target_at(targets, NULL, last).kind == LITRYN_FORWARD_TARGET_OBJECT))
         {
             capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
         }

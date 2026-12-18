@@ -416,6 +416,76 @@ static bool plan_reuse_generations(void)
     return true;
 }
 
+/* A transaction over a store's generation: restored, the store holds the plans and the
+ * composition it held before the transaction (its partner's composition too, which a layout in
+ * the partner would otherwise have released); settled, it holds the transaction's. */
+static bool plan_reuse_transaction(void)
+{
+    static const char first[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt,language:\"en-us\")\n\\document(style:"
+        "basic)\n\nA first paragraph with words enough to wrap across a line or two here.\n\n"
+        "Its second paragraph, also long enough to need more than one line to set.";
+    static const char other[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt,language:\"en-us\")\n\\document(style:"
+        "basic)\n\nQuite other words open this text, and they wrap across lines of their own.\n\n"
+        "Then a closing paragraph of other words that also needs a line or more.";
+    test_allocator_state fa = {0};
+    litryn_font_opentype *fonts = NULL;
+    CHECK(open_fonts(&fa, &fonts, 0));
+    test_allocator_state a = {0};
+    litryn_paragraph_reuse *sizing = NULL;
+    litryn_paragraph_reuse *final = NULL;
+    CHECK(litryn_paragraph_reuse_create(test_allocator_make(&a), &sizing) == LITRYN_OK);
+    CHECK(litryn_paragraph_reuse_create(test_allocator_make(&a), &final) == LITRYN_OK);
+    litryn_paragraph_reuse_identities(sizing, 1000, 2000);
+    litryn_paragraph_reuse_identities(final, 3000, 4000);
+    litryn_paragraph_reuse_partner(sizing, final);
+    litryn_text_layout_report r;
+    CHECK(generation_layout(first, final, fonts, &a, &r));
+    const litryn_u64 held = litryn_paragraph_reuse_generation(final);
+    size_t references = 0;
+    const void *plan = litryn_paragraph_reuse_plan(final, 0, &references);
+    CHECK(held && plan);
+    for (int settle = 0; settle < 2; ++settle)
+    {
+        litryn_paragraph_reuse_begin(sizing);
+        litryn_paragraph_reuse_begin(final);
+        CHECK(generation_layout(other, sizing, fonts, &a, &r));
+        CHECK(generation_layout(other, final, fonts, &a, &r));
+        CHECK(generation_layout(other, final, fonts, &a, &r) && r.reuse_kept == 2);
+        CHECK(litryn_paragraph_reuse_generation(final) != held);
+        if (settle)
+        {
+            litryn_paragraph_reuse_settle(sizing);
+            litryn_paragraph_reuse_settle(final);
+            CHECK(litryn_paragraph_reuse_generation(final) != held);
+            CHECK(litryn_paragraph_reuse_plan(final, 0, &references) != plan);
+            /* The transaction's composition, of the other text, copies none of the first. */
+            CHECK(generation_layout(first, final, fonts, &a, &r) && r.copied_paragraphs == 0);
+        }
+        else
+        {
+            litryn_paragraph_reuse_restore(sizing);
+            litryn_paragraph_reuse_restore(final);
+            CHECK(litryn_paragraph_reuse_generation(final) == held);
+            CHECK(litryn_paragraph_reuse_plan(final, 0, &references) == plan);
+            /* Restored, its plans are found and its composition copies both paragraphs. */
+            CHECK(generation_layout(first, final, fonts, &a, &r) && r.reuse_hits == 2 &&
+                  r.copied_paragraphs == 2);
+            plan = litryn_paragraph_reuse_plan(final, 0, &references);
+        }
+    }
+    /* Outside a transaction each does nothing. */
+    litryn_paragraph_reuse_settle(final);
+    litryn_paragraph_reuse_restore(final);
+    litryn_paragraph_reuse_destroy(sizing);
+    litryn_paragraph_reuse_destroy(final);
+    litryn_font_opentype_destroy(fonts);
+    CHECK(!a.live_count && !a.metadata_error && !fa.live_count && !fa.metadata_error);
+    printf("PASS plan transaction: restored, a store holds its plans and composition as before\n");
+    return true;
+}
+
 static bool plan_reuse_composition(void)
 {
     const char *texts[] = {

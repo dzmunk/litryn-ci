@@ -43,12 +43,16 @@ static bool native_table_geometry(litryn_font_opentype *fonts)
     for (size_t i = 0; i < 7; ++i)
     {
         const litryn_layout_unit top = expected[i][0] * in / 4 + (i == 6 ? in / 12 : 0);
-        if (v.lines[i].block_start != top || v.lines[i].inline_origin != expected[i][1] * in / 4)
+        if (litryn_text_display_line_placed(&v, i)->block_start != top ||
+            litryn_text_display_line_placed(&v, i)->inline_origin != expected[i][1] * in / 4)
             fprintf(stderr, "table line %zu: block %lld inline %lld\n", i,
-                    (long long)v.lines[i].block_start, (long long)v.lines[i].inline_origin);
-        CHECK(v.lines[i].block_start == top &&
-              v.lines[i].inline_origin == expected[i][1] * in / 4 &&
-              v.lines[i].block_end - v.lines[i].block_start == in / 4);
+                    (long long)litryn_text_display_line_placed(&v, i)->block_start,
+                    (long long)litryn_text_display_line_placed(&v, i)->inline_origin);
+        CHECK(litryn_text_display_line_placed(&v, i)->block_start == top &&
+              litryn_text_display_line_placed(&v, i)->inline_origin == expected[i][1] * in / 4 &&
+              litryn_text_display_line_placed(&v, i)->block_end -
+                      litryn_text_display_line_placed(&v, i)->block_start ==
+                  in / 4);
     }
     static const char *const records[] = {
         /* The table's fill: its columns' width, from its first row's top to its last's foot. */
@@ -127,12 +131,14 @@ static bool native_table_turned(litryn_font_opentype *fonts)
     CHECK(flat->line_count <= 64);
     for (size_t i = 0, firsts = 0; i < flat->line_count && firsts < 2; ++i)
     {
-        firsts += flat->lines[i].inline_origin == in / 2;
-        second_row = flat->lines[i].block_start;
+        firsts += litryn_text_display_line_placed(flat, i)->inline_origin == in / 2;
+        second_row = litryn_text_display_line_placed(flat, i)->block_start;
     }
     for (size_t i = 0; i < flat->line_count; ++i)
     {
-        const litryn_glyph_geometry_line *a = &flat->lines[i], *b = &turned->lines[i];
+        const litryn_glyph_geometry_line a_value = litryn_text_display_line_at(flat, i);
+        const litryn_glyph_geometry_line b_value = litryn_text_display_line_at(turned, i);
+        const litryn_glyph_geometry_line *a = &a_value, *b = &b_value;
         CHECK(a->block_start == b->block_start && a->block_end == b->block_end &&
               a->baseline == b->baseline && a->inline_origin == b->inline_origin && !a->turned);
         in_cell[i] = a->inline_origin == 3 * in / 2 && a->block_start < second_row;
@@ -266,16 +272,21 @@ static bool native_table_turned_blank(litryn_font_opentype *fonts)
     size_t checked = 0, turned = 0;
     for (size_t i = 0; i < v.line_count; ++i)
     {
-        turned += v.lines[i].turned;
+        turned += litryn_text_display_line_placed(&v, i)->turned;
         /* The upright lines in the second column: a point on each finds its edit target. */
-        if (v.lines[i].turned || v.lines[i].inline_origin != 3 * in / 2 || !v.lines[i].glyph_count)
+        if (litryn_text_display_line_placed(&v, i)->turned ||
+            litryn_text_display_line_placed(&v, i)->inline_origin != 3 * in / 2 ||
+            !litryn_text_display_line_at(&v, i).glyph_count)
             continue;
         size_t ids[8];
         size_t scratch[64];
         litryn_inspection_hit hit;
         CHECK(litryn_native_inspection_hit(
-                  child->inspection, iv.identity, 0, v.lines[i].inline_origin + in / 20,
-                  (v.lines[i].block_start + v.lines[i].block_end) / 2,
+                  child->inspection, iv.identity, 0,
+                  litryn_text_display_line_placed(&v, i)->inline_origin + in / 20,
+                  (litryn_text_display_line_placed(&v, i)->block_start +
+                   litryn_text_display_line_placed(&v, i)->block_end) /
+                      2,
                   (litryn_inspection_scratch){scratch, 64}, ids, 8, &hit) == LITRYN_OK);
         if (hit.edit_state != LITRYN_INSPECTION_EDIT_TARGET)
             fprintf(stderr, "turned blank: line %zu hit state %d\n", i, (int)hit.edit_state);
@@ -356,10 +367,11 @@ static bool native_table_turned_rules(litryn_font_opentype *fonts)
     litryn_layout_unit widest = 0;
     for (size_t i = 0; i < flat->line_count; ++i)
     {
-        if (flat->lines[i].inline_origin == 3 * in / 2 && flat->lines[i].block_start < in)
+        if (litryn_text_display_line_placed(flat, i)->inline_origin == 3 * in / 2 &&
+            litryn_text_display_line_placed(flat, i)->block_start < in)
         {
-            widest = flat->lines[i].logical_inline_advance > widest
-                         ? flat->lines[i].logical_inline_advance
+            widest = litryn_text_display_line_placed(flat, i)->logical_inline_advance > widest
+                         ? litryn_text_display_line_placed(flat, i)->logical_inline_advance
                          : widest;
         }
     }
@@ -371,10 +383,14 @@ static bool native_table_turned_rules(litryn_font_opentype *fonts)
         litryn_layout_unit top = INT64_MAX, bottom = INT64_MIN;
         for (size_t i = 0; i < turned->line_count; ++i)
         {
-            if (turned->lines[i].turned)
+            if (litryn_text_display_line_placed(turned, i)->turned)
             {
-                top = turned->lines[i].block_start < top ? turned->lines[i].block_start : top;
-                bottom = turned->lines[i].block_end > bottom ? turned->lines[i].block_end : bottom;
+                top = litryn_text_display_line_placed(turned, i)->block_start < top
+                          ? litryn_text_display_line_placed(turned, i)->block_start
+                          : top;
+                bottom = litryn_text_display_line_placed(turned, i)->block_end > bottom
+                             ? litryn_text_display_line_placed(turned, i)->block_end
+                             : bottom;
             }
         }
         CHECK(top == in / 4);
@@ -383,7 +399,8 @@ static bool native_table_turned_rules(litryn_font_opentype *fonts)
             const litryn_text_rule *a = &flat->rules[r], *b = &turned->rules[r];
             CHECK(a->kind == b->kind && a->inline_start == b->inline_start &&
                   a->inline_end == b->inline_end && a->baseline == b->baseline && !a->axes[0] &&
-                  !a->axes[1] && turned->lines[b->line].turned && (b->axes[0] || b->axes[1]));
+                  !a->axes[1] && litryn_text_display_line_placed(turned, b->line)->turned &&
+                  (b->axes[0] || b->axes[1]));
             const long long *u = boxes[0][r], *w = boxes[k][r];
             long long want[4];
             if (k == 1)
@@ -484,37 +501,46 @@ static bool native_table_turned_pictures(litryn_font_opentype *fonts)
     litryn_layout_unit widest = 0;
     for (size_t i = 0; i < flat->line_count; ++i)
     {
-        if (flat->lines[i].inline_origin == 3 * in / 2 && flat->lines[i].block_start < in)
+        if (litryn_text_display_line_placed(flat, i)->inline_origin == 3 * in / 2 &&
+            litryn_text_display_line_placed(flat, i)->block_start < in)
         {
-            widest = flat->lines[i].logical_inline_advance > widest
-                         ? flat->lines[i].logical_inline_advance
+            widest = litryn_text_display_line_placed(flat, i)->logical_inline_advance > widest
+                         ? litryn_text_display_line_placed(flat, i)->logical_inline_advance
                          : widest;
         }
     }
     /* The upright box: from its start on its line, its bottom on the baseline. */
     const litryn_layout_unit w = in / 4, h = 3 * in / 10;
-    const litryn_layout_unit x0 = figure[0].inline_start, y1 = flat->lines[figure[0].line].baseline;
+    const litryn_layout_unit x0 = figure[0].inline_start,
+                             y1 = litryn_text_display_line_placed(flat, figure[0].line)->baseline;
     const litryn_layout_unit x1 = x0 + w, y0 = y1 - h;
     CHECK(widest > in / 2 && widest < 3 * in / 2);
     for (size_t k = 1; k < 4; ++k)
     {
         const litryn_text_display_view *turned = &v[k];
         const litryn_native_figure *g = &figure[k];
-        const litryn_layout_unit base = turned->lines[g->line].baseline;
-        CHECK(turned->lines[g->line].turned && g->inline_start == x0 && base == y1);
+        const litryn_layout_unit base = litryn_text_display_line_placed(turned, g->line)->baseline;
+        CHECK(litryn_text_display_line_placed(turned, g->line)->turned && g->inline_start == x0 &&
+              base == y1);
         litryn_layout_unit top = INT64_MAX, bottom = INT64_MIN;
         for (size_t i = 0; i < turned->line_count; ++i)
         {
-            if (turned->lines[i].turned)
+            if (litryn_text_display_line_placed(turned, i)->turned)
             {
-                top = turned->lines[i].block_start < top ? turned->lines[i].block_start : top;
-                bottom = turned->lines[i].block_end > bottom ? turned->lines[i].block_end : bottom;
+                top = litryn_text_display_line_placed(turned, i)->block_start < top
+                          ? litryn_text_display_line_placed(turned, i)->block_start
+                          : top;
+                bottom = litryn_text_display_line_placed(turned, i)->block_end > bottom
+                             ? litryn_text_display_line_placed(turned, i)->block_end
+                             : bottom;
             }
         }
         const litryn_layout_unit t = in / 4;
         /* A quarter turn's row is its widest line deep: "After." starts there. */
         CHECK(top == t &&
-              (k == 1 || turned->lines[turned->line_count - 1].block_start == t + widest));
+              (k == 1 ||
+               litryn_text_display_line_placed(turned, turned->line_count - 1)->block_start ==
+                   t + widest));
         int64_t a[2], b[2];
         CHECK(litryn_turn_point(g->axes, g->place, g->anchor, x0, y0, a) == LITRYN_OK &&
               litryn_turn_point(g->axes, g->place, g->anchor, x1, y1, b) == LITRYN_OK);
@@ -609,12 +635,14 @@ static bool native_table_quarter(litryn_font_opentype *fonts)
     size_t flat_lines = 0;
     for (size_t i = 0; i < flat->line_count; ++i)
     {
-        if (flat->lines[i].inline_origin == 3 * in / 2 && flat->lines[i].block_start < in)
+        if (litryn_text_display_line_placed(flat, i)->inline_origin == 3 * in / 2 &&
+            litryn_text_display_line_placed(flat, i)->block_start < in)
         {
-            flat_top =
-                flat->lines[i].block_start < flat_top ? flat->lines[i].block_start : flat_top;
-            widest = flat->lines[i].logical_inline_advance > widest
-                         ? flat->lines[i].logical_inline_advance
+            flat_top = litryn_text_display_line_placed(flat, i)->block_start < flat_top
+                           ? litryn_text_display_line_placed(flat, i)->block_start
+                           : flat_top;
+            widest = litryn_text_display_line_placed(flat, i)->logical_inline_advance > widest
+                         ? litryn_text_display_line_placed(flat, i)->logical_inline_advance
                          : widest;
             ++flat_lines;
         }
@@ -626,18 +654,20 @@ static bool native_table_quarter(litryn_font_opentype *fonts)
         size_t turned_lines = 0;
         for (size_t i = 0; i < turned->line_count; ++i)
         {
-            turned_lines += turned->lines[i].turned;
-            CHECK(turned->lines[i].turn_measure == (turned->lines[i].turned ? widest : 0));
+            turned_lines += litryn_text_display_line_placed(turned, i)->turned;
+            CHECK(litryn_text_display_line_placed(turned, i)->turn_measure ==
+                  (litryn_text_display_line_placed(turned, i)->turned ? widest : 0));
         }
         CHECK(turned_lines == flat_lines);
         /* After the table: the row's depth below the frame's top, the measure or 2in. */
         const litryn_layout_unit depth = k == 3 ? 2 * in : widest;
-        CHECK(turned->lines[turned->line_count - 1].block_start == in / 4 + depth);
+        CHECK(litryn_text_display_line_placed(turned, turned->line_count - 1)->block_start ==
+              in / 4 + depth);
         size_t a = 0, moved = 0;
         for (size_t i = 0; i < turned->draw_count; ++i)
         {
             const litryn_text_draw d = litryn_text_display_draw_at(turned, i);
-            if (!turned->lines[d.geometry.line].turned)
+            if (!litryn_text_display_line_placed(turned, d.geometry.line)->turned)
                 continue;
             /* The flat cell's draws in order. */
             litryn_text_draw e;
@@ -645,8 +675,9 @@ static bool native_table_quarter(litryn_font_opentype *fonts)
             {
                 CHECK(a < flat->draw_count);
                 e = litryn_text_display_draw_at(flat, a++);
-            } while (flat->lines[e.geometry.line].inline_origin != 3 * in / 2 ||
-                     flat->lines[e.geometry.line].block_start >= in);
+            } while (litryn_text_display_line_placed(flat, e.geometry.line)->inline_origin !=
+                         3 * in / 2 ||
+                     litryn_text_display_line_placed(flat, e.geometry.line)->block_start >= in);
             const litryn_text_draw_style st = litryn_text_display_style_at(turned, d.style);
             const litryn_layout_unit u = e.geometry.inline_origin - 3 * in / 2;
             const litryn_layout_unit w = e.geometry.block_origin - flat_top;
@@ -714,20 +745,20 @@ static bool native_table_quarter_terms(litryn_font_opentype *fonts)
     size_t turned = 0;
     for (size_t i = 0; i < v.line_count; ++i)
     {
-        const litryn_glyph_geometry_line *l = &v.lines[i];
-        if (!l->turned)
+        const litryn_glyph_geometry_line l = litryn_text_display_line_at(&v, i);
+        if (!l.turned)
         {
             continue;
         }
         ++turned;
-        CHECK(l->turn_measure > 0 && (!measure || l->turn_measure == measure));
-        measure = l->turn_measure;
-        const bool first = !i || v.lines[i - 1].paragraph != l->paragraph;
-        const litryn_layout_unit needs = l->logical_inline_advance + (first ? indent : 0);
-        if (needs > l->turn_measure)
+        CHECK(l.turn_measure > 0 && (!measure || l.turn_measure == measure));
+        measure = l.turn_measure;
+        const bool first = !i || litryn_text_display_line_paragraph(&v, i - 1) != l.paragraph;
+        const litryn_layout_unit needs = l.logical_inline_advance + (first ? indent : 0);
+        if (needs > l.turn_measure)
             fprintf(stderr, "quarter terms: line %zu needs %lld of %lld\n", i, (long long)needs,
-                    (long long)l->turn_measure);
-        CHECK(needs <= l->turn_measure);
+                    (long long)l.turn_measure);
+        CHECK(needs <= l.turn_measure);
         widest = needs > widest ? needs : widest;
     }
     /* Two lines (the hard break), then the second paragraph's one. */
@@ -804,22 +835,26 @@ static bool native_table_columns(litryn_font_opentype *fonts)
               child);
         litryn_text_display_view v;
         CHECK(litryn_text_display_get(litryn_render_frame_display(child->frame), &v) == LITRYN_OK &&
-              v.line_boxes);
+              v.framed);
         size_t rows = 0;
         for (size_t i = 0; i + 1 < v.line_count; ++i)
         {
-            const litryn_line_box *box = &v.line_boxes[i];
-            if (v.lines[i].block_start != v.lines[i + 1].block_start ||
-                box->left != v.line_boxes[i + 1].left)
+            const litryn_line_box box = litryn_text_display_line_box(&v, i);
+            if (litryn_text_display_line_placed(&v, i)->block_start !=
+                    litryn_text_display_line_placed(&v, i + 1)->block_start ||
+                box.left != litryn_text_display_line_box(&v, i + 1).left)
             {
                 continue;
             }
             /* Alpha at its column's left, Beta half the table's width on. */
             const litryn_layout_unit half = child->table_measure / 2;
-            const litryn_layout_unit step = v.lines[i + 1].inline_origin - v.lines[i].inline_origin;
-            CHECK(v.lines[i].inline_origin == box->left && step >= half - 1 && step <= half + 1 &&
-                  child->table_measure <= box->right - box->left &&
-                  box->right - box->left - child->table_measure <= 1);
+            const litryn_layout_unit step =
+                litryn_text_display_line_placed(&v, i + 1)->inline_origin -
+                litryn_text_display_line_placed(&v, i)->inline_origin;
+            CHECK(litryn_text_display_line_placed(&v, i)->inline_origin == box.left &&
+                  step >= half - 1 && step <= half + 1 &&
+                  child->table_measure <= box.right - box.left &&
+                  box.right - box.left - child->table_measure <= 1);
             ++rows;
             ++i;
         }
@@ -926,13 +961,14 @@ static bool native_table_moves(litryn_font_opentype *fonts)
         bool same = v.line_count == cases[k].lines;
         for (size_t i = 0; same && i < v.line_count; ++i)
         {
-            same = v.lines[i].block_start == cases[k].tops[i] * in / 4;
+            same = litryn_text_display_line_placed(&v, i)->block_start == cases[k].tops[i] * in / 4;
         }
         if (!same)
         {
             fprintf(stderr, "table move case %zu: %zu lines\n", k, v.line_count);
             for (size_t i = 0; i < v.line_count; ++i)
-                fprintf(stderr, "  line %zu top %lld\n", i, (long long)v.lines[i].block_start);
+                fprintf(stderr, "  line %zu top %lld\n", i,
+                        (long long)litryn_text_display_line_placed(&v, i)->block_start);
         }
         CHECK(same);
         litryn_vector_destroy(&svg);
@@ -1159,8 +1195,9 @@ static bool native_table_breaks(litryn_font_opentype *fonts)
                 bool same = v.line_count == count;
                 for (size_t i = 0; same && i < count; ++i)
                 {
-                    same = v.lines[i].block_start == want[i].top * in / 4 &&
-                           v.lines[i].page == want[i].page;
+                    same = litryn_text_display_line_placed(&v, i)->block_start ==
+                               want[i].top * in / 4 &&
+                           litryn_text_display_line_page(&v, i) == want[i].page;
                 }
                 if (!same)
                 {
@@ -1169,8 +1206,11 @@ static bool native_table_breaks(litryn_font_opentype *fonts)
                     for (size_t i = 0; i < v.line_count || i < count; ++i)
                         fprintf(
                             stderr, "  line %zu: page %zu top %lld, want page %zu top %lld\n", i,
-                            i < v.line_count ? v.lines[i].page : SIZE_MAX,
-                            i < v.line_count ? (long long)(v.lines[i].block_start * 4 / in) : -1LL,
+                            i < v.line_count ? litryn_text_display_line_page(&v, i) : SIZE_MAX,
+                            i < v.line_count
+                                ? (long long)(litryn_text_display_line_placed(&v, i)->block_start *
+                                              4 / in)
+                                : -1LL,
                             i < count ? want[i].page : SIZE_MAX, i < count ? want[i].top : -1LL);
                 }
                 CHECK(same);
@@ -1269,11 +1309,12 @@ static bool native_table_repeat_limits(litryn_font_opentype *fonts)
         litryn_text_display_view v;
         CHECK(litryn_text_display_get(litryn_render_frame_display(child->frame), &v) == LITRYN_OK &&
               v.line_count == 7);
-        if (v.lines[3].block_start != 6 * in / 4 + two)
-            fprintf(stderr, "a row on from its inset: %lld\n", (long long)v.lines[3].block_start);
-        CHECK(v.lines[3].block_start == 6 * in / 4 + two &&
-              v.lines[4].block_start == 6 * in / 4 + two &&
-              v.lines[5].block_start == 7 * in / 4 + 2 * two);
+        if (litryn_text_display_line_placed(&v, 3)->block_start != 6 * in / 4 + two)
+            fprintf(stderr, "a row on from its inset: %lld\n",
+                    (long long)litryn_text_display_line_placed(&v, 3)->block_start);
+        CHECK(litryn_text_display_line_placed(&v, 3)->block_start == 6 * in / 4 + two &&
+              litryn_text_display_line_placed(&v, 4)->block_start == 6 * in / 4 + two &&
+              litryn_text_display_line_placed(&v, 5)->block_start == 7 * in / 4 + 2 * two);
         litryn_vector_destroy(&svg);
         litryn_native_publication_destroy(publication);
         litryn_publishing_destroy(graph);
@@ -1327,10 +1368,11 @@ static bool native_table_repeated(litryn_font_opentype *fonts, const char *proof
     CHECK(v.line_count == 14);
     for (size_t i = 0; i < 14; ++i)
     {
-        if (v.lines[i].block_start != tops[i] * q)
+        if (litryn_text_display_line_placed(&v, i)->block_start != tops[i] * q)
             fprintf(stderr, "repeated rows line %zu at %lld\n", i,
-                    (long long)(v.lines[i].block_start / (q / 4)));
-        CHECK(v.lines[i].block_start == tops[i] * q && v.lines[i].page == (i < 10 ? 0u : 1u));
+                    (long long)(litryn_text_display_line_placed(&v, i)->block_start / (q / 4)));
+        CHECK(litryn_text_display_line_placed(&v, i)->block_start == tops[i] * q &&
+              litryn_text_display_line_page(&v, i) == (i < 10 ? 0u : 1u));
     }
 
     /* Head and Note before C (line 6) and before E (line 10); Foot and End after 2 (line 5) and
@@ -1349,7 +1391,8 @@ static bool native_table_repeated(litryn_font_opentype *fonts, const char *proof
     size_t glyphs = 0, repeated = 0;
     for (size_t i = 0; i < 10; ++i)
     {
-        glyphs += v.lines[i].glyph_count; /* The first page's: the SVG is that page's. */
+        glyphs += litryn_text_display_line_at(&v, i)
+                      .glyph_count; /* The first page's: the SVG is that page's. */
     }
     for (size_t k = 0; k < 8; ++k)
     {
@@ -1363,7 +1406,7 @@ static bool native_table_repeated(litryn_font_opentype *fonts, const char *proof
         if (!found)
             fprintf(stderr, "repeated rows: no record %zu\n", k);
         CHECK(found);
-        repeated += want[k].page ? 0 : v.lines[want[k].line].glyph_count;
+        repeated += want[k].page ? 0 : litryn_text_display_line_at(&v, want[k].line).glyph_count;
     }
     /* Each repetition stands in a band of its column the inspection finds read-only, generated
      * paint with no edit target: frame b's header band from b's top, a line high. */
@@ -1481,7 +1524,7 @@ static bool native_table_repeat_columns(litryn_font_opentype *fonts)
               child);
         litryn_text_display_view v;
         CHECK(litryn_text_display_get(litryn_render_frame_display(child->frame), &v) == LITRYN_OK &&
-              v.line_boxes);
+              v.framed);
         /* Lines: Before, Head, Low, Row 0, 0, ...: the header's first line is 1, the first body
          * row's 3, the footer's first the last but two. */
         if (v.line_count != 1 + 2 + 48 + 2 + 1)
@@ -1489,36 +1532,49 @@ static bool native_table_repeat_columns(litryn_font_opentype *fonts)
                     variant, v.line_count, v.page_count);
         CHECK(v.line_count == 1 + 2 + 48 + 2 + 1);
         const size_t head = 1, body = 3, foot = v.line_count - 3;
-        const litryn_layout_unit below = v.lines[body].block_start - v.lines[head].block_start;
+        const litryn_layout_unit below = litryn_text_display_line_placed(&v, body)->block_start -
+                                         litryn_text_display_line_placed(&v, head)->block_start;
         const litryn_native_table_repeat *r = child->table_repeats.data;
         size_t heads = 0, feet = 0, pages = 0;
         for (size_t k = 0; k < child->table_repeats.length; ++k)
         {
-            const litryn_line_box column = v.line_boxes[r[k].anchor];
+            const litryn_line_box column = litryn_text_display_line_box(&v, r[k].anchor);
             pages = r[k].page > pages ? r[k].page : pages;
-            CHECK(r[k].page == v.lines[r[k].anchor].page &&
-                  r[k].inline_offset == column.left - v.line_boxes[r[k].line].left);
+            CHECK(r[k].page == litryn_text_display_line_page(&v, r[k].anchor) &&
+                  r[k].inline_offset ==
+                      column.left - litryn_text_display_line_box(&v, r[k].line).left);
             if (r[k].line == head)
             {
                 /* At its column's top less the header's inset, the body row below as written. */
-                const litryn_layout_unit copy = v.lines[head].block_start + r[k].block_offset;
-                if (v.lines[r[k].anchor].block_start - copy != below || copy < column.top)
-                    fprintf(stderr, "repeated header at %lld, anchor %lld, column %lld\n",
-                            (long long)copy, (long long)v.lines[r[k].anchor].block_start,
-                            (long long)column.top);
-                CHECK(!r[k].after && v.lines[r[k].anchor].block_start - copy == below &&
+                const litryn_layout_unit copy =
+                    litryn_text_display_line_placed(&v, head)->block_start + r[k].block_offset;
+                if (litryn_text_display_line_placed(&v, r[k].anchor)->block_start - copy != below ||
+                    copy < column.top)
+                    fprintf(
+                        stderr, "repeated header at %lld, anchor %lld, column %lld\n",
+                        (long long)copy,
+                        (long long)litryn_text_display_line_placed(&v, r[k].anchor)->block_start,
+                        (long long)column.top);
+                CHECK(!r[k].after &&
+                      litryn_text_display_line_placed(&v, r[k].anchor)->block_start - copy ==
+                          below &&
                       copy >= column.top &&
-                      copy - column.top == v.lines[head].block_start - v.lines[head - 1].block_end);
+                      copy - column.top ==
+                          litryn_text_display_line_placed(&v, head)->block_start -
+                              litryn_text_display_line_placed(&v, head - 1)->block_end);
                 ++heads;
             }
             if (r[k].line == foot)
             {
                 /* Right below its part's last row: as far below the anchor's line as the footer
                  * written is below the row before it. */
-                const litryn_layout_unit copy = v.lines[foot].block_start + r[k].block_offset;
-                CHECK(r[k].after && copy > v.lines[r[k].anchor].block_end &&
-                      copy - v.lines[r[k].anchor].block_end ==
-                          v.lines[foot].block_start - v.lines[foot - 1].block_end);
+                const litryn_layout_unit copy =
+                    litryn_text_display_line_placed(&v, foot)->block_start + r[k].block_offset;
+                CHECK(r[k].after &&
+                      copy > litryn_text_display_line_placed(&v, r[k].anchor)->block_end &&
+                      copy - litryn_text_display_line_placed(&v, r[k].anchor)->block_end ==
+                          litryn_text_display_line_placed(&v, foot)->block_start -
+                              litryn_text_display_line_placed(&v, foot - 1)->block_end);
                 ++feet;
             }
         }
@@ -1535,7 +1591,8 @@ static bool native_table_repeat_columns(litryn_font_opentype *fonts)
              * within the grid's tolerance. */
             const size_t after = v.line_count - 1;
             const litryn_layout_unit step = (18 * LITRYN_LAYOUT_ONE_INCH + 36) / 72;
-            const litryn_layout_unit down = v.lines[after].baseline - v.line_boxes[after].top;
+            const litryn_layout_unit down = litryn_text_display_line_placed(&v, after)->baseline -
+                                            litryn_text_display_line_box(&v, after).top;
             const litryn_layout_unit off = down % step;
             if (off > (litryn_layout_unit)1 << 16 && step - off > (litryn_layout_unit)1 << 16)
                 fprintf(stderr, "after the table, off the grid by %lld\n", (long long)off);
@@ -1696,8 +1753,10 @@ static bool native_table_row_span(litryn_font_opentype *fonts)
         bool same = v.line_count == cases[k].count + skip;
         for (size_t i = 0; same && i < cases[k].count; ++i)
         {
-            same = v.lines[skip + i].block_start == cases[k].tops[i] * q &&
-                   v.lines[skip + i].inline_origin == cases[k].lefts[i] * q;
+            same = litryn_text_display_line_placed(&v, skip + i)->block_start ==
+                       cases[k].tops[i] * q &&
+                   litryn_text_display_line_placed(&v, skip + i)->inline_origin ==
+                       cases[k].lefts[i] * q;
         }
         if (k == 3)
         {
@@ -1731,8 +1790,10 @@ static bool native_table_row_span(litryn_font_opentype *fonts)
             fprintf(stderr, "row span case %zu: %zu lines\n", k, v.line_count);
             for (size_t i = 0; i < v.line_count; ++i)
                 fprintf(stderr, "  line %zu top %lld left %lld\n", i,
-                        (long long)(v.lines[i].block_start * 4 / LITRYN_LAYOUT_ONE_INCH),
-                        (long long)(v.lines[i].inline_origin * 4 / LITRYN_LAYOUT_ONE_INCH));
+                        (long long)(litryn_text_display_line_placed(&v, i)->block_start * 4 /
+                                    LITRYN_LAYOUT_ONE_INCH),
+                        (long long)(litryn_text_display_line_placed(&v, i)->inline_origin * 4 /
+                                    LITRYN_LAYOUT_ONE_INCH));
         }
         CHECK(same);
         if (!k)
@@ -1798,31 +1859,39 @@ static bool native_table_spanning(litryn_font_opentype *fonts)
           child);
     litryn_text_display_view v;
     CHECK(litryn_text_display_get(litryn_render_frame_display(child->frame), &v) == LITRYN_OK &&
-          v.line_boxes);
+          v.framed);
     const litryn_layout_unit in = LITRYN_LAYOUT_ONE_INCH;
     if (v.line_count != 1 + 34 + 1)
         fprintf(stderr, "spanning table: %zu lines\n", v.line_count);
     CHECK(v.line_count == 1 + 34 + 1);
     /* Before and After in a column; every cell in a band across the frame. */
-    const litryn_layout_unit column = v.line_boxes[0].right - v.line_boxes[0].left;
-    CHECK(column < 2 * in &&
-          v.line_boxes[v.line_count - 1].right - v.line_boxes[v.line_count - 1].left == column);
+    const litryn_layout_unit column =
+        litryn_text_display_line_box(&v, 0).right - litryn_text_display_line_box(&v, 0).left;
+    CHECK(column < 2 * in && litryn_text_display_line_box(&v, v.line_count - 1).right -
+                                     litryn_text_display_line_box(&v, v.line_count - 1).left ==
+                                 column);
     size_t pages = 0;
     for (size_t i = 1; i + 1 < v.line_count; ++i)
     {
-        if (v.line_boxes[i].right - v.line_boxes[i].left != 7 * in / 2 ||
-            v.line_boxes[i].left != in / 4)
+        if (litryn_text_display_line_box(&v, i).right - litryn_text_display_line_box(&v, i).left !=
+                7 * in / 2 ||
+            litryn_text_display_line_box(&v, i).left != in / 4)
             fprintf(stderr, "spanning table line %zu box %lld..%lld\n", i,
-                    (long long)v.line_boxes[i].left, (long long)v.line_boxes[i].right);
-        CHECK(v.line_boxes[i].right - v.line_boxes[i].left == 7 * in / 2 &&
-              v.line_boxes[i].left == in / 4);
-        pages |= (size_t)1 << v.lines[i].page;
+                    (long long)litryn_text_display_line_box(&v, i).left,
+                    (long long)litryn_text_display_line_box(&v, i).right);
+        CHECK(litryn_text_display_line_box(&v, i).right -
+                      litryn_text_display_line_box(&v, i).left ==
+                  7 * in / 2 &&
+              litryn_text_display_line_box(&v, i).left == in / 4);
+        pages |= (size_t)1 << litryn_text_display_line_page(&v, i);
     }
     /* Two columns of 1.75in, half the span's measure: each row's second cell that far right of its
      * first. */
     for (size_t i = 1; i + 1 < v.line_count; i += 2)
     {
-        CHECK(v.lines[i + 1].inline_origin - v.lines[i].inline_origin == 7 * in / 4);
+        CHECK(litryn_text_display_line_placed(&v, i + 1)->inline_origin -
+                  litryn_text_display_line_placed(&v, i)->inline_origin ==
+              7 * in / 4);
     }
     /* Broken onto the next page, the header row repeated there. */
     const litryn_native_table_repeat *r = child->table_repeats.data;
@@ -1970,8 +2039,8 @@ static bool native_table_spaces(litryn_font_opentype *fonts)
         for (size_t i = 0; same && i < v.line_count; ++i)
         {
             /* Each length above rounded once, to the nearest unit. */
-            const litryn_layout_unit off =
-                v.lines[i].block_start - cases[k].tops[i] * LITRYN_LAYOUT_ONE_INCH / 72;
+            const litryn_layout_unit off = litryn_text_display_line_placed(&v, i)->block_start -
+                                           cases[k].tops[i] * LITRYN_LAYOUT_ONE_INCH / 72;
             same = off >= -4 && off <= 4;
         }
         if (!same)
@@ -1979,7 +2048,8 @@ static bool native_table_spaces(litryn_font_opentype *fonts)
             fprintf(stderr, "table space, %s:", cases[k].name);
             for (size_t i = 0; i < v.line_count; ++i)
                 fprintf(stderr, " %g",
-                        (double)v.lines[i].block_start * 72 / (double)LITRYN_LAYOUT_ONE_INCH);
+                        (double)litryn_text_display_line_placed(&v, i)->block_start * 72 /
+                            (double)LITRYN_LAYOUT_ONE_INCH);
             fputc('\n', stderr);
             good = false;
         }
@@ -2048,8 +2118,10 @@ static bool native_table_insets(litryn_font_opentype *fonts)
         for (size_t i = 0; i < 3; ++i)
         {
             const double point = (double)LITRYN_LAYOUT_ONE_INCH / 72;
-            const double left = (double)(v.lines[i].inline_origin - v.lines[2].inline_origin);
-            const double top = (double)v.lines[i].block_start - 18 * point;
+            const double left = (double)(litryn_text_display_line_placed(&v, i)->inline_origin -
+                                         litryn_text_display_line_placed(&v, 2)->inline_origin);
+            const double top =
+                (double)litryn_text_display_line_placed(&v, i)->block_start - 18 * point;
             if (fabs(left / point - cases[k].left[i]) > 0.001 ||
                 fabs(top / point - cases[k].top[i]) > 0.001)
             {

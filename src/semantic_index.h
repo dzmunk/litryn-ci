@@ -283,9 +283,21 @@ typedef struct litryn_semantic_elements
     const void *context;
 } litryn_semantic_elements;
 
+/* The children of a story's text a reading of it reads, ascending: those holding a call, an empty
+ * inline format or nesting a reading stops in (the graph's text chunks list them). Every other
+ * child adds nothing to an index and leaves the reading as it was. Every child with `all`. */
+typedef struct litryn_semantic_visit
+{
+    const size_t *children;
+    size_t count;
+    bool all;
+} litryn_semantic_visit;
+
+/* `visits` (NULL: every child of every story) holds one for each story. */
 litryn_result litryn_semantic_index_build(litryn_semantic_index *, const litryn_source *,
                                           litryn_source_id, const litryn_authored_result *,
                                           const litryn_semantic_story *, size_t count,
+                                          const litryn_semantic_visit *visits,
                                           litryn_semantic_artworks, litryn_semantic_elements);
 /* Number entries and references appended in logical order, index them and diagnose duplicate
  * labels, a label the graph's elements hold among them. Headings and figures take counters from

@@ -25,7 +25,8 @@ typedef struct litryn_line_compose_result litryn_line_compose_result;
  * (litryn_line_compose_build_plan): for each input paragraph, the earlier composition's paragraph
  * whose plan is this one's (equal plan identities), or SIZE_MAX to compose it. A taken paragraph's
  * records are that paragraph's, every index moved and its logical and display offsets shifted;
- * its plan lines must match the earlier lines in count, extent and end, or the build refuses. The
+ * its plan lines must be as many as the earlier lines, and under `verify` match them in extent and
+ * end, or the build refuses. The
  * earlier composition is read only through its records: it may outlive the inputs it borrowed. */
 typedef struct litryn_line_compose_reuse
 {
@@ -36,6 +37,10 @@ typedef struct litryn_line_compose_reuse
      * paragraphs' records of the piece kinds are then its pieces, taken by reference, not copied
      * (litryn_line_compose_piece). `previous` is never changed. */
     bool share;
+    /* Each taken paragraph's plan lines checked line by line against its earlier lines, as an
+     * oracle; else only their count and paragraph: equal plan identities are equal plans, whose
+     * lines are those lines. */
+    bool verify;
 } litryn_line_compose_reuse;
 
 typedef struct litryn_line_compose_request
@@ -279,6 +284,9 @@ typedef struct litryn_line_compose_view
      * read the arrays below where they are set. */
     const litryn_line_compose_piece *pieces;
     size_t piece_count;
+    /* The result viewed: a piece whose chunk it is holds records its own build made; NULL for a
+     * view of arrays alone. */
+    const litryn_line_compose_result *result;
     /* The records as one array each when one build made them all as numbered here, else NULL:
      * for callers that want arrays, such as the composer's own evaluations and tests of a fresh
      * build. */

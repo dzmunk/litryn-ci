@@ -106,6 +106,21 @@ void litryn_text_layout_reuse_partner(litryn_paragraph_reuse *x, litryn_paragrap
     litryn_paragraph_reuse_partner(x, y);
 }
 
+void litryn_text_layout_reuse_begin(litryn_paragraph_reuse *r)
+{
+    litryn_paragraph_reuse_begin(r);
+}
+
+void litryn_text_layout_reuse_settle(litryn_paragraph_reuse *r)
+{
+    litryn_paragraph_reuse_settle(r);
+}
+
+void litryn_text_layout_reuse_restore(litryn_paragraph_reuse *r)
+{
+    litryn_paragraph_reuse_restore(r);
+}
+
 static litryn_result hyphenation_off(void *user, const litryn_hyphenation_provider_request *q,
                                      litryn_hyphenation_emit_fn emit, void *sink, bool *available)
 {

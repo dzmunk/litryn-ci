@@ -7,11 +7,13 @@
 /* Boundaries (byte + j * bytes, utf16 + j * units) for j < count: a stretch of scalars, line
  * endings or atoms of one byte width (1 to 255) and one unit width (1 or 2) each, so a paragraph
  * of one script is one run and positions inside it are arithmetic. `packed` holds the count in
- * its low bits and the two widths above it (bytes 0 while the count is 1). */
+ * its low bits and the two widths above it (bytes 0 while the count is 1). `text` is the text
+ * byte of its first boundary (text_at finds any other's). */
 typedef struct boundary_run
 {
     size_t byte;
     size_t utf16;
+    size_t text;
     size_t packed;
 } boundary_run;
 
@@ -37,7 +39,7 @@ static size_t run_units(const boundary_run *run)
 /* The run being made, unpacked. */
 typedef struct open_run
 {
-    size_t byte, utf16, count, bytes, units;
+    size_t byte, utf16, text, count, bytes, units;
 } open_run;
 
 /* An atom, one word: its first source byte in the high 40 bits, its length in the low 24. Its
@@ -66,6 +68,7 @@ struct litryn_source_projection
     boundary_run *map;
     size_t runs;
     atom_record *atoms; /* info.atoms records; NULL with none. */
+    size_t eol_at;      /* The first line ending's byte, SIZE_MAX with none. */
 };
 
 /* The runs being made: counted, and written when out is set. */
@@ -76,13 +79,27 @@ typedef struct runs_state
     size_t runs;
 } runs_state;
 
-/* What a pass counts besides the runs. */
-typedef struct project_counts
+/* A scan of source bytes from a boundary: where it stands (byte, unit, text byte, atoms tabled,
+ * boundaries met), the runs it makes, what it read, and the first line ending it met. */
+typedef struct scan
 {
-    size_t runs, atoms, visits;
-} project_counts;
+    runs_state r;
+    size_t at, units, written, atoms, count, reads, direct;
+    size_t eol_at;
+    litryn_source_eol first;
+} scan;
 
 static const unsigned char replacement[3] = {0xef, 0xbf, 0xbd};
+
+#define TRY_PROJECTION(x) \
+    do \
+    { \
+        const litryn_result try_ = (x); \
+        if (try_ != LITRYN_OK) \
+        { \
+            return try_; \
+        } \
+    } while (0)
 
 /* The open run, packed into its place. */
 static void flush(runs_state *r)
@@ -90,63 +107,80 @@ static void flush(runs_state *r)
     if (r->open.count && r->out)
     {
         r->out->map[r->runs - 1] =
-            (boundary_run){r->open.byte, r->open.utf16,
+            (boundary_run){r->open.byte, r->open.utf16, r->open.text,
                            r->open.count | (r->open.bytes << RUN_SHIFT) |
                                ((r->open.count > 1 ? r->open.units - 1u : 0u) << (RUN_SHIFT + 8u))};
     }
 }
 
-/* Boundary (byte, utf16) after the open run's last one: the run's next step, the step that
- * sets its widths when it holds one boundary, or a new run. */
-static void boundary(runs_state *r, size_t byte, size_t utf16)
+/* Whether boundary (byte, utf16) after the open run's last one is the run's next step, or the
+ * step that sets its widths when it holds one boundary. */
+static bool extends(const open_run *o, size_t byte, size_t utf16)
+{
+    if (!o->count || o->count >= RUN_COUNT_MAX)
+    {
+        return false;
+    }
+    const size_t last_byte = o->byte + (o->count - 1) * o->bytes;
+    const size_t last_unit = o->utf16 + (o->count - 1) * o->units;
+    const size_t bytes = byte - last_byte, units = utf16 - last_unit;
+    return o->count == 1 ? bytes >= 1 && bytes <= RUN_BYTES_MAX && units >= 1 && units <= 2
+                         : bytes == o->bytes && units == o->units;
+}
+
+/* Boundary (byte, utf16), at text byte `text`, after the open run's last one: the run's next
+ * step, or a new run. */
+static void boundary(runs_state *r, size_t byte, size_t utf16, size_t text)
 {
     open_run *o = &r->open;
-    if (o->count && o->count < RUN_COUNT_MAX)
+    if (extends(o, byte, utf16))
     {
-        const size_t last_byte = o->byte + (o->count - 1) * o->bytes;
-        const size_t last_unit = o->utf16 + (o->count - 1) * o->units;
-        const size_t bytes = byte - last_byte, units = utf16 - last_unit;
-        if (o->count == 1 ? bytes >= 1 && bytes <= RUN_BYTES_MAX && units >= 1 && units <= 2
-                          : bytes == o->bytes && units == o->units)
-        {
-            o->bytes = bytes;
-            o->units = units;
-            ++o->count;
-            return;
-        }
+        o->bytes = byte - (o->byte + (o->count - 1) * o->bytes);
+        o->units = utf16 - (o->utf16 + (o->count - 1) * o->units);
+        ++o->count;
+        return;
     }
     flush(r);
-    *o = (open_run){byte, utf16, 1, 0, 1};
+    *o = (open_run){byte, utf16, text, 1, 0, 1};
     ++r->runs;
 }
 
-/* `n` boundaries a byte and a unit apart after (byte, utf16), the open run's last. */
-static void plain_boundaries(runs_state *r, size_t byte, size_t utf16, size_t n)
+/* `n` more boundaries `bytes` and `units` apart after (byte, utf16), the open run's last, which
+ * a new run starting among them finds its text byte for from `text` (a step's text width is not
+ * its byte width), when one does. */
+static void steps(runs_state *r, size_t byte, size_t utf16, size_t n, size_t bytes, size_t units,
+                  size_t (*text)(const void *, size_t), const void *context)
 {
-    if (!n)
-    {
-        return;
-    }
-    boundary(r, byte + 1, utf16 + 1);
-    size_t left = n - 1;
-    while (left)
+    size_t done = 0;
+    while (done < n)
     {
         open_run *o = &r->open;
-        if (o->count == 1)
+        if (o->count > 1 && o->bytes == bytes && o->units == units && o->count < RUN_COUNT_MAX)
         {
-            o->bytes = o->units = 1;
+            size_t take = RUN_COUNT_MAX - o->count;
+            take = take < n - done ? take : n - done;
+            o->count += take;
+            done += take;
+            continue;
         }
-        size_t take = RUN_COUNT_MAX - o->count;
-        take = take < left ? take : left;
-        o->count += take;
-        left -= take;
-        if (left)
-        {
-            const size_t done = n - left;
-            boundary(r, byte + done + 1, utf16 + done + 1);
-            --left;
-        }
+        const size_t at = byte + (done + 1) * bytes, unit = utf16 + (done + 1) * units;
+        boundary(r, at, unit, extends(o, at, unit) ? 0 : text(context, at));
+        ++done;
     }
+}
+
+/* A plain span's text byte: its source byte's, `context` the offset between them. */
+static size_t plain_text(const void *context, size_t byte)
+{
+    return byte - *(const size_t *)context;
+}
+
+/* `n` boundaries a byte and a unit apart after (byte, utf16), the open run's last, its text byte
+ * `text`. */
+static void plain_boundaries(runs_state *r, size_t byte, size_t utf16, size_t text, size_t n)
+{
+    const size_t offset = byte - text;
+    steps(r, byte, utf16, n, 1, 1, plain_text, &offset);
 }
 
 /* Whether a byte is a whole scalar of one byte and one unit that maps to itself. */
@@ -184,25 +218,19 @@ static bool scalar_at(const unsigned char *bytes, size_t length, size_t at, size
     return complete && decoder.valid && litryn_utf8_decoded_scalar(&decoder) != 0;
 }
 
-/* Count and emit share strict decoding, while mapping queries are independent
- * binary searches. Two visits per input byte, and up to three more for a byte in an atom's
- * failed sequences; no scan per query. */
-static void project(const unsigned char *bytes, size_t length, litryn_source_projection *out,
-                    litryn_source_projection_info *info, project_counts *counts)
+/* Scans `bytes` from s->at, a boundary, to `length`, which is one too or the source's end:
+ * each scalar, line ending and atom a boundary, written to s->r.out's text, map and atoms when it
+ * is set. Count and emit share strict decoding, while mapping queries are independent binary
+ * searches. Two visits per input byte, and up to three more for a byte in an atom's failed
+ * sequences; no scan per query. */
+static void scan_span(const unsigned char *bytes, size_t length, scan *s)
 {
-    const bool bom = length >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf;
-    size_t at = bom ? 3 : 0;
-    size_t units = 0;
-    size_t written = 0;
-    size_t count = 0;
-    bool seen_eol = false;
-    litryn_source_eol first = LITRYN_SOURCE_EOL_LF;
-    runs_state r = {.out = out};
-    size_t atoms = 0, reads = 0, direct = 0;
+    litryn_source_projection *out = s->r.out;
+    size_t at = s->at;
     for (;;)
     {
-        boundary(&r, at, units);
-        ++count;
+        boundary(&s->r, at, s->units, s->written);
+        ++s->count;
         if (at == length)
         {
             break;
@@ -220,19 +248,21 @@ static void project(const unsigned char *bytes, size_t length, litryn_source_pro
             {
                 ++end;
             }
-            if (!seen_eol && memchr(bytes + at, '\n', end - at))
+            const unsigned char *line =
+                s->eol_at == SIZE_MAX ? memchr(bytes + at, '\n', end - at) : NULL;
+            if (line)
             {
-                seen_eol = true;
+                s->eol_at = (size_t)(line - bytes);
             }
             if (out)
             {
-                memcpy(out->text + written, bytes + at, end - at);
+                memcpy(out->text + s->written, bytes + at, end - at);
             }
-            plain_boundaries(&r, at, units, end - at - 1);
-            count += end - at - 1;
-            direct += end - at;
-            units += end - at;
-            written += end - at;
+            plain_boundaries(&s->r, at, s->units, s->written, end - at - 1);
+            s->count += end - at - 1;
+            s->direct += end - at;
+            s->units += end - at;
+            s->written += end - at;
             at = end;
             continue;
         }
@@ -245,64 +275,119 @@ static void project(const unsigned char *bytes, size_t length, litryn_source_pro
                 ++at;
                 eol = LITRYN_SOURCE_EOL_CRLF;
             }
-            direct += eol == LITRYN_SOURCE_EOL_CRLF ? 2u : 1u;
-            if (!seen_eol)
+            s->direct += eol == LITRYN_SOURCE_EOL_CRLF ? 2u : 1u;
+            if (s->eol_at == SIZE_MAX)
             {
-                first = eol;
-                seen_eol = true;
+                s->first = eol;
+                s->eol_at = start;
             }
             if (out)
             {
-                out->text[written] = '\n';
+                out->text[s->written] = '\n';
             }
-            ++written;
-            ++units;
+            ++s->written;
+            ++s->units;
             continue;
         }
         size_t next = at;
-        if (bytes[at] && scalar_at(bytes, length, at, &next, &reads))
+        if (bytes[at] && scalar_at(bytes, length, at, &next, &s->reads))
         {
-            units += next - at == 4 ? 2u : 1u;
+            s->units += next - at == 4 ? 2u : 1u;
             if (out)
             {
-                memcpy(out->text + written, bytes + start, next - start);
+                memcpy(out->text + s->written, bytes + start, next - start);
             }
-            written += next - start;
+            s->written += next - start;
             at = next;
             continue;
         }
         /* An atom: a NUL alone, or the invalid bytes up to the next scalar, NUL or end. */
         size_t end = at + 1;
         while (bytes[at] && end < length && end - at < ATOM_LENGTH_MAX && bytes[end] &&
-               !scalar_at(bytes, length, end, &next, &reads))
+               !scalar_at(bytes, length, end, &next, &s->reads))
         {
             ++end;
         }
         if (out)
         {
-            out->atoms[atoms] = ((atom_record)at << ATOM_LENGTH_BITS) | (atom_record)(end - at);
-            memcpy(out->text + written, replacement, sizeof(replacement));
+            out->atoms[s->atoms] = ((atom_record)at << ATOM_LENGTH_BITS) | (atom_record)(end - at);
+            memcpy(out->text + s->written, replacement, sizeof(replacement));
         }
-        ++atoms;
-        written += sizeof(replacement);
-        ++units;
+        ++s->atoms;
+        s->written += sizeof(replacement);
+        ++s->units;
         at = end;
     }
-    if (out)
-    {
-        flush(&r);
-    }
-    info->text_bytes = written;
-    info->utf16_length = units;
-    info->source_bytes = length;
-    info->boundaries = count;
-    info->atoms = atoms;
-    info->bom = bom;
-    info->first_eol = first;
-    counts->runs = r.runs;
-    counts->atoms = atoms;
+    s->at = at;
+}
+
+/* The whole source's scan. */
+static scan project(const unsigned char *bytes, size_t length, litryn_source_projection *out)
+{
+    const bool bom = length >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf;
+    scan s = {.r = {.out = out}, .at = bom ? 3 : 0, .eol_at = SIZE_MAX};
+    scan_span(bytes, length, &s);
+    flush(&s.r);
     /* The BOM, plain spans and line endings once each, and what decoding read. */
-    counts->visits = (bom ? 3u : 0u) + direct + reads;
+    s.direct += bom ? 3u : 0u;
+    return s;
+}
+
+/* The storage a projection of `text` bytes, `runs` runs and `atoms` atoms takes, or SIZE_MAX. */
+static size_t storage_of(size_t text, size_t runs, size_t atoms)
+{
+    const size_t fixed = sizeof(litryn_source_projection) + text + 1;
+    if (text >= SIZE_MAX - sizeof(litryn_source_projection) ||
+        runs > (SIZE_MAX - fixed) / sizeof(boundary_run) ||
+        atoms > (SIZE_MAX - fixed - runs * sizeof(boundary_run)) / sizeof(atom_record))
+    {
+        return SIZE_MAX;
+    }
+    return fixed + runs * sizeof(boundary_run) + atoms * sizeof(atom_record);
+}
+
+/* A projection of `text` bytes, `runs` runs and `atoms` atoms, its storage allocated and none of
+ * it written. */
+static litryn_result projection_allocate(litryn_allocator allocator,
+                                         const litryn_source_projection_info *info, size_t runs,
+                                         litryn_source_projection **out)
+{
+    void *memory = NULL;
+    litryn_result r = litryn_allocate(allocator, sizeof(litryn_source_projection),
+                                      _Alignof(litryn_source_projection), &memory);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    litryn_source_projection *p = memory;
+    *p = (litryn_source_projection){
+        .allocator = allocator, .info = *info, .runs = runs, .eol_at = SIZE_MAX};
+    memory = NULL;
+    r = litryn_allocate(allocator, info->text_bytes + 1, 1, &memory);
+    p->text = memory;
+    if (r == LITRYN_OK)
+    {
+        memory = NULL;
+        r = litryn_allocate(allocator, runs * sizeof(boundary_run), _Alignof(boundary_run),
+                            &memory);
+        p->map = memory;
+    }
+    if (r == LITRYN_OK && info->atoms)
+    {
+        memory = NULL;
+        r = litryn_allocate(allocator, info->atoms * sizeof(atom_record), _Alignof(atom_record),
+                            &memory);
+        p->atoms = memory;
+    }
+    if (r != LITRYN_OK)
+    {
+        litryn_source_projection_destroy(p);
+        return r;
+    }
+    p->text[info->text_bytes] = 0;
+    p->info.text = p->text;
+    *out = p;
+    return LITRYN_OK;
 }
 
 litryn_result litryn_source_projection_create(litryn_allocator allocator, const void *bytes,
@@ -319,58 +404,32 @@ litryn_result litryn_source_projection_create(litryn_allocator allocator, const 
     {
         return LITRYN_ERROR_LIMIT;
     }
-    litryn_source_projection_info info = {.revision = revision};
-    project_counts counts = {0};
-    project(bytes, length, NULL, &info, &counts);
-    const size_t fixed = sizeof(litryn_source_projection) + info.text_bytes + 1;
-    if (counts.runs > (SIZE_MAX - fixed) / sizeof(boundary_run) ||
-        counts.atoms >
-            (SIZE_MAX - fixed - counts.runs * sizeof(boundary_run)) / sizeof(atom_record))
+    const scan counted = project(bytes, length, NULL);
+    const size_t storage = storage_of(counted.written, counted.r.runs, counted.atoms);
+    if (storage == SIZE_MAX)
     {
         return LITRYN_ERROR_OVERFLOW;
     }
-    const size_t atom_storage = counts.atoms * sizeof(atom_record);
-    info.storage_bytes = fixed + counts.runs * sizeof(boundary_run) + atom_storage;
-    info.visited_bytes = 2 * counts.visits;
-    if (info.storage_bytes > storage_limit)
+    if (storage > storage_limit)
     {
         return LITRYN_ERROR_LIMIT;
     }
-    void *memory = NULL;
-    litryn_result r = litryn_allocate(allocator, sizeof(litryn_source_projection),
-                                      _Alignof(litryn_source_projection), &memory);
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    litryn_source_projection *p = memory;
-    *p = (litryn_source_projection){.allocator = allocator, .info = info, .runs = counts.runs};
-    memory = NULL;
-    r = litryn_allocate(allocator, info.text_bytes + 1, 1, &memory);
-    p->text = memory;
-    if (r == LITRYN_OK)
-    {
-        memory = NULL;
-        r = litryn_allocate(allocator, counts.runs * sizeof(boundary_run), _Alignof(boundary_run),
-                            &memory);
-        p->map = memory;
-    }
-    if (r == LITRYN_OK && counts.atoms)
-    {
-        memory = NULL;
-        r = litryn_allocate(allocator, atom_storage, _Alignof(atom_record), &memory);
-        p->atoms = memory;
-    }
-    if (r != LITRYN_OK)
-    {
-        litryn_source_projection_destroy(p);
-        return r;
-    }
-    project(bytes, length, p, &p->info, &counts);
-    p->info.storage_bytes = info.storage_bytes;
-    p->info.visited_bytes = info.visited_bytes;
-    p->text[info.text_bytes] = 0;
-    p->info.text = p->text;
+    const bool bom = length >= 3 && !memcmp(bytes, "\xef\xbb\xbf", 3);
+    const litryn_source_projection_info info = {
+        .revision = revision,
+        .text_bytes = counted.written,
+        .utf16_length = counted.units,
+        .source_bytes = length,
+        .boundaries = counted.count,
+        .storage_bytes = storage,
+        .visited_bytes = 2 * (counted.direct + counted.reads),
+        .atoms = counted.atoms,
+        .bom = bom,
+        .first_eol = counted.eol_at == SIZE_MAX ? LITRYN_SOURCE_EOL_LF : counted.first};
+    litryn_source_projection *p = NULL;
+    TRY_PROJECTION(projection_allocate(allocator, &info, counted.r.runs, &p));
+    const scan written = project(bytes, length, p);
+    p->eol_at = written.eol_at;
     *out = p;
     return LITRYN_OK;
 }
@@ -772,4 +831,458 @@ litryn_result litryn_source_projection_difference(const litryn_source_projection
                                             after->info.utf16_length - prefix_units - suffix_units,
                                             visits};
     return LITRYN_OK;
+}
+
+/* The last run starting at or before `byte`. */
+static size_t run_of(const litryn_source_projection *p, size_t byte)
+{
+    size_t lo = 0, hi = p->runs;
+    while (lo < hi)
+    {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (p->map[mid].byte <= byte)
+        {
+            lo = mid + 1;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    return lo ? lo - 1 : 0;
+}
+
+/* The first atom starting at or after `byte`. */
+static size_t atom_from(const litryn_source_projection *p, size_t byte)
+{
+    size_t lo = 0, hi = p->info.atoms;
+    while (lo < hi)
+    {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (atom_byte(p->atoms[mid]) < byte)
+        {
+            lo = mid + 1;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+/* Boundary `byte`'s place in `run`, which holds it. */
+static size_t step_of(const boundary_run *run, size_t byte)
+{
+    return byte == run->byte ? 0 : (byte - run->byte) / run_bytes(run);
+}
+
+/* The text byte of boundary `byte` of `p`, made from `bytes`: its run's first and the run's bytes
+ * before it, each atom among them showing three bytes for its width (a run's atoms are all its
+ * width), each CRLF one (two-byte steps alone hold them). */
+static size_t text_at(const litryn_source_projection *p, const unsigned char *bytes, size_t byte)
+{
+    const boundary_run *run = &p->map[run_of(p, byte)];
+    if (byte == run->byte)
+    {
+        return run->text;
+    }
+    const size_t width = run_bytes(run);
+    const size_t atoms = atom_from(p, byte) - atom_from(p, run->byte);
+    size_t text = run->text + (byte - run->byte);
+    text = width < 3 ? text + atoms * (3 - width) : text - atoms * (width - 3);
+    for (const unsigned char *at = bytes + run->byte, *end = bytes + byte;
+         width == 2 && (at = memchr(at, '\r', (size_t)(end - at))) != NULL; ++at)
+    {
+        --text;
+    }
+    return text;
+}
+
+/* The unit of boundary `byte` of `p`. */
+static size_t units_at(const litryn_source_projection *p, size_t byte)
+{
+    const boundary_run *run = &p->map[run_of(p, byte)];
+    return run->utf16 + step_of(run, byte) * run_units(run);
+}
+
+/* A projection derived from `before` (litryn_source_projection_derive): the new bytes
+ * [start, new_end) are scanned again, from a boundary of both whose byte before it is a whole
+ * scalar of its own (plain), to one the same, or the end; the runs, text and atoms before them are
+ * the last projection's, and those after them too, moved, once the runs the scan makes meet a run
+ * the last one started. */
+typedef struct derivation
+{
+    const litryn_source_projection *before;
+    const unsigned char *old, *bytes;
+    size_t length;
+    size_t start, old_end, new_end;
+    size_t text_start, old_text_end, units_start, old_units_end;
+    open_run open; /* The open run at `start`, the last of prefix_runs. */
+    size_t prefix_runs, prefix_atoms, suffix_atoms;
+    size_t old_between; /* The last projection's boundaries in [start, old_end]. */
+} derivation;
+
+/* A text byte past the scan's end: the last projection's, moved. */
+typedef struct moved_texts
+{
+    const derivation *d;
+    size_t text_end;
+} moved_texts;
+
+static size_t moved_text(const void *context, size_t byte)
+{
+    const moved_texts *m = context;
+    const derivation *d = m->d;
+    return text_at(d->before, d->old, byte - d->new_end + d->old_end) - d->old_text_end +
+           m->text_end;
+}
+
+static open_run unpacked(const boundary_run *run, size_t count)
+{
+    return (open_run){run->byte,
+                      run->utf16,
+                      run->text,
+                      count,
+                      count > 1 ? run_bytes(run) : 0,
+                      count > 1 ? run_units(run) : 1};
+}
+
+static void derivation_make(const litryn_source_projection *before, const unsigned char *old,
+                            const unsigned char *bytes, size_t length, size_t from, size_t to,
+                            size_t end, derivation *d)
+{
+    *d = (derivation){.before = before, .old = old, .bytes = bytes, .length = length};
+    size_t start = from;
+    while (start && !plain(old[start - 1]))
+    {
+        --start;
+    }
+    size_t k = end;
+    while (k < length && !plain(bytes[k]))
+    {
+        ++k;
+    }
+    d->start = start;
+    d->new_end = k < length ? k + 1 : length;
+    d->old_end = to + (d->new_end - end);
+    size_t first = 0, first_step = 0;
+    if (start)
+    {
+        first = run_of(before, start);
+        first_step = step_of(&before->map[first], start);
+    }
+    if (start && !first && !first_step)
+    {
+        start = d->start = 0; /* The first boundary: the scan starts at the source's. */
+    }
+    if (start)
+    {
+        d->open = first_step
+                      ? unpacked(&before->map[first], first_step)
+                      : unpacked(&before->map[first - 1], run_count(&before->map[first - 1]));
+        d->prefix_runs = first_step ? first + 1 : first;
+        d->text_start = text_at(before, old, start);
+        d->units_start = units_at(before, start);
+        d->prefix_atoms = atom_from(before, start);
+    }
+    d->old_text_end = text_at(before, old, d->old_end);
+    d->old_units_end = units_at(before, d->old_end);
+    d->suffix_atoms = atom_from(before, d->old_end);
+    const size_t last = run_of(before, d->old_end);
+    d->old_between = step_of(&before->map[last], d->old_end) + 1 - first_step;
+    for (size_t r = first; r < last; ++r)
+    {
+        d->old_between += run_count(&before->map[r]);
+    }
+}
+
+/* One pass of a derivation, counting, or writing `out`. */
+static scan derive_pass(const derivation *d, litryn_source_projection *out)
+{
+    const litryn_source_projection *b = d->before;
+    const bool bom = !d->start && d->length >= 3 && !memcmp(d->bytes, "\xef\xbb\xbf", 3);
+    scan s = {.r = {.out = out, .open = d->open, .runs = d->prefix_runs},
+              .at = bom ? 3 : d->start,
+              .units = d->units_start,
+              .written = d->text_start,
+              .atoms = d->prefix_atoms,
+              .direct = bom ? 3 : 0,
+              .eol_at = SIZE_MAX};
+    if (out)
+    {
+        if (d->prefix_runs > 1)
+        {
+            memcpy(out->map, b->map, (d->prefix_runs - 1) * sizeof(boundary_run));
+        }
+        memcpy(out->text, b->text, d->text_start);
+        if (d->prefix_atoms)
+        {
+            memcpy(out->atoms, b->atoms, d->prefix_atoms * sizeof(atom_record));
+        }
+    }
+    scan_span(d->bytes, d->new_end, &s);
+    bool met = false;
+    if (d->new_end < d->length)
+    {
+        const moved_texts texts = {d, s.written};
+        const size_t q = run_of(b, d->old_end);
+        const boundary_run *run = &b->map[q];
+        const size_t rest = run_count(run) - step_of(run, d->old_end) - 1;
+        steps(&s.r, d->new_end, s.units, rest, run_bytes(run), run_units(run), moved_text, &texts);
+        for (size_t k = q + 1; k < b->runs; ++k)
+        {
+            const boundary_run *next = &b->map[k];
+            const size_t byte = next->byte - d->old_end + d->new_end;
+            const size_t unit = next->utf16 - d->old_units_end + s.units;
+            if (!extends(&s.r.open, byte, unit))
+            {
+                /* A run starts here as it did: the rest are the last projection's, moved. */
+                flush(&s.r);
+                for (size_t i = k; out && i < b->runs; ++i)
+                {
+                    const boundary_run *m = &b->map[i];
+                    out->map[s.r.runs + i - k] = (boundary_run){
+                        m->byte - d->old_end + d->new_end, m->utf16 - d->old_units_end + s.units,
+                        m->text - d->old_text_end + s.written, m->packed};
+                }
+                s.r.runs += b->runs - k;
+                s.r.open.count = 0;
+                met = true;
+                break;
+            }
+            boundary(&s.r, byte, unit, 0);
+            steps(&s.r, byte, unit, run_count(next) - 1, run_bytes(next), run_units(next),
+                  moved_text, &texts);
+        }
+    }
+    if (!met)
+    {
+        flush(&s.r);
+    }
+    for (size_t i = d->suffix_atoms; out && i < b->info.atoms; ++i)
+    {
+        const atom_record a = b->atoms[i];
+        out->atoms[s.atoms + i - d->suffix_atoms] =
+            ((atom_record)(atom_byte(a) - d->old_end + d->new_end) << ATOM_LENGTH_BITS) |
+            (atom_record)atom_length(a);
+    }
+    if (out)
+    {
+        memcpy(out->text + s.written, b->text + d->old_text_end,
+               b->info.text_bytes - d->old_text_end);
+    }
+    return s;
+}
+
+/* The patch from `before` to `after`, derived (litryn_source_projection_derive): what
+ * litryn_source_projection_difference finds, its comparisons starting where the derivation knows
+ * the texts and atoms equal. */
+static void derived_patch(const derivation *d, const litryn_source_projection *after,
+                          litryn_source_projection_patch *out)
+{
+    const litryn_source_projection *before = d->before;
+    const size_t a = before->info.text_bytes, b = after->info.text_bytes;
+    const unsigned char *left = before->text, *right = after->text;
+    size_t prefix = d->text_start, visits = 0;
+    while (prefix + 8 <= a && prefix + 8 <= b && !memcmp(left + prefix, right + prefix, 8))
+    {
+        visits += 16;
+        prefix += 8;
+    }
+    while (prefix < a && prefix < b)
+    {
+        visits += 2;
+        if (left[prefix] != right[prefix])
+        {
+            break;
+        }
+        ++prefix;
+    }
+    while (prefix < a && prefix && (left[prefix] & 0xc0u) == 0x80u)
+    {
+        ++visits;
+        --prefix;
+    }
+    size_t prefix_units = d->units_start + units_of(left + d->text_start, prefix - d->text_start);
+    visits += prefix - d->text_start;
+    /* The atoms before `start` are both projections', in the same units. */
+    const atom_record *x = before->atoms, *y = after->atoms;
+    const size_t nx = before->info.atoms, ny = after->info.atoms;
+    size_t rx = d->prefix_atoms < nx ? run_of(before, atom_byte(x[d->prefix_atoms])) : 0;
+    size_t ry = d->prefix_atoms < ny ? run_of(after, atom_byte(y[d->prefix_atoms])) : 0;
+    for (size_t i = d->prefix_atoms; i < nx || i < ny; ++i)
+    {
+        const size_t ux = i < nx ? unit_at(before, atom_byte(x[i]), &rx) : SIZE_MAX;
+        const size_t uy = i < ny ? unit_at(after, atom_byte(y[i]), &ry) : SIZE_MAX;
+        const size_t at = ux < uy ? ux : uy;
+        if (at >= prefix_units)
+        {
+            break;
+        }
+        visits += 2;
+        if (ux != uy || !atoms_equal(d->old, x[i], d->bytes, y[i]))
+        {
+            prefix_units = at;
+            prefix = d->text_start + bytes_of_units(left + d->text_start, a - d->text_start,
+                                                    at - d->units_start, false);
+            visits += prefix - d->text_start;
+            break;
+        }
+    }
+    /* The texts after old_text_end and its place in the new text are equal. */
+    const size_t equal = a - d->old_text_end;
+    size_t suffix = equal < a - prefix ? equal : a - prefix;
+    suffix = suffix < b - prefix ? suffix : b - prefix;
+    while (suffix + 8 <= a - prefix && suffix + 8 <= b - prefix &&
+           !memcmp(left + a - suffix - 8, right + b - suffix - 8, 8))
+    {
+        visits += 16;
+        suffix += 8;
+    }
+    while (suffix < a - prefix && suffix < b - prefix)
+    {
+        visits += 2;
+        if (left[a - suffix - 1] != right[b - suffix - 1])
+        {
+            break;
+        }
+        ++suffix;
+    }
+    while (suffix && (left[a - suffix] & 0xc0u) == 0x80u)
+    {
+        ++visits;
+        --suffix;
+    }
+    /* Units from old_text_end to the end, and to or from the suffix's start. */
+    const size_t tail = before->info.utf16_length - d->old_units_end;
+    const size_t from = a - suffix;
+    size_t suffix_units = from >= d->old_text_end
+                              ? tail - units_of(left + d->old_text_end, from - d->old_text_end)
+                              : tail + units_of(left + from, d->old_text_end - from);
+    visits += from >= d->old_text_end ? from - d->old_text_end : d->old_text_end - from;
+    /* The atoms after old_end are both projections', as far from the end. */
+    const size_t kept = nx - d->suffix_atoms;
+    rx = kept < nx ? run_of(before, atom_byte(x[nx - 1 - kept])) : 0;
+    ry = kept < ny ? run_of(after, atom_byte(y[ny - 1 - kept])) : 0;
+    for (size_t i = kept; i < nx || i < ny; ++i)
+    {
+        const size_t dx =
+            i < nx ? before->info.utf16_length - 1 - unit_at(before, atom_byte(x[nx - 1 - i]), &rx)
+                   : SIZE_MAX;
+        const size_t dy =
+            i < ny ? after->info.utf16_length - 1 - unit_at(after, atom_byte(y[ny - 1 - i]), &ry)
+                   : SIZE_MAX;
+        const size_t at = dx < dy ? dx : dy;
+        if (at >= suffix_units)
+        {
+            break;
+        }
+        visits += 2;
+        if (dx != dy || !atoms_equal(d->old, x[nx - 1 - i], d->bytes, y[ny - 1 - i]))
+        {
+            suffix_units = at;
+            const size_t back = bytes_of_units(left, d->old_text_end, at - tail, true);
+            suffix = a - d->old_text_end + back;
+            visits += back;
+            break;
+        }
+    }
+    *out = (litryn_source_projection_patch){prefix_units, before->info.utf16_length - suffix_units,
+                                            after->info.utf16_length - prefix_units - suffix_units,
+                                            visits};
+}
+
+litryn_result litryn_source_projection_derive(
+    litryn_allocator allocator, const litryn_source_projection *before, const void *before_bytes,
+    const void *bytes, size_t length, size_t from, size_t to, size_t end, litryn_u64 revision,
+    size_t storage_limit, litryn_source_projection **out, litryn_source_projection_patch *patch)
+{
+    const size_t old = before ? before->info.source_bytes : 0;
+    if (!out || !patch || !before || !litryn_allocator_is_valid(allocator) ||
+        (!before_bytes && old) || (!bytes && length) || !revision || from > to || to > old ||
+        from > end || end > length || old - to != length - end)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (length > (SIZE_MAX - sizeof(litryn_source_projection)) / 4 || length > storage_limit ||
+        (uint64_t)length >= ATOM_SOURCE_MAX)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    derivation d;
+    derivation_make(before, before_bytes, bytes, length, from, to, end, &d);
+    const scan counted = derive_pass(&d, NULL);
+    const size_t text_bytes = counted.written + (before->info.text_bytes - d.old_text_end);
+    const size_t atoms = counted.atoms + (before->info.atoms - d.suffix_atoms);
+    const size_t storage = storage_of(text_bytes, counted.r.runs, atoms);
+    if (storage == SIZE_MAX)
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    if (storage > storage_limit)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    /* The first line ending: before the scan, met by it, after it moved, or else found after. */
+    size_t eol_at = before->eol_at;
+    litryn_source_eol first = before->info.first_eol;
+    if (eol_at >= d.start && counted.eol_at != SIZE_MAX)
+    {
+        eol_at = counted.eol_at;
+        first = counted.first;
+    }
+    else if (eol_at >= d.start && eol_at != SIZE_MAX && eol_at >= d.old_end)
+    {
+        eol_at = eol_at - d.old_end + d.new_end;
+    }
+    else if (eol_at >= d.start)
+    {
+        const unsigned char *b = bytes;
+        eol_at = SIZE_MAX;
+        first = LITRYN_SOURCE_EOL_LF;
+        for (size_t i = d.new_end; i < length; ++i)
+        {
+            if (b[i] == '\n' || b[i] == '\r')
+            {
+                eol_at = i;
+                first = b[i] == '\n'                         ? LITRYN_SOURCE_EOL_LF
+                        : i + 1 < length && b[i + 1] == '\n' ? LITRYN_SOURCE_EOL_CRLF
+                                                             : LITRYN_SOURCE_EOL_CR;
+                break;
+            }
+        }
+    }
+    const litryn_source_projection_info info = {
+        .revision = revision,
+        .text_bytes = text_bytes,
+        .utf16_length = counted.units + (before->info.utf16_length - d.old_units_end),
+        .source_bytes = length,
+        .boundaries = before->info.boundaries - d.old_between + counted.count,
+        .storage_bytes = storage,
+        .visited_bytes = 2 * (counted.direct + counted.reads),
+        .atoms = atoms,
+        .bom = d.start ? before->info.bom : length >= 3 && !memcmp(bytes, "\xef\xbb\xbf", 3),
+        .first_eol = first};
+    litryn_source_projection *p = NULL;
+    TRY_PROJECTION(projection_allocate(allocator, &info, counted.r.runs, &p));
+    (void)derive_pass(&d, p);
+    p->eol_at = eol_at;
+    derived_patch(&d, p, patch);
+    *out = p;
+    return LITRYN_OK;
+}
+
+bool litryn_source_projection_equal(const litryn_source_projection *a,
+                                    const litryn_source_projection *b)
+{
+    const litryn_source_projection_info x = a->info, y = b->info;
+    return x.revision == y.revision && x.text_bytes == y.text_bytes &&
+           x.utf16_length == y.utf16_length && x.source_bytes == y.source_bytes &&
+           x.boundaries == y.boundaries && x.storage_bytes == y.storage_bytes &&
+           x.atoms == y.atoms && x.bom == y.bom && x.first_eol == y.first_eol &&
+           a->eol_at == b->eol_at && a->runs == b->runs &&
+           !memcmp(a->text, b->text, x.text_bytes + 1) &&
+           !memcmp(a->map, b->map, a->runs * sizeof(boundary_run)) &&
+           (!x.atoms || !memcmp(a->atoms, b->atoms, x.atoms * sizeof(atom_record)));
 }

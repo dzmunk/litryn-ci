@@ -16,6 +16,10 @@
 #define REUSE_ROPE_CURSOR_CAPACITY 64u
 #define REUSE_DEFAULT_ORDER_STRIDE (UINT64_C(1) << 32)
 #define REUSE_REF_NONE UINT64_MAX
+/* children.start of a story's body Content node whose children are the items of its root item's
+ * body sequence (reuse_rope_item.body), found by the root item's group (its first origin's): its
+ * children.count is then zero, and the sequence states them. */
+#define REUSE_BODY_CHILDREN SIZE_MAX
 
 typedef litryn_u64 reuse_ref;
 

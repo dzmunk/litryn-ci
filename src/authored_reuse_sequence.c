@@ -230,6 +230,32 @@ litryn_result litryn_reuse_sequence_get(const reuse_rope *rope, size_t index, re
     return LITRYN_OK;
 }
 
+size_t litryn_reuse_sequence_count_starting(const reuse_rope *rope, size_t position, bool strict)
+{
+    size_t count = 0;
+    while (rope != NULL && !rope->leaf)
+    {
+        /* Every item of the left side starts at or before its width, every one of the right at
+         * or after it. */
+        const reuse_rope *left = rope->as.branch.left;
+        if (strict ? position > left->source_width : position >= left->source_width)
+        {
+            count += left->item_count;
+            position -= left->source_width;
+            rope = rope->as.branch.right;
+        }
+        else
+        {
+            rope = left;
+        }
+    }
+    for (litryn_u32 i = 0; rope != NULL && i < rope->as.leaf.count; ++i)
+    {
+        count += strict ? rope->as.leaf.before[i] < position : rope->as.leaf.before[i] <= position;
+    }
+    return count;
+}
+
 litryn_result litryn_reuse_sequence_cursor_init(const reuse_rope *rope, reuse_rope_cursor *out)
 {
     if (out == NULL || (rope != NULL && rope->height >= REUSE_ROPE_CURSOR_CAPACITY))

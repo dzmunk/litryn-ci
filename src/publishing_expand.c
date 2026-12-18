@@ -1028,7 +1028,8 @@ static unsigned char occurrence_opening(const collector *c, size_t sequence, uns
     return 0;
 }
 
-static litryn_result generated_page(collector *c, size_t sequence, unsigned occurrence)
+static litryn_result generated_page(collector *c, size_t sequence, const char *stem,
+                                    unsigned occurrence)
 {
     const litryn_publishing_sequence *t =
         (const litryn_publishing_sequence *)c->model->sequences.data + sequence;
@@ -1054,9 +1055,6 @@ static litryn_result generated_page(collector *c, size_t sequence, unsigned occu
             slug, 1, c->model->binding ? LITRYN_PUBLISHING_SIDE_RIGHT : LITRYN_PUBLISHING_SIDE_NONE,
             (litryn_quantity_length){.absolute = {0, 1, false}, .em = {0, 1, false}}, p.slug);
     }
-    const char *parts[] = {"@", t->id, "/"};
-    const char *stem = NULL;
-    TRY(litryn_publish_held_join(c->model, parts, 3, &stem));
     TRY(litryn_publish_held_numbered(c->model, stem, occurrence, &p.id));
     TRY(litryn_flow_charge(&c->budget, LITRYN_FLOW_LIMIT_RECORDS, 1));
     return litryn_vector_append(&c->model->pages, &p, 1);
@@ -1192,6 +1190,10 @@ static litryn_result expand(collector *c)
             }
             sequences[i].first_page = sequences[i].occurrences ? m->pages.length : SIZE_MAX;
             sequences[i].page_map = m->occurrence_pages.length;
+            /* Its pages are named `@id/occurrence`. */
+            const char *parts[] = {"@", sequences[i].id, "/"};
+            const char *stem = NULL;
+            r = sequences[i].occurrences ? litryn_publish_held_join(m, parts, 3, &stem) : r;
             /* A spread written in its text waits for a left page with a binding (LANGUAGE §4
              * rule 3): it and what follows it in source then stand after a later occurrence. */
             unsigned wait = 0;
@@ -1201,7 +1203,7 @@ static litryn_result expand(collector *c)
                 r = litryn_vector_append(&m->occurrence_pages, &page, 1);
                 if (r == LITRYN_OK)
                 {
-                    r = generated_page(c, i, k);
+                    r = generated_page(c, i, stem, k);
                 }
                 /* Then the pages written in its text whose position falls on this occurrence. */
                 size_t ordinal = 0;
@@ -1457,11 +1459,9 @@ static litryn_result expand(collector *c)
                                          .rule_box = blank ? 0 : t->rule_box,
                                          .node = SIZE_MAX,
                                          .whole = t->whole};
-            const char *parts[] = {"@", t->id, "/"};
-            const char *stem = NULL;
-            TRY(litryn_publish_held_join(m, parts, 3, &stem));
-            TRY(litryn_publish_held_numbered(m, stem, k, &g.id));
+            /* The occurrence's frame is named as its page is, `@id/occurrence`. */
             g.page_id = ((const litryn_publishing_page *)m->pages.data)[g.page].id;
+            g.id = g.page_id;
             g.story_id = story->id;
             /* On a left page the side's margins: inside and outside trade places. */
             const bool left = ((const litryn_publishing_page *)m->pages.data)[g.page].side ==
@@ -1571,23 +1571,19 @@ static litryn_result flatten_text(flatten *f, size_t owner)
     const litryn_publishing_page *page = (const litryn_publishing_page *)m->pages.data + f->page;
     const litryn_publishing_sequence *t =
         (const litryn_publishing_sequence *)m->sequences.data + page->sequence;
+    /* The flow's frames are one an occurrence, in order from its first. */
     litryn_publishing_frame *frames = m->frames.data;
-    for (size_t frame = t->first_frame; frame < m->frames.length; ++frame)
+    const size_t frame = t->first_frame + (page->occurrence - 1);
+    if (!page->occurrence || t->first_frame >= m->frames.length ||
+        page->occurrence - 1 >= m->frames.length - t->first_frame || !frames[frame].generated ||
+        frames[frame].sequence != page->sequence || frames[frame].occurrence != page->occurrence)
     {
-        if (!frames[frame].generated || frames[frame].sequence != page->sequence ||
-            frames[frame].occurrence > page->occurrence)
-        {
-            break;
-        }
-        if (frames[frame].occurrence == page->occurrence)
-        {
-            frames[frame].paint = f->paint;
-            TRY(layer_row(f, owner, SIZE_MAX, frame, LITRYN_PUBLISHING_LAYER_REGION, 0, f->paint));
-            ++f->paint;
-            TRY(hosted_items(f, owner, frame, 0));
-        }
+        return LITRYN_OK;
     }
-    return LITRYN_OK;
+    frames[frame].paint = f->paint;
+    TRY(layer_row(f, owner, SIZE_MAX, frame, LITRYN_PUBLISHING_LAYER_REGION, 0, f->paint));
+    ++f->paint;
+    return hosted_items(f, owner, frame, 0);
 }
 
 /* Pre-order is paint order, so one linear pass makes each group contiguous. */
@@ -2403,10 +2399,9 @@ static litryn_result in_text_style(collector *c, litryn_authored_handle option, 
 
 static litryn_result element_style_uses(collector *c)
 {
-    const size_t count = litryn_authored_result_node_count(c->authored);
-    for (size_t i = 0; i < count; ++i)
+    graph_node_walk walk = graph_nodes_begin(c);
+    for (litryn_authored_handle h; graph_nodes_next(c, &walk, &h);)
     {
-        const litryn_authored_handle h = {(litryn_u32)i};
         if (omitted(c, h))
         {
             continue; /* Left out: as if not written. */
@@ -3014,12 +3009,11 @@ litryn_result litryn_publish_collect_warnings(collector *c)
     }
     memset(used.data, 0, m->styles.length);
     used.length = m->styles.length;
-    const size_t count = litryn_authored_result_node_count(c->authored);
     litryn_spelling spelled;
     litryn_spelling_init(&spelled, m->allocator);
-    for (size_t i = 0; s == LITRYN_OK && i < count; ++i)
+    graph_node_walk walk = graph_nodes_begin(c);
+    for (litryn_authored_handle h; s == LITRYN_OK && graph_nodes_next(c, &walk, &h);)
     {
-        const litryn_authored_handle h = {(litryn_u32)i};
         if (omitted(c, h))
         {
             complete = false;

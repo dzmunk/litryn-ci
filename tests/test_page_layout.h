@@ -3,6 +3,22 @@
 #include "page_geometry.h"
 #include "test_inspection_read.h"
 
+/* Whether two displays' texts are equal, byte for byte. */
+static bool text_same(const litryn_text_display_view *a, const litryn_text_display_view *b)
+{
+    for (size_t at = 0; at < a->display_length;)
+    {
+        size_t n = 0;
+        const unsigned char *text = litryn_text_display_text(a, at, &n);
+        if (!litryn_text_display_text_is(b, at, text, n))
+        {
+            return false;
+        }
+        at += n;
+    }
+    return true;
+}
+
 /* Independently run ordinary lower layout with explicit body dimensions. Compare
  * every copied position and scalar, without deriving expectations from page boxes. */
 static bool page_translation(const litryn_text_display_view *a, const litryn_text_display_view *b,
@@ -11,8 +27,7 @@ static bool page_translation(const litryn_text_display_view *a, const litryn_tex
     CHECK(a->page_count == b->page_count && a->line_count == b->line_count &&
           a->cluster_count == b->cluster_count && a->draw_count == b->draw_count &&
           a->mapping_count == b->mapping_count && a->inline_measure == b->inline_measure);
-    CHECK(a->display_length == b->display_length &&
-          (!a->display_length || !memcmp(a->display, b->display, a->display_length)));
+    CHECK(a->display_length == b->display_length && text_same(a, b));
     for (size_t i = 0; i < a->page_count; ++i)
     {
         CHECK(!memcmp(&a->pages[i], &b->pages[i], sizeof(a->pages[i])));
@@ -20,12 +35,13 @@ static bool page_translation(const litryn_text_display_view *a, const litryn_tex
     }
     for (size_t i = 0; i < a->line_count; ++i)
     {
-        litryn_glyph_geometry_line expected = a->lines[i];
+        litryn_glyph_geometry_line expected = litryn_text_display_line_at(a, i);
         expected.inline_origin += x;
         expected.block_start += y;
         expected.baseline += y;
         expected.block_end += y;
-        CHECK(!memcmp(&expected, &b->lines[i], sizeof(expected)));
+        const litryn_glyph_geometry_line got = litryn_text_display_line_at(b, i);
+        CHECK(litryn_glyph_geometry_line_equal(&expected, &got));
     }
     for (size_t i = 0; i < a->cluster_count; ++i)
     {

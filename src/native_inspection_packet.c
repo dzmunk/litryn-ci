@@ -1730,6 +1730,19 @@ static litryn_result encode_page(const litryn_inspection_descriptors *d, readers
         {
             return LITRYN_OK;
         }
+        /* A page holding no records (a pending page): each run's bindings are its first line's
+         * reading order and no bases, from its line boxes alone. */
+        if (at.region == end.region && at.contributor == end.contributor && at.cell == end.cell)
+        {
+            size_t run = 0;
+            for (size_t line = at.line; line < end.line; ++run)
+            {
+                const run_bindings r = {.order = d->framed ? d->line_boxes[line].order : 0};
+                put_bindings(bindings + run * RUN_BINDINGS, &r);
+                line = run_end(d, line, end.line);
+            }
+            return LITRYN_OK;
+        }
         if (runs == 1 && at.inspection_segment != SIZE_MAX &&
             (at.edit_segment != SIZE_MAX || end.cell == at.cell))
         {

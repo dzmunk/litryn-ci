@@ -82,49 +82,83 @@ litryn_result litryn_native_add_label(litryn_native_presentation *p,
     return litryn_vector_append(&p->labels, &label, 1);
 }
 
+/* The paint index of the display line of paragraph `paragraph` holding logical offset `at`, read on
+ * the pages whose paragraphs reach it; SIZE_MAX when none shows it. */
+static size_t line_holding(const litryn_text_display_view *display,
+                           litryn_text_display_reader *read, size_t paragraph, size_t at)
+{
+    for (size_t p = 0; p < display->page_count; ++p)
+    {
+        size_t least = 0;
+        size_t most = 0;
+        litryn_text_display_page_paragraphs(display, p, &least, &most);
+        if (least > paragraph || most < paragraph)
+        {
+            continue;
+        }
+        const size_t first = display->pages[p].first_line;
+        for (size_t line = first; line < first + display->pages[p].line_count; ++line)
+        {
+            const litryn_glyph_geometry_line l = litryn_text_display_read_line(read, line);
+            if (l.paragraph == paragraph && at >= l.logical_start &&
+                at - l.logical_start < l.logical_length)
+            {
+                return line;
+            }
+        }
+    }
+    return SIZE_MAX;
+}
+
 litryn_result litryn_native_margin_labels(litryn_native_presentation *p,
                                           const litryn_text_itemization_view *items,
                                           const litryn_text_display_view *display,
                                           const litryn_authored_result *authored,
                                           const litryn_semantic_index *index)
 {
-    for (size_t k = 0; index && k < display->line_count; ++k)
+    litryn_text_display_reader display_read = litryn_text_display_read(display);
+    /* Each margin object by its line, in the objects' logical order, which is the lines' source
+     * order: only the pages reaching its paragraph are read. */
+    size_t paragraph = 0;
+    for (size_t o = 0; index && o < items->object_count; ++o)
     {
-        const size_t line = display->source_lines ? display->source_lines[k] : k;
-        const litryn_glyph_geometry_line *l = &display->lines[line];
-        if (l->paragraph >= items->paragraph_count)
+        if (!items->objects[o].margin)
         {
             continue;
         }
-        const size_t end = l->logical_start + l->logical_length;
-        for (size_t o = litryn_text_object_from(items, l->logical_start);
-             o < items->object_count && items->objects[o].logical_start < end; ++o)
+        const size_t at = items->objects[o].logical_start;
+        while (paragraph + 1 < items->paragraph_count &&
+               items->paragraphs[paragraph + 1].logical_start <= at)
         {
-            if (!items->objects[o].margin)
+            ++paragraph;
+        }
+        const size_t line = paragraph < items->paragraph_count
+                                ? line_holding(display, &display_read, paragraph, at)
+                                : SIZE_MAX;
+        if (line == SIZE_MAX)
+        {
+            continue;
+        }
+        const litryn_text_paragraph *q = &items->paragraphs[paragraph];
+        size_t mapping_at = paragraph;
+        for (size_t j = q->first_mapping; j < q->first_mapping + q->mapping_count; ++j)
+        {
+            const litryn_text_mapping m = litryn_text_mapping_at(items, &mapping_at, j);
+            if (m.logical_start != at || !m.logical_length)
             {
                 continue;
             }
-            const litryn_text_paragraph *q = &items->paragraphs[l->paragraph];
-            size_t mapping_at = l->paragraph;
-            for (size_t j = q->first_mapping; j < q->first_mapping + q->mapping_count; ++j)
-            {
-                const litryn_text_mapping m = litryn_text_mapping_at(items, &mapping_at, j);
-                if (m.logical_start != items->objects[o].logical_start || !m.logical_length)
-                {
-                    continue;
-                }
-                litryn_authored_handle owner;
-                size_t generated;
-                TRY(litryn_native_enclosing(
-                    items->typography, authored, m.context, LITRYN_AUTHORED_CORE_FIGURE,
-                    LITRYN_AUTHORED_CORE_FIGURE, LITRYN_TYPOGRAPHY_SEMANTIC_FIGURE,
-                    LITRYN_TYPOGRAPHY_SEMANTIC_FIGURE, &owner, &generated));
-                const litryn_semantic_entry *entry = litryn_authored_handle_is_valid(owner)
-                                                         ? litryn_semantic_find_node(index, owner)
-                                                         : NULL;
-                TRY(litryn_native_add_label(p, items->typography, entry, generated, line));
-                break;
-            }
+            litryn_authored_handle owner;
+            size_t generated;
+            TRY(litryn_native_enclosing(items->typography, authored, m.context,
+                                        LITRYN_AUTHORED_CORE_FIGURE, LITRYN_AUTHORED_CORE_FIGURE,
+                                        LITRYN_TYPOGRAPHY_SEMANTIC_FIGURE,
+                                        LITRYN_TYPOGRAPHY_SEMANTIC_FIGURE, &owner, &generated));
+            const litryn_semantic_entry *entry = litryn_authored_handle_is_valid(owner)
+                                                     ? litryn_semantic_find_node(index, owner)
+                                                     : NULL;
+            TRY(litryn_native_add_label(p, items->typography, entry, generated, line));
+            break;
         }
     }
     return LITRYN_OK;
@@ -213,8 +247,8 @@ litryn_result litryn_native_placed_entries(litryn_vector *out, litryn_authored_c
     size_t h = 0;
     for (size_t k = 0; k < display->line_count && h < out->length; ++k)
     {
-        const size_t line = display->source_lines ? display->source_lines[k] : k;
-        const size_t paragraph = display->lines[line].paragraph;
+        const size_t line = litryn_text_display_source_line(display, k);
+        const size_t paragraph = litryn_text_display_line_paragraph(display, line);
         while (h < out->length && headings[h].line < paragraph)
         {
             headings[h++].line = SIZE_MAX; /* Not placed: overset. */
@@ -239,7 +273,8 @@ litryn_result litryn_native_labelled(const litryn_native_presentation *was, size
     const litryn_native_label *at = was->labels.data;
     for (size_t i = 0; i < was->labels.length && !*found; ++i)
     {
-        *found = at[i].line >= display.line_count || display.lines[at[i].line].paragraph == p;
+        *found = at[i].line >= display.line_count ||
+                 litryn_text_display_line_paragraph(&display, at[i].line) == p;
     }
     return LITRYN_OK;
 }

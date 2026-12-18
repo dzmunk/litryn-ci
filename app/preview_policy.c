@@ -200,6 +200,15 @@ static litryn_result run_miss(litryn_allocator allocator, const litryn_source *s
     return r;
 }
 
+static litryn_result graph_results(litryn_allocator allocator, const litryn_source *source,
+                                   litryn_source_id id, const litryn_authored_result *authored,
+                                   const litryn_publishing_occurrences *occurrences,
+                                   const litryn_library_bank *libraries, bool trusted,
+                                   bool stand_ins, litryn_publishing_lua_values *results,
+                                   const litryn_publishing_pictures *pictures,
+                                   const litryn_publishing_derivation *from, size_t *ran,
+                                   litryn_publishing_report *out);
+
 litryn_result litryn_preview_graph(litryn_allocator allocator, const litryn_source *source,
                                    litryn_source_id id, const litryn_authored_result *authored,
                                    const litryn_publishing_occurrences *occurrences,
@@ -219,9 +228,19 @@ litryn_result litryn_preview_graph_composing(litryn_allocator allocator,
                                              const litryn_publishing_pictures *pictures,
                                              litryn_publishing_report *out)
 {
+    return litryn_preview_graph_deriving(allocator, source, id, authored, occurrences, libraries,
+                                         trusted, pictures, NULL, out);
+}
+
+litryn_result litryn_preview_graph_deriving(
+    litryn_allocator allocator, const litryn_source *source, litryn_source_id id,
+    const litryn_authored_result *authored, const litryn_publishing_occurrences *occurrences,
+    const litryn_library_bank *libraries, bool trusted, const litryn_publishing_pictures *pictures,
+    const litryn_publishing_derivation *from, litryn_publishing_report *out)
+{
     size_t ran = 0;
-    return litryn_preview_graph_results(allocator, source, id, authored, occurrences, libraries,
-                                        trusted, !trusted, NULL, pictures, &ran, out);
+    return graph_results(allocator, source, id, authored, occurrences, libraries, trusted, !trusted,
+                         NULL, pictures, from, &ran, out);
 }
 
 litryn_result litryn_preview_graph_results(litryn_allocator allocator, const litryn_source *source,
@@ -232,6 +251,19 @@ litryn_result litryn_preview_graph_results(litryn_allocator allocator, const lit
                                            bool stand_ins, litryn_publishing_lua_values *results,
                                            const litryn_publishing_pictures *pictures, size_t *ran,
                                            litryn_publishing_report *out)
+{
+    return graph_results(allocator, source, id, authored, occurrences, libraries, trusted,
+                         stand_ins, results, pictures, NULL, ran, out);
+}
+
+static litryn_result graph_results(litryn_allocator allocator, const litryn_source *source,
+                                   litryn_source_id id, const litryn_authored_result *authored,
+                                   const litryn_publishing_occurrences *occurrences,
+                                   const litryn_library_bank *libraries, bool trusted,
+                                   bool stand_ins, litryn_publishing_lua_values *results,
+                                   const litryn_publishing_pictures *pictures,
+                                   const litryn_publishing_derivation *from, size_t *ran,
+                                   litryn_publishing_report *out)
 {
     litryn_publishing_lua_values *values = results;
     litryn_result r = results ? LITRYN_OK : litryn_publishing_lua_values_create(allocator, &values);
@@ -244,7 +276,7 @@ litryn_result litryn_preview_graph_results(litryn_allocator allocator, const lit
     {
         report = (litryn_publishing_report){0};
         r = litryn_publishing_build_values(allocator, source, id, authored, occurrences, libraries,
-                                           values, pictures, &report);
+                                           values, pictures, from, &report);
         const size_t misses = litryn_publishing_lua_values_misses(values);
         /* A file still to be supplied comes first: no Lua runs until the graph has them all. */
         if (r != LITRYN_OK || !misses || !trusted || report.outcome == LITRYN_PUBLISHING_DEPENDENCY)
@@ -275,7 +307,7 @@ litryn_result litryn_preview_graph_results(litryn_allocator allocator, const lit
         {
             litryn_publishing_lua_values_stand_in(standing);
             r = litryn_publishing_build_values(allocator, source, id, authored, occurrences,
-                                               libraries, standing, pictures, &shown);
+                                               libraries, standing, pictures, from, &shown);
         }
         litryn_publishing_lua_values_destroy(standing);
         if (r == LITRYN_OK && shown.outcome == LITRYN_PUBLISHING_READY)

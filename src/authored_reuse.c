@@ -820,14 +820,31 @@ static reuse_ref node_name(const litryn_authored_reuse_result *reuse, reuse_ref 
     return local == LITRYN_AUTHORED_INDEX_NONE ? REUSE_REF_NONE : make_ref(view->page->id, local);
 }
 
-/* Current refs of the targets a node's entries, references and children name, for copying it. */
+/* Sets `handle`'s ref among `targets` (reuse_handle_ref), adding it when it has none. */
+static litryn_result target_set(litryn_vector *targets, litryn_u32 handle, reuse_ref ref)
+{
+    reuse_handle_ref *pairs = targets->data;
+    for (size_t i = 0; i < targets->length; ++i)
+    {
+        if (pairs[i].handle == handle)
+        {
+            pairs[i].ref = ref;
+            return LITRYN_OK;
+        }
+    }
+    const reuse_handle_ref pair = {.handle = handle, .ref = ref};
+    return litryn_vector_append(targets, &pair, 1);
+}
+
+/* Current refs of the targets a node's entries, references and (with `children`) children name,
+ * for copying it, added to `targets` where they have none. */
 static litryn_result map_targets(const litryn_authored_result *result, litryn_authored_handle node,
-                                 reuse_ref *mapping, size_t mapping_count)
+                                 bool children, litryn_vector *targets)
 {
     const litryn_authored_reuse_result *reuse = result->reuse;
     litryn_authored_node_info info;
     litryn_result status = litryn_authored_result_node(result, node, &info);
-    for (size_t kind = 0; status == LITRYN_OK && kind < 3; ++kind)
+    for (size_t kind = 0; status == LITRYN_OK && kind < (children ? 3u : 2u); ++kind)
     {
         const size_t count = kind == 0   ? info.entry_count
                              : kind == 1 ? info.reference_count
@@ -854,16 +871,19 @@ static litryn_result map_targets(const litryn_authored_result *result, litryn_au
             reuse_ref ref;
             reuse_view *view;
             reuse_node *ignored;
-            if (status == LITRYN_OK && (target.index >= mapping_count ||
-                                        litryn_reuse_query_public_to_node_ref(
-                                            reuse, target, &ref, &view, &ignored) != LITRYN_OK))
+            if (status == LITRYN_OK && litryn_reuse_query_public_to_node_ref(
+                                           reuse, target, &ref, &view, &ignored) != LITRYN_OK)
             {
                 status = LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            if (status == LITRYN_OK && mapping[target.index] == REUSE_REF_NONE)
+            const reuse_handle_ref *pairs = targets->data;
+            bool known = false;
+            for (size_t k = 0; status == LITRYN_OK && !known && k < targets->length; ++k)
             {
-                mapping[target.index] = ref;
+                known = pairs[k].handle == target.index;
             }
+            status =
+                status == LITRYN_OK && !known ? target_set(targets, target.index, ref) : status;
         }
     }
     return status;
@@ -945,8 +965,10 @@ static litryn_result pair_subtree(const litryn_authored_reuse_result *old,
         {
             status = litryn_reuse_query_ref_to_public(old, then, &handle);
         }
+        /* A story's body (its children in a sequence) is never an item's. */
         if (status != LITRYN_OK || a->kind != b->kind || a->children.count != b->children.count ||
-            a->entries.count != b->entries.count)
+            a->entries.count != b->entries.count || a->children.start == REUSE_BODY_CHILDREN ||
+            b->children.start == REUSE_BODY_CHILDREN)
         {
             pairs->length = mark;
             return status == LITRYN_OK || status == LITRYN_ERROR_INVALID_ARGUMENT ? LITRYN_OK
@@ -1202,16 +1224,14 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
     reuse_import imported;
     bool import_ready = false;
     reuse_ref *donor_mapping = NULL;
-    reuse_ref *mapping = NULL;
-    const size_t mapping_bytes = old->node_count * sizeof(*mapping);
+    litryn_vector targets = {0}; /* reuse_handle_ref: the rebuilt construct's and body's. */
+    reuse_ref construct_ref = REUSE_REF_NONE;
+    reuse_ref body_ref = REUSE_REF_NONE;
     litryn_authored_handle donor_document;
     litryn_authored_handle donor_content;
     litryn_vector removed_nodes = {0};
     litryn_vector removed_names = {0};
     litryn_vector items = {0};
-    reuse_rope_item *children = NULL;
-    size_t child_total = 0;
-    reuse_ref *child_refs = NULL;
     reuse_rope *new_body = NULL;
     reuse_rope *new_root = NULL;
     reuse_page *header = NULL;
@@ -1234,6 +1254,11 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
     {
         status = litryn_vector_init(&items, old->domain->allocator, sizeof(reuse_rope_item),
                                     alignof(reuse_rope_item));
+    }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_vector_init(&targets, old->domain->allocator, sizeof(reuse_handle_ref),
+                                    alignof(reuse_handle_ref));
     }
     /* The donor's paragraphs as body items, each with origin groups of its own. */
     if (status == LITRYN_OK)
@@ -1261,15 +1286,6 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
     if (status == LITRYN_OK)
     {
         status = litryn_reuse_store_clone(old_result, &result, &reuse);
-    }
-    if (status == LITRYN_OK && old->node_count)
-    {
-        status = litryn_allocate(old->domain->allocator, mapping_bytes, alignof(reuse_ref),
-                                 (void **)&mapping);
-        for (size_t i = 0; status == LITRYN_OK && i < old->node_count; ++i)
-        {
-            mapping[i] = REUSE_REF_NONE;
-        }
     }
     for (size_t i = 0; status == LITRYN_OK && i < count; ++i)
     {
@@ -1380,11 +1396,12 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
     }
     if (status == LITRYN_OK)
     {
-        status = map_targets(old_result, construct, mapping, old->node_count);
+        status = map_targets(old_result, construct, true, &targets);
     }
+    /* The body's children are the new body sequence's items (REUSE_BODY_CHILDREN). */
     if (status == LITRYN_OK)
     {
-        status = map_targets(old_result, body, mapping, old->node_count);
+        status = map_targets(old_result, body, false, &targets);
     }
     if (status == LITRYN_OK)
     {
@@ -1392,32 +1409,10 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
     }
     if (status == LITRYN_OK)
     {
-        mapping[construct.index] = make_ref(page_id, 0);
-        mapping[body.index] = make_ref(page_id, 1);
-        child_total = new_body->item_count;
-        if (!multiply_size(child_total, sizeof(*children), &(size_t){0}))
-        {
-            status = LITRYN_ERROR_OVERFLOW;
-        }
-    }
-    if (status == LITRYN_OK)
-    {
-        status = litryn_allocate(old->domain->allocator, child_total * sizeof(*children),
-                                 alignof(reuse_rope_item), (void **)&children);
-    }
-    if (status == LITRYN_OK)
-    {
-        status = litryn_allocate(old->domain->allocator, child_total * sizeof(*child_refs),
-                                 alignof(reuse_ref), (void **)&child_refs);
-    }
-    if (status == LITRYN_OK)
-    {
-        size_t cursor = 0;
-        status = litryn_reuse_sequence_to_array(new_body, children, &cursor);
-        for (size_t i = 0; status == LITRYN_OK && i < cursor; ++i)
-        {
-            child_refs[i] = children[i].child;
-        }
+        construct_ref = make_ref(page_id, 0);
+        body_ref = make_ref(page_id, 1);
+        status = target_set(&targets, construct.index, construct_ref);
+        status = status == LITRYN_OK ? target_set(&targets, body.index, body_ref) : status;
     }
     if (status == LITRYN_OK &&
         !add_size(story.extent - change.old_length, change.new_length, &new_story_extent))
@@ -1428,10 +1423,9 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
     {
         const litryn_authored_handle ancestors[2] = {construct, body};
         const size_t before = imported.nodes.length;
-        status = litryn_reuse_import_rebuild(reuse->domain, old_result, ancestors, 2, mapping,
-                                             old->node_count, &change, story.group, story_start,
-                                             new_story_extent, 1, child_refs, child_total, page_id,
-                                             &imported, measurement);
+        status = litryn_reuse_import_rebuild(reuse->domain, old_result, ancestors, 2, targets.data,
+                                             targets.length, &change, story.group, story_start,
+                                             new_story_extent, 1, page_id, &imported, measurement);
         if (status == LITRYN_OK && imported.nodes.length != before + 2)
         {
             status = LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1446,19 +1440,19 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
     {
         const reuse_ref gone[2] = {story.child, make_ref(0, 0)};
         status = litryn_vector_append(&removed_nodes, gone, 1);
-        reuse_ref body_ref;
+        reuse_ref old_body;
         reuse_view *view;
         reuse_node *ignored;
         if (status == LITRYN_OK)
         {
-            status = litryn_reuse_query_public_to_node_ref(old, body, &body_ref, &view, &ignored);
+            status = litryn_reuse_query_public_to_node_ref(old, body, &old_body, &view, &ignored);
         }
         if (status == LITRYN_OK)
         {
-            status = litryn_vector_append(&removed_nodes, &body_ref, 1);
+            status = litryn_vector_append(&removed_nodes, &old_body, 1);
         }
         const reuse_ref names[2] = {node_name(old, story.child), status == LITRYN_OK
-                                                                     ? node_name(old, body_ref)
+                                                                     ? node_name(old, old_body)
                                                                      : REUSE_REF_NONE};
         for (size_t i = 0; status == LITRYN_OK && i < 2; ++i)
         {
@@ -1472,7 +1466,7 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
     if (status == LITRYN_OK)
     {
         reuse_rope_item updated = story;
-        updated.child = mapping[construct.index];
+        updated.child = construct_ref;
         updated.extent = new_story_extent;
         updated.body = new_body;
         status = litryn_reuse_sequence_replace(reuse->root_children, edit->old_child_index, 1,
@@ -1528,8 +1522,8 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
     }
     if (status == LITRYN_OK)
     {
-        const handle_pair fixed[4] = {{.made = mapping[construct.index], .handle = construct.index},
-                                      {.made = mapping[body.index], .handle = body.index},
+        const handle_pair fixed[4] = {{.made = construct_ref, .handle = construct.index},
+                                      {.made = body_ref, .handle = body.index},
                                       {.made = new_content_ref, .handle = old->content.index},
                                       {.made = new_document_ref, .handle = old->root.index}};
         status = carry_handles(old, reuse, &removed_nodes, &imported.nodes, fixed, 4,
@@ -1582,11 +1576,7 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
     litryn_reuse_store_page_release(header);
     litryn_reuse_sequence_release(new_root);
     litryn_reuse_sequence_release(new_body);
-    litryn_deallocate(old->domain->allocator, child_refs, child_total * sizeof(*child_refs),
-                      alignof(reuse_ref));
-    litryn_deallocate(old->domain->allocator, children, child_total * sizeof(*children),
-                      alignof(reuse_rope_item));
-    litryn_deallocate(old->domain->allocator, mapping, mapping_bytes, alignof(reuse_ref));
+    litryn_vector_destroy(&targets);
     litryn_vector_destroy(&items);
     litryn_vector_destroy(&removed_names);
     litryn_vector_destroy(&removed_nodes);

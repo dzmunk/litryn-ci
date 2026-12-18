@@ -94,12 +94,12 @@ static litryn_result caret_context(const native_selection *p, size_t *out)
 {
     const litryn_evaluated_snapshot *v = &p->view;
     const litryn_forward_targets *targets = &p->owner->edits;
-    if (p->target >= targets->targets.length)
+    if (p->target >= litryn_forward_target_count(targets))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_forward_target *t =
-        &((const litryn_forward_target *)targets->targets.data)[p->target];
+    const litryn_forward_target held = litryn_forward_target_at(targets, NULL, p->target);
+    const litryn_forward_target *t = &held;
     if (t->logical_length && p->logical >= t->logical_start)
     {
         const size_t last = t->logical_start + t->logical_length - 1;
@@ -312,15 +312,15 @@ litryn_result litryn_live_typing_edit(litryn_live_session *s, litryn_live_edit_t
 {
     *taken = false;
     const litryn_forward_targets *targets = &p->owner->edits;
-    if (!toggled || p->target >= targets->targets.length)
+    if (!toggled || p->target >= litryn_forward_target_count(targets))
     {
         return LITRYN_OK;
     }
     const bool kept = kept_applies(s, keep, id.revision, p->source.start);
     litryn_general_edit_formats formats;
     litryn_result r = toggled_formats(s, p, kept, toggled, &formats);
-    const bool in_text = ((const litryn_forward_target *)targets->targets.data)[p->target].kind ==
-                         LITRYN_FORWARD_TARGET_TEXT;
+    const bool in_text =
+        litryn_forward_target_at(targets, NULL, p->target).kind == LITRYN_FORWARD_TARGET_TEXT;
     if (r == LITRYN_OK && in_text && !kept && (formats.leave | formats.enter | formats.clear))
     {
         litryn_general_edit *g = NULL;

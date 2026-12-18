@@ -64,8 +64,8 @@ if(LITRYN_BUILD_EDITOR)
     target_include_directories(litryn_platform PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/app")
     litryn_configure_target(litryn_platform)
     # A problem's note (app/scope_names.h) is said alike by `litryn compile` and the editor's worker.
-    add_library(litryn_live_session STATIC app/live_session.c app/live_session_format.c
-        app/live_session_local.c app/live_session_objects.c app/live_session_typing.c
+    add_library(litryn_live_session STATIC app/live_session.c app/live_session_chunks.c
+        app/live_session_format.c app/live_session_local.c app/live_session_objects.c app/live_session_typing.c
         app/preview_policy.c app/evaluated_html.c app/scope_names.c)
     target_include_directories(litryn_live_session PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(litryn_live_session PUBLIC litryn::luajit litryn_platform)
@@ -223,7 +223,7 @@ if(LITRYN_BUILD_EDITOR AND LITRYN_BUILD_TESTS)
     add_executable(litryn_publication_locality_tests tests/test_publication_locality.c tests/test_allocator.c)
     litryn_test_hyphenation_packs(litryn_publication_locality_tests)
     target_include_directories(litryn_publication_locality_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/app")
-    target_link_libraries(litryn_publication_locality_tests PRIVATE litryn_editor_session)
+    target_link_libraries(litryn_publication_locality_tests PRIVATE litryn_editor_transport)
     target_compile_definitions(litryn_publication_locality_tests PRIVATE LITRYN_TEST_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
     litryn_configure_target(litryn_publication_locality_tests)
     add_test(NAME litryn.publication_locality COMMAND litryn_publication_locality_tests)

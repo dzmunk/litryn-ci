@@ -532,6 +532,49 @@ static litryn_result typed_prepare(litryn_editor_session *s, const litryn_source
     return r;
 }
 
+/* The projection of p's bytes, the edits' outcome, and its patch from the session's: derived
+ * from the session's (litryn_source_projection_derive) but under the whole control, and compared
+ * with the whole under verify. */
+static litryn_result projection_follow(litryn_editor_session *s, const litryn_source_edit *edits,
+                                       size_t count, litryn_u64 revision, preparation *p)
+{
+    const litryn_live_derivation derivation = litryn_live_derivation_of(s->live);
+    if (count && derivation != LITRYN_LIVE_WHOLE)
+    {
+        const size_t from = edits[0].start;
+        const size_t to = edits[count - 1].start + edits[count - 1].delete_length;
+        litryn_result r = litryn_source_projection_derive(
+            s->allocator, s->projection, s->bytes, p->bytes, p->length, from, to,
+            to + p->length - s->length, revision, LITRYN_EDITOR_PROJECTION_BYTES, &p->projection,
+            &p->patch);
+        if (r != LITRYN_OK || derivation != LITRYN_LIVE_VERIFIED)
+        {
+            return r;
+        }
+        litryn_source_projection *whole = NULL;
+        litryn_source_projection_patch patch;
+        r = litryn_source_projection_create(s->allocator, p->bytes, p->length, revision,
+                                            LITRYN_EDITOR_PROJECTION_BYTES, &whole);
+        r = r == LITRYN_OK ? litryn_source_projection_difference(s->projection, s->bytes, whole,
+                                                                 p->bytes, &patch)
+                           : r;
+        if (r == LITRYN_OK &&
+            (!litryn_source_projection_equal(whole, p->projection) || patch.from != p->patch.from ||
+             patch.to != p->patch.to || patch.inserted != p->patch.inserted))
+        {
+            r = LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        litryn_source_projection_destroy(whole);
+        return r;
+    }
+    litryn_result r =
+        litryn_source_projection_create(s->allocator, p->bytes, p->length, revision,
+                                        LITRYN_EDITOR_PROJECTION_BYTES, &p->projection);
+    return r == LITRYN_OK ? litryn_source_projection_difference(s->projection, s->bytes,
+                                                                p->projection, p->bytes, &p->patch)
+                          : r;
+}
+
 static litryn_result prepare(void *user, const litryn_source *source,
                              const litryn_source_edit *edits, size_t count,
                              const litryn_live_file_change *files, size_t file_count, void **out)
@@ -642,14 +685,7 @@ static litryn_result prepare(void *user, const litryn_source *source,
     if (r == LITRYN_OK)
     {
         p->bytes[p->length] = 0;
-        r = litryn_source_projection_create(s->allocator, p->bytes, p->length,
-                                            litryn_source_revision(source) + 1,
-                                            LITRYN_EDITOR_PROJECTION_BYTES, &p->projection);
-    }
-    if (r == LITRYN_OK)
-    {
-        r = litryn_source_projection_difference(s->projection, s->bytes, p->projection, p->bytes,
-                                                &p->patch);
+        r = projection_follow(s, edits, count, litryn_source_revision(source) + 1, p);
     }
     if (r != LITRYN_OK)
     {
@@ -2591,11 +2627,10 @@ litryn_result litryn_editor_session_restore_units(litryn_editor_session *s)
     return s ? litryn_live_restore_units(s->live) : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
-litryn_result litryn_editor_session_piece_bytes(litryn_editor_session *s, size_t piece,
-                                                const unsigned char *wanted, size_t count)
+litryn_result litryn_editor_session_unit_bytes(litryn_editor_session *s,
+                                               const litryn_section_unit *unit)
 {
-    return s ? litryn_live_piece_bytes(s->live, piece, wanted, count)
-             : LITRYN_ERROR_INVALID_ARGUMENT;
+    return s ? litryn_live_unit_bytes(s->live, unit) : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
 void litryn_editor_session_release_paint(litryn_editor_session *s)

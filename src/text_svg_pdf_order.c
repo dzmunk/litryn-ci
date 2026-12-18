@@ -159,7 +159,7 @@ litryn_result litryn_text_svg_pdf_line_order(const writer *w, const litryn_text_
                                              pdf_line_order *o)
 {
     const size_t line = draw_on(v, page, first).geometry.line;
-    const litryn_glyph_geometry_line *l = &v->lines[line];
+    const litryn_glyph_geometry_line l = litryn_text_display_line_at(v, line);
     o->count = o->run_count = 0;
     for (size_t k = first; k < end; ++k)
     {
@@ -167,7 +167,7 @@ litryn_result litryn_text_svg_pdf_line_order(const writer *w, const litryn_text_
     }
     /* What the line reads, left to right: each cluster that reads as text, by the glyph that shows
      * its text, runs where its sequence changes. A run's anchors: run_of 2r + 1. */
-    for (size_t c = l->first_cluster; c < l->first_cluster + l->cluster_count; ++c)
+    for (size_t c = l.first_cluster; c < l.first_cluster + l.cluster_count; ++c)
     {
         const litryn_text_display_cluster cl = cluster_on(v, page, c);
         const size_t g = cluster_anchor(w, &cl, first, end);
@@ -259,7 +259,7 @@ litryn_result litryn_text_svg_pdf_line_order(const writer *w, const litryn_text_
         run->span = at + others;
         at += anchors + others;
     }
-    for (size_t c = l->first_cluster; c < l->first_cluster + l->cluster_count; ++c)
+    for (size_t c = l.first_cluster; c < l.first_cluster + l.cluster_count; ++c)
     {
         const litryn_text_display_cluster cl = cluster_on(v, page, c);
         const size_t g = cluster_anchor(w, &cl, first, end);
@@ -296,7 +296,7 @@ litryn_result litryn_text_svg_pdf_line_order(const writer *w, const litryn_text_
 static litryn_result rule_box(const litryn_text_display_view *v, const litryn_text_rule *rule,
                               double box[4])
 {
-    if (rule->line < v->line_count && v->lines[rule->line].turned)
+    if (rule->line < v->line_count && litryn_text_display_line_placed(v, rule->line)->turned)
     {
         box[0] = box[1] = -HUGE_VAL;
         box[2] = box[3] = HUGE_VAL;

@@ -270,14 +270,59 @@ static bool in_range(const litryn_native_paragraph_edit *edit, size_t paragraph,
            paragraph - edit->paragraph < (was ? edit->was_count : edit->count);
 }
 
+/* Whether two displays' lines stand in the same source order. */
+static bool same_source_lines(const litryn_text_display_view *x, const litryn_text_display_view *y)
+{
+    if (x->flat_source_lines && y->flat_source_lines)
+    {
+        return !memcmp(x->flat_source_lines, y->flat_source_lines,
+                       y->line_count * sizeof(*y->flat_source_lines));
+    }
+    for (size_t k = 0; (x->flat_source_lines || y->flat_source_lines) && k < y->line_count; ++k)
+    {
+        if (litryn_text_display_source_line(y, k) != litryn_text_display_source_line(x, k))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* The range's lines found over every line: the first, one past the run from it, and how many
+ * more follow (none when its lines are consecutive). */
+static void range_whole(const litryn_native_paragraph_edit *edit, const litryn_text_display_view *y,
+                        size_t *first, size_t *end, size_t *count)
+{
+    litryn_text_display_reader read = litryn_text_display_read(y);
+    size_t l = 0;
+    while (l < y->line_count &&
+           !in_range(edit, litryn_text_display_read_paragraph(&read, l), false))
+    {
+        ++l;
+    }
+    *first = l;
+    while (l < y->line_count && in_range(edit, litryn_text_display_read_paragraph(&read, l), false))
+    {
+        ++l;
+    }
+    *end = l;
+    *count = 0;
+    for (; l < y->line_count; ++l)
+    {
+        *count += in_range(edit, litryn_text_display_read_paragraph(&read, l), false);
+    }
+}
+
 litryn_result litryn_native_edit_lines(const litryn_native_presentation *was,
-                                       const litryn_text_display *display,
+                                       const litryn_text_display *display, bool verify,
                                        litryn_native_paragraph_edit *edit)
 {
     litryn_text_display_view x;
     litryn_text_display_view y;
     TRY(litryn_text_display_get(litryn_render_frame_display(was->frame), &x));
     TRY(litryn_text_display_get(display, &y));
+    litryn_text_display_reader x_read = litryn_text_display_read(&x);
+    litryn_text_display_reader y_read = litryn_text_display_read(&y);
     /* Only the range's records changed: a different line count is its lines'. */
     edit->outcome = LITRYN_PARAGRAPH_EDIT_LINES;
     if (x.line_count != y.line_count)
@@ -285,58 +330,98 @@ litryn_result litryn_native_edit_lines(const litryn_native_presentation *was,
         return LITRYN_OK;
     }
     edit->outcome = LITRYN_PARAGRAPH_EDIT_PLACEMENT;
-    if (x.page_count != y.page_count || !y.matches || !y.line_frames != !x.line_frames ||
-        !y.line_boxes != !x.line_boxes || !y.line_columns != !x.line_columns ||
-        !y.source_lines != !x.source_lines ||
-        (y.source_lines &&
-         memcmp(y.source_lines, x.source_lines, y.line_count * sizeof(*y.source_lines))))
+    if (x.page_count != y.page_count || !y.matches || y.framed != x.framed || y.lanes != x.lanes)
     {
         return LITRYN_OK;
     }
-    size_t first = 0;
-    while (first < y.line_count && !in_range(edit, y.lines[first].paragraph, false))
-    {
-        ++first;
-    }
-    size_t end = first;
-    while (end < y.line_count && in_range(edit, y.lines[end].paragraph, false))
-    {
-        ++end;
-    }
-    size_t count = 0; /* Its lines in paint order, which must be consecutive. */
-    for (size_t l = end; l < y.line_count; ++l)
-    {
-        count += in_range(edit, y.lines[l].paragraph, false);
-    }
-    if (first == end || count)
+    if (y.framed && !same_source_lines(&x, &y))
     {
         return LITRYN_OK;
     }
+    /* The range's lines in paint order, which must be consecutive, read on the pages whose
+     * paragraphs reach the range: [first, end), and `count` more after them. */
+    size_t first = SIZE_MAX;
+    size_t end = SIZE_MAX;
+    size_t count = 0;
+    for (size_t p = 0; p < y.page_count && !count; ++p)
+    {
+        const size_t at = y.pages[p].first_line;
+        size_t least = 0;
+        size_t most = 0;
+        litryn_text_display_page_paragraphs(&y, p, &least, &most);
+        if (!y.pages[p].line_count)
+        {
+            continue;
+        }
+        if (most < edit->paragraph ||
+            (least >= edit->paragraph && least - edit->paragraph >= edit->count))
+        {
+            end = first != SIZE_MAX && end == SIZE_MAX ? at : end;
+            continue;
+        }
+        for (size_t l = at; l < at + y.pages[p].line_count; ++l)
+        {
+            const bool in = in_range(edit, litryn_text_display_read_paragraph(&y_read, l), false);
+            if (first == SIZE_MAX)
+            {
+                first = in ? l : first;
+            }
+            else if (end == SIZE_MAX)
+            {
+                end = in ? end : l;
+            }
+            else
+            {
+                count += in;
+            }
+        }
+    }
+    if (verify)
+    {
+        size_t whole[3];
+        range_whole(edit, &y, &whole[0], &whole[1], &whole[2]);
+        /* Found by page, a run counts no further than the first line after it in the range. */
+        if (first == SIZE_MAX
+                ? whole[0] != y.line_count
+                : whole[0] != first || whole[1] != (end == SIZE_MAX ? y.line_count : end) ||
+                      !whole[2] != !count)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    if (first == SIZE_MAX || count)
+    {
+        return LITRYN_OK;
+    }
+    end = end == SIZE_MAX ? y.line_count : end;
     edit->outcome = LITRYN_PARAGRAPH_EDIT_LINES;
     for (size_t l = first; l < end; ++l)
     {
-        const litryn_glyph_geometry_line *n = &y.lines[l];
-        const litryn_glyph_geometry_line *o = &x.lines[l];
-        if (!in_range(edit, o->paragraph, true) || n->page != o->page ||
-            n->block_start != o->block_start || n->baseline != o->baseline ||
-            n->block_end != o->block_end || n->inline_origin != o->inline_origin || n->turned ||
-            n->nudge[0] || n->nudge[1] || o->turned ||
-            (y.line_frames && y.line_frames[l] != x.line_frames[l]) ||
-            (y.line_boxes && memcmp(&y.line_boxes[l], &x.line_boxes[l], sizeof(*y.line_boxes))) ||
-            (y.line_columns &&
-             memcmp(&y.line_columns[l], &x.line_columns[l], sizeof(*y.line_columns))))
+        const litryn_glyph_geometry_line n = litryn_text_display_read_line(&y_read, l);
+        const litryn_glyph_geometry_line o = litryn_text_display_read_line(&x_read, l);
+        if (!in_range(edit, o.paragraph, true) || n.page != o.page ||
+            n.block_start != o.block_start || n.baseline != o.baseline ||
+            n.block_end != o.block_end || n.inline_origin != o.inline_origin || n.turned ||
+            n.nudge[0] || n.nudge[1] || o.turned ||
+            (y.framed && (litryn_text_display_read_frame(&y_read, l) !=
+                              litryn_text_display_read_frame(&x_read, l) ||
+                          !litryn_line_box_equal(litryn_text_display_read_box(&y_read, l, false),
+                                                 litryn_text_display_read_box(&x_read, l, false)) ||
+                          !litryn_line_box_equal(litryn_text_display_read_box(&y_read, l, true),
+                                                 litryn_text_display_read_box(&x_read, l, true)))))
         {
             return LITRYN_OK;
         }
     }
-    if ((first && in_range(edit, x.lines[first - 1].paragraph, true)) ||
-        (end < x.line_count && in_range(edit, x.lines[end].paragraph, true)))
+    if ((first && in_range(edit, litryn_text_display_read_paragraph(&x_read, first - 1), true)) ||
+        (end < x.line_count &&
+         in_range(edit, litryn_text_display_read_paragraph(&x_read, end), true)))
     {
         return LITRYN_OK;
     }
     edit->outcome = LITRYN_PARAGRAPH_EDIT_PLACEMENT;
-    const size_t first_page = y.lines[first].page;
-    const size_t last_page = y.lines[end - 1].page;
+    const size_t first_page = litryn_text_display_reader_page(&y_read, first);
+    const size_t last_page = litryn_text_display_reader_page(&y_read, end - 1);
     /* Every other line on the range's pages, and on a page not taken whole at its index (one
      * holding footnote bodies, set after the text, of marks before the range: their logical
      * places moved and the text's did not), built as taking a last line would build it, or on a
@@ -358,21 +443,21 @@ litryn_result litryn_native_edit_lines(const litryn_native_presentation *was,
             {
                 continue;
             }
-            const litryn_glyph_geometry_line *n = &y.lines[l];
-            const litryn_glyph_geometry_line *o = &x.lines[l];
+            const litryn_glyph_geometry_line n = litryn_text_display_read_line(&y_read, l);
+            const litryn_glyph_geometry_line o = litryn_text_display_read_line(&x_read, l);
             const size_t ys = l ? y.line_signature_ends[l - 1] : 0;
             const size_t xs = l ? x.line_signature_ends[l - 1] : 0;
             const size_t length = y.line_signature_ends[l] - ys;
             const bool built = y.line_matches && y.line_matches[l] != SIZE_MAX;
-            const size_t paragraph = o->paragraph >= edit->paragraph + edit->was_count
-                                         ? o->paragraph + growth
-                                         : o->paragraph;
-            if ((!built && y.matches[n->page] != n->page &&
-                 litryn_text_display_page_exact(&y, n->page)) ||
-                n->page != o->page || n->paragraph != paragraph ||
-                n->block_start != o->block_start || n->baseline != o->baseline ||
-                n->block_end != o->block_end || n->inline_origin != o->inline_origin || n->turned ||
-                !length || x.line_signature_ends[l] - xs != length ||
+            const size_t paragraph = o.paragraph >= edit->paragraph + edit->was_count
+                                         ? o.paragraph + growth
+                                         : o.paragraph;
+            if ((!built && y.matches[n.page] != n.page &&
+                 litryn_text_display_page_exact(&y, n.page)) ||
+                n.page != o.page || n.paragraph != paragraph || n.block_start != o.block_start ||
+                n.baseline != o.baseline || n.block_end != o.block_end ||
+                n.inline_origin != o.inline_origin || n.turned || !length ||
+                x.line_signature_ends[l] - xs != length ||
                 memcmp(y.line_signatures + ys, x.line_signatures + xs, length))
             {
                 return LITRYN_OK;

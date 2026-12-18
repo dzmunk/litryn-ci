@@ -334,51 +334,70 @@ static litryn_result collect_subtree(const litryn_authored_result *source,
     return status;
 }
 
-/* A node copied with its children replaced. */
-typedef struct convert_override
+/* The refs a copied node's targets take: by handle in a dense array of `count` (`dense`), else
+ * from `pairs`. */
+typedef struct target_map
 {
-    const reuse_ref *children;
-    size_t child_count;
-    bool replace_children;
-} convert_override;
+    const reuse_ref *dense;
+    size_t count;
+    const reuse_handle_ref *pairs;
+    size_t pair_count;
+} target_map;
 
+static reuse_ref target_of(const target_map *m, litryn_authored_handle handle)
+{
+    if (m->dense)
+    {
+        return handle.index < m->count ? m->dense[handle.index] : REUSE_REF_NONE;
+    }
+    for (size_t i = 0; i < m->pair_count; ++i)
+    {
+        if (m->pairs[i].handle == handle.index)
+        {
+            return m->pairs[i].ref;
+        }
+    }
+    return REUSE_REF_NONE;
+}
+
+/* A node copied, its targets by `map`; with `body` its children are its story's body sequence
+ * (REUSE_BODY_CHILDREN). */
 static litryn_result convert_node_with(reuse_page_builder *builder,
                                        const litryn_authored_result *source,
-                                       litryn_authored_handle source_handle,
-                                       const reuse_ref *mapping, size_t mapping_count,
-                                       litryn_u32 group, size_t base, size_t extent,
-                                       const convert_override *o);
+                                       litryn_authored_handle source_handle, const target_map *map,
+                                       litryn_u32 group, size_t base, size_t extent, bool body);
 
 static litryn_result convert_node(reuse_page_builder *builder, const litryn_authored_result *source,
                                   litryn_authored_handle source_handle, const reuse_ref *mapping,
                                   size_t mapping_count, litryn_u32 group, size_t base,
                                   size_t extent)
 {
-    return convert_node_with(builder, source, source_handle, mapping, mapping_count, group, base,
-                             extent, NULL);
+    if (source_handle.index >= mapping_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const target_map map = {.dense = mapping, .count = mapping_count};
+    return convert_node_with(builder, source, source_handle, &map, group, base, extent, false);
 }
 
 static litryn_result convert_node_with(reuse_page_builder *builder,
                                        const litryn_authored_result *source,
-                                       litryn_authored_handle source_handle,
-                                       const reuse_ref *mapping, size_t mapping_count,
-                                       litryn_u32 group, size_t base, size_t extent,
-                                       const convert_override *o)
+                                       litryn_authored_handle source_handle, const target_map *map,
+                                       litryn_u32 group, size_t base, size_t extent, bool body)
 {
     litryn_authored_node_info info;
     reuse_node node = {0};
     litryn_result status = litryn_authored_result_node(source, source_handle, &info);
-    if (status != LITRYN_OK || source_handle.index >= mapping_count)
+    if (status != LITRYN_OK)
     {
-        return status == LITRYN_OK ? LITRYN_ERROR_INVALID_ARGUMENT : status;
+        return status;
     }
     node.kind = info.kind;
     node.flags = info.flags;
     node.payload_family = litryn_authored_payload_family_for_kind(info.kind);
-    const bool replaced = o && o->replace_children;
     node.children = (litryn_authored_range){
-        .start = builder->children.length,
-        .count = replaced ? o->child_count : info.child_count,
+        .start = body ? REUSE_BODY_CHILDREN : builder->children.length,
+        .count = body ? 0 : info.child_count,
     };
     node.entries = (litryn_authored_range){
         .start = builder->entries.length,
@@ -396,24 +415,16 @@ static litryn_result convert_node_with(reuse_page_builder *builder,
         .start = builder->issues.length,
         .count = info.issue_count,
     };
-    for (size_t i = 0; replaced && i < o->child_count; ++i)
-    {
-        status = append_u32_length(&builder->children, &o->children[i]);
-        if (status != LITRYN_OK)
-        {
-            return status;
-        }
-    }
-    for (size_t i = 0; !replaced && i < info.child_count; ++i)
+    for (size_t i = 0; !body && i < info.child_count; ++i)
     {
         litryn_authored_handle target;
         status = litryn_authored_result_child(source, source_handle, i, &target);
-        if (status != LITRYN_OK || target.index >= mapping_count ||
-            mapping[target.index] == REUSE_REF_NONE)
+        const reuse_ref ref = status == LITRYN_OK ? target_of(map, target) : REUSE_REF_NONE;
+        if (ref == REUSE_REF_NONE)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        status = append_u32_length(&builder->children, &mapping[target.index]);
+        status = append_u32_length(&builder->children, &ref);
         if (status != LITRYN_OK)
         {
             return status;
@@ -424,15 +435,14 @@ static litryn_result convert_node_with(reuse_page_builder *builder,
         litryn_authored_entry source_entry;
         reuse_entry entry;
         status = litryn_authored_result_entry(source, source_handle, i, &source_entry);
-        if (status != LITRYN_OK || source_entry.target.index >= mapping_count ||
-            mapping[source_entry.target.index] == REUSE_REF_NONE)
+        entry = (reuse_entry){
+            .kind = source_entry.kind,
+            .target = status == LITRYN_OK ? target_of(map, source_entry.target) : REUSE_REF_NONE,
+        };
+        if (entry.target == REUSE_REF_NONE)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        entry = (reuse_entry){
-            .kind = source_entry.kind,
-            .target = mapping[source_entry.target.index],
-        };
         status = append_u32_length(&builder->entries, &entry);
         if (status != LITRYN_OK)
         {
@@ -444,15 +454,15 @@ static litryn_result convert_node_with(reuse_page_builder *builder,
         litryn_authored_reference source_reference;
         reuse_reference reference;
         status = litryn_authored_result_reference(source, source_handle, i, &source_reference);
-        if (status != LITRYN_OK || source_reference.target.index >= mapping_count ||
-            mapping[source_reference.target.index] == REUSE_REF_NONE)
+        reference = (reuse_reference){
+            .kind = source_reference.kind,
+            .target =
+                status == LITRYN_OK ? target_of(map, source_reference.target) : REUSE_REF_NONE,
+        };
+        if (reference.target == REUSE_REF_NONE)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        reference = (reuse_reference){
-            .kind = source_reference.kind,
-            .target = mapping[source_reference.target.index],
-        };
         status = append_u32_length(&builder->references, &reference);
         if (status != LITRYN_OK)
         {
@@ -1078,12 +1088,14 @@ finalize_import_page(reuse_domain *domain, const litryn_authored_result *source,
     return status;
 }
 
-litryn_result litryn_reuse_import_rebuild(
-    reuse_domain *domain, const litryn_authored_result *source,
-    const litryn_authored_handle *handles, size_t count, const reuse_ref *mapping,
-    size_t mapping_count, const litryn_text_change *change, litryn_u32 group, size_t base,
-    size_t extent, size_t children_of, const reuse_ref *children, size_t child_count,
-    litryn_u32 page_id, reuse_import *import, litryn_authored_reuse_measurement *measurement)
+litryn_result litryn_reuse_import_rebuild(reuse_domain *domain,
+                                          const litryn_authored_result *source,
+                                          const litryn_authored_handle *handles, size_t count,
+                                          const reuse_handle_ref *targets, size_t target_count,
+                                          const litryn_text_change *change, litryn_u32 group,
+                                          size_t base, size_t extent, size_t body,
+                                          litryn_u32 page_id, reuse_import *import,
+                                          litryn_authored_reuse_measurement *measurement)
 {
     reuse_page_builder builder;
     reuse_page *page = NULL;
@@ -1091,22 +1103,20 @@ litryn_result litryn_reuse_import_rebuild(
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    const target_map map = {.pairs = targets, .pair_count = target_count};
     for (size_t i = 0; i < count; ++i)
     {
-        if (handles[i].index >= mapping_count ||
-            mapping[handles[i].index] != make_ref(page_id, (litryn_u32)i))
+        if (target_of(&map, handles[i]) != make_ref(page_id, (litryn_u32)i))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
     }
     litryn_result status = page_builder_init(&builder, domain->allocator);
     builder.change = change;
-    const convert_override replaced = {
-        .children = children, .child_count = child_count, .replace_children = true};
     for (size_t i = 0; status == LITRYN_OK && i < count; ++i)
     {
-        status = convert_node_with(&builder, source, handles[i], mapping, mapping_count, group,
-                                   base, extent, i == children_of ? &replaced : NULL);
+        status =
+            convert_node_with(&builder, source, handles[i], &map, group, base, extent, i == body);
     }
     if (status == LITRYN_OK)
     {

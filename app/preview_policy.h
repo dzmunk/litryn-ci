@@ -41,4 +41,11 @@ litryn_result litryn_preview_graph_composing(litryn_allocator allocator,
                                              const litryn_library_bank *libraries, bool trusted,
                                              const litryn_publishing_pictures *pictures,
                                              litryn_publishing_report *out);
+/* The same, its text chunks derived from `from` (litryn_publishing_build_values; NULL: made
+ * whole). */
+litryn_result litryn_preview_graph_deriving(
+    litryn_allocator allocator, const litryn_source *source, litryn_source_id id,
+    const litryn_authored_result *authored, const litryn_publishing_occurrences *occurrences,
+    const litryn_library_bank *libraries, bool trusted, const litryn_publishing_pictures *pictures,
+    const litryn_publishing_derivation *from, litryn_publishing_report *out);
 #endif

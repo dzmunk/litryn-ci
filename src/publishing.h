@@ -3198,13 +3198,46 @@ typedef struct litryn_publishing_pictures
     size_t count;
 } litryn_publishing_pictures;
 
+/* The items of one text a graph reads (PUBLISHING "The graph's text chunks"): root child
+ * `root_child`'s Content argument, whose children are the chunks of `items`, each known by its
+ * node's identity (handle + 1) and made from it and from the nodes in it the graph reads; `made`
+ * of them made by the build that holds them, the rest taken from the graph it derived from. Held
+ * by its graph; litryn_driver_sequence_hold keeps it past the graph. */
+typedef struct litryn_publishing_text_chunks
+{
+    size_t root_child;
+    litryn_authored_handle body;
+    struct litryn_driver_sequence *items;
+    size_t made;
+} litryn_publishing_text_chunks;
+
+/* What a graph may derive its text chunks from: the last graph's (`last`, made from the authored
+ * result the edits since started from), and what those authored updates replaced: root child
+ * `root_child`'s text items [item, item + was) with the items [item, item + count) when `edited`,
+ * every other node keeping its handle but those with a handle in [moved_from, moved_to), which a
+ * splice shrinking the store may have moved. Under `verify` the graph makes every chunk again too
+ * and refuses as INVALID_ARGUMENT when they differ. */
+typedef struct litryn_publishing_derivation
+{
+    const litryn_publishing_text_chunks *last;
+    size_t last_count;
+    bool edited;
+    size_t root_child, item, was, count;
+    size_t moved_from, moved_to;
+    bool verify;
+} litryn_publishing_derivation;
+
 /* litryn_publishing_build_libraries reading Lua-valued calls from `values`; NULL refuses each
  * such call as untrusted. With misses the report is the refusal LUA_TRUST at the first. It draws
- * `pictures` too (NULL draws none). */
+ * `pictures` too (NULL draws none), and derives its text chunks from `from` (NULL: made whole). */
 litryn_result litryn_publishing_build_values(
     litryn_allocator, const litryn_source *, litryn_source_id, const litryn_authored_result *,
     const litryn_publishing_occurrences *, const litryn_library_bank *,
-    litryn_publishing_lua_values *, const litryn_publishing_pictures *, litryn_publishing_report *);
+    litryn_publishing_lua_values *, const litryn_publishing_pictures *,
+    const litryn_publishing_derivation *from, litryn_publishing_report *);
+/* The text chunks of a ready graph, held by it: *count of them. */
+const litryn_publishing_text_chunks *litryn_publishing_text_chunks_of(const litryn_publishing *,
+                                                                      size_t *count);
 /* Pages the flow could occupy with every other flow unchanged. */
 unsigned litryn_publishing_sequence_capacity(const litryn_publishing_view *, size_t sequence_index);
 /* The same for a flow of `occurrences` in a graph of `page_count` pages. */

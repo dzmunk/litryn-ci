@@ -790,6 +790,7 @@ DISPLAY_CONSUMERS = {
     "font_catalogue.h",
     "font_catalogue_faces.h",
     "live_session.c",
+    "live_session_chunks.c",
     "live_session_format.c",
     "live_session_local.c",
     "live_session_objects.c",

@@ -97,23 +97,24 @@ static bool frame_display_check(const litryn_glyph_geometry_result *geometry,
     CHECK(litryn_text_display_get(result, &v) == LITRYN_OK && v.framed && v.overset &&
           !v.inline_measure && v.line_count == 6 && v.page_count == 3 &&
           v.mapping_count < c->mapping_count && v.display_length == c->display_length &&
-          !memcmp(v.display, c->display_utf8, v.display_length));
+          litryn_text_display_text_is(&v, 0, c->display_utf8, v.display_length));
     static const size_t paint_lines[] = {4, 5, 2, 3, 0, 1};
     for (size_t i = 0; i < v.line_count; ++i)
     {
-        CHECK(v.source_lines[i] == paint_lines[i] &&
-              v.lines[v.source_lines[i]].composition_line == i);
+        CHECK(litryn_text_display_source_line(&v, i) == paint_lines[i] &&
+              litryn_text_display_line_at(&v, litryn_text_display_source_line(&v, i))
+                      .composition_line == i);
     }
     for (size_t i = 0; i < v.mapping_count; ++i)
     {
         const litryn_line_compose_mapping *before = &c->mappings[i];
-        const litryn_line_compose_mapping *after = &v.mappings[i];
-        CHECK(after->line == paint_lines[before->line] &&
-              after->logical_start == before->logical_start &&
-              after->logical_length == before->logical_length &&
-              after->display_start == before->display_start &&
-              after->display_length == before->display_length && after->origin == before->origin &&
-              after->affinity == before->affinity);
+        const litryn_line_compose_mapping after = litryn_text_display_mapping(&v, i);
+        CHECK(after.line == paint_lines[before->line] &&
+              after.logical_start == before->logical_start &&
+              after.logical_length == before->logical_length &&
+              after.display_start == before->display_start &&
+              after.display_length == before->display_length && after.origin == before->origin &&
+              after.affinity == before->affinity);
     }
     CHECK(v.page_boxes[0].source_page && v.page_boxes[0].body_left == 0 &&
           v.page_boxes[0].body_top == 0 && v.page_boxes[0].paper_width == INT64_C(4294967296) &&
@@ -426,7 +427,7 @@ static bool display_check(const litryn_glyph_geometry_result *geometry,
             for (size_t l = tv.pages[p].first_line;
                  l < tv.pages[p].first_line + tv.pages[p].line_count; ++l)
             {
-                first_paragraph |= tv.lines[l].paragraph == 0;
+                first_paragraph |= litryn_text_display_line_paragraph(&tv, l) == 0;
             }
             CHECK(first_paragraph == (tv.matches[p] == SIZE_MAX) &&
                   litryn_text_display_pages_equal(third, p, result, p, &equal) == LITRYN_OK &&

@@ -186,6 +186,25 @@ struct litryn_glyph_geometry_line
     litryn_layout_unit nudge[2];
 };
 
+/* Whether two lines are equal, field by field. */
+static inline bool litryn_glyph_geometry_line_equal(const litryn_glyph_geometry_line *x,
+                                                    const litryn_glyph_geometry_line *y)
+{
+    return x->input_line == y->input_line && x->composition_line == y->composition_line &&
+           x->page == y->page && x->paragraph == y->paragraph &&
+           x->logical_start == y->logical_start && x->logical_length == y->logical_length &&
+           x->block_start == y->block_start && x->baseline == y->baseline &&
+           x->block_end == y->block_end && x->logical_inline_advance == y->logical_inline_advance &&
+           x->optical_inline_advance == y->optical_inline_advance &&
+           x->inline_origin == y->inline_origin && x->left_protrusion == y->left_protrusion &&
+           x->right_protrusion == y->right_protrusion && x->left_source == y->left_source &&
+           x->right_source == y->right_source && x->first_cluster == y->first_cluster &&
+           x->cluster_count == y->cluster_count && x->first_glyph == y->first_glyph &&
+           x->glyph_count == y->glyph_count && x->turned == y->turned &&
+           x->turn_measure == y->turn_measure && x->right_to_left == y->right_to_left &&
+           x->nudge[0] == y->nudge[0] && x->nudge[1] == y->nudge[1];
+}
+
 /* Cluster, glyph, page and line indexes are 32-bit, a representation width like the
  * composition's (LITRYN_LINE_COMPOSE_NONE): geometry refuses with LITRYN_ERROR_LIMIT past it.
  * Positions stay full width. */

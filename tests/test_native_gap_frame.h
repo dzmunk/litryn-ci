@@ -191,7 +191,7 @@ static bool vacant_frames(void)
         }
         if (cases[k].targets == 1)
         {
-            CHECK(((const litryn_forward_target *)frame.edits.targets.data)[0].logical_start ==
+            CHECK(litryn_forward_target_at(&frame.edits, NULL, 0).logical_start ==
                   cases[k].logical);
             size_t matches = 0;
             size_t page = SIZE_MAX;

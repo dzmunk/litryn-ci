@@ -508,8 +508,8 @@ litryn_result litryn_editor_session_snapshot(const litryn_editor_session *, litr
 void litryn_editor_session_release_paint(litryn_editor_session *);
 /* See litryn_live_restore_units. */
 litryn_result litryn_editor_session_restore_units(litryn_editor_session *);
-/* See litryn_live_piece_bytes. */
-litryn_result litryn_editor_session_piece_bytes(litryn_editor_session *, size_t piece,
-                                                const unsigned char *wanted, size_t count);
+/* See litryn_live_unit_bytes. */
+litryn_result litryn_editor_session_unit_bytes(litryn_editor_session *,
+                                               const litryn_section_unit *unit);
 
 #endif

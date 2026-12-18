@@ -3860,58 +3860,80 @@ litryn_result litryn_publish_page(collector *c, litryn_authored_handle h)
     return litryn_publish_page_record(c, h, NULL, 0);
 }
 
+static litryn_result inserted_pages(collector *c, litryn_authored_handle text, size_t index);
+
+/* The pages written in `child`, a child of a paginate's text or of a paragraph or a `\\block`
+ * there. */
+static litryn_result inserted_in(collector *c, litryn_authored_handle child, size_t index)
+{
+    if (omitted(c, child))
+    {
+        return LITRYN_OK; /* Left out: as if not written. */
+    }
+    litryn_authored_node_info info;
+    TRY(node(c, child, &info));
+    if (info.kind == LITRYN_AUTHORED_PARAGRAPH)
+    {
+        return inserted_pages(c, child, index);
+    }
+    const char *command = "";
+    bool simple = false;
+    if (info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+    {
+        TRY(litryn_publish_simple_name(c, child, &command, &simple));
+    }
+    if (simple && (!strcmp(command, "page") || !strcmp(command, "spread")))
+    {
+        /* A spread there follows once a left page is next (expand). */
+        const litryn_publishing_sequence flow =
+            ((const litryn_publishing_sequence *)c->model->sequences.data)[index];
+        return !strcmp(command, "page") ? litryn_publish_page_record(c, child, &flow, index)
+                                        : litryn_publish_spread_in(c, child, &flow, index);
+    }
+    for (size_t e = 0; simple && !strcmp(command, "block") && e < info.entry_count; ++e)
+    {
+        litryn_authored_entry entry;
+        TRY(litryn_authored_result_entry(c->authored, child, e, &entry));
+        if (omitted(c, entry.target))
+        {
+            continue; /* Left out: as if not written. */
+        }
+        if (entry.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT)
+        {
+            TRY(inserted_pages(c, entry.target, index));
+        }
+    }
+    return LITRYN_OK;
+}
+
 /* Pages written in a paginate's text (LANGUAGE §4 rule 3): a `\\page` or `\\spread` call among
  * its blocks, inside one of its paragraphs (which continues after it), or inside a `\\block`
- * there. */
+ * there. Of a text with chunks only the items holding such a call are read. */
 static litryn_result inserted_pages(collector *c, litryn_authored_handle text, size_t index)
 {
+    const litryn_publishing_text_chunks *chunks = litryn_publish_text_chunks_of(c, text);
+    if (chunks)
+    {
+        bool found = true;
+        for (size_t at = SIZE_MAX; found;)
+        {
+            TRY(litryn_publish_text_next(chunks, LITRYN_PUBLISH_TEXT_PAGES, &at, &found));
+            if (found)
+            {
+                litryn_authored_handle child;
+                TRY(litryn_authored_result_child(c->authored, text, at, &child));
+                TRY(inserted_in(c, child, index));
+            }
+        }
+        return LITRYN_OK;
+    }
     litryn_authored_node_info n;
     TRY(node(c, text, &n));
     for (size_t i = 0; i < n.child_count; ++i)
     {
         litryn_authored_handle child;
-        litryn_authored_node_info info;
         TRY(litryn_authored_result_child(c->authored, text, i, &child));
-        if (omitted(c, child))
-        {
-            continue; /* Left out: as if not written. */
-        }
-        TRY(node(c, child, &info));
-        if (info.kind == LITRYN_AUTHORED_PARAGRAPH)
-        {
-            TRY(inserted_pages(c, child, index));
-            continue;
-        }
-        const char *command = "";
-        bool simple = false;
-        if (info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
-        {
-            TRY(litryn_publish_simple_name(c, child, &command, &simple));
-        }
-        if (simple && (!strcmp(command, "page") || !strcmp(command, "spread")))
-        {
-            /* A spread there follows once a left page is next (expand). */
-            const litryn_publishing_sequence flow =
-                ((const litryn_publishing_sequence *)c->model->sequences.data)[index];
-            TRY(!strcmp(command, "page") ? litryn_publish_page_record(c, child, &flow, index)
-                                         : litryn_publish_spread_in(c, child, &flow, index));
-        }
-        else if (simple && !strcmp(command, "block"))
-        {
-            for (size_t e = 0; e < info.entry_count; ++e)
-            {
-                litryn_authored_entry entry;
-                TRY(litryn_authored_result_entry(c->authored, child, e, &entry));
-                if (omitted(c, entry.target))
-                {
-                    continue; /* Left out: as if not written. */
-                }
-                if (entry.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT)
-                {
-                    TRY(inserted_pages(c, entry.target, index));
-                }
-            }
-        }
+        TRY(inserted_in(c, child, index));
     }
     return LITRYN_OK;
 }

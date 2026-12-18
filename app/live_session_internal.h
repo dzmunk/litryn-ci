@@ -60,6 +60,19 @@ typedef struct questions_held
     litryn_vector literals;
 } questions_held;
 
+/* The authored updates since the held text chunks' revision, as their graph derives from them:
+ * while `valid` each was a splice inside one story's text, together replacing items
+ * [first, first + was) of root child `story` by `count` (when `edited`), of revision `revision`
+ * now. The chunks' result had `nodes` nodes and no update left fewer than `floor`: a splice that
+ * shrinks the store moves kept nodes from the handles past its count, so every node the chunks
+ * name that may have moved has a handle in [floor, nodes). */
+typedef struct litryn_live_text_splice
+{
+    bool valid, edited;
+    litryn_u64 revision;
+    size_t story, first, was, count, floor, nodes;
+} litryn_live_text_splice;
+
 struct litryn_live_session
 {
     litryn_allocator caller, allocator;
@@ -158,6 +171,15 @@ struct litryn_live_session
      * built again: at the occurrences its speculation tries first when font_counted (its
      * request's `counted`), else with no occurrence counts (its `minimum`). */
     litryn_publishing_report font_graph;
+    /* The text chunks of the graph fonts_select built for the last publication made
+     * (litryn_publishing_text_chunks, each held), of revision text_chunks_revision (zero: none),
+     * from which the next graph derives its own under the edit stated since; text_staged holds
+     * the preparing publication's until it is made or fails (stores_end), when staged is set. */
+    litryn_vector text_chunks, text_staged;
+    litryn_u64 text_chunks_revision, text_staged_revision;
+    size_t text_staged_nodes; /* The node count of the result the staged chunks were made from. */
+    bool text_staged_set;
+    litryn_live_text_splice text_splice;
     bool font_counted;
     /* The files the last composition's graph found missing or differing from their pins
      * (litryn_publishing_dependency), a picture's that only Lua in text names among them, and the
@@ -359,6 +381,24 @@ litryn_result litryn_live_selection_get(litryn_live_session *s, litryn_live_edit
 litryn_result litryn_live_local_nodes(litryn_live_session *, const litryn_authored_result *was,
                                       const litryn_authored_result *now,
                                       const litryn_authored_update_measurement *work);
+/* The graph's text chunks the session holds and stages (app/live_session_chunks.c), let go. */
+void litryn_live_text_chunks_drop(litryn_live_session *s);
+/* Stages the text chunks of `graph`, a ready graph of revision `revision` made from a result of
+ * `nodes` nodes (else NULL: none), for the next graph to derive its own from once the publication
+ * is made; *made the text items `graph` made. */
+litryn_result litryn_live_text_chunks_stage(litryn_live_session *s, const litryn_publishing *graph,
+                                            litryn_u64 revision, size_t nodes, size_t *made);
+/* The staged text chunks replace the held ones when the publication was `made`, else go. */
+void litryn_live_text_chunks_settle(litryn_live_session *s, bool made);
+/* The authored update of transition `t`, measured by `work`, to the result `now`, follows the
+ * held chunks' splice (litryn_live_text_splice); `alone`: it changed no other file. */
+void litryn_live_text_splice_follow(litryn_live_session *s, const litryn_authored_result *now,
+                                    const litryn_text_transition *t,
+                                    const litryn_authored_update_measurement *work, bool alone);
+/* What the graph of revision `revision` derives its text chunks from: the held ones under the
+ * authored updates since them, else none (made whole); verified under the verify control. */
+litryn_publishing_derivation litryn_live_text_derivation(const litryn_live_session *s,
+                                                         litryn_u64 revision);
 /* The marks text typed at the caret `p` takes, a set of `1u << litryn_authored_wrapper_kind`: its
  * place's, or with `keep` those of the formatting a deletion just took away there too. */
 litryn_result litryn_live_typing_marks(litryn_live_session *, const native_selection *p, bool keep,

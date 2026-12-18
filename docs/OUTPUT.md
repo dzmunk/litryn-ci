@@ -39,7 +39,11 @@ JavaScript.
 `app/native_presentation` projects semantics and lays out the **same completed document result** in
 one operation, checking both producers against one still-live materialized input (equal text or
 caller IDs do not suffice) and a source excerpt against the evaluation source's exact object,
-revision and length; detached queries never consult these checks. It then owns a render frame
+revision and length; detached queries never consult these checks. The render frame checks each
+page's lines against the semantics' paragraphs by the paragraph range its line chunk holds, and the
+mappings of the records the display's composition built against the semantic text, a piece taken
+from an earlier composition holding records built from equal bytes (every mapping under verify).
+It then owns a render frame
 (display, immutable font bundle, evaluated companion), the inspection snapshot, an exact source copy
 and complete HTML ([lifetimes](#capture-and-resources)); no query borrows a Lua state or source
 piece.

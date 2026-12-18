@@ -328,17 +328,17 @@ static bool forwarding(void)
                                            (litryn_forward_limits){1000, 10000, 100000, 16000000,
                                                                    10000, 1000000, 10000, 10000},
                                            (litryn_visual_admission){0}, &targets) == LITRYN_OK);
-        CHECK(targets.targets.length == cases[i].editable);
+        CHECK(litryn_forward_target_count(&targets) == cases[i].editable);
         if (i == 1)
         {
             litryn_forward_limits limits = {
-                1, targets.mappings.length, targets.visits, 16000000, 10000, 1000000, 10000, 10000};
+                1, targets.mapping_count, targets.visits, 16000000, 10000, 1000000, 10000, 10000};
             test_allocator_state memory = {0};
             litryn_forward_targets copy = {0};
             CHECK(litryn_visual_targets_create(test_allocator_make(&memory), p.view, f.source,
                                                f.syntax, f.authored, limits,
                                                (litryn_visual_admission){0}, &copy) == LITRYN_OK &&
-                  copy.targets.length == 1);
+                  litryn_forward_target_count(&copy) == 1);
             size_t attempts = memory.attempts;
             litryn_forward_targets_destroy(&copy);
             for (size_t fail = 1; fail <= attempts; ++fail)
@@ -349,7 +349,8 @@ static bool forwarding(void)
                                                    f.syntax, f.authored, limits,
                                                    (litryn_visual_admission){0},
                                                    &copy) == LITRYN_ERROR_OUT_OF_MEMORY &&
-                      copy.targets.data == targets.targets.data && !memory.live_count);
+                      copy.spine == targets.spine && copy.extras.data == targets.extras.data &&
+                      !memory.live_count);
                 memory.fail_on_attempt = 0;
             }
             copy = targets;
@@ -357,7 +358,7 @@ static bool forwarding(void)
             CHECK(litryn_visual_targets_create(
                       litryn_allocator_system(), p.view, f.source, f.syntax, f.authored, limits,
                       (litryn_visual_admission){0}, &copy) == LITRYN_ERROR_LIMIT &&
-                  copy.targets.data == targets.targets.data);
+                  copy.spine == targets.spine && copy.extras.data == targets.extras.data);
             limits.visits += 2;
             CHECK(litryn_visual_targets_create(litryn_allocator_system(), p.view, f.source,
                                                f.syntax, f.authored, limits,
@@ -368,7 +369,7 @@ static bool forwarding(void)
             CHECK(litryn_visual_targets_create(
                       litryn_allocator_system(), p.view, f.source, f.syntax, f.authored, limits,
                       (litryn_visual_admission){0}, &copy) == LITRYN_ERROR_LIMIT &&
-                  copy.targets.data == targets.targets.data);
+                  copy.spine == targets.spine && copy.extras.data == targets.extras.data);
             CHECK(!memory.metadata_error);
             printf("forward target capture visits=%zu planner records=%zu bytes=%zu allocation "
                    "sites=%zu\n",

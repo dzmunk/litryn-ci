@@ -888,10 +888,9 @@ litryn_result litryn_publish_element_paragraphs(collector *c)
 litryn_result litryn_publish_collect_names(collector *c)
 {
     litryn_publishing *m = c->model;
-    const size_t count = litryn_authored_result_node_count(c->authored);
-    for (size_t i = 0; i < count; ++i)
+    graph_node_walk walk = graph_nodes_begin(c);
+    for (litryn_authored_handle h; graph_nodes_next(c, &walk, &h);)
     {
-        const litryn_authored_handle h = {(litryn_u32)i};
         if (omitted(c, h))
         {
             continue; /* Left out: as if not written. */
@@ -3712,10 +3711,43 @@ static litryn_result order_semantics(collector *c, litryn_semantic_story *order,
                                        &counter.kind));
         TRY(litryn_vector_append(&m->semantics.styles, &counter, 1));
     }
-    return litryn_semantic_index_build(
-        &m->semantics, m->source, m->id, c->authored, order, used,
-        (litryn_semantic_artworks){artwork_declared, m},
-        (litryn_semantic_elements){litryn_publishing_element_declared, m});
+    /* Of a text with chunks only the items holding what a reading reads are read. */
+    litryn_vector children, visits;
+    TRY(litryn_vector_init(&children, m->allocator, sizeof(size_t), _Alignof(size_t)));
+    litryn_result r = litryn_vector_init(&visits, m->allocator, sizeof(litryn_semantic_visit),
+                                         _Alignof(litryn_semantic_visit));
+    for (size_t s = 0; r == LITRYN_OK && s < used; ++s)
+    {
+        const litryn_publishing_text_chunks *chunks =
+            litryn_publish_text_chunks_of(c, order[s].body);
+        /* `children` is the offset of its first until every list is made. */
+        litryn_semantic_visit v = {.all = !chunks, .count = children.length};
+        bool found = chunks != NULL;
+        for (size_t at = SIZE_MAX; r == LITRYN_OK && found;)
+        {
+            r = litryn_publish_text_next(chunks, LITRYN_PUBLISH_TEXT_READ, &at, &found);
+            r = r == LITRYN_OK && found ? litryn_vector_append(&children, &at, 1) : r;
+        }
+        r = r == LITRYN_OK ? litryn_vector_append(&visits, &v, 1) : r;
+    }
+    litryn_semantic_visit *v = visits.data;
+    for (size_t s = 0; r == LITRYN_OK && s < used; ++s)
+    {
+        const size_t first = v[s].count;
+        const size_t end = s + 1 < used ? v[s + 1].count : children.length;
+        v[s].children = first < end ? (const size_t *)children.data + first : NULL;
+        v[s].count = end - first;
+    }
+    if (r == LITRYN_OK)
+    {
+        r = litryn_semantic_index_build(
+            &m->semantics, m->source, m->id, c->authored, order, used, v,
+            (litryn_semantic_artworks){artwork_declared, m},
+            (litryn_semantic_elements){litryn_publishing_element_declared, m});
+    }
+    litryn_vector_destroy(&children);
+    litryn_vector_destroy(&visits);
+    return r;
 }
 
 /* The reading order of every source story, in storage sized to them (DEVELOPMENT "No artificial

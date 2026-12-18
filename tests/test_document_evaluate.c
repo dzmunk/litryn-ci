@@ -6438,7 +6438,7 @@ static bool generated_pictures(void)
     litryn_document_report_release(&report);
     litryn_publishing_report drawn = {0};
     CHECK(litryn_publishing_build_values(litryn_allocator_system(), f.source, source_id, f.authored,
-                                         NULL, NULL, NULL, pictures, &drawn) == LITRYN_OK &&
+                                         NULL, NULL, NULL, pictures, NULL, &drawn) == LITRYN_OK &&
           drawn.result);
     request.document.publishing = drawn.result;
     request.document.pictures = pictures;

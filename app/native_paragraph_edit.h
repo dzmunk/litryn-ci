@@ -39,8 +39,9 @@ litryn_result litryn_native_edit_records(litryn_allocator a, const litryn_native
  * the same page, frame and extents, every other line where it stood (its paragraph's index moved
  * past the range), and every page holding none of them taken from the last display, or pending
  * (holding no records) with each line's signature the last one's. Placement is a function of
- * those alone. */
+ * those alone. The range's lines are looked for on the pages whose paragraphs reach it; under
+ * `verify` also over every line, which must find the same. */
 litryn_result litryn_native_edit_lines(const litryn_native_presentation *was,
-                                       const litryn_text_display *display,
+                                       const litryn_text_display *display, bool verify,
                                        litryn_native_paragraph_edit *edit);
 #endif

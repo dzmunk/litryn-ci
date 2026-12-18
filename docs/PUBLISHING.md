@@ -1338,6 +1338,9 @@ paragraph takes the paragraph-local edit again.
   keep their pages, origins and locators. A change to the story's name, arguments or delimiters, an
   empty story or a root issue lowers the root declaration whole. `litryn.authored_update` compares
   every result with full lowering, and lowering work is the same beside 1, 100 or 1000 paragraphs.
+  The body items a change spans are found by descending the body sequence by width, not by walking
+  it, and the rebuilt body Content node lists no children: they are its body sequence's items
+  (`REUSE_BODY_CHILDREN`), so rebuilding it maps only its own and its construct's targets.
 - **Realization by paragraph.** Itemization records live in per-paragraph reference-counted chunks
   relative to their paragraph (`litryn_text_chunk_set`), held by the story store and charged as
   building them would be. A chunk packs its records in 32-bit fields (an item in 20 bytes, a mapping
@@ -1408,6 +1411,11 @@ paragraph takes the paragraph-local edit again.
   digits, not by its digits ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#generated-numbers)), so a mark
   renumbered to digits of the same glyphs and hangs finds its paragraph's plan; a plan found so with
   other digits than its own shows a new identity, so no page showing the old digits is taken.
+  A publication's layouts replace the plan store's generation and composition in a transaction:
+  the generation before the first is kept until the publication is made, and a failed one restores
+  it (with the composition its partner held), so a failure leaves every store as it was; shaping
+  and the line records carried for the next layout stay outside it, matched by generation and
+  origin.
   The plan store holds each paragraph's plan as a reference-counted record, and the paragraph-local
   edit's generation holds every other paragraph's plan of the last one, making only the edited
   paragraphs' (PARAGRAPH_OPTIMIZATION "Owned selected-plan reuse"). The optimizer's result is still
@@ -1438,7 +1446,10 @@ paragraph takes the paragraph-local edit again.
   flow is also placed whole and must equal (`litryn_publishing_flow_equal`). Its checks of its
   input, note checks and frame alignment still walk every line. Glyph geometry checks only partitions story-wide and each line's records when it emits the
   line; when it takes pages (below) it checks the partitions by their ends and each line's ranges
-  as it reads the line.
+  as it reads the line. Of the thread it checks every column's place, and the boxes and lines only
+  of the columns holding a line the flow placed rather than took (every column's under verify). A
+  page it takes whose earlier records it does not keep, left pending, asks its lines' reuse when
+  it is built, as a page left undecided does.
 - **Stamps.** A stage taking from its previous output publishes a session-unique stamp, the stamp it
   took from and each kept region's base differences; a consumer skips a content check for a unit only
   when its own previous output was built from that stamp and the unit lies in one kept region. A
@@ -1496,6 +1507,20 @@ paragraph takes the paragraph-local edit again.
   line is found, admitted and its range's extent joined line by line without reading its records,
   and the inspection packet measures a line held whole by a table the same way; the tables cost
   each chunk about one extent per line. Under verify the capture from nothing compares equal.
+- **Display lines** live per page in immutable reference-counted line chunks
+  (`litryn_text_display_line_chunk`): each line's numbers (input and composition line, paragraph,
+  logical start, first cluster and glyph) relative to the page's first line's, its place on its
+  paper, and its line box and column box with the page and reading order relative too. The page
+  directory holds the bases; readers take a line, its box or its numbers through accessors, in order
+  through `litryn_text_display_reader`. A page whose lines the signer took from the last display, or
+  whose lines it matched, with the same paper offsets, holds that display's chunk by reference;
+  only the pages built again write lines, and under verify a shared chunk is also built and must be
+  equal. A line chunk also holds its lines' paragraph range about its first line's, so a reader
+  asking which pages reach a paragraph range reads pages, not lines
+  (`litryn_text_display_page_paragraphs`). The display holds its composition by reference, where the plan store keeps that
+  composition, and reads its mappings and text from it, a mapping's line read in paint order where
+  that differs; a composition held elsewhere is copied. Each line is checked against its
+  composition where the display builds it; a line it shares was checked when built.
 - **Page records** live in immutable reference-counted chunks read through a page directory of bases,
   numbers relative to their page and run in 32-bit fields (a width refused past, never truncated);
   consumers walk pages by cursor and hold no pointer into another generation. A chunk packs its
@@ -1522,13 +1547,30 @@ paragraph takes the paragraph-local edit again.
 - **Page count changes** keep every story's last result as a source, take retained units for every
   page the retention holds, and try the implied counts first ([Continuation](#continuation)).
 - **Serialization.** A page whose records are the retained page's takes its packed unit and paint
-  unread; equal snapshot chunks, and context, bindings and edit targets units of equal values, keep
+  unread, and so does a page holding no records (a pending page) whose retained page held none,
+  with the same page box and line boxes (their reading orders counted from the page's first): its
+  units are those boxes alone. Equal snapshot chunks, and context, bindings and edit targets units of equal values, keep
   their written units (`litryn_section_unit`), so a letter writes only the snapshot units of its own
-  paragraph and those beside it ([Update transport](#update-transport)). The rest of the reply is
-  still assembled unit by unit: every unit has its piece and directory entry, every holder (the
-  capture, the output's pieces, the retention) holds each unit it keeps, the source's chunks are
-  cut and kept again, and every pending page writes its section. The worker builds no index it
-  never queries.
+  paragraph and those beside it ([Update transport](#update-transport)). The reply's directory is
+  then a list of segments (`litryn_section_segment`): consecutive entries, each standing for bytes of
+  a unit or for bytes the segment holds, cut at section ends and after a unit entry whose kind,
+  length and offset hash to one value in sixteen (at most 256 unit entries), so a stretch standing
+  for the same bytes of the same units is cut where it was, in every process alike. Each page's
+  stretch of the body (its paint) and of the packet (its head and lines) is segments of its own;
+  where the page's paint with its cuts, or its packet units, are the last publication's same
+  page's and as long, the writer writes neither its bytes, pieces nor directory entries, one piece
+  of no bytes standing for its length, and the page takes that page's segments unread, the header
+  counting their entries. Any other segment equal to one of the last list is
+  that very segment, held by reference; the list is made beside the last one and replaces it only with the
+  publication, and a segment lives while a publication or the worker's sent list holds it. The
+  sections are then their header and the segments alone (`litryn_native_publication_sections`):
+  the writer's buffer and pieces go, the directory being made from the entries as it is written,
+  and the live snapshot, the whole send, the transport and its `verify` copy read the segments.
+  Under `verify` the sections the segments make must be the cold output exactly. Outside the pages
+  taken whole the writer still writes every unit with its piece and directory entry and the
+  segments are found by walking every entry; every holder (the capture, the segments, the retention) holds each
+  unit it keeps, the source's chunks are cut and kept again, and every pending page writes its
+  section. The worker builds no index it never queries.
 
 #### The paragraph-local edit
 
@@ -1601,7 +1643,16 @@ realization states the edit once in every numbering, as an edit map (`src/edit_m
 space the range the edit replaced and its new length), and the view and the targets move their
 kept records through it: a number before the range stays, one past it moves, and one inside it
 refuses. Page semantics move pages after the range whole only when every later paragraph's source
-moved; otherwise each such page is proved by its own items.
+moved; otherwise each such page is proved by its own items. Layout's inputs per paragraph (its
+spacing, strut, indents, keeps, breaks and table places) are a function of the story's settings,
+the paragraph's own and its neighbours' (past the list markers and objects standing apart between
+them, and through a table it is in) and the table space the paragraphs before it leave; when the
+view took the last one's chunks (`litryn_evaluated_taken_from`) and the realization was driven from
+it, so every byte the edit changed stands in the story's text and its settings are the last ones
+(`litryn_document_driven_from`), the inputs of the paragraphs the view made again are made again,
+with those of the paragraphs whose reads reach them and those after them while the space they are
+handed differs, and every other paragraph's are the last capture's, moved past them (under verify
+every paragraph's are made too and must be the same).
 
 #### Realization by chunk
 
@@ -1733,14 +1784,22 @@ the paragraph that holds it now, or left unresumable, never a walk's start. A li
 either end of the range makes the lists whole. Under verify the lists are also collected cold and
 compared, chunk sequences included, an unresumable prefix compared by its chunk's counts alone.
 
-The editing targets follow the same chunks: the targets the full capture makes from chunk i's
-mappings, the first target of each chunk kept with them. A chunk the view kept (outside its range
-and not made again, or, for an edit the view did not take, outside the statement's range) takes its
-last targets moved, its occurrences by the occurrences the range added when past it, each mapping
-naming its target moved with the run of kept chunks around it, a note's target scoped to its body as
-it stands now; a chunk made again is captured as the full capture captures it, a Text it makes
-being no kept chunk's. Every Text made must be answered as capable, and the answers past it are the
-last ones under the tokens the Texts have now. Otherwise the targets are captured whole.
+The editing targets follow the same chunks: chunk i holds the targets the full capture makes from
+its mappings, each mapping's target, as one record relative to the chunk (its first target, its
+occurrences, logical text and source), which every capture holding the chunk shares by reference;
+the targets made at no mapping (blank lines, empty stories, a forwarded input's gaps) follow them,
+and readers read them all through `litryn_forward_target_at` and the functions after it. A chunk
+the view kept (outside its range and not made again, or, for an edit the view did not take, outside
+the statement's range) holds its last record when each Text in it is the node its occurrence
+realizes now, at the same place in the tree, under the same token, no Text is a note body's (whose
+scope is read again), and its objects moved with its source; otherwise its targets are copied and
+moved, a note's scoped to its body as it stands now. A chunk made again is captured as the full
+capture captures it, a Text it makes being no kept chunk's. Every Text made must be answered as
+capable, and the answers past it are the last ones under the tokens the Texts have now, held by
+chunk as the targets are. Otherwise the targets are captured whole. The records live in the
+publication's records allocator, which outlives every capture that may hold them; without one, no
+capture holds another's. A page's edit records compare a chunk two captures hold as one record by
+its bases alone (`litryn_forward_chunk_shared`).
 
 The questions the face selection asks of the whole document, which catalogue families its literal
 `font-family` and `math-font` values name, which `font-family` lists it writes, whether its text
@@ -1777,6 +1836,41 @@ story has calls, or neither the speculation nor its estimate is kept, the minimu
 declare the same faces and read the same. A graph computes a frame's column boxes once per
 geometry: a frame whose boxes one of the last four computed frames gives takes them, so a flow's
 facing pages cost two computations.
+
+#### The graph's text chunks
+
+The publishing graph reads each text item by item: the pages written in a paginate's text, a
+story's reading for its semantic index (headings, figures, notes, lists, references, empty inline
+formats), and the walks of every node (shared values read, figure and element sites, spot inks,
+style names used, a node in error). Each root child's text (its Content argument) is a driver
+sequence of its items (`litryn_publishing_text_chunks`), each chunk known by its item's node and
+made from the nodes in it those walks read: its calls, symbols, records, Lua and nodes in error or
+with issues, held as the chunk's further identities. A chunk counts, each a space of the driver,
+those nodes, the nodes a reading reads (a call, an empty inline format, or one for an item nested
+as deep as a reading goes) and its `\page` and `\spread` calls. Each walk finds just the items
+counting something for it, in time logarithmic in the items, and an item counting nothing adds
+nothing to it and leaves it as it was: plain prose is not read at all. The walks of every node
+read, in handle order, the nodes outside the texts' items (a walk of the rest of the tree) and the
+nodes the chunks list; with a node left out, which the walks read as not written, they read every
+node.
+
+The session keeps the text chunks of the graph it selected faces on, with their revision, once the
+publication built with it is made (a failed one leaves those held as they were), and follows the
+authored updates since: while each is a splice inside one story's text
+(`litryn_authored_update_measurement`), their replaced and made items compose into one range of the
+text's items, and the least node count any left bounds the handles a splice shrinking the store
+moved kept nodes from. The next graph derives its chunks from them
+(`litryn_publishing_build_values`): the change names the replaced items' chunks by their identities
+and every node with such a handle, and the driver makes those chunks again from the items now in
+their places (an item added between two makes its neighbour again with it) and takes the rest. A
+book, the full paragraph control, publication reuse off and any other update make every chunk
+again. Under verify every chunk is made again too and compared, and the nodes listed must be every
+node a walk of every node reads.
+
+Open: the pages the graph expands from the occurrence counts, each page's record and label made
+again every build; a reading of a text with many notes, headings or lists reads every item holding
+one, where its index entries could be the chunks' own; the graphs a publication builds besides the
+one faces are selected on make their chunks whole.
 
 #### The first pass's pages
 
@@ -1880,8 +1974,8 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   an equal one unread and writes only the others, so a letter writes the units of its own
   paragraph and the bindings unit after it. One walk over a story's chunks finds every unit's cuts
   and bases, a chunk's records ending where the next chunk's begin, so no chunk is read for them. A
-  unit holding a forwarded input's target is always written. The sections reply then states a
-  unit equal to any of the last publication's units, by content, as that unit.
+  unit holding a forwarded input's target is always written. A unit kept so is the same unit in
+  the reply's segments, so the host is sent it by reference ([Retained pages](#update-transport)).
   The reader rebinds it to version 3 first (`litrynExpandSnapshot`), and
   `LITRYN_SNAPSHOT_SEGMENTS=off` emits version 3 as the same-build control. A page's section tag
   never names the publication, so a
@@ -1912,30 +2006,38 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   with completion held (`window.litrynCompletionHeld`), then lets the quiet session complete it and
   take the waiting press; `editor_sections_native.mjs` completes a stopped publication through
   operation 101.
-- **The complete page** is written by reference, a buffer and pieces at logical offsets
-  (`litryn_native_publication_pieces`), the packet's base64 encoded only as the response is written;
+- **The complete page** (not sections) is written by reference, a buffer and pieces at logical
+  offsets (`litryn_native_publication_pieces`), the packet's base64 encoded only as the response is written;
   `litryn_native_publication_one_buffer` is the one-buffer control (`test_editor_response`). The host
   keeps the shell, validates every length and reconstructs a complete artifact only on a full GET.
 - **Retained pages.** The worker keeps the last publication's units (each page's paint, paint key,
   packet head and lines, the outline definitions with a key of faces and glyphs in first-use order) as
   exactly sized reference-counted units with no fixed bound, never two generations of a page; running
   out only reuses less. A unit is reused when a canonical key of every input of its bytes, or its
-  relative bytes, equal the retained ones; the publication states which units it copied
-  (`litryn_native_publication_unit_reuse`), and the worker sends a `LITRYNR1` reference run for them
-  when the host holds that generation, else literal units straight from the publication's buffers.
-  Each session numbers its generations from the start, so opening a document lets go of the
-  sections held: the new document's first ones are sent whole, never matched against another
-  document's units (`sections_across_sessions`, `test_editor_response`).
-  Under `verify` it compares every reference with the whole last sections and stops on a difference.
+  relative bytes, equal the retained ones, and the publication's segments
+  (`litryn_native_publication_sections`) say which: the worker holds the segments it last sent and
+  where each begins among the host's units. A segment it sent is a `LITRYNR1` reference run of its
+  units; in a new segment an entry standing for the same bytes of the same unit as an entry of a
+  sent segment the sections no longer hold, or for the same bytes (but a packet unit, whose bytes may
+  be let go, by its unit alone), refers to that entry (so lines an
+  Enter moved are their units there), and the rest are literal units straight from the
+  segments' entries. With no sent list (its allocation failed, or none was sent) the sections go
+  whole. Opening a document resets the transport before the last session goes, so the new
+  document's first sections are sent whole, never matched against another document's units
+  (`sections_across_sessions`, `test_editor_response`); a failed allocation of the transport sends
+  whole sections now or next (`section_transport_allocation_failures`,
+  `test_publication_locality`, which resolves every response as the host does and compares it with
+  the whole sections). Under `verify` the worker compares every reference with the whole last
+  sections and stops on a difference.
   The packet units' bytes are the publication's inspection and interaction records encoded, so the
   worker keeps only their lengths: a new unit is made without its bytes, those of a kept unit go once
   the response is written, a reference needs none, and a unit written literally is encoded again
-  from the current publication's records as the writer reaches it
-  (`litryn_native_publication_piece_bytes`). The writer marks pieces holding literals after
-  deciding references. It restores the needed lines with their page heads, up to sixteen pages
-  at a time. A whole response and verification still encode every line. Restoration uses the same encoder and
-  full packet limit. It checks the lengths of skipped pages but emits only the requested page
-  and line units. The binding table and component units are already held, so even a skipped page
+  from the current publication's records as the writer reaches its entry
+  (`litryn_native_publication_unit_bytes`), from that unit to the end of its page, and twice the
+  last call's pages where it follows them, up to sixteen pages at a time; the packet units are found
+  by index from the segments once, when one is first asked for. A whole response and verification
+  still encode every line. Restoration uses the same encoder and full packet limit. It checks the
+  lengths of skipped pages but emits only the requested page and line units. The binding table and component units are already held, so even a skipped page
   with several stories needs no line records to rebuild its bindings. The unit ends still refer
   to the complete packet. The last call's bytes are let go, so the packet
   never stands whole in memory. A repainted page's paint becomes its retained unit as the SVG writer

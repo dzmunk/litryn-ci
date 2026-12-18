@@ -19,6 +19,7 @@ typedef struct litryn_native_scene_line
 {
     litryn_native_scene_ref owner;
     size_t first_cluster; /* Global cluster index for this child's complete line. */
+    size_t page;          /* The line's frame's page. */
     unsigned paint;       /* The line's frame's position in its page's flattened tree. */
     bool non_printing;    /* Its frame is on a non-printing layer: shown, never output. */
     bool figured; /* Its figures and objects painted inside a shaded group (shade_figures). */

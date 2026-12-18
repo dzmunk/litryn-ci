@@ -66,7 +66,8 @@ void litryn_native_publication_destroy(litryn_native_publication *p)
     litryn_vector_destroy(&p->html);
     litryn_native_publication_pieces_release(&p->pieces, &p->piece_units, &p->held);
     litryn_vector_destroy(&p->piece_layout);
-    litryn_vector_destroy(&p->unit_reuse);
+    litryn_vector_destroy(&p->packet_units);
+    litryn_native_publication_segments_release(&p->segments);
     litryn_vector_destroy(&p->owners);
     litryn_vector_destroy(&p->retained);
     litryn_vector_destroy(&p->placed);
@@ -221,19 +222,11 @@ static litryn_result capture_debit(litryn_native_capture_limits *l, litryn_evalu
         return LITRYN_ERROR_LIMIT;
     }
     l->outlines.provider_work -= r->bounds.provider_work;
-    TRY(debit(&l->targets.targets, p->edits.targets.length));
-    TRY(debit(&l->targets.mappings, p->edits.mappings.length));
+    TRY(debit(&l->targets.targets, litryn_forward_target_count(&p->edits)));
+    TRY(debit(&l->targets.mappings, p->edits.mapping_count));
     TRY(debit(&l->targets.visits, p->edits.visits));
     TRY(debit(&l->targets.gap_targets, p->edits.gap_targets));
-    const litryn_forward_target *targets = p->edits.targets.data;
-    for (size_t i = 0; i < p->edits.targets.length; ++i)
-    {
-        if (targets[i].kind == LITRYN_FORWARD_TARGET_BLANKLINE ||
-            targets[i].kind == LITRYN_FORWARD_TARGET_EMPTY_STORY)
-        {
-            TRY(debit(&l->targets.blank_targets, 1));
-        }
-    }
+    TRY(debit(&l->targets.blank_targets, p->edits.blank_targets));
     TRY(debit(&l->gaps.gaps, p->edits.gap_targets));
     TRY(debit(&l->gaps.visits, r->gap_visits));
     TRY(debit(&l->inspection.records, r->inspection.records));
@@ -985,8 +978,9 @@ static litryn_result place_fields(const litryn_vector *reads,
         }
         for (size_t line = 0; logical != SIZE_MAX && line < display.line_count; ++line)
         {
-            const size_t start = display.lines[line].logical_start;
-            if (logical >= start && logical - start < display.lines[line].logical_length)
+            const size_t start = litryn_text_display_line_logical_start(&display, line);
+            if (logical >= start &&
+                logical - start < litryn_text_display_line_placed(&display, line)->logical_length)
             {
                 const page_field field = {.story = story, .line = line, .key = read[k].label};
                 TRY(litryn_vector_append(out, &field, 1));
@@ -1177,13 +1171,13 @@ static litryn_result place_headings(litryn_native_publication *p,
         litryn_text_display_view display;
         TRY(litryn_text_display_get(litryn_render_frame_display(owners[story]->frame), &display));
         const size_t line = headings[lo].line;
-        if (!display.line_frames || line >= display.line_count ||
-            display.line_frames[line] >= graph->frame_count)
+        if (!display.framed || line >= display.line_count ||
+            litryn_text_display_line_frame(&display, line) >= graph->frame_count)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         const litryn_semantic_placement placed = {
-            .entry = e, .page = graph->frames[display.line_frames[line]].page};
+            .entry = e, .page = graph->frames[litryn_text_display_line_frame(&display, line)].page};
         TRY(litryn_vector_append(&p->placed, &placed, 1));
     }
     p->placements =
@@ -1959,12 +1953,12 @@ litryn_result litryn_native_publication_page_table(const litryn_native_publicati
         for (size_t k = 0; k < owner->labels.length; ++k)
         {
             const size_t line = labels[k].line;
-            if (!display.line_frames || line >= display.line_count ||
-                display.line_frames[line] >= graph->frame_count)
+            if (!display.framed || line >= display.line_count ||
+                litryn_text_display_line_frame(&display, line) >= graph->frame_count)
             {
                 continue; /* Overset: set on no page. */
             }
-            const size_t page = graph->frames[display.line_frames[line]].page;
+            const size_t page = graph->frames[litryn_text_display_line_frame(&display, line)].page;
             const litryn_semantic_page *seen = out->data;
             bool known = page >= graph->page_count;
             for (size_t j = 0; j < out->length && !known; ++j)
@@ -2012,12 +2006,12 @@ litryn_result litryn_native_publication_page_table(const litryn_native_publicati
         litryn_text_display_view display;
         TRY(litryn_text_display_get(litryn_render_frame_display(owner->frame), &display));
         const size_t line = headings[at].line;
-        if (!display.line_frames || line >= display.line_count ||
-            display.line_frames[line] >= graph->frame_count)
+        if (!display.framed || line >= display.line_count ||
+            litryn_text_display_line_frame(&display, line) >= graph->frame_count)
         {
             continue;
         }
-        const size_t page = graph->frames[display.line_frames[line]].page;
+        const size_t page = graph->frames[litryn_text_display_line_frame(&display, line)].page;
         if (page < graph->page_count)
         {
             char key[sizeof(LITRYN_SEMANTIC_PAGE_ENTRY) + 20];
@@ -2056,10 +2050,10 @@ litryn_result litryn_native_publication_page_table(const litryn_native_publicati
             litryn_text_display_view display;
             TRY(litryn_text_display_get(litryn_render_frame_display(children[row].current->frame),
                                         &display));
-            if (display.line_frames && display.line_count &&
-                display.line_frames[0] < graph->frame_count)
+            if (display.framed && display.line_count &&
+                litryn_text_display_line_frame(&display, 0) < graph->frame_count)
             {
-                page = graph->frames[display.line_frames[0]].page;
+                page = graph->frames[litryn_text_display_line_frame(&display, 0)].page;
             }
         }
         if (page < graph->page_count)
@@ -2079,12 +2073,13 @@ litryn_result litryn_native_publication_page_table(const litryn_native_publicati
         }
         litryn_text_display_view display;
         TRY(litryn_text_display_get(litryn_render_frame_display(owner->frame), &display));
-        if (!display.line_frames || fields[k].line >= display.line_count ||
-            display.line_frames[fields[k].line] >= graph->frame_count)
+        if (!display.framed || fields[k].line >= display.line_count ||
+            litryn_text_display_line_frame(&display, fields[k].line) >= graph->frame_count)
         {
             continue;
         }
-        const size_t page = graph->frames[display.line_frames[fields[k].line]].page;
+        const size_t page =
+            graph->frames[litryn_text_display_line_frame(&display, fields[k].line)].page;
         if (page < graph->page_count)
         {
             TRY(table_set(out, names, fields[k].key, graph->pages[page].label));

@@ -105,6 +105,16 @@ typedef struct litryn_paragraph_reuse_lines
     void (*destroy)(void *state);
 } litryn_paragraph_reuse_lines;
 
+/* A transaction over the store's generation: from begin, a search's generation replaces the
+ * store's as before, and the generation before the transaction's first search is kept. Settling
+ * gives that up (with the partner's composition, which one story holds once); restoring puts it
+ * back, every later one given up, so a failed publication leaves the store's plans and
+ * composition as they were. Shaping and kept lines are outside it. Each does nothing outside a
+ * transaction. */
+void litryn_paragraph_reuse_begin(litryn_paragraph_reuse *);
+void litryn_paragraph_reuse_settle(litryn_paragraph_reuse *);
+void litryn_paragraph_reuse_restore(litryn_paragraph_reuse *);
+
 litryn_paragraph_reuse_lines litryn_paragraph_reuse_take_lines(litryn_paragraph_reuse *);
 void litryn_paragraph_reuse_keep_lines(litryn_paragraph_reuse *, litryn_paragraph_reuse_lines);
 /* A generation above every one the store and its partner have recorded or hold: a new shaping

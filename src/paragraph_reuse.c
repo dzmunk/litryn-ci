@@ -159,6 +159,12 @@ struct litryn_paragraph_reuse
     /* Raised each time its or its partner's shaping or kept lines are taken or kept, and when it
      * gains or loses its partner. */
     litryn_u64 stamp;
+    /* In a transaction (litryn_paragraph_reuse_begin): the generation before its first build,
+     * with each search a later one replaced (undo_resume), and whether the partner's composition
+     * is to be released when it settles. */
+    bool open, partner_pending;
+    litryn_paragraph_reuse *undo;
+    bool undo_resume[LITRYN_OPTIMIZER_PASS_ANY + 1];
     litryn_paragraph_reuse_watch *watch; /* See litryn_paragraph_reuse_watch_start. */
 };
 
@@ -542,6 +548,7 @@ void litryn_paragraph_reuse_destroy(litryn_paragraph_reuse *r)
     {
         litryn_optimizer_resume_destroy(r->resume[i]);
     }
+    litryn_paragraph_reuse_destroy(r->undo);
     litryn_deallocate(r->allocator, r, sizeof(*r), _Alignof(litryn_paragraph_reuse));
 }
 
@@ -2096,8 +2103,10 @@ litryn_result litryn_optimizer_reuse_composition(litryn_optimizer_builder *b,
     {
         return s;
     }
-    *out = (litryn_line_compose_reuse){
-        .previous = held->composition, .paragraphs = found, .paragraph_count = count};
+    *out = (litryn_line_compose_reuse){.previous = held->composition,
+                                       .paragraphs = found,
+                                       .paragraph_count = count,
+                                       .verify = b->request->reuse_verify};
     /* The store's own, made with the build's allocator: the build takes its paragraphs by
      * reference. A partner's would keep the partner's whole composition alive beside this one. */
     out->share = held == own && litryn_line_compose_same_allocator(
@@ -2390,6 +2399,58 @@ litryn_result litryn_optimizer_reuse_bodies(litryn_optimizer_builder *b, bool be
     return LITRYN_OK;
 }
 
+#define SWAP(T, x, y) \
+    do \
+    { \
+        T swapped = (x); \
+        (x) = (y); \
+        (y) = swapped; \
+    } while (0)
+
+/* Exchanges two stores' generations: their plans, keys and index, regions, notes, the shaping
+ * they followed, defaults, composition and its spacing, and last splice. */
+static void swap_generation(litryn_paragraph_reuse *x, litryn_paragraph_reuse *y)
+{
+    SWAP(litryn_vector, x->keys, y->keys);
+    SWAP(litryn_vector, x->entries, y->entries);
+    SWAP(litryn_vector, x->index, y->index);
+    SWAP(size_t, x->key_bytes, y->key_bytes);
+    SWAP(size_t, x->line_total, y->line_total);
+    SWAP(bool, x->complete, y->complete);
+    SWAP(litryn_paragraph_reuse_splice, x->last_splice, y->last_splice);
+    SWAP(litryn_vector, x->regions, y->regions);
+    SWAP(litryn_vector, x->note_heights, y->note_heights);
+    SWAP(litryn_vector, x->note_first, y->note_first);
+    SWAP(litryn_vector, x->note_joins, y->note_joins);
+    SWAP(litryn_layout_unit, x->note_gap, y->note_gap);
+    SWAP(litryn_layout_unit, x->note_measure, y->note_measure);
+    SWAP(bool, x->shaped, y->shaped);
+    SWAP(litryn_u64, x->generation, y->generation);
+    SWAP(size_t, x->paragraphs, y->paragraphs);
+    SWAP(litryn_composition_spec, x->defaults, y->defaults);
+    SWAP(bool, x->had_defaults, y->had_defaults);
+    SWAP(litryn_line_compose_result *, x->composition, y->composition);
+    SWAP(litryn_vector, x->composition_identities, y->composition_identities);
+    SWAP(litryn_vector, x->spacing_segments, y->spacing_segments);
+    SWAP(litryn_vector, x->spacing_of, y->spacing_of);
+    SWAP(litryn_vector, x->spacing_flags, y->spacing_flags);
+    SWAP(litryn_vector, x->expansion_segments, y->expansion_segments);
+    SWAP(litryn_vector, x->expansion_of, y->expansion_of);
+}
+
+/* One composition per story: the partner's is older. */
+static void partner_release(litryn_paragraph_reuse *r)
+{
+    litryn_paragraph_reuse *partner = r->partner;
+    if (partner && r->composition)
+    {
+        litryn_line_compose_destroy(partner->composition);
+        partner->composition = NULL;
+        partner->composition_identities.length = 0;
+        spacing_release(partner);
+    }
+}
+
 void litryn_optimizer_reuse_finish(litryn_optimizer_builder *b, bool success)
 {
     litryn_vector_destroy(&b->reuse_from);
@@ -2401,12 +2462,14 @@ void litryn_optimizer_reuse_finish(litryn_optimizer_builder *b, bool success)
     {
         return;
     }
+    litryn_paragraph_reuse *r = b->request->reuse;
+    litryn_paragraph_reuse *staging = b->reuse_staging;
     if (success)
     {
         const litryn_paragraph_optimizer_request *q = b->request;
-        q->reuse->last_splice =
+        staging->last_splice =
             b->splice == LITRYN_PARAGRAPH_SPLICE_TAKEN
-                ? (litryn_paragraph_reuse_splice){litryn_paragraph_reuse_generation(q->reuse),
+                ? (litryn_paragraph_reuse_splice){litryn_paragraph_reuse_generation(r),
                                                   q->local_paragraph,
                                                   q->local_count,
                                                   q->local_was,
@@ -2415,89 +2478,92 @@ void litryn_optimizer_reuse_finish(litryn_optimizer_builder *b, bool success)
                                                   b->splice_lines[1] - b->splice_lines[0],
                                                   b->splice_lines[2]}
                 : (litryn_paragraph_reuse_splice){0};
-        litryn_vector old_keys = b->request->reuse->keys;
-        litryn_vector old_entries = b->request->reuse->entries;
-        litryn_vector old_index = b->request->reuse->index;
-        const size_t old_key_bytes = b->request->reuse->key_bytes;
-        const size_t old_line_total = b->request->reuse->line_total;
-        b->request->reuse->keys = b->reuse_staging->keys;
-        b->request->reuse->entries = b->reuse_staging->entries;
-        b->request->reuse->index = b->reuse_staging->index;
-        b->request->reuse->key_bytes = b->reuse_staging->key_bytes;
-        b->request->reuse->line_total = b->reuse_staging->line_total;
-        b->request->reuse->complete = b->reuse_staging->complete;
-        b->request->reuse->identities = b->reuse_staging->identities;
-        litryn_vector old_regions = b->request->reuse->regions;
-        b->request->reuse->regions = b->reuse_staging->regions;
-        b->reuse_staging->regions = old_regions;
-        litryn_vector *own_notes[] = {&b->request->reuse->note_heights,
-                                      &b->request->reuse->note_first,
-                                      &b->request->reuse->note_joins};
-        litryn_vector *staged_notes[] = {&b->reuse_staging->note_heights,
-                                         &b->reuse_staging->note_first,
-                                         &b->reuse_staging->note_joins};
-        for (size_t i = 0; i < sizeof(own_notes) / sizeof(*own_notes); ++i)
+        r->identities = staging->identities;
+        swap_generation(r, staging);
+        /* In a transaction its first generation is kept until it settles, and each search a
+         * later one replaces that it had before. */
+        litryn_paragraph_reuse *undo = r->open ? r->undo : NULL;
+        for (size_t i = 0; i < sizeof(staging->resume) / sizeof(*staging->resume); ++i)
         {
-            litryn_vector kept = *own_notes[i];
-            *own_notes[i] = *staged_notes[i];
-            *staged_notes[i] = kept;
-        }
-        b->request->reuse->note_gap = b->reuse_staging->note_gap;
-        b->request->reuse->note_measure = b->reuse_staging->note_measure;
-        b->request->reuse->shaped = b->reuse_staging->shaped;
-        b->request->reuse->generation = b->reuse_staging->generation;
-        b->request->reuse->paragraphs = b->reuse_staging->paragraphs;
-        litryn_vector swap;
-        b->request->reuse->defaults = b->reuse_staging->defaults;
-        b->request->reuse->had_defaults = b->reuse_staging->had_defaults;
-        litryn_line_compose_result *old_composition = b->request->reuse->composition;
-        litryn_vector old_identities = b->request->reuse->composition_identities;
-        b->request->reuse->composition = b->reuse_staging->composition;
-        b->request->reuse->composition_identities = b->reuse_staging->composition_identities;
-        b->reuse_staging->composition = old_composition;
-        b->reuse_staging->composition_identities = old_identities;
-        litryn_vector *own_spacing[] = {
-            &b->request->reuse->spacing_segments, &b->request->reuse->spacing_of,
-            &b->request->reuse->spacing_flags, &b->request->reuse->expansion_segments,
-            &b->request->reuse->expansion_of};
-        litryn_vector *staged_spacing[] = {
-            &b->reuse_staging->spacing_segments, &b->reuse_staging->spacing_of,
-            &b->reuse_staging->spacing_flags, &b->reuse_staging->expansion_segments,
-            &b->reuse_staging->expansion_of};
-        for (size_t i = 0; i < sizeof(own_spacing) / sizeof(*own_spacing); ++i)
-        {
-            swap = *own_spacing[i];
-            *own_spacing[i] = *staged_spacing[i];
-            *staged_spacing[i] = swap;
-        }
-        litryn_paragraph_reuse *partner = b->request->reuse->partner;
-        if (partner && b->request->reuse->composition)
-        {
-            /* One composition per story: the partner's is older. */
-            litryn_line_compose_destroy(partner->composition);
-            partner->composition = NULL;
-            partner->composition_identities.length = 0;
-            spacing_release(partner);
-        }
-        for (size_t i = 0; i < sizeof(b->reuse_staging->resume) / sizeof(*b->reuse_staging->resume);
-             ++i)
-        {
-            if (b->reuse_staging->resume[i])
+            if (staging->resume[i])
             {
-                litryn_optimizer_resume *kept = b->request->reuse->resume[i];
-                b->request->reuse->resume[i] = b->reuse_staging->resume[i];
-                b->reuse_staging->resume[i] = kept;
+                SWAP(litryn_optimizer_resume *, r->resume[i], staging->resume[i]);
+                if (undo && !r->undo_resume[i])
+                {
+                    SWAP(litryn_optimizer_resume *, undo->resume[i], staging->resume[i]);
+                }
+                r->undo_resume[i] = r->open;
             }
         }
-        b->reuse_staging->keys = old_keys;
-        b->reuse_staging->entries = old_entries;
-        b->reuse_staging->index = old_index;
-        b->reuse_staging->key_bytes = old_key_bytes;
-        b->reuse_staging->line_total = old_line_total;
+        if (r->open)
+        {
+            r->partner_pending |= r->composition != NULL;
+        }
+        else
+        {
+            partner_release(r);
+        }
+        if (r->open && !r->undo)
+        {
+            r->undo = staging;
+            b->reuse_staging = NULL;
+            return;
+        }
     }
-    litryn_paragraph_reuse_destroy(b->reuse_staging);
+    litryn_paragraph_reuse_destroy(staging);
     b->reuse_staging = NULL;
 }
+
+void litryn_paragraph_reuse_begin(litryn_paragraph_reuse *r)
+{
+    if (r && !r->open)
+    {
+        r->open = true;
+        memset(r->undo_resume, 0, sizeof(r->undo_resume));
+    }
+}
+
+void litryn_paragraph_reuse_settle(litryn_paragraph_reuse *r)
+{
+    if (!r || !r->open)
+    {
+        return;
+    }
+    litryn_paragraph_reuse_destroy(r->undo);
+    r->undo = NULL;
+    if (r->partner_pending)
+    {
+        partner_release(r);
+    }
+    r->partner_pending = false;
+    r->open = false;
+}
+
+void litryn_paragraph_reuse_restore(litryn_paragraph_reuse *r)
+{
+    if (!r || !r->open)
+    {
+        return;
+    }
+    litryn_paragraph_reuse *undo = r->undo;
+    if (undo)
+    {
+        swap_generation(r, undo);
+        for (size_t i = 0; i < sizeof(r->resume) / sizeof(*r->resume); ++i)
+        {
+            if (r->undo_resume[i])
+            {
+                SWAP(litryn_optimizer_resume *, r->resume[i], undo->resume[i]);
+            }
+        }
+        litryn_paragraph_reuse_destroy(undo);
+        r->undo = NULL;
+    }
+    r->partner_pending = false;
+    r->open = false;
+}
+
+#undef SWAP
 
 /* The paragraph-local fast path's composition (PUBLISHING "The paragraph-local edit"):
  * the caller proved one range of paragraphs changed since the store's last generation

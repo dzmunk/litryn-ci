@@ -1,4 +1,6 @@
 /* What one local edit costs while unrelated stories grow, in work a test can assert. */
+#include "editor_protocol.h"
+#include "editor_response.h"
 #include "editor_session.h"
 #include "native_publication.h"
 #include "paragraph_optimizer.h"
@@ -442,6 +444,138 @@ typedef struct session
     litryn_live_report report;
     litryn_u64 sequence;
 } session;
+
+static bool keep_bytes(void *user, const void *bytes, size_t length)
+{
+    return litryn_vector_append(user, bytes, length) == LITRYN_OK;
+}
+
+static litryn_u64 be64_at(const unsigned char *p)
+{
+    litryn_u64 value = 0;
+    for (size_t i = 0; i < 8; ++i)
+    {
+        value = value * 256 + p[i];
+    }
+    return value;
+}
+
+static void be64_put(unsigned char *p, litryn_u64 value)
+{
+    for (size_t i = 8; i > 0; --i)
+    {
+        p[i - 1] = (unsigned char)(value & 255u);
+        value >>= 8;
+    }
+}
+
+/* What a host does with a sections response's paint (PUBLISHING "Update transport"): whole
+ * sections (LITRYNU3) replace those it holds; a wire (LITRYNR1) is resolved against them, each
+ * run copying consecutive units of the held sections, each literal unit taken in order. */
+static bool host_receive(litryn_vector *held, const unsigned char *paint, size_t length)
+{
+    CHECK(length >= 48);
+    litryn_vector next;
+    CHECK(litryn_vector_init(&next, litryn_allocator_system(), 1, 1) == LITRYN_OK);
+    if (!memcmp(paint, "LITRYNU3", 8))
+    {
+        CHECK(litryn_vector_append(&next, paint, length) == LITRYN_OK);
+    }
+    else
+    {
+        CHECK(!memcmp(paint, "LITRYNR1", 8) && held->length >= 48);
+        const unsigned char *old = held->data;
+        const size_t old_directory = (size_t)be64_at(old + 40);
+        const unsigned char *old_entries = old + held->length - old_directory;
+        const size_t old_count = old_directory / 16;
+        const size_t wire_directory = (size_t)be64_at(paint + 40);
+        CHECK(wire_directory % 16 == 0 && wire_directory <= length - 48);
+        const unsigned char *wire = paint + length - wire_directory;
+        /* Each held unit's offset. */
+        size_t *starts = calloc(old_count + 1, sizeof(size_t));
+        CHECK(starts);
+        starts[0] = 48;
+        for (size_t i = 0; i < old_count; ++i)
+        {
+            starts[i + 1] = starts[i] + (size_t)be64_at(old_entries + 16 * i + 8);
+        }
+        litryn_vector directory;
+        CHECK(litryn_vector_init(&directory, litryn_allocator_system(), 1, 1) == LITRYN_OK);
+        unsigned char header[48];
+        memcpy(header, "LITRYNU3", 8);
+        memcpy(header + 8, paint + 8, 40);
+        bool good = litryn_vector_append(&next, header, 48) == LITRYN_OK;
+        size_t literal = 48;
+        for (size_t i = 0; good && i < wire_directory / 16; ++i)
+        {
+            const unsigned char *e = wire + 16 * i;
+            if (e[6] == 0xFF && e[7] == 0xFF)
+            {
+                size_t from = 0;
+                for (size_t j = 0; j < 6; ++j)
+                {
+                    from = from * 256 + e[j];
+                }
+                const size_t count = (size_t)be64_at(e + 8);
+                good = from >= 1 && count && from - 1 + count <= old_count &&
+                       litryn_vector_append(&next, old + starts[from - 1],
+                                            starts[from - 1 + count] - starts[from - 1]) ==
+                           LITRYN_OK &&
+                       litryn_vector_append(&directory, old_entries + 16 * (from - 1),
+                                            16 * count) == LITRYN_OK;
+                continue;
+            }
+            const size_t size = (size_t)be64_at(e + 8);
+            good = size <= length - wire_directory - literal &&
+                   litryn_vector_append(&next, paint + literal, size) == LITRYN_OK &&
+                   litryn_vector_append(&directory, e, 16) == LITRYN_OK;
+            literal += size;
+        }
+        good = good && literal == length - wire_directory &&
+               litryn_vector_append(&next, directory.data, directory.length) == LITRYN_OK;
+        if (good)
+        {
+            be64_put((unsigned char *)next.data + 40, directory.length);
+        }
+        litryn_vector_destroy(&directory);
+        free(starts);
+        CHECK(good);
+    }
+    litryn_vector_destroy(held);
+    *held = next;
+    return true;
+}
+
+/* The session's current sections sent through `transport` as the worker sends them, every
+ * reference compared with the sections it last sent when the transport verifies; the host's
+ * sections (`host`), resolved from the response, equal the whole ones. */
+static bool sections_sent(litryn_editor_session *s, const litryn_live_report *report,
+                          litryn_editor_section_transport *transport, litryn_vector *host)
+{
+    const litryn_editor_receipt receipt = {.update = {.revision = report->revision}};
+    litryn_vector response;
+    CHECK(litryn_vector_init(&response, litryn_allocator_system(), 1, 1) == LITRYN_OK);
+    const bool sent = litryn_editor_write_sections_response(
+        s, LITRYN_APP_OP_PREPARE_SECTIONS, 8, LITRYN_OK, &receipt, report, true, 0, 0, NULL, 0,
+        NULL, NULL, NULL, NULL, transport, NULL, keep_bytes, &response);
+    CHECK(sent && !transport->verify_failures);
+    const unsigned char *b = response.data;
+    const size_t paint = (size_t)be64_at(b + 4 + LITRYN_APP_FIELD_PAINT_LENGTH * 8);
+    const size_t at =
+        4 + LITRYN_APP_RESPONSE_HEADER +
+        (size_t)be64_at(b + 4 + LITRYN_APP_FIELD_SOURCE_LENGTH * 8) +
+        (size_t)be64_at(b + 4 + LITRYN_APP_FIELD_PROJECTION_LENGTH * 8) +
+        (size_t)be64_at(b + 4 + LITRYN_APP_FIELD_ATOM_COUNT * 8) * LITRYN_APP_RECORD_ATOM;
+    CHECK(at <= response.length && paint <= response.length - at);
+    CHECK(host_receive(host, b + at, paint));
+    litryn_vector_destroy(&response);
+    litryn_live_snapshot snap;
+    litryn_vector whole = {0};
+    CHECK(litryn_editor_session_snapshot(s, &snap) == LITRYN_OK && snapshot_whole(&snap, &whole));
+    CHECK(whole.length == host->length && !memcmp(whole.data, host->data, whole.length));
+    litryn_vector_destroy(&whole);
+    return true;
+}
 
 static bool session_open(session *t, const char *text, size_t length, bool reuse, size_t retention)
 {
@@ -1060,19 +1194,21 @@ static bool sections_refer_to_retained_units(void)
                   t[i].report.phase == LITRYN_LIVE_READY);
             litryn_live_snapshot snap;
             CHECK(litryn_editor_session_snapshot(t[i].s, &snap) == LITRYN_OK);
-            size_t external = 0;
-            for (size_t k = 0; k < snap.piece_count; ++k)
+            size_t retained = 0;
+            for (size_t j = 0; j < snap.segment_count; ++j)
             {
-                /* A retained piece is given its bytes as it is read. */
-                CHECK(
-                    snap.pieces[k].length &&
-                    (snap.pieces[k].bytes ||
-                     litryn_live_snapshot_piece_bytes(&snap, k) == LITRYN_OK) &&
-                    snap.pieces[k].bytes &&
-                    (!k || snap.pieces[k].at >= snap.pieces[k - 1].at + snap.pieces[k - 1].length));
-                external += snap.pieces[k].length;
+                const litryn_section_segment *g = snap.segments[j];
+                for (size_t k = 0; k < g->count; ++k)
+                {
+                    /* A retained unit is given its bytes as it is read. */
+                    const litryn_section_entry *x = &g->entries[k];
+                    CHECK(!x->unit || litryn_section_entry_bytes(g, k) ||
+                          litryn_live_snapshot_unit_bytes(&snap, x->unit) == LITRYN_OK);
+                    CHECK(!x->unit || litryn_section_entry_bytes(g, k));
+                    retained += x->kind == 2 && x->unit;
+                }
             }
-            CHECK(snap.piece_count > 0 && snap.sections_length == snap.html_length + external);
+            CHECK(retained > 0);
             CHECK(snapshot_whole(&snap, &whole[i]));
         }
         CHECK(whole[0].length == whole[1].length &&
@@ -1086,13 +1222,40 @@ static bool sections_refer_to_retained_units(void)
     return true;
 }
 
-/* Pieces of the snapshot standing with bytes now. */
-static size_t pieces_held(const litryn_live_snapshot *snap)
+/* The snapshot's packet unit entries in order, each with where its bytes stand in the whole. */
+typedef struct packet_entry
 {
-    size_t held = 0;
-    for (size_t k = 0; k < snap->piece_count; ++k)
+    const litryn_section_segment *segment;
+    size_t entry, at;
+} packet_entry;
+
+static bool packet_entries(const litryn_live_snapshot *snap, litryn_vector *out)
+{
+    CHECK(litryn_vector_init(out, litryn_allocator_system(), sizeof(packet_entry),
+                             _Alignof(packet_entry)) == LITRYN_OK);
+    size_t at = 48;
+    for (size_t j = 0; j < snap->segment_count; ++j)
     {
-        held += snap->pieces[k].bytes != NULL;
+        const litryn_section_segment *g = snap->segments[j];
+        for (size_t k = 0; k < g->count; ++k)
+        {
+            const packet_entry e = {g, k, at};
+            CHECK(g->entries[k].kind != 2 || !g->entries[k].unit || !g->entries[k].length ||
+                  litryn_vector_push(out, &e, sizeof(e)) == LITRYN_OK);
+            at += g->entries[k].length;
+        }
+    }
+    return true;
+}
+
+/* Packet unit entries of the snapshot standing with bytes now. */
+static size_t units_held(const litryn_vector *entries)
+{
+    const packet_entry *e = entries->data;
+    size_t held = 0;
+    for (size_t k = 0; k < entries->length; ++k)
+    {
+        held += litryn_section_entry_bytes(e[k].segment, e[k].entry) != NULL;
     }
     return held;
 }
@@ -1129,29 +1292,35 @@ static bool unit_read_encodes_its_page(void)
               t.report.phase == LITRYN_LIVE_READY);
         litryn_live_snapshot snap;
         CHECK(litryn_editor_session_snapshot(t.s, &snap) == LITRYN_OK);
-        const size_t held = pieces_held(&snap);
-        /* In order: every piece's bytes, kept to compare. */
+        litryn_vector entries = {0};
+        CHECK(packet_entries(&snap, &entries));
+        const packet_entry *pe = entries.data;
+        const size_t held = units_held(&entries);
+        /* In order: every unit's bytes, kept to compare. */
         unsigned char *whole = malloc(snap.sections_length);
         CHECK(whole);
         size_t first = SIZE_MAX, last = 0;
-        for (size_t k = 0; k < snap.piece_count; ++k)
+        for (size_t k = 0; k < entries.length; ++k)
         {
-            first = !snap.pieces[k].bytes && first == SIZE_MAX ? k : first;
-            last = snap.pieces[k].bytes ? last : k;
+            const bool has = litryn_section_entry_bytes(pe[k].segment, pe[k].entry) != NULL;
+            first = !has && first == SIZE_MAX ? k : first;
+            last = has ? last : k;
         }
         size_t calls = 0, released = 0, most = 0;
-        for (size_t k = 0; k < snap.piece_count; ++k)
+        for (size_t k = 0; k < entries.length; ++k)
         {
-            if (!snap.pieces[k].bytes)
+            const litryn_section_entry *e = &pe[k].segment->entries[pe[k].entry];
+            if (!litryn_section_entry_bytes(pe[k].segment, pe[k].entry))
             {
                 ++calls;
-                CHECK(litryn_live_snapshot_piece_bytes(&snap, k) == LITRYN_OK);
-                const size_t made = pieces_held(&snap) - held;
+                CHECK(litryn_live_snapshot_unit_bytes(&snap, e->unit) == LITRYN_OK);
+                const size_t made = units_held(&entries) - held;
                 most = made > most ? made : most;
                 released += made;
             }
-            CHECK(snap.pieces[k].bytes);
-            memcpy(whole + snap.pieces[k].at, snap.pieces[k].bytes, snap.pieces[k].length);
+            const unsigned char *bytes = litryn_section_entry_bytes(pe[k].segment, pe[k].entry);
+            CHECK(bytes);
+            memcpy(whole + pe[k].at, bytes, e->length);
         }
         litryn_native_edit_view set;
         CHECK(litryn_native_edit_get(snap.interaction, &set) == LITRYN_OK);
@@ -1159,16 +1328,20 @@ static bool unit_read_encodes_its_page(void)
         CHECK(released && pages > 4 && calls < pages);
         /* The first page's, far from the last read, then the last page's last: each with the rest
          * of its own page and nothing of another. */
-        CHECK(litryn_live_snapshot_piece_bytes(&snap, first) == LITRYN_OK);
-        alone[d] = pieces_held(&snap) - held;
+        CHECK(litryn_live_snapshot_unit_bytes(
+                  &snap, pe[first].segment->entries[pe[first].entry].unit) == LITRYN_OK);
+        alone[d] = units_held(&entries) - held;
         CHECK(alone[d] > 2 && alone[d] < most);
-        CHECK(litryn_live_snapshot_piece_bytes(&snap, last) == LITRYN_OK);
-        CHECK(pieces_held(&snap) - held == 1);
-        for (size_t k = 0; k < snap.piece_count; ++k)
+        CHECK(litryn_live_snapshot_unit_bytes(
+                  &snap, pe[last].segment->entries[pe[last].entry].unit) == LITRYN_OK);
+        CHECK(units_held(&entries) - held == 1);
+        for (size_t k = 0; k < entries.length; ++k)
         {
-            CHECK(!snap.pieces[k].bytes ||
-                  !memcmp(whole + snap.pieces[k].at, snap.pieces[k].bytes, snap.pieces[k].length));
+            const unsigned char *bytes = litryn_section_entry_bytes(pe[k].segment, pe[k].entry);
+            CHECK(!bytes ||
+                  !memcmp(whole + pe[k].at, bytes, pe[k].segment->entries[pe[k].entry].length));
         }
+        litryn_vector_destroy(&entries);
         printf(
             "  %zu paragraphs, %zu pages: %zu units, read in order in %zu calls; one alone %zu\n",
             lengths[d], pages, released, calls, alone[d]);
@@ -1290,6 +1463,66 @@ static bool an_edit_collects_its_paragraphs(void)
     return true;
 }
 
+/* The snapshot units (kind 3) of a session's sections, each held so that its identity outlives
+ * them, to tell later which units an edit kept. */
+static bool snapshot_units_hold(litryn_editor_session *s, litryn_vector *out)
+{
+    litryn_live_snapshot snap;
+    CHECK(litryn_editor_session_snapshot(s, &snap) == LITRYN_OK);
+    CHECK(litryn_vector_init(out, litryn_allocator_system(), sizeof(litryn_section_unit *),
+                             _Alignof(litryn_section_unit *)) == LITRYN_OK);
+    for (size_t j = 0; j < snap.segment_count; ++j)
+    {
+        for (size_t k = 0; k < snap.segments[j]->count; ++k)
+        {
+            litryn_section_unit *u = snap.segments[j]->entries[k].unit;
+            if (u && snap.segments[j]->entries[k].kind == 3)
+            {
+                CHECK(litryn_vector_push(out, &u, sizeof(u)) == LITRYN_OK);
+                litryn_section_unit_hold(u);
+            }
+        }
+    }
+    return true;
+}
+
+static void snapshot_units_drop(litryn_vector *held)
+{
+    litryn_section_unit **u = held->data;
+    for (size_t k = 0; k < held->length; ++k)
+    {
+        litryn_section_unit_drop(u[k]);
+    }
+    litryn_vector_destroy(held);
+}
+
+/* Whether the snapshot unit at whole offset `at` of `length` bytes is one of `before`: kept from
+ * then rather than written again. */
+static bool unit_kept(const litryn_live_snapshot *snap, const litryn_vector *before, size_t at,
+                      size_t length)
+{
+    size_t from = 48;
+    const litryn_section_entry *found = NULL;
+    for (size_t j = 0; j < snap->segment_count && !found; ++j)
+    {
+        for (size_t k = 0; k < snap->segments[j]->count && !found; ++k)
+        {
+            const litryn_section_entry *e = &snap->segments[j]->entries[k];
+            found = from == at && e->length == length ? e : NULL;
+            from += e->length;
+        }
+    }
+    litryn_section_unit *const *u = before->data;
+    for (size_t k = 0; found && found->unit && k < before->length; ++k)
+    {
+        if (u[k] == found->unit)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* The units of `kind` in a whole sections output, in directory order: [start, end) pairs. */
 static bool kind_units(const litryn_vector *whole, unsigned kind, litryn_vector *out)
 {
@@ -1347,6 +1580,8 @@ static bool inserted_paragraph_keeps_other_context_units(void)
                                                       source, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
         CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
               t.report.phase == LITRYN_LIVE_READY);
+        litryn_vector before = {0};
+        CHECK(snapshot_units_hold(t.s, &before));
         CHECK(session_edit(&t, offset_of(t.s, "Paragraph 200 "), offset_of(t.s, "Paragraph 200 "),
                            "A paragraph \\emph{inserted}.\n\n"));
         litryn_live_snapshot snap;
@@ -1368,14 +1603,9 @@ static bool inserted_paragraph_keeps_other_context_units(void)
                 continue;
             }
             ++contexts;
-            bool piece = false;
-            for (size_t i = 0; i < snap.piece_count && !piece; ++i)
-            {
-                piece = snap.pieces[i].at <= start &&
-                        start + length <= snap.pieces[i].at + snap.pieces[i].length;
-            }
-            written += !piece;
+            written += !unit_kept(&snap, &before, start, length);
         }
+        snapshot_units_drop(&before);
         CHECK(contexts > 6 && written <= 2);
         /* A paragraph split: the editing targets and semantic lists follow the records' proof,
          * though every line after it moved, and every other paragraph's are taken (under verify,
@@ -1395,10 +1625,10 @@ static bool inserted_paragraph_keeps_other_context_units(void)
 }
 
 /* Of the snapshot units (kind 3) of the last publication starting with `head` and then a byte of
- * `next` (any, when NULL): how many there are, and how many were written rather than referred
- * to (a piece of the output). */
-static bool written_units(litryn_editor_session *s, const char *head, const char *next,
-                          size_t *count, size_t *written)
+ * `next` (any, when NULL): how many there are, and how many were written rather than kept from
+ * `before` (snapshot_units_hold). */
+static bool written_units(litryn_editor_session *s, const litryn_vector *before, const char *head,
+                          const char *next, size_t *count, size_t *written)
 {
     litryn_live_snapshot snap;
     litryn_vector now = {0};
@@ -1417,13 +1647,7 @@ static bool written_units(litryn_editor_session *s, const char *head, const char
             continue;
         }
         ++*count;
-        bool piece = false;
-        for (size_t i = 0; i < snap.piece_count && !piece; ++i)
-        {
-            piece = snap.pieces[i].at <= u[2 * k] &&
-                    u[2 * k] + length <= snap.pieces[i].at + snap.pieces[i].length;
-        }
-        *written += !piece;
+        *written += !unit_kept(&snap, before, u[2 * k], length);
     }
     litryn_vector_destroy(&units);
     litryn_vector_destroy(&now);
@@ -1460,19 +1684,24 @@ static bool a_letter_writes_its_own_bindings_and_targets(void)
               t.report.phase == LITRYN_LIVE_READY);
         const size_t letter = offset_of(t.s, "Paragraph 200 ") + 10;
         CHECK(session_edit(&t, letter, letter, "x"));
+        litryn_vector before = {0};
+        CHECK(snapshot_units_hold(t.s, &before));
         CHECK(session_edit(&t, letter, letter, "y"));
         size_t bindings = 0;
         size_t targets = 0;
         size_t written[2] = {0};
         /* A bindings unit's first source base is a quoted number; a target's start is not. */
-        CHECK(written_units(t.s, "[[\"", NULL, &bindings, &written[0]));
-        CHECK(written_units(t.s, "[[", "-0123456789", &targets, &written[1]));
+        CHECK(written_units(t.s, &before, "[[\"", NULL, &bindings, &written[0]));
+        CHECK(written_units(t.s, &before, "[[", "-0123456789", &targets, &written[1]));
         CHECK(bindings > 6 && targets > 6 && written[0] <= 2 && written[1] <= 1);
+        snapshot_units_drop(&before);
+        CHECK(snapshot_units_hold(t.s, &before));
         const size_t at = offset_of(t.s, "Paragraph 300 ");
         CHECK(session_edit(&t, at, at, "A paragraph inserted.\n\n"));
-        CHECK(written_units(t.s, "[[\"", NULL, &bindings, &written[0]));
-        CHECK(written_units(t.s, "[[", "-0123456789", &targets, &written[1]));
+        CHECK(written_units(t.s, &before, "[[\"", NULL, &bindings, &written[0]));
+        CHECK(written_units(t.s, &before, "[[", "-0123456789", &targets, &written[1]));
         CHECK(written[0] <= 3 && written[1] <= 2);
+        snapshot_units_drop(&before);
         session_close(&t);
         CHECK(!t.memory.live_count && !t.memory.metadata_error);
     }
@@ -1538,10 +1767,10 @@ static bool a_letter_writes_its_own_bindings_and_targets(void)
 }
 
 /* A paragraph inserted moves every later line: each page's paint is cut at its lines (kind 5),
- * and a moved line's unit, and the rest after it, are stated as the last publication's units
- * holding those very bytes, so only what changed travels. Checked here against the last
- * publication's own bytes, independently of the producer's proof. The display carries the moved
- * lines, referencing their records unbuilt. */
+ * and a moved line's unit, and the rest after it, are sent as the host's units holding those very
+ * bytes, so only what changed travels. The transport verifies every reference against the
+ * sections it sent before. The display carries the moved lines, referencing their records
+ * unbuilt. */
 static bool moved_lines_keep_their_paint_units(void)
 {
     session t = {0};
@@ -1567,64 +1796,39 @@ static bool moved_lines_keep_their_paint_units(void)
                                                   source, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
     CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
           t.report.phase == LITRYN_LIVE_READY);
-    litryn_live_snapshot snap;
-    litryn_vector was = {0};
-    CHECK(litryn_editor_session_snapshot(t.s, &snap) == LITRYN_OK && snapshot_whole(&snap, &was));
-    const litryn_u64 generation = snap.sections_generation;
+    litryn_editor_section_transport transport;
+    CHECK(litryn_editor_section_transport_init(&transport, litryn_allocator_system()) == LITRYN_OK);
+    transport.verify = true;
+    litryn_vector host = {0};
+    CHECK(sections_sent(t.s, &t.report, &transport, &host));
     CHECK(session_edit(&t, offset_of(t.s, "Paragraph 3 "), offset_of(t.s, "Paragraph 3 "),
                        "A paragraph inserted.\n\n"));
+    CHECK(sections_sent(t.s, &t.report, &transport, &host));
+    litryn_live_snapshot snap;
     litryn_vector now = {0};
     CHECK(litryn_editor_session_snapshot(t.s, &snap) == LITRYN_OK && snapshot_whole(&snap, &now));
-    CHECK(snap.reuse_base == generation && snap.unit_reuse);
-    size_t moved = 0;
+    size_t paint[2] = {0, 0}; /* Bytes of kind 1 and of kind 5. */
     size_t lines = 0;
-    size_t sent[2] = {0, 0}; /* Bytes of kind 1 and of kind 5 not referred to. */
-    size_t paint[2] = {0, 0};
     for (unsigned kind = 1; kind <= 5; kind += 4)
     {
-        litryn_vector old_units = {0};
-        litryn_vector new_units = {0};
-        CHECK(kind_units(&was, kind, &old_units) && kind_units(&now, kind, &new_units));
-        const size_t *o = old_units.data;
-        const size_t *u = new_units.data;
-        /* Each unit's ordinal among its kind, then its entry's place in the directory. */
-        size_t ordinal = 0;
-        const unsigned char *b = now.data;
-        size_t directory = 0;
-        for (size_t j = 0; j < 8; ++j)
+        litryn_vector units = {0};
+        CHECK(kind_units(&now, kind, &units));
+        const size_t *u = units.data;
+        for (size_t k = 0; k < units.length / 2; ++k)
         {
-            directory = directory * 256 + b[40 + j];
-        }
-        CHECK(snap.unit_reuse_count == directory / 16);
-        for (size_t i = 0; i < snap.unit_reuse_count; ++i)
-        {
-            if (b[now.length - directory + 16 * i + 7] != kind)
-            {
-                continue;
-            }
-            const size_t k = ordinal++;
-            const size_t length = u[2 * k + 1] - u[2 * k];
-            const size_t from = snap.unit_reuse[i];
+            paint[kind == 5] += u[2 * k + 1] - u[2 * k];
             lines += kind == 5;
-            paint[kind == 5] += length;
-            if (!from)
-            {
-                sent[kind == 5] += length;
-                continue;
-            }
-            CHECK(from <= old_units.length / 2);
-            CHECK(o[2 * from - 1] - o[2 * from - 2] == length &&
-                  !memcmp((const unsigned char *)was.data + o[2 * from - 2],
-                          (const unsigned char *)now.data + u[2 * k], length));
-            moved += kind == 5 && from != k + 1;
         }
-        litryn_vector_destroy(&old_units);
-        litryn_vector_destroy(&new_units);
+        litryn_vector_destroy(&units);
     }
-    /* Most lines moved, each its last unit: of their text only the new paragraph's is sent, and
-     * besides it the moved pages' leads, which hold their lines' headers (their new places). */
-    CHECK(lines > 60 && moved * 2 > lines);
-    CHECK(sent[1] * 10 < paint[1] && (sent[0] + sent[1]) * 4 < paint[0] + paint[1]);
+    /* Most lines moved, each the unit holding its bytes before: of their text only the new
+     * paragraph's is sent, and besides it the moved pages' leads, which hold their lines'
+     * headers (their new places). */
+    const size_t *sent = transport.literal_bytes;
+    CHECK(lines > 60 && transport.literal_units[5] * 10 < lines);
+    CHECK(sent[5] * 10 < paint[1] && (sent[1] + sent[5]) * 4 < paint[0] + paint[1]);
+    litryn_editor_section_transport_destroy(&transport);
+    litryn_vector_destroy(&host);
     /* Pages, matched pages, pages whose records were taken, lines taken from the last display,
      * those whose editing cells were, and those carried. */
     size_t pages[6] = {0};
@@ -1639,7 +1843,6 @@ static bool moved_lines_keep_their_paint_units(void)
           iv.checked_regions * 4 < iv.region_count);
     CHECK(snap.interaction && litryn_native_edit_get(snap.interaction, &ev) == LITRYN_OK &&
           ev.checked_cells * 4 < ev.count);
-    litryn_vector_destroy(&was);
     litryn_vector_destroy(&now);
     session_close(&t);
     puts("PASS a paragraph inserted keeps every moved line's paint unit");
@@ -2129,6 +2332,124 @@ static bool allocation_failures(void)
     session_close(&t);
     CHECK(!t.memory.live_count && !t.memory.metadata_error);
     printf("PASS warm publication: %zu allocation failures leave no leak and a retry succeeds\n",
+           sites);
+    return true;
+}
+
+/* A verifying session over a text of `paragraphs` plain paragraphs and, among them, a heading, a
+ * note, a styled block and a page written in a paragraph. */
+static bool text_chunks_open(session *t, size_t paragraphs)
+{
+    size_t n = (size_t)snprintf(source, CAP,
+                                "\\style(b,leading:15pt)\n\\paginate(s,margin:0.75in){"
+                                "\\heading{A heading}\n\n");
+    for (size_t p = 0; p < paragraphs; ++p)
+    {
+        n += (size_t)snprintf(source + n, CAP - n, "Paragraph %03zu has a few words.\n\n", p);
+        if (p == 2)
+            n += (size_t)snprintf(source + n, CAP - n, "A note\\footnote{Its body.} here.\n\n");
+        if (p == 4)
+            n += (size_t)snprintf(source + n, CAP - n, "\\block(b){Styled words.}\n\n");
+        if (p == 6)
+            n += (size_t)snprintf(source + n, CAP - n,
+                                  "Text \\page(p,width:2in,height:2in) inline.\n\n");
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "End.}\n");
+    *t = (session){0};
+    t->native = session_native;
+    t->native.reuse_plans = true;
+    t->native.publication_reuse = LITRYN_PUBLICATION_REUSE_VERIFY;
+    t->native.retention_allocator = litryn_allocator_system();
+    t->policy = session_policy();
+    t->policy.native = &t->native;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t->memory), 8, &t->policy,
+                                                  source, n, NULL, 0, NULL, &t->s) == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(t->s, &t->report) == LITRYN_OK &&
+          t->report.phase == LITRYN_LIVE_READY && t->report.status == LITRYN_OK);
+    return true;
+}
+
+#define MADE(count) \
+    do \
+    { \
+        if (t.report.text_items_made != (count)) \
+            fprintf(stderr, "text items made: %zu, not %d\n", t.report.text_items_made, count); \
+        CHECK(t.report.text_items_made == (count)); \
+    } while (0)
+
+/* The graph's text chunks follow the edit: a letter makes its own item's chunk again, Enter two,
+ * a join one, at 40 and 400 paragraphs alike, beside a heading, a note, a style's use and a page
+ * written in text, and adding or removing such a call; the verifying session makes every chunk
+ * again and compares. Then every allocation of the publication after a letter fails in turn,
+ * leaving no leak, and a retry is cold-equal. */
+static bool graph_text_chunks_follow_edits(void)
+{
+    static const size_t lengths[] = {40, 400};
+    for (size_t l = 0; l < 2; ++l)
+    {
+        session t;
+        CHECK(text_chunks_open(&t, lengths[l]));
+        size_t at = offset_of(t.s, "Paragraph 020") + 9;
+        CHECK(session_edit(&t, at, at, "x"));
+        MADE(1);
+        CHECK(session_edit(&t, at, at, "\n\n"));
+        MADE(2);
+        CHECK(session_edit(&t, at, at + 2, ""));
+        MADE(1);
+        at = offset_of(t.s, "A note") + 1;
+        CHECK(session_edit(&t, at, at, "y"));
+        MADE(1);
+        at = offset_of(t.s, "Styled") + 1;
+        CHECK(session_edit(&t, at, at, "z"));
+        MADE(1);
+        at = offset_of(t.s, "Paragraph 010");
+        CHECK(session_edit(&t, at, at, "\\heading{Another}\n\n"));
+        MADE(2);
+        at = offset_of(t.s, "Paragraph 030") + 9;
+        static const char page[] = " \\page(q,width:2in,height:2in)";
+        CHECK(session_edit(&t, at, at, page));
+        MADE(1);
+        CHECK(session_edit(&t, at, at + sizeof(page) - 1, ""));
+        MADE(1);
+        session_close(&t);
+        CHECK(!t.memory.live_count && !t.memory.metadata_error);
+    }
+    session t;
+    CHECK(text_chunks_open(&t, 12));
+    const size_t at = offset_of(t.s, "Paragraph 008") + 9;
+    const litryn_editor_source_change change = {at, at, "x", 1};
+    litryn_editor_command command = {.sequence = ++t.sequence,
+                                     .revision = t.report.revision,
+                                     .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                     .changes = &change,
+                                     .count = 1};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(t.s, &command, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK);
+    size_t sites = 0;
+    for (;; ++sites)
+    {
+        t.memory.fail_on_attempt = t.memory.attempts + 1 + sites;
+        const size_t started = t.memory.attempts;
+        litryn_live_report report;
+        const litryn_result r = litryn_editor_session_prepare(t.s, &report);
+        const bool reached = t.memory.attempts >= started + 1 + sites;
+        t.memory.fail_on_attempt = 0;
+        CHECK(!t.memory.metadata_error);
+        if (!reached)
+        {
+            CHECK(r == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+            break;
+        }
+        CHECK(sites < 400000);
+    }
+    CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+          t.report.phase == LITRYN_LIVE_READY && t.report.status == LITRYN_OK);
+    CHECK(equals_cold(t.s, &t.report));
+    session_close(&t);
+    CHECK(!t.memory.live_count && !t.memory.metadata_error);
+    printf("PASS the graph's text chunks follow the edit at 40 and 400 paragraphs, verified; %zu "
+           "allocation failures leave no leak\n",
            sites);
     return true;
 }
@@ -5777,20 +6098,30 @@ static bool margin_moves_body(void)
     const char *const titles[] = {"Draft", "A longer title", "Go"};
     for (size_t i = 1; i < 3; ++i)
     {
+        litryn_vector before = {0};
+        CHECK(snapshot_units_hold(t[0].s, &before));
         CHECK(edit_all(t, 3, titles[i - 1], titles[i], "shifted body"));
         litryn_live_snapshot snap;
         CHECK(litryn_editor_session_snapshot(t[0].s, &snap) == LITRYN_OK);
         size_t chunks = 0;
         static const char head[] = "{\"t\":";
-        for (size_t j = 0; j < snap.piece_count; ++j)
+        litryn_section_unit *const *kept = before.data;
+        for (size_t j = 0; j < snap.segment_count; ++j)
         {
-            const litryn_live_piece *piece = &snap.pieces[j];
-            if (piece->bytes && piece->length >= sizeof(head) - 1 &&
-                !memcmp(piece->bytes, head, sizeof(head) - 1))
+            for (size_t k = 0; k < snap.segments[j]->count; ++k)
             {
-                ++chunks;
+                const litryn_section_entry *e = &snap.segments[j]->entries[k];
+                const unsigned char *bytes = litryn_section_entry_bytes(snap.segments[j], k);
+                bool was = false;
+                for (size_t q = 0; e->unit && q < before.length && !was; ++q)
+                {
+                    was = kept[q] == e->unit;
+                }
+                chunks += was && bytes && e->length >= sizeof(head) - 1 &&
+                          !memcmp(bytes, head, sizeof(head) - 1);
             }
         }
+        snapshot_units_drop(&before);
         CHECK(chunks >= 24);
     }
     /* The body and running head share a page. Mix repeated glyphs and faces,
@@ -5804,25 +6135,72 @@ static bool margin_moves_body(void)
     return true;
 }
 
-/* Units of kind `kind` in the last publication that it sends rather than refers to. */
-static size_t units_sent(litryn_editor_session *s, unsigned kind)
+/* Every allocation of the worker's sections transport may fail, the wire's or the list of
+ * segments it holds: the response then carries the sections whole, or the host is sent them whole
+ * next, and what the host resolves always equals the whole sections. A letter typed and taken
+ * back by turns, each response failing its next allocation, under verify. */
+static bool section_transport_allocation_failures(void)
 {
-    litryn_live_snapshot snap;
-    litryn_vector whole = {0};
-    CHECK(litryn_editor_session_snapshot(s, &snap) == LITRYN_OK && snapshot_whole(&snap, &whole));
-    const unsigned char *b = whole.data;
-    size_t directory = 0;
-    for (size_t j = 0; j < 8; ++j)
+    static char text[16 * 1024];
+    size_t n = (size_t)snprintf(text, sizeof(text), "\\paginate(s){");
+    for (int p = 0; p < 24; ++p)
     {
-        directory = directory * 256 + b[40 + j];
+        n += (size_t)snprintf(text + n, sizeof(text) - n,
+                              "Paragraph %d has enough words to wrap across several lines of "
+                              "the page, and then some more words.\n\n",
+                              p);
     }
-    size_t sent = 0;
-    for (size_t i = 0; i < snap.unit_reuse_count && i < directory / 16; ++i)
+    n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
+    CHECK(n < sizeof(text));
+    session t = {0};
+    t.native = session_native;
+    t.native.reuse_plans = t.native.update_sections = true;
+    t.native.publication_reuse = LITRYN_PUBLICATION_REUSE_ON;
+    t.native.retention_allocator = litryn_allocator_system();
+    t.native.glyph_runs = t.native.queries_elsewhere = true; /* The worker's. */
+    t.policy = session_policy();
+    t.policy.native = &t.native;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t.memory), 8, &t.policy,
+                                                  text, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+          t.report.phase == LITRYN_LIVE_READY);
+    test_allocator_state memory = {0};
+    litryn_editor_section_transport transport;
+    CHECK(litryn_editor_section_transport_init(&transport, test_allocator_make(&memory)) ==
+          LITRYN_OK);
+    transport.verify = true;
+    litryn_vector host = {0};
+    CHECK(sections_sent(t.s, &t.report, &transport, &host));
+    const size_t typed = offset_of(t.s, "Paragraph 12 ") + 12;
+    size_t sites = 0;
+    for (;; ++sites)
     {
-        sent += b[whole.length - directory + 16 * i + 7] == kind && !snap.unit_reuse[i];
+        CHECK(sites % 2 ? session_edit(&t, typed, typed + 1, "")
+                        : session_edit(&t, typed, typed, "z"));
+        memory.fail_on_attempt = memory.attempts + 1 + sites;
+        const size_t started = memory.attempts;
+        CHECK(sections_sent(t.s, &t.report, &transport, &host));
+        const bool reached = memory.attempts >= started + 1 + sites;
+        memory.fail_on_attempt = 0;
+        CHECK(!memory.metadata_error);
+        if (!reached)
+        {
+            break;
+        }
+        CHECK(sites < 10000);
     }
-    litryn_vector_destroy(&whole);
-    return sent;
+    /* The next response after the last failure refers to the host's sections. */
+    CHECK(session_edit(&t, typed, typed, "y"));
+    CHECK(sections_sent(t.s, &t.report, &transport, &host) && transport.held);
+    litryn_editor_section_transport_destroy(&transport);
+    litryn_vector_destroy(&host);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    session_close(&t);
+    CHECK(!t.memory.live_count && !t.memory.metadata_error);
+    printf("PASS each of %zu allocation failures of the sections transport leaves the host's "
+           "sections equal to the whole ones\n",
+           sites);
+    return true;
 }
 
 /* A letter leaves the snapshot's later paragraph chunks as they were written, with a note in them
@@ -5851,19 +6229,28 @@ static bool snapshot_chunks_keep_their_bytes(void)
         CHECK(n < sizeof(text));
         session t[3];
         CHECK(open_three(t, text, n, true));
+        litryn_editor_section_transport transport;
+        CHECK(litryn_editor_section_transport_init(&transport, litryn_allocator_system()) ==
+              LITRYN_OK);
+        transport.verify = true;
+        litryn_vector host = {0};
+        CHECK(sections_sent(t[0].s, &t[0].report, &transport, &host));
         static const char *const ends[] = {"\n\nParagraph 2 ", "\n\nParagraph 21 "};
         for (size_t e = 0; e < 2; ++e)
         {
             char to[32];
             (void)snprintf(to, sizeof(to), "z%s", ends[e]);
             CHECK(edit_all(t, 3, ends[e], to, notes ? "a letter, notes" : "a letter"));
-            const size_t sent = units_sent(t[0].s, 3);
+            CHECK(sections_sent(t[0].s, &t[0].report, &transport, &host));
+            const size_t sent = transport.literal_units[3];
             if (notes ? sent != plain[e] : sent > 8)
                 fprintf(stderr, "%s: a letter sent %zu snapshot units\n", notes ? "notes" : "text",
                         sent);
             CHECK(notes ? sent == plain[e] : sent <= 8);
             plain[e] = sent;
         }
+        litryn_editor_section_transport_destroy(&transport);
+        litryn_vector_destroy(&host);
         CHECK(close_three(t));
     }
     puts("PASS a letter leaves later snapshot chunks as written, with notes or not");
@@ -7548,6 +7935,60 @@ static bool first_and_last_paragraphs_take_their_edits(void)
     return true;
 }
 
+/* Whether the last publication's realization was the driver's, made from the last one, in each
+ * of `count` sessions. */
+static bool edit_realized_in(session *t, size_t count, const char *name)
+{
+    for (size_t i = 0; i < count; ++i)
+    {
+        size_t taken[19] = {0};
+        CHECK(reuse_tuple(t[i].s, "paragraphEdits", taken, 19) == 19);
+        if (taken[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION] != 1)
+            fprintf(stderr, "%s: session %zu: realization not taken\n", name, i);
+        CHECK(taken[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION] == 1);
+    }
+    return true;
+}
+
+/* Paragraphs whose layout inputs read their neighbours' (a list's markers their items', an item
+ * kept with the next) beside a letter, a split and a join: each edit takes every stage, the
+ * verifying session making every paragraph's layout inputs as well and finding the ones taken
+ * from the last capture the same. Three sessions (open_three) agree with each other and cold. */
+static bool layout_inputs_follow_neighbouring_edits(void)
+{
+    static const char text[] =
+        "\\style(for: \\item, keep-with-next: 1, space-after: 3pt)\n"
+        "\\paginate(s){Paragraph 0 has words enough to wrap across the line.\n\n"
+        "\\list{\\item{First item} \\item{Second item}}\n\n"
+        "Paragraph 1 has words.\n\n"
+        "\\list(kind: numbered){\\item{One} \\item{Two}}\n\n"
+        "Paragraph 2 has words.\n\nEnd.}\n";
+
+    static const struct
+    {
+        const char *from, *to, *name;
+        bool lines; /* Its lines keep their count, so every stage takes it. */
+    } edits[] = {
+        {"Paragraph 0 has", "Paragraph 0z has", "a letter before a list", true},
+        {"Second item", "Second itemz", "a letter in a list's last item", true},
+        {"Paragraph 1 has words.", "Paragraph 1\n\nhas words.", "a split between lists", false},
+        {"Paragraph 1\n\nhas words.", "Paragraph 1 has words.", "a join between lists", false},
+        {"Paragraph 2 has", "Paragraph 2z has", "a letter after a numbered list", true},
+    };
+
+    session t[3];
+    CHECK(open_three(t, text, sizeof(text) - 1, true));
+    for (size_t e = 0; e < sizeof(edits) / sizeof(*edits); ++e)
+    {
+        CHECK(edit_all(t, 3, edits[e].from, edits[e].to, edits[e].name));
+        CHECK(edits[e].lines ? every_stage_taken(t, 2, false, edits[e].name)
+                             : edit_realized_in(t, 2, edits[e].name));
+    }
+    CHECK(close_three(t));
+    puts("PASS layout inputs beside lists follow a letter, a split and a join, equal to verify's");
+    return true;
+}
+
 /* Text typed at the start of a paragraph of each kind, after text that is not all ASCII, stands
  * where the editor's UTF-16 position puts it, and the publication equals a cold open: a paragraph
  * of formatting commands, maths and prose scripts, an aside block's body, a heading block after a
@@ -8687,7 +9128,7 @@ int main(int argc, char **argv)
                     moved_lines_keep_their_paint_units() && notes_keep_their_lines() &&
                     letters_by_notes_take_the_realization() && declared_inputs_equal_cold() &&
                     margin_on_mixed_paper() && margin_story_order() && margin_moves_body() &&
-                    snapshot_chunks_keep_their_bytes() &&
+                    snapshot_chunks_keep_their_bytes() && section_transport_allocation_failures() &&
                     inserted_paragraph_keeps_other_context_units() &&
                     a_letter_writes_its_own_bindings_and_targets() &&
                     pending_pages_keep_their_paint() && pending_pages_copy_no_line() &&
@@ -8700,15 +9141,16 @@ int main(int argc, char **argv)
                     pages_taken_unsigned_are_signed_when_built() &&
                     plans_found_elsewhere_are_placed_without_their_search() &&
                     a_paragraph_over_two_pages_leaves_none_pending() && stops_refused_by_cause() &&
-                    allocation_failures() && elsewhere_pages() &&
-                    first_and_last_paragraphs_take_their_edits() &&
-                    text_typed_at_paragraph_starts() && pending_pages_keep_the_placement_proof() &&
-                    several_stories_pages() && paragraph_boxes_invalidate() &&
-                    box_width_follows_direction() && scripts_follow_edits() && long_page_labels() &&
-                    running_heads_follow_edits() && artwork_paint_inputs_follow_edits() &&
-                    use_inputs_follow_the_inspector() && uses_placed_from_the_page() &&
-                    lua_valued_options_follow_edits() && lua_text_stroke_follows_edits() &&
-                    named_lists_follow_edits() && running_heads_by_owner() && reference_shows() &&
+                    allocation_failures() && graph_text_chunks_follow_edits() &&
+                    elsewhere_pages() && first_and_last_paragraphs_take_their_edits() &&
+                    layout_inputs_follow_neighbouring_edits() && text_typed_at_paragraph_starts() &&
+                    pending_pages_keep_the_placement_proof() && several_stories_pages() &&
+                    paragraph_boxes_invalidate() && box_width_follows_direction() &&
+                    scripts_follow_edits() && long_page_labels() && running_heads_follow_edits() &&
+                    artwork_paint_inputs_follow_edits() && use_inputs_follow_the_inspector() &&
+                    uses_placed_from_the_page() && lua_valued_options_follow_edits() &&
+                    lua_text_stroke_follows_edits() && named_lists_follow_edits() &&
+                    running_heads_by_owner() && reference_shows() &&
                     hyphenation_rules_follow_edits() && page_references_settle() &&
                     first_pages_stand() && edges_read_the_edited_paragraphs() &&
                     page_references_across_stories() && region_tops_follow_edits() &&

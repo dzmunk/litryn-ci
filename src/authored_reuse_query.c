@@ -210,6 +210,29 @@ static litryn_result expand_reuse_origin(const litryn_authored_reuse_result *reu
     return LITRYN_OK;
 }
 
+/* The body sequence holding a REUSE_BODY_CHILDREN node's children (NULL: none). */
+static litryn_result body_children(const litryn_authored_reuse_result *reuse,
+                                   const reuse_view *view, const reuse_node *node,
+                                   const reuse_rope **out)
+{
+    *out = NULL;
+    if (!node->origins.count || node->origins.start >= view->page->origin_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_u32 group = page_origins(view->page)[node->origins.start].group;
+    const litryn_u64 key = pv_get(&reuse->locators, group);
+    reuse_rope_item root;
+    size_t prefix;
+    if (!key || pv_get(&reuse->parents, group) ||
+        litryn_reuse_sequence_find_key(reuse->root_children, key, &root, &prefix) != LITRYN_OK)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out = root.body;
+    return LITRYN_OK;
+}
+
 litryn_result litryn_authored_reuse_node(const litryn_authored_result *result,
                                          litryn_authored_handle handle,
                                          litryn_authored_node_info *out_info)
@@ -223,13 +246,19 @@ litryn_result litryn_authored_reuse_node(const litryn_authored_result *result,
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    (void)view;
+    const reuse_rope *body = NULL;
+    if (node->children.start == REUSE_BODY_CHILDREN &&
+        body_children(result->reuse, view, node, &body) != LITRYN_OK)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     out_info->kind = node->kind;
     out_info->flags = node->flags;
     out_info->child_count =
         ref == result->reuse->content_ref
             ? result->reuse->root_children == NULL ? 0 : result->reuse->root_children->item_count
-            : node->children.count;
+        : node->children.start == REUSE_BODY_CHILDREN ? body ? body->item_count : 0
+                                                      : node->children.count;
     out_info->entry_count = node->entries.count;
     out_info->reference_count = node->references.count;
     out_info->origin_count = node->origins.count;
@@ -251,11 +280,15 @@ litryn_result litryn_authored_reuse_child(const litryn_authored_result *result,
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if (owner_ref == result->reuse->content_ref)
+    const reuse_rope *body = NULL;
+    if (owner_ref == result->reuse->content_ref || node->children.start == REUSE_BODY_CHILDREN)
     {
         reuse_rope_item item;
-        if (litryn_reuse_sequence_get(result->reuse->root_children, index, &item, NULL) !=
-            LITRYN_OK)
+        if ((owner_ref != result->reuse->content_ref &&
+             body_children(result->reuse, view, node, &body) != LITRYN_OK) ||
+            litryn_reuse_sequence_get(
+                owner_ref == result->reuse->content_ref ? result->reuse->root_children : body,
+                index, &item, NULL) != LITRYN_OK)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -772,37 +805,52 @@ litryn_result litryn_authored_reuse_body_span(const litryn_authored_result *resu
                 return LITRYN_OK;
             }
             /* The body items from the last one starting at or before the change to the first
-             * ending at or after it: a change in the gap between two takes both. */
+             * ending at or after it: a change in the gap between two takes both. Item k's gap
+             * starts at the width before it, and it ends where item k + 1's gap starts. */
             const size_t base = item_start + item.body_start;
-            reuse_rope_cursor inner;
+            const size_t width = item.body->source_width;
+            if (start < base || end - base > width)
+            {
+                return LITRYN_OK;
+            }
+            size_t first = litryn_reuse_sequence_count_starting(item.body, start - base, false);
+            const size_t ending = litryn_reuse_sequence_count_starting(item.body, end - base, true);
             reuse_rope_item paragraph;
-            size_t position = base;
-            size_t k = 0;
-            size_t first = SIZE_MAX;
-            size_t last = SIZE_MAX;
             size_t first_start = 0;
             size_t last_end = 0;
-            status = litryn_reuse_sequence_cursor_init(item.body, &inner);
-            while (status == LITRYN_OK &&
-                   litryn_reuse_sequence_cursor_next(&inner, &paragraph) == LITRYN_OK)
+            status = first
+                         ? litryn_reuse_sequence_get(item.body, first - 1, &paragraph, &first_start)
+                         : LITRYN_OK;
+            if (status != LITRYN_OK || !first)
             {
-                const size_t p_start = position + paragraph.gap_before;
-                const size_t p_end = p_start + paragraph.extent;
-                if (p_start <= start)
-                {
-                    first = k;
-                    first_start = p_start;
-                }
-                if (p_end >= end && last == SIZE_MAX)
-                {
-                    last = k;
-                    last_end = p_end;
-                }
-                position = p_end;
-                ++k;
+                return status;
             }
-            if (status != LITRYN_OK || first == SIZE_MAX || last == SIZE_MAX || last < first ||
-                first_start > start || last_end < end)
+            --first;
+            first_start += base + paragraph.gap_before;
+            if (first_start > start)
+            {
+                /* The change lies in its gap: the item before it starts before the change. */
+                if (!first)
+                {
+                    return LITRYN_OK;
+                }
+                --first;
+                status = litryn_reuse_sequence_get(item.body, first, &paragraph, &first_start);
+                first_start += base + paragraph.gap_before;
+            }
+            /* The first item ending at or after `end`: the one before the first whose gap starts
+             * at or after it, else the last. */
+            const size_t last = ending ? ending - 1 : 0;
+            if (status == LITRYN_OK && last + 1 < item.body->item_count)
+            {
+                status = litryn_reuse_sequence_get(item.body, last + 1, &paragraph, &last_end);
+                last_end += base;
+            }
+            else
+            {
+                last_end = base + width;
+            }
+            if (status != LITRYN_OK || last < first || first_start > start || last_end < end)
             {
                 return status;
             }
@@ -969,7 +1017,21 @@ litryn_result litryn_reuse_query_collect_subtree(const litryn_authored_reuse_res
             reuse_ref name_ref = make_ref(view->page->id, local_name);
             status = litryn_vector_append(names, &name_ref, 1);
         }
-        for (size_t i = 0; status == LITRYN_OK && i < node->children.count; ++i)
+        const reuse_rope *body = NULL;
+        reuse_rope_cursor cursor;
+        reuse_rope_item item;
+        if (node->children.start == REUSE_BODY_CHILDREN)
+        {
+            status = body_children(reuse, view, node, &body);
+            status =
+                status == LITRYN_OK ? litryn_reuse_sequence_cursor_init(body, &cursor) : status;
+        }
+        while (status == LITRYN_OK && body &&
+               litryn_reuse_sequence_cursor_next(&cursor, &item) == LITRYN_OK)
+        {
+            status = litryn_vector_append(&stack, &item.child, 1);
+        }
+        for (size_t i = 0; status == LITRYN_OK && !body && i < node->children.count; ++i)
         {
             reuse_ref target = page_children(view->page)[node->children.start + i];
             status = litryn_vector_append(&stack, &target, 1);

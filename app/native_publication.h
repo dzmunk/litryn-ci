@@ -421,40 +421,40 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *, b
                                                   const litryn_authored_edit_post_selection *,
                                                   size_t page, litryn_native_report *,
                                                   litryn_serialization_profile *);
-/* The output's buffer: the whole output when it has no pieces (litryn_native_publication_pieces).
- */
+/* A complete output's buffer: the whole output when it has no pieces
+ * (litryn_native_publication_pieces). Sections have none (litryn_native_publication_sections). */
 litryn_result litryn_native_publication_html(const litryn_native_publication *,
                                              const unsigned char **, size_t *);
+/* Sections: their header (LITRYN_SECTIONS_HEADER bytes), the segments standing for the rest in
+ * order (litryn_section_segment), each stretch equal to one of the last sections publication's
+ * that very segment, and the whole length with the directory the segments' entries make.
+ * Borrowed while the output lives. */
+litryn_result litryn_native_publication_sections(const litryn_native_publication *,
+                                                 const unsigned char **header,
+                                                 litryn_section_segment *const **segments,
+                                                 size_t *count, size_t *length);
+/* Drops each segment a list of them holds and frees the list. */
+void litryn_native_publication_segments_release(litryn_vector *);
 /* Frees the serialized artifact once its one response has been written. Retention and the
  * section transport keep their own copies, and each preparation serializes afresh. */
-/* Sections only: per directory entry of the current sections, 1 + the ordinal of the previous
- * sections publication's unit of the same kind it equals byte for byte, else 0; generation counts
- * sections publications and base is the one this map refers to. Empty with no retention. */
-litryn_result litryn_native_publication_unit_reuse(const litryn_native_publication *,
-                                                   const size_t **map, size_t *count,
-                                                   litryn_u64 *base, litryn_u64 *generation);
 void litryn_native_publication_release_html(litryn_native_publication *);
 /* Lets the retained packet units' bytes go once the output is written: this publication's
  * records make each again exactly, so a session holds the packet once, as its inspection and
  * interaction. Only while the retention is this publication's; under verify each unit is first
  * made again and compared with its retained bytes, a difference refusing the next serialization. */
 void litryn_native_publication_release_units(litryn_native_publication *);
-/* Gives every released unit the output refers to its bytes again, made from this publication's
- * records a few pages at a time, and the pieces follow. Nothing to do when none is released. */
+/* Gives every released unit the sections refer to its bytes again, made from this publication's
+ * records a few pages at a time. Nothing to do when none is released. */
 litryn_result litryn_native_publication_restore_units(litryn_native_publication *);
-/* For a writer going through the output in order: gives piece `piece`, a packet unit without its
- * bytes, its bytes, after letting go those the last call made. They are made from this
+/* For a writer going through the sections in order: gives `unit`, a packet unit of theirs without
+ * its bytes, its bytes, after letting go those the last call made. They are made from this
  * publication's records with the rest of its page; where the last call ended at the page before,
- * with the pages after it too, so a whole output takes few calls. A unit may stand as several
- * pieces, on other pages too: any piece's bytes may change, the output's own pieces following.
- * A writer using references can lend one byte per piece for this call. Only pieces marked
- * nonzero need restoring. NULL with zero count requests the entire window. */
-litryn_result litryn_native_publication_piece_bytes(litryn_native_publication *, size_t piece,
-                                                    const unsigned char *wanted, size_t count);
-/* What the output refers to outside the html buffer, in logical order, and the output's whole
- * length: in sections, retained units; in a complete output, the svg, the packet (its base64)
- * and the writer's filled buffers, held with the output. No pieces means the buffer is the whole.
- */
+ * with the pages after it too, so a whole output takes few calls. */
+litryn_result litryn_native_publication_unit_bytes(litryn_native_publication *,
+                                                   const litryn_section_unit *unit);
+/* What a complete output refers to outside the html buffer, in logical order, and the output's
+ * whole length: the svg, the packet (its base64) and the writer's filled buffers, held with the
+ * output. No pieces means the buffer is the whole. */
 litryn_result litryn_native_publication_pieces(const litryn_native_publication *,
                                                const litryn_section_piece **, size_t *count,
                                                size_t *length);

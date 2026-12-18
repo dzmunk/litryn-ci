@@ -1,0 +1,515 @@
+/* The graph's text chunks (PUBLISHING "The graph's text chunks"): each root child's text as a
+ * driver sequence of its items, each chunk listing the nodes of its item the graph's walks read,
+ * so that a walk reads just the items holding something for it and an edit makes again just the
+ * items it replaced. */
+#include "chunk_driver.h"
+#include "litryn/vector.h"
+#include "publishing_internal.h"
+#include <stdlib.h>
+#include <string.h>
+
+/* A reading of a text stops this deep in it (LITRYN_SEMANTIC_MAX_DEPTH): an item reaching it is
+ * read, whatever it holds. */
+#define READ_DEPTH (LITRYN_SEMANTIC_MAX_DEPTH - 1u)
+
+/* A node waiting in a walk of an item, and how deep in the item it stands. */
+typedef struct pending_node
+{
+    litryn_authored_handle node;
+    unsigned depth;
+} pending_node;
+
+/* Item `item`'s chunk appended to `b`: its counts and, as further identities, the nodes in it a
+ * walk of every node reads, in the order the walk meets them. `stack` is scratch. */
+static litryn_result item_chunk(collector *c, litryn_authored_handle item, litryn_driver_build *b,
+                                litryn_vector *stack, litryn_vector *found)
+{
+    size_t count[LITRYN_DRIVER_SPACES] = {0};
+    stack->length = 0;
+    found->length = 0;
+    const pending_node first = {.node = item, .depth = 1};
+    TRY(litryn_vector_append(stack, &first, 1));
+    while (stack->length)
+    {
+        const pending_node at = ((const pending_node *)stack->data)[--stack->length];
+        litryn_authored_node_info n;
+        TRY(node(c, at.node, &n));
+        if (litryn_publish_graph_node(&n))
+        {
+            ++count[LITRYN_PUBLISH_TEXT_NODES];
+            /* Its own node is its identity: the count tells it is read. */
+            const litryn_u64 identity = (litryn_u64)at.node.index + 1;
+            if (!litryn_authored_handle_equal(at.node, item))
+            {
+                TRY(litryn_vector_append(found, &identity, 1));
+            }
+        }
+        const bool format = n.kind == LITRYN_AUTHORED_EMPHASIS ||
+                            n.kind == LITRYN_AUTHORED_STRONG || n.kind == LITRYN_AUTHORED_STRIKE ||
+                            n.kind == LITRYN_AUTHORED_UNDERLINE;
+        if (n.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION ||
+            (format && !n.child_count && !n.issue_count) || at.depth >= READ_DEPTH)
+        {
+            ++count[LITRYN_PUBLISH_TEXT_READ];
+        }
+        if (n.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+        {
+            const char *command = "";
+            bool simple = false;
+            TRY(litryn_publish_simple_name(c, at.node, &command, &simple));
+            count[LITRYN_PUBLISH_TEXT_PAGES] +=
+                simple && (!strcmp(command, "page") || !strcmp(command, "spread"));
+        }
+        for (size_t i = 0; i < n.child_count + n.entry_count; ++i)
+        {
+            pending_node next = {.depth = at.depth + 1};
+            if (i < n.child_count)
+            {
+                TRY(litryn_authored_result_child(c->authored, at.node, i, &next.node));
+            }
+            else
+            {
+                litryn_authored_entry e;
+                TRY(litryn_authored_result_entry(c->authored, at.node, i - n.child_count, &e));
+                next.node = e.target;
+            }
+            if (litryn_authored_handle_is_valid(next.node))
+            {
+                TRY(litryn_vector_append(stack, &next, 1));
+            }
+        }
+    }
+    TRY(litryn_driver_build_chunk(b, (litryn_u64)item.index + 1, count, NULL));
+    const litryn_u64 *ids = found->data;
+    for (size_t i = 0; i < found->length; ++i)
+    {
+        TRY(litryn_driver_build_identity(b, ids[i]));
+    }
+    return LITRYN_OK;
+}
+
+/* Scratch for making chunks. */
+typedef struct scratch
+{
+    litryn_vector stack, found;
+} scratch;
+
+static litryn_result scratch_init(scratch *s, litryn_allocator a)
+{
+    *s = (scratch){0};
+    TRY(litryn_vector_init(&s->stack, a, sizeof(pending_node), _Alignof(pending_node)));
+    return litryn_vector_init(&s->found, a, sizeof(litryn_u64), _Alignof(litryn_u64));
+}
+
+static void scratch_destroy(scratch *s)
+{
+    litryn_vector_destroy(&s->stack);
+    litryn_vector_destroy(&s->found);
+}
+
+/* Every item of `body` as a chunk, made from the nodes now. */
+static litryn_result whole(collector *c, litryn_authored_handle body, scratch *s,
+                           litryn_driver_sequence **out)
+{
+    litryn_authored_node_info n;
+    TRY(node(c, body, &n));
+    litryn_driver_build b;
+    TRY(litryn_driver_build_init(&b, c->model->allocator, 0, NULL));
+    litryn_result r = LITRYN_OK;
+    for (size_t i = 0; r == LITRYN_OK && i < n.child_count; ++i)
+    {
+        litryn_authored_handle item;
+        r = litryn_authored_result_child(c->authored, body, i, &item);
+        r = r == LITRYN_OK ? item_chunk(c, item, &b, &s->stack, &s->found) : r;
+    }
+    r = r == LITRYN_OK ? litryn_driver_build_commit(&b, out) : r;
+    litryn_driver_build_destroy(&b);
+    return r;
+}
+
+/* The driver's stage for one text: the last chunks [at, end) made again from the items now in
+ * their place. Items before the edited ones keep their places; those after it move by what the
+ * edit added. */
+typedef struct text_stage
+{
+    collector *c;
+    litryn_authored_handle body;
+    size_t items; /* The text's items now. */
+    bool edited;  /* The edit is in this text. */
+    size_t item, was, count;
+    scratch *s;
+} text_stage;
+
+static litryn_result text_read(void *user, litryn_u64 name, const unsigned char **value,
+                               size_t *length, bool *known)
+{
+    (void)user;
+    (void)name;
+    *value = NULL;
+    *length = 0;
+    *known = false; /* A text chunk reads no name. */
+    return LITRYN_OK;
+}
+
+static litryn_result text_make(void *user, litryn_driver_build *build, size_t at, size_t *end,
+                               unsigned why, const void *prefix, const size_t *bases, bool *made)
+{
+    (void)why;
+    (void)prefix;
+    (void)bases;
+    const text_stage *t = user;
+    *made = false;
+    size_t first = at, last = *end;
+    if (t->edited)
+    {
+        const size_t edit_end = t->item + t->was;
+        /* A run reaching into the edited items holds them all, as the change names each. */
+        if (at < edit_end && last > t->item && (at > t->item || last < edit_end))
+        {
+            return LITRYN_OK;
+        }
+        first = at >= edit_end ? at - t->was + t->count : at;
+        last = last > t->item ? last - t->was + t->count : last;
+    }
+    if (last > t->items || first > last)
+    {
+        return LITRYN_OK;
+    }
+    for (size_t i = first; i < last; ++i)
+    {
+        litryn_authored_handle item;
+        TRY(litryn_authored_result_child(t->c->authored, t->body, i, &item));
+        TRY(item_chunk(t->c, item, build, &t->s->stack, &t->s->found));
+    }
+    *made = true;
+    return LITRYN_OK;
+}
+
+/* `last`, made from the text as the edits found it, walked to the text now: NULL in *out where the
+ * driver cannot (the text then made whole). The change names the replaced items' chunks, by their
+ * identities, and every node that may have moved. */
+static litryn_result derived(collector *c, size_t root_child, litryn_authored_handle body,
+                             const litryn_driver_sequence *last, scratch *s,
+                             litryn_driver_sequence **out, size_t *made)
+{
+    *out = NULL;
+    const litryn_publishing_derivation *d = c->derive;
+    litryn_authored_node_info n;
+    TRY(node(c, body, &n));
+    const bool edited = d->edited && d->root_child == root_child;
+    const size_t had = litryn_driver_sequence_count(last);
+    size_t item = d->item, was = d->was, count = d->count;
+    if (edited ? item > had || was > had - item || had - was > SIZE_MAX - count ||
+                     had - was + count != n.child_count
+               : had != n.child_count)
+    {
+        return LITRYN_OK;
+    }
+    /* Items added between two: the one after them, or before them at the end, made again too. */
+    if (edited && !was && !had)
+    {
+        return LITRYN_OK;
+    }
+    if (edited && !was)
+    {
+        item -= item == had;
+        was = 1;
+        ++count;
+    }
+    litryn_vector named;
+    TRY(litryn_vector_init(&named, c->model->allocator, sizeof(litryn_u64), _Alignof(litryn_u64)));
+    litryn_result r = LITRYN_OK;
+    for (size_t i = item; edited && r == LITRYN_OK && i < item + was; ++i)
+    {
+        litryn_driver_chunk chunk;
+        r = litryn_driver_sequence_chunk(last, i, &chunk);
+        r = r == LITRYN_OK ? litryn_vector_append(&named, &chunk.identity, 1) : r;
+    }
+    for (size_t h = d->moved_from; r == LITRYN_OK && h < d->moved_to; ++h)
+    {
+        const litryn_u64 identity = (litryn_u64)h + 1;
+        r = litryn_vector_append(&named, &identity, 1);
+    }
+    text_stage stage = {.c = c,
+                        .body = body,
+                        .items = n.child_count,
+                        .edited = edited,
+                        .item = item,
+                        .was = was,
+                        .count = count,
+                        .s = s};
+    const litryn_driver_stage driver = {.user = &stage, .read = text_read, .make = text_make};
+    const litryn_driver_change change = {.identities = named.data, .count = named.length};
+    litryn_driver_report report = {0};
+    litryn_driver_sequence *walked = NULL;
+    r = r == LITRYN_OK
+            ? litryn_driver_walk(c->model->allocator, last, &change, &driver, &report, &walked)
+            : r;
+    litryn_vector_destroy(&named);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    if (walked && litryn_driver_sequence_count(walked) != n.child_count)
+    {
+        litryn_driver_sequence_drop(walked);
+        walked = NULL;
+    }
+    *out = walked;
+    *made = report.made;
+    return LITRYN_OK;
+}
+
+/* Root child `child`'s text: its Content argument, null for none. */
+static litryn_result text_of(collector *c, litryn_authored_handle child,
+                             litryn_authored_handle *out)
+{
+    *out = litryn_authored_handle_null();
+    litryn_authored_node_info n;
+    TRY(node(c, child, &n));
+    if (n.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+    {
+        return LITRYN_OK;
+    }
+    for (size_t i = 0; i < n.entry_count; ++i)
+    {
+        litryn_authored_entry e;
+        TRY(litryn_authored_result_entry(c->authored, child, i, &e));
+        if (e.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT)
+        {
+            *out = e.target;
+        }
+    }
+    return LITRYN_OK;
+}
+
+void litryn_publish_text_chunks_destroy(litryn_vector *chunks)
+{
+    const litryn_publishing_text_chunks *t = chunks->data;
+    for (size_t i = 0; i < chunks->length; ++i)
+    {
+        litryn_driver_sequence_drop(t[i].items);
+    }
+    litryn_vector_destroy(chunks);
+}
+
+const litryn_publishing_text_chunks *litryn_publish_text_chunks_of(const collector *c,
+                                                                   litryn_authored_handle body)
+{
+    const litryn_publishing_text_chunks *t = c->model->text_chunks.data;
+    for (size_t i = 0; litryn_authored_handle_is_valid(body) && i < c->model->text_chunks.length;
+         ++i)
+    {
+        if (litryn_authored_handle_equal(t[i].body, body))
+        {
+            return t + i;
+        }
+    }
+    return NULL;
+}
+
+litryn_result litryn_publish_text_next(const litryn_publishing_text_chunks *t, size_t space,
+                                       size_t *at, bool *found)
+{
+    *found = false;
+    const size_t count = litryn_driver_sequence_count(t->items);
+    const size_t from = *at == SIZE_MAX ? 0 : *at + 1;
+    if (from >= count)
+    {
+        return LITRYN_OK;
+    }
+    size_t unit = 0;
+    if (from)
+    {
+        litryn_driver_chunk before;
+        TRY(litryn_driver_sequence_chunk(t->items, from - 1, &before));
+        unit = before.base[space] + before.count[space];
+    }
+    const size_t next = litryn_driver_sequence_find(t->items, space, unit);
+    if (next < count)
+    {
+        *at = next;
+        *found = true;
+    }
+    return LITRYN_OK;
+}
+
+static int by_handle(const void *a, const void *b)
+{
+    const litryn_u32 x = ((const litryn_authored_handle *)a)->index;
+    const litryn_u32 y = ((const litryn_authored_handle *)b)->index;
+    return (x > y) - (x < y);
+}
+
+/* Appends to c->graph_nodes the nodes a walk of every node reads outside the texts' items: the
+ * whole tree from its root, but for the items of each text that has chunks. */
+static litryn_result outside_nodes(collector *c, scratch *s)
+{
+    s->stack.length = 0;
+    const pending_node root = {.node = litryn_authored_result_root(c->authored)};
+    TRY(litryn_vector_append(&s->stack, &root, 1));
+    while (s->stack.length)
+    {
+        const pending_node at = ((const pending_node *)s->stack.data)[--s->stack.length];
+        litryn_authored_node_info n;
+        TRY(node(c, at.node, &n));
+        if (litryn_publish_graph_node(&n))
+        {
+            TRY(litryn_vector_append(&c->graph_nodes, &at.node, 1));
+        }
+        const bool text = litryn_publish_text_chunks_of(c, at.node) != NULL;
+        for (size_t i = text ? n.child_count : 0; i < n.child_count + n.entry_count; ++i)
+        {
+            pending_node next = {0};
+            if (i < n.child_count)
+            {
+                TRY(litryn_authored_result_child(c->authored, at.node, i, &next.node));
+            }
+            else
+            {
+                litryn_authored_entry e;
+                TRY(litryn_authored_result_entry(c->authored, at.node, i - n.child_count, &e));
+                next.node = e.target;
+            }
+            if (litryn_authored_handle_is_valid(next.node))
+            {
+                TRY(litryn_vector_append(&s->stack, &next, 1));
+            }
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* c->graph_nodes: the nodes outside the items, and those each item's chunk lists, ascending. */
+static litryn_result list_nodes(collector *c, scratch *s)
+{
+    c->graph_nodes.length = 0;
+    TRY(outside_nodes(c, s));
+    const litryn_publishing_text_chunks *t = c->model->text_chunks.data;
+    for (size_t k = 0; k < c->model->text_chunks.length; ++k)
+    {
+        bool found = false;
+        for (size_t at = SIZE_MAX;;)
+        {
+            TRY(litryn_publish_text_next(t + k, LITRYN_PUBLISH_TEXT_NODES, &at, &found));
+            if (!found)
+            {
+                break;
+            }
+            litryn_driver_chunk chunk;
+            TRY(litryn_driver_sequence_chunk(t[k].items, at, &chunk));
+            const size_t further = chunk.identity_count - 1;
+            if (chunk.count[LITRYN_PUBLISH_TEXT_NODES] > further)
+            {
+                const litryn_authored_handle own = {(litryn_u32)(chunk.identity - 1)};
+                TRY(litryn_vector_append(&c->graph_nodes, &own, 1));
+            }
+            for (size_t i = 0; i < further; ++i)
+            {
+                const litryn_authored_handle h = {(litryn_u32)(chunk.identities[i] - 1)};
+                TRY(litryn_vector_append(&c->graph_nodes, &h, 1));
+            }
+        }
+    }
+    if (c->graph_nodes.length > 1)
+    {
+        qsort(c->graph_nodes.data, c->graph_nodes.length, sizeof(litryn_authored_handle),
+              by_handle);
+    }
+    return LITRYN_OK;
+}
+
+/* The oracle: every chunk made whole equals the derived one, and the listed nodes are every node
+ * a walk of every node reads. */
+static litryn_result verify(collector *c, scratch *s)
+{
+    const litryn_publishing_text_chunks *t = c->model->text_chunks.data;
+    for (size_t k = 0; k < c->model->text_chunks.length; ++k)
+    {
+        litryn_driver_sequence *made = NULL;
+        TRY(whole(c, t[k].body, s, &made));
+        const bool same = litryn_driver_sequence_equal(made, t[k].items);
+        litryn_driver_sequence_drop(made);
+        if (!same)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    if (!c->nodes_listed)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_authored_handle *listed = c->graph_nodes.data;
+    size_t at = 0;
+    const size_t count = litryn_authored_result_node_count(c->authored);
+    for (size_t i = 0; i < count; ++i)
+    {
+        litryn_authored_node_info n;
+        TRY(litryn_authored_result_node(c->authored, (litryn_authored_handle){(litryn_u32)i}, &n));
+        if (!litryn_publish_graph_node(&n))
+        {
+            continue;
+        }
+        if (at >= c->graph_nodes.length || listed[at].index != i)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        ++at;
+    }
+    return at == c->graph_nodes.length ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+litryn_result litryn_publish_text_chunks(collector *c)
+{
+    litryn_publishing *m = c->model;
+    litryn_authored_handle root;
+    TRY(litryn_authored_result_root_content(c->authored, &root));
+    litryn_authored_node_info info;
+    TRY(node(c, root, &info));
+    scratch s;
+    litryn_result r = scratch_init(&s, m->allocator);
+    for (size_t i = 0; r == LITRYN_OK && i < info.child_count; ++i)
+    {
+        litryn_authored_handle child, body;
+        r = litryn_authored_result_child(c->authored, root, i, &child);
+        r = r == LITRYN_OK ? text_of(c, child, &body) : r;
+        if (r != LITRYN_OK || !litryn_authored_handle_is_valid(body))
+        {
+            continue;
+        }
+        litryn_publishing_text_chunks t = {.root_child = i, .body = body};
+        const litryn_publishing_derivation *d = c->derive;
+        for (size_t k = 0; d && k < d->last_count && !t.items && r == LITRYN_OK; ++k)
+        {
+            if (d->last[k].root_child == i && d->last[k].items)
+            {
+                r = derived(c, i, body, d->last[k].items, &s, &t.items, &t.made);
+            }
+        }
+        if (r == LITRYN_OK && !t.items)
+        {
+            r = whole(c, body, &s, &t.items);
+            t.made = litryn_driver_sequence_count(t.items);
+        }
+        if (r == LITRYN_OK)
+        {
+            r = litryn_vector_append(&m->text_chunks, &t, 1);
+            if (r != LITRYN_OK)
+            {
+                litryn_driver_sequence_drop(t.items);
+            }
+        }
+    }
+    c->nodes_listed = false;
+    if (r == LITRYN_OK && !c->left_out)
+    {
+        r = list_nodes(c, &s);
+        c->nodes_listed = r == LITRYN_OK;
+    }
+    if (r == LITRYN_OK && c->derive && c->derive->verify)
+    {
+        r = verify(c, &s);
+    }
+    scratch_destroy(&s);
+    return r;
+}
