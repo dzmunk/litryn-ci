@@ -804,8 +804,55 @@ DISPLAY_CONSUMERS = {
 }
 
 
+def alignment_check() -> None:
+    """Ask allocators only for alignments every target admits.
+
+    An allocator admits no alignment past max_align_t's, which is 8 on wasm32 and Apple arm64
+    and 16 with glibc, so a literal alignment above 8 passes on Linux and is refused there. An
+    alignment is the _Alignof of what is stored, or max_align_t's for any object: never a number
+    above 8, written in a call or in a macro the call names.
+    """
+    calls = {"litryn_allocate": 2, "litryn_deallocate": 3, "litryn_vector_init": 3}
+    literal = re.compile(r"\(?\s*(\d+)\s*[uU]?\s*\)?$")
+    problems = []
+    for path in sorted(
+        [*ROOT.glob("src/*.[ch]"), *ROOT.glob("app/*.[ch]"), *ROOT.glob("tests/*.[ch]")]
+    ):
+        text = path.read_text(errors="replace")
+        macros = {}
+        for m in re.finditer(r"^#define\s+(\w+)\s+(.+)$", text, re.M):
+            v = literal.match(m.group(2).strip())
+            if v:
+                macros[m.group(1)] = int(v.group(1))
+        for name, index in calls.items():
+            for m in re.finditer(r"\b" + name + r"\s*\(", text):
+                depth, arg, args, i = 1, "", [], m.end()
+                while i < len(text) and depth:
+                    c = text[i]
+                    depth += c in "([{"
+                    depth -= c in ")]}"
+                    if depth == 1 and c == ",":
+                        args.append(arg)
+                        arg = ""
+                    elif depth:
+                        arg += c
+                    i += 1
+                args.append(arg)
+                if len(args) <= index:
+                    continue
+                a = args[index].strip()
+                v = literal.match(a)
+                value = int(v.group(1)) if v else macros.get(a)
+                if value is not None and value > 8:
+                    line = text.count("\n", 0, m.start()) + 1
+                    problems.append(f"{path.relative_to(ROOT)}:{line}: alignment {a} above 8")
+    if problems:
+        raise SystemExit("\n".join(problems))
+
+
 def module_check() -> None:
     """Keep include dependencies acyclic and the narrow read interfaces narrow."""
+    alignment_check()
     # Test fixtures, and the release's default family and maths face beside its catalogue.
     release_faces = [ROOT / "dependencies/fonts/tinos", ROOT / "dependencies/fonts/stix-two-math"]
     for fonts in [*(ROOT / "tests/fonts").iterdir(), *release_faces]:

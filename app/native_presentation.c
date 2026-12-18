@@ -17,6 +17,7 @@
 #include "page_geometry.h"
 #include "text_svg.h"
 #include "typesetting_harfbuzz.h"
+#include <stddef.h>
 #include <string.h>
 
 #define TRY(x) \
@@ -2564,13 +2565,23 @@ static const size_t column_sizes[INPUT_COLUMNS] = {
     sizeof(bool),
 };
 
-/* Each column starts at a multiple of this, which every entry's alignment divides. */
-#define INPUT_ALIGN 16u
-_Static_assert(INPUT_ALIGN % _Alignof(litryn_layout_unit) == 0 &&
-                   INPUT_ALIGN % _Alignof(litryn_line_geometry_strut) == 0 &&
-                   INPUT_ALIGN % _Alignof(litryn_publishing_flow_keep) == 0 &&
-                   INPUT_ALIGN % _Alignof(litryn_glyph_side_offset) == 0,
-               "layout input columns' alignment");
+/* Each column starts at a multiple of this: the largest alignment of the block's head and of its
+ * columns' entries, which every other one divides, as each is a power of two. An allocator admits
+ * no alignment past max_align_t's, which is 8 on some targets. */
+typedef union
+{
+    layout_inputs head;
+    litryn_block_layout_spacing spacing;
+    litryn_line_geometry_strut strut;
+    litryn_publishing_flow_keep keep;
+    litryn_glyph_side_offset side;
+    litryn_layout_unit unit;
+    unsigned number;
+    bool flag;
+} input_entry;
+
+#define INPUT_ALIGN _Alignof(input_entry)
+_Static_assert(INPUT_ALIGN <= _Alignof(max_align_t), "layout input columns' alignment");
 
 static size_t input_round(size_t bytes)
 {
