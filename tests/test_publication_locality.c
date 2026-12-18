@@ -6271,7 +6271,8 @@ static bool edit_realized(session *t, const char *from, const char *to, const ch
  * gradient, or a box or table added, is walked again from the nearest chunk a walk resumes at, its
  * view, semantic lists and targets taken but for the range (edit_realized); in a footnoted story
  * too, between marks, before or after one, holding one added or removed, the bodies of the notes
- * it replaced or renumbered walked again among the others. */
+ * it replaced or renumbered walked again among the others. A mark added or removed before others
+ * renumbers every later one, in the text and in a list item, a number growing or losing a digit. */
 static bool declared_inputs_equal_cold(void)
 {
     static char text[64 * 1024];
@@ -6459,6 +6460,90 @@ static bool declared_inputs_equal_cold(void)
     CHECK(edit_realized(t, "Paragraph 4\n\nhas", "Paragraph 4 has",
                         "the last mark's paragraph joined"));
     CHECK(edit_realized(t, "Paragraph 5 has", "Paragraph\n\n5 has", "the last paragraph split"));
+    CHECK(close_three(t));
+    /* Renumbering: a mark added or removed before others moves every later number, one of them
+     * from one digit to two and back, in the text and in a list item; every session equals cold.
+     */
+    n = (size_t)snprintf(text, sizeof(text), "\\paginate(s){");
+    for (int p = 0; p < 22; ++p)
+    {
+        n += (size_t)snprintf(text + n, sizeof(text) - n,
+                              "Paragraph %d has enough words to wrap across the line%s.\n\n", p,
+                              p % 2 == 0 ? "\\footnote{A note on it.}" : "");
+        if (p == 9)
+        {
+            n += (size_t)snprintf(text + n, sizeof(text) - n,
+                                  "\\list{\\item{An item\\footnote{An item's note.}} "
+                                  "\\item{Another}}\n\n");
+        }
+    }
+    n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
+    CHECK(open_three(t, text, n, true));
+    CHECK(edit_all(t, 3, "Paragraph 1 has", "Paragraph 1\\footnote{Early.} has",
+                   "a mark added before others, a number growing a digit"));
+    CHECK(edit_all(t, 3, "\\footnote{Early.}", "", "the mark removed, the number losing it"));
+    CHECK(edit_all(t, 3, "Another}", "Another\\footnote{In the list.}}",
+                   "a mark added in a list item"));
+    CHECK(edit_all(t, 3, "\\footnote{In the list.}", "", "the list item's mark removed"));
+    CHECK(edit_all(t, 3, "Paragraph 0 has", "Paragraph 0\\footnote{First.}\\footnote{Second.} has",
+                   "two marks added before every other"));
+    CHECK(close_three(t));
+    /* A renumber keeps the lines of each paragraph whose numbers keep their shaped glyphs and the
+     * hang of their edge digits, its plan found by a key that holds a number's glyphs and not its
+     * digits; it shows the new digits all the same (each session equals cold, page by page).
+     * Marks 1 to 9 become 2 to 10: the edited paragraph composes, its new note twice (counted in
+     * both its loads), and 9 to 10, a width change. With protrusion the digits 1, 4 and 7 hang
+     * and the others do not, so 1 to 2, 3 to 4, 4 to 5, 6 to 7 and 7 to 8 compose too. A number
+     * sharing its text's run (a table's number, written by \ref) composes its paragraph again
+     * whatever its width. Taking the mark away again finds every plan it had. */
+    for (int protrude = 0; protrude < 2; ++protrude)
+    {
+        n = (size_t)snprintf(text, sizeof(text),
+                             "\\style(body, protrusion: %s)\n\\document(style: body)\n"
+                             "\\paginate(s){",
+                             protrude ? "true" : "false");
+        for (int p = 0; p < 10; ++p)
+        {
+            n += (size_t)snprintf(text + n, sizeof(text) - n,
+                                  "Paragraph %d has words enough to wrap across the line%s%d%s "
+                                  "and more words after it.\n\n",
+                                  p, p ? "\\footnote{A note on " : "", p, p ? ".}" : "");
+        }
+        n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
+        CHECK(open_three(t, text, n, true));
+        static const char *const edits[][2] = {
+            {"Paragraph 0 has", "Paragraph 0\\footnote{Early.} has"},
+            {"\\footnote{Early.}", ""},
+        };
+        const size_t composed[2][2] = {{6, 0}, {11, 0}};
+        for (size_t e = 0; e < 2; ++e)
+        {
+            CHECK(edit_all(t, 3, edits[e][0], edits[e][1], "a renumber within the same width"));
+            size_t plans[2] = {0};
+            CHECK(reuse_tuple(t[0].s, "planReuse", plans, 2) == 2);
+            if (plans[1] != composed[protrude][e])
+                fprintf(stderr, "renumbered marks, protrusion %d, edit %zu: %zu composed\n",
+                        protrude, e, plans[1]);
+            CHECK(plans[1] == composed[protrude][e]);
+        }
+        CHECK(close_three(t));
+    }
+    n = (size_t)snprintf(text, sizeof(text),
+                         "\\paginate(s){\\table(first){\\caption{First.}\n\\row{a | b}}\n\n"
+                         "\\table(second){\\caption{Second.}\n\\row{c | d}}\n\n"
+                         "See table \\ref(second, show: number) for words enough to wrap across "
+                         "the line.\n\nEnd.}\n");
+    CHECK(open_three(t, text, n, true));
+    CHECK(edit_all(t, 3, "\\table(first)", "\\table(early){\\row{e | f}}\n\n\\table(first)",
+                   "a number sharing its run, renumbered"));
+    {
+        size_t plans[2] = {0};
+        CHECK(reuse_tuple(t[0].s, "planReuse", plans, 2) == 2);
+        /* The new table's two cells, both captions and the reference's paragraph. */
+        if (plans[1] != 5)
+            fprintf(stderr, "a number sharing its run: %zu composed\n", plans[1]);
+        CHECK(plans[1] == 5);
+    }
     CHECK(close_three(t));
     puts("PASS each input a realization's chunk declares, changed in turn, equals cold; a letter "
          "in text, a span, a list item, a heading, a mark's paragraph, a note, a table's cell or "

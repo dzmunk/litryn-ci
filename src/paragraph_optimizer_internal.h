@@ -158,12 +158,17 @@ typedef struct litryn_optimizer_builder
     /* The final composition's copy map (paragraph to the held composition's, from
      * litryn_optimizer_reuse_composition), kept for the expansion; the build frees it. */
     size_t *kept_map;
-    /* The first reuse_front and last reuse_back paragraphs have the signatures of those of the
-     * store's last generation's reuse_was (reuse_keep), and so their plan inputs. Regions from
+    /* Every paragraph outside the runs reuse_changes states has the signature of the one it was of
+     * the store's last generation's reuse_was (reuse_keep), and so its plan inputs. Regions from
      * reuse_regions_from on equal the last generation's (SIZE_MAX: none known); with as many
      * regions as it had or not, the first reuse_regions_same of both are equal. */
     bool reuse_keep;
-    size_t reuse_front, reuse_back, reuse_was, reuse_regions_from, reuse_regions_same;
+    const litryn_edit_range *reuse_changes;
+    size_t reuse_change_count, reuse_was, reuse_regions_from, reuse_regions_same;
+    /* With reuse_keep, per paragraph the one of reuse_was it was, SIZE_MAX for one made again. */
+    litryn_vector reuse_from;
+    /* The paragraph being keyed's numbers (litryn_paragraph_numbers), and their digits. */
+    litryn_vector reuse_numbers, reuse_digits;
     size_t paragraph_first_line;
     /* The paragraph's automatic hyphenation candidates, [hyphen_base, + hyphen_count), and
      * whether its candidate lines are collected yet: a kept paragraph's are only when needed

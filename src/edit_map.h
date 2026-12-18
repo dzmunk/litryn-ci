@@ -2,6 +2,7 @@
 #define LITRYN_EDIT_MAP_H
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /* What one edit did to each numbering a publication's records use (ROADMAP "One incremental
  * design"): in each known space, runs in order, apart, each of which made the last numbers
@@ -103,6 +104,42 @@ static inline litryn_edit_side litryn_edit_map_side(const litryn_edit_map *m, li
     }
     *now = at + moved;
     return LITRYN_EDIT_AFTER;
+}
+
+/* A walk over the numbers now, in increasing order, against runs in order and apart as a map's
+ * (litryn_edit_range, as many as a stage states): the last number each was. */
+typedef struct litryn_edit_walk
+{
+    const litryn_edit_range *runs;
+    size_t count;
+    size_t k;     /* The first run not yet passed, */
+    size_t moved; /* and the growth of the runs before it, modular. */
+} litryn_edit_walk;
+
+static inline litryn_edit_walk litryn_edit_walk_of(const litryn_edit_range *runs, size_t count)
+{
+    return (litryn_edit_walk){.runs = runs, .count = count};
+}
+
+/* The last number of number `now`, SIZE_MAX for one a run made: `now` no less than the last asked.
+ */
+static inline size_t litryn_edit_walk_from(litryn_edit_walk *w, size_t now)
+{
+    for (; w->k < w->count; ++w->k)
+    {
+        const litryn_edit_range *r = &w->runs[w->k];
+        const size_t start = r->start + w->moved;
+        if (now < start)
+        {
+            break;
+        }
+        if (now - start < r->length)
+        {
+            return SIZE_MAX;
+        }
+        w->moved += r->length - (r->end - r->start);
+    }
+    return now - w->moved;
 }
 
 /* The growth of space `s`: its new length less its old, modular. */

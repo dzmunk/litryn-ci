@@ -987,6 +987,28 @@ bounds the store); an explicitly bounded store withholds reuse once saturated. A
 owner releases it; effectful Lua always runs. `LITRYN_NATIVE_PLAN_REUSE=off` is the uncached
 control; Developer diagnostics → timing → frame → planReuse shows hits.
 
+### Generated numbers
+
+A generated number of ASCII digits that is one whole shaping run (a note's raised mark, a note's
+label; not a number sharing its text's run, nor one in a paragraph with a first-line style, an
+object, a tab or maths beside it) reaches composition only through its run's shaped glyphs and the
+hang of its edge clusters (`litryn_paragraph_numbers`). Every digit has the same line-break,
+grapheme, bidirectional, script and joining classes, so its digits change no break opportunity, no
+level, no other run's glyphs ([TYPESETTING](TYPESETTING.md#a-runs-context)) and no word,
+hyphenation or space; a number's digits read left to right in a line of either direction, so its
+first cluster meets a line's left edge and its last the right. What different digits can change is
+the run's glyph advances and offsets (its width, and how justification, expansion and tracking
+spread over it) and what its edge digits hang by: under `protrusion`, microtype's 5% of 1, 4 and 7
+on both sides and nothing for the others, a `protrusion-amounts` entry or the face's own margin
+data. A plan's key therefore writes the number's digits as zeros and holds instead its run's face,
+units, script, direction, level and capabilities, each cluster's place, length, glyph count and
+flags, each glyph's advances, offsets and flags without its glyph identity, and the fitting policy's
+answer for its first cluster's left edge and its last cluster's right, at an advance that names the
+share exactly. Equal keys compose the same lines; the plan found shows its own identity only where
+its digits were these, and a new one otherwise, so the page signature never takes a page showing
+other digits. A fitting policy that reads edges without a per-cluster answer
+(`litryn_paragraph_interactive_options.fitting_intrinsic`) keys the digits themselves.
+
 ### Owned presentation reuse
 
 The `owned-shell-v1` adapter keeps one iframe realm and its native paint, stages each publication

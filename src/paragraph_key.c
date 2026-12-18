@@ -246,10 +246,77 @@ static litryn_result named_style(key_writer *w, style_names *names,
     return LITRYN_OK;
 }
 
+/* Its bytes, each number's digits as zeros (litryn_paragraph_input_key). */
+static litryn_result put_text(key_writer *w, const unsigned char *utf8, size_t start, size_t length,
+                              const litryn_vector *numbers)
+{
+    static const unsigned char zeros[] = "0000000000000000";
+    const litryn_paragraph_number *ns = numbers ? numbers->data : NULL;
+    size_t at = start;
+    for (size_t i = 0; numbers && i < numbers->length; ++i)
+    {
+        if (ns[i].logical_start < at || ns[i].logical_start + ns[i].logical_length > start + length)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        TRY(put_bytes(w, utf8 + at, ns[i].logical_start - at));
+        for (size_t n = ns[i].logical_length; n;)
+        {
+            const size_t part = n < sizeof(zeros) - 1 ? n : sizeof(zeros) - 1;
+            TRY(put_bytes(w, zeros, part));
+            n -= part;
+        }
+        at = ns[i].logical_start + ns[i].logical_length;
+    }
+    return put_bytes(w, utf8 + at, start + length - at);
+}
+
+/* A number's run as composition reads it: its face, units, script, direction, level and
+ * capabilities, and each cluster's place, length, flags and glyphs, each glyph's advances,
+ * offsets and flags but not which glyph it is. */
+static litryn_result put_run(key_writer *w, const litryn_typesetting_view *text,
+                             const litryn_paragraph_number *n)
+{
+    const litryn_typesetting_run *r = &text->runs[n->run];
+    N(n->logical_length);
+    N(r->face.value);
+    N(r->units_per_em);
+    N((litryn_u64)r->script.tag[0] | (litryn_u64)r->script.tag[1] << 8 |
+      (litryn_u64)r->script.tag[2] << 16 | (litryn_u64)r->script.tag[3] << 24);
+    N(r->direction);
+    N(r->level);
+    N(r->capabilities);
+    N(r->cluster_count);
+    N(r->glyph_count);
+    for (size_t c = r->first_cluster; c < r->first_cluster + r->cluster_count; ++c)
+    {
+        const litryn_typesetting_cluster k = litryn_typesetting_cluster_at(text, c);
+        if (k.logical_start < r->logical_start || k.first_glyph < r->first_glyph)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        N(k.logical_start - r->logical_start);
+        N(k.logical_length);
+        N(k.first_glyph - r->first_glyph);
+        N(k.glyph_count);
+        N(k.flags);
+    }
+    for (size_t g = r->first_glyph; g < r->first_glyph + r->glyph_count; ++g)
+    {
+        const litryn_typesetting_glyph y = litryn_typesetting_glyph_at(text, g);
+        N((litryn_u32)y.x_advance);
+        N((litryn_u32)y.y_advance);
+        N((litryn_u32)y.x_offset);
+        N((litryn_u32)y.y_offset);
+        N(y.flags);
+    }
+    return LITRYN_OK;
+}
+
 static litryn_result input_key(key_writer *w, const litryn_linebreak_result *input, size_t pi,
                                const litryn_composition_spec *defaults,
                                const litryn_protrusion_tables *tables, litryn_vector *spans,
-                               style_names *names)
+                               style_names *names, const litryn_vector *numbers)
 {
     litryn_linebreak_view breaks;
     litryn_typesetting_view text;
@@ -366,7 +433,7 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
     }
     if (p->logical_length && !spans)
     {
-        TRY(put_bytes(w, items.utf8 + start, p->logical_length));
+        TRY(put_text(w, items.utf8, start, p->logical_length, numbers));
     }
     if (!spans)
     {
@@ -495,19 +562,114 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
     /* Shaping, break opportunities and discovery follow from what is written above, the
      * policy and the fonts, whose identity callers add (a paragraph is its runs' whole shaping
      * context): keying them as well would key every glyph again. The candidates the caller adds
-     * record the breaks the discovery produced. */
+     * record the breaks the discovery produced. A number's run is its glyphs instead. */
+    N(numbers ? numbers->length : 0);
+    for (size_t i = 0; numbers && i < numbers->length; ++i)
+    {
+        TRY(put_run(w, &text, &((const litryn_paragraph_number *)numbers->data)[i]));
+    }
+    return LITRYN_OK;
+}
+
+static bool digits(const unsigned char *utf8, size_t length)
+{
+    for (size_t i = 0; i < length; ++i)
+    {
+        if (utf8[i] < '0' || utf8[i] > '9')
+        {
+            return false;
+        }
+    }
+    return length != 0;
+}
+
+/* Whether run i of paragraph p stands alone: no object, tab, drop cap or maths, and shaped with no
+ * neighbour. */
+static bool alone(const litryn_typesetting_view *text, const litryn_typesetting_paragraph *p,
+                  size_t i)
+{
+    const litryn_typesetting_run *r = &text->runs[i];
+    const bool joined = r->joins_next || (i > p->first_run && text->runs[i - 1].joins_next);
+    return !joined && !r->object && !r->math && !r->drop_cap && !r->tab_space;
+}
+
+/* Whether a generated mapping of paragraph ip is exactly [start, start + length), read forward
+ * from the item and mapping *item and *mapping (each paragraph its own chunk: `at` its cursor). */
+static bool generated(const litryn_text_itemization_view *items, const litryn_text_paragraph *ip,
+                      size_t at, size_t *item, size_t *mapping, size_t start, size_t length)
+{
+    size_t item_at = at;
+    size_t mapping_at = at;
+    for (; *item < ip->item_count; ++*item, *mapping = 0)
+    {
+        const litryn_text_item it = litryn_text_item_at(items, &item_at, ip->first_item + *item);
+        if (it.logical_start >= start + length)
+        {
+            return false;
+        }
+        if (it.kind != LITRYN_TEXT_ITEM_TEXT || it.logical_start + it.logical_length <= start)
+        {
+            continue;
+        }
+        for (; *mapping < it.mapping_count; ++*mapping)
+        {
+            const litryn_text_mapping m =
+                litryn_text_mapping_at(items, &mapping_at, it.first_mapping + *mapping);
+            if (m.logical_start >= start)
+            {
+                return m.logical_start == start && m.logical_length == length &&
+                       m.owner.domain == LITRYN_FLOW_GENERATED;
+            }
+        }
+    }
+    return false;
+}
+
+litryn_result litryn_paragraph_numbers(const litryn_linebreak_result *input, size_t pi,
+                                       litryn_vector *out)
+{
+    litryn_linebreak_view breaks;
+    litryn_typesetting_view text;
+    litryn_text_itemization_view items;
+    TRY(litryn_linebreak_get(input, &breaks));
+    TRY(litryn_typesetting_get(breaks.typesetting, &text));
+    TRY(litryn_text_itemization_get(text.itemization, &items));
+    if (pi >= text.paragraph_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_typesetting_paragraph *p = &text.paragraphs[pi];
+    if (p->first_line != LITRYN_TYPESETTING_FIRST_LINE_NONE)
+    {
+        return LITRYN_OK;
+    }
+    /* A run of digits is rare: its paragraph's items are read only once one is found. */
+    size_t item = 0;
+    size_t mapping = 0;
+    for (size_t i = p->first_run; i < p->first_run + p->run_count; ++i)
+    {
+        const litryn_typesetting_run *r = &text.runs[i];
+        if (digits(items.utf8 + r->logical_start, r->logical_length) && alone(&text, p, i) &&
+            generated(&items, &items.paragraphs[pi], pi, &item, &mapping, r->logical_start,
+                      r->logical_length))
+        {
+            const litryn_paragraph_number n = {r->logical_start, r->logical_length, i};
+            TRY(litryn_vector_append(out, &n, 1));
+        }
+    }
     return LITRYN_OK;
 }
 
 litryn_result litryn_paragraph_input_key(litryn_vector *v, size_t cap,
                                          const litryn_linebreak_result *input, size_t pi,
                                          const litryn_composition_spec *defaults,
-                                         const litryn_protrusion_tables *tables)
+                                         const litryn_protrusion_tables *tables,
+                                         const litryn_vector *numbers)
 {
     key_writer w = {.v = v, .cap = cap};
     style_names names = {.context = SIZE_MAX, .number = SIZE_MAX};
     TRY(litryn_vector_init(&names.bytes, v->allocator, 1, 1));
-    litryn_result r = input_key(&w, input, pi, defaults, tables, NULL, &names);
+    litryn_result r = input_key(&w, input, pi, defaults, tables, NULL, &names, numbers);
     litryn_vector_destroy(&names.bytes);
     return r == LITRYN_OK ? flush(&w) : r;
 }
@@ -518,6 +680,6 @@ litryn_result litryn_paragraph_resume_key(litryn_vector *v, litryn_vector *spans
                                           const litryn_protrusion_tables *tables)
 {
     key_writer w = {.v = v, .cap = SIZE_MAX};
-    TRY(input_key(&w, input, pi, defaults, tables, spans, NULL));
+    TRY(input_key(&w, input, pi, defaults, tables, spans, NULL, NULL));
     return flush(&w);
 }

@@ -83,8 +83,22 @@ for Litryn warning checks; upstream source is not formatted or tidied by Litryn.
 An upgrade is an explicit pin/provenance/Unicode compatibility change, never an
 automatic latest-version update. Revalidate generic publication, cluster
 monotonicity, BOT/EOT, UNSAFE_TO_BREAK, UNSAFE_TO_CONCAT and its capability,
-reconstruction, discretionary transformation, composition, optimizer evaluation
+a run's context, reconstruction, discretionary transformation, composition, optimizer evaluation
 and replay, and native/Wasm determinism. Keep the exact compile/runtime guards.
+
+### A run's context
+
+Each run is shaped in a buffer of its own text, the paragraph around it given as the buffer's
+context (`litryn_typesetting_shape_request`). HarfBuzz 14.5.0 reads that context only for the
+joining type of the characters beside the run (Arabic and the other joining scripts) and to decide
+whether a mark that begins the run needs a dotted circle; no GSUB or GPOS lookup, in any face,
+matches a glyph outside the buffer. So a run's glyphs depend on its neighbours' text only through
+those joining types, which every ASCII digit has alike (U, non-joining): a number in a run of its
+own changes no other run's glyphs when its digits change
+([TEXT_COMPOSITION](TEXT_COMPOSITION.md#generated-numbers)). The adapter test shapes the
+[digit context fixture](../tests/fonts/digit-context/README.md), whose `calt` substitutes x after a
+digit and y before one: in one buffer they fire, and with the digit outside the run, as context,
+they do not, whichever digit it is.
 
 ## Line-breaking word lists
 

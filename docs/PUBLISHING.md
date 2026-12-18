@@ -1352,8 +1352,16 @@ paragraph takes the paragraph-local edit again.
   ([Realization by chunk](#realization-by-chunk)). The evaluated view and the snapshot hold the same
   chunks, unit i being chunk i.
 - **Shaping** is one retained result per story, patched in place: Open shapes the story into one
-  reference-counted chunk, the longest equal runs of paragraphs at the front and back of a change
-  stay pieces of the chunks that shaped them, and only those between are shaped, into a new chunk.
+  reference-counted chunk, and after a change every paragraph whose signature equals the one its
+  paragraph had stays a piece of the chunk that shaped it, wherever it lies; only the others are
+  shaped, into a new chunk. Each paragraph is paired with one it was: equal runs at the front and
+  back, and between them one for one but for one place where paragraphs were added or removed, the
+  place keeping the most equal pairs. So a mark added or removed early renumbers the later marks
+  and shapes their paragraphs (and the notes' bodies) again, keeping every paragraph between them.
+  The result states the runs of paragraphs it made again (`litryn_typesetting_report.changes`, as
+  an edit map states its runs); line breaks and hyphenation keep the other paragraphs' records,
+  hyphenation adding the paragraphs whose provider key changed to the runs, and the plan store
+  takes the other paragraphs' plans by place.
   A record is read through its piece, which past a few pieces an index by record number finds
   without a search. Records are never copied into another chunk, so whatever holds a chunk holds
   only the records shaped with it, the paragraphs a change replaced among them. A
@@ -1378,8 +1386,9 @@ paragraph takes the paragraph-local edit again.
   contexts, objects and plan inputs by value; a values record is signed once a shaping, and every
   context pointing at it copies those bytes. Signatures are patched in place: the new ones'
   bytes are appended, and those no signature holds any longer are given back once they are half of
-  them. Paragraph and run records are patched in place: the front's stay as they are, the shaped
-  paragraphs' are written, and the back's move after them, renumbered. A run's
+  them. Paragraph and run records are patched in place: those before the first paragraph shaped
+  stay as they are, the shaped paragraphs' are written, and the other kept ones move where they now
+  are, renumbered. A run's
   key names strings by offset, which the store's content determines: the shaping keeps its store's
   strings (`litryn_typography_store_strings`), and a kept run's key is read again from the new
   store only where that store's strings differ. Stores end when fonts change. Line-break and
@@ -1395,6 +1404,10 @@ paragraph takes the paragraph-local edit again.
   composition is patched in place when nothing else holds it: front paragraphs stay, back ones move,
   the rest are built and spliced, and a paragraph with the same identity and lines takes its records
   as a piece of the composition that built them; a mismatch refuses rather than falls back.
+  A key holds a generated number in a run of its own by its shaped glyphs and the hang of its edge
+  digits, not by its digits ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#generated-numbers)), so a mark
+  renumbered to digits of the same glyphs and hangs finds its paragraph's plan; a plan found so with
+  other digits than its own shows a new identity, so no page showing the old digits is taken.
   The plan store holds each paragraph's plan as a reference-counted record, and the paragraph-local
   edit's generation holds every other paragraph's plan of the last one, making only the edited
   paragraphs' (PARAGRAPH_OPTIMIZATION "Owned selected-plan reuse"). The optimizer's result is still

@@ -523,9 +523,8 @@ static litryn_result analyze(litryn_allocator allocator,
         status = litryn_vector_init(vectors[i], allocator, sizes[i], alignments[i]);
     }
     const size_t now = b.input.paragraph_count;
-    const size_t front = old ? shaped->front : 0;
-    const size_t back = old ? shaped->back : 0;
-    const size_t was = old ? shaped->was : 0;
+    litryn_edit_walk walk =
+        litryn_edit_walk_of(old ? shaped->changes : NULL, old ? shaped->change_count : 0);
     if (status == LITRYN_OK)
     {
         status = litryn_vector_reserve_exact(&result->paragraphs, now);
@@ -534,8 +533,8 @@ static litryn_result analyze(litryn_allocator allocator,
     {
         /* A kept paragraph is held, unless a run of it went undivided: it is analyzed again,
          * since its word list may have come since. */
-        const size_t from = i < front ? i : i - now + was;
-        if ((i < front || i >= now - back) && !undivided_in(old, from))
+        const size_t from = old ? litryn_edit_walk_from(&walk, i) : SIZE_MAX;
+        if (from != SIZE_MAX && !undivided_in(old, from))
         {
             status = keep_paragraph(&b, old, from, i);
             continue;
@@ -581,8 +580,7 @@ litryn_result litryn_linebreak_analyze_kept(litryn_allocator allocator,
     const bool usable = shaped && previous && shaped->result == typesetting &&
                         shaped->work.kept_paragraphs && previous->typesetting == typesetting &&
                         previous->generation == shaped->previous_generation &&
-                        previous->paragraphs.length == shaped->was &&
-                        shaped->front + shaped->back <= shaped->was;
+                        previous->paragraphs.length == shaped->was;
     return analyze(allocator, typesetting, dictionaries, usable ? shaped : NULL,
                    usable ? previous : NULL, out);
 }

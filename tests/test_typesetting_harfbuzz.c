@@ -352,6 +352,52 @@ static bool optical_kerning_face(void)
     return true;
 }
 
+/* A run's context (TYPESETTING "A run's context"): the digit context fixture's `calt` turns x
+ * after a digit into X and y before one into Y. Shaped in one buffer they fire; with each digit
+ * outside the run, given as context before and after it, they do not, and the run's glyphs are the
+ * same whichever digits stand there. */
+static bool run_context(void)
+{
+    hb_blob_t *blob = hb_blob_create_from_file_or_fail(
+        LITRYN_TEST_FONT_ROOT "/tests/fonts/digit-context/DigitContext-Regular.ttf");
+    CHECK(blob != NULL);
+    hb_face_t *face = hb_face_create(blob, 0);
+    hb_font_t *font = hb_font_create(face);
+    hb_codepoint_t x, cap_x, y, cap_y;
+    CHECK(hb_font_get_nominal_glyph(font, 'x', &x) &&
+          hb_font_get_nominal_glyph(font, 'X', &cap_x) &&
+          hb_font_get_nominal_glyph(font, 'y', &y) && hb_font_get_nominal_glyph(font, 'Y', &cap_y));
+    litryn_typesetting_harfbuzz_context context = {.allocator = litryn_allocator_system()};
+    shaped_text whole;
+    CHECK(shape_text(&context, font, "1x y2", 0, false, &whole) == LITRYN_OK);
+    CHECK(whole.count == 5 && whole.glyphs[1].glyph == cap_x && whole.glyphs[3].glyph == cap_y);
+    shaped_text first = {0};
+    for (char d = '0'; d <= '9'; ++d)
+    {
+        const char text[] = {d, 'x', ' ', 'y', (char)('9' - (d - '0')), 0};
+        litryn_typesetting_shape_request q = {.utf8 = (const unsigned char *)text,
+                                              .logical_start = 1,
+                                              .logical_length = 3,
+                                              .context_length = 5,
+                                              .font_token = font,
+                                              .direction = LITRYN_TYPESETTING_LTR,
+                                              .script = {.tag = {'L', 'a', 't', 'n'}}};
+        shaped_text run = {0};
+        bool accepted = false;
+        CHECK(litryn_typesetting_harfbuzz_shape(&context, &q, keep, &run, &accepted) == LITRYN_OK &&
+              accepted);
+        CHECK(run.count == 3 && run.glyphs[0].glyph == x && run.glyphs[2].glyph == y);
+        if (d == '0')
+            first = run;
+        CHECK(!memcmp(run.glyphs, first.glyphs, run.count * sizeof(*run.glyphs)));
+    }
+    hb_font_destroy(font);
+    hb_face_destroy(face);
+    hb_blob_destroy(blob);
+    puts("PASS: a run's context: a digit beside the run fires no lookup its own text would");
+    return true;
+}
+
 /* text shaped with `kern` on (its local-kerning marks too) through context. */
 static litryn_result shape_kerned(litryn_typesetting_harfbuzz_context *context, hb_font_t *font,
                                   const char *text, shaped_text *out)
@@ -470,7 +516,7 @@ int main(void)
     if (!plumbing())
         return 1;
 #ifdef LITRYN_TEST_FONT_ROOT
-    if (!optical_kerning_face() || !shaping_cache())
+    if (!optical_kerning_face() || !shaping_cache() || !run_context())
         return 1;
 #endif
     puts("PASS: exact-version HarfBuzz design-unit/cluster adapter");

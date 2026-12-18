@@ -1213,10 +1213,12 @@ def module_check() -> None:
     adapter = ROOT / "src/typesetting_harfbuzz.h"
     # Tab stops (LANGUAGE §4): shared stop lists a tab's run names by handle. Maths
     # (LANGUAGE §12): the provider-free layout an object's run is set by, its face a callback.
+    # A patch states the runs of paragraphs it made again as an edit map states its runs.
     if dependencies(typesetting) != {
         itemize_header,
         ROOT / "src/tab_table.h",
         ROOT / "src/math_layout.h",
+        ROOT / "src/edit_map.h",
     } or dependencies(adapter) != {typesetting}:
         raise SystemExit("typesetting interfaces acquired backend/upward dependencies")
     allowed = {

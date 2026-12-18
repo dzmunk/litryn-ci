@@ -1176,7 +1176,9 @@ static bool shape_retained(setup *s, backend *b, litryn_allocator a,
 }
 
 /* A retained result patched for new text equals the new text's cold shaping, record for record,
- * whichever paragraphs changed; an allocation failure leaves it as it was. */
+ * whichever paragraphs changed: every paragraph whose signature is the one it had is kept, those
+ * apart as well, its report stating the runs between them made again; an allocation failure
+ * leaves it as it was. */
 static bool retained_patch(void)
 {
     static const char base[] = "one alpha\n\ntwo b\\format{e}ta\n\nthree gamma\n\nfour אב delta\n\n"
@@ -1185,28 +1187,39 @@ static bool retained_patch(void)
     static const struct
     {
         const char *text;
-        size_t kept;
+        size_t kept, runs;
     } edits[] = {
-        {base, 6},
+        {base, 6, 0},
         {"one alpha\n\ntwo b\\format{e}ta\n\nthree gaXmma\n\nfour אב delta\n\nfive epsilon\n\nsix "
          "zeta",
-         5},
+         5, 1},
         {"oneX alpha\n\ntwo b\\format{e}ta\n\nthree gamma\n\nfour אב delta\n\nfive epsilon\n\nsix "
          "zeta",
-         5},
+         5, 1},
         {"one alpha\n\ntwo b\\format{e}ta\n\nthree gamma\n\nfour אב delta\n\nfive epsilon\n\nsix "
          "zetaX",
-         5},
+         5, 1},
         {"one alpha\n\ntwo b\\format{e}ta\n\nnew\n\nthree gamma\n\nfour אב delta\n\nfive "
          "epsilon\n\n"
          "six zeta",
-         6},
-        {"one alpha\n\ntwo b\\format{e}ta\n\nfour אב delta\n\nfive epsilon\n\nsix zeta", 5},
-        {"one alpha\n\ntwo beta\n\nthree gamma\n\nfour אב delta\n\nfive epsilon\n\nsix zeta", 5},
+         6, 1},
+        {"one alpha\n\ntwo b\\format{e}ta\n\nfour אב delta\n\nfive epsilon\n\nsix zeta", 5, 1},
+        {"one alpha\n\ntwo beta\n\nthree gamma\n\nfour אב delta\n\nfive epsilon\n\nsix zeta", 5, 1},
         {"one alpha\n\ntwo b\\format{e}ta three gamma\n\nfour אב delta\n\nfive epsilon\n\nsix zeta",
-         4},
-        {"x", 0},
-        {"one alpha\n\nfive epsilon\n\nsix zeta", 3},
+         4, 1},
+        {"x", 0, 0},
+        {"one alpha\n\nfive epsilon\n\nsix zeta", 3, 1},
+        /* Paragraphs changed apart: those between them are kept too. */
+        {"oneX alpha\n\ntwo b\\format{e}ta\n\nthree gamma\n\nfour אב deltaX\n\nfive epsilon\n\nsix "
+         "zeta",
+         4, 2},
+        {"oneX alpha\n\ntwo b\\format{e}ta\n\nthree gammaX\n\nfour אב delta\n\nfive epsilon\n\nsix "
+         "zetaX",
+         3, 3},
+        {"one alpha\n\nnew\n\ntwo b\\format{e}ta\n\nthree gamma\n\nfour אב delta\n\nfive "
+         "epsilonX\n\nsix zeta",
+         5, 2},
+        {"one alphaX\n\ntwo b\\format{e}ta\n\nfour אב delta\n\nfive epsilon\n\nsix zetaX", 3, 3},
     };
 
     for (size_t e = 0; e < sizeof(edits) / sizeof(edits[0]); ++e)
@@ -1223,6 +1236,7 @@ static bool retained_patch(void)
         CHECK(shape_retained(&after, &b, litryn_allocator_system(), kept.result, &patched));
         CHECK(execute(&after, &b, LITRYN_TYPESETTING_AUTO, &cold, &(litryn_typesetting_view){0}));
         CHECK(patched.work.kept_paragraphs == edits[e].kept);
+        CHECK(!edits[e].kept || (patched.change_count == edits[e].runs && patched.was == 6));
         CHECK(patched.work.paragraphs + patched.work.kept_paragraphs == after.text.paragraph_count);
         CHECK(litryn_typesetting_equal(patched.result, cold.result));
         /* And back again: the patched result is itself retained. */

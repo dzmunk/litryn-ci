@@ -727,8 +727,9 @@ static bool kept_chunks(void)
     q.previous = kept.result;
     litryn_typesetting_report patched;
     CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &patched) == LITRYN_OK &&
-          patched.result == kept.result && patched.front == 1 && patched.back == 3 &&
-          patched.was == 5);
+          patched.result == kept.result && patched.change_count == 1 &&
+          patched.changes[0].start == 1 && patched.changes[0].end == 2 &&
+          patched.changes[0].length == 1 && patched.was == 5);
 
     /* Every allocation failure leaves nothing allocated and every held chunk as it was. */
     test_allocator_state a = {0};

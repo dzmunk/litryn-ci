@@ -938,7 +938,8 @@ static bool kept_discovery(void)
             litryn_hyphenation_report full;
             CHECK(litryn_hyphenation_discover(litryn_allocator_system(), &hq, &full) == LITRYN_OK &&
                   full.result);
-            const size_t first_kept = patched.front != 0;
+            litryn_edit_walk walk = litryn_edit_walk_of(patched.changes, patched.change_count);
+            const size_t first_kept = litryn_edit_walk_from(&walk, 0) != SIZE_MAX;
             CHECK(partial.work.kept_paragraphs ==
                   patched.work.kept_paragraphs - (keyed && first_kept ? 1 : 0));
             CHECK(partial.work.candidates == full.work.candidates &&
@@ -1012,7 +1013,8 @@ static bool kept_chunks(void)
     q.previous = kept.result;
     litryn_typesetting_report patched;
     CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &patched) == LITRYN_OK &&
-          patched.front == 2 && patched.back == 1 && patched.was == 4);
+          patched.change_count == 1 && patched.changes[0].start == 2 &&
+          patched.changes[0].end == 3 && patched.changes[0].length == 1 && patched.was == 4);
     litryn_linebreak_report now_breaks;
     CHECK(litryn_linebreak_analyze_kept(litryn_allocator_system(), patched.result, NULL, &patched,
                                         breaks.result, &now_breaks) == LITRYN_OK);

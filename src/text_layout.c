@@ -5842,8 +5842,9 @@ shaping:
         /* Shaping signs what it reads of a paragraph; hyphenation's word rules and the packs at
          * hand it does not, and the plans read the candidates they give. */
         litryn_typesetting_report planned = shape;
-        planned.front = hyphens.work.front;
-        planned.back = hyphens.work.back;
+        planned.work.kept_paragraphs = hyphens.work.kept_paragraphs;
+        planned.changes = hyphens.changes;
+        planned.change_count = hyphens.change_count;
         /* Value identity of the immutable product environment. Shape/run keys,
          * candidates and paragraph inputs are compared independently by the store. */
         litryn_paragraph_optimizer_request oq = {

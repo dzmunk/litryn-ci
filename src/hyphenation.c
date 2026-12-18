@@ -20,6 +20,8 @@ struct litryn_hyphenation_result
     litryn_vector paragraphs;
     size_t span_count, candidate_count;
     litryn_u64 generation;
+    /* The runs of paragraphs it did not keep (litryn_hyphenation_report.changes). */
+    litryn_vector changes;
 };
 
 typedef struct builder
@@ -407,6 +409,20 @@ static litryn_result discover_paragraph(builder *b, size_t pi)
     return publish_span(b);
 }
 
+/* A paragraph discovered again: it joins the last run of the paragraphs not kept, or starts one
+ * at `next`, the last paragraph after the last kept one; the run's end is set where it closes. */
+static litryn_result not_kept(litryn_vector *changes, size_t next, bool *open)
+{
+    if (!*open)
+    {
+        const litryn_edit_range run = {next, next, 0};
+        TRY(litryn_vector_append(changes, &run, 1));
+        *open = true;
+    }
+    ++((litryn_edit_range *)changes->data)[changes->length - 1].length;
+    return LITRYN_OK;
+}
+
 static litryn_result build(builder *b)
 {
     const litryn_hyphenation_request *q = b->request;
@@ -414,15 +430,19 @@ static litryn_result build(builder *b)
     const litryn_hyphenation_result *old = q->previous;
     const bool keep =
         old && shaped && shaped->work.kept_paragraphs && shaped->result == b->breaks.typesetting &&
-        old->generation == shaped->previous_generation && old->paragraphs.length == shaped->was &&
-        shaped->front + shaped->back <= shaped->was &&
-        shaped->front + shaped->back <= b->text.paragraph_count;
+        old->generation == shaped->previous_generation && old->paragraphs.length == shaped->was;
     const size_t now = b->text.paragraph_count;
     if (b->breaks.paragraph_count != now)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     TRY(litryn_vector_reserve_exact(&b->result->paragraphs, now));
+    litryn_edit_walk walk =
+        litryn_edit_walk_of(keep ? shaped->changes : NULL, keep ? shaped->change_count : 0);
+    /* The runs it did not keep, in the shaping's numbering: the next paragraph of the last ones
+     * after the last kept, and whether the last run may still grow. */
+    size_t next = 0;
+    bool open = false;
     for (size_t pi = 0; pi < now; ++pi)
     {
         const litryn_typesetting_paragraph *p = &b->text.paragraphs[pi];
@@ -436,11 +456,11 @@ static litryn_result build(builder *b)
                                              .grapheme_count = p->grapheme_count,
                                              .first_span = b->result->span_count,
                                              .first_candidate = b->result->candidate_count};
-        if (keep && (pi < shaped->front || pi >= now - shaped->back))
+        const size_t from = keep ? litryn_edit_walk_from(&walk, pi) : SIZE_MAX;
+        if (from != SIZE_MAX)
         {
             /* Held: its chunk was made for a paragraph of the same lengths, so its records lie
              * within this one. */
-            const size_t from = pi < shaped->front ? pi : pi - now + shaped->was;
             const litryn_hyphenation_paragraph *m =
                 &((const litryn_hyphenation_paragraph *)old->paragraphs.data)[from];
             if (m->key == mark.key)
@@ -462,12 +482,27 @@ static litryn_result build(builder *b)
                 b->report.work.candidates += mark.candidate_count;
                 ++b->report.work.paragraphs;
                 ++b->report.work.kept_paragraphs;
-                b->report.work.front += pi < shaped->front && pi == b->report.work.front;
-                ++b->report.work.back;
+                if (open)
+                {
+                    /* The run closes before it: the paragraphs between the last kept one and it
+                     * were made again or removed. */
+                    ((litryn_edit_range *)b->result->changes.data)[b->result->changes.length - 1]
+                        .end = from;
+                }
+                else if (from > next)
+                {
+                    const litryn_edit_range run = {next, from, 0};
+                    TRY(litryn_vector_append(&b->result->changes, &run, 1));
+                }
+                next = from + 1;
+                open = false;
                 continue;
             }
         }
-        b->report.work.back = 0;
+        if (keep)
+        {
+            TRY(not_kept(&b->result->changes, next, &open));
+        }
         ++b->report.work.paragraphs;
         TRY(discover_paragraph(b, pi));
         if (b->report.outcome != LITRYN_HYPHENATION_READY)
@@ -477,9 +512,21 @@ static litryn_result build(builder *b)
         TRY(chunk_make(b, b->result->allocator, &mark));
         append_paragraph(b, &mark);
     }
-    if (keep && b->report.work.back > shaped->back)
+    if (keep && open)
     {
-        b->report.work.back = shaped->back;
+        ((litryn_edit_range *)b->result->changes.data)[b->result->changes.length - 1].end =
+            shaped->was;
+    }
+    else if (keep && shaped->was > next)
+    {
+        const litryn_edit_range run = {next, shaped->was, 0};
+        TRY(litryn_vector_append(&b->result->changes, &run, 1));
+    }
+    if (keep)
+    {
+        b->report.was = shaped->was;
+        b->report.changes = b->result->changes.data;
+        b->report.change_count = b->result->changes.length;
     }
     return LITRYN_OK;
 }
@@ -511,6 +558,11 @@ litryn_result litryn_hyphenation_discover(litryn_allocator allocator,
     litryn_result status =
         litryn_vector_init(&b.result->paragraphs, allocator, sizeof(litryn_hyphenation_paragraph),
                            _Alignof(litryn_hyphenation_paragraph));
+    if (status == LITRYN_OK)
+    {
+        status = litryn_vector_init(&b.result->changes, allocator, sizeof(litryn_edit_range),
+                                    _Alignof(litryn_edit_range));
+    }
     if (status == LITRYN_OK)
     {
         status = litryn_vector_init(&b.spans, allocator, sizeof(litryn_hyphenation_span_record),
@@ -555,6 +607,7 @@ void litryn_hyphenation_destroy(litryn_hyphenation_result *result)
         chunk_drop(paragraphs[i].chunk);
     }
     litryn_vector_destroy(&result->paragraphs);
+    litryn_vector_destroy(&result->changes);
     litryn_deallocate(result->allocator, result, sizeof(*result),
                       _Alignof(litryn_hyphenation_result));
 }

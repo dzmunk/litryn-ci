@@ -529,12 +529,22 @@ const exists = (at) =>
         await write('watched/part.litryn', '\\paginate(part){Part \\strng{one}.}\n');
         assert.match(await line(2), /: not written, exit 3, 2 pages; watching 2 files$/);
         await said(/part\.litryn:1:22: .*did you mean `\\strong`\?/);
-        // The input changes, by renaming a new file over it as editors save.
+        // The input changes, by renaming a new file over it as editors save. On Windows a
+        // scanner may hold the new file a moment, and an editor tries the rename again.
         await write('watched/next.litryn', '\\paginate(main){Main again.}\n');
-        await fs.rename(
-            path.join(directory, 'watched/next.litryn'),
-            path.join(directory, 'watched/main.litryn'),
-        );
+        for (const deadline = Date.now() + 10000; ; ) {
+            try {
+                await fs.rename(
+                    path.join(directory, 'watched/next.litryn'),
+                    path.join(directory, 'watched/main.litryn'),
+                );
+                break;
+            } catch (error) {
+                if (!['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || Date.now() > deadline)
+                    throw error;
+                await new Promise((resolve) => setTimeout(resolve, 100));
+            }
+        }
         assert.match(await line(3), /: wrote watched\/main\.pdf, 1 page; watching 1 file$/);
         assert.equal(lines().length, 3, 'one line a run');
     } finally {

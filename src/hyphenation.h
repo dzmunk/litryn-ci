@@ -105,9 +105,6 @@ typedef struct litryn_hyphenation_work
     size_t provider_calls, unavailable_spans, emissions, candidates, base_duplicates;
     size_t validation_failures, peak_emissions, egc_lookup_steps, base_breaks_advanced;
     size_t kept_paragraphs; /* Held from `previous` (counted in paragraphs only). */
-    /* Of `shaped`'s front and back, how many from each end are among them: their candidates are the
-     * last ones too. */
-    size_t front, back;
 } litryn_hyphenation_work;
 
 typedef enum litryn_hyphenation_outcome
@@ -124,6 +121,12 @@ typedef struct litryn_hyphenation_report
     litryn_hyphenation_result *result;
     size_t paragraph, span, word_start, word_length, logical_boundary; /* SIZE_MAX on READY. */
     litryn_hyphenation_work work;
+    /* When it kept paragraphs of `previous`: as `shaped` states its changes (paragraph numbers of
+     * its `was`), the runs of paragraphs it did not keep, the shaping's runs and the paragraphs
+     * whose provider key changed; every other paragraph's candidates are the last ones. The
+     * result's until it is destroyed. */
+    const litryn_edit_range *changes;
+    size_t change_count, was;
 } litryn_hyphenation_report;
 
 typedef struct litryn_hyphenation_view

@@ -434,7 +434,10 @@ the automatic word/boundary candidates. The fonts' identity is in the environmen
 bidi and script analysis, glyphs, clusters and legal opportunities are not keyed: they follow
 from the paragraph's text and styles, the fonts and the policy (a paragraph is its runs' whole
 shaping context), and the candidates record what discovery produced. Keying them as well cost
-about 52 bytes per glyph.
+about 52 bytes per glyph. A generated number in a run of its own is keyed the other way: its digits
+as zeros, its run by its glyphs' advances, offsets and flags and its edge digits by what they hang,
+so a renumber that keeps those finds its plan, shown under a new identity
+([TEXT_COMPOSITION](TEXT_COMPOSITION.md#generated-numbers)).
 Integer fields are appended separately, in a fixed order, as self-delimiting unsigned
 LEB128 values, so equal key bytes mean equal values; C padding and pool offsets are
 not keys.

@@ -1,6 +1,7 @@
 #ifndef LITRYN_TYPESETTING_H
 #define LITRYN_TYPESETTING_H
 
+#include "edit_map.h"
 #include "math_layout.h"
 #include "tab_table.h"
 #include "text_itemize.h"
@@ -277,7 +278,11 @@ typedef struct litryn_typesetting_shape_request
     const unsigned char *utf8; /* Buffer in domain; never raw source spelling. */
     litryn_typesetting_text_domain domain;
     size_t logical_start, logical_length; /* Run byte range in domain. */
-    size_t context_start, context_length; /* Contiguous available text in utf8. */
+    /* Contiguous available text in utf8. A provider reads context outside the run only as the
+     * joining types of its characters (TYPESETTING "A run's context"): never as input to a
+     * substitution or positioning lookup, so a run's glyphs follow from its own text, those types
+     * and the request's other fields. */
+    size_t context_start, context_length;
     /* Additional context outside context_start/length, in text order. Borrowed
      * valid UTF-8 slices let transformed input preserve context without flattening it. */
     const litryn_typesetting_text_slice *pre_context, *post_context;
@@ -557,11 +562,14 @@ typedef struct litryn_typesetting_report
     litryn_typesetting_result *result;
     size_t paragraph, logical_start, logical_length; /* Failure location, NONE if absent. */
     litryn_typesetting_work work;
-    /* When work.kept_paragraphs is nonzero, `result` is `previous` patched: its first `front` and
-     * last `back` paragraphs are its `was` paragraphs' first and last ones, renumbered; the
-     * paragraphs between were shaped. Analyses of `previous` made at `previous_generation`
-     * (litryn_typesetting_generation) may keep the same paragraphs. */
-    size_t front, back, was;
+    /* When work.kept_paragraphs is nonzero, `result` is `previous` patched: of its `was`
+     * paragraphs, each run of `changes` (in order and apart, paragraph numbers) was shaped again
+     * as `length` paragraphs, and every other one is kept, renumbered, with a signature equal to
+     * the one it had (and so the same plan inputs). Analyses of `previous` made at
+     * `previous_generation` (litryn_typesetting_generation) may keep the same paragraphs. The runs
+     * are the result's until it is shaped again. */
+    const litryn_edit_range *changes;
+    size_t change_count, was;
     litryn_u64 previous_generation;
 } litryn_typesetting_report;
 
