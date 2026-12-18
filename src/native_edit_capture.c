@@ -4483,26 +4483,6 @@ static litryn_result pieces_copied(const litryn_page_semantics_previous *previou
     return LITRYN_OK;
 }
 
-/* Match the stopped capture independently of the whole display's page indices. The
- * signature includes the boxes and plan identities. It proves equal records relative to
- * the page, under the same framing, measure and resources (text_display.h). */
-static bool stopped_page_matches(const litryn_text_display_view *d,
-                                 const litryn_text_display_view *old, size_t page)
-{
-    if (!old || page >= old->page_count || !litryn_text_display_page_exact(old, page) ||
-        !d->signature_ends || !old->signature_ends || d->framed != old->framed ||
-        d->inline_measure != old->inline_measure ||
-        d->resource_namespace != old->resource_namespace)
-    {
-        return false;
-    }
-    const size_t a = page ? d->signature_ends[page - 1] : 0;
-    const size_t b = page ? old->signature_ends[page - 1] : 0;
-    const size_t n = d->signature_ends[page] - a;
-    return n && old->signature_ends[page] - b == n &&
-           !memcmp(d->signatures + a, old->signatures + b, n);
-}
-
 static litryn_result sign_semantics(
     semantic_writer *w, const litryn_text_display_view *d, const litryn_evaluated_snapshot *s,
     const litryn_forward_targets *targets, const litryn_native_gap_placements *gaps,
@@ -4523,15 +4503,8 @@ static litryn_result sign_semantics(
     /* Its lines' extents in logical order. A page's items are those of its runs: lines whose
      * extents no other page's line starts between (a page holding its column's footnotes holds
      * the text's lines and the notes' far after them, which every page between reads). */
-    /* The stopped display supplies both the page and its paragraph proof, never the
-     * whole capture's line moves. A page outside its exact set keeps the whole match. */
     size_t match = SIZE_MAX;
-    if (previous && previous->stopped && stopped_page_matches(d, previous->stopped_display, p))
-    {
-        previous = previous->stopped;
-        match = p;
-    }
-    else if (previous && previous->matches && p < previous->match_count)
+    if (previous && previous->matches && p < previous->match_count)
     {
         match = previous->matches[p];
     }

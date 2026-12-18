@@ -4537,6 +4537,8 @@ struct litryn_text_layout_continuation
     /* What built glyphs, but for what it read of the request's frames (geometry_frames): its
      * pending pages are built from it. */
     litryn_glyph_geometry_request geometry;
+    /* The frame flow and line records the store holds (carried_lines), as the shaping is: the
+     * next layout places and carries lines from them while the continuation reads them. */
     litryn_publishing_flow_result *flow;
     litryn_pagination_result *pages;
     litryn_block_layout_result *blocks;
@@ -4580,10 +4582,8 @@ void litryn_text_layout_continuation_destroy(litryn_text_layout_continuation *c)
     litryn_paragraph_reuse_watch_end(&c->reuse);
     litryn_text_display_signer_destroy(c->signer);
     litryn_glyph_geometry_destroy(c->glyphs);
-    litryn_publishing_flow_destroy(c->flow);
     litryn_pagination_destroy(c->pages);
     litryn_block_layout_destroy(c->blocks);
-    litryn_line_geometry_destroy(c->lines);
     litryn_tracking_destroy(c->track);
     litryn_font_expansion_destroy(c->expand);
     litryn_justification_destroy(c->justify);
@@ -4701,6 +4701,7 @@ litryn_result litryn_text_layout_continue(litryn_allocator a, litryn_text_layout
         s = s == LITRYN_OK ? litryn_glyph_geometry_complete(&geometry, c->glyphs, exact, kept) : s;
         litryn_deallocate(a, kept, kept ? built.page_count * sizeof(bool) : 0, _Alignof(bool));
     }
+    s = s == LITRYN_OK ? litryn_text_display_sign_built(c->signer, c->glyphs) : s;
     s = s == LITRYN_OK ? litryn_text_display_capture(a, &dq, &r.display) : s;
     (void)litryn_text_display_signer_rebind(c->signer, &c->dq, NULL);
     litryn_text_display_view captured;
@@ -5331,7 +5332,6 @@ static litryn_result layout_pass(litryn_allocator a, const litryn_text_layout_re
                 effective = *q;
                 effective.reuse = NULL;
                 effective.previous = NULL;
-                effective.signature_source = NULL;
                 effective.local_edit = false;
                 effective.keep_continuation = false;
                 q = &effective;
@@ -5398,6 +5398,24 @@ static litryn_result layout_pass(litryn_allocator a, const litryn_text_layout_re
      * when the composition took the edit as one paragraph's (litryn_text_display_local). */
     const litryn_u64 plan_was = litryn_paragraph_reuse_generation(q->reuse);
     litryn_text_display_local display_local = {0};
+    /* A local edit proved against the last display while the store's last generation was made
+     * after that display's, by the splice of the same edit (a layout whose placement was not kept,
+     * as one composed at page counts its lines showed were not exact): that generation is this
+     * text's but for the paragraphs its splice placed, which are placed again, and the display's
+     * proof is the two splices' together. */
+    litryn_paragraph_reuse_splice across = {0};
+    if (q->local_edit && q->reuse && q->previous)
+    {
+        const litryn_paragraph_reuse_splice last = litryn_paragraph_reuse_last_splice(q->reuse);
+        litryn_text_display_view shown;
+        if (last.from && last.from != plan_was && last.paragraph == q->local_paragraph &&
+            last.count == q->local_count && last.was == q->local_was && last.placed >= last.count &&
+            litryn_text_display_get(q->previous, &shown) == LITRYN_OK &&
+            shown.plan_generation == last.from)
+        {
+            across = last;
+        }
+    }
     frame_composition frames = {.allocator = a, .request = q};
     standing_request standing = {0};
 #endif
@@ -5832,8 +5850,8 @@ shaping:
             .reuse = q->reuse,
             .local_edit = q->local_edit,
             .local_paragraph = q->local_paragraph,
-            .local_count = q->local_count,
-            .local_was = q->local_was,
+            .local_count = across.from ? across.placed : q->local_count,
+            .local_was = across.from ? across.placed : q->local_was,
             .hold = q->hold,
             .hold_paragraph = q->hold_paragraph,
             .hold_measure = q->hold_measure,
@@ -6824,9 +6842,17 @@ shaping:
                                                             .lines = optimized.splice_lines,
                                                             .lines_was = optimized.splice_lines_was,
                                                             .edited = q->local_count,
-                                                            .plan_generation = plan_was,
-                                                            .source = q->signature_source};
-                dq.local = &display_local;
+                                                            .plan_generation = plan_was};
+                /* Across a generation no display read: its lines in the one before. */
+                if (across.from)
+                {
+                    display_local.plan_generation = across.from;
+                    display_local.lines_was =
+                        display_local.lines_was + across.lines_was >= across.lines
+                            ? display_local.lines_was + across.lines_was - across.lines
+                            : SIZE_MAX;
+                }
+                dq.local = display_local.lines_was != SIZE_MAX ? &display_local : NULL;
             }
             dq.records = q->records;
             size_t page_total = 0;
@@ -6924,6 +6950,10 @@ shaping:
     phase(q, &r, LITRYN_TEXT_LAYOUT_CAPTURE);
     dq.geometry = glyphs.result;
     dq.signer = signer;
+    if (signer)
+    {
+        RUN(litryn_text_display_sign_built(signer, glyphs.result));
+    }
     RUN(litryn_text_display_capture(a, &dq, &r.display));
     {
         litryn_text_display_view captured;
@@ -6975,16 +7005,11 @@ shaping:
                 .frames = frames,
                 .standing = standing,
                 .optimized = optimized.result};
-            /* Every page was signed during placement. The continuation keeps only the
-             * owner of the records matched by those signatures. */
-            continued->local.source = NULL;
             continued->dq.local = dq.local ? &continued->local : NULL;
             (void)litryn_text_display_signer_rebind(signer, &continued->dq, NULL);
             glyphs.result = NULL;
-            frame_flow = NULL;
             pages.result = NULL;
             blocks.result = NULL;
-            lines.result = NULL;
             track.result = NULL;
             expand.result = NULL;
             justify.result = NULL;
@@ -7074,8 +7099,9 @@ cleanup:
             carried = (litryn_paragraph_reuse_lines){c, carried_destroy};
         }
     }
-    /* A continuation reads the lines the store now holds: it needs them kept. */
-    const bool lines_kept = s == LITRYN_OK && q->reuse && !protrude.result;
+    /* A continuation reads the lines and flow the store now holds: it needs them kept. */
+    const bool lines_kept =
+        s == LITRYN_OK && q->reuse && !protrude.result && !lines.result && !frame_flow;
     if (q->reuse)
     {
         litryn_paragraph_reuse_keep_lines(q->reuse, carried);

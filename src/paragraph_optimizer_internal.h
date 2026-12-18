@@ -160,9 +160,10 @@ typedef struct litryn_optimizer_builder
     size_t *kept_map;
     /* The first reuse_front and last reuse_back paragraphs have the signatures of those of the
      * store's last generation's reuse_was (reuse_keep), and so their plan inputs. Regions from
-     * reuse_regions_from on equal the last generation's (SIZE_MAX: none known). */
+     * reuse_regions_from on equal the last generation's (SIZE_MAX: none known); with as many
+     * regions as it had or not, the first reuse_regions_same of both are equal. */
     bool reuse_keep;
-    size_t reuse_front, reuse_back, reuse_was, reuse_regions_from;
+    size_t reuse_front, reuse_back, reuse_was, reuse_regions_from, reuse_regions_same;
     size_t paragraph_first_line;
     /* The paragraph's automatic hyphenation candidates, [hyphen_base, + hyphen_count), and
      * whether its candidate lines are collected yet: a kept paragraph's are only when needed
@@ -321,6 +322,9 @@ typedef struct litryn_optimizer_builder
     litryn_paragraph_splice splice;
     size_t splice_lines[3], splice_paragraphs[2];
     size_t splice_checked; /* See litryn_optimizer_splice_finish. */
+    /* The splice places every paragraph after the edited ones: the flow's regions are not the last
+     * generation's, so a cursor equal to its own proves no later paragraph stands as it stood. */
+    bool splice_to_end;
 } litryn_optimizer_builder;
 
 /* The line-break opportunity a candidate at a base opportunity (line.source_index) ends at: read

@@ -151,10 +151,6 @@ struct litryn_story_store
 typedef struct story_entry
 {
     litryn_story_result *result; /* Its story's id is result->id; NULL while the entry is free. */
-    /* With a stopped result (PUBLISHING "Pending pages"): the story's last whole one, which a
-     * capture of more pages than the result holds takes its pages and lines from, as the stopped
-     * one has none past its stop. */
-    litryn_story_result *whole;
     /* A stopped result whose capture's layout continuation (litryn_native_presentation
      * .continuation) the story's captures of the same inputs past its stop continue: the result
      * itself or one before it, counted in the store's retained bytes once. `held`: made or taken

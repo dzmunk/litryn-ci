@@ -682,28 +682,11 @@ static litryn_result signature_room(litryn_text_display_signer *g, size_t more)
     return LITRYN_OK;
 }
 
-/* A signature may come from the plan generation the composition read, even when the
- * signer matches geometry against an older complete display. In that case the signature
- * still has to find a match there. An index is meaningful only in its owning display. */
+/* The display whose signatures a page or line takes in place of signing it: the previous one,
+ * where it is the plan generation's the composition read (`indexed`). */
 static const litryn_text_display_view *signature_source(const litryn_text_display_signer *g)
 {
-    const litryn_text_display_request *q = g->q;
-    if (g->indexed)
-    {
-        return litryn_text_display_view_of(q->previous);
-    }
-    const litryn_text_display_local *local = q->local;
-    if (!g->comparable || !local || !local->source || !local->plan_generation)
-    {
-        return NULL;
-    }
-    const litryn_text_display_view *o = litryn_text_display_view_of(local->source);
-    return o->signature_ends && o->line_signature_ends && o->framed == g->framed &&
-                   o->inline_measure == q->inline_measure &&
-                   o->resource_namespace == q->resource_namespace &&
-                   o->plan_generation == local->plan_generation && o->page_count == g->pages
-               ? o
-               : NULL;
+    return g->indexed ? litryn_text_display_view_of(g->q->previous) : NULL;
 }
 
 /* Whether a page without a signature was left unsigned (litryn_text_display_defer_page) rather
@@ -792,6 +775,8 @@ static litryn_result take_signatures(litryn_text_display_signer *g, size_t page,
     memcpy(g->bytes + g->length, o->signatures + at, n);
     g->length += n;
     g->ends[g->signed_pages++] = g->length;
+    /* Taken from a page left unsigned: unsigned too, until it is built (sign_late). */
+    g->deferred[g->signed_pages - 1] = !n && unsigned_page(o, page);
     REQUIRE(g->line_ends.length == record->first_line);
     const size_t first = o->pages[page].first_line;
     const size_t count = o->pages[page].line_count;
@@ -1022,6 +1007,7 @@ litryn_result litryn_text_display_sign_page(void *user, size_t page,
         /* Taken unsigned as its source was left: without a page signature, as take leaves it. */
         g->length = start;
         g->ends[page] = start;
+        g->deferred[page] = true;
     }
     if (local && g->indexed)
     {
@@ -1216,6 +1202,62 @@ litryn_result litryn_text_display_defer_page(void *user, size_t page,
     return sign_lines(g, record, lines);
 }
 
+/* A page left unsigned signed now, as it is built: its signature written after the others, then
+ * moved to its place and every later page's moved past it; `n` its length. */
+static litryn_result sign_late(litryn_text_display_signer *g, size_t page,
+                               const litryn_glyph_geometry_page *record,
+                               const litryn_glyph_geometry_line *lines, size_t *n)
+{
+    const size_t end = g->length;
+    bool signable = true;
+    litryn_page_box box = {0};
+    TRY(page_box_of(g, page, record, lines, &signable, &box));
+    if (signable)
+    {
+        TRY(write_page(g, record, lines, &box));
+    }
+    *n = g->length - end;
+    const size_t at = g->ends[page];
+    if (*n && end > at)
+    {
+        unsigned char *made = NULL;
+        const litryn_result s = litryn_allocate(g->allocator, *n, 1, (void **)&made);
+        if (s != LITRYN_OK)
+        {
+            g->length = end; /* Unsigned still, as it was. */
+            *n = 0;
+            return s;
+        }
+        memcpy(made, g->bytes + end, *n);
+        memmove(g->bytes + at + *n, g->bytes + at, end - at);
+        memcpy(g->bytes + at, made, *n);
+        litryn_deallocate(g->allocator, made, *n, 1);
+    }
+    for (size_t i = page; i < g->signed_pages; ++i)
+    {
+        g->ends[i] += *n;
+    }
+    g->deferred[page] = false;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_text_display_sign_built(litryn_text_display_signer *g,
+                                             const litryn_glyph_geometry_result *geometry)
+{
+    litryn_glyph_geometry_view v;
+    TRY(litryn_glyph_geometry_get(geometry, &v));
+    REQUIRE(g && v.page_count == g->signed_pages);
+    for (size_t p = 0; p < v.page_count; ++p)
+    {
+        if (g->deferred[p] && litryn_glyph_geometry_built(&v, p))
+        {
+            size_t n = 0;
+            TRY(sign_late(g, p, &v.pages[p], v.lines + v.pages[p].first_line, &n));
+        }
+    }
+    return LITRYN_OK;
+}
+
 litryn_result litryn_text_display_sign_deferred(void *user, size_t page,
                                                 const litryn_glyph_geometry_page *record,
                                                 const litryn_glyph_geometry_line *lines,
@@ -1227,36 +1269,9 @@ litryn_result litryn_text_display_sign_deferred(void *user, size_t page,
             g->deferred[page] && (!record->line_count || lines));
     *previous_page = SIZE_MAX;
     *previous_lines = NULL;
-    /* Signed after the signatures: moved to its place, every later page's moved past it. */
-    const size_t end = g->length;
-    bool signable = true;
-    litryn_page_box box = {0};
-    TRY(page_box_of(g, page, record, lines, &signable, &box));
-    if (signable)
-    {
-        TRY(write_page(g, record, lines, &box));
-    }
-    const size_t n = g->length - end;
-    const size_t at = g->ends[page];
-    if (n && end > at)
-    {
-        unsigned char *made = NULL;
-        const litryn_result s = litryn_allocate(g->allocator, n, 1, (void **)&made);
-        if (s != LITRYN_OK)
-        {
-            g->length = end; /* Unsigned still, as it was. */
-            return s;
-        }
-        memcpy(made, g->bytes + end, n);
-        memmove(g->bytes + at + n, g->bytes + at, end - at);
-        memcpy(g->bytes + at, made, n);
-        litryn_deallocate(g->allocator, made, n, 1);
-    }
-    for (size_t i = page; i < g->signed_pages; ++i)
-    {
-        g->ends[i] += n;
-    }
-    g->deferred[page] = false;
+    size_t n = 0;
+    TRY(sign_late(g, page, record, lines, &n));
+    const size_t at = g->ends[page] - n;
     const litryn_text_display_view *o =
         g->comparable ? litryn_text_display_view_of(g->q->previous) : NULL;
     if (!n || !o)

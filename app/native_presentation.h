@@ -72,16 +72,13 @@ typedef struct litryn_live_native_policy
     /* Optional remaining stage ceilings. A session takes only its inspection's part_regions. */
     const litryn_native_capture_limits *capture_limits;
     litryn_serialization_profile *serialization; /* Borrowed, opt-in request observation. */
-    /* Optional, borrowed for the call: this story's last presentation. Its display's pages are
-     * matched to the new ones by signature; with verify_pages, a matched page whose records
-     * differ refuses the capture (the independent check behind every page it lets be reused). */
+    /* Optional, borrowed for the call: this story's last presentation, stopped or whole, whose
+     * composition is the one the reuse store holds. Its display's pages are matched to the new
+     * ones by signature (a pending page offers nothing); with verify_pages, a matched page whose
+     * records differ refuses the capture (the independent check behind every page it lets be
+     * reused). The evaluated view, editing targets, page semantics and snapshot chunks take their
+     * records from it too. */
     const struct litryn_native_presentation *previous;
-    /* Optional, borrowed for the call: this story's last capture where it stopped short of
-     * `previous` (one with pending pages, whose last whole one `previous` is). Its composition is
-     * the one the reuse store holds. The evaluated view, composition, editing targets and
-     * snapshot chunks take their records from it even when its display has pending pages.
-     * NULL selects `previous` for both records and pages. */
-    const struct litryn_native_presentation *composed;
     litryn_allocator retention_allocator; /* Its own bound: exhausting it only reuses less. */
     /* Page chunks of inspection and editing records, which the story's next capture may share
      * instead of copying: it must outlive every presentation that may reference them (a story's

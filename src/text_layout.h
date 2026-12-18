@@ -347,9 +347,6 @@ typedef struct litryn_text_layout_request
     /* Optional, borrowed for the call: this story's last display, whose pages the new one's are
      * matched to (litryn_text_display_view.matches). Matching needs plan reuse. */
     const litryn_text_display *previous;
-    /* Optional, borrowed for signing only. The latest plan generation's display when
-     * `previous` supplies geometry from an older, complete rendering of the story. */
-    const litryn_text_display *signature_source;
     /* Allocates the display's page chunks, which the next display may share: it must outlive
      * every display referencing them. Zero: the layout's allocator, and nothing is shared. */
     litryn_allocator records;

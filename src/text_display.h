@@ -200,9 +200,6 @@ typedef struct litryn_text_display_local
      * compared with the line it was if its paragraph kept its lines, at its index moved alike. */
     size_t edited;
     litryn_u64 plan_generation;
-    /* The plan generation's display if distinct from the owner of the records. Borrowed
-     * only while signing. Its exact pages may supply signatures, never match indices. */
-    const litryn_text_display *source;
 } litryn_text_display_local;
 
 typedef struct litryn_text_display_request
@@ -348,6 +345,11 @@ litryn_result litryn_text_display_sign_deferred(void *user, size_t page,
                                                 const litryn_glyph_geometry_line *,
                                                 size_t *previous_page,
                                                 const litryn_glyph_geometry_line **previous_lines);
+/* Signs each page `geometry` has built that the signer holds unsigned: one taken from a page the
+ * display it reads left unsigned, which is unsigned too until it is built (a page the geometry left
+ * undecided is signed by sign_deferred as it is built). Before a capture with the signer. */
+litryn_result litryn_text_display_sign_built(litryn_text_display_signer *,
+                                             const litryn_glyph_geometry_result *geometry);
 /* The geometry request's reuse_line, with the same signer: signing a page also signs each of its
  * lines; on a page that matched nothing, a line whose signature equals a line of the previous
  * display names it, and the display takes its clusters and glyphs, translated. */

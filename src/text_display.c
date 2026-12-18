@@ -268,9 +268,10 @@ static litryn_result composed(const litryn_glyph_geometry_view *g, litryn_line_c
 }
 
 /* Of a composition's patches (composed), the one from the composition stamped `previous`: its own,
- * its origin's (as a completion's previous display is the last whole one, captured before the
- * stopped build its lines equal) or its reach (as a capture stopped after another stopped one reads
- * the last whole one too). NULL for none. */
+ * its origin's (as a completion's previous display is the one its stopped capture read, captured
+ * before the stopped build its lines equal) or its reach (where builds between patched the one
+ * the previous display was composed from, as a layout stopped after composing does). NULL for
+ * none. */
 static const litryn_line_compose_patch *patch_from(const litryn_line_compose_patch patch[3],
                                                    litryn_u64 previous)
 {

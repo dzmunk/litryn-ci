@@ -3029,7 +3029,6 @@ static litryn_result prefix_check(litryn_allocator a, const litryn_document_resu
     cold.exact_set = false;
     cold.exact_pending = NULL;
     cold.previous = NULL;
-    cold.composed = NULL;
     cold.reuse = NULL;
     cold.verify_pages = false;
     cold.records_allocator = (litryn_allocator){0};
@@ -3238,10 +3237,9 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     litryn_line_geometry_strut story_strut = {0};
     litryn_line_geometry_strut body_strut = {0};
     bool has_story_strut = false;
-    /* The evaluated story is complete even when some pages are pending. Its realization
-     * and view must read the same capture. Page matches still name the display's owner. */
-    const litryn_native_presentation *recent =
-        policy->composed && policy->composed->frame ? policy->composed : policy->previous;
+    /* The story's last capture, stopped or whole: every stage reads it. Its evaluated story is
+     * complete even when some pages are pending. */
+    const litryn_native_presentation *recent = policy->previous;
     const litryn_evaluated_view *last_view =
         recent && recent->frame && !policy->paragraph_edits_full
             ? litryn_render_frame_semantics(recent->frame)
@@ -3275,31 +3273,19 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     {
         s = LITRYN_ERROR_REVISION_MISMATCH;
     }
-    /* The paragraph proof belongs to the story the edit changed. After a stop, the display
-     * matches a different owner. Its page and line matches still stand, but do not use a
-     * paragraph proof about the intervening story to move records from that display. Only
-     * the first-pass placement check needs a separate proof against the whole capture. */
-    const bool same_capture = recent == policy->previous;
+    /* The paragraph proof: against the last capture, whose display the new one is matched to. */
     paragraph_edit edit = {.ask_alone = policy->hold_lines};
-    paragraph_edit earlier_edit = {.ask_alone = true};
-    paragraph_edit *hold = same_capture ? &edit : &earlier_edit;
     if (s == LITRYN_OK && capture && syntax && authored && policy->publishing && recent &&
         recent->frame && !policy->paragraph_edits_full)
     {
         s = litryn_native_edit_records(a, recent, semantics.view, policy->verify_pages, &edit);
-        if (s == LITRYN_OK && policy->hold_lines && !same_capture && policy->previous &&
-            policy->previous->frame)
-        {
-            s = litryn_native_edit_records(a, policy->previous, semantics.view,
-                                           policy->verify_pages, hold);
-        }
     }
     if (s == LITRYN_OK && policy->hold_lines)
     {
         bool target = false;
-        s = hold->alone ? litryn_native_labelled(policy->previous, hold->paragraph, &target)
-                        : LITRYN_OK;
-        if (s == LITRYN_OK && (!hold->alone || target))
+        s = edit.alone ? litryn_native_labelled(policy->previous, edit.paragraph, &target)
+                       : LITRYN_OK;
+        if (s == LITRYN_OK && (!edit.alone || target))
         {
             layout->placement_stopped = true;
             report->layout = *layout;
@@ -4467,10 +4453,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         request.verify_reuse = policy->verify_pages;
         /* The proof's first part holds every other paragraph's records the last capture's. */
         request.local_edit = edit.outcome == LITRYN_PARAGRAPH_EDIT_TAKEN;
-        if (!same_capture && request.local_edit)
-        {
-            request.signature_source = litryn_render_frame_display(recent->frame);
-        }
         request.local_paragraph = edit.paragraph;
         request.local_count = edit.count;
         request.local_was = edit.was_count;
@@ -4528,7 +4510,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             litryn_typesetting_harfbuzz_context cold_hb = {.allocator = a};
             cold.shape_user = &cold_hb;
             cold.previous = NULL;
-            cold.signature_source = NULL;
             cold.reuse = NULL;
             cold.keep_continuation = false;
             cold.local_edit = false;
@@ -4756,14 +4737,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     /* Its second part, once the paragraph is laid out. */
     if (s == LITRYN_OK && edit.outcome == LITRYN_PARAGRAPH_EDIT_TAKEN && layout->display)
     {
-        if (same_capture)
-        {
-            s = litryn_native_edit_lines(policy->previous, layout->display, &edit);
-        }
-        else
-        {
-            edit.outcome = LITRYN_PARAGRAPH_EDIT_PLACEMENT;
-        }
+        s = litryn_native_edit_lines(policy->previous, layout->display, &edit);
     }
     const bool local = s == LITRYN_OK && edit.outcome == LITRYN_PARAGRAPH_EDIT_TAKEN;
     p.paragraph_edit = edit.outcome;
@@ -4988,9 +4962,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
          * there when their items are that page's moved (verify signs and compares them). */
         const litryn_native_presentation *last = policy->previous;
         litryn_page_semantics_previous previous = {0};
-        litryn_page_semantics_previous stopped = {0};
-        litryn_evaluated_snapshot stopped_view;
-        litryn_text_display_view stopped_display;
         litryn_page_semantics_local moved = {0};
         litryn_text_display_view matched;
         litryn_evaluated_snapshot was_view;
@@ -5009,35 +4980,18 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                                                         .moves = moves.data,
                                                         .move_count = moves.length,
                                                         .verify = policy->verify_pages};
-            /* The paragraph proof belongs to the most recent story. Select that capture
-             * for a page only after matching it to that capture's own exact display. */
-            litryn_page_semantics_previous *proved = same_capture ? &previous : NULL;
-            if (!same_capture && records_local && recent->page_semantics.items.length &&
-                recent->edits.view == litryn_render_frame_semantics(recent->frame) &&
-                litryn_evaluated_get(recent->edits.view, &stopped_view) == LITRYN_OK &&
-                litryn_text_display_get(litryn_render_frame_display(recent->frame),
-                                        &stopped_display) == LITRYN_OK)
-            {
-                stopped = (litryn_page_semantics_previous){.semantics = &recent->page_semantics,
-                                                           .view = &stopped_view,
-                                                           .targets = &recent->edits,
-                                                           .verify = policy->verify_pages};
-                previous.stopped = &stopped;
-                previous.stopped_display = &stopped_display;
-                proved = &stopped;
-            }
             /* The records' proof: every page before the edited paragraphs is the last one, its
              * targets and components the same ones; with the placement proof (`local`) every page
              * after them too, moved by their growth, when every later paragraph's source moved
              * (else a page after them is proved by its own items). The display's matches say
              * which pages stand where they stood. */
             litryn_evaluated_snapshot now_view;
-            if (proved && records_local &&
+            if (records_local &&
                 litryn_evaluated_get(litryn_render_frame_semantics(p.frame), &now_view) ==
                     LITRYN_OK &&
                 (edit.count != edit.was_count ||
-                 p.edits.targets.length == proved->targets->targets.length) &&
-                now_view.component_count == proved->view->component_count &&
+                 p.edits.targets.length == previous.targets->targets.length) &&
+                now_view.component_count == previous.view->component_count &&
                 edit.paragraph + edit.count < now_view.records.chunk_count)
             {
                 const litryn_text_chunk_place *chunks = now_view.records.chunks;
@@ -5048,9 +5002,9 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                     .first_item = chunks[edit.paragraph].item,
                     .item_count = chunks[end].item - chunks[edit.paragraph].item,
                     .source = (size_t)edit.source,
-                    .targets = p.edits.targets.length - proved->targets->targets.length,
+                    .targets = p.edits.targets.length - previous.targets->targets.length,
                     .later = local && edit.uniform};
-                proved->local = &moved;
+                previous.local = &moved;
             }
         }
         s = litryn_page_semantics_create(a, p.frame, &p.edits, &gaps, authored,
@@ -5547,8 +5501,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     litryn_vector_destroy(&frame_gutters);
     litryn_vector_destroy(&frame_hanging);
     litryn_deallocate(a, edit.chunks, edit.chunk_count * sizeof(size_t), _Alignof(size_t));
-    litryn_deallocate(a, earlier_edit.chunks, earlier_edit.chunk_count * sizeof(size_t),
-                      _Alignof(size_t));
     litryn_evaluated_destroy(semantics.view);
     litryn_text_display_destroy(layout->display);
     litryn_deallocate(a, layout_held, sizeof(litryn_text_layout_report),

@@ -688,9 +688,9 @@ litryn_result litryn_line_compose_patch_get(const litryn_line_compose_result *,
 litryn_result litryn_line_compose_origin_patch_get(const litryn_line_compose_result *,
                                                    litryn_line_compose_patch *);
 /* The patch from the result the request's `reach` stamped to this one, composed across the builds
- * between, each of which patched the one before it with the same reach (as the captures stopped
- * after a whole one do, each reading that one, PUBLISHING "Pending pages"): what was made from
- * that result fits this one's lines by it. Its `from` is zero when none is kept. */
+ * between, each of which patched the one before it with the same reach (as builds a display never
+ * read do, PUBLISHING "Pending pages"): what was made from that result fits this one's lines by it.
+ * Its `from` is zero when none is kept. */
 litryn_result litryn_line_compose_reach_get(const litryn_line_compose_result *,
                                             litryn_line_compose_patch *);
 /* A result is reference counted: retain adds a holder, destroy removes one and frees the last. */

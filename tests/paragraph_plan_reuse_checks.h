@@ -1056,10 +1056,11 @@ static bool plan_reuse_splice(void)
 /* A frame flow takes the last layout's placement (litryn_publishing_flow_request.previous) of the
  * paragraphs around a paragraph-local edit, placing the edited paragraph alone, its state into the
  * next paragraph the last one's: through frames on three pages, a letter typed into the middle
- * paragraph, and the last paragraph's. A clause that adds lines moves every later paragraph: the
- * composition places them from their plans, and the flow places them too, taking those before. Each
- * layout's flow equals one placed whole (the layout's oracle) and its display a cold layout's;
- * every allocation of a taken flow fails in turn, and the next layout takes it again. */
+ * paragraph, and the last paragraph's, the later layouts stopped after a page and completed. A
+ * clause that adds lines moves every later paragraph: the composition places them from their plans,
+ * and the flow places them too, taking those before. Each layout's flow equals one placed whole
+ * (the layout's oracle) and its display a cold layout's; every allocation of a taken flow fails in
+ * turn, and the next layout takes it again. */
 static bool plan_reuse_flow(void)
 {
 #define FLOW_HEAD \
@@ -1147,6 +1148,11 @@ static bool plan_reuse_flow(void)
         q.local_edit = edits[t].local;
         q.local_paragraph = edits[t].paragraph;
         q.local_count = q.local_was = 1;
+        /* From the third layout on each stops after its first page and is completed from its
+         * continuation, which reads the flow and lines the store keeps for the next layout. */
+        const bool stopped = t >= 2;
+        q.exact_pages = stopped ? 1 : 0;
+        q.keep_continuation = stopped;
         litryn_text_layout_report warm = {0};
         if (t == 1)
         {
@@ -1198,6 +1204,19 @@ static bool plan_reuse_flow(void)
         CHECK(warm.splice ==
               (edits[t].local ? LITRYN_PARAGRAPH_SPLICE_TAKEN : LITRYN_PARAGRAPH_SPLICE_NONE));
         CHECK(warm.flow_taken_paragraphs == edits[t].flowed);
+        q.exact_pages = 0;
+        q.keep_continuation = false;
+        if (stopped)
+        {
+            litryn_text_layout_report completed = {0};
+            CHECK(warm.continuation &&
+                  litryn_text_layout_continue(test_allocator_make(&a), warm.continuation, &q,
+                                              &completed) == LITRYN_OK &&
+                  completed.display);
+            litryn_text_layout_continuation_destroy(warm.continuation);
+            litryn_text_display_destroy(warm.display);
+            warm.display = completed.display;
+        }
         q.reuse = NULL;
         q.local_edit = false;
         litryn_text_layout_report cold = {0};

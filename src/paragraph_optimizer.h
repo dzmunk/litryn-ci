@@ -132,6 +132,21 @@ void litryn_paragraph_reuse_watch_end(litryn_paragraph_reuse_watch *);
 litryn_u64 litryn_paragraph_reuse_generation(const litryn_paragraph_reuse *);
 /* Whether a search with the store may take a plan: it or its partner holds a generation's. */
 bool litryn_paragraph_reuse_holds(const litryn_paragraph_reuse *);
+
+/* How the store's last generation was made from the one before it, numbered `from`
+ * (litryn_paragraph_reuse_generation then): by the splice of a local edit replacing that one's
+ * paragraphs [paragraph, paragraph + was) by `count` (litryn_paragraph_optimizer_request
+ * .local_paragraph, local_count and local_was), which placed `placed` paragraphs from the edited
+ * one on with `lines` lines where `placed_was` had `lines_was` (litryn_paragraph_optimizer_report
+ * .splice_count, splice_was, splice_lines and splice_lines_was). `from` zero: not by a splice. */
+typedef struct litryn_paragraph_reuse_splice
+{
+    litryn_u64 from;
+    size_t paragraph, count, was;
+    size_t placed, placed_was, lines, lines_was;
+} litryn_paragraph_reuse_splice;
+
+litryn_paragraph_reuse_splice litryn_paragraph_reuse_last_splice(const litryn_paragraph_reuse *);
 /* Test hook: the plan the store's last generation holds for paragraph i (NULL: none), and the
  * references on it, one for each generation holding it. */
 const void *litryn_paragraph_reuse_plan(const litryn_paragraph_reuse *, size_t i,

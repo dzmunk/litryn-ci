@@ -20,13 +20,14 @@ import { compare } from './paragraph_edit_journeys.mjs';
     let at = source.lastIndexOf('paragraph 167 has enough');
     const edits = [...'and the '].map((text) => ({ from: at, to: at++, text }));
     const all = 'targets,pages,display,realization,view,semantics,faces,graph';
-    // The word that wraps changes the paragraph's lines, which the flow then places itself.
+    // The word that wraps changes the paragraph's lines and brings a page more: the composer still
+    // takes it as its paragraph's, placing every later paragraph.
     await compare(
         'a paragraph its widow rule moved whole',
         source,
         edits,
         ['taken', 'taken', 'taken', 'lines', 'taken', 'taken', 'taken', 'taken'],
-        ['taken', 'taken', 'taken', 'flow', 'taken', 'taken', 'taken', 'taken'],
+        ['taken', 'taken', 'taken', 'taken', 'taken', 'taken', 'taken', 'taken'],
         [all, all, all, 'targets,pages,realization,view,semantics,faces,graph', all, all, all, all],
     );
 }

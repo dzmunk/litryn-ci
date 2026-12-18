@@ -98,6 +98,7 @@ struct litryn_paragraph_reuse
     size_t key_bytes, line_total;
     /* Sealed: whether every paragraph has a ready plan with a key and inputs. */
     bool complete;
+    litryn_paragraph_reuse_splice last_splice; /* See litryn_paragraph_reuse_last_splice. */
     /* The last identity given out, below identity_end. It only grows, through every generation of
      * this store. */
     litryn_u64 identities, identity_end;
@@ -208,6 +209,11 @@ litryn_u64 litryn_paragraph_reuse_first_generation(const litryn_paragraph_reuse 
 litryn_u64 litryn_paragraph_reuse_generation(const litryn_paragraph_reuse *r)
 {
     return r && r->entries.length && r->generation != UINT64_MAX ? r->generation + 1 : 0;
+}
+
+litryn_paragraph_reuse_splice litryn_paragraph_reuse_last_splice(const litryn_paragraph_reuse *r)
+{
+    return r ? r->last_splice : (litryn_paragraph_reuse_splice){0};
 }
 
 bool litryn_paragraph_reuse_holds(const litryn_paragraph_reuse *r)
@@ -1024,6 +1030,7 @@ litryn_result litryn_optimizer_reuse_begin(litryn_optimizer_builder *b)
     b->reuse_was = b->reuse_keep ? then : 0;
     /* The regions, and from which one on they equal the last generation's. */
     b->reuse_regions_from = SIZE_MAX;
+    b->reuse_regions_same = 0;
     if (b->request->flow)
     {
         const litryn_paragraph_flow *f = b->request->flow;
@@ -1040,6 +1047,17 @@ litryn_result litryn_optimizer_reuse_begin(litryn_optimizer_builder *b)
             rs[i].run_end = i + 1 < f->region_count && same_region(&rs[i], &rs[i + 1])
                                 ? rs[i + 1].run_end
                                 : i + 1;
+        }
+        if (was->shaped)
+        {
+            const reuse_region *old = was->regions.data;
+            const size_t both =
+                was->regions.length < f->region_count ? was->regions.length : f->region_count;
+            while (b->reuse_regions_same < both &&
+                   same_region(&old[b->reuse_regions_same], &rs[b->reuse_regions_same]))
+            {
+                ++b->reuse_regions_same;
+            }
         }
         if (was->shaped && was->regions.length == f->region_count)
         {
@@ -2213,6 +2231,18 @@ void litryn_optimizer_reuse_finish(litryn_optimizer_builder *b, bool success)
     }
     if (success)
     {
+        const litryn_paragraph_optimizer_request *q = b->request;
+        q->reuse->last_splice =
+            b->splice == LITRYN_PARAGRAPH_SPLICE_TAKEN
+                ? (litryn_paragraph_reuse_splice){litryn_paragraph_reuse_generation(q->reuse),
+                                                  q->local_paragraph,
+                                                  q->local_count,
+                                                  q->local_was,
+                                                  b->splice_paragraphs[0],
+                                                  b->splice_paragraphs[1],
+                                                  b->splice_lines[1] - b->splice_lines[0],
+                                                  b->splice_lines[2]}
+                : (litryn_paragraph_reuse_splice){0};
         litryn_vector old_keys = b->request->reuse->keys;
         litryn_vector old_entries = b->request->reuse->entries;
         litryn_vector old_index = b->request->reuse->index;
@@ -2332,15 +2362,25 @@ static litryn_paragraph_splice splice_refusal(const litryn_optimizer_builder *b,
     {
         keeps |= f->keeps[i].with_next;
     }
+    /* A flow with regions added or taken away past those both have equal (a page more or fewer):
+     * the paragraphs before the range stand as they stood where they and the region after the
+     * one the range starts in are equal, and every later paragraph is placed. */
+    const size_t both = f && was->regions.length < f->region_count ? was->regions.length
+                        : f                                        ? f->region_count
+                                                                   : 0;
+    const bool regions = f && (was->regions.length == f->region_count
+                                   ? b->reuse_regions_from == 0
+                                   : b->reuse_regions_same == both && plan_at(was, p) &&
+                                         plan_at(was, p)->start.region + 1 < both);
     /* Without a flow no paragraph places another. With footnotes, a range of the text whose
      * bodies set the lines they did: the cursor holds the notes owed, the placement of a later
      * paragraph reads its own notes' lines, and their places are made again after the text
      * (litryn_optimizer_notes_finish). */
     if (q->line_measure_count || b->band_flow ||
         (b->notes_from != now && (p + n > b->notes_from || !same_notes(b, was))) ||
-        (f && (f->cell_count || f->wrap_count || f->split_count || f->span_count ||
-               f->anchor_count || f->balance || f->first_line_count || f->cap_count || f->shaped ||
-               b->reuse_regions_from != 0 || was->regions.length != f->region_count || keeps)))
+        (f &&
+         (f->cell_count || f->wrap_count || f->split_count || f->span_count || f->anchor_count ||
+          f->balance || f->first_line_count || f->cap_count || f->shaped || !regions || keeps)))
     {
         return LITRYN_PARAGRAPH_SPLICE_FLOW;
     }
@@ -2434,6 +2474,8 @@ litryn_result litryn_optimizer_splice_begin(litryn_optimizer_builder *b, size_t 
     b->splice_checked = SIZE_MAX;
     TRY(splice_range(b, 0, p, 0, &b->splice_lines[0]));
     b->cursor = plan_at(b->request->reuse, p)->start;
+    b->splice_to_end =
+        b->request->flow && b->request->reuse->regions.length != b->request->flow->region_count;
     /* Taken once placing after the range carries the cursor the last generation's did
      * (litryn_optimizer_splice_finish), or at the text's end. */
     b->splice = LITRYN_PARAGRAPH_SPLICE_PLACEMENT;
@@ -2491,7 +2533,8 @@ litryn_result litryn_optimizer_splice_finish(litryn_optimizer_builder *b, size_t
      * `then`, every later paragraph stands as it stood there, its lines numbered on from here.
      * The text's end takes it at once. */
     const bool ends = pi == now;
-    if (!ends && !litryn_optimizer_same_cursor(&b->cursor, &plan_at(was, then - 1)->cursor))
+    if (!ends && (b->splice_to_end ||
+                  !litryn_optimizer_same_cursor(&b->cursor, &plan_at(was, then - 1)->cursor)))
     {
         *open = true;
         return LITRYN_OK;

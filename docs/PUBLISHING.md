@@ -1560,7 +1560,15 @@ cursor the last build carried into the paragraph it was (its region, the extent 
 area and the carry owed, an open row), and from there every paragraph is restored as it stood at
 its index moved, its lines numbered on; where no later region absorbs the change, every paragraph to
 the text's end is placed so (`litryn_paragraph_optimizer_report.splice_count` and `splice_was` name
-the paragraphs placed from the edit on). With footnotes, a range of the text whose notes' bodies
+the paragraphs placed from the edit on). A flow with regions added or taken away past those both
+have equal (a page more or fewer, as the page counts a paragraph's lines move are tried) is spliced
+too, where the paragraphs before the range end before the last region both have: every paragraph
+after the range is then placed. A layout whose placement is not kept (one composed at page counts
+its lines showed were not exact, or the first pass's held lines) leaves the plan store at the
+generation its splice made, which no display read; the store keeps how that splice made it
+(`litryn_paragraph_reuse_last_splice`), and the next layout of the same edit against the last
+display splices that generation's paragraphs it placed again, its display's proof the two splices'
+together. With footnotes, a range of the text whose notes' bodies
 set the lines they did, with the same gap and measure, the notes' places made again from the lines.
 Only the lines the build composed rather than restored are checked against their composition,
 spacing, scaling and advances (all under verify). The frame flow takes the last placement of the
@@ -1938,7 +1946,10 @@ from it, but keeps its line signatures, which a later capture takes for a page u
 rather than signing it again. Under the paragraph-local proof a pending page no take named is left
 undecided: its reuse is not asked and it has no page signature until it is built, when it is signed and matched
 (`litryn_text_display_sign_deferred`), so a key far from the view signs no page past it
-(`pageReuse`'s ninth count); a later capture compares such a page by its counts and box alone. Its packet head states its lines before
+(`pageReuse`'s ninth count); a later capture compares such a page by its counts and box alone, and
+a page it takes from one is unsigned too (counted there as well) until it is built, when it is
+signed (`litryn_text_display_sign_built`), so that every built page has its signature for a
+capture without the proof to match. Its packet head states its lines before
 the last exact page and none past it, and the retention keeps a copy of it, so that the next
 publication refers to one the same instead of sending it again; its paint is
 the paint, frames and key it was last painted with, referred to, with the outlines that paint used
@@ -1954,20 +1965,14 @@ every page after them is taken whole, as when a typed character's paragraph runs
 every page is exact: the capture builds the changed pages alone, as a whole one would, and leaves
 none for a completion to build again. A kept story
 result serves a request only when it is whole or stopped no earlier. A stopped result holds the whole story and only its exact pages' geometry.
-The next edit takes the latest story's realization, view, paragraph proof, composition, semantic
-lists, placement sources, logical targets and snapshot chunks. The first-pass check for holding
-lines still proves that the edited paragraph stands alone against the whole capture it reads.
-An exact page outside the changed paragraphs can supply its page and line signatures from
-the stopped display of the same plan generation, with its line range and box checked. Under
-verify the signer rebuilds both signatures and compares them. Page semantics checks the
-stopped display's exact page at the same index against the new display, including framing,
-measure, resources and the nonempty page signature. The story's paragraph proof applies
-only to that capture. If the page does not match, the whole display's match and line moves
-remain available, without that proof. Geometry and line moves still use the last whole
-capture when available. Its physical indices never name records in the stopped display.
-The continuation keeps only the whole display in that case.
-Its composition keeps a patch from the whole one's composed across the
-stopped ones' builds between (`litryn_line_compose_reach_get`), which proves what it takes as its own
+The next capture reads the story's last result, stopped or whole, for every stage: realization,
+view, paragraph proof, composition, semantic lists, placement sources, logical targets, snapshot
+chunks, page and line matches, geometry, line moves and page semantics. There is one choice of
+capture. A pending page of it offers no records, so a page the new capture needs there is built;
+an exact page outside the changed paragraphs supplies its page and line signatures from that
+display, the plan generation's, with its line range and box checked (under verify the signer
+rebuilds both and compares them). Its composition keeps a patch from the one before it composed
+across the builds between (`litryn_line_compose_reach_get`), which proves what it takes as its own
 patch would: a burst of keys after one that left pages pending captures each like the first.
 Serialization keeps the units alike: the first
 publication to leave pages pending after a whole one holds that one's pages, packet units, stories
@@ -1975,9 +1980,10 @@ and lines (`litryn_publication_retention.whole`) before writing over its own, un
 whole again, and a publication whose stories' records were mostly taken from those captures proves
 its pages and lines the same from them, so a completion writes only what is new and the wire still
 refers only to units the last sections held (each found by the unit itself). A stopped capture
-that read the story's last whole capture (or none) keeps its layout past the stop
+keeps its layout past the stop
 (`litryn_text_layout_continuation`: its composition, placement, glyph geometry and the state its
-display read), held by the story's stopped result with the result it read and counted in the story
+display read; its frame flow and line records are those the plan store keeps for the next layout to
+place and carry lines from, read there), held by the story's stopped result with the result it read and counted in the story
 store's retained bytes; a capture of the same story key, reads and plan store wanting more pages
 continues it, reading the graph and realization made again from the same source and the
 presentation the stopped capture read; its glyph geometry builds the pending pages the new stop
@@ -2094,8 +2100,8 @@ source range with a whole session before the remaining pages complete.
 `exact_pages_follow_the_edit` holds the stop to the edit's page past the viewport and to a second
 text's edit, `exact_pages_are_a_set` makes exact only the window and an edit's page far past
 it, for a first key and a second, and completes the set equal to a cold open, `taken_pages_stay_exact` leaves no page pending after a character typed in place, keeps
-pages pending past a typed character while they are, and completes them from the last whole capture
-equal to a cold open. `burst_then_completion` compares a split, individual keystrokes and a replacement
+pages pending past a typed character while they are, and completes them by continuing the stopped
+layout, equal to a cold open. `burst_then_completion` compares a split, individual keystrokes and a replacement
 across the break with a whole session and a cold completion, and checks when realization, view
 and targets are reused. The test `stops_refused_by_cause` counts a stop made whole, holds the stop of a note
 read after its paragraph, and leaves the pages after a first publication's stop blank, the stop
