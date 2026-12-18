@@ -196,14 +196,28 @@ litryn_result litryn_evaluated_get(const litryn_evaluated_view *view,
  * realization of the same story from (litryn_content_realize_driven). Borrowed from the view. */
 litryn_result litryn_evaluated_realized(const litryn_evaluated_view *view,
                                         litryn_content_realized *out);
+
+/* What a view took of the last one (litryn_evaluated_taken_from): `last`'s paragraphs [first,
+ * first + was_count) became the view's [first, first + count), every later one moved by their
+ * difference (the chunk past the last paragraph, made with them, among those made): from the first
+ * run the realization made to the end of its last, kept chunks between them included; `made`
+ * (ascending, borrowed from the view) every chunk made again, those of the range among them and any
+ * other in place of the one at its index (one whose sources stand on both sides of the edit). Every
+ * other chunk is the one `last` held where it moved, at the bases the realization derived. `moved`
+ * when its store or its chunks', occurrences' or boundaries' count is not `last`'s: numbers a kept
+ * chunk's records name past what it made may then have moved. */
+typedef struct litryn_evaluated_taken
+{
+    const size_t *made;
+    size_t made_count;
+    size_t first, was_count, count;
+    bool moved;
+} litryn_evaluated_taken;
+
 /* Whether `view` took `last`'s records but for the chunks it made again
- * (litryn_evaluated_request.last), and which, ascending: those its realization made again and
- * those whose sources stand on both sides of the edit. Every other chunk is the one `last` held
- * at its index, at the bases the realization derived, and the contexts and occurrences are
- * `last`'s. Borrowed from the view. */
+ * (litryn_evaluated_request.last), and what it made. */
 bool litryn_evaluated_taken_from(const litryn_evaluated_view *view,
-                                 const litryn_evaluated_view *last, const size_t **made,
-                                 size_t *count);
+                                 const litryn_evaluated_view *last, litryn_evaluated_taken *out);
 /* Whether two views hold the same records, contexts, occurrences, bases and charged work: the
  * oracle for a view that took the last one's (litryn_evaluated_request.last). */
 bool litryn_evaluated_equal(const litryn_evaluated_view *a, const litryn_evaluated_view *b);

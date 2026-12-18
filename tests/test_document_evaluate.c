@@ -5110,9 +5110,9 @@ static bool holders_exact(const litryn_typography_context *contexts, size_t coun
 static void store_records(const litryn_typography_store *s, size_t *provenance, size_t *paragraphs,
                           size_t *values)
 {
-    *provenance = s ? s->properties.live : 0;
-    *paragraphs = s ? s->paragraphs.live : 0;
-    *values = s ? s->values.live : 0;
+    *provenance = s ? s->records->properties.live : 0;
+    *paragraphs = s ? s->records->paragraphs.live : 0;
+    *values = s ? s->records->values.live : 0;
 }
 
 static const litryn_typography_context *story_contexts(const litryn_document_result *r,

@@ -688,6 +688,11 @@ void litryn_driver_sequence_drop(const litryn_driver_sequence *s)
     }
 }
 
+const void *litryn_driver_sequence_prefix(const litryn_driver_sequence *s)
+{
+    return s ? s->prefix : NULL;
+}
+
 size_t litryn_driver_sequence_count(const litryn_driver_sequence *s)
 {
     return s ? s->chunks.count : 0;
@@ -976,15 +981,22 @@ static bool same_keys(const litryn_driver_chunk *x, const litryn_driver_chunk *y
     return true;
 }
 
-/* Last chunks [at, end) made again by the stage, as any number of chunks. */
-static litryn_result make(walk *w, size_t at, size_t end, unsigned why, bool *made)
+/* Last chunks [at, *end) made again by the stage, as any number of chunks; *end as far as the
+ * stage made them. */
+static litryn_result make(walk *w, size_t at, size_t *to, unsigned why, bool *made)
 {
     const size_t before = build_count(&w->build);
     const size_t waiting = w->build.chunks.length;
-    TRY(w->stage->make(w->stage->user, &w->build, at, end, why, w->handed, w->sums, made));
+    const size_t asked = *to;
+    TRY(w->stage->make(w->stage->user, &w->build, at, to, why, w->handed, w->sums, made));
     if (!*made)
     {
         return LITRYN_OK;
+    }
+    const size_t end = *to;
+    if (end < asked || end > w->last->chunks.count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const size_t after = build_count(&w->build);
     if (after < before || w->build.chunks.length != waiting + (after - before))
@@ -1146,14 +1158,22 @@ static litryn_result run(walk *w, const dirty *d, size_t m)
             ++end;
         }
         bool made = false;
-        TRY(make(w, j, end, why, &made));
+        const size_t asked = end;
+        TRY(make(w, j, &end, why, &made));
         if (!made)
         {
             w->report->outcome = LITRYN_DRIVER_WHOLE;
             return LITRYN_OK;
         }
-        w->report->replaced += why == LITRYN_DRIVER_NAMED ? end - j : 0;
+        w->report->replaced += why == LITRYN_DRIVER_NAMED ? asked - j : 0;
         w->report->read_dirty += why == LITRYN_DRIVER_READ;
+        /* Dirty chunks the stage made on to are made. */
+        while (k < m && d[k].chunk < end)
+        {
+            w->report->replaced += d[k].why == LITRYN_DRIVER_NAMED;
+            w->report->read_dirty += d[k].why == LITRYN_DRIVER_READ;
+            ++k;
+        }
         j = end;
         settled = converged(w, j);
     }

@@ -113,7 +113,8 @@ litryn_result litryn_typography_box_line(builder *b, litryn_authored_handle h,
     litryn_line_evaluation e;
     TRY(litryn_line_evaluate(b->result->allocator, b->request->source, b->request->source_id,
                              b->request->authored, h, BOX_LINE, names ? &scope.lines : NULL, names,
-                             b->budget, &b->result->store->stop_lists, &parts->line.line, &e));
+                             b->budget, &b->result->store->records->stop_lists, &parts->line.line,
+                             &e));
     if (e.outcome != LITRYN_LINE_EVALUATED && e.outcome != LITRYN_LINE_NOT_LINE)
     {
         return refuse(b, LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE, e.at,
@@ -340,7 +341,7 @@ static litryn_result box_gradient_spots(builder *b, const box_scope *scope, litr
         return LITRYN_OK;
     }
     litryn_vector stops;
-    TRY(litryn_typography_copy_stops(b, &b->result->store->stop_lists, g, &stops));
+    TRY(litryn_typography_copy_stops(b, &b->result->store->records->stop_lists, g, &stops));
     litryn_gradient_stop *stop = stops.data;
     litryn_result status = LITRYN_OK;
     for (size_t i = 0; status == LITRYN_OK && i < stops.length && !litryn_typography_box_refused(b);
@@ -871,8 +872,9 @@ static litryn_result native_paint(builder *b, const native_option *o, const char
         {
             /* The graph's gradient, held in the store's lists. */
             *gradient = v->gradient;
-            TRY(litryn_stop_table_translate_gradient(&b->result->store->stop_lists, view.stops,
-                                                     gradient->stops, &gradient->stops));
+            TRY(litryn_stop_table_translate_gradient(&b->result->store->records->stop_lists,
+                                                     view.stops, gradient->stops,
+                                                     &gradient->stops));
             litryn_typography_first_stop(view.stops, &v->gradient, &color, &printed);
         }
         else if (v->kind == LITRYN_PUBLISHING_VALUE_COLOR)
@@ -921,7 +923,7 @@ static litryn_result native_dash(builder *b, const native_option *o, const char 
     }
     if (status == LITRYN_OK && dash.length)
     {
-        status = litryn_stop_table_intern_dash(&b->result->store->stop_lists, dash.data,
+        status = litryn_stop_table_intern_dash(&b->result->store->records->stop_lists, dash.data,
                                                dash.length, &line->dash);
     }
     if (status == LITRYN_OK && dash.length)

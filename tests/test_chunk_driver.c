@@ -78,9 +78,10 @@ static litryn_result read_value(void *user, litryn_u64 name, const unsigned char
     return LITRYN_OK;
 }
 
-static litryn_result make_chunk(void *user, litryn_driver_build *build, size_t at, size_t end,
+static litryn_result make_chunk(void *user, litryn_driver_build *build, size_t at, size_t *to,
                                 unsigned why, const void *prefix, const size_t *bases, bool *made)
 {
+    const size_t end = *to;
     model *m = user;
     (void)why;
     (void)bases;
@@ -342,9 +343,10 @@ static litryn_result long_read(void *user, litryn_u64 name, const unsigned char 
     return LITRYN_OK;
 }
 
-static litryn_result long_make(void *user, litryn_driver_build *build, size_t at, size_t end,
+static litryn_result long_make(void *user, litryn_driver_build *build, size_t at, size_t *to,
                                unsigned why, const void *prefix, const size_t *bases, bool *made)
 {
+    const size_t end = *to;
     (void)why;
     (void)prefix;
     (void)bases;
@@ -518,9 +520,10 @@ static litryn_result list_read(void *user, litryn_u64 name, const unsigned char 
 
 /* The replaced run made as the items now in its place; any other last chunk as the item now at
  * its place. */
-static litryn_result list_make(void *user, litryn_driver_build *build, size_t at, size_t end,
+static litryn_result list_make(void *user, litryn_driver_build *build, size_t at, size_t *to,
                                unsigned why, const void *prefix, const size_t *bases, bool *made)
 {
+    const size_t end = *to;
     list_model *m = user;
     (void)bases;
     litryn_u64 number;

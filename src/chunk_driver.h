@@ -94,6 +94,8 @@ size_t litryn_driver_sequence_count(const litryn_driver_sequence *s);
 /* Its counts summed over every chunk: the bases past the last. */
 void litryn_driver_sequence_totals(const litryn_driver_sequence *s,
                                    size_t totals[LITRYN_DRIVER_SPACES]);
+/* The value handed into its first chunk; NULL without prefix values. */
+const void *litryn_driver_sequence_prefix(const litryn_driver_sequence *s);
 /* Chunk `index`, its bases summed in time logarithmic in the chunks. */
 litryn_result litryn_driver_sequence_chunk(const litryn_driver_sequence *s, size_t index,
                                            litryn_driver_chunk *out);
@@ -145,9 +147,10 @@ typedef struct litryn_driver_stage
      * in their place now (each litryn_driver_build_chunk, then its reads): as many as they were,
      * more (a paragraph split), fewer or none (paragraphs joined or removed). A run of more than
      * one is of consecutive chunks the change names; a read or what is handed in makes one chunk
-     * again at a time. *made false when the stage cannot make them alone: then it computes
-     * whole. */
-    litryn_result (*make)(void *user, litryn_driver_build *build, size_t at, size_t end,
+     * again at a time. The stage may make later chunks with them, raising *end past the last it
+     * made in their place (a walk that stops only where a chunk begins). *made false when the
+     * stage cannot make them alone: then it computes whole. */
+    litryn_result (*make)(void *user, litryn_driver_build *build, size_t at, size_t *end,
                           unsigned why, const void *prefix, const size_t *bases, bool *made);
 } litryn_driver_stage;
 

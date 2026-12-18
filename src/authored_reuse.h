@@ -113,6 +113,10 @@ bool litryn_authored_result_has_locators(const litryn_authored_result *result);
 litryn_result litryn_authored_locator_from_handle(const litryn_authored_result *result,
                                                   litryn_authored_handle handle,
                                                   litryn_authored_locator *out_locator);
+/* The handle of the node `locator` names in `result`, a result of the same domain. */
+litryn_result litryn_authored_locator_handle(const litryn_authored_result *result,
+                                             litryn_authored_locator locator,
+                                             litryn_authored_handle *out_handle);
 
 litryn_result litryn_authored_reuse_initialize(const litryn_authored_result *flat,
                                                litryn_authored_result **out_result,

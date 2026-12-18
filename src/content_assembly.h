@@ -15,6 +15,18 @@ typedef struct litryn_assembly_request
     litryn_u64 revision, identity;
     size_t source_length, calls;
     litryn_content_realize_limits limits;
+    /* With `resume`: the walk goes on in the story's text before its child `resume_child`, as
+     * after the gap before it, numbering occurrences from `resume_occurrence`; the text's own is
+     * the first (zero), entered before and not again. It pauses before entering its child
+     * `pause` (litryn_content_assembly_paused), the gap before that child read; at the text's
+     * child count, after the gap after its last child, before the first footnote's body not among
+     * `footnotes`; SIZE_MAX: never. Resumed at the text's child count, the gap after its last
+     * child read before, it enters the bodies of `footnotes` (authored \\footnote nodes, in order)
+     * as its footnotes, and no other, each after that gap as a walk of the whole text does. */
+    bool resume;
+    size_t resume_child, resume_occurrence, pause;
+    const litryn_authored_handle *footnotes;
+    size_t footnote_count;
 } litryn_assembly_request;
 
 typedef enum litryn_assembly_outcome
@@ -99,6 +111,18 @@ litryn_result litryn_content_assembly_report(const litryn_content_assembly *asse
                                              litryn_assembly_report *out);
 litryn_result litryn_content_assembly_request(const litryn_content_assembly *assembly,
                                               litryn_assembly_request *out);
+/* Whether a resumed walk (litryn_assembly_request.resume) paused before its pause child, and how
+ * many notes it met: the bodies of those are entered after the text, which a paused walk is not
+ * past. A paused walk goes on to `pause`, a later child (SIZE_MAX: to the text's end), at the next
+ * litryn_content_assembly_next. */
+bool litryn_content_assembly_paused(const litryn_content_assembly *assembly);
+size_t litryn_content_assembly_notes(const litryn_content_assembly *assembly);
+/* How many of those notes are footnotes; footnote `index`'s node and the child of the text its
+ * mark is in, false for a generated one or past the last. */
+size_t litryn_content_assembly_footnotes(const litryn_content_assembly *assembly);
+bool litryn_content_assembly_footnote(const litryn_content_assembly *assembly, size_t index,
+                                      litryn_authored_handle *node, size_t *child);
+litryn_result litryn_content_assembly_pause_at(litryn_content_assembly *assembly, size_t pause);
 size_t litryn_content_assembly_event_count(const litryn_content_assembly *assembly);
 litryn_result litryn_content_assembly_event(const litryn_content_assembly *assembly, size_t index,
                                             litryn_assembly_event *out);

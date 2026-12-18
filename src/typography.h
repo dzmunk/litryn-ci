@@ -792,6 +792,10 @@ litryn_result litryn_typography_paragraph_intern(const litryn_typography_result 
                                                  const litryn_publishing_paragraph *block,
                                                  const litryn_publishing_paragraph **out);
 void litryn_typography_paragraph_hold(const litryn_publishing_paragraph *block);
+/* One more context points at `context`'s records: a context copied into another store of the same
+ * records (litryn_typography_store_derive), whose builder may release them as it releases its
+ * own. */
+void litryn_typography_context_hold(const litryn_typography_context *context);
 void litryn_typography_paragraph_release(const litryn_typography_result *,
                                          const litryn_publishing_paragraph *block);
 /* Oracle: how many hold `record`, a record of the store's: its contexts and text paragraphs

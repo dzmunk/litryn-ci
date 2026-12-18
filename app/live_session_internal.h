@@ -98,6 +98,10 @@ struct litryn_live_session
     /* What the edits since the last publication's revision did, stated to the next one
      * (litryn_document_local_edit). */
     litryn_document_local_edit local;
+    /* The identities of the nodes its edits replaced (litryn_document_local_edit.replaced) and
+     * the kept nodes they moved (.moved); while one edit is stated, the nodes it moved and those
+     * it replaced. */
+    litryn_vector local_nodes, local_moved, local_edit_moves, local_scratch;
     /* Where the last edit of the Source ended, at the revision it made: the end `local` leaves
      * unstated when an edit splits or joins paragraphs. */
     size_t edit_end;
@@ -349,6 +353,12 @@ litryn_result litryn_live_planned_source_parses(litryn_live_session *s,
 litryn_result litryn_live_selection_get(litryn_live_session *s, litryn_live_edit_target id,
                                         native_selection *out);
 /* The paragraph of a selection's target's text, SIZE_MAX for none. */
+/* The nodes the splice `work` of `was` into `now` states (litryn_document_local_edit): the kept
+ * ones it gave other handles composed into the statement's moves (local_moved), and with no edit
+ * stated before it, the identities of those it replaced (local_nodes). */
+litryn_result litryn_live_local_nodes(litryn_live_session *, const litryn_authored_result *was,
+                                      const litryn_authored_result *now,
+                                      const litryn_authored_update_measurement *work);
 /* The marks text typed at the caret `p` takes, a set of `1u << litryn_authored_wrapper_kind`: its
  * place's, or with `keep` those of the formatting a deletion just took away there too. */
 litryn_result litryn_live_typing_marks(litryn_live_session *, const native_selection *p, bool keep,

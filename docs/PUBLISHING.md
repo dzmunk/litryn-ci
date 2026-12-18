@@ -1599,9 +1599,11 @@ after the last paragraph. Each chunk declares what it is made from:
 
 - *Its nodes*: the identities of the authored items its suppliers belong to, the paragraph's own
   and a separator item's before it. A footnote's body, collected after the text, is a chunk of its
-  note's node. The authored update states which nodes it replaced: the edited item, made again
-  node for node in the shape it had (its calls' values, a note's body among them, keep their
-  handles), and every node it holds. A chunk is made again only when one of its nodes was.
+  note's node. The authored update states which nodes it replaced: the edited items, made again
+  node for node in the shape they had (their calls' values, a note's body among them, keeping
+  their handles) or as other items, and every node they hold; and the kept nodes it moved to other
+  handles, as a splice that shrinks the node store fills its holes
+  (`litryn_document_local_edit.moved`). A chunk is made again only when one of its nodes was.
 - *What it reads by name*: a generated number its text shows (a note's mark, a numbered item's or
   heading's number), read from the semantic index by the node that has it, and what a `\ref` shows
   of its target (its label, number, title, or label and title), read from the target's entry by the
@@ -1625,10 +1627,41 @@ is handed changed is made one for one. A sequence whose every made chunk is made
 what the one it replaced did shares the last one's index; another has the last index moved through
 the splices, each kept key's chunk renumbered and the made chunks' keys merged in, one linear pass
 with no walk of the chunks and no sort. The realization moves a taken chunk's records by what the
-chunks made before it added, the bases the driver derived. It makes a run's chunks one for one, a
-paragraph and its note's body after it, and refuses a chunk whose shape changed, so an edit that
-changes how many paragraphs there are realizes its story whole: its contexts, occurrences and
-numbers are absolute, and the builder cannot resume at a chunk inside a story.
+chunks made before it added, the bases the driver derived. An edit that made one item again node
+for node makes its chunk one for one, a paragraph and its note's body after it. One that made k
+items again as m (a paragraph split or two joined, an item or heading added or removed) resumes
+the builder inside the story. Each chunk's prefix value is what the flow hands on between
+paragraphs: its leading, pending and taken break, tab and fixed-space state, list marker, whether
+the next paragraph is unindented, separation, generated line count, paragraph scope, the
+boundaries pending at the chunk's start, and how many boxes, tables (with their parts, column
+widths and row cells) and gradients the typography's store holds there
+(`litryn_typography_numbered`), and whether the footnotes' bodies collected after the text have
+begun. It is resumable only where the text's own body alone is open and no paragraph is held (a
+heading's, kept with the paragraph after it, so a paragraph directly after a heading walks from the
+heading); before a footnote's body the paragraph open is completed and the text's scope taken
+again with no boundary, as a gap after the text's last item takes it, the body's own scope then
+giving the boundary it gives after any other (`litryn_text_flow_rescope`). The walk starts at the
+nearest chunk at or before the first replaced one handed a resumable state, on a typography store
+derived from the last one (`litryn_typography_store_derive`: its contexts before that chunk, its
+pooled records shared, none of its numbered records), with the assembly resumed at that chunk's item
+(`litryn_assembly_request.resume`) and paused before the next chunk of the last sequence a walk may
+resume at. Where what the walk hands on there is the last one's, the rest is taken: its contexts,
+occurrences, paragraphs, boundaries and suppliers renumbered, and the nodes the update moved
+renamed in them, provenance records included, and the boxes, tables and gradients its chunks made
+at the numbers they had (`litryn_typography_store_take`), as many coming before them; otherwise
+the walk goes on to the next such chunk. A box added or removed so walks on to the text's end. A
+gradient is kept once and a later chunk may name it, so a walk that pauses with as many gradients
+as the last realization had there but other ones realizes the story whole.
+A text walk pauses, at the latest, after the text's last item, before the footnotes' bodies; the
+footnotes whose marks the items it made hold wait there. A body is a chunk of its note's node, and
+its number a read of the semantic index, so the walk makes again the bodies of replaced notes, and
+those whose numbers moved, each run from the nearest body boundary at or before it: the assembly
+resumes after the text's last item entering just the bodies asked for
+(`litryn_assembly_request.footnotes`), the waiting notes' bodies among them in the order of their
+marks before the next kept body whose mark follows theirs, and pauses after them. Every other body
+is taken with the text's chunks. A note that waits past every body made again (the last note
+added, its number moving none), a generated note, an endnote and a text a `\block` wraps realize
+the story whole.
 
 A chunk made again is made from its paragraph's fragments read anew: each Text as it is now (one
 that ended an empty paragraph before the chunk's own, a space between a table's rows, ending it
@@ -1641,7 +1674,16 @@ replaced and, past it, what it hands on (the absolute numberings' sums) with wha
 handed on there; every other chunk is the last one's, its records held, its numbers at the derived
 bases and its source origins moved through the edit map. A chunk whose sources lie on both sides of
 the edit (the paragraph around a note's body that changed) keeps its records, each supplier's
-origin moved alone; the view makes its records again. A table's cells are paragraphs, so chunks, of their own;
+origin moved alone; the view makes its records again. The view takes the last view's records but
+for the chunks the realization made and those: with the same store and as many chunks, occurrences
+and boundaries, one for one, the occurrences held; otherwise as the edit map's range of chunks
+replaced, every later chunk the last one's at its index moved, its occurrence and context bases past
+the runs the map states, the contexts the realization made checked and charged as a full view
+checks them, and the occurrences made from the realization's. The edit map states each run of
+walks apart, a paragraph's and a footnote body's (`litryn_edit_map_runs`, up to
+`LITRYN_EDIT_RUNS`; a space with more is unknown and the view is made whole). It states what it
+took (`litryn_evaluated_taken_from`: the chunks made, the range from the first run's start to the
+last one's end, and whether anything past it was numbered anew). A table's cells are paragraphs, so chunks, of their own;
 its tables, rows, cells and widths, and the gradients its text colours and lines name, are its
 contexts' records in the typography's store, which a realization the driver made shares with the
 last one. A story with records beside its chunks (objects, maths, calls' values and forwarded
@@ -1658,15 +1700,17 @@ i's records, the last chunk none. Each chunk hands on a prefix value: the struct
 end (a list, an item, a quote, a heading, a note's body, each with its tag), the figure a caption
 names, the language read and the next note's number. Tags, language bytes and notes are numbered
 absolutely, so the walk converges only where their counts before a chunk are the last ones'; links,
-spans and formulas are numbered per story and moved. When the view took the edit, the lists' walk
+spans and formulas are numbered per story and moved. When the view took the edit one for one,
+nothing past it numbered anew, the lists' walk
 makes again the chunks the view made, each later one while what it is handed differs, and takes
 every other chunk's records, each link's, span's and formula's logical place moved by its
 paragraph's; a letter in a mark's paragraph or in a note's body is taken so. A chunk is not made
 alone when a link or span reaches across its ends, then or now, or when its Notes are not the last
 ones'.
 
-An edit the view did not take but the records' proof states (paragraphs [P, P + m) became
-[P, P + n): one added, split, joined or removed) reads the range again from the last lists' prefix
+An edit the view took as a range, numbering what follows anew, from the first chunk it made to the
+last, or one the view did not take but the records' proof states (paragraphs [P, P + m) became
+[P, P + n): one added, split, joined or removed), reads the range again from the last lists' prefix
 at P, which must name no node of the last result, and each later paragraph until what it is handed
 is the last lists' there, plain and with as many notes; the rest are the last records with their
 tags and language bytes numbered past those read again. The Notes read again are paired with the
@@ -1677,8 +1721,9 @@ either end of the range makes the lists whole. Under verify the lists are also c
 compared, chunk sequences included, an unresumable prefix compared by its chunk's counts alone.
 
 The editing targets follow the same chunks: the targets the full capture makes from chunk i's
-mappings, the first target of each chunk kept with them. A chunk the view kept (or, for an edit the
-view did not take, one outside the statement's range) takes its last targets moved, each mapping
+mappings, the first target of each chunk kept with them. A chunk the view kept (outside its range
+and not made again, or, for an edit the view did not take, outside the statement's range) takes its
+last targets moved, its occurrences by the occurrences the range added when past it, each mapping
 naming its target moved with the run of kept chunks around it, a note's target scoped to its body as
 it stands now; a chunk made again is captured as the full capture captures it, a Text it makes
 being no kept chunk's. Every Text made must be answered as capable, and the answers past it are the

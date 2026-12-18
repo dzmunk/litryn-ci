@@ -6230,6 +6230,31 @@ static bool pages_past_the_view(void)
            past_the_view_of("\\paginate(s,width:3in,height:2.2in,margin:0.25in){", "", true);
 }
 
+/* One edit applied to three sessions (edit_all) whose realization the driver made from the last
+ * one, walking the text again over the items the edit made, in both reusing sessions; and whose
+ * evaluated view, semantic lists and editing targets were taken but for those it made. */
+static bool edit_realized(session *t, const char *from, const char *to, const char *name)
+{
+    CHECK(edit_all(t, 3, from, to, name));
+    static const unsigned stages[] = {LITRYN_PARAGRAPH_STAGE_REALIZATION,
+                                      LITRYN_PARAGRAPH_STAGE_VIEW, LITRYN_PARAGRAPH_STAGE_SEMANTICS,
+                                      LITRYN_PARAGRAPH_STAGE_TARGETS};
+    for (size_t i = 0; i < 2; ++i)
+    {
+        size_t counts[19] = {0};
+        CHECK(reuse_tuple(t[i].s, "paragraphEdits", counts, 19) == 19);
+        for (size_t k = 0; k < sizeof(stages) / sizeof(*stages); ++k)
+        {
+            const size_t taken = counts[13 + stages[k]];
+            if (taken != 1)
+                fprintf(stderr, "%s: stage %u taken %zu in session %zu\n", name, stages[k], taken,
+                        i);
+            CHECK(taken == 1);
+        }
+    }
+    return true;
+}
+
 /* Each kind of input a chunk of the realization declares, changed in turn: its own node (a letter
  * in plain text, in a paragraph holding a note's mark, in the note's body, in a list item, a
  * heading, a span), the numbers its generated text reads (a note's mark added before others and
@@ -6241,7 +6266,12 @@ static bool pages_past_the_view(void)
  * one split in its middle or at its end, two joined, a list item or a heading split, a mark added
  * before every other and deleted). Then a story with a table and references: a letter in a cell or
  * in a reference's paragraph is taken, as is one in a heading whose references read its number
- * alone; one in a title a reference reads, the heading's own note reading it, is made whole. */
+ * alone; one in a title a reference reads, the heading's own note reading it, is made whole. A
+ * paragraph split, joined, added or removed, after a list, a heading, a box, a table or a
+ * gradient, or a box or table added, is walked again from the nearest chunk a walk resumes at, its
+ * view, semantic lists and targets taken but for the range (edit_realized); in a footnoted story
+ * too, between marks, before or after one, holding one added or removed, the bodies of the notes
+ * it replaced or renumbered walked again among the others. */
 static bool declared_inputs_equal_cold(void)
 {
     static char text[64 * 1024];
@@ -6358,12 +6388,86 @@ static bool declared_inputs_equal_cold(void)
     CHECK(edit_placed(t, "P25. ", "P25.\n\nSplit ", "a split near the end"));
     CHECK(close_three(t));
     CHECK(pages_past_the_view());
+
+    /* A story with no note: an edit that changes how many items there are walks its text again
+     * from the first item it made to the next item it kept, taking every other chunk. */
+    static const char plain[] = "\\style(for: \\heading, numbering: \"1\")\n"
+                                "\\paginate(s){Paragraph 0 has words and \\strong{a span}.\n\n"
+                                "\\heading(intro, level: 1){An introduction}\n\n"
+                                "Paragraph 1 has words enough to wrap across the line.\n\n"
+                                "\\list{\\item{First item} \\item{Second item}}\n\n"
+                                "Paragraph 2 has words.\n\nParagraph 3 has words.\n\nEnd.}\n";
+    CHECK(open_three(t, plain, sizeof(plain) - 1, true));
+    CHECK(edit_realized(t, "Paragraph 1 has words enough", "Paragraph 1 has\n\nwords enough",
+                        "a paragraph split"));
+    CHECK(edit_realized(t, "Paragraph 1 has\n\nwords", "Paragraph 1 haswords",
+                        "two paragraphs joined"));
+    CHECK(edit_realized(t, "Paragraph 2 has", "One more.\n\nParagraph 2 has", "a paragraph added"));
+    CHECK(edit_realized(t, "One more.\n\n", "", "a paragraph removed"));
+    CHECK(edit_realized(t, "Paragraph 3 has", "\\heading(late, level: 1){Late}\n\nParagraph 3 has",
+                        "a heading added"));
+    CHECK(edit_realized(t, "Paragraph 2 has words.", "Paragraph 2 has\n\nwords.\n\nThree.",
+                        "a paragraph made three"));
+    CHECK(close_three(t));
+    /* Past a box, a table and a gradient a walk resumes too, each numbered as before it; one
+     * adding a box or a table walks on to the end, the numbers after it moved. */
+    static const char numbered[] =
+        "\\style(callout, fill: black)\n"
+        "\\paginate(s){Paragraph 0 has words.\n\n\\block(callout){A boxed paragraph.}\n\n"
+        "\\table{\\row{a | b} \\row{c | d}}\n\n"
+        "Paragraph 1 has \\color(\\linear-gradient([red, blue], angle: 90deg)){graded} words "
+        "enough to wrap across the line.\n\n"
+        "Paragraph 2 has words.\n\nParagraph 3 has "
+        "\\color(\\linear-gradient([red, blue], angle: 90deg)){graded} words.\n\nEnd.}\n";
+    CHECK(open_three(t, numbered, sizeof(numbered) - 1, true));
+    CHECK(edit_realized(t, "Paragraph 2 has words", "Paragraph 2 has\n\nwords",
+                        "a paragraph split after a box, a table and a gradient"));
+    CHECK(edit_realized(t, "Paragraph 2 has\n\nwords", "Paragraph 2 haswords",
+                        "two paragraphs joined after a box, a table and a gradient"));
+    CHECK(edit_realized(t, "Paragraph 1 has", "Paragraph 1\n\nhas",
+                        "a paragraph holding a gradient split"));
+    CHECK(edit_realized(t, "Paragraph 2 has", "\\block(callout){Another box.}\n\nParagraph 2 has",
+                        "a box added"));
+    CHECK(edit_realized(t, "Paragraph 2 has", "\\table{\\row{e | f}}\n\nParagraph 2 has",
+                        "a table added"));
+    CHECK(close_three(t));
+    /* With footnotes, their bodies collected after the text: a walk pauses before them, and a
+     * body is made again where its note's mark was made again or its number moved. */
+    static const char footnoted[] =
+        "\\paginate(s){Paragraph 0 has words\\footnote{Note zero.} enough to wrap.\n\n"
+        "Paragraph 1 has words.\n\nParagraph 2 has\\footnote{Note two.} words.\n\n"
+        "Paragraph 3 has words.\n\nParagraph 4 has\\footnote{Note four.} words.\n\n"
+        "Paragraph 5 has words.\n\nEnd.}\n";
+    CHECK(open_three(t, footnoted, sizeof(footnoted) - 1, true));
+    CHECK(edit_realized(t, "Paragraph 3 has words", "Paragraph 3 has\n\nwords",
+                        "a paragraph split between notes"));
+    CHECK(edit_realized(t, "Paragraph 3 has\n\nwords", "Paragraph 3 haswords",
+                        "two paragraphs joined between notes"));
+    CHECK(edit_realized(t, "Paragraph 2 has", "Paragraph 2\n\nhas",
+                        "a paragraph split before its mark"));
+    CHECK(edit_realized(t, "Note two.} words", "Note two.} wo\n\nrds",
+                        "a paragraph split after its mark"));
+    CHECK(edit_realized(t, "wo\n\nrds", "words", "a paragraph holding a mark joined to the next"));
+    CHECK(edit_realized(t, "Paragraph 2\n\nhas", "Paragraph 2 has",
+                        "a paragraph joined to one holding a mark"));
+    CHECK(edit_realized(t, "Paragraph 1 has", "Added\\footnote{Note added.}.\n\nParagraph 1 has",
+                        "a paragraph holding a mark added, the numbers after it moved"));
+    CHECK(edit_realized(t, "Added\\footnote{Note added.}.\n\n", "",
+                        "a paragraph holding a mark removed"));
+    CHECK(edit_realized(t, "Paragraph 4 has", "Paragraph 4\n\nhas",
+                        "the last mark's paragraph split"));
+    CHECK(edit_realized(t, "Paragraph 4\n\nhas", "Paragraph 4 has",
+                        "the last mark's paragraph joined"));
+    CHECK(edit_realized(t, "Paragraph 5 has", "Paragraph\n\n5 has", "the last paragraph split"));
+    CHECK(close_three(t));
     puts("PASS each input a realization's chunk declares, changed in turn, equals cold; a letter "
          "in text, a span, a list item, a heading, a mark's paragraph, a note, a table's cell or "
-         "a reference's paragraph is taken; a split or join that moves later lines is placed from "
-         "the paragraphs' plans; pages past the view stay pending to the end, undecided "
-         "under a paragraph's proof, the count and numbers read past it exact, and a page shown "
-         "later paints as the whole one's");
+         "a reference's paragraph is taken, and an item split, joined, added or removed, after "
+         "boxes, tables and gradients and beside footnotes too, is walked again alone, its "
+         "view, semantic lists and targets made for the range alone; a split or join that "
+         "moves later lines is placed from the paragraphs' plans; pages past the view stay "
+         "pending to the end, undecided under a paragraph's proof, the count and numbers read "
+         "past it exact, and a page shown later paints as the whole one's");
     return true;
 }
 
@@ -7543,14 +7647,15 @@ static bool burst_then_completion(size_t pages, size_t keys, size_t exact)
               reuse_tuple(t[1].s, "paragraphEdits", edits[1], 19) == 19);
         CHECK(!memcmp(edits[0] + 8, edits[1] + 8, 5 * sizeof(size_t)));
         /* The logical story is complete even with pages pending. Both sessions take the
-         * other paragraphs' targets. Only a key within one item can splice the view. */
+         * other paragraphs' targets, the last realization, the break walking its text again
+         * over the items it made, and the last view but for the chunks it made. */
         for (size_t i = 0; i < 2; ++i)
         {
             CHECK(!k || exact == 1 || edits[i][13 + LITRYN_PARAGRAPH_STAGE_DISPLAY] == 1);
             CHECK(!k || exact == 1 || edits[i][13 + LITRYN_PARAGRAPH_STAGE_PAGES] == 1);
             CHECK(!k || edits[i][13 + LITRYN_PARAGRAPH_STAGE_TARGETS] == 1);
-            CHECK(edits[i][13 + LITRYN_PARAGRAPH_STAGE_REALIZATION] == (size_t)typed);
-            CHECK(edits[i][13 + LITRYN_PARAGRAPH_STAGE_VIEW] == (size_t)typed);
+            CHECK(edits[i][13 + LITRYN_PARAGRAPH_STAGE_REALIZATION] == 1);
+            CHECK(edits[i][13 + LITRYN_PARAGRAPH_STAGE_VIEW] == 1);
         }
 #ifdef LITRYN_TEXT_OPTIMIZER
         CHECK(!k || edits[1][9] == 1);

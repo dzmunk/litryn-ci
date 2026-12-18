@@ -73,6 +73,18 @@ bool litryn_authored_result_has_locators(const litryn_authored_result *result)
            result->reuse != NULL;
 }
 
+litryn_result litryn_authored_locator_handle(const litryn_authored_result *result,
+                                             litryn_authored_locator locator,
+                                             litryn_authored_handle *out_handle)
+{
+    if (!litryn_authored_result_has_locators(result) || out_handle == NULL ||
+        locator.domain != result->reuse->domain)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    return litryn_reuse_query_ref_to_public(result->reuse, (reuse_ref)locator.token, out_handle);
+}
+
 litryn_result litryn_authored_locator_from_handle(const litryn_authored_result *result,
                                                   litryn_authored_handle handle,
                                                   litryn_authored_locator *out_locator)

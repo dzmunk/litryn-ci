@@ -1820,12 +1820,12 @@ litryn_result litryn_snapshot_chunks_in_place(const litryn_evaluated_view *last,
         /* A view that took the last one's records but for the chunks its realization made again
          * states every other chunk the last one's at its bases: each writes as it did, relative
          * to them. */
-        const size_t *made = NULL;
-        size_t made_count = 0;
-        const bool taken = litryn_evaluated_taken_from(now, last, &made, &made_count);
+        litryn_evaluated_taken t = {0};
+        const bool taken =
+            litryn_evaluated_taken_from(now, last, &t) && t.count == t.was_count && !t.moved;
         for (size_t i = 0, j = 0; i < count && s == LITRYN_OK; ++i)
         {
-            const bool again = j < made_count && made[j] == i;
+            const bool again = j < t.made_count && t.made[j] == i;
             j += again;
             const bool stated = taken && !again;
             const bool equal = stated || chunk_equal(&y, ys, i, &x, xs, i, true);

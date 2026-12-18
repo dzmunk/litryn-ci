@@ -167,6 +167,7 @@ typedef struct litryn_content_realized
     /* Its chunks as the driver walks them (litryn_content_realization_chunks); NULL when it
      * declares none. */
     const litryn_driver_sequence *chunks;
+    bool collected; /* litryn_content_realization_collected. */
 } litryn_content_realized;
 
 /* How the driver made a realization from the last one (litryn_content_realize_driven), or the
@@ -181,20 +182,42 @@ typedef enum litryn_content_drive_outcome
     LITRYN_CONTENT_DRIVE_OUTCOMES
 } litryn_content_drive_outcome;
 
+/* A node an edit kept but gave another handle: its handle in the last realization's authored
+ * result, and now. */
+typedef struct litryn_content_node_move
+{
+    litryn_authored_handle was, now;
+} litryn_content_node_move;
+
 typedef struct litryn_content_drive_request
 {
     const litryn_content_realized *last;
     const litryn_source *source;
     const litryn_authored_result *authored;
+    /* The story's document context, baseline and assembly as a full realization reads them: what
+     * a walk of the text resumed where a chunk begins reads (its source, revision and length, the
+     * caller's identity and its calls' limit). */
+    const litryn_content_document_context *document;
+    litryn_typography_baseline baseline;
+    litryn_u64 revision, identity;
+    size_t source_length, calls;
     /* The numbers the story's generated texts read now: its document's evaluated index, or its
      * graph's. */
     const litryn_semantic_index *semantics;
-    /* The story's text, the node of the last realization's first occurrence, and its body item
-     * replaced since by one item made again node for node in its shape
-     * (litryn_document_local_edit): every node keeps its handle, and every source byte past the
-     * item moved by `source_difference`. */
+    /* The story's text, the node of the last realization's first occurrence, whose consecutive
+     * body items, holding the nodes `replaced` names (1 + each handle, in the last realization's
+     * authored result), were replaced since by its `count` items from `item` on, every other node
+     * keeping its handle but those `moved` names; with `paired` the made items stand node for node
+     * for the replaced ones, each with its handle (litryn_document_local_edit); `was` replaced
+     * items stood there. Every source byte past them moved by `source_difference`. */
     litryn_authored_handle text;
-    size_t item;
+    size_t item, count, was;
+    bool paired;
+    const litryn_u64 *replaced;
+    size_t replaced_count;
+    /* The kept nodes the update moved to other handles; its story's text is made anew too. */
+    const litryn_content_node_move *moved;
+    size_t moved_count;
     litryn_i64 source_difference;
     /* Every byte changed since is in [edited_start, edited_end) of the source, which was
      * [edited_start, edited_end - source_difference) of the last realization's. */
@@ -218,12 +241,19 @@ litryn_result litryn_content_realize_driven(litryn_allocator allocator,
  * of two items. */
 const litryn_driver_sequence *
 litryn_content_realization_chunks(const litryn_content_realization *result);
+/* Whether its text's notes are collected after it (a footnote's body stands after the text). */
+bool litryn_content_realization_collected(const litryn_content_realization *result);
 /* For a realization the driver made (litryn_content_realize_driven): the chunks it made again,
  * ascending, every other chunk the last one's at its index; and the edit in every numbering
  * (litryn_edit_map: its source, and with one chunk made, its text, items, mappings, suppliers and
  * chunks too). False for a realization made in full. */
 bool litryn_content_realization_driven(const litryn_content_realization *result,
                                        const size_t **made, size_t *count, litryn_edit_map *map);
+/* The identities of an item's nodes (1 + each handle), its own and every node it holds, its
+ * notes among them, appended to `out` (of litryn_u64): what a change replacing the item names
+ * (litryn_driver_change). */
+litryn_result litryn_content_item_nodes(const litryn_authored_result *authored,
+                                        litryn_authored_handle item, litryn_vector *out);
 void litryn_content_realization_destroy(litryn_content_realization *result);
 const litryn_text_itemization *
 litryn_content_realization_items(const litryn_content_realization *result);

@@ -4881,24 +4881,23 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             litryn_edit_map edit_map = {0};
             const litryn_evaluated_view *was_semantics =
                 recent && recent->frame ? litryn_render_frame_semantics(recent->frame) : NULL;
-            const size_t *view_made = NULL;
-            size_t view_made_count = 0;
+            litryn_evaluated_taken view_made = {0};
             const bool viewed = was_semantics && recent->edits.view == was_semantics &&
                                 litryn_evaluated_get(was_semantics, &was_view) == LITRYN_OK;
             const bool view_taken =
                 viewed && litryn_evaluated_taken_from(litryn_render_frame_semantics(p.frame),
-                                                      was_semantics, &view_made, &view_made_count);
+                                                      was_semantics, &view_made);
             const bool taking = view_taken || (viewed && records_local);
             if (taking)
             {
-                moved = (litryn_visual_local){.previous = &recent->edits,
-                                              .view = &was_view,
-                                              .paragraph = edit.paragraph,
-                                              .count = edit.count,
-                                              .was_count = edit.was_count,
-                                              .by_chunk = view_taken,
-                                              .made = view_taken ? view_made : NULL,
-                                              .made_count = view_taken ? view_made_count : 0};
+                moved = (litryn_visual_local){
+                    .previous = &recent->edits,
+                    .view = &was_view,
+                    .paragraph = view_taken ? view_made.first : edit.paragraph,
+                    .count = view_taken ? view_made.count : edit.count,
+                    .was_count = view_taken ? view_made.was_count : edit.was_count,
+                    .made = view_made.made,
+                    .made_count = view_made.made_count};
                 /* The edit in the source: the realization's map, when the driver made it from the
                  * last one. */
                 const size_t *made = NULL;

@@ -136,6 +136,10 @@ litryn_result litryn_text_flow_persistent_empty(litryn_text_flow_builder *, litr
 /* Select the actual typography scope; a changed explicit block scope completes
  * the preceding paragraph. It does not derive boundaries from glyphs or offsets. */
 litryn_result litryn_text_flow_context(litryn_text_flow_builder *, size_t index);
+/* Before an item that opens a block scope of its own: the paragraph open completed, and context
+ * `index`'s scope taken with no boundary, which the item's own scope then gives as it would from
+ * any other. */
+litryn_result litryn_text_flow_rescope(litryn_text_flow_builder *, size_t index);
 litryn_result litryn_text_flow_heading(litryn_text_flow_builder *, unsigned level);
 /* One generated marker paragraph of no extent; composition hangs it in the indent
  * of the paragraph that follows. Never an editing target. */
@@ -186,6 +190,11 @@ litryn_result litryn_text_flow_generated_tabbed(litryn_text_flow_builder *,
                                                 const unsigned char *before, size_t n, size_t title,
                                                 const unsigned char *after, size_t m);
 litryn_result litryn_text_flow_finish(litryn_text_flow_builder *b);
+/* Whether the paragraphs so far leave a paragraph beginning next in `context`, whose own first
+ * indent its scope does not set, unindented (litryn_text_paragraph.unindented): the walk back over
+ * them that decides it, which for a paragraph in a later item of the text whose context holds no
+ * note is what they hand on to it. */
+bool litryn_text_flow_unindents(const litryn_text_flow_builder *b, size_t context);
 /* One paragraph made from its fragments alone, as a flow makes a paragraph that begins with them
  * after a boundary and holds them alone (litryn_text_chunk.replayable): an itemization of that one
  * paragraph and its chunk, made with `chunks`, its records relative to the chunk as every chunk's

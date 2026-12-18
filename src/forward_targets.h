@@ -141,9 +141,10 @@ typedef bool (*litryn_visual_locate_fn)(const void *user, litryn_authored_handle
 
 /* An edit the story's last capture's chunks state, of the same admission, made from `view`: chunks
  * [paragraph, paragraph + was_count) of `view` became [paragraph, paragraph + count) of this
- * capture's view, every other chunk the same; or, `by_chunk`, the chunks made[0, made_count) of
- * this view (ascending) replaced the same chunks of `view`, with as many chunks and occurrences as
- * there. The last targets of every other chunk are taken, each moved, its Text the node the same
+ * capture's view, every later chunk moved by their difference and its occurrences by the
+ * occurrences' difference, every earlier one the same; and the chunks made[0, made_count) of this
+ * view (ascending, optional) made again too, each one past the range in place of the one it moved
+ * from. The last targets of every other chunk are taken, each moved, its Text the node the same
  * occurrence now realizes, when every last target is one of its chunk's mappings' (no blank line's
  * or gap's) and the story has no forwarded inputs; each chunk made again is made as a full capture
  * makes it. Under the admission's verify_answers the targets are also made in full and compared
@@ -153,7 +154,6 @@ typedef struct litryn_visual_local
     const litryn_forward_targets *previous;
     const litryn_evaluated_snapshot *view;
     size_t paragraph, count, was_count;
-    bool by_chunk;
     const size_t *made;
     size_t made_count;
     /* The edit in the source (litryn_edit_map), or NULL: an object's construct origin moves

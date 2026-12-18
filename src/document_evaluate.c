@@ -2038,7 +2038,7 @@ static litryn_result whole_of(const litryn_authored_result *authored, litryn_aut
     return s;
 }
 
-/* A stated edit of one item of the story's text (litryn_document_local_edit): the story's
+/* A stated edit of items of the story's text (litryn_document_local_edit): the story's
  * realization made by the driver from its last one (litryn_content_realize_driven), when the root
  * child the edits were in holds this story's text. Nothing before realization reads the text of a
  * story whose realization declares its chunks, which ran no call: the statement, the last view and
@@ -2088,7 +2088,20 @@ static litryn_result take_last(coordinator *c, bool *taken)
         .semantics = r->document.semantics ? r->document.semantics
                                            : litryn_publishing_semantics(r->document.publishing),
         .text = text,
+        .document = &r->document,
+        .baseline = r->baseline,
+        .revision = r->revision,
+        .identity = r->identity,
+        .source_length = r->source_length,
+        .calls = r->limits.calls,
         .item = e->item,
+        .count = e->count,
+        .was = e->was,
+        .paired = e->paired,
+        .replaced = e->replaced,
+        .replaced_count = e->replaced_count,
+        .moved = e->moved,
+        .moved_count = e->moved_count,
         .source_difference = e->source,
         .edited_start = e->start,
         .edited_end = e->end,

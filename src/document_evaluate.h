@@ -36,18 +36,25 @@ typedef struct litryn_document_limits
 } litryn_document_limits;
 
 /* What the source edits since a revision did, stated by the authored update before any story is
- * evaluated (PUBLISHING "The paragraph-local edit"): when `stated`, every edit since
- * `since` up to `revision` was one splice inside the text of root child `root_child`, each
- * replacing its body item `item` by one item made again in its shape, node for node with its
- * handle (litryn_authored_update_measurement.body_paired), and keeping every other node's handle,
- * `source` the
- * new less the old byte count. Every byte they changed is in [start, end) of `revision`, which was
- * [start, end - source) of `since`. `edited` is false when no edit was made. */
+ * evaluated (PUBLISHING "The paragraph-local edit"): when `stated`, every edit since `since` up to
+ * `revision` was a splice inside the text of root child `root_child`, and together they replaced
+ * `was` consecutive body items of its text by the `count` items from `item` on. The root child and
+ * its text are made anew; every other node keeps its handle but those `moved` names. `replaced`
+ * lists the identities (1 + the handle, in the authored result of `since`) of every node the
+ * replaced items held, themselves among them; with `paired` the made items stand node for node
+ * for them, each with its handle (litryn_authored_update_measurement.body_paired).
+ * `source` is the new less the old byte count. Every byte they changed is in [start, end) of
+ * `revision`, which was [start, end - source) of `since`. `edited` is false when no edit was made.
+ * The identities are borrowed while the statement is read. */
 typedef struct litryn_document_local_edit
 {
-    bool stated, edited;
+    bool stated, edited, paired;
     litryn_u64 since, revision;
-    size_t root_child, item;
+    size_t root_child, item, count, was;
+    const litryn_u64 *replaced;
+    size_t replaced_count;
+    const litryn_content_node_move *moved;
+    size_t moved_count;
     size_t start, end;
     litryn_i64 source;
 } litryn_document_local_edit;

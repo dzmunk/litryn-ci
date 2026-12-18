@@ -44,6 +44,7 @@ typedef struct assembly_note
     litryn_content_reference reference;
     litryn_content_handle native;
     size_t value, call, mark;
+    size_t child; /* The child of the text its mark is in. */
 } assembly_note;
 
 typedef struct assembly_call
@@ -71,9 +72,11 @@ struct litryn_content_assembly
      * is no position), and the wrapping \\block's body (empty without one), where they are. */
     litryn_vector footnotes;
     size_t footnoted;
+    bool gap_read; /* Resumed after the text's last child: the gap after it read before. */
     litryn_authored_origin wrapper;
     size_t live, preamble_end;
     bool storage_limit, allocation_failed;
+    bool paused; /* A resumed walk, before its pause child (litryn_content_assembly_paused). */
 };
 
 /* A command's name as the graph spells it, its segments joined by `.`, whole in `name` (empty);
@@ -672,10 +675,14 @@ static litryn_result enter(litryn_content_assembly *a, assembly_frame *f)
                 TRY(litryn_semantic_note_footnote(a->request.document.source,
                                                   a->request.document.source_id, authored,
                                                   f->event.node, &footnote));
-                const assembly_note met = {.node = f->event.node,
-                                           .has_reference = f->event.has_reference,
-                                           .reference_call = f->event.reference_call,
-                                           .reference = f->event.reference};
+                const assembly_note met = {
+                    .node = f->event.node,
+                    .has_reference = f->event.has_reference,
+                    .reference_call = f->event.reference_call,
+                    .reference = f->event.reference,
+                    .child = a->stack.length > 1
+                                 ? ((const assembly_frame *)a->stack.data)[1].event.edge
+                                 : SIZE_MAX};
                 TRY(litryn_vector_append(footnote ? &a->footnotes : &a->notes, &met, 1));
                 f->style = true;
                 f->leaf = true;
@@ -942,6 +949,65 @@ static litryn_result walk(litryn_content_assembly *a)
         if (!f->entered)
         {
             TRY(enter(a, f));
+            if (a->request.resume && a->stack.length == 1)
+            {
+                /* The text, entered before: its children from the one resumed before, whose gap
+                 * was read, numbered on from the ones before. */
+                if (!f->event.authored || !f->gaps || a->request.resume_child > f->info.child_count)
+                {
+                    return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
+                }
+                --a->events.length;
+                a->report.work.occurrences = a->request.resume_occurrence;
+                f->next = a->request.resume_child;
+                if (f->next == f->info.child_count)
+                {
+                    /* After its last child, as a walk of it leaves its cursor, the gap after it
+                     * read: the bodies of the footnotes asked for. */
+                    if (a->wrapper.length)
+                    {
+                        return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
+                    }
+                    if (f->next)
+                    {
+                        litryn_authored_handle child;
+                        litryn_authored_origin o = {0};
+                        TRY(litryn_authored_result_child(a->request.document.authored,
+                                                         f->event.node, f->next - 1, &child));
+                        TRY(whole(a, child, &o));
+                        if (o.source_entry != f->entry || o.start < f->cursor ||
+                            o.length > f->end - o.start)
+                        {
+                            return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
+                        }
+                        f->cursor = o.start + o.length;
+                    }
+                    a->gap_read = true;
+                    for (size_t k = 0; k < a->request.footnote_count; ++k)
+                    {
+                        const assembly_note met = {.node = a->request.footnotes[k],
+                                                   .child = SIZE_MAX};
+                        TRY(litryn_vector_append(&a->footnotes, &met, 1));
+                    }
+                }
+                else if (a->request.footnote_count)
+                {
+                    return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
+                }
+                if (f->next < f->info.child_count)
+                {
+                    litryn_authored_handle child;
+                    litryn_authored_origin o = {0};
+                    TRY(litryn_authored_result_child(a->request.document.authored, f->event.node,
+                                                     f->next, &child));
+                    TRY(whole(a, child, &o));
+                    if (o.source_entry != f->entry || o.start < f->cursor || o.start > f->end)
+                    {
+                        return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
+                    }
+                    f->cursor = o.start;
+                }
+            }
         }
         const size_t count = f->leaf                                     ? 0
                              : f->endnotes                               ? f->end - f->cursor
@@ -957,9 +1023,18 @@ static litryn_result walk(litryn_content_assembly *a)
                                  : f->native.child_count;
         if (f->next == count)
         {
-            if (f->gaps)
+            if (f->gaps && !a->gap_read)
             {
                 TRY(gap(a, f, f->end));
+            }
+            a->gap_read = false;
+            if (a->request.resume && a->stack.length == 1 && f->next == a->request.pause &&
+                a->footnoted >= a->request.footnote_count)
+            {
+                /* Paused after its last child, or the last body asked for, the gap after it read:
+                 * before the next footnote's body. */
+                a->paused = true;
+                return LITRYN_OK;
             }
             if (!f->footer && a->footnoted < a->footnotes.length && a->wrapper.length &&
                 f->event.authored && !f->event.collected && f->info.kind == LITRYN_AUTHORED_CONTENT)
@@ -1060,6 +1135,13 @@ static litryn_result walk(litryn_content_assembly *a)
                     if (o.length > f->end - o.start)
                     {
                         return LITRYN_ERROR_INVALID_ARGUMENT;
+                    }
+                    if (a->request.resume && a->stack.length == 1 && f->next == a->request.pause)
+                    {
+                        /* Paused before it, its gap read. */
+                        f->cursor = o.start;
+                        a->paused = true;
+                        return LITRYN_OK;
                     }
                     f->cursor = o.start + o.length;
                 }
@@ -1339,6 +1421,45 @@ litryn_result litryn_content_assembly_next(litryn_content_assembly *a, litryn_as
         *out = a->report;
     }
     return s;
+}
+
+bool litryn_content_assembly_paused(const litryn_content_assembly *a)
+{
+    return a && a->paused;
+}
+
+size_t litryn_content_assembly_notes(const litryn_content_assembly *a)
+{
+    return a ? a->notes.length + a->footnotes.length : 0;
+}
+
+size_t litryn_content_assembly_footnotes(const litryn_content_assembly *a)
+{
+    return a ? a->footnotes.length : 0;
+}
+
+bool litryn_content_assembly_footnote(const litryn_content_assembly *a, size_t index,
+                                      litryn_authored_handle *node, size_t *child)
+{
+    if (!a || index >= a->footnotes.length)
+    {
+        return false;
+    }
+    const assembly_note *met = &((const assembly_note *)a->footnotes.data)[index];
+    *node = met->node;
+    *child = met->child;
+    return !met->generated;
+}
+
+litryn_result litryn_content_assembly_pause_at(litryn_content_assembly *a, size_t pause)
+{
+    if (!a || !a->request.resume || (a->paused && pause <= a->request.pause))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    a->request.pause = pause;
+    a->paused = false;
+    return LITRYN_OK;
 }
 
 litryn_result litryn_content_assembly_supply(litryn_content_assembly *a,

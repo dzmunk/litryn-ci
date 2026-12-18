@@ -37,6 +37,31 @@ typedef struct litryn_typography_string
 
 #define LITRYN_TYPOGRAPHY_POOL_BLOCK 256u
 
+/* What a store's contexts point at and name by handle, each distinct record once: the pooled
+ * records (properties, paragraph blocks and values), the names they hold, and the tab, dash and
+ * protrusion tables they name. Shared by a store and every store derived from it
+ * (litryn_typography_store_derive), whose contexts point at the same records: records are only
+ * added, never moved or removed while another store holds them, so each holder reads what its own
+ * contexts name. Held by the stores that read it. */
+typedef struct litryn_typography_records
+{
+    litryn_allocator allocator;
+    size_t references;
+    litryn_typography_pool properties, paragraphs, values;
+    /* The tab stop lists its paragraph records name (litryn_publishing_paragraph.tab_stops): its
+     * graph's, copied, so a handle names the same list in both. */
+    litryn_tab_table tab_lists;
+    /* The dash lists its lines name (litryn_typography_line.dash), its graph's copied the same
+     * way, and those its paragraphs read. */
+    litryn_stop_table stop_lists;
+    /* The `protrusion-amounts` tables its contexts' compositions name by digest, each held as
+     * its composition is resolved (litryn_composition_amounts_intern). */
+    litryn_protrusion_tables protrusion;
+    /* The names its records hold (a paragraph's styles, a context's paragraph style, a picture's
+     * artwork), each once, held again from the graph that named them: the store outlives it. */
+    litryn_held_names names;
+} litryn_typography_records;
+
 struct litryn_typography_store
 {
     litryn_allocator allocator;
@@ -44,6 +69,7 @@ struct litryn_typography_store
     /* Its identity (litryn_typography_store_identity), not held: whoever holds it names this
      * store by it while the store lives. */
     litryn_typography_identity *identity;
+    litryn_typography_records *records; /* Held. */
     litryn_vector contexts, text;
     /* Its text's strings, each distinct one once, by content (open addressing, at most half
      * full): an equal string asked again is the one it has, so the text holds each once, in the
@@ -60,19 +86,6 @@ struct litryn_typography_store
     litryn_vector table_widths;        /* litryn_table_width, each table's columns in order. */
     litryn_vector table_cells;         /* litryn_table_cell, each row's cells in order. */
     litryn_vector gradients;           /* litryn_gradient, text colours' and lines', distinct. */
-    litryn_typography_pool properties, paragraphs, values;
-    /* The tab stop lists its paragraph records name (litryn_publishing_paragraph.tab_stops): its
-     * graph's, copied, so a handle names the same list in both. */
-    litryn_tab_table tab_lists;
-    /* The dash lists its lines name (litryn_typography_line.dash), its graph's copied the same
-     * way, and those its paragraphs read. */
-    litryn_stop_table stop_lists;
-    /* The `protrusion-amounts` tables its contexts' compositions name by digest, each held as
-     * its composition is resolved (litryn_composition_amounts_intern). */
-    litryn_protrusion_tables protrusion;
-    /* The names its records hold (a paragraph's styles, a context's paragraph style, a picture's
-     * artwork), each once, held again from the graph that named them: the store outlives it. */
-    litryn_held_names names;
     /* A context of a script in a script was made in it (litryn_typography_nested_scripts). */
     bool nested_scripts;
 };
@@ -398,6 +411,47 @@ typedef struct litryn_typography_builder
  * which may be held past the result and so must outlive every holder. */
 litryn_result litryn_typography_build_init(litryn_typography_builder *b, litryn_allocator allocator,
                                            litryn_allocator contexts);
+/* As litryn_typography_build_init, building on `store` (one reference of it taken, dropped on
+ * failure too): its contexts the ones before those the builder appends. NULL makes a store as
+ * litryn_typography_build_init does. */
+litryn_result litryn_typography_build_init_on(litryn_typography_builder *b,
+                                              litryn_allocator allocator, litryn_allocator contexts,
+                                              litryn_typography_store *store);
+/* A store reading `base`'s records (litryn_typography_records), its first `contexts` contexts
+ * and its text and strings copied, but none of its boxes, tables and gradients
+ * (litryn_typography_store_take): a builder appends contexts to it
+ * (litryn_typography_build_init_on) as to `base` after them. `base` lives on unchanged but for
+ * the records the derived store adds. Refused for a store of distinct records. */
+litryn_result litryn_typography_store_derive(const litryn_typography_store *base, size_t contexts,
+                                             litryn_typography_store **out);
+
+/* How many boxes, tables, table parts, column widths, row cells and gradients a store holds: the
+ * records its contexts name by number, each appended as the text that names it is met. */
+typedef struct litryn_typography_numbered
+{
+    size_t boxes, tables, table_parts, table_widths, table_cells, gradients;
+} litryn_typography_numbered;
+
+litryn_typography_numbered litryn_typography_store_numbered(const litryn_typography_store *store);
+/* `from`'s numbered records [start, end) appended to `store`, which holds `start` of each: those
+ * the contexts taken with them name, at the same numbers. Refused, `store` unchanged, unless
+ * start <= end <= from's counts and `store` holds `start`. */
+litryn_result litryn_typography_store_take(litryn_typography_store *store,
+                                           const litryn_typography_store *from,
+                                           const litryn_typography_numbered *start,
+                                           const litryn_typography_numbered *end);
+/* Whether `a`'s and `b`'s gradients [start, end) are equal: a gradient is kept once, so a later
+ * context names one an earlier one made. */
+bool litryn_typography_gradients_equal(const litryn_typography_store *a,
+                                       const litryn_typography_store *b, size_t start, size_t end);
+/* `properties` (a context's, in `store`'s records) with every node `rename` renames (true when it
+ * gave the handle another) renamed, interned in the records: `properties` itself when it names
+ * none. */
+typedef bool (*litryn_typography_rename_fn)(void *user, litryn_authored_handle *node);
+litryn_result litryn_typography_store_rename(litryn_typography_store *store,
+                                             const litryn_typography_provenance *properties,
+                                             litryn_typography_rename_fn rename, void *user,
+                                             const litryn_typography_provenance **out);
 litryn_result litryn_typography_build_baseline(litryn_typography_builder *b);
 litryn_result litryn_typography_build_root(litryn_typography_builder *b);
 litryn_result litryn_typography_build_authored(litryn_typography_builder *b,

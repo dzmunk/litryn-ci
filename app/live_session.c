@@ -1040,6 +1040,12 @@ litryn_result litryn_live_create(litryn_allocator allocator, litryn_u64 epoch,
 #endif
     litryn_held_text_init(&s->report_names, s->allocator);
     litryn_vector_init(&s->report_diagnostic, s->allocator, 1, 1);
+    litryn_vector_init(&s->local_nodes, s->allocator, sizeof(litryn_u64), _Alignof(litryn_u64));
+    litryn_vector_init(&s->local_scratch, s->allocator, sizeof(litryn_u64), _Alignof(litryn_u64));
+    litryn_vector_init(&s->local_moved, s->allocator, sizeof(litryn_content_node_move),
+                       _Alignof(litryn_content_node_move));
+    litryn_vector_init(&s->local_edit_moves, s->allocator, sizeof(litryn_content_node_move),
+                       _Alignof(litryn_content_node_move));
     litryn_held_text_init(&s->book_paths, s->allocator);
     litryn_held_text_init(&s->composed_text, s->allocator);
     s->fonts = policy->native->fonts;
@@ -1333,6 +1339,10 @@ void litryn_live_destroy(litryn_live_session *s)
     drop_snapshot(&s->good);
     litryn_held_text_destroy(&s->report_names);
     litryn_vector_destroy(&s->report_diagnostic);
+    litryn_vector_destroy(&s->local_nodes);
+    litryn_vector_destroy(&s->local_scratch);
+    litryn_vector_destroy(&s->local_moved);
+    litryn_vector_destroy(&s->local_edit_moves);
     litryn_held_text_destroy(&s->book_paths);
     litryn_typesetting_harfbuzz_cache_destroy(s->shaping);
     litryn_publishing_report_destroy(&s->font_graph);
@@ -2058,16 +2068,25 @@ static size_t transition_end(const litryn_text_transition *t)
                     (litryn_i64)t->old_length);
 }
 
-/* An edit the authored update made as one splice inside a story's text, one item for one, extends
- * the statement it continues; any other edit ends it until the next publication states anew. */
-static void state_local_edit(litryn_document_local_edit *local, const litryn_text_transition *t,
+/* An edit the authored update made as one splice inside a story's text extends the statement it
+ * continues: the first states the items it replaced, read in `was` (the authored result before
+ * it), and a later one must replace items the statement's edits made. Any other edit ends it until
+ * the next publication states anew. */
+static void state_local_edit(litryn_live_session *s, const litryn_authored_result *was,
+                             const litryn_authored_result *now, const litryn_text_transition *t,
                              const litryn_authored_update_measurement *work)
 {
-    const bool one = work->body_spliced && work->body_paired && work->full_lower_calls == 0 &&
-                     work->body_count == 1 && work->body_made == 1;
-    if (!local->stated || local->revision != t->old_revision || !one || !t->count ||
-        (local->edited &&
-         (local->root_child != work->body_story || local->item != work->body_first)))
+    litryn_document_local_edit *local = &s->local;
+    const bool splice = work->body_spliced && work->full_lower_calls == 0 && work->body_count;
+    if (!local->stated || local->revision != t->old_revision || !splice || !t->count ||
+        (local->edited && (local->root_child != work->body_story ||
+                           work->body_first < local->item || work->body_count > local->count ||
+                           work->body_first - local->item > local->count - work->body_count)))
+    {
+        local->stated = false;
+        return;
+    }
+    if (litryn_live_local_nodes(s, was, now, work) != LITRYN_OK)
     {
         local->stated = false;
         return;
@@ -2082,6 +2101,10 @@ static void state_local_edit(litryn_document_local_edit *local, const litryn_tex
     {
         local->start = first->old_start;
         local->end = new_end;
+        local->item = work->body_first;
+        local->count = work->body_made;
+        local->was = work->body_count;
+        local->paired = work->body_paired;
     }
     else
     {
@@ -2091,10 +2114,11 @@ static void state_local_edit(litryn_document_local_edit *local, const litryn_tex
                                : (local->end > first->old_start ? new_end : local->end);
         local->start = first->old_start < local->start ? first->old_start : local->start;
         local->end = end > new_end ? end : new_end;
+        local->count = local->count - work->body_count + work->body_made;
+        local->paired &= work->body_paired;
     }
     local->edited = true;
     local->root_child = work->body_story;
-    local->item = work->body_first;
     local->source += difference;
     local->revision = t->new_revision;
 }
@@ -2288,7 +2312,7 @@ static litryn_result apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 
             }
             if (r == LITRYN_OK)
             {
-                state_local_edit(&s->local, &t, &work);
+                state_local_edit(s, s->authored, authored, &t, &work);
                 s->local.stated &= !file_count; /* Another file's text is no story's item. */
                 /* A splice inside one story's text that replaced and made no Lua body leaves every
                  * Lua body's bytes as they were: the digest of the Lua reached holds. */
@@ -3620,6 +3644,13 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         sources[source_count++] = s->post.start;
         sources[source_count++] = s->post.start + s->post.length;
     }
+    litryn_document_local_edit local = s->local.stated && s->local.revision == request.revision
+                                           ? s->local
+                                           : (litryn_document_local_edit){0};
+    local.replaced = s->local_nodes.data;
+    local.replaced_count = local.edited ? s->local_nodes.length : 0;
+    local.moved = s->local_moved.data;
+    local.moved_count = local.edited ? s->local_moved.length : 0;
     litryn_publication_compile_request q = {
         .document = request,
         .syntax = s->syntax,
@@ -3646,9 +3677,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         .exact_spans = spans,
         .paragraph_edits_full = s->policy.native->paragraph_edits_full,
         .authored_lineage = s->authored_lineage,
-        .local = s->local.stated && s->local.revision == request.revision
-                     ? s->local
-                     : (litryn_document_local_edit){0},
+        .local = local,
         .faces_kept = s->faces_kept,
         .queries_elsewhere = s->policy.native->queries_elsewhere,
         .inspection_part_regions = s->policy.native->capture_limits

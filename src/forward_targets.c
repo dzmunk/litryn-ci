@@ -1076,17 +1076,12 @@ static bool chunk_kept(const litryn_visual_local *local, const litryn_evaluated_
                        const litryn_evaluated_snapshot *x, size_t i, size_t *j, size_t *moved)
 {
     *moved = 0;
-    if (local->by_chunk)
+    for (size_t k = 0; k < local->made_count && local->made[k] <= i; ++k)
     {
-        for (size_t k = 0; k < local->made_count; ++k)
+        if (local->made[k] == i)
         {
-            if (local->made[k] == i)
-            {
-                return false;
-            }
+            return false;
         }
-        *j = i;
-        return true;
     }
     const size_t P = local->paragraph, N = local->count, M = local->was_count;
     if (i >= P && i < P + N)
@@ -1160,14 +1155,11 @@ static litryn_result chunks_taken(const text_answering *c, litryn_forward_target
         x->records.chunk_count != was_chunks || v->forward_count || x->forward_count ||
         prev->mappings.length != x->mapping_count || prev->authorities.length != 1 ||
         t->authorities.length != 1 || t->chunk_targets.capacity < chunks + 1 ||
-        (local->by_chunk
-             ? x->paragraph_count != v->paragraph_count ||
-                   x->occurrence_count != v->occurrence_count
-             : local->paragraph > v->paragraph_count ||
-                   local->count > v->paragraph_count - local->paragraph ||
-                   local->paragraph > x->paragraph_count ||
-                   local->was_count > x->paragraph_count - local->paragraph ||
-                   x->paragraph_count - local->was_count != v->paragraph_count - local->count))
+        local->paragraph > v->paragraph_count ||
+        local->count > v->paragraph_count - local->paragraph ||
+        local->paragraph > x->paragraph_count ||
+        local->was_count > x->paragraph_count - local->paragraph ||
+        x->paragraph_count - local->was_count != v->paragraph_count - local->count)
     {
         return LITRYN_OK;
     }

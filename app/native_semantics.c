@@ -1220,6 +1220,8 @@ typedef struct semantic_stage
     const litryn_native_presentation *was;
     const litryn_driver_sequence *last; /* The last lists' chunks, last_count of them. */
     size_t last_count;
+    /* The realization's chunks, whose identities the chunks made again are known by (as many). */
+    const litryn_driver_sequence *realized;
     semantic_handed initial; /* What the first chunk is handed. */
     const litryn_text_paragraph *was_paragraphs;
     size_t done; /* Chunks the new lists hold. */
@@ -1317,11 +1319,11 @@ static bool moved_tag(const semantic_moved *m, size_t *tag)
     return false;
 }
 
-/* A byte run of the last lists' as the new lists place it (semantic_moved). A run of no bytes is
- * where it was written then. */
+/* A byte run of the last lists' as the new lists place it (semantic_moved). A run of no bytes,
+ * which names where the bytes ended as it was written, moves only past the range. */
 static bool moved_bytes(const semantic_moved *m, size_t *offset, size_t length)
 {
-    if (!m || *offset < m->bytes_from || !length)
+    if (!m || *offset < m->bytes_from || (!length && *offset < m->bytes_to))
     {
         return true;
     }
@@ -1689,10 +1691,11 @@ static litryn_result semantic_read(void *user, litryn_u64 name, const unsigned c
 
 /* The driver's chunk `at` made again: the chunks before it the driver took, then its paragraph
  * (semantic_again). */
-static litryn_result semantic_make(void *user, litryn_driver_build *build, size_t at, size_t end,
+static litryn_result semantic_make(void *user, litryn_driver_build *build, size_t at, size_t *to,
                                    unsigned why, const void *prefix, const size_t *bases,
                                    bool *made)
 {
+    const size_t end = *to;
     (void)why;
     semantic_stage *st = user;
     *made = false;
@@ -1713,12 +1716,11 @@ static litryn_result semantic_make(void *user, litryn_driver_build *build, size_
     for (size_t i = at; *made && i < end; ++i)
     {
         litryn_driver_chunk c;
-        TRY(litryn_driver_sequence_chunk(st->last, i, &c));
+        TRY(litryn_driver_sequence_chunk(st->realized, i, &c));
         TRY(semantic_again(st, i, i, i == at ? prefix : (const void *)&st->handed, made));
         if (*made)
         {
-            TRY(litryn_driver_build_chunk(build, c.identity, st->count, &st->handed));
-            TRY(litryn_driver_build_reads(build, st->was->semantic_chunks, i));
+            TRY(semantic_chunk(build, &c, st->count, &st->handed));
         }
     }
     return LITRYN_OK;
@@ -1754,21 +1756,26 @@ static litryn_result semantic_last(semantic_walk *w, const litryn_native_present
  * lists handed it, and every other paragraph's records the last ones'. *driven false, with the
  * lists as they were, when the driver makes them whole. */
 static litryn_result semantics_driven(semantic_walk *w, litryn_allocator a,
-                                      const litryn_native_presentation *was, bool *driven)
+                                      const litryn_native_presentation *was,
+                                      const litryn_driver_sequence *realized, bool *driven)
 {
     *driven = false;
     litryn_native_presentation *p = w->p;
-    const size_t *made = NULL;
-    size_t made_count = 0;
+    litryn_evaluated_taken taken;
     semantic_stage st;
     bool read = false;
     TRY(semantic_last(w, was, &st, &read));
     if (!read || st.last_count != w->items->paragraph_count + 1 ||
+        litryn_driver_sequence_count(realized) != st.last_count ||
         !litryn_evaluated_taken_from(litryn_render_frame_semantics(p->frame),
-                                     litryn_render_frame_semantics(was->frame), &made, &made_count))
+                                     litryn_render_frame_semantics(was->frame), &taken) ||
+        taken.moved)
     {
         return LITRYN_OK;
     }
+    st.realized = realized;
+    const size_t *made = taken.made;
+    const size_t made_count = taken.made_count;
     /* What the view made again, named by the identities its chunks had. */
     size_t named = 0;
     for (size_t k = 0; k < made_count; ++k)
@@ -2131,7 +2138,30 @@ litryn_result litryn_native_semantics_collect(litryn_allocator a, litryn_native_
                         was->records.user == chunks.user;
     if (shared)
     {
-        TRY(semantics_driven(&w, a, was, taken));
+        TRY(semantics_driven(&w, a, was, realized, taken));
+    }
+    /* A view that took the last one's chunks but for a range made again, numbering what follows
+     * anew, states the range, as the records' proof does. */
+    litryn_evaluated_taken viewed;
+    paragraph_edit ranged = {0};
+    if (shared && !*taken && was && was->frame &&
+        litryn_evaluated_taken_from(litryn_render_frame_semantics(p->frame),
+                                    litryn_render_frame_semantics(was->frame), &viewed) &&
+        viewed.moved)
+    {
+        /* From its first chunk made again to its last. */
+        size_t first = viewed.first;
+        size_t end = viewed.first + viewed.count;
+        if (viewed.made_count)
+        {
+            first = viewed.made[0] < first ? viewed.made[0] : first;
+            const size_t last = viewed.made[viewed.made_count - 1];
+            end = last >= end && last < w.items->paragraph_count ? last + 1 : end;
+        }
+        ranged = (paragraph_edit){.paragraph = first,
+                                  .count = end - first,
+                                  .was_count = viewed.was_count + (end - first) - viewed.count};
+        edit = &ranged;
     }
     if (shared && !*taken && edit)
     {

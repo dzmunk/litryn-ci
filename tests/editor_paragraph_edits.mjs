@@ -16,7 +16,10 @@ import { compare, typed } from './paragraph_edit_journeys.mjs';
 // Its records alone prove the rest of the story's editing targets and semantic lists, moved, and
 // the items of each page the display matched where it stood and holding none of the paragraph's.
 // The paragraph's nodes, made again in the shape they had, keep their handles, so every edit's
-// realization and evaluated view take the last ones but for that paragraph.
+// realization and evaluated view take the last ones but for that paragraph. An edit that makes
+// paragraphs again as more or fewer (a break, a join, paragraphs added or taken away) resumes the
+// realization inside the story, the rest taken, and the evaluated view, semantic lists and editing
+// targets take the last ones but for the range it made.
 const words = ['harbour', 'quiet', 'sorting', 'gulls', 'boats', 'rocked', 'grey', 'water'];
 const paragraph = (n) =>
     Array.from({ length: 50 + n }, (_, i) => words[(i * 3 + n) % words.length]).join(' ') + '.';
@@ -48,7 +51,7 @@ await compare(
         'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,faces,graph',
-        'targets,pages,display,semantics,faces,graph',
+        'targets,pages,display,realization,view,semantics,faces,graph',
     ],
 );
 // With no space between paragraphs, a paragraph split where the two parts' lines are the one
@@ -82,11 +85,11 @@ await compare(
     ['taken', 'taken', 'taken', 'taken', 'lines'],
     ['taken', 'taken', 'taken', 'taken', 'taken'],
     [
-        'targets,pages,display,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,faces,graph',
-        'targets,pages,display,semantics,faces,graph',
-        'targets,pages,display,semantics,faces,graph',
+        'targets,pages,display,realization,view,semantics,faces,graph',
+        'targets,pages,display,realization,view,semantics,faces,graph',
+        'targets,pages,display,realization,view,semantics,faces,graph',
     ],
 );
 // A paragraph break moves the later lines by the space between paragraphs; a long insertion its
@@ -113,7 +116,7 @@ await compare(
     ['lines', 'lines', 'taken', 'taken'],
     ['taken', 'taken', 'taken', 'taken'],
     [
-        'targets,pages,display,semantics,faces,graph',
+        'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,graph',
@@ -143,12 +146,12 @@ await compare(
     ['lines', 'lines', 'contexts', 'contexts', 'lines', 'lines'],
     ['taken', 'taken', 'none', 'none', 'taken', 'taken'],
     [
-        'targets,pages,display,semantics,faces,graph',
-        'targets,pages,display,semantics,faces,graph',
+        'targets,pages,display,realization,view,semantics,faces,graph',
+        'targets,pages,display,realization,view,semantics,faces,graph',
         'faces,graph',
         'faces,graph',
-        'targets,pages,display,semantics,faces,graph',
-        'targets,pages,display,semantics,faces,graph',
+        'targets,pages,display,realization,view,semantics,faces,graph',
+        'targets,pages,display,realization,view,semantics,faces,graph',
     ],
 );
 // The compile builds the minimum graph when the graph at the last counts cannot stand for it: a
@@ -170,7 +173,7 @@ await compare(
     ['taken', 'store'],
     [
         'targets,pages,display,realization,view,semantics,faces,graph',
-        'targets,pages,semantics,faces',
+        'targets,pages,realization,view,semantics,faces',
     ],
 );
 const called = Buffer.from(

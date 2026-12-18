@@ -1563,8 +1563,7 @@ static bool continues_after_block(const builder *b, size_t scope, bool *lead)
  * it. None before it, or a note this one opens, makes it the first of its text. */
 static bool unindented(const builder *b, size_t context)
 {
-    const litryn_text_itemization *r = b->result;
-    const litryn_typography_result *t = r->typography;
+    const litryn_typography_result *t = b->result->typography;
     const litryn_typography_context *own = litryn_typography_context_at(t, context);
     const litryn_typography_context *scope =
         own && own->paragraph_scope ? litryn_typography_context_at(t, own->paragraph_scope) : NULL;
@@ -1572,6 +1571,13 @@ static bool unindented(const builder *b, size_t context)
     {
         return false; /* Its own first indent stands. */
     }
+    return litryn_text_flow_unindents(b, context);
+}
+
+bool litryn_text_flow_unindents(const builder *b, size_t context)
+{
+    const litryn_text_itemization *r = b->result;
+    const litryn_typography_result *t = r->typography;
     const litryn_text_paragraph *paragraphs = r->paragraphs.data;
     for (size_t k = r->paragraphs.length; k-- > 0;)
     {
@@ -2127,6 +2133,30 @@ litryn_result litryn_text_flow_context(builder *b, size_t index)
     {
         /* Text in no paragraph scope takes the root's paragraph properties, the document
          * style's (LANGUAGE §6). */
+        hold_scope(b, context->paragraph_defaults);
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_text_flow_rescope(builder *b, size_t index)
+{
+    const litryn_typography_context *context =
+        litryn_typography_context_at(b->result->typography, index);
+    if (!context)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    TRY(end_paragraph(b));
+    b->flow_context = index;
+    if (context->paragraph_scope != b->paragraph_scope)
+    {
+        b->paragraph_scope = context->paragraph_scope;
+        hold_scope(b, context->paragraph_defaults);
+        b->paragraph_composition = context->paragraph_composition;
+        b->lone_placement = context->lone_placement;
+    }
+    else if (!context->paragraph_scope)
+    {
         hold_scope(b, context->paragraph_defaults);
     }
     return LITRYN_OK;

@@ -39,6 +39,10 @@ struct litryn_evaluated_view
     bool taken;
     litryn_evaluated_identity taken_from;
     litryn_authored_handle taken_story;
+    /* With `taken`: the last view's chunks [taken_first, taken_first + taken_was) became
+     * [taken_first, taken_first + taken_count), every later one moved. */
+    size_t taken_first, taken_was, taken_count;
+    bool taken_moved; /* Its store, chunks, occurrences or boundaries other than last's. */
     litryn_vector components, calls, fields, definitions, forwards, made;
     /* The itemization's chunks (the first `held` held), its suppliers, and each chunk's bases. */
     litryn_vector places, suppliers, bases;
@@ -46,6 +50,7 @@ struct litryn_evaluated_view
     /* Its realization's chunks as the driver walks them (litryn_content_realization_chunks),
      * held. */
     const litryn_driver_sequence *chunks;
+    bool collected; /* litryn_content_realization_collected. */
 };
 
 #define TRY(expression) \
@@ -822,6 +827,7 @@ static litryn_result build(litryn_evaluated_view *v, const litryn_evaluated_requ
     litryn_typography_store_hold(store);
     v->store = store;
     v->chunks = litryn_content_realization_chunks(r->realization);
+    v->collected = litryn_content_realization_collected(r->realization);
     litryn_driver_sequence_hold(v->chunks);
     TRY(calls(v, r));
     TRY(occurrences(v, r->realization, text.chunk_allocator));
@@ -905,13 +911,85 @@ static litryn_u64 base_moved(const litryn_edit_map *map, litryn_u64 base)
                : (litryn_u64)now;
 }
 
+/* What a context's text values were charged (build). */
+static size_t context_bytes(const litryn_typography_context *c)
+{
+    return c->values->font_family.length + c->values->language.length + c->values->math_font.length;
+}
+
 /* A view taking the last one's records but for the chunks its realization made again
- * (litryn_content_realization_driven). Each made chunk, its paragraph's record and bytes are
- * checked as build checks them. Every other chunk must be the one the last view held at its
- * index: its records, suppliers and bases are then the last view's at the bases the realization
- * derived, its source bases moved past the edit. The occurrences are the last view's, held; the
- * contexts its store. Charged as build charges. *taken false, the view unchanged, when the
- * realization or the last view is not one it takes, and build decides. */
+ * (litryn_content_realization_driven): the realization's chunks [first, first + count) in place of
+ * the last view's [first, first + was) (none with as many chunks, occurrences and the same store),
+ * and any other made one in place of the one at its index. Each made chunk, its paragraph's record
+ * and bytes are checked as build checks them, and the contexts the realization made. Every other
+ * chunk must be the one the last view held at its index, moved past the range: its records,
+ * suppliers and bases are then the last view's at the bases the realization derived, its source
+ * bases moved past the edit, its occurrence and context bases past the range's. The occurrences
+ * are the last view's, held, where the store and their count are; else made from the
+ * realization's. Charged as build charges. *taken false, the view unchanged, when the realization
+ * or the last view is not one it takes, and build decides. */
+/* Whether space `s`'s runs fit `was` last numbers and make `count` of them now. */
+static bool runs_fit(const litryn_edit_map *map, litryn_edit_space s, size_t was, size_t count)
+{
+    size_t runs = 0;
+    const litryn_edit_range *run = litryn_edit_map_runs(map, s, &runs);
+    return (!runs || run[runs - 1].end <= was) &&
+           count == was + litryn_edit_map_growth(map, s); /* Modular. */
+}
+
+/* The last number now at `at` of space `s`, SIZE_MAX for one a run made. */
+static size_t last_of(const litryn_edit_map *map, litryn_edit_space s, size_t at)
+{
+    size_t runs = 0;
+    const litryn_edit_range *run = litryn_edit_map_runs(map, s, &runs);
+    size_t moved = 0; /* Modular. */
+    for (size_t k = 0; k < runs; ++k)
+    {
+        if (at < run[k].start + moved)
+        {
+            break;
+        }
+        if (at < run[k].start + moved + run[k].length)
+        {
+            return SIZE_MAX;
+        }
+        moved += run[k].length - (run[k].end - run[k].start);
+    }
+    return at - moved;
+}
+
+/* A last number of space `s` a kept record names, moved by the runs that end at or before it. */
+static size_t moved_past(const litryn_edit_map *map, litryn_edit_space s, size_t at)
+{
+    size_t runs = 0;
+    const litryn_edit_range *run = litryn_edit_map_runs(map, s, &runs);
+    size_t now = at;
+    for (size_t k = 0; at != SIZE_MAX && k < runs && run[k].end <= at; ++k)
+    {
+        now += run[k].length - (run[k].end - run[k].start); /* Modular. */
+    }
+    return now;
+}
+
+/* A context the realization made, checked as build checks it. */
+static bool context_made(const litryn_typography_context *c, size_t i, size_t pool)
+{
+    const litryn_typography_text strings[] = {c->values->font_family, c->values->language,
+                                              c->values->math_font};
+    if (c->parent != SIZE_MAX && c->parent >= i)
+    {
+        return false;
+    }
+    for (size_t k = 0; k < sizeof(strings) / sizeof(*strings); ++k)
+    {
+        if (!range(strings[k].offset, strings[k].length, pool))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 static litryn_result driven(litryn_evaluated_view *v, const litryn_evaluated_request *r,
                             bool *taken)
 {
@@ -924,70 +1002,145 @@ static litryn_result driven(litryn_evaluated_view *v, const litryn_evaluated_req
     if (!l || !sequence || !l->chunks ||
         !litryn_content_realization_driven(r->realization, &made, &m, &map) || r->call_count ||
         l->calls.length || l->components.length || l->forwards.length || l->bytes.length ||
-        !l->occurrences || !l->occurrences->shared || l->depth > v->limits.depth ||
-        litryn_content_realization_occurrence_count(r->realization) != l->occurrence_count)
+        !l->occurrences || !l->occurrences->shared || l->depth > v->limits.depth)
     {
         return LITRYN_OK;
     }
     litryn_text_itemization_view text;
     TRY(litryn_text_itemization_get(litryn_content_realization_items(r->realization), &text));
     const litryn_typography_store *store = litryn_typography_store_of(text.typography);
-    const size_t n = l->places.length;
-    if (!same_source(&text, r) || store != l->store || text.chunk_count != n ||
-        l->paragraphs.length + 1 != n || text.paragraph_count + 1 != n ||
-        text.boundary_count != l->boundaries.length || m > text.paragraph_count)
+    const size_t n = text.chunk_count;
+    const size_t ln = l->places.length;
+    const size_t occurrence_count = litryn_content_realization_occurrence_count(r->realization);
+    /* The range of chunks made in place of others, and how the occurrences and contexts past it
+     * moved: none where the store and every count are the last ones'. */
+    const bool same = store == l->store && n == ln && occurrence_count == l->occurrence_count &&
+                      text.boundary_count == l->boundaries.length;
+    const unsigned stated =
+        1u << LITRYN_EDIT_CHUNKS | 1u << LITRYN_EDIT_OCCURRENCES | 1u << LITRYN_EDIT_CONTEXTS;
+    if (!same && (map.known & stated) != stated)
+    {
+        return LITRYN_OK;
+    }
+    /* The runs of chunks, occurrences and contexts made in place of others: none where the store
+     * and every count are the last ones'. */
+    const litryn_edit_map runs = same ? (litryn_edit_map){.known = stated} : map;
+    size_t contexts = 0, last_contexts = 0, pool = 0;
+    const litryn_typography_context *now = litryn_typography_store_contexts(store, &contexts);
+    const litryn_typography_context *then =
+        litryn_typography_store_contexts(l->store, &last_contexts);
+    (void)litryn_typography_store_text(store, &pool);
+    if (!same_source(&text, r) || l->paragraphs.length + 1 != ln || text.paragraph_count + 1 != n ||
+        !runs_fit(&runs, LITRYN_EDIT_CHUNKS, ln, n) ||
+        !runs_fit(&runs, LITRYN_EDIT_CONTEXTS, last_contexts, contexts) || m > text.paragraph_count)
     {
         return LITRYN_OK;
     }
     const litryn_text_chunk_place *was = l->places.data;
-    size_t contexts = 0;
-    (void)litryn_typography_store_contexts(store, &contexts);
     /* Every chunk the last view's at its index but those the realization made again and those
      * whose sources stand on both sides of the edit (a paragraph around a note's body), which it
      * makes again; none of a taken one's origins the edit's. */
     size_t made_mappings = 0;
     size_t made_items = 0;
-    for (size_t i = 0, j = 0; i < n; ++i)
+    for (size_t i = 0, k = 0; i < n; ++i)
     {
-        const bool realized = j < m && made[j] == i;
-        if (realized && j && made[j - 1] >= i)
+        const bool realized = k < m && made[k] == i;
+        if (realized && k && made[k - 1] >= i)
         {
             return LITRYN_OK;
         }
-        j += realized;
-        if (!realized && text.chunks[i].chunk != was[i].chunk)
+        k += realized;
+        const size_t j = last_of(&runs, LITRYN_EDIT_CHUNKS, i);
+        if (!realized && (j == SIZE_MAX || text.chunks[i].chunk != was[j].chunk))
         {
             return LITRYN_OK;
         }
-        if (!realized && chunk_side(l, &was[i], &map) != LITRYN_EDIT_INSIDE)
+        if (!realized && chunk_side(l, &was[j], &map) != LITRYN_EDIT_INSIDE)
         {
             continue;
         }
-        const litryn_text_paragraph *now = &text.paragraphs[i];
-        const size_t start = i < text.paragraph_count ? now->logical_start : 0;
-        const size_t end = start + (i < text.paragraph_count ? now->logical_length : 0);
-        if (i >= text.paragraph_count || !text.chunks[i].chunk ||
-            now->kind != LITRYN_TEXT_PARAGRAPH_TEXT || !paragraph(l, &text, now, contexts) ||
+        made_mappings += text.chunks[i].chunk ? text.chunks[i].chunk->mapping_count : 0;
+        made_items += text.chunks[i].chunk ? text.chunks[i].chunk->item_count : 0;
+        TRY(litryn_vector_append(&v->made, &i, 1));
+    }
+    /* The contexts the realization made, checked as build checks them; every other one is the
+     * last store's at its place, moved past them. */
+    size_t context_charge = l->context_bytes;
+    size_t remade_count = 0;
+    const litryn_edit_range *remade =
+        litryn_edit_map_runs(&runs, LITRYN_EDIT_CONTEXTS, &remade_count);
+    size_t context_moved = 0; /* Modular. */
+    for (size_t k = 0; k < remade_count; ++k)
+    {
+        for (size_t i = remade[k].start; i < remade[k].end; ++i)
+        {
+            context_charge -= context_bytes(&then[i]);
+        }
+        for (size_t i = remade[k].start + context_moved;
+             i < remade[k].start + context_moved + remade[k].length; ++i)
+        {
+            if (!context_made(&now[i], i, pool))
+            {
+                v->made.length = 0;
+                return LITRYN_OK;
+            }
+            context_charge += context_bytes(&now[i]);
+        }
+        context_moved += remade[k].length - (remade[k].end - remade[k].start);
+    }
+    const litryn_evaluated_work work = v->work; /* As it was, should build decide. */
+    litryn_typography_store_hold(store);
+    v->store = store;
+    if (same)
+    {
+        ++l->occurrences->references;
+        v->occurrences = l->occurrences;
+        v->occurrence_count = l->occurrence_count;
+        v->depth = l->depth;
+    }
+    else
+    {
+        /* Made as build makes them, which charges them. */
+        TRY(occurrences(v, r->realization, text.chunk_allocator));
+    }
+    const size_t *again = v->made.data;
+    for (size_t k = 0; k < v->made.length; ++k)
+    {
+        const size_t i = again[k];
+        if (i == text.paragraph_count)
+        {
+            continue; /* The records past the last paragraph: its chunk checked below. */
+        }
+        const litryn_text_paragraph *p = &text.paragraphs[i];
+        const size_t start = p->logical_start;
+        const size_t end = start + p->logical_length;
+        if (i > text.paragraph_count || !text.chunks[i].chunk ||
+            p->kind != LITRYN_TEXT_PARAGRAPH_TEXT || !paragraph(v, &text, p, contexts) ||
             /* Its bytes whole scalars, the bytes around it beginning theirs. */
             (start < text.utf8_length && (text.utf8[start] & 0xC0) == 0x80) ||
             (end < text.utf8_length && (text.utf8[end] & 0xC0) == 0x80) ||
-            !utf8(text.utf8 + start, now->logical_length))
+            !utf8(text.utf8 + start, p->logical_length))
         {
+            /* Build decides, from nothing. */
+            litryn_typography_store_drop(v->store);
+            occurrence_block_drop(v->occurrences);
+            v->store = NULL;
+            v->occurrences = NULL;
+            v->occurrence_count = v->depth = 0;
             v->made.length = 0;
+            v->work = work;
             return LITRYN_OK;
         }
-        made_mappings += text.chunks[i].chunk->mapping_count;
-        made_items += text.chunks[i].chunk->item_count;
-        TRY(litryn_vector_append(&v->made, &i, 1));
     }
     /* Charged as build charges: the text and contexts' bytes; contexts, occurrences, items,
      * mappings, paragraphs and boundaries as records; each as a visit, the made chunks' records by
      * their checks. */
-    const size_t bytes_charged[] = {text.utf8_length, l->context_bytes};
-    const size_t records_charged[] = {contexts,        l->occurrence_count,  text.mapping_count,
+    const size_t charged_occurrences = same ? l->occurrence_count : 0;
+    const size_t bytes_charged[] = {text.utf8_length, context_charge};
+    const size_t records_charged[] = {contexts,        charged_occurrences,  text.mapping_count,
                                       text.item_count, text.paragraph_count, text.boundary_count};
     const size_t visits_charged[] = {contexts,
-                                     l->occurrence_count,
+                                     charged_occurrences,
                                      text.mapping_count - made_mappings,
                                      text.item_count - made_items,
                                      text.paragraph_count,
@@ -1004,23 +1157,30 @@ static litryn_result driven(litryn_evaluated_view *v, const litryn_evaluated_req
     TRY(litryn_vector_reserve_exact(&v->suppliers, text.supplier_count));
     TRY(litryn_vector_append(&v->suppliers, text.suppliers, text.supplier_count));
     TRY(litryn_vector_reserve_exact(&v->bases, n));
-    TRY(litryn_vector_append(&v->bases, l->bases.data, n));
-    litryn_evaluated_chunk_bases *bases = v->bases.data;
-    const size_t *again = v->made.data;
-    for (size_t i = 0, j = 0; i < n; ++i)
+    const litryn_evaluated_chunk_bases *last_bases = l->bases.data;
+    for (size_t i = 0, k = 0; i < n; ++i)
     {
-        if (j < v->made.length && again[j] == i)
+        litryn_evaluated_chunk_bases b;
+        if (k < v->made.length && again[k] == i)
         {
-            TRY(chunk(v, &text, i, contexts, l->occurrence_count, &bases[i]));
-            ++j;
+            TRY(chunk(v, &text, i, contexts, v->occurrence_count, &b));
+            ++k;
         }
-        else if (chunk_side(l, &was[i], &map) == LITRYN_EDIT_AFTER)
+        else
         {
-            /* Through the map, as the realization moved its suppliers: a footnote's body
-             * collected after the edit in the flow may stand before it in the source. */
-            bases[i].source = base_moved(&map, bases[i].source);
-            bases[i].empty_source = base_moved(&map, bases[i].empty_source);
+            const size_t j = last_of(&runs, LITRYN_EDIT_CHUNKS, i);
+            b = last_bases[j];
+            if (chunk_side(l, &was[j], &map) == LITRYN_EDIT_AFTER)
+            {
+                /* Through the map, as the realization moved its suppliers: a footnote's body
+                 * collected after the edit in the flow may stand before it in the source. */
+                b.source = base_moved(&map, b.source);
+                b.empty_source = base_moved(&map, b.empty_source);
+            }
+            b.occurrence = moved_past(&runs, LITRYN_EDIT_OCCURRENCES, b.occurrence);
+            b.context = moved_past(&runs, LITRYN_EDIT_CONTEXTS, b.context);
         }
+        TRY(litryn_vector_append(&v->bases, &b, 1));
     }
     TRY(litryn_vector_reserve_exact(&v->places, n));
     TRY(litryn_vector_append(&v->places, text.chunks, n));
@@ -1029,20 +1189,22 @@ static litryn_result driven(litryn_evaluated_view *v, const litryn_evaluated_req
         litryn_text_chunk_hold(text.chunks[i].chunk);
     }
     v->held = n;
-    litryn_typography_store_hold(store);
-    v->store = store;
-    v->context_bytes = l->context_bytes;
+    v->context_bytes = context_charge;
     litryn_driver_sequence_hold(sequence);
     v->chunks = sequence;
-    ++l->occurrences->references;
-    v->occurrences = l->occurrences;
-    v->occurrence_count = l->occurrence_count;
-    v->depth = l->depth;
+    v->collected = litryn_content_realization_collected(r->realization);
     v->item_count = text.item_count;
     v->mapping_count = text.mapping_count;
     v->taken = true;
     v->taken_from = l->identity;
     v->taken_story = l->story_content;
+    /* The chunks from the first run's start to the last one's end, the runs and what is between. */
+    size_t chunk_runs = 0;
+    const litryn_edit_range *chunks = litryn_edit_map_runs(&runs, LITRYN_EDIT_CHUNKS, &chunk_runs);
+    v->taken_first = chunk_runs ? chunks[0].start : 0;
+    v->taken_was = chunk_runs ? chunks[chunk_runs - 1].end - v->taken_first : 0;
+    v->taken_count = v->taken_was + litryn_edit_map_growth(&runs, LITRYN_EDIT_CHUNKS);
+    v->taken_moved = !same;
     *taken = true;
     return LITRYN_OK;
 }
@@ -1229,7 +1391,8 @@ litryn_result litryn_evaluated_realized(const litryn_evaluated_view *v,
                                       : NULL,
         .occurrence_count = v->occurrence_count,
         .stride = sizeof(litryn_evaluated_occurrence),
-        .chunks = v->chunks};
+        .chunks = v->chunks,
+        .collected = v->collected};
     return LITRYN_OK;
 }
 
@@ -1301,7 +1464,7 @@ bool litryn_evaluated_equal(const litryn_evaluated_view *a, const litryn_evaluat
 }
 
 bool litryn_evaluated_taken_from(const litryn_evaluated_view *v, const litryn_evaluated_view *last,
-                                 const size_t **made, size_t *count)
+                                 litryn_evaluated_taken *out)
 {
     if (!v || !last || !v->taken)
     {
@@ -1316,7 +1479,14 @@ bool litryn_evaluated_taken_from(const litryn_evaluated_view *v, const litryn_ev
     {
         return false;
     }
-    *made = v->made.data;
-    *count = v->made.length;
+    /* In paragraphs: the chunk past the last one, made with the range, is among those made. */
+    const bool last_chunk =
+        v->taken_count && v->taken_was && v->taken_first + v->taken_count == v->places.length;
+    *out = (litryn_evaluated_taken){.made = v->made.data,
+                                    .made_count = v->made.length,
+                                    .first = v->taken_first,
+                                    .was_count = v->taken_was - last_chunk,
+                                    .count = v->taken_count - last_chunk,
+                                    .moved = v->taken_moved};
     return true;
 }

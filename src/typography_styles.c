@@ -493,7 +493,7 @@ static litryn_result composition_amounts(builder *b, litryn_composition_resoluti
     TRY(composition_side(b, out));
     return out->outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED
                ? litryn_composition_amounts_intern(b->result->allocator, out, b->budget,
-                                                   &b->result->store->protrusion)
+                                                   &b->result->store->records->protrusion)
                : LITRYN_OK;
 }
 
