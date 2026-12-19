@@ -326,12 +326,13 @@ typedef struct litryn_text_layout_request
      * local_was there (litryn_paragraph_optimizer_request.local_edit). */
     bool local_edit;
     size_t local_paragraph, local_count, local_was;
-    /* With reuse and frames, optional: the layout goes on only while the lines of input paragraph
-     * `hold_paragraph` stand as the last ones wherever it is placed
+    /* With reuse and frames, optional: the layout goes on only while the lines of the input
+     * paragraphs `hold_paragraphs` (ascending) stand as the last ones wherever they are placed
      * (litryn_paragraph_optimizer_request.hold); otherwise it stops once the lines are chosen,
      * with no display (the report's placement_stopped). */
     bool hold;
-    size_t hold_paragraph;
+    const size_t *hold_paragraphs;
+    size_t hold_count;
     litryn_layout_unit hold_measure;
     /* Optional synchronous observational notification; cannot mutate/reenter
      * layout. No pointer retained. The core reads no clock or platform state. */

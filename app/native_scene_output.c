@@ -1,6 +1,7 @@
 /* A built scene painted as SVG or PDF pages: repeated rows and its images' pixels. */
 #include "math_mathml.h"
 #include "native_scene_internal.h"
+#include "native_semantics.h"
 #include <string.h>
 
 /* Rows a table repeats after a break (LANGUAGE §8, litryn_native_table_repeat), placed among
@@ -367,10 +368,11 @@ static litryn_result pixels_acquire(const litryn_native_scene *s, litryn_allocat
     return LITRYN_OK;
 }
 
-static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator allocator,
-                                 litryn_text_svg_limits limits, litryn_vector *out,
-                                 litryn_text_svg_work *work, bool pdf, size_t page,
-                                 litryn_text_svg_paging *paging, const int64_t *pdfx_time)
+static litryn_result scene_paint_lists(const litryn_native_scene *s, litryn_allocator allocator,
+                                       litryn_text_svg_limits limits, litryn_vector *out,
+                                       litryn_text_svg_work *work, bool pdf, size_t page,
+                                       litryn_text_svg_paging *paging, const int64_t *pdfx_time,
+                                       const litryn_native_semantic_lists *semantic)
 {
     REQUIRE(s && out && work && litryn_allocator_is_valid(allocator));
     if ((pdf || page != SIZE_MAX) && litryn_native_scene_stopped(s))
@@ -414,11 +416,11 @@ static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator 
     size_t tag_count = 0;
     for (size_t i = 0; pdf && i < s->children.length; ++i)
     {
-        link_count += held[i].owner->links.length;
-        formula_count += held[i].owner->formulas.length;
-        span_count += s->furniture[i] ? 0 : held[i].owner->spans.length;
+        link_count += semantic[i].links.length;
+        formula_count += semantic[i].formulas.length;
+        span_count += s->furniture[i] ? 0 : semantic[i].spans.length;
         label_count += held[i].owner->labels.length;
-        tag_count += s->furniture[i] ? 0 : held[i].owner->tags.length;
+        tag_count += s->furniture[i] ? 0 : semantic[i].tags.length;
     }
     const size_t pictures = pdf ? s->page_pictures.length : 0;
     if (pictures > SIZE_MAX - tag_count)
@@ -683,20 +685,20 @@ static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator 
     for (size_t r = 0; logical && r < s->children.length; ++r)
     {
         const size_t story = s->reading[r];
-        const litryn_native_presentation *owner = children[story].owner;
         if (s->furniture[story])
         {
             continue;
         }
-        const unsigned char *text = owner->semantic_bytes.data;
-        if (!language && owner->language_length)
+        const litryn_native_semantic_lists *lists = &semantic[story];
+        const unsigned char *text = lists->bytes.data;
+        if (!language && lists->language_length)
         {
-            language = text + owner->language;
-            language_length = owner->language_length;
+            language = text + lists->language;
+            language_length = lists->language_length;
         }
         tag_base[story] = tags_used;
-        const litryn_native_tag *from = owner->tags.data;
-        for (size_t k = 0; k < owner->tags.length; ++k)
+        const litryn_native_tag *from = lists->tags.data;
+        for (size_t k = 0; k < lists->tags.length; ++k)
         {
             /* A Span's language is its paragraph's other one, whatever the document's. */
             const bool own_language = from[k].language_length &&
@@ -726,7 +728,7 @@ static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator 
     for (size_t i = 0; logical && i < count; ++i)
     {
         const size_t story = lines[i].owner.story;
-        const litryn_vector *local = &children[story].owner->line_tags;
+        const litryn_vector *local = &semantic[story].line_tags;
         const size_t tag = s->furniture[story] || lines[i].owner.local >= local->length
                                ? SIZE_MAX
                                : ((const size_t *)local->data)[lines[i].owner.local];
@@ -735,9 +737,8 @@ static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator 
     size_t kept_links = 0;
     for (size_t i = 0; logical && i < s->children.length; ++i)
     {
-        const litryn_native_presentation *owner = children[i].owner;
-        const litryn_native_link *from = owner->links.data;
-        for (size_t k = 0; k < owner->links.length; ++k)
+        const litryn_native_link *from = semantic[i].links.data;
+        for (size_t k = 0; k < semantic[i].links.length; ++k)
         {
             const char *destination = NULL;
             for (size_t d = 0; d < destination_count && from[k].label[0] && !destination; ++d)
@@ -753,7 +754,7 @@ static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator 
                     from[k].logical_length,
                     s->furniture[i] || from[k].tag == SIZE_MAX ? SIZE_MAX
                                                                : from[k].tag + tag_base[i],
-                    (const unsigned char *)owner->semantic_bytes.data + from[k].uri,
+                    (const unsigned char *)semantic[i].bytes.data + from[k].uri,
                     from[k].uri_length,
                     destination};
             }
@@ -763,16 +764,15 @@ static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator 
     size_t kept_formulas = 0;
     for (size_t i = 0; logical && i < s->children.length; ++i)
     {
-        const litryn_native_presentation *owner = children[i].owner;
-        const litryn_native_formula *from = owner->formulas.data;
-        for (size_t k = 0; k < owner->formulas.length; ++k)
+        const litryn_native_formula *from = semantic[i].formulas.data;
+        for (size_t k = 0; k < semantic[i].formulas.length; ++k)
         {
             formulas[kept_formulas++] = (litryn_text_svg_formula){
                 i,
                 from[k].logical_start,
                 from[k].logical_length,
                 s->furniture[i] ? SIZE_MAX : from[k].tag + tag_base[i],
-                (const unsigned char *)owner->semantic_bytes.data + from[k].text,
+                (const unsigned char *)semantic[i].bytes.data + from[k].text,
                 from[k].text_length};
         }
     }
@@ -780,12 +780,11 @@ static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator 
      * is written, never while a page is set. Furniture's maths is in no element. */
     for (size_t i = 0; logical && i < s->children.length && status == LITRYN_OK; ++i)
     {
-        const litryn_native_presentation *owner = children[i].owner;
-        const litryn_native_formula *from = owner->formulas.data;
-        for (size_t k = 0; !s->furniture[i] && k < owner->formulas.length; ++k)
+        const litryn_native_formula *from = semantic[i].formulas.data;
+        for (size_t k = 0; !s->furniture[i] && k < semantic[i].formulas.length; ++k)
         {
             const unsigned char *notation =
-                (const unsigned char *)owner->semantic_bytes.data + from[k].text;
+                (const unsigned char *)semantic[i].bytes.data + from[k].text;
             litryn_math_tree tree = {0};
             litryn_math_parse_report report;
             status = litryn_math_parse(allocator, notation, from[k].text_length, from[k].display,
@@ -816,8 +815,8 @@ static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator 
     size_t mathml_at = 0;
     for (size_t i = 0; logical && i < s->children.length; ++i)
     {
-        const litryn_native_formula *from = children[i].owner->formulas.data;
-        for (size_t k = 0; !s->furniture[i] && k < children[i].owner->formulas.length; ++k)
+        const litryn_native_formula *from = semantic[i].formulas.data;
+        for (size_t k = 0; !s->furniture[i] && k < semantic[i].formulas.length; ++k)
         {
             litryn_text_svg_tag *tag = &tags[from[k].tag + tag_base[i]];
             tag->mathml =
@@ -828,8 +827,8 @@ static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator 
     size_t kept_spans = 0;
     for (size_t i = 0; logical && i < s->children.length; ++i)
     {
-        const litryn_native_span *from = children[i].owner->spans.data;
-        for (size_t k = 0; !s->furniture[i] && k < children[i].owner->spans.length; ++k)
+        const litryn_native_span *from = semantic[i].spans.data;
+        for (size_t k = 0; !s->furniture[i] && k < semantic[i].spans.length; ++k)
         {
             spans[kept_spans++] = (litryn_text_svg_span){
                 i, from[k].logical_start, from[k].logical_length, from[k].tag + tag_base[i]};
@@ -976,6 +975,66 @@ static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator 
     {
         observed.peak_bytes += bytes + held_mathml;
         *work = observed;
+    }
+    return status;
+}
+
+/* scene_paint_lists, a PDF's with each story's semantic lists read whole from its chunks. */
+static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator allocator,
+                                 litryn_text_svg_limits limits, litryn_vector *out,
+                                 litryn_text_svg_work *work, bool pdf, size_t page,
+                                 litryn_text_svg_paging *paging, const int64_t *pdfx_time)
+{
+    REQUIRE(s && litryn_allocator_is_valid(allocator));
+    const size_t count = pdf ? s->children.length : 0;
+    REQUIRE(count <= SIZE_MAX / sizeof(litryn_native_semantic_lists));
+    litryn_native_semantic_lists *lists = NULL;
+    if (count)
+    {
+        TRY(litryn_allocate(allocator, count * sizeof(*lists),
+                            _Alignof(litryn_native_semantic_lists), (void **)&lists));
+    }
+    const child *children = s->children.data;
+    litryn_result status = LITRYN_OK;
+    size_t made = 0;
+    for (; status == LITRYN_OK && made < count; ++made)
+    {
+        status = litryn_native_semantics_lists(allocator, children[made].owner, &lists[made]);
+    }
+    made -= status != LITRYN_OK; /* A failed one leaves nothing. */
+    /* They are held while it paints: within its budget, and in its peak. */
+    size_t held = count * sizeof(*lists);
+    for (size_t i = 0; i < made; ++i)
+    {
+        const litryn_vector *parts[] = {&lists[i].tags,           &lists[i].links,
+                                        &lists[i].spans,          &lists[i].formulas,
+                                        &lists[i].notes,          &lists[i].bytes,
+                                        &lists[i].paragraph_tags, &lists[i].paragraph_labels,
+                                        &lists[i].line_tags};
+        for (size_t k = 0; k < sizeof(parts) / sizeof(parts[0]); ++k)
+        {
+            held += parts[k]->capacity * parts[k]->element_size; /* Each was allocated. */
+        }
+    }
+    if (status == LITRYN_OK && held >= limits.storage_bytes)
+    {
+        status = LITRYN_ERROR_LIMIT;
+    }
+    if (status == LITRYN_OK)
+    {
+        limits.storage_bytes -= held;
+        status =
+            scene_paint_lists(s, allocator, limits, out, work, pdf, page, paging, pdfx_time, lists);
+        work->peak_bytes += status == LITRYN_OK ? held : 0;
+    }
+    for (size_t i = 0; i < made; ++i)
+    {
+        litryn_native_semantic_lists_destroy(&lists[i]);
+    }
+    if (lists)
+    {
+        litryn_deallocate(allocator, lists, count * sizeof(*lists),
+                          _Alignof(litryn_native_semantic_lists));
     }
     return status;
 }

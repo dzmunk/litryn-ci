@@ -129,14 +129,26 @@ litryn_result litryn_authored_reuse_replace(const litryn_authored_result *old_re
                                             const litryn_authored_reuse_edit *edit,
                                             litryn_authored_result **out_result,
                                             litryn_authored_reuse_measurement *measurement);
-/* One change inside the body of the story at root child edit->old_child_index: that body's items
- * [first, first + count) are replaced by edit->replacement's Content children, a lowering of the
- * new source over the same paragraphs (old_child_count unused). The story construct and its body
- * Content are rebuilt; the rest of the story keeps its records. LITRYN_ERROR_LIMIT: not admitted
- * here (no paragraph made, issues, or no key left), and nothing changed: lower in full. */
+
+/* Body items [first, first + count) of a story and their replacement: a lowering of the new source
+ * over the same paragraphs, whose Content children take their place. */
+typedef struct litryn_authored_reuse_span
+{
+    size_t first, count;
+    const litryn_authored_result *replacement;
+    size_t change_first, change_count; /* The transition's changes inside its bytes. */
+} litryn_authored_reuse_span;
+
+/* Changes inside the body of the story at root child edit->old_child_index, each inside the one of
+ * `spans` (in order and apart) that names it, every span one or more: each span's items are
+ * replaced by its replacement's Content children (edit->replacement and old_child_count unused).
+ * The story construct and its body Content are rebuilt; the rest of the story keeps its records.
+ * LITRYN_ERROR_LIMIT: not admitted here (no paragraph left, issues, or no key left), and nothing
+ * changed: lower in full. */
 litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *old_result,
                                                  const litryn_authored_reuse_edit *edit,
-                                                 size_t first, size_t count,
+                                                 const litryn_authored_reuse_span *spans,
+                                                 size_t span_count,
                                                  litryn_authored_result **out_result,
                                                  litryn_authored_reuse_measurement *measurement);
 litryn_result litryn_authored_reuse_result_check(const litryn_authored_result *result);

@@ -44,9 +44,9 @@ struct litryn_evaluated_view
     bool taken;
     litryn_evaluated_identity taken_from;
     litryn_authored_handle taken_story;
-    /* With `taken`: the last view's chunks [taken_first, taken_first + taken_was) became
-     * [taken_first, taken_first + taken_count), every later one moved. */
-    size_t taken_first, taken_was, taken_count;
+    /* With `taken`: the runs of the last view's paragraphs it made again in place of others
+     * (litryn_evaluated_run), ascending, every paragraph between them moved. */
+    litryn_vector taken_runs;
     bool taken_moved; /* Its store, chunks, occurrences or boundaries other than last's. */
     litryn_vector components, calls, fields, definitions, forwards, made;
     /* The itemization's chunks (the first `held` held), its suppliers, and each chunk's bases. */
@@ -960,38 +960,10 @@ static bool runs_fit(const litryn_edit_map *map, litryn_edit_space s, size_t was
            count == was + litryn_edit_map_growth(map, s); /* Modular. */
 }
 
-/* The last number now at `at` of space `s`, SIZE_MAX for one a run made. */
-static size_t last_of(const litryn_edit_map *map, litryn_edit_space s, size_t at)
-{
-    size_t runs = 0;
-    const litryn_edit_range *run = litryn_edit_map_runs(map, s, &runs);
-    size_t moved = 0; /* Modular. */
-    for (size_t k = 0; k < runs; ++k)
-    {
-        if (at < run[k].start + moved)
-        {
-            break;
-        }
-        if (at < run[k].start + moved + run[k].length)
-        {
-            return SIZE_MAX;
-        }
-        moved += run[k].length - (run[k].end - run[k].start);
-    }
-    return at - moved;
-}
-
 /* A last number of space `s` a kept record names, moved by the runs that end at or before it. */
 static size_t moved_past(const litryn_edit_map *map, litryn_edit_space s, size_t at)
 {
-    size_t runs = 0;
-    const litryn_edit_range *run = litryn_edit_map_runs(map, s, &runs);
-    size_t now = at;
-    for (size_t k = 0; at != SIZE_MAX && k < runs && run[k].end <= at; ++k)
-    {
-        now += run[k].length - (run[k].end - run[k].start); /* Modular. */
-    }
-    return now;
+    return at == SIZE_MAX ? at : litryn_edit_map_past(map, s, at);
 }
 
 /* A context the realization made, checked as build checks it. */
@@ -1020,7 +992,7 @@ static litryn_result driven(litryn_evaluated_view *v, const litryn_evaluated_req
     const litryn_evaluated_view *l = r->last;
     const size_t *made = NULL;
     size_t m = 0;
-    litryn_edit_map map = {0};
+    const litryn_edit_map *map = NULL;
     const litryn_driver_sequence *sequence = litryn_content_realization_chunks(r->realization);
     if (!l || !sequence || !l->chunks ||
         !litryn_content_realization_driven(r->realization, &made, &m, &map) || r->call_count ||
@@ -1041,21 +1013,27 @@ static litryn_result driven(litryn_evaluated_view *v, const litryn_evaluated_req
                       text.boundary_count == l->boundaries.length;
     const unsigned stated =
         1u << LITRYN_EDIT_CHUNKS | 1u << LITRYN_EDIT_OCCURRENCES | 1u << LITRYN_EDIT_CONTEXTS;
-    if (!same && (map.known & stated) != stated)
+    if (!same && (map->known & stated) != stated)
     {
         return LITRYN_OK;
     }
     /* The runs of chunks, occurrences and contexts made in place of others: none where the store
      * and every count are the last ones'. */
-    const litryn_edit_map runs = same ? (litryn_edit_map){.known = stated} : map;
+    const litryn_edit_map unchanged = {.known = stated};
+    const litryn_edit_map *runs = same ? &unchanged : map;
     size_t contexts = 0, last_contexts = 0, pool = 0;
     const litryn_typography_context *now = litryn_typography_store_contexts(store, &contexts);
     const litryn_typography_context *then =
         litryn_typography_store_contexts(l->store, &last_contexts);
     (void)litryn_typography_store_text(store, &pool);
+    /* Each run of chunks with the run of occurrences it made. */
+    size_t chunk_runs = 0;
+    size_t occurrence_runs = 0;
+    (void)litryn_edit_map_runs(runs, LITRYN_EDIT_CHUNKS, &chunk_runs);
+    (void)litryn_edit_map_runs(runs, LITRYN_EDIT_OCCURRENCES, &occurrence_runs);
     if (!same_source(&text, r) || l->paragraphs.length + 1 != ln || text.paragraph_count + 1 != n ||
-        !runs_fit(&runs, LITRYN_EDIT_CHUNKS, ln, n) ||
-        !runs_fit(&runs, LITRYN_EDIT_CONTEXTS, last_contexts, contexts) || m > text.paragraph_count)
+        chunk_runs != occurrence_runs || !runs_fit(runs, LITRYN_EDIT_CHUNKS, ln, n) ||
+        !runs_fit(runs, LITRYN_EDIT_CONTEXTS, last_contexts, contexts) || m > text.paragraph_count)
     {
         return LITRYN_OK;
     }
@@ -1073,12 +1051,12 @@ static litryn_result driven(litryn_evaluated_view *v, const litryn_evaluated_req
             return LITRYN_OK;
         }
         k += realized;
-        const size_t j = last_of(&runs, LITRYN_EDIT_CHUNKS, i);
+        const size_t j = litryn_edit_map_last(runs, LITRYN_EDIT_CHUNKS, i);
         if (!realized && (j == SIZE_MAX || text.chunks[i].chunk != was[j].chunk))
         {
             return LITRYN_OK;
         }
-        if (!realized && chunk_side(l, &was[j], &map) != LITRYN_EDIT_INSIDE)
+        if (!realized && chunk_side(l, &was[j], map) != LITRYN_EDIT_INSIDE)
         {
             continue;
         }
@@ -1091,7 +1069,7 @@ static litryn_result driven(litryn_evaluated_view *v, const litryn_evaluated_req
     size_t context_charge = l->context_bytes;
     size_t remade_count = 0;
     const litryn_edit_range *remade =
-        litryn_edit_map_runs(&runs, LITRYN_EDIT_CONTEXTS, &remade_count);
+        litryn_edit_map_runs(runs, LITRYN_EDIT_CONTEXTS, &remade_count);
     size_t context_moved = 0; /* Modular. */
     for (size_t k = 0; k < remade_count; ++k)
     {
@@ -1192,17 +1170,17 @@ static litryn_result driven(litryn_evaluated_view *v, const litryn_evaluated_req
         }
         else
         {
-            const size_t j = last_of(&runs, LITRYN_EDIT_CHUNKS, i);
+            const size_t j = litryn_edit_map_last(runs, LITRYN_EDIT_CHUNKS, i);
             b = last_bases[j];
-            if (chunk_side(l, &was[j], &map) == LITRYN_EDIT_AFTER)
+            if (chunk_side(l, &was[j], map) == LITRYN_EDIT_AFTER)
             {
                 /* Through the map, as the realization moved its suppliers: a footnote's body
                  * collected after the edit in the flow may stand before it in the source. */
-                b.source = base_moved(&map, b.source);
-                b.empty_source = base_moved(&map, b.empty_source);
+                b.source = base_moved(map, b.source);
+                b.empty_source = base_moved(map, b.empty_source);
             }
-            b.occurrence = moved_past(&runs, LITRYN_EDIT_OCCURRENCES, b.occurrence);
-            b.context = moved_past(&runs, LITRYN_EDIT_CONTEXTS, b.context);
+            b.occurrence = moved_past(runs, LITRYN_EDIT_OCCURRENCES, b.occurrence);
+            b.context = moved_past(runs, LITRYN_EDIT_CONTEXTS, b.context);
         }
         TRY(litryn_vector_append(&v->bases, &b, 1));
     }
@@ -1222,12 +1200,24 @@ static litryn_result driven(litryn_evaluated_view *v, const litryn_evaluated_req
     v->taken = true;
     v->taken_from = l->identity;
     v->taken_story = l->story_content;
-    /* The chunks from the first run's start to the last one's end, the runs and what is between. */
-    size_t chunk_runs = 0;
-    const litryn_edit_range *chunks = litryn_edit_map_runs(&runs, LITRYN_EDIT_CHUNKS, &chunk_runs);
-    v->taken_first = chunk_runs ? chunks[0].start : 0;
-    v->taken_was = chunk_runs ? chunks[chunk_runs - 1].end - v->taken_first : 0;
-    v->taken_count = v->taken_was + litryn_edit_map_growth(&runs, LITRYN_EDIT_CHUNKS);
+    /* Each run of chunks in paragraphs: a run reaching the chunk past the last paragraph, made
+     * with it, holds one paragraph fewer than chunks, then and now. */
+    const litryn_edit_range *chunks = litryn_edit_map_runs(runs, LITRYN_EDIT_CHUNKS, &chunk_runs);
+    TRY(litryn_vector_reserve_exact(&v->taken_runs, chunk_runs));
+    for (size_t k = 0; k < chunk_runs; ++k)
+    {
+        const litryn_edit_range *c = &chunks[k];
+        const size_t first = c->start + litryn_edit_map_moved(runs, LITRYN_EDIT_CHUNKS, k);
+        const size_t replaced = c->end - c->start;
+        const bool last_chunk = c->length && replaced && first + c->length == n;
+        const litryn_evaluated_run run = {
+            .first = first,
+            .was_first = c->start,
+            .was_count = replaced - last_chunk,
+            .count = c->length - last_chunk,
+            .occurrences = litryn_edit_map_moved(runs, LITRYN_EDIT_OCCURRENCES, k + 1)};
+        (void)litryn_vector_append(&v->taken_runs, &run, 1); /* Reserved. */
+    }
     v->taken_moved = !same;
     *taken = true;
     return LITRYN_OK;
@@ -1244,6 +1234,7 @@ static litryn_result driven(litryn_evaluated_view *v, const litryn_evaluated_req
     X(fields, litryn_evaluated_field) \
     X(definitions, litryn_evaluated_definition) \
     X(made, size_t) \
+    X(taken_runs, litryn_evaluated_run) \
     X(places, litryn_text_chunk_place) \
     X(suppliers, litryn_text_supplier) \
     X(bases, litryn_evaluated_chunk_bases) \
@@ -1507,6 +1498,96 @@ bool litryn_evaluated_equal(const litryn_evaluated_view *a, const litryn_evaluat
     return true;
 }
 
+/* A run of paragraphs appended to `runs` (litryn_evaluated_run), joined with the run before it
+ * where they touch or overlap. */
+static litryn_result run_push(litryn_vector *runs, litryn_evaluated_run r)
+{
+    litryn_evaluated_run *last =
+        runs->length ? (litryn_evaluated_run *)runs->data + runs->length - 1 : NULL;
+    if (last && r.first <= last->first + last->count)
+    {
+        const size_t end = r.first + r.count;
+        const size_t was_end = r.was_first + r.was_count;
+        last->count = end > last->first + last->count ? end - last->first : last->count;
+        last->was_count = was_end > last->was_first + last->was_count ? was_end - last->was_first
+                                                                      : last->was_count;
+        last->occurrences = r.occurrences;
+        return LITRYN_OK;
+    }
+    return litryn_vector_append(runs, &r, 1);
+}
+
+litryn_result litryn_evaluated_paragraph_runs(const litryn_evaluated_taken *taken,
+                                              size_t paragraphs, litryn_vector *runs, bool *ranged)
+{
+    *ranged = false;
+    runs->length = 0;
+    size_t was_paragraphs = paragraphs; /* Modular: exact. */
+    for (size_t r = 0; r < taken->run_count; ++r)
+    {
+        was_paragraphs -= taken->runs[r].count - taken->runs[r].was_count;
+    }
+    size_t k = 0;      /* The next made chunk. */
+    size_t growth = 0; /* Of the view's runs pushed, modular. */
+    size_t moved = 0;  /* Their occurrences', modular. */
+    for (size_t r = 0; r <= taken->run_count; ++r)
+    {
+        const litryn_evaluated_run *run = r < taken->run_count ? &taken->runs[r] : NULL;
+        const size_t until = run ? run->first : paragraphs;
+        /* The chunks made alone before it, each a run of one. */
+        for (; k < taken->made_count && taken->made[k] < until; ++k)
+        {
+            const size_t i = taken->made[k];
+            TRY(run_push(runs, (litryn_evaluated_run){i, 1, i - growth, 1, moved}));
+        }
+        if (!run)
+        {
+            break;
+        }
+        if (run->first + run->count > paragraphs ||
+            run->was_first + run->was_count > was_paragraphs ||
+            run->first != run->was_first + growth)
+        {
+            return LITRYN_OK;
+        }
+        litryn_evaluated_run joined = *run;
+        /* Those made inside it, and one right after it, joined. */
+        for (; k < taken->made_count && taken->made[k] <= joined.first + joined.count &&
+               taken->made[k] < paragraphs;
+             ++k)
+        {
+            if (taken->made[k] == joined.first + joined.count)
+            {
+                ++joined.count;
+                ++joined.was_count;
+            }
+        }
+        if (!joined.was_count && joined.first)
+        {
+            --joined.first;
+            --joined.was_first;
+            ++joined.count;
+            ++joined.was_count;
+        }
+        else if (!joined.was_count && joined.first + joined.count < paragraphs &&
+                 joined.was_first < was_paragraphs)
+        {
+            ++joined.count;
+            ++joined.was_count;
+        }
+        growth += run->count - run->was_count;
+        moved = run->occurrences;
+        TRY(run_push(runs, joined));
+    }
+    const litryn_evaluated_run *joined = runs->data;
+    *ranged = runs->length != 0;
+    for (size_t i = 0; *ranged && i < runs->length; ++i)
+    {
+        *ranged = joined[i].was_count != 0;
+    }
+    return LITRYN_OK;
+}
+
 bool litryn_evaluated_taken_from(const litryn_evaluated_view *v, const litryn_evaluated_view *last,
                                  litryn_evaluated_taken *out)
 {
@@ -1523,14 +1604,10 @@ bool litryn_evaluated_taken_from(const litryn_evaluated_view *v, const litryn_ev
     {
         return false;
     }
-    /* In paragraphs: the chunk past the last one, made with the range, is among those made. */
-    const bool last_chunk =
-        v->taken_count && v->taken_was && v->taken_first + v->taken_count == v->places.length;
     *out = (litryn_evaluated_taken){.made = v->made.data,
                                     .made_count = v->made.length,
-                                    .first = v->taken_first,
-                                    .was_count = v->taken_was - last_chunk,
-                                    .count = v->taken_count - last_chunk,
+                                    .runs = v->taken_runs.data,
+                                    .run_count = v->taken_runs.length,
                                     .moved = v->taken_moved};
     return true;
 }

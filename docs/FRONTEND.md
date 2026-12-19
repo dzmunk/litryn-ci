@@ -694,10 +694,10 @@ and its transition evidence, the previous result and its private sidecar, and on
 wrong or stale association rejects or falls back. The updater validates the parser's certified
 regions against the old and new trees and the selected Content ownership before reusing records.
 It replaces direct-child regions of the one root Content when configuration is absent or an
-unchanged valid declaration. An edit whose parser owner is nested, such as typing inside a
-`\story` body, widens to the root declaration holding it and replaces exactly that declaration; a
-declaration is never spliced internally, so an edit to a long story lowers that whole story. A
-batch may hold several certified islands. Root issues, changed configuration and evidence that
+unchanged valid declaration. Edits inside a `\story` or `\paginate` body lower only the body's
+paragraphs they touch, one splice for each run of paragraphs holding them (PUBLISHING "Authored
+update"); any other edit whose parser owner is nested widens to the root declaration holding it
+and replaces exactly that declaration. A batch may hold several certified islands. Root issues, changed configuration and evidence that
 cannot be widened use full lowering. Fallback is correct behaviour, not an edit failure.
 
 The changed interval is lowered by the same classification and building rules as full lowering,

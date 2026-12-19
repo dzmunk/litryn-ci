@@ -76,7 +76,32 @@ function emptyMenu(trigger: HTMLButtonElement, label: string) {
     return list;
 }
 
-/** Opens and closes the menu: a click outside closes it, Escape returns to the trigger. */
+/** Places an open menu over the page against its trigger: under it, or over it where the window
+ * has more room above and the menu does not fit below, within the window and no higher than the
+ * room on its side. Measured from where it stands at the window's corner, so an ancestor that
+ * holds fixed boxes (a transform) does not move it. */
+function placeMenu(list: HTMLElement, trigger: HTMLElement) {
+    Object.assign(list.style, { position: 'fixed', top: '0px', left: '0px', maxHeight: '' });
+    const origin = list.getBoundingClientRect();
+    const at = trigger.getBoundingClientRect();
+    const gap = parseFloat(getComputedStyle(list).getPropertyValue('--s-1')) || 0;
+    const below = innerHeight - at.bottom - gap;
+    const above = at.top - gap;
+    const down = origin.height <= below || below >= above;
+    const room = Math.max(0, down ? below : above);
+    const top = down ? at.bottom + gap : at.top - gap - Math.min(origin.height, room);
+    const left = Math.max(0, Math.min(at.left, innerWidth - origin.width));
+    Object.assign(list.style, {
+        top: `${top - origin.top}px`,
+        left: `${left - origin.left}px`,
+        maxHeight: `${room}px`,
+    });
+}
+
+/** Opens and closes the menu: a click outside closes it, Escape returns to the trigger. It opens
+ * over the page against the trigger (placeMenu), so no container clips it and opening it changes
+ * no layout (a toolbar fits its controls to its width, and would move the field away); while it is
+ * open it follows the trigger as anything scrolls or the window changes size. */
 function menuOf(
     root: HTMLElement,
     trigger: HTMLButtonElement,
@@ -90,11 +115,17 @@ function menuOf(
         list.hidden = true;
         trigger.setAttribute('aria-expanded', 'false');
         document.removeEventListener('pointerdown', outside, true);
+        document.removeEventListener('scroll', scrolled, true);
+        removeEventListener('resize', resized);
         if (restore) trigger.focus();
     };
     const outside = (event: Event) => {
         if (!root.contains(event.target as Node)) close(false);
     };
+    const scrolled = (event: Event) => {
+        if (!list.contains(event.target as Node)) placeMenu(list, trigger);
+    };
+    const resized = () => placeMenu(list, trigger);
     const open = () => {
         const entries = options.choices().map((choice) =>
             menuEntry(
@@ -114,8 +145,11 @@ function menuOf(
         list.append(...entries);
         menuKeys(list, entries, close);
         list.hidden = false;
+        placeMenu(list, trigger);
         trigger.setAttribute('aria-expanded', 'true');
         document.addEventListener('pointerdown', outside, true);
+        document.addEventListener('scroll', scrolled, true);
+        addEventListener('resize', resized);
         const chosen = entries.find((e) => e.getAttribute('aria-checked') === 'true');
         (chosen ?? entries[0] ?? list).focus();
     };

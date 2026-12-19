@@ -97,6 +97,7 @@ typedef struct story_path
     size_t depth;
     litryn_authored_handle figure;
     size_t generated_figure;
+    size_t figure_context; /* The figure's own context: its language is the Figure tag's. */
     bool caption;
 } story_path;
 
@@ -111,7 +112,9 @@ static litryn_result path_levels(const litryn_typography_result *typography,
                                  const litryn_authored_result *authored, size_t context,
                                  story_path *out)
 {
-    *out = (story_path){.figure = litryn_authored_handle_null(), .generated_figure = SIZE_MAX};
+    *out = (story_path){.figure = litryn_authored_handle_null(),
+                        .generated_figure = SIZE_MAX,
+                        .figure_context = LITRYN_TYPOGRAPHY_NONE};
     const size_t capacity = sizeof(out->nodes) / sizeof(out->nodes[0]) - 4;
     const size_t paragraph = context;
     while (context != LITRYN_TYPOGRAPHY_NONE)
@@ -156,6 +159,7 @@ static litryn_result path_levels(const litryn_typography_result *typography,
             c->semantic == LITRYN_TYPOGRAPHY_SEMANTIC_OBJECT)
         {
             out->generated_figure = context;
+            out->figure_context = context;
         }
         if (c->identity.domain == LITRYN_FLOW_AUTHORED && litryn_authored_handle_is_valid(c->owner))
         {
@@ -179,6 +183,7 @@ static litryn_result path_levels(const litryn_typography_result *typography,
                 if (form == LITRYN_AUTHORED_CORE_FIGURE)
                 {
                     out->figure = c->owner;
+                    out->figure_context = context;
                 }
             }
         }
@@ -301,16 +306,19 @@ static litryn_result paragraph_path(const litryn_typography_result *typography,
     out->depth -= note;
     out->figure = litryn_authored_handle_null();
     out->generated_figure = SIZE_MAX;
+    out->figure_context = LITRYN_TYPOGRAPHY_NONE;
     out->caption = false;
     return LITRYN_OK;
 }
 
-static litryn_result add_tag(litryn_native_presentation *p, litryn_text_svg_role role,
+/* A tag appended, numbered as the story numbers it: `base` the number of the first one `p` holds.
+ */
+static litryn_result add_tag(litryn_native_presentation *p, size_t base, litryn_text_svg_role role,
                              unsigned level, size_t parent, size_t *out)
 {
     const litryn_native_tag tag = {
         .role = (unsigned char)role, .level = (unsigned char)level, .parent = parent};
-    *out = p->tags.length;
+    *out = base + p->tags.length;
     return litryn_vector_append(&p->tags, &tag, 1);
 }
 
@@ -406,22 +414,25 @@ static litryn_result heading_title(litryn_native_presentation *p,
     return LITRYN_OK;
 }
 
-/* The language a context resolved, kept once per run of equal values. */
+/* The language a context resolved, kept once per run of equal values: its bytes appended to the
+ * semantic bytes at *offset, and held in p's names at *kept, unless they are *kept already. */
 static litryn_result keep_language(litryn_native_presentation *p,
                                    const litryn_typography_result *typography,
-                                   const litryn_typography_context *context, size_t *offset,
-                                   size_t *length)
+                                   const litryn_typography_context *context, size_t first,
+                                   size_t *offset, size_t *length, const char **kept)
 {
     const char *text = NULL;
     TRY(litryn_typography_get_text(typography, context->values->language, &text));
     const size_t size = context->values->language.length;
-    if (*length == size && size &&
-        !memcmp((const unsigned char *)p->semantic_bytes.data + *offset, text, size))
+    /* Kept only where this paragraph wrote it (from `first` on): its chunk holds its own bytes. */
+    if (*length == size && size && *kept && !memcmp(*kept, text, size) &&
+        *offset - first < p->semantic_bytes.length - first) /* Modular: before `first` is past. */
     {
         return LITRYN_OK;
     }
     *offset = p->semantic_bytes.length;
     *length = size;
+    TRY(litryn_held_text_hold(&p->names, text, size, kept));
     return litryn_vector_append(&p->semantic_bytes, text, size);
 }
 
@@ -477,6 +488,31 @@ enum
     SEMANTIC_NOTES
 };
 
+/* A Note of the story's, by its number among its notes: its mark's node and key, and its tag and
+ * Lbl as the story numbers them. */
+typedef struct story_note
+{
+    litryn_authored_handle owner;
+    size_t generated;
+    size_t tag, label;
+} story_note;
+
+/* A paragraph of the window (semantic_walk): where its records start in each of the window's
+ * lists, the Notes its tags may name by number (each level open at its start or end that a mark
+ * numbered: its tag, then its number), and what it hands the next (semantic_hand), counted back
+ * from its end (handed_encode). */
+typedef struct window_paragraph
+{
+    size_t paragraph; /* SIZE_MAX: the chunk past the last, which holds no records. */
+    size_t first[LITRYN_DRIVER_SPACES];
+    /* The Notes open where it starts or ends that a mark numbered: their tags and numbers. */
+    size_t numbered[2 * STORY_PATH][2];
+    size_t numbered_count;
+    semantic_handed handed;
+} window_paragraph;
+
+struct semantic_stage;
+
 /* collect_semantics as it reads a story's paragraphs in turn. */
 typedef struct semantic_walk
 {
@@ -500,7 +536,29 @@ typedef struct semantic_walk
      * one of them. */
     size_t first_link, first_span;
     bool crossed;
+    litryn_stage_count *counted; /* Paragraphs read and taken, lines walked. */
+    /* The window: the records not yet sealed in chunks (semantic_seal), in p's lists, the first
+     * of each list the story's `base` in its space. Tags and notes are numbered as the story
+     * numbers them (tag_at), so a tag an earlier window made is still named by its number; bytes,
+     * links, spans and formulas from the window's first. Without `sealing` the window holds the
+     * whole story: the flat lists, the oracle of the chunks' records. */
+    size_t base[LITRYN_DRIVER_SPACES];
+    litryn_vector window; /* window_paragraph, one per paragraph it holds. */
+    bool sealing;
+    /* The language's bytes, held in p's names, which `language` numbers in the window. */
+    const char *language_text;
+    /* Read whole: every Note made so far (story_note). Made by the driver: none, the stage finds
+     * them, and a body read out of its marks' order cannot be made alone (`refused`). */
+    litryn_vector notes;
+    struct semantic_stage *stage;
+    bool refused;
 } semantic_walk;
+
+/* Tag `tag` of the window, numbered as the story numbers it. */
+static litryn_native_tag *tag_at(const semantic_walk *w, size_t tag)
+{
+    return (litryn_native_tag *)w->p->tags.data + (tag - w->base[SEMANTIC_TAGS]);
+}
 
 /* Where a block at the walk's depth goes: the innermost item's body, made at first use, or the
  * innermost level; SIZE_MAX at the top. */
@@ -514,7 +572,8 @@ static litryn_result container(semantic_walk *w, size_t *out)
     semantic_level *in = &w->open[w->depth - 1];
     if (in->item && in->body == SIZE_MAX)
     {
-        TRY(add_tag(w->p, LITRYN_TEXT_SVG_ROLE_LBODY, 0, in->tag, &in->body));
+        TRY(add_tag(w->p, w->base[SEMANTIC_TAGS], LITRYN_TEXT_SVG_ROLE_LBODY, 0, in->tag,
+                    &in->body));
     }
     *out = in->item ? in->body : in->tag;
     return LITRYN_OK;
@@ -548,10 +607,69 @@ static litryn_result paragraph_label(semantic_walk *w, const litryn_text_paragra
     return litryn_held_text_hold(&w->p->names, named, length, out);
 }
 
+static litryn_result stage_note(const struct semantic_stage *st, size_t number, story_note *out,
+                                bool *found);
+
+/* The story's Note `number`: *found false past the notes made so far. */
+static litryn_result note_number(semantic_walk *w, size_t number, story_note *out, bool *found)
+{
+    *found = false;
+    const size_t base = w->base[SEMANTIC_NOTES];
+    const litryn_native_presentation *p = w->p;
+    if (number - base < p->semantic_notes.length) /* Modular: below the base is past the count. */
+    {
+        const note_place *n = (const note_place *)p->semantic_notes.data + (number - base);
+        *out = (story_note){n->owner, n->generated, n->tag, n->label};
+        *found = true;
+        return LITRYN_OK;
+    }
+    if (number >= base)
+    {
+        return LITRYN_OK;
+    }
+    if (w->notes.element_size)
+    {
+        *found = number < w->notes.length;
+        *out = *found ? ((const story_note *)w->notes.data)[number] : (story_note){0};
+    }
+    else if (w->stage)
+    {
+        TRY(stage_note(w->stage, number, out, found));
+    }
+    return LITRYN_OK;
+}
+
+/* A body read out of its marks' order: the last Note made for its node, as note_number numbers
+ * it, *note SIZE_MAX for none. Made by the driver, the notes before the window are not searched:
+ * the paragraph is then refused alone. */
+static litryn_result note_any(semantic_walk *w, litryn_authored_handle owner, size_t generated,
+                              size_t *number, size_t *note)
+{
+    const litryn_native_presentation *p = w->p;
+    const size_t base = w->base[SEMANTIC_NOTES];
+    const size_t count = base + p->semantic_notes.length;
+    const bool whole = w->notes.element_size != 0;
+    for (size_t n = count; n-- > (whole ? 0 : base) && *note == SIZE_MAX;)
+    {
+        story_note made;
+        bool found = false;
+        TRY(note_number(w, n, &made, &found));
+        if (found && litryn_authored_handle_equal(made.owner, owner) && made.generated == generated)
+        {
+            *number = n;
+            *note = made.tag;
+            w->next_note = n + 1 > w->next_note ? n + 1 : w->next_note;
+        }
+    }
+    w->refused |= *note == SIZE_MAX && !whole && base;
+    return LITRYN_OK;
+}
+
 /* Paragraph i's semantic lists (collect_semantics): its tags, links, spans, formulas and bytes,
  * the Notes its marks make, its own tag in paragraph_tags and its labels in paragraph_labels. */
 static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
 {
+    ++w->counted->made;
     litryn_native_presentation *p = w->p;
     const litryn_text_itemization_view *items = w->items;
     const litryn_authored_result *authored = w->authored;
@@ -578,7 +696,11 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
             }
             top = up;
         }
-        TRY(keep_language(p, items->typography, &top, &p->language, &p->language_length));
+        size_t language = 0;
+        const char *kept = NULL;
+        p->language_length = 0;
+        TRY(keep_language(p, items->typography, &top, 0, &language, &p->language_length, &kept));
+        p->language = w->base[SEMANTIC_BYTES] + language;
     }
     size_t common = 0;
     while (common < w->depth && common < path.depth &&
@@ -594,30 +716,26 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
         {
             size_t note = SIZE_MAX;
             size_t number = SIZE_MAX;
-            const note_place *made = p->semantic_notes.data;
             /* Bodies come in their marks' order: the next one first, else any. */
-            if (w->next_note < p->semantic_notes.length &&
-                litryn_authored_handle_equal(made[w->next_note].owner, path.nodes[k]) &&
-                made[w->next_note].generated == path.generated[k])
+            story_note next;
+            bool found = false;
+            TRY(note_number(w, w->next_note, &next, &found));
+            if (found && litryn_authored_handle_equal(next.owner, path.nodes[k]) &&
+                next.generated == path.generated[k])
             {
                 number = w->next_note++;
-                note = made[number].tag;
+                note = next.tag;
             }
-            for (size_t n = p->semantic_notes.length; n-- > 0 && note == SIZE_MAX;)
+            if (note == SIZE_MAX)
             {
-                if (litryn_authored_handle_equal(made[n].owner, path.nodes[k]) &&
-                    made[n].generated == path.generated[k])
-                {
-                    number = n;
-                    note = made[n].tag;
-                    w->next_note = n + 1 > w->next_note ? n + 1 : w->next_note;
-                }
+                TRY(note_any(w, path.nodes[k], path.generated[k], &number, &note));
             }
             if (note == SIZE_MAX)
             {
                 size_t parent = SIZE_MAX; /* No mark read: the note reads where it is set. */
                 TRY(container(w, &parent));
-                TRY(add_tag(p, LITRYN_TEXT_SVG_ROLE_NOTE, 0, parent, &note));
+                TRY(add_tag(p, w->base[SEMANTIC_TAGS], LITRYN_TEXT_SVG_ROLE_NOTE, 0, parent,
+                            &note));
             }
             w->open[w->depth].node = path.nodes[k];
             w->open[w->depth].generated = path.generated[k];
@@ -639,13 +757,13 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
             TRY(container(w, &parent));
         }
         size_t tag = SIZE_MAX;
-        TRY(add_tag(p,
+        TRY(add_tag(p, w->base[SEMANTIC_TAGS],
                     path.roles[k]    ? (litryn_text_svg_role)path.roles[k]
                     : path.items[k]  ? LITRYN_TEXT_SVG_ROLE_LI
                     : path.quotes[k] ? LITRYN_TEXT_SVG_ROLE_BLOCKQUOTE
                                      : LITRYN_TEXT_SVG_ROLE_L,
                     0, parent, &tag));
-        litryn_native_tag *opened = (litryn_native_tag *)p->tags.data + tag;
+        litryn_native_tag *opened = tag_at(w, tag);
         opened->row_span = path.row_spans[k];
         opened->column_span = path.column_spans[k];
         w->open[w->depth].node = path.nodes[k];
@@ -657,6 +775,7 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
         w->open[w->depth++].item = path.items[k];
     }
     size_t tag = SIZE_MAX;
+    const size_t made_from = w->base[SEMANTIC_TAGS] + p->tags.length; /* This paragraph's tags. */
     const bool text = q->kind == LITRYN_TEXT_PARAGRAPH_TEXT;
     /* A figure's tag opens at its first paragraph: its picture, or its caption when that is
      * written first, and the picture then shares it. */
@@ -734,8 +853,8 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
             size_t parent = SIZE_MAX;
             TRY(container(w, &parent));
             size_t made = SIZE_MAX;
-            TRY(add_tag(p, LITRYN_TEXT_SVG_ROLE_FIGURE, 0, parent, &made));
-            litryn_native_tag *added = (litryn_native_tag *)p->tags.data + made;
+            TRY(add_tag(p, w->base[SEMANTIC_TAGS], LITRYN_TEXT_SVG_ROLE_FIGURE, 0, parent, &made));
+            litryn_native_tag *added = tag_at(w, made);
             added->alt = alt_start;
             added->alt_length = alt_length;
             added->has_alt = alt_length != 0;
@@ -743,6 +862,18 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
              * (litryn_text_svg_tag.key). */
             added->key = caption_first ? 1 : 0;
             w->figure_tag = made;
+            /* In the figure's own language, whichever of its paragraphs opens it. */
+            const litryn_typography_context *own =
+                litryn_typography_context_at(items->typography, path.figure_context);
+            if (own)
+            {
+                TRY(keep_language(p, items->typography, own,
+                                  ((const window_paragraph *)w->window.data)[w->window.length - 1]
+                                      .first[SEMANTIC_BYTES],
+                                  &w->language, &w->language_length, &w->language_text));
+                tag_at(w, made)->language = w->language;
+                tag_at(w, made)->language_length = w->language_length;
+            }
         }
     }
     if (q->object)
@@ -755,7 +886,8 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
     }
     else if (text && q->list_marker && w->depth)
     {
-        TRY(add_tag(p, LITRYN_TEXT_SVG_ROLE_LBL, 0, w->open[w->depth - 1].tag, &tag));
+        TRY(add_tag(p, w->base[SEMANTIC_TAGS], LITRYN_TEXT_SVG_ROLE_LBL, 0,
+                    w->open[w->depth - 1].tag, &tag));
     }
     else if (text && path.caption)
     {
@@ -771,38 +903,44 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
         {
             TRY(container(w, &parent));
         }
-        TRY(add_tag(p, LITRYN_TEXT_SVG_ROLE_CAPTION, 0, parent, &tag));
+        TRY(add_tag(p, w->base[SEMANTIC_TAGS], LITRYN_TEXT_SVG_ROLE_CAPTION, 0, parent, &tag));
         if (in_figure)
         {
             /* Read where it is written: before its figure's picture or after it. */
-            ((litryn_native_tag *)p->tags.data)[tag].key = w->figure_by_caption ? 0 : SIZE_MAX / 2;
+            tag_at(w, tag)->key = w->figure_by_caption ? 0 : SIZE_MAX / 2;
         }
     }
     else if (text)
     {
         size_t parent = SIZE_MAX;
         TRY(container(w, &parent));
-        TRY(add_tag(p,
+        TRY(add_tag(p, w->base[SEMANTIC_TAGS],
                     q->heading_level ? LITRYN_TEXT_SVG_ROLE_H
                     : context->literal == LITRYN_TYPOGRAPHY_LITERAL_LISTING
                         ? LITRYN_TEXT_SVG_ROLE_CODE
                         : LITRYN_TEXT_SVG_ROLE_P,
                     q->heading_level, parent, &tag));
         /* The text after a block inside its paragraph (LANGUAGE §12). */
-        ((litryn_native_tag *)p->tags.data)[tag].continues = q->continues && q->continues_lead;
+        tag_at(w, tag)->continues = q->continues && q->continues_lead;
         if (q->heading_level && !q->continues)
         {
             size_t title = 0;
             size_t title_length = 0;
             TRY(heading_title(p, items, authored, i, &title, &title_length));
-            ((litryn_native_tag *)p->tags.data)[tag].title = title;
-            ((litryn_native_tag *)p->tags.data)[tag].title_length = title_length;
+            tag_at(w, tag)->title = title;
+            tag_at(w, tag)->title_length = title_length;
         }
     }
-    if (tag != SIZE_MAX)
+    /* A tag takes the language of the paragraph that made it, a Figure its figure's (above): a
+     * picture sharing the figure tag its caption made (another paragraph's, perhaps another
+     * chunk's) leaves it as it is. */
+    if (tag != SIZE_MAX && tag >= made_from && tag != w->figure_tag)
     {
-        TRY(keep_language(p, items->typography, context, &w->language, &w->language_length));
-        litryn_native_tag *added = (litryn_native_tag *)p->tags.data + tag;
+        TRY(keep_language(
+            p, items->typography, context,
+            ((const window_paragraph *)w->window.data)[w->window.length - 1].first[SEMANTIC_BYTES],
+            &w->language, &w->language_length, &w->language_text));
+        litryn_native_tag *added = tag_at(w, tag);
         added->language = w->language;
         added->language_length = w->language_length;
     }
@@ -890,8 +1028,9 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
         size_t link_tag = SIZE_MAX;
         if (tag != SIZE_MAX)
         {
-            TRY(add_tag(p, LITRYN_TEXT_SVG_ROLE_LINK, 0, tag, &link_tag));
-            ((litryn_native_tag *)p->tags.data)[link_tag].key = m.logical_start;
+            TRY(add_tag(p, w->base[SEMANTIC_TAGS], LITRYN_TEXT_SVG_ROLE_LINK, 0, tag, &link_tag));
+            tag_at(w, link_tag)->key = m.logical_start;
+            tag_at(w, link_tag)->logical_key = true;
         }
         litryn_native_link link = {.tag = link_tag,
                                    .logical_start = m.logical_start,
@@ -947,9 +1086,11 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
             if (alt_length)
             {
                 size_t picture_tag = SIZE_MAX;
-                TRY(add_tag(p, LITRYN_TEXT_SVG_ROLE_FIGURE, 0, parent, &picture_tag));
-                litryn_native_tag *added = (litryn_native_tag *)p->tags.data + picture_tag;
+                TRY(add_tag(p, w->base[SEMANTIC_TAGS], LITRYN_TEXT_SVG_ROLE_FIGURE, 0, parent,
+                            &picture_tag));
+                litryn_native_tag *added = tag_at(w, picture_tag);
                 added->key = m.logical_start;
+                added->logical_key = true;
                 added->alt = alt_start;
                 added->alt_length = alt_length;
                 added->has_alt = true;
@@ -959,7 +1100,6 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
                 continue;
             }
         }
-        litryn_native_tag *tags = p->tags.data;
         if (c->semantic == LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE_MARK)
         {
             const note_place *placed =
@@ -975,10 +1115,18 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
                 continue;
             }
             note_place note = {c->owner, note_key(c), SIZE_MAX, SIZE_MAX};
-            TRY(add_tag(p, LITRYN_TEXT_SVG_ROLE_NOTE, 0, parent, &note.tag));
-            ((litryn_native_tag *)p->tags.data)[note.tag].key = m.logical_start;
-            TRY(add_tag(p, LITRYN_TEXT_SVG_ROLE_LBL, 0, note.tag, &note.label));
+            TRY(add_tag(p, w->base[SEMANTIC_TAGS], LITRYN_TEXT_SVG_ROLE_NOTE, 0, parent,
+                        &note.tag));
+            tag_at(w, note.tag)->key = m.logical_start;
+            tag_at(w, note.tag)->logical_key = true;
+            TRY(add_tag(p, w->base[SEMANTIC_TAGS], LITRYN_TEXT_SVG_ROLE_LBL, 0, note.tag,
+                        &note.label));
             TRY(litryn_vector_append(&p->semantic_notes, &note, 1));
+            if (w->notes.element_size)
+            {
+                const story_note told = {note.owner, note.generated, note.tag, note.label};
+                TRY(litryn_vector_append(&w->notes, &told, 1));
+            }
             const litryn_native_span mark = {note.label, m.logical_start, m.logical_length};
             TRY(litryn_vector_append(&p->spans, &mark, 1));
             continue;
@@ -988,24 +1136,26 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
         const size_t own_length = c->values->language.length;
         const unsigned char *bytes = p->semantic_bytes.data;
         if (!own_length ||
-            (own_length == w->language_length && !memcmp(bytes + w->language, own, own_length)))
+            (own_length == w->language_length && !memcmp(w->language_text, own, own_length)))
         {
             continue;
         }
-        if (after && tags[last->tag].role == LITRYN_TEXT_SVG_ROLE_SPAN &&
-            tags[last->tag].parent == parent && tags[last->tag].language_length == own_length &&
-            !memcmp(bytes + tags[last->tag].language, own, own_length))
+        const litryn_native_tag *before = after ? tag_at(w, last->tag) : NULL;
+        if (before && before->role == LITRYN_TEXT_SVG_ROLE_SPAN && before->parent == parent &&
+            before->language_length == own_length &&
+            !memcmp(bytes + before->language, own, own_length))
         {
             w->crossed |= p->spans.length - 1 < w->first_span;
             last->logical_length += m.logical_length;
             continue;
         }
         size_t span = SIZE_MAX;
-        TRY(add_tag(p, LITRYN_TEXT_SVG_ROLE_SPAN, 0, parent, &span));
+        TRY(add_tag(p, w->base[SEMANTIC_TAGS], LITRYN_TEXT_SVG_ROLE_SPAN, 0, parent, &span));
         const size_t at = p->semantic_bytes.length;
         TRY(litryn_vector_append(&p->semantic_bytes, own, own_length));
-        litryn_native_tag *added = (litryn_native_tag *)p->tags.data + span;
+        litryn_native_tag *added = tag_at(w, span);
         added->key = m.logical_start;
+        added->logical_key = true;
         added->language = at;
         added->language_length = own_length;
         const litryn_native_span run = {span, m.logical_start, m.logical_length};
@@ -1038,8 +1188,7 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
         const litryn_native_span *runs = p->spans.data;
         for (size_t k = p->spans.length; k-- > 0 && runs[k].logical_start >= q->logical_start;)
         {
-            if (((const litryn_native_tag *)p->tags.data)[runs[k].tag].role ==
-                    LITRYN_TEXT_SVG_ROLE_SPAN &&
+            if (tag_at(w, runs[k].tag)->role == LITRYN_TEXT_SVG_ROLE_SPAN &&
                 runs[k].logical_start <= object->logical_start &&
                 object->logical_start < runs[k].logical_start + runs[k].logical_length)
             {
@@ -1048,15 +1197,17 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
             }
         }
         size_t formula_tag = SIZE_MAX;
-        TRY(add_tag(p, LITRYN_TEXT_SVG_ROLE_FORMULA, 0, parent, &formula_tag));
+        TRY(add_tag(p, w->base[SEMANTIC_TAGS], LITRYN_TEXT_SVG_ROLE_FORMULA, 0, parent,
+                    &formula_tag));
         const size_t notation = p->semantic_bytes.length;
         if (object->math_length)
         {
             TRY(litryn_vector_append(&p->semantic_bytes, items->math_bytes + object->math_start,
                                      object->math_length));
         }
-        litryn_native_tag *added = (litryn_native_tag *)p->tags.data + formula_tag;
+        litryn_native_tag *added = tag_at(w, formula_tag);
         added->key = object->logical_start;
+        added->logical_key = true;
         added->alt = notation;
         added->alt_length = object->math_length;
         added->has_alt = true;
@@ -1102,8 +1253,7 @@ static void semantic_hand(const semantic_walk *w, semantic_handed *out)
     out->figure_by_caption = w->figure_by_caption;
     if (held && w->language_length)
     {
-        memcpy(out->language_bytes, (const unsigned char *)w->p->semantic_bytes.data + w->language,
-               w->language_length);
+        memcpy(out->language_bytes, w->language_text, w->language_length);
     }
 }
 
@@ -1114,11 +1264,9 @@ static bool semantic_resume(semantic_walk *w, const void *prefix)
     semantic_handed handed;
     memcpy(&handed, prefix, sizeof(handed));
     const semantic_handed *in = &handed;
-    if (in->depth == SIZE_MAX || in->language > w->p->semantic_bytes.length ||
-        in->language_length > w->p->semantic_bytes.length - in->language ||
-        (in->language_length &&
-         memcmp((const unsigned char *)w->p->semantic_bytes.data + in->language, in->language_bytes,
-                in->language_length)))
+    if (in->depth == SIZE_MAX ||
+        litryn_held_text_hold(&w->p->names, (const char *)in->language_bytes, in->language_length,
+                              &w->language_text) != LITRYN_OK)
     {
         return false;
     }
@@ -1171,25 +1319,28 @@ static void handed_encode(semantic_handed *h, const size_t sums[LITRYN_DRIVER_SP
     h->language = sums[SEMANTIC_BYTES] - h->language;
 }
 
-/* A prefix (handed_encode) as the walk reads it, over lists whose notes are `notes`: false when
- * it names a Note they do not hold. */
-static bool handed_decode(semantic_handed *h, const size_t sums[LITRYN_DRIVER_SPACES],
-                          const litryn_vector *notes)
+/* A prefix (handed_encode) as the walk reads it where its window starts, at the bases there:
+ * false in *known when it names a Note the walk does not find. */
+static litryn_result handed_decode(semantic_walk *w, semantic_handed *h, bool *known)
 {
-    for (size_t k = 0; h->depth != SIZE_MAX && k < h->depth; ++k)
+    *known = true;
+    for (size_t k = 0; *known && h->depth != SIZE_MAX && k < h->depth; ++k)
     {
-        if (h->open[k].number != SIZE_MAX && h->open[k].number >= notes->length)
+        if (h->open[k].number != SIZE_MAX)
         {
-            return false;
+            story_note note;
+            TRY(note_number(w, h->open[k].number, &note, known));
+            h->open[k].tag = note.tag;
         }
-        h->open[k].tag = h->open[k].number != SIZE_MAX
-                             ? ((const note_place *)notes->data)[h->open[k].number].tag
-                             : counted_back(sums[SEMANTIC_TAGS], h->open[k].tag);
-        h->open[k].body = counted_back(sums[SEMANTIC_TAGS], h->open[k].body);
+        else
+        {
+            h->open[k].tag = counted_back(w->base[SEMANTIC_TAGS], h->open[k].tag);
+        }
+        h->open[k].body = counted_back(w->base[SEMANTIC_TAGS], h->open[k].body);
     }
-    h->figure_tag = counted_back(sums[SEMANTIC_TAGS], h->figure_tag);
-    h->language = sums[SEMANTIC_BYTES] - h->language;
-    return true;
+    h->figure_tag = counted_back(w->base[SEMANTIC_TAGS], h->figure_tag);
+    h->language = 0 - h->language;
+    return LITRYN_OK;
 }
 
 /* A chunk of the lists as built, known by realization chunk `c`'s identities. */
@@ -1208,95 +1359,502 @@ static litryn_result semantic_chunk(litryn_driver_build *build, const litryn_dri
     return LITRYN_OK;
 }
 
+/* A tag number as a chunk's records hold it: counted from the chunk's first tag, modular, under
+ * REF_SPAN either way; none; or a Note the paragraph was handed by its number (REF_NOTE and the
+ * number), whose tag lies in another chunk at a distance an edit between them moves. */
+#define REF_NOTE ((SIZE_MAX >> 1) + 1)
+#define REF_NONE (REF_NOTE | (REF_NOTE >> 1))
+#define REF_SPAN (REF_NOTE >> 1)
+
+/* Window paragraph `wp`'s tag number `tag` as its chunk holds it: false past what a reference
+ * holds. */
+static bool held_ref(const window_paragraph *wp, size_t first, size_t tag, size_t *out)
+{
+    if (tag == SIZE_MAX)
+    {
+        *out = REF_NONE;
+        return true;
+    }
+    for (size_t k = 0; k < wp->numbered_count; ++k)
+    {
+        if (wp->numbered[k][0] == tag)
+        {
+            *out = REF_NOTE | wp->numbered[k][1];
+            return wp->numbered[k][1] < REF_SPAN;
+        }
+    }
+    *out = tag - first; /* Modular. */
+    return *out < REF_SPAN || *out > REF_NONE;
+}
+
+/* A chunk's records as the driver holds them (litryn_driver_build_record): one allocation, counted
+ * holds and the length of the bytes after it, freed by the last holder in the allocator it was
+ * made in, which outlives every sequence holding it. */
+typedef struct semantic_record
+{
+    size_t holds, length;
+    litryn_allocator allocator;
+} semantic_record;
+
+/* The bytes start past the head, aligned for any record in them. */
+#define RECORD_HEAD \
+    ((sizeof(semantic_record) + _Alignof(max_align_t) - 1) / _Alignof(max_align_t) * \
+     _Alignof(max_align_t))
+
+static void record_hold(void *user, const void *record)
+{
+    (void)user;
+    ++((semantic_record *)(void *)record)->holds;
+}
+
+static void record_drop(void *user, const void *record)
+{
+    (void)user;
+    semantic_record *r = (semantic_record *)(void *)record;
+    if (!--r->holds)
+    {
+        litryn_deallocate(r->allocator, r, RECORD_HEAD + r->length, _Alignof(max_align_t));
+    }
+}
+
+static const litryn_driver_records semantic_records = {.hold = record_hold, .drop = record_drop};
+
+/* A chunk's record bytes, NULL for none, and their length. */
+static const unsigned char *blob(const litryn_driver_chunk *c)
+{
+    return c->record ? (const unsigned char *)c->record + RECORD_HEAD : NULL;
+}
+
+static size_t blob_length(const litryn_driver_chunk *c)
+{
+    return c->record ? ((const semantic_record *)c->record)->length : 0;
+}
+
+/* `length` bytes as the record of the chunk `build` added last. */
+static litryn_result build_blob(litryn_driver_build *build, const void *bytes, size_t length)
+{
+    if (length > SIZE_MAX - RECORD_HEAD)
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    void *made = NULL;
+    TRY(litryn_allocate(build->allocator, RECORD_HEAD + length, _Alignof(max_align_t), &made));
+    semantic_record *r = made;
+    *r = (semantic_record){.holds = 1, .length = length, .allocator = build->allocator};
+    memcpy((unsigned char *)made + RECORD_HEAD, bytes, length);
+    const litryn_result s = litryn_driver_build_record(build, r);
+    record_drop(NULL, r); /* The build holds it now, or it is gone. */
+    return s;
+}
+
+/* The driver's backdating and verify hooks: chunks of equal records share a shape, and records
+ * are equal byte for byte. */
+static void semantic_shape(void *user, const litryn_driver_chunk *chunk, litryn_u64 *shape)
+{
+    (void)user;
+    *shape = blob_length(chunk);
+}
+
+static litryn_result semantic_equal(void *user, const litryn_driver_chunk *made,
+                                    const litryn_driver_chunk *candidate, bool *equal)
+{
+    (void)user;
+    *equal = blob_length(made) == blob_length(candidate) &&
+             (!blob_length(made) || !memcmp(blob(made), blob(candidate), blob_length(made)));
+    return LITRYN_OK;
+}
+
+/* A chunk's records (semantic_records): its paragraph's own tag (a reference) and its two labels
+ * (offsets into its strings, SIZE_MAX for ""), then its tags, links, spans, formulas and notes,
+ * its bytes and its strings, every number relative: tags as held_ref holds them, bytes from the
+ * chunk's first, logical positions from its paragraph's start, a key so only when it is a logical
+ * position. Written over zeros, so two chunks of equal records are equal byte for byte. */
+typedef struct held_header
+{
+    size_t tag;
+    size_t labels[2];
+} held_header;
+
+typedef struct held_link
+{
+    size_t tag, logical_start, logical_length, uri, uri_length;
+    size_t label; /* An offset into the strings, SIZE_MAX for "". */
+} held_link;
+
+typedef struct held_layout
+{
+    size_t tags, links, spans, formulas, notes, bytes, strings, total;
+} held_layout;
+
+/* Where each part of a chunk's records stands, for `count` records and `strings` bytes of
+ * strings; false past the address space. */
+static bool held_place(const size_t count[LITRYN_DRIVER_SPACES], size_t strings, held_layout *out)
+{
+    const size_t sizes[5] = {sizeof(litryn_native_tag), sizeof(held_link),
+                             sizeof(litryn_native_span), sizeof(litryn_native_formula),
+                             sizeof(note_place)};
+    const size_t spaces[5] = {SEMANTIC_TAGS, SEMANTIC_LINKS, SEMANTIC_SPANS, SEMANTIC_FORMULAS,
+                              SEMANTIC_NOTES};
+    size_t at[5];
+    size_t total = sizeof(held_header);
+    for (size_t k = 0; k < 5; ++k)
+    {
+        if (count[spaces[k]] > (SIZE_MAX / 4 - total) / sizes[k])
+        {
+            return false;
+        }
+        at[k] = total;
+        total += count[spaces[k]] * sizes[k];
+    }
+    if (count[SEMANTIC_BYTES] > SIZE_MAX / 4 - total || strings > SIZE_MAX / 4)
+    {
+        return false;
+    }
+    *out = (held_layout){.tags = at[0],
+                         .links = at[1],
+                         .spans = at[2],
+                         .formulas = at[3],
+                         .notes = at[4],
+                         .bytes = total,
+                         .strings = total + count[SEMANTIC_BYTES],
+                         .total = total + count[SEMANTIC_BYTES] + strings};
+    return true;
+}
+
+/* Window paragraph k's records, those up to `end` (each space's), as its chunk holds them, the
+ * first `*bytes` of `out` (of max_align_t, so that every record is aligned). */
+static litryn_result held_records(semantic_walk *w, size_t k,
+                                  const size_t end[LITRYN_DRIVER_SPACES], litryn_vector *out,
+                                  size_t *bytes)
+{
+    const litryn_native_presentation *p = w->p;
+    const window_paragraph *wp = (const window_paragraph *)w->window.data + k;
+    const size_t *f = wp->first;
+    size_t n[LITRYN_DRIVER_SPACES];
+    for (size_t i = 0; i < LITRYN_DRIVER_SPACES; ++i)
+    {
+        n[i] = end[i] - f[i];
+    }
+    const size_t logical = w->items->paragraphs[wp->paragraph].logical_start;
+    const size_t first_tag =
+        w->base[SEMANTIC_TAGS] + f[SEMANTIC_TAGS]; /* As the story numbers it. */
+    const litryn_native_link *links = (const litryn_native_link *)p->links.data + f[SEMANTIC_LINKS];
+    const char *const *labels = (const char *const *)p->paragraph_labels.data + 2 * k;
+    size_t strings = strlen(labels[0]) + 1 + strlen(labels[1]) + 1;
+    for (size_t i = 0; i < n[SEMANTIC_LINKS]; ++i)
+    {
+        const size_t length = strlen(links[i].label);
+        if (length > SIZE_MAX / 4 - strings)
+        {
+            return LITRYN_ERROR_OVERFLOW;
+        }
+        strings += length + 1;
+    }
+    held_layout at;
+    if (!held_place(n, strings, &at))
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    const size_t units = at.total / sizeof(max_align_t) + 1;
+    litryn_vector_clear(out);
+    TRY(litryn_vector_reserve(out, units));
+    unsigned char *b = out->data;
+    memset(b, 0, units * sizeof(max_align_t));
+    out->length = units;
+    *bytes = at.total;
+    unsigned char *text = b + at.strings;
+    size_t written = 0;
+#define STRING(value, into) \
+    do \
+    { \
+        const size_t length_ = strlen(value); \
+        (into) = length_ ? written : SIZE_MAX; \
+        memcpy(text + written, (value), length_); \
+        written += length_ ? length_ + 1 : 0; \
+    } while (0)
+    bool fits = true;
+    held_header *header = (held_header *)(void *)b;
+    fits &= held_ref(wp, first_tag, ((const size_t *)p->paragraph_tags.data)[k], &header->tag);
+    STRING(labels[0], header->labels[0]);
+    STRING(labels[1], header->labels[1]);
+    const litryn_native_tag *tags = (const litryn_native_tag *)p->tags.data + f[SEMANTIC_TAGS];
+    litryn_native_tag *t = (litryn_native_tag *)(void *)(b + at.tags);
+    for (size_t i = 0; i < n[SEMANTIC_TAGS]; ++i)
+    {
+        t[i].role = tags[i].role;
+        t[i].level = tags[i].level;
+        fits &= held_ref(wp, first_tag, tags[i].parent, &t[i].parent);
+        t[i].logical_key = tags[i].logical_key;
+        t[i].key = tags[i].logical_key ? tags[i].key - logical : tags[i].key;
+        /* An empty string's offset means nothing: zero, so equal records are equal bytes. */
+        t[i].alt = tags[i].alt_length ? tags[i].alt - f[SEMANTIC_BYTES] : 0;
+        t[i].alt_length = tags[i].alt_length;
+        t[i].has_alt = tags[i].has_alt;
+        t[i].language = tags[i].language_length ? tags[i].language - f[SEMANTIC_BYTES] : 0;
+        t[i].language_length = tags[i].language_length;
+        t[i].row_span = tags[i].row_span;
+        t[i].column_span = tags[i].column_span;
+        t[i].continues = tags[i].continues;
+        t[i].title = tags[i].title_length ? tags[i].title - f[SEMANTIC_BYTES] : 0;
+        t[i].title_length = tags[i].title_length;
+    }
+    held_link *l = (held_link *)(void *)(b + at.links);
+    for (size_t i = 0; i < n[SEMANTIC_LINKS]; ++i)
+    {
+        fits &= held_ref(wp, first_tag, links[i].tag, &l[i].tag);
+        l[i].logical_start = links[i].logical_start - logical;
+        l[i].logical_length = links[i].logical_length;
+        l[i].uri = links[i].uri_length ? links[i].uri - f[SEMANTIC_BYTES] : 0;
+        l[i].uri_length = links[i].uri_length;
+        STRING(links[i].label, l[i].label);
+    }
+    const litryn_native_span *spans = (const litryn_native_span *)p->spans.data + f[SEMANTIC_SPANS];
+    litryn_native_span *r = (litryn_native_span *)(void *)(b + at.spans);
+    for (size_t i = 0; i < n[SEMANTIC_SPANS]; ++i)
+    {
+        fits &= held_ref(wp, first_tag, spans[i].tag, &r[i].tag);
+        r[i].logical_start = spans[i].logical_start - logical;
+        r[i].logical_length = spans[i].logical_length;
+    }
+    const litryn_native_formula *formulas =
+        (const litryn_native_formula *)p->formulas.data + f[SEMANTIC_FORMULAS];
+    litryn_native_formula *m = (litryn_native_formula *)(void *)(b + at.formulas);
+    for (size_t i = 0; i < n[SEMANTIC_FORMULAS]; ++i)
+    {
+        fits &= held_ref(wp, first_tag, formulas[i].tag, &m[i].tag);
+        m[i].logical_start = formulas[i].logical_start - logical;
+        m[i].logical_length = formulas[i].logical_length;
+        m[i].text = formulas[i].text_length ? formulas[i].text - f[SEMANTIC_BYTES] : 0;
+        m[i].text_length = formulas[i].text_length;
+        m[i].display = formulas[i].display;
+    }
+    const note_place *notes = (const note_place *)p->semantic_notes.data + f[SEMANTIC_NOTES];
+    note_place *o = (note_place *)(void *)(b + at.notes);
+    for (size_t i = 0; i < n[SEMANTIC_NOTES]; ++i)
+    {
+        o[i].owner = notes[i].owner;
+        o[i].generated = notes[i].generated;
+        fits &= held_ref(wp, first_tag, notes[i].tag, &o[i].tag);
+        fits &= held_ref(wp, first_tag, notes[i].label, &o[i].label);
+    }
+#undef STRING
+    if (n[SEMANTIC_BYTES])
+    {
+        memcpy(b + at.bytes, (const unsigned char *)p->semantic_bytes.data + f[SEMANTIC_BYTES],
+               n[SEMANTIC_BYTES]);
+    }
+    return fits ? LITRYN_OK : LITRYN_ERROR_OVERFLOW;
+}
+
+/* The open levels' Notes a mark numbered added to `wp`'s, each once. */
+static void window_numbered(const semantic_walk *w, window_paragraph *wp)
+{
+    for (size_t k = 0; k < w->depth && k < STORY_PATH; ++k)
+    {
+        bool known = !w->open[k].note || w->open[k].number == SIZE_MAX;
+        for (size_t j = 0; !known && j < wp->numbered_count; ++j)
+        {
+            known = wp->numbered[j][0] == w->open[k].tag;
+        }
+        if (!known)
+        {
+            wp->numbered[wp->numbered_count][0] = w->open[k].tag;
+            wp->numbered[wp->numbered_count++][1] = w->open[k].number;
+        }
+    }
+}
+
+/* A paragraph (paragraph SIZE_MAX: the chunk past the last) opened in the window. */
+static litryn_result window_open(semantic_walk *w, size_t paragraph)
+{
+    window_paragraph wp = {.paragraph = paragraph};
+    semantic_lengths(w->p, wp.first);
+    window_numbered(w, &wp);
+    return litryn_vector_append(&w->window, &wp, 1);
+}
+
+/* The window's last paragraph closed: what it hands on, and the Notes it may name by number. */
+static void window_close(semantic_walk *w)
+{
+    window_paragraph *wp = (window_paragraph *)w->window.data + w->window.length - 1;
+    size_t sums[LITRYN_DRIVER_SPACES];
+    semantic_lengths(w->p, sums);
+    sums[SEMANTIC_TAGS] += w->base[SEMANTIC_TAGS]; /* Tags as the story numbers them. */
+    semantic_hand(w, &wp->handed);
+    handed_encode(&wp->handed, sums);
+    window_numbered(w, wp);
+}
+
+/* The window emptied past `length` records in each space (its lengths): the language's offset
+ * moved to count from where the next window starts. */
+static void window_rebase(semantic_walk *w, const size_t length[LITRYN_DRIVER_SPACES])
+{
+    litryn_native_presentation *p = w->p;
+    for (size_t k = 0; k < LITRYN_DRIVER_SPACES; ++k)
+    {
+        w->base[k] += length[k];
+    }
+    w->language -= length[SEMANTIC_BYTES]; /* Modular: exact either way. */
+    p->tags.length = p->links.length = p->spans.length = p->formulas.length = 0;
+    p->semantic_bytes.length = p->semantic_notes.length = 0;
+    p->paragraph_tags.length = p->paragraph_labels.length = 0;
+    w->window.length = 0;
+}
+
+/* The window's paragraphs sealed in chunks of `build`, known by the realization's chunks from
+ * `at` on, each with its records (held_records); the window emptied. */
+static litryn_result semantic_seal(semantic_walk *w, litryn_driver_build *build,
+                                   litryn_driver_cursor *at, litryn_vector *scratch)
+{
+    const window_paragraph *wp = w->window.data;
+    size_t length[LITRYN_DRIVER_SPACES];
+    semantic_lengths(w->p, length);
+    for (size_t k = 0; k < w->window.length; ++k, litryn_driver_cursor_next(at))
+    {
+        const size_t *end = k + 1 < w->window.length ? wp[k + 1].first : length;
+        size_t count[LITRYN_DRIVER_SPACES];
+        for (size_t i = 0; i < LITRYN_DRIVER_SPACES; ++i)
+        {
+            count[i] = end[i] - wp[k].first[i];
+        }
+        litryn_driver_chunk c;
+        if (!litryn_driver_cursor_chunk(at, &c))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        TRY(semantic_chunk(build, &c, count, &wp[k].handed));
+        if (wp[k].paragraph != SIZE_MAX)
+        {
+            size_t bytes = 0;
+            TRY(held_records(w, k, end, scratch, &bytes));
+            TRY(build_blob(build, scratch->data, bytes));
+        }
+    }
+    window_rebase(w, length);
+    return LITRYN_OK;
+}
+
+/* Whether the window's last link or span reaches `next`, so that the next paragraph could
+ * lengthen it. */
+static bool window_reaches(const semantic_walk *w, size_t next);
+
 /* The story's semantic lists read from its first paragraph, each paragraph a chunk of
- * `realized`'s identities, the sequence made in `a` (none when NULL, or `a` none). */
+ * `realized`'s identities holding its records, the sequence made in `a`; with no allocator, or
+ * none of `realized`, the window is never sealed and p's lists hold the story's whole. */
 static litryn_result semantics_whole(semantic_walk *w, litryn_allocator a,
-                                     const litryn_driver_sequence *realized)
+                                     const litryn_driver_sequence *realized,
+                                     litryn_driver_sequence **out)
 {
     litryn_native_presentation *p = w->p;
     const size_t paragraphs = w->items->paragraph_count;
     const size_t chunks = realized ? litryn_driver_sequence_count(realized) : 0;
     const bool chunked = realized && a.allocate && chunks == paragraphs + 1;
-    TRY(litryn_vector_reserve(&p->paragraph_tags, paragraphs));
-    TRY(litryn_vector_reserve(&p->paragraph_labels, 2 * paragraphs));
     semantic_handed handed;
     semantic_hand(w, &handed);
     const size_t none[LITRYN_DRIVER_SPACES] = {0};
     handed_encode(&handed, none);
     litryn_driver_build build = {0};
     litryn_driver_cursor at = {0};
-    if (chunked)
+    litryn_vector scratch = {0};
+    w->sealing = chunked;
+    TRY(litryn_vector_init(&scratch, a.allocate ? a : p->names.allocator, sizeof(max_align_t),
+                           _Alignof(max_align_t)));
+    litryn_result s =
+        litryn_vector_init(&w->notes, p->names.allocator, sizeof(story_note), _Alignof(story_note));
+    if (s == LITRYN_OK && chunked)
     {
-        TRY(litryn_driver_cursor_begin(realized, 0, &at));
-        TRY(litryn_driver_build_init(&build, a, sizeof(handed), &handed));
+        s = litryn_driver_cursor_begin(realized, 0, &at);
+        s = s == LITRYN_OK ? litryn_driver_build_init_records(&build, a, sizeof(handed), &handed,
+                                                              &semantic_records, NULL)
+                           : s;
     }
-    litryn_result s = LITRYN_OK;
     for (size_t i = 0; s == LITRYN_OK && i < (chunked ? chunks : paragraphs); ++i)
     {
-        size_t before[LITRYN_DRIVER_SPACES] = {0};
-        semantic_lengths(p, before);
-        s = i < paragraphs ? semantic_paragraph(w, i) : LITRYN_OK;
-        if (s != LITRYN_OK || !chunked)
+        s = window_open(w, i < paragraphs ? i : SIZE_MAX);
+        s = s == LITRYN_OK && i < paragraphs ? semantic_paragraph(w, i) : s;
+        if (s == LITRYN_OK)
         {
-            continue;
+            window_close(w);
         }
-        size_t count[LITRYN_DRIVER_SPACES] = {0};
-        semantic_hand(w, &handed);
-        semantic_lengths(p, count);
-        handed_encode(&handed, count);
-        for (size_t k = 0; k < LITRYN_DRIVER_SPACES; ++k)
+        if (s == LITRYN_OK && chunked &&
+            (i + 1 >= paragraphs || !window_reaches(w, w->items->paragraphs[i + 1].logical_start)))
         {
-            count[k] -= before[k];
+            s = semantic_seal(w, &build, &at, &scratch);
         }
-        litryn_driver_chunk c;
-        s = litryn_driver_cursor_chunk(&at, &c) ? semantic_chunk(&build, &c, count, &handed)
-                                                : LITRYN_ERROR_INVALID_ARGUMENT;
-        litryn_driver_cursor_next(&at);
     }
     if (s == LITRYN_OK && chunked)
     {
-        litryn_driver_sequence *made = NULL;
-        s = litryn_driver_build_commit(&build, &made);
-        p->semantic_chunks = made;
+        s = litryn_driver_build_commit(&build, out);
     }
     litryn_driver_build_destroy(&build);
+    litryn_vector_destroy(&scratch);
+    litryn_vector_destroy(&w->notes);
     return s;
 }
 
-/* The last capture's lists as a later capture's are made from them (semantics_driven), and what
- * the new lists hold so far. */
+/* A run of the last lists' chunks the view made again in place of others: last chunks [first,
+ * end) became `made` chunks, the first of them at `now`. */
+typedef struct semantic_range
+{
+    size_t first, end, made, now;
+} semantic_range;
+
+/* How far the tags of the last lists' chunks from `from` on moved, once the runs made before them
+ * were made: their numbers now less their last ones (modular). */
+typedef struct semantic_moved
+{
+    size_t from, tags;
+} semantic_moved;
+
+/* A Note a run made, by its number. */
+typedef struct semantic_made_note
+{
+    size_t number;
+    story_note note;
+} semantic_made_note;
+
+/* The last capture's lists as a later capture's are made from them (semantics_driven). */
 typedef struct semantic_stage
 {
     semantic_walk *w;
-    const litryn_native_presentation *was;
     const litryn_driver_sequence *last; /* The last lists' chunks, last_count of them. */
     size_t last_count;
     /* The realization's chunks, whose identities the chunks made again are known by (as many). */
     const litryn_driver_sequence *realized;
-    semantic_handed initial; /* What the first chunk is handed. */
     const litryn_text_paragraph *was_paragraphs;
-    size_t done;      /* Chunks the new lists hold. */
-    bool first;       /* The first paragraph read again: the story's language with it. */
-    size_t next_last; /* The first last chunk neither taken nor made again. */
-    /* The range the view made again in place of the last one's: last chunks [range_first,
-     * range_end) became range_made (range_first SIZE_MAX: none). */
-    size_t range_first, range_end, range_made;
-    litryn_vector runs; /* The runs made again so far (semantic_run), in order. */
-    /* What the paragraph read last (semantic_again) hands on, and its counts. */
-    semantic_handed handed;
-    size_t count[LITRYN_DRIVER_SPACES];
+    size_t shift;   /* The new lists' chunks less the last ones', past the runs made so far. */
+    bool first;     /* The first paragraph read again: the story's language with it. */
+    bool verifying; /* Reading a chunk only for the driver's oracle (LITRYN_DRIVER_VERIFY). */
+    const semantic_walk
+        *start; /* A walk before it read anything: the cold one's (semantic_cold). */
+    /* The runs the view made again in place of the last one's (semantic_range), ascending and
+     * apart: none where it moved nothing. */
+    litryn_vector ranges;
+    litryn_vector moved; /* semantic_moved, one past each run made, ascending. */
+    litryn_vector notes; /* semantic_made_note, the Notes the runs made, ascending. */
+    litryn_vector scratch;
+    litryn_vector *remade; /* litryn_native_remade, each run made in the walk, ascending. */
 } semantic_stage;
 
-/* Elements [first, end) of `from` appended to `to`: none taken from a list that holds no array. */
-static litryn_result append_range(litryn_vector *to, const litryn_vector *from, size_t first,
-                                  size_t end)
+/* The first run that ends past last chunk `at` (semantic_range): ends ascend. */
+static size_t range_reaching(const semantic_stage *st, size_t at)
 {
-    if (first == end)
+    const semantic_range *r = st->ranges.data;
+    size_t lo = 0;
+    size_t hi = st->ranges.length;
+    while (lo < hi)
     {
-        return LITRYN_OK;
+        const size_t mid = lo + (hi - lo) / 2;
+        if (r[mid].end <= at)
+        {
+            lo = mid + 1;
+        }
+        else
+        {
+            hi = mid;
+        }
     }
-    return litryn_vector_append(to, (const unsigned char *)from->data + first * from->element_size,
-                                end - first);
+    return lo;
 }
 
 /* The bases of the last lists' chunk i (their totals past the last). */
@@ -1314,48 +1872,39 @@ static litryn_result last_bases(const semantic_stage *st, size_t i,
     return LITRYN_OK;
 }
 
-/* What the last lists handed into their chunk i. */
-static litryn_result last_handed(const semantic_stage *st, size_t i, semantic_handed *out)
+/* Last chunk j's records and their layout. */
+static litryn_result last_records(const semantic_stage *st, size_t j, litryn_driver_chunk *c,
+                                  held_layout *at)
 {
-    if (!i)
+    TRY(litryn_driver_sequence_chunk(st->last, j, c));
+    if (!blob(c))
     {
-        *out = st->initial;
-        return LITRYN_OK;
+        *at = (held_layout){0};
+        return c->count[SEMANTIC_TAGS] || c->count[SEMANTIC_LINKS] || c->count[SEMANTIC_SPANS] ||
+                       c->count[SEMANTIC_NOTES]
+                   ? LITRYN_ERROR_INVALID_ARGUMENT
+                   : LITRYN_OK;
     }
-    litryn_driver_chunk c;
-    size_t sums[LITRYN_DRIVER_SPACES];
-    TRY(litryn_driver_sequence_chunk(st->last, i - 1, &c));
-    TRY(last_bases(st, i, sums));
-    memcpy(out, c.prefix, sizeof(*out));
-    return handed_decode(out, sums, &st->was->semantic_notes) ? LITRYN_OK
-                                                              : LITRYN_ERROR_INVALID_ARGUMENT;
+    size_t strings = 0;
+    if (!held_place(c->count, 0, at) || at->strings > blob_length(c))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    strings = blob_length(c) - at->strings;
+    return held_place(c->count, strings, at) ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
-/* A run of the last lists' chunks made again (semantic_make): their tags [tags_from, tags_to) and
- * bytes [bytes_from, bytes_to) as the last lists number them replaced, every later one moved by
- * tags_moved and bytes_moved (the sums past the run now less the last ones, modular). Of the
- * replaced ones only the run's Notes and their Lbls (note_count of them: the last lists' from
- * was_note on, paired in order with the new lists' from note on, when the run made as many) and
- * the language read past the run (was_language, now language) are named past it. */
-typedef struct semantic_run
+static litryn_result stage_note(const semantic_stage *st, size_t number, story_note *out,
+                                bool *found)
 {
-    size_t tags_from, tags_to, tags_moved;
-    size_t bytes_from, bytes_to, bytes_moved;
-    size_t was_language, was_language_length, language;
-    size_t was_note, note, note_count;
-} semantic_run;
-
-/* The last of the runs made so far that starts at or before `at` in the tags (else the bytes):
- * NULL when none does. */
-static const semantic_run *run_before(const semantic_stage *st, size_t at, bool tags)
-{
-    const semantic_run *r = st->runs.data;
+    *found = false;
+    const semantic_made_note *made = st->notes.data;
     size_t lo = 0;
-    size_t hi = st->runs.length;
+    size_t hi = st->notes.length;
     while (lo < hi)
     {
         const size_t mid = lo + (hi - lo) / 2;
-        if ((tags ? r[mid].tags_from : r[mid].bytes_from) <= at)
+        if (made[mid].number < number)
         {
             lo = mid + 1;
         }
@@ -1364,230 +1913,52 @@ static const semantic_run *run_before(const semantic_stage *st, size_t at, bool 
             hi = mid;
         }
     }
-    return lo ? &r[lo - 1] : NULL;
-}
-
-/* A tag of the last lists' as the new lists number it past the runs made so far: false when it
- * was a replaced one they do not name. */
-static bool moved_tag(const semantic_stage *st, size_t *tag)
-{
-    const semantic_run *r = *tag == SIZE_MAX ? NULL : run_before(st, *tag, true);
-    if (!r)
+    if (lo < st->notes.length && made[lo].number == number)
     {
-        return true;
+        *out = made[lo].note;
+        *found = true;
+        return LITRYN_OK;
     }
-    if (*tag >= r->tags_to)
-    {
-        *tag += r->tags_moved; /* Modular: exact either way. */
-        return true;
-    }
-    const note_place *now = st->w->p->semantic_notes.data;
-    const note_place *was = st->was->semantic_notes.data;
-    for (size_t k = 0; k < r->note_count; ++k)
-    {
-        const note_place *n = &was[r->was_note + k];
-        if (*tag == n->tag || *tag == n->label)
-        {
-            *tag = *tag == n->tag ? now[r->note + k].tag : now[r->note + k].label;
-            return true;
-        }
-    }
-    return false;
-}
-
-/* A byte run of the last lists' as the new lists place it past the runs made so far. A run of no
- * bytes, which names where the bytes ended as it was written, moves as what stands before a run it
- * is inside. */
-static bool moved_bytes(const semantic_stage *st, size_t *offset, size_t length)
-{
-    const semantic_run *r = run_before(st, *offset, false);
-    if (!r)
-    {
-        return true;
-    }
-    if (*offset >= r->bytes_to)
-    {
-        *offset += r->bytes_moved; /* Modular: exact either way. */
-        return true;
-    }
-    if (!length)
-    {
-        *offset += r == st->runs.data ? 0 : r[-1].bytes_moved;
-        return true;
-    }
-    if (*offset == r->was_language && length == r->was_language_length)
-    {
-        *offset = r->language;
-        return true;
-    }
-    return false;
-}
-
-/* Tag `tag`'s key, where a run of the text it names starts, moved by `moved` when the tag is one
- * of those taken from `first` on: false when it is not. */
-static bool key_moved(litryn_native_presentation *p, size_t first, size_t tag, size_t moved)
-{
-    if (tag < first || tag >= p->tags.length)
-    {
-        return false;
-    }
-    ((litryn_native_tag *)p->tags.data)[tag].key += moved; /* Modular: exact either way. */
-    return true;
-}
-
-/* Chunks [from, to) of the last capture's lists as the new lists' next ones: their records
- * numbered past the runs made again so far (semantic_run), each logical position moved by its
- * paragraph's, and their tags' boxes unset (collect_semantics sets them from the lines). False in
- * *kept, with the lists in part taken, when one names what the runs replaced. */
-static litryn_result semantic_take(semantic_stage *st, size_t from, size_t to, bool *kept)
-{
-    semantic_walk *w = st->w;
-    litryn_native_presentation *p = w->p;
-    const litryn_native_presentation *was = st->was;
-    *kept = true;
-    if (from >= to)
+    size_t totals[LITRYN_DRIVER_SPACES];
+    litryn_driver_sequence_totals(st->last, totals);
+    if (number >= totals[SEMANTIC_NOTES])
     {
         return LITRYN_OK;
     }
-    size_t lb[LITRYN_DRIVER_SPACES];
-    size_t le[LITRYN_DRIVER_SPACES];
-    TRY(last_bases(st, from, lb));
-    TRY(last_bases(st, to, le));
-    const semantic_run *last_run =
-        st->runs.length ? (const semantic_run *)st->runs.data + st->runs.length - 1 : NULL;
-    if (last_run &&
-        (lb[SEMANTIC_TAGS] < last_run->tags_to || lb[SEMANTIC_BYTES] < last_run->bytes_to))
+    const size_t j = litryn_driver_sequence_find(st->last, SEMANTIC_NOTES, number);
+    litryn_driver_chunk c;
+    held_layout at;
+    TRY(last_records(st, j, &c, &at));
+    if (number - c.base[SEMANTIC_NOTES] >= c.count[SEMANTIC_NOTES] || !blob(&c))
     {
-        return LITRYN_ERROR_INVALID_ARGUMENT; /* Taken only past what was made again. */
+        return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const size_t tags_at = lb[SEMANTIC_TAGS] + (last_run ? last_run->tags_moved : 0);
-    const size_t bytes_at = lb[SEMANTIC_BYTES] + (last_run ? last_run->bytes_moved : 0);
-    if (p->tags.length != tags_at || p->semantic_bytes.length != bytes_at ||
-        p->semantic_notes.length != lb[SEMANTIC_NOTES])
+    const note_place *n =
+        (const note_place *)(const void *)(blob(&c) + at.notes) + (number - c.base[SEMANTIC_NOTES]);
+    if (n->tag >= REF_NOTE || n->label >= REF_NOTE)
     {
-        return LITRYN_ERROR_INVALID_ARGUMENT; /* Taken only where the numbers are the last's. */
+        return LITRYN_ERROR_INVALID_ARGUMENT; /* A mark's Note and Lbl are its chunk's. */
     }
-    const size_t first_tag = p->tags.length;
-    const size_t first_note = p->semantic_notes.length;
-    const size_t first_link = p->links.length;
-    const size_t first_span = p->spans.length;
-    const size_t first_formula = p->formulas.length;
-    TRY(append_range(&p->tags, &was->tags, lb[SEMANTIC_TAGS], le[SEMANTIC_TAGS]));
-    TRY(append_range(&p->links, &was->links, lb[SEMANTIC_LINKS], le[SEMANTIC_LINKS]));
-    TRY(append_range(&p->spans, &was->spans, lb[SEMANTIC_SPANS], le[SEMANTIC_SPANS]));
-    TRY(append_range(&p->formulas, &was->formulas, lb[SEMANTIC_FORMULAS], le[SEMANTIC_FORMULAS]));
-    TRY(append_range(&p->semantic_bytes, &was->semantic_bytes, lb[SEMANTIC_BYTES],
-                     le[SEMANTIC_BYTES]));
-    TRY(append_range(&p->semantic_notes, &was->semantic_notes, lb[SEMANTIC_NOTES],
-                     le[SEMANTIC_NOTES]));
-    /* Its paragraphs: the last chunk past the last paragraph holds none. */
-    const size_t was_paragraphs = was->paragraph_tags.length;
-    const size_t end = to < was_paragraphs ? to : was_paragraphs;
-    const size_t first_paragraph = p->paragraph_tags.length;
-    if (from < end)
+    /* The tags moved by the runs made before its chunk. */
+    const semantic_moved *m = st->moved.data;
+    lo = 0;
+    hi = st->moved.length;
+    while (lo < hi)
     {
-        TRY(append_range(&p->paragraph_tags, &was->paragraph_tags, from, end));
-        const size_t first_label = p->paragraph_labels.length;
-        TRY(append_range(&p->paragraph_labels, &was->paragraph_labels, 2 * from, 2 * end));
-        const char **labels = p->paragraph_labels.data;
-        for (size_t k = first_label; k < p->paragraph_labels.length; ++k)
+        const size_t mid = lo + (hi - lo) / 2;
+        if (m[mid].from <= j)
         {
-            if (labels[k][0])
-            {
-                TRY(litryn_held_text_hold(&p->names, labels[k], strlen(labels[k]), &labels[k]));
-            }
+            lo = mid + 1;
+        }
+        else
+        {
+            hi = mid;
         }
     }
-    litryn_native_tag *tags = p->tags.data;
-    bool named = true;
-    for (size_t k = first_tag; k < p->tags.length; ++k)
-    {
-        litryn_native_tag *g = &tags[k];
-        g->boxed = false;
-        g->line = 0;
-        memset(g->box, 0, sizeof(g->box));
-        named = named && moved_tag(st, &g->parent) && moved_bytes(st, &g->alt, g->alt_length) &&
-                moved_bytes(st, &g->language, g->language_length) &&
-                moved_bytes(st, &g->title, g->title_length);
-    }
-    litryn_native_link *links = p->links.data;
-    for (size_t k = first_link; k < p->links.length; ++k)
-    {
-        TRY(litryn_held_text_hold(&p->names, links[k].label, strlen(links[k].label),
-                                  &links[k].label));
-        named = named && moved_tag(st, &links[k].tag) &&
-                moved_bytes(st, &links[k].uri, links[k].uri_length);
-    }
-    for (size_t k = first_span; k < p->spans.length; ++k)
-    {
-        named = named && moved_tag(st, &((litryn_native_span *)p->spans.data)[k].tag);
-    }
-    for (size_t k = first_formula; k < p->formulas.length; ++k)
-    {
-        litryn_native_formula *f = &((litryn_native_formula *)p->formulas.data)[k];
-        named = named && moved_tag(st, &f->tag) && moved_bytes(st, &f->text, f->text_length);
-    }
-    for (size_t k = first_note; k < p->semantic_notes.length; ++k)
-    {
-        note_place *n = &((note_place *)p->semantic_notes.data)[k];
-        named = named && moved_tag(st, &n->tag) && moved_tag(st, &n->label);
-    }
-    for (size_t k = first_paragraph; k < p->paragraph_tags.length; ++k)
-    {
-        named = named && moved_tag(st, &((size_t *)p->paragraph_tags.data)[k]);
-    }
-    if (!named)
-    {
-        *kept = false;
-        return LITRYN_OK;
-    }
-    /* Logical positions, a paragraph's records at a time: a link's, span's or formula's, and its
-     * tag's key (a mark's Lbl has none; its Note's is the mark's start). */
-    litryn_native_span *spans = p->spans.data;
-    litryn_native_formula *formulas = p->formulas.data;
-    const size_t paragraphs = w->items->paragraph_count;
-    litryn_driver_cursor at;
-    TRY(litryn_driver_cursor_begin(st->last, from, &at));
-    for (size_t j = from; j < end; ++j, litryn_driver_cursor_next(&at))
-    {
-        const size_t i = st->done + j - from;
-        litryn_driver_chunk c;
-        if (i >= paragraphs || !litryn_driver_cursor_chunk(&at, &c))
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        const size_t moved = w->items->paragraphs[i].logical_start -
-                             st->was_paragraphs[j].logical_start; /* Modular: exact either way. */
-        const size_t *b = c.base;
-        size_t n[LITRYN_DRIVER_SPACES];
-        for (size_t k = 0; k < LITRYN_DRIVER_SPACES; ++k)
-        {
-            n[k] = c.base[k] + c.count[k];
-        }
-        for (size_t k = b[SEMANTIC_LINKS]; moved && k < n[SEMANTIC_LINKS]; ++k)
-        {
-            litryn_native_link *l = &links[first_link + k - lb[SEMANTIC_LINKS]];
-            l->logical_start += moved;
-            named = named && (l->tag == SIZE_MAX || key_moved(p, first_tag, l->tag, moved));
-        }
-        for (size_t k = b[SEMANTIC_SPANS]; moved && k < n[SEMANTIC_SPANS]; ++k)
-        {
-            litryn_native_span *r = &spans[first_span + k - lb[SEMANTIC_SPANS]];
-            r->logical_start += moved;
-            const bool label = r->tag >= first_tag && r->tag < p->tags.length &&
-                               tags[r->tag].role == LITRYN_TEXT_SVG_ROLE_LBL;
-            named = named && key_moved(p, first_tag, label ? tags[r->tag].parent : r->tag, moved);
-        }
-        for (size_t k = b[SEMANTIC_FORMULAS]; moved && k < n[SEMANTIC_FORMULAS]; ++k)
-        {
-            litryn_native_formula *f = &formulas[first_formula + k - lb[SEMANTIC_FORMULAS]];
-            f->logical_start += moved;
-            named = named && key_moved(p, first_tag, f->tag, moved);
-        }
-    }
-    *kept = named;
-    st->done += to - from;
-    st->next_last = to;
+    const size_t moved = lo ? m[lo - 1].tags : 0;
+    *out = (story_note){n->owner, n->generated, c.base[SEMANTIC_TAGS] + n->tag + moved,
+                        c.base[SEMANTIC_TAGS] + n->label + moved};
+    *found = true;
     return LITRYN_OK;
 }
 
@@ -1603,113 +1974,105 @@ static bool semantic_reaches(const litryn_native_link *links, size_t link_from, 
             spans[span_to - 1].logical_start + spans[span_to - 1].logical_length >= next);
 }
 
-/* Whether notes [from, from + count) of the new lists are the last lists' from `then` on: made
- * for the same marks, with the same tags as the new lists number the last ones (moved_tag). */
-static bool notes_kept(const semantic_stage *st, size_t from, size_t count, size_t then)
+/* Whether the window's last link or span reaches `next`. */
+static bool window_reaches(const semantic_walk *w, size_t next)
 {
-    if (!count)
-    {
-        return true; /* The lists may hold no array. */
-    }
-    const note_place *now = (const note_place *)st->w->p->semantic_notes.data + from;
-    const note_place *was = (const note_place *)st->was->semantic_notes.data + then;
-    for (size_t k = 0; k < count; ++k)
-    {
-        size_t tag = was[k].tag;
-        size_t label = was[k].label;
-        if (!litryn_authored_handle_equal(now[k].owner, was[k].owner) ||
-            now[k].generated != was[k].generated || !moved_tag(st, &tag) ||
-            !moved_tag(st, &label) || now[k].tag != tag || now[k].label != label)
-        {
-            return false;
-        }
-    }
-    return true;
+    const litryn_native_presentation *p = w->p;
+    return semantic_reaches(p->links.data, 0, p->links.length, p->spans.data, 0, p->spans.length,
+                            next);
 }
 
 /* Whether the last lists' paragraph j's last link or span reaches the start of their next. */
-static bool last_reaches(const semantic_stage *st, size_t j)
+static litryn_result last_reaches(const semantic_stage *st, size_t j, bool *reaches)
 {
-    litryn_driver_chunk c;
-    if (j + 1 >= st->was->paragraph_tags.length)
-    {
-        return false;
-    }
-    if (litryn_driver_sequence_chunk(st->last, j, &c) != LITRYN_OK)
-    {
-        return true; /* Unknown: as if it did. */
-    }
-    const size_t *b = c.base;
-    return semantic_reaches(st->was->links.data, b[SEMANTIC_LINKS],
-                            b[SEMANTIC_LINKS] + c.count[SEMANTIC_LINKS], st->was->spans.data,
-                            b[SEMANTIC_SPANS], b[SEMANTIC_SPANS] + c.count[SEMANTIC_SPANS],
-                            st->was_paragraphs[j + 1].logical_start);
-}
-
-/* The new lists' chunk `at` (the paragraph, or none past the last) read again as `prefix` hands
- * it on, in place of the last lists' chunk `then` (SIZE_MAX: none alone), its counts and what it
- * hands on in st->count and st->handed. False in *made when it cannot be made alone: it lengthens
- * another paragraph's link or span, or the next could lengthen its last one, now or in the last
- * lists, where the last lists' paragraph before `then` could too; its Notes are not the ones `then`
- * made, at the numbers they moved to (a later body names them); or what it is handed or hands on
- * holds more than a prefix value does. */
-static litryn_result semantic_again(semantic_stage *st, size_t at, size_t then, const void *prefix,
-                                    bool *made)
-{
-    semantic_walk *w = st->w;
-    litryn_native_presentation *p = w->p;
-    *made = false;
-    size_t before[LITRYN_DRIVER_SPACES] = {0};
-    semantic_lengths(p, before);
-    if (!semantic_resume(w, prefix))
+    *reaches = false;
+    if (j + 2 >= st->last_count)
     {
         return LITRYN_OK;
     }
-    st->first |= at == 0;
-    const size_t paragraphs = w->items->paragraph_count;
-    size_t then_base[LITRYN_DRIVER_SPACES];
-    size_t then_end[LITRYN_DRIVER_SPACES];
-    if (then != SIZE_MAX)
+    litryn_driver_chunk c;
+    held_layout at;
+    TRY(last_records(st, j, &c, &at));
+    const size_t logical = st->was_paragraphs[j].logical_start;
+    const size_t next = st->was_paragraphs[j + 1].logical_start;
+    if (c.count[SEMANTIC_LINKS])
     {
-        TRY(last_bases(st, then, then_base));
-        TRY(last_bases(st, then + 1, then_end));
+        const held_link *l =
+            (const held_link *)(const void *)(blob(&c) + at.links) + c.count[SEMANTIC_LINKS] - 1;
+        *reaches |= logical + l->logical_start + l->logical_length >= next;
     }
-    const size_t *lb = then != SIZE_MAX ? then_base : NULL;
-    const size_t *le = lb ? then_end : NULL;
+    if (c.count[SEMANTIC_SPANS])
+    {
+        const litryn_native_span *r =
+            (const litryn_native_span *)(const void *)(blob(&c) + at.spans) +
+            c.count[SEMANTIC_SPANS] - 1;
+        *reaches |= logical + r->logical_start + r->logical_length >= next;
+    }
+    return LITRYN_OK;
+}
+
+/* Whether the window's Notes are those last chunk `then` made, mark for mark: later bodies name
+ * them by number. */
+static litryn_result notes_kept(const semantic_stage *st, size_t then, bool *kept)
+{
+    const litryn_native_presentation *p = st->w->p;
+    litryn_driver_chunk c;
+    held_layout at;
+    TRY(last_records(st, then, &c, &at));
+    *kept = c.count[SEMANTIC_NOTES] == p->semantic_notes.length;
+    const note_place *now = p->semantic_notes.data;
+    const note_place *was =
+        blob(&c) ? (const note_place *)(const void *)(blob(&c) + at.notes) : NULL;
+    for (size_t k = 0; *kept && k < p->semantic_notes.length; ++k)
+    {
+        *kept = litryn_authored_handle_equal(now[k].owner, was[k].owner) &&
+                now[k].generated == was[k].generated;
+    }
+    return LITRYN_OK;
+}
+
+/* The new lists' chunk `at` (the paragraph, or none past the last) read again in the window, in
+ * place of the last lists' chunk `then` (SIZE_MAX: none alone), the walk as the chunk before it
+ * left it. False in *made when it cannot be made alone: it lengthens another paragraph's link or
+ * span, or the next could lengthen its last one, now or in the last lists, where the last lists'
+ * paragraph before `then` could too; a body read out of its marks' order; its Notes are not the
+ * ones `then` made (a later body names them by number); or what it hands on holds more than a
+ * prefix value does. */
+static litryn_result semantic_again(semantic_stage *st, size_t at, size_t then, bool *made)
+{
+    semantic_walk *w = st->w;
+    *made = false;
+    st->first |= at == 0 && !st->verifying;
+    const size_t paragraphs = w->items->paragraph_count;
+    TRY(window_open(w, at < paragraphs ? at : SIZE_MAX));
     if (at < paragraphs)
     {
-        w->first_link = p->links.length;
-        w->first_span = p->spans.length;
+        w->first_link = 0;
+        w->first_span = 0;
         w->crossed = false;
+        w->refused = false;
         TRY(semantic_paragraph(w, at));
-        if (w->crossed ||
-            (at + 1 < paragraphs &&
-             semantic_reaches(p->links.data, before[SEMANTIC_LINKS], p->links.length, p->spans.data,
-                              before[SEMANTIC_SPANS], p->spans.length,
-                              w->items->paragraphs[at + 1].logical_start)) ||
-            (lb && (last_reaches(st, then) || (then && last_reaches(st, then - 1)))))
+        bool reached = false;
+        bool before = false;
+        if (then != SIZE_MAX)
+        {
+            TRY(last_reaches(st, then, &reached));
+            TRY(then ? last_reaches(st, then - 1, &before) : LITRYN_OK);
+        }
+        if (w->crossed || w->refused || reached || before ||
+            (at + 1 < paragraphs && window_reaches(w, w->items->paragraphs[at + 1].logical_start)))
         {
             return LITRYN_OK;
         }
     }
-    const size_t notes = p->semantic_notes.length - before[SEMANTIC_NOTES];
-    if (lb && (notes != le[SEMANTIC_NOTES] - lb[SEMANTIC_NOTES] ||
-               !notes_kept(st, before[SEMANTIC_NOTES], notes, lb[SEMANTIC_NOTES])))
+    bool kept = true;
+    if (then != SIZE_MAX)
     {
-        return LITRYN_OK;
+        TRY(notes_kept(st, then, &kept));
     }
-    semantic_hand(w, &st->handed);
-    if (st->handed.depth == SIZE_MAX)
-    {
-        return LITRYN_OK;
-    }
-    semantic_lengths(p, st->count);
-    for (size_t k = 0; k < LITRYN_DRIVER_SPACES; ++k)
-    {
-        st->count[k] -= before[k];
-    }
-    ++st->done;
-    *made = true;
+    window_close(w);
+    *made = kept && ((const window_paragraph *)w->window.data)[w->window.length - 1].handed.depth !=
+                        SIZE_MAX;
     return LITRYN_OK;
 }
 
@@ -1724,94 +2087,134 @@ static litryn_result semantic_read(void *user, litryn_u64 name, const unsigned c
     return LITRYN_OK;
 }
 
-/* Last chunks [at, *to) made again: the chunks before them the driver took, then their
- * paragraphs (semantic_again), as many as they were but where they hold the range the view made
- * again, as many as that made, and the run they make recorded (semantic_run). */
-static litryn_result semantic_make(void *user, litryn_driver_build *build, size_t at, size_t *to,
+/* Last chunks [at, *to) made again in place, from what `prefix` hands into the first: their
+ * paragraphs read again (semantic_again), as many as they were but where they hold runs the view
+ * made again, as many as those made, each sealed with its records. The driver takes every other
+ * chunk by reference. */
+static litryn_result semantic_made(void *user, litryn_driver_build *build, size_t at, size_t *to,
                                    unsigned why, const void *prefix, const size_t *bases,
                                    bool *made)
 {
     const size_t end = *to;
-    (void)why;
     semantic_stage *st = user;
-    litryn_native_presentation *p = st->w->p;
+    semantic_walk *w = st->w;
     *made = false;
-    bool kept = false;
-    TRY(semantic_take(st, st->next_last, at, &kept));
-    if (!kept)
+    /* The runs it holds, each whole: part of one alone is never made so. */
+    const semantic_range *ranges = st->ranges.data;
+    size_t k = range_reaching(st, at);
+    bool range = false;
+    size_t count = end - at;
+    for (; k < st->ranges.length && ranges[k].first < end; ++k)
     {
-        return LITRYN_OK;
-    }
-    size_t before[LITRYN_DRIVER_SPACES] = {0};
-    semantic_lengths(p, before);
-    if (memcmp(bases, before, sizeof(before)))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    const bool range = at <= st->range_first && end >= st->range_end;
-    if (!range && at < st->range_end && end > st->range_first)
-    {
-        return LITRYN_OK; /* Part of the range alone: never made so. */
-    }
-    const size_t count =
-        range ? end - at - (st->range_end - st->range_first) + st->range_made : end - at;
-    size_t lb[LITRYN_DRIVER_SPACES];
-    size_t le[LITRYN_DRIVER_SPACES];
-    semantic_handed into;
-    semantic_handed was_past;
-    TRY(last_bases(st, at, lb));
-    TRY(last_bases(st, end, le));
-    TRY(last_handed(st, end, &was_past));
-    memcpy(&into, prefix, sizeof(into));
-    if (!handed_decode(&into, bases, &p->semantic_notes))
-    {
-        *made = false;
-        return LITRYN_OK;
-    }
-    const size_t first = st->done;
-    *made = true;
-    for (size_t k = 0; *made && k < count; ++k)
-    {
-        litryn_driver_chunk c;
-        TRY(litryn_driver_sequence_chunk(st->realized, first + k, &c));
-        TRY(semantic_again(st, first + k, range ? SIZE_MAX : at + k,
-                           k ? (const void *)&st->handed : &into, made));
-        if (*made)
+        if (ranges[k].first < at || ranges[k].end > end)
         {
-            size_t past[LITRYN_DRIVER_SPACES] = {0};
-            semantic_lengths(p, past);
-            semantic_handed out = st->handed;
-            handed_encode(&out, past);
-            TRY(semantic_chunk(build, &c, st->count, &out));
+            return LITRYN_OK;
         }
+        range = true;
+        count += ranges[k].made - (ranges[k].end - ranges[k].first); /* Modular: exact. */
     }
-    if (!*made)
+    /* Verify's chunk is made to be compared and dropped: the walk's state is left as it was. */
+    const bool kept = !st->verifying;
+    (void)why;
+    size_t le[LITRYN_DRIVER_SPACES];
+    TRY(last_bases(st, end, le));
+    window_rebase(w, (const size_t[LITRYN_DRIVER_SPACES]){0});
+    memcpy(w->base, bases, sizeof(w->base));
+    semantic_handed into;
+    memcpy(&into, prefix, sizeof(into));
+    bool known = false;
+    TRY(handed_decode(w, &into, &known));
+    if (!known || !semantic_resume(w, &into))
     {
         return LITRYN_OK;
     }
-    size_t now[LITRYN_DRIVER_SPACES] = {0};
-    semantic_lengths(p, now);
-    const size_t notes = now[SEMANTIC_NOTES] - before[SEMANTIC_NOTES];
-    const semantic_run run = {.tags_from = lb[SEMANTIC_TAGS],
-                              .tags_to = le[SEMANTIC_TAGS],
-                              .tags_moved = now[SEMANTIC_TAGS] - le[SEMANTIC_TAGS],
-                              .bytes_from = lb[SEMANTIC_BYTES],
-                              .bytes_to = le[SEMANTIC_BYTES],
-                              .bytes_moved = now[SEMANTIC_BYTES] - le[SEMANTIC_BYTES],
-                              .was_language = was_past.language,
-                              .was_language_length = was_past.language_length,
-                              .language = count ? st->handed.language : into.language,
-                              .was_note = lb[SEMANTIC_NOTES],
-                              .note = before[SEMANTIC_NOTES],
-                              .note_count =
-                                  notes == le[SEMANTIC_NOTES] - lb[SEMANTIC_NOTES] ? notes : 0};
-    TRY(litryn_vector_append(&st->runs, &run, 1));
-    st->next_last = end;
+    const size_t first = at + st->shift; /* Modular: exact. */
+    litryn_driver_cursor cursor;
+    TRY(litryn_driver_cursor_begin(st->realized, first, &cursor));
+    *made = true;
+    for (size_t j = 0; *made && j < count; ++j)
+    {
+        TRY(semantic_again(st, first + j, range ? SIZE_MAX : at + j, made));
+        const note_place *notes = w->p->semantic_notes.data;
+        for (size_t n = 0; kept && *made && n < w->p->semantic_notes.length; ++n)
+        {
+            const semantic_made_note note = {
+                w->base[SEMANTIC_NOTES] + n,
+                {notes[n].owner, notes[n].generated, notes[n].tag, notes[n].label}};
+            TRY(litryn_vector_append(&st->notes, &note, 1));
+        }
+        TRY(*made ? semantic_seal(w, build, &cursor, &st->scratch) : LITRYN_OK);
+    }
+    if (!*made || !kept)
+    {
+        return LITRYN_OK;
+    }
+    const semantic_moved moved = {end, w->base[SEMANTIC_TAGS] - le[SEMANTIC_TAGS]};
+    TRY(litryn_vector_append(&st->moved, &moved, 1));
+    const litryn_native_remade run = {at, end, first, count};
+    TRY(litryn_vector_append(st->remade, &run, 1));
+    st->shift += count - (end - at);
     return LITRYN_OK;
 }
 
+/* semantic_made, a chunk made for the driver's oracle (LITRYN_DRIVER_VERIFY) leaving the walk, and
+ * what the capture reports it read, as it found them: the real walk goes on from the chunks it
+ * made. */
+static litryn_result semantic_make(void *user, litryn_driver_build *build, size_t at, size_t *to,
+                                   unsigned why, const void *prefix, const size_t *bases,
+                                   bool *made)
+{
+    semantic_stage *st = user;
+    if (!(why & LITRYN_DRIVER_VERIFY))
+    {
+        return semantic_made(user, build, at, to, why, prefix, bases, made);
+    }
+    semantic_walk *w = st->w;
+    const semantic_walk walk = *w;
+    const size_t kept[3] = {w->p->language, w->p->language_length, w->p->semantic_paragraphs};
+    const litryn_stage_count counted = *w->counted;
+    st->verifying = true;
+    const litryn_result s = semantic_made(user, build, at, to, why, prefix, bases, made);
+    st->verifying = false;
+    /* The vectors as they are now, holding what they held then. */
+    const litryn_vector window = w->window;
+    litryn_vector notes = w->notes;
+    notes.length = walk.notes.length;
+    *w = walk;
+    w->window = window;
+    w->notes = notes;
+    window_rebase(w, (const size_t[LITRYN_DRIVER_SPACES]){0});
+    w->p->language = kept[0];
+    w->p->language_length = kept[1];
+    w->p->semantic_paragraphs = kept[2]; /* What the capture reports it read. */
+    *w->counted = counted;
+    return s;
+}
+
+/* The driver's cold oracle (litryn_driver_stage.cold): the lists made whole from a walk before it
+ * read anything, leaving the walk, and what the capture reports it read, as they were. */
+static litryn_result semantic_cold(void *user, litryn_allocator allocator,
+                                   litryn_driver_sequence **cold)
+{
+    semantic_stage *st = user;
+    litryn_native_presentation *p = st->w->p;
+    const size_t kept[3] = {p->language, p->language_length, p->semantic_paragraphs};
+    const litryn_stage_count counted = *st->w->counted;
+    semantic_walk w = *st->start;
+    litryn_result s = litryn_vector_init(&w.window, allocator, sizeof(window_paragraph),
+                                         _Alignof(window_paragraph));
+    s = s == LITRYN_OK ? semantics_whole(&w, allocator, st->realized, cold) : s;
+    window_rebase(&w, (const size_t[LITRYN_DRIVER_SPACES]){0}); /* p's window lists emptied. */
+    litryn_vector_destroy(&w.window);
+    p->language = kept[0];
+    p->language_length = kept[1];
+    p->semantic_paragraphs = kept[2];
+    *st->w->counted = counted;
+    return s;
+}
+
 /* The last capture's lists, and the identities of every chunk its view's realization declares:
- * NULL in *out when the last lists cannot be read so. */
+ * false in *read when the last lists cannot be read so. */
 static litryn_result semantic_last(semantic_walk *w, const litryn_native_presentation *was,
                                    semantic_stage *out, bool *read)
 {
@@ -1823,26 +2226,38 @@ static litryn_result semantic_last(semantic_walk *w, const litryn_native_present
         return LITRYN_OK;
     }
     *out = (semantic_stage){.w = w,
-                            .was = was,
                             .last = was->semantic_chunks,
                             .last_count = litryn_driver_sequence_count(was->semantic_chunks),
                             .was_paragraphs = then.paragraphs};
-    semantic_hand(w, &out->initial); /* The walk as it starts. */
-    *read = out->last_count == then.paragraph_count + 1 &&
-            was->paragraph_tags.length == then.paragraph_count &&
-            was->paragraph_labels.length == 2 * then.paragraph_count;
+    *read = out->last_count == then.paragraph_count + 1;
     return LITRYN_OK;
 }
 
-/* The last chunk a chunk the view made again stood in place of: SIZE_MAX inside the range. */
+/* The last chunk a chunk the view made again stood in place of: SIZE_MAX inside a run. */
 static size_t last_chunk(const semantic_stage *st, size_t made)
 {
-    if (made < st->range_first || st->range_first == SIZE_MAX)
+    const semantic_range *r = st->ranges.data;
+    /* The runs standing at or before it now: [0, lo). */
+    size_t lo = 0;
+    size_t hi = st->ranges.length;
+    while (lo < hi)
+    {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (r[mid].now <= made)
+        {
+            lo = mid + 1;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    if (!lo)
     {
         return made;
     }
-    const size_t past = st->range_first + st->range_made;
-    return made < past ? SIZE_MAX : made - past + st->range_end;
+    const size_t past = r[lo - 1].now + r[lo - 1].made;
+    return made < past ? SIZE_MAX : made - past + r[lo - 1].end;
 }
 
 /* The identities of last chunk `j`, appended at identities[*named] (none: only counted). */
@@ -1860,14 +2275,18 @@ static litryn_result name_chunk(const semantic_stage *st, size_t j, litryn_u64 *
 }
 
 /* The chunks the driver makes again, named by the identities the last ones had: those of the
- * range and those the view made again in place of another. */
+ * runs and those the view made again in place of another. */
 static litryn_result name_made(const semantic_stage *st, const litryn_evaluated_taken *taken,
                                litryn_u64 *identities, size_t *named)
 {
     *named = 0;
-    for (size_t j = st->range_first; st->range_first != SIZE_MAX && j < st->range_end; ++j)
+    const semantic_range *ranges = st->ranges.data;
+    for (size_t k = 0; k < st->ranges.length; ++k)
     {
-        TRY(name_chunk(st, j, identities, named));
+        for (size_t j = ranges[k].first; j < ranges[k].end; ++j)
+        {
+            TRY(name_chunk(st, j, identities, named));
+        }
     }
     for (size_t k = 0; k < taken->made_count; ++k)
     {
@@ -1881,16 +2300,59 @@ static litryn_result name_made(const semantic_stage *st, const litryn_evaluated_
     return LITRYN_OK;
 }
 
+/* The runs the view made again in place of the last one's, as the last lists' chunks
+ * (semantic_range): a run of no paragraph stands before the chunk past it, made again with it.
+ * False in *ranged when they do not fit the last lists or the `count` chunks the realization
+ * holds. */
+static litryn_result semantic_ranges(semantic_stage *st, litryn_allocator a,
+                                     const litryn_evaluated_taken *taken, size_t count,
+                                     bool *ranged)
+{
+    *ranged = false;
+    TRY(litryn_vector_init(&st->ranges, a, sizeof(semantic_range), _Alignof(semantic_range)));
+    const size_t runs = taken->moved ? taken->run_count : 0;
+    TRY(litryn_vector_reserve_exact(&st->ranges, runs));
+    size_t total = st->last_count; /* Modular: exact. */
+    size_t last_end = 0;
+    for (size_t k = 0; k < runs; ++k)
+    {
+        const litryn_evaluated_run *r = &taken->runs[k];
+        const bool none = !r->was_count;
+        if (r->was_first < last_end || r->was_first > st->last_count ||
+            r->was_count > st->last_count - r->was_first ||
+            (none && r->was_first == st->last_count))
+        {
+            return LITRYN_OK;
+        }
+        const semantic_range range = {.first = r->was_first,
+                                      .end = r->was_first + r->was_count + none,
+                                      .made = r->count + none,
+                                      .now = r->first};
+        if (k && range.now < ((const semantic_range *)st->ranges.data)[k - 1].now +
+                                 ((const semantic_range *)st->ranges.data)[k - 1].made)
+        {
+            return LITRYN_OK;
+        }
+        (void)litryn_vector_append(&st->ranges, &range, 1); /* Reserved. */
+        total += range.made - (range.end - range.first);
+        last_end = range.end;
+    }
+    *ranged = total == count;
+    return LITRYN_OK;
+}
+
 /* The lists made by the driver from the last capture's (`was`), when this capture's view took
  * that capture's but for the chunks it made again (litryn_evaluated_taken_from), and, where it
- * moved what follows them, but for the range it made again in place of the last one's: those
+ * moved what follows them, but for the runs it made again in place of the last one's: those
  * paragraphs read again, each later one too while what it is handed differs from what the last
- * lists handed it, tags and bytes counted back (handed_encode), and every other paragraph's
- * records the last ones', numbered past the runs read again (semantic_run). *driven false, with
- * the lists as they were, when the driver makes them whole. */
-static litryn_result semantics_driven(semantic_walk *w, litryn_allocator a,
+ * lists handed it, tags and bytes counted back (handed_encode), and every other chunk, its records
+ * relative, the last one's by reference. *driven false, with no lists, when the driver makes them
+ * whole. */
+static litryn_result semantics_driven(semantic_walk *w, const semantic_walk *start,
+                                      litryn_allocator a, bool verify,
                                       const litryn_native_presentation *was,
-                                      const litryn_driver_sequence *realized, bool *driven)
+                                      const litryn_driver_sequence *realized, litryn_vector *remade,
+                                      bool *driven)
 {
     *driven = false;
     litryn_native_presentation *p = w->p;
@@ -1898,6 +2360,8 @@ static litryn_result semantics_driven(semantic_walk *w, litryn_allocator a,
     semantic_stage st;
     bool read = false;
     TRY(semantic_last(w, was, &st, &read));
+    st.start = start;
+    st.remade = remade;
     const size_t count = litryn_driver_sequence_count(realized);
     if (!read || count != w->items->paragraph_count + 1 ||
         !litryn_evaluated_taken_from(litryn_render_frame_semantics(p->frame),
@@ -1906,63 +2370,58 @@ static litryn_result semantics_driven(semantic_walk *w, litryn_allocator a,
         return LITRYN_OK;
     }
     st.realized = realized;
-    st.range_first = st.range_end = SIZE_MAX;
-    if (taken.moved)
-    {
-        /* A range of none stands before the chunk past it, made again with it. */
-        const bool none = !taken.was_count;
-        if (taken.first > st.last_count || taken.was_count > st.last_count - taken.first ||
-            (none && taken.first == st.last_count))
-        {
-            return LITRYN_OK;
-        }
-        st.range_first = taken.first;
-        st.range_end = taken.first + taken.was_count + none;
-        st.range_made = taken.count + none;
-    }
-    const size_t replaced = st.range_first == SIZE_MAX ? 0 : st.range_end - st.range_first;
-    if (st.last_count - replaced + (replaced ? st.range_made : 0) != count)
-    {
-        return LITRYN_OK;
-    }
+    bool ranged = false;
+    litryn_result s = semantic_ranges(&st, a, &taken, count, &ranged);
+    s = s == LITRYN_OK
+            ? litryn_vector_init(&st.moved, a, sizeof(semantic_moved), _Alignof(semantic_moved))
+            : s;
+    s = s == LITRYN_OK ? litryn_vector_init(&st.notes, a, sizeof(semantic_made_note),
+                                            _Alignof(semantic_made_note))
+                       : s;
+    s = s == LITRYN_OK
+            ? litryn_vector_init(&st.scratch, a, sizeof(max_align_t), _Alignof(max_align_t))
+            : s;
     size_t named = 0;
-    TRY(name_made(&st, &taken, NULL, &named));
+    s = s == LITRYN_OK && ranged ? name_made(&st, &taken, NULL, &named) : s;
     litryn_u64 *identities = NULL;
-    if (named > SIZE_MAX / sizeof(*identities))
+    if (s == LITRYN_OK && ranged && named > SIZE_MAX / sizeof(*identities))
     {
-        return LITRYN_ERROR_OVERFLOW;
+        s = LITRYN_ERROR_OVERFLOW;
     }
-    if (named)
+    if (s == LITRYN_OK && ranged && named)
     {
-        TRY(litryn_allocate(a, named * sizeof(*identities), _Alignof(litryn_u64),
-                            (void **)&identities));
+        s = litryn_allocate(a, named * sizeof(*identities), _Alignof(litryn_u64),
+                            (void **)&identities);
     }
     const size_t room = named;
-    litryn_result s = name_made(&st, &taken, identities, &named);
-    s = s == LITRYN_OK
-            ? litryn_vector_init(&st.runs, a, sizeof(semantic_run), _Alignof(semantic_run))
-            : s;
+    s = s == LITRYN_OK && ranged ? name_made(&st, &taken, identities, &named) : s;
     const litryn_driver_change change = {.identities = identities, .count = named};
     /* Notes keep their numbers: a later body's Note is found among those before it. */
     const litryn_driver_stage stage = {.user = &st,
                                        .absolute = 1u << SEMANTIC_NOTES,
                                        .read = semantic_read,
-                                       .make = semantic_make};
+                                       .make = semantic_make,
+                                       .shape = semantic_shape,
+                                       .equal = semantic_equal,
+                                       .verify = verify,
+                                       .cold = semantic_cold};
     litryn_driver_report report;
     litryn_driver_sequence *out = NULL;
-    s = s == LITRYN_OK ? litryn_driver_walk(a, was->semantic_chunks, &change, &stage, &report, &out)
-                       : s;
+    w->stage = &st;
+    w->sealing = true;
+    s = s == LITRYN_OK && ranged
+            ? litryn_driver_walk(a, was->semantic_chunks, &change, &stage, &report, &out)
+            : s;
+    w->stage = NULL;
     if (identities)
     {
         litryn_deallocate(a, identities, room * sizeof(*identities), _Alignof(litryn_u64));
     }
-    bool kept = false;
-    if (s == LITRYN_OK && out)
-    {
-        s = semantic_take(&st, st.next_last, st.last_count, &kept);
-    }
-    litryn_vector_destroy(&st.runs);
-    if (s != LITRYN_OK || !out || !kept || st.done != count)
+    litryn_vector_destroy(&st.moved);
+    litryn_vector_destroy(&st.notes);
+    litryn_vector_destroy(&st.scratch);
+    litryn_vector_destroy(&st.ranges);
+    if (s != LITRYN_OK || !out || litryn_driver_sequence_count(out) != count)
     {
         litryn_driver_sequence_drop(out);
         return s;
@@ -1985,46 +2444,89 @@ static void semantics_reset(litryn_native_presentation *p)
     p->paragraph_labels.length = 0;
     p->semantic_paragraphs = 0;
     p->language = p->language_length = 0;
+    litryn_driver_sequence_drop(p->semantic_chunks);
+    p->semantic_chunks = NULL;
+}
+
+litryn_result litryn_native_semantics_paragraph_labels(const litryn_native_presentation *p,
+                                                       size_t paragraph, litryn_driver_cursor *at,
+                                                       const char *out[2])
+{
+    if (!p->semantic_chunks)
+    {
+        if (2 * paragraph + 1 >= p->paragraph_labels.length)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        memcpy(out, (const char *const *)p->paragraph_labels.data + 2 * paragraph,
+               2 * sizeof(*out));
+        return LITRYN_OK;
+    }
+    /* Read forward from where the last read stood (`at`), as the callers read paragraphs in
+     * order; begun again only for one before it. */
+    if (!at->sequence || at->index > paragraph)
+    {
+        TRY(litryn_driver_cursor_begin(p->semantic_chunks, paragraph, at));
+    }
+    while (at->index < paragraph)
+    {
+        litryn_driver_cursor_next(at);
+    }
+    litryn_driver_chunk c;
+    if (!litryn_driver_cursor_chunk(at, &c))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    held_layout place;
+    if (!blob(&c) || !held_place(c.count, 0, &place) || place.strings > blob_length(&c))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const held_header *header = (const held_header *)(const void *)blob(&c);
+    const char *strings = (const char *)blob(&c) + place.strings;
+    for (size_t k = 0; k < 2; ++k)
+    {
+        out[k] = header->labels[k] == SIZE_MAX ? "" : strings + header->labels[k];
+    }
+    return LITRYN_OK;
 }
 
 /* What the story's text is and where it goes when followed. Plain data out of the authored tree,
  * resolved here because only this operation has it; the PDF is written long after, from these
  * records. Structure comes from the constructs the text really sits in, never from paint. Each
- * paragraph's records are a chunk of the realization's (semantic_chunks). With the story's last
- * capture `was` they are made from its lists (*taken) by the driver where this capture's view took
- * its view but for the chunks it made again (semantics_driven); otherwise they are read whole. */
+ * paragraph's records are a chunk of the realization's (semantic_chunks), sealed there numbered
+ * relative to it. With the story's last capture `was` they are made from its lists (*taken) by the
+ * driver where this capture's view took its view but for the chunks it made again
+ * (semantics_driven); otherwise they are read whole. */
 litryn_result litryn_native_semantics_collect(litryn_allocator a, litryn_native_presentation *p,
                                               const litryn_document_result *document,
                                               const litryn_source *source,
                                               const litryn_authored_result *authored,
                                               const litryn_live_native_policy *policy,
-                                              const litryn_native_presentation *was, bool *taken)
+                                              const litryn_native_presentation *was, bool *taken,
+                                              litryn_stage_count *counted)
 {
-    TRY(litryn_vector_init(&p->links, a, sizeof(litryn_native_link), _Alignof(litryn_native_link)));
-    TRY(litryn_vector_init(&p->formulas, a, sizeof(litryn_native_formula),
-                           _Alignof(litryn_native_formula)));
-    TRY(litryn_vector_init(&p->spans, a, sizeof(litryn_native_span), _Alignof(litryn_native_span)));
-    TRY(litryn_vector_init(&p->labels, a, sizeof(litryn_native_label),
-                           _Alignof(litryn_native_label)));
-    TRY(litryn_vector_init(&p->headings, a, sizeof(litryn_native_heading),
-                           _Alignof(litryn_native_heading)));
-    TRY(litryn_vector_init(&p->placed_tables, a, sizeof(litryn_native_heading),
-                           _Alignof(litryn_native_heading)));
-    TRY(litryn_vector_init(&p->placed_figures, a, sizeof(litryn_native_heading),
-                           _Alignof(litryn_native_heading)));
+#define INIT(name, type) TRY(litryn_vector_init(&p->name, a, sizeof(type), _Alignof(type)))
+    INIT(links, litryn_native_link);
+    INIT(formulas, litryn_native_formula);
+    INIT(spans, litryn_native_span);
+    INIT(labels, litryn_native_label);
+    INIT(headings, litryn_native_heading);
+    INIT(placed_tables, litryn_native_heading);
+    INIT(placed_figures, litryn_native_heading);
+    INIT(tags, litryn_native_tag);
+    INIT(paragraph_tags, size_t);
+    INIT(semantic_notes, note_place);
+    INIT(paragraph_labels, const char *);
+#undef INIT
     TRY(litryn_vector_init(&p->semantic_bytes, a, 1, 1));
-    TRY(litryn_vector_init(&p->tags, a, sizeof(litryn_native_tag), _Alignof(litryn_native_tag)));
-    TRY(litryn_vector_init(&p->line_tags, a, sizeof(size_t), _Alignof(size_t)));
-    TRY(litryn_vector_init(&p->paragraph_tags, a, sizeof(size_t), _Alignof(size_t)));
-    TRY(litryn_vector_init(&p->semantic_notes, a, sizeof(note_place), _Alignof(note_place)));
-    TRY(litryn_vector_init(&p->paragraph_labels, a, sizeof(const char *), _Alignof(const char *)));
+    TRY(litryn_native_page_places_init(p, a));
     *taken = false;
     litryn_text_itemization_view items;
     litryn_text_display_view display;
     TRY(litryn_text_itemization_get(
         litryn_content_realization_items(litryn_document_realization(document)), &items));
     TRY(litryn_text_display_get(litryn_render_frame_display(p->frame), &display));
-    litryn_text_display_reader display_read = litryn_text_display_read(&display);
     if (!display.framed || !policy->publishing || !items.typography || !authored || !source)
     {
         return LITRYN_OK; /* Only a publication's story is ever written to a PDF. */
@@ -2043,8 +2545,12 @@ litryn_result litryn_native_semantics_collect(litryn_allocator a, litryn_native_
                                  .figure_tag = SIZE_MAX,
                                  .held = litryn_authored_handle_null(),
                                  .held_generated = SIZE_MAX,
-                                 .held_context = LITRYN_TYPOGRAPHY_NONE};
+                                 .held_context = LITRYN_TYPOGRAPHY_NONE,
+                                 .counted = counted};
     semantic_walk w = start;
+    litryn_vector window = {0};
+    TRY(litryn_vector_init(&window, a, sizeof(window_paragraph), _Alignof(window_paragraph)));
+    w.window = window;
     p->language = p->language_length = 0;
     const litryn_driver_sequence *realized =
         litryn_content_realization_chunks(litryn_document_realization(document));
@@ -2054,24 +2560,179 @@ litryn_result litryn_native_semantics_collect(litryn_allocator a, litryn_native_
     const bool shared = realized && chunks.allocate && was &&
                         was->records.allocate == chunks.allocate &&
                         was->records.user == chunks.user;
-    if (shared)
+    const litryn_stage_count edited = *counted;
+    litryn_vector remade = {0};
+    litryn_result s = litryn_vector_init(&remade, a, sizeof(litryn_native_remade),
+                                         _Alignof(litryn_native_remade));
+    if (s != LITRYN_OK)
     {
-        TRY(semantics_driven(&w, a, was, realized, taken));
+        litryn_vector_destroy(&w.window);
+        return s;
     }
-    if (!*taken)
+    s = shared
+            ? semantics_driven(&w, &start, a, policy->verify_pages, was, realized, &remade, taken)
+            : LITRYN_OK;
+    if (s == LITRYN_OK && !*taken)
     {
         semantics_reset(p);
+        *counted = edited;
+        window = w.window;
+        window.length = 0;
         w = start;
-        TRY(semantics_whole(&w, chunks, realized));
+        w.window = window;
+        s = semantics_whole(&w, chunks, realized, &p->semantic_chunks);
     }
-    const size_t *paragraph_tags = p->paragraph_tags.data;
-    TRY(litryn_vector_reserve_exact(&p->line_tags, display.line_count));
-    p->line_tags.length = display.line_count;
-    size_t *line_tags = p->line_tags.data;
+    litryn_vector_destroy(&w.window);
+    /* Labels and placed entries page by page, each page's taken from the last capture's page of
+     * the same lines where the lists took its paragraphs; read whole where its lines are not in
+     * their paragraphs' order. */
+    bool by_page = false;
+    s = s == LITRYN_OK ? litryn_native_page_places(a, p, &items, &display, authored, policy, was,
+                                                   *taken ? &remade : NULL, policy->verify_pages,
+                                                   counted, &by_page)
+                       : s;
+    litryn_vector_destroy(&remade);
+    TRY(s);
+    if (!by_page)
+    {
+        counted->walked += display.line_count;
+        TRY(litryn_native_places_whole(p, p, &items, &display, authored, policy));
+    }
+    return LITRYN_OK;
+}
+
+/* A chunk's tag reference (held_ref) as the story numbers it: `base` the chunk's first tag, and
+ * `notes` the story's Notes before it. */
+static bool story_ref(size_t ref, size_t base, const litryn_vector *notes, size_t *out)
+{
+    if (ref == REF_NONE)
+    {
+        *out = SIZE_MAX;
+        return true;
+    }
+    if (ref >= REF_NOTE && ref < REF_NONE)
+    {
+        const size_t number = ref - REF_NOTE;
+        if (number >= notes->length)
+        {
+            return false;
+        }
+        *out = ((const note_place *)notes->data)[number].tag;
+        return true;
+    }
+    *out = base + ref; /* Modular. */
+    return true;
+}
+
+/* The chunks' records as the story numbers them, appended to `out`'s lists. */
+static litryn_result lists_of_chunks(const litryn_driver_sequence *chunks,
+                                     const litryn_text_paragraph *paragraphs,
+                                     size_t paragraph_count, litryn_native_semantic_lists *out)
+{
+    litryn_driver_cursor at;
+    TRY(litryn_driver_cursor_begin(chunks, 0, &at));
+    litryn_driver_chunk c;
+    for (size_t i = 0; litryn_driver_cursor_chunk(&at, &c); ++i, litryn_driver_cursor_next(&at))
+    {
+        if (i >= paragraph_count)
+        {
+            continue; /* Past the last paragraph: no records. */
+        }
+        held_layout lay;
+        if (!blob(&c) || !held_place(c.count, 0, &lay) || lay.strings > blob_length(&c))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        const size_t *b = c.base;
+        const size_t logical = paragraphs[i].logical_start;
+        const char *strings = (const char *)blob(&c) + lay.strings;
+        bool fits = true;
+        const held_header *header = (const held_header *)(const void *)blob(&c);
+        size_t own = SIZE_MAX;
+        fits &= story_ref(header->tag, b[SEMANTIC_TAGS], &out->notes, &own);
+        TRY(litryn_vector_append(&out->paragraph_tags, &own, 1));
+        for (size_t k = 0; k < 2; ++k)
+        {
+            const char *label = header->labels[k] == SIZE_MAX ? "" : strings + header->labels[k];
+            TRY(litryn_vector_append(&out->paragraph_labels, &label, 1));
+        }
+        /* Notes first: a later record of the chunk may name them. */
+        const note_place *notes = (const note_place *)(const void *)(blob(&c) + lay.notes);
+        for (size_t k = 0; k < c.count[SEMANTIC_NOTES]; ++k)
+        {
+            note_place n = notes[k];
+            fits &= story_ref(notes[k].tag, b[SEMANTIC_TAGS], &out->notes, &n.tag);
+            fits &= story_ref(notes[k].label, b[SEMANTIC_TAGS], &out->notes, &n.label);
+            TRY(litryn_vector_append(&out->notes, &n, 1));
+        }
+        const litryn_native_tag *tags =
+            (const litryn_native_tag *)(const void *)(blob(&c) + lay.tags);
+        for (size_t k = 0; k < c.count[SEMANTIC_TAGS]; ++k)
+        {
+            litryn_native_tag t = tags[k];
+            fits &= story_ref(tags[k].parent, b[SEMANTIC_TAGS], &out->notes, &t.parent);
+            t.key = t.logical_key ? logical + t.key : t.key;
+            t.alt += t.alt_length ? b[SEMANTIC_BYTES] : 0;
+            t.language += t.language_length ? b[SEMANTIC_BYTES] : 0;
+            t.title += t.title_length ? b[SEMANTIC_BYTES] : 0;
+            TRY(litryn_vector_append(&out->tags, &t, 1));
+        }
+        const held_link *links = (const held_link *)(const void *)(blob(&c) + lay.links);
+        for (size_t k = 0; k < c.count[SEMANTIC_LINKS]; ++k)
+        {
+            litryn_native_link l = {
+                .logical_start = logical + links[k].logical_start,
+                .logical_length = links[k].logical_length,
+                .uri = links[k].uri_length ? b[SEMANTIC_BYTES] + links[k].uri : 0,
+                .uri_length = links[k].uri_length,
+                .label = links[k].label == SIZE_MAX ? "" : strings + links[k].label};
+            fits &= story_ref(links[k].tag, b[SEMANTIC_TAGS], &out->notes, &l.tag);
+            TRY(litryn_vector_append(&out->links, &l, 1));
+        }
+        const litryn_native_span *spans =
+            (const litryn_native_span *)(const void *)(blob(&c) + lay.spans);
+        for (size_t k = 0; k < c.count[SEMANTIC_SPANS]; ++k)
+        {
+            litryn_native_span r = {.logical_start = logical + spans[k].logical_start,
+                                    .logical_length = spans[k].logical_length};
+            fits &= story_ref(spans[k].tag, b[SEMANTIC_TAGS], &out->notes, &r.tag);
+            TRY(litryn_vector_append(&out->spans, &r, 1));
+        }
+        const litryn_native_formula *formulas =
+            (const litryn_native_formula *)(const void *)(blob(&c) + lay.formulas);
+        for (size_t k = 0; k < c.count[SEMANTIC_FORMULAS]; ++k)
+        {
+            litryn_native_formula f = formulas[k];
+            fits &= story_ref(formulas[k].tag, b[SEMANTIC_TAGS], &out->notes, &f.tag);
+            f.logical_start += logical;
+            f.text += f.text_length ? b[SEMANTIC_BYTES] : 0;
+            TRY(litryn_vector_append(&out->formulas, &f, 1));
+        }
+        TRY(litryn_vector_append(&out->bytes, blob(&c) + lay.bytes, c.count[SEMANTIC_BYTES]));
+        if (!fits)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* Each display line's tag (its paragraph's), and the boxes of the figures' tags. */
+static litryn_result lists_lines(const litryn_native_presentation *p,
+                                 const litryn_text_paragraph *paragraphs, size_t paragraph_count,
+                                 litryn_native_semantic_lists *out)
+{
+    litryn_text_display_view display;
+    TRY(litryn_text_display_get(litryn_render_frame_display(p->frame), &display));
+    litryn_text_display_reader display_read = litryn_text_display_read(&display);
+    const size_t *paragraph_tags = out->paragraph_tags.data;
+    TRY(litryn_vector_reserve_exact(&out->line_tags, display.line_count));
+    out->line_tags.length = display.line_count;
+    size_t *line_tags = out->line_tags.data;
     for (size_t l = 0; l < display.line_count; ++l)
     {
         const size_t paragraph = litryn_text_display_read_paragraph(&display_read, l);
-        if (paragraph >= p->paragraph_tags.length)
+        if (paragraph >= out->paragraph_tags.length || paragraph >= paragraph_count)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -2082,16 +2743,16 @@ litryn_result litryn_native_semantics_collect(litryn_allocator a, litryn_native_
     {
         const size_t line = litryn_text_display_source_line(&display, k);
         const litryn_text_paragraph *q =
-            &items.paragraphs[litryn_text_display_read_paragraph(&display_read, line)];
-        const size_t tag = ((const size_t *)p->line_tags.data)[line];
-        if (!q->object || tag == SIZE_MAX || ((litryn_native_tag *)p->tags.data)[tag].boxed)
+            &paragraphs[litryn_text_display_read_paragraph(&display_read, line)];
+        const size_t tag = ((const size_t *)out->line_tags.data)[line];
+        if (!q->object || tag == SIZE_MAX || ((litryn_native_tag *)out->tags.data)[tag].boxed)
         {
             continue;
         }
         litryn_layout_unit width = 0;
         TRY(litryn_layout_from_length(q->object_width, &width));
         const litryn_glyph_geometry_line l = litryn_text_display_read_line(&display_read, line);
-        litryn_native_tag *t = (litryn_native_tag *)p->tags.data + tag;
+        litryn_native_tag *t = (litryn_native_tag *)out->tags.data + tag;
         t->boxed = true;
         t->line = line;
         t->box[0] = l.inline_origin;
@@ -2103,11 +2764,11 @@ litryn_result litryn_native_semantics_collect(litryn_allocator a, litryn_native_
     for (size_t f = 0; f < p->figures.length; ++f)
     {
         const litryn_native_figure *object = (const litryn_native_figure *)p->figures.data + f;
-        if (!object->stands || object->line >= p->line_tags.length)
+        if (!object->stands || object->line >= out->line_tags.length)
         {
             continue;
         }
-        const size_t tag = ((const size_t *)p->line_tags.data)[object->line];
+        const size_t tag = ((const size_t *)out->line_tags.data)[object->line];
         if (tag == SIZE_MAX)
         {
             continue;
@@ -2116,7 +2777,7 @@ litryn_result litryn_native_semantics_collect(litryn_allocator a, litryn_native_
         litryn_layout_unit height = 0;
         TRY(litryn_layout_from_length(object->width, &width));
         TRY(litryn_layout_from_length(object->height, &height));
-        litryn_native_tag *t = (litryn_native_tag *)p->tags.data + tag;
+        litryn_native_tag *t = (litryn_native_tag *)out->tags.data + tag;
         t->box[0] = object->stand_x + object->nudge[0];
         t->box[1] = object->stand_y + object->nudge[1];
         t->box[2] = t->box[0] + width;
@@ -2134,12 +2795,12 @@ litryn_result litryn_native_semantics_collect(litryn_allocator a, litryn_native_
         {
             continue;
         }
-        const litryn_native_span *runs = p->spans.data;
+        const litryn_native_span *runs = out->spans.data;
         size_t tag = SIZE_MAX;
-        for (size_t k = 0; k < p->spans.length && tag == SIZE_MAX; ++k)
+        for (size_t k = 0; k < out->spans.length && tag == SIZE_MAX; ++k)
         {
             tag = runs[k].logical_start == object->logical &&
-                          ((const litryn_native_tag *)p->tags.data)[runs[k].tag].role ==
+                          ((const litryn_native_tag *)out->tags.data)[runs[k].tag].role ==
                               LITRYN_TEXT_SVG_ROLE_FIGURE
                       ? runs[k].tag
                       : SIZE_MAX;
@@ -2158,7 +2819,7 @@ litryn_result litryn_native_semantics_collect(litryn_allocator a, litryn_native_
             (object->margin ? object->margin_x : object->inline_start) + object->nudge[0];
         const litryn_layout_unit top =
             (object->margin ? object->margin_y : l.baseline - height) + object->nudge[1];
-        litryn_native_tag *t = (litryn_native_tag *)p->tags.data + tag;
+        litryn_native_tag *t = (litryn_native_tag *)out->tags.data + tag;
         t->boxed = true;
         t->line = object->line;
         t->box[0] = left;
@@ -2166,128 +2827,136 @@ litryn_result litryn_native_semantics_collect(litryn_allocator a, litryn_native_
         t->box[2] = left + width;
         t->box[3] = top + height;
     }
-    /* Each label's first placed line, in the story's source order. */
-    for (size_t k = 0; k < display.line_count; ++k)
-    {
-        const size_t line = litryn_text_display_source_line(&display, k);
-        const size_t paragraph = litryn_text_display_read_paragraph(&display_read, line);
-        const size_t before = !k ? SIZE_MAX : litryn_text_display_source_line(&display, k - 1);
-        if (paragraph >= items.paragraph_count ||
-            (before != SIZE_MAX &&
-             litryn_text_display_read_paragraph(&display_read, before) == paragraph))
-        {
-            continue;
-        }
-        /* Its heading or figure, then its list item or note (paragraph_label). */
-        for (unsigned pass = 0; pass < 2; ++pass)
-        {
-            const char *label =
-                ((const char *const *)p->paragraph_labels.data)[2 * paragraph + pass];
-            const litryn_native_label *seen = p->labels.data;
-            bool known = !label[0];
-            for (size_t i = 0; !known && i < p->labels.length; ++i)
-            {
-                known = !strcmp(seen[i].label, label);
-            }
-            if (!known)
-            {
-                const litryn_native_label added = {.line = line, .label = label};
-                TRY(litryn_vector_append(&p->labels, &added, 1));
-            }
-        }
-    }
-    TRY(litryn_native_margin_labels(p, &items, &display, authored, index));
-    TRY(litryn_native_placed_entries(&p->headings, LITRYN_AUTHORED_CORE_HEADING, &items, &display,
-                                     authored, policy));
-    TRY(litryn_native_placed_entries(&p->placed_figures, LITRYN_AUTHORED_CORE_FIGURE, &items,
-                                     &display, authored, policy));
-    return litryn_native_placed_entries(&p->placed_tables, LITRYN_AUTHORED_CORE_TABLE, &items,
-                                        &display, authored, policy);
+    return LITRYN_OK;
 }
 
-/* Whether the semantic lists' chunks `x` (taken) are `y`'s (made whole): the same identities and
- * counts, and what each hands on the same. */
-static bool semantic_chunks_equal(const litryn_driver_sequence *x, const litryn_driver_sequence *y)
+litryn_result litryn_native_semantic_lists_init(litryn_native_semantic_lists *out,
+                                                litryn_allocator a)
 {
-    if (!x || !y)
+    *out = (litryn_native_semantic_lists){0};
+#define INIT(name, type) TRY(litryn_vector_init(&out->name, a, sizeof(type), _Alignof(type)))
+    INIT(tags, litryn_native_tag);
+    INIT(links, litryn_native_link);
+    INIT(spans, litryn_native_span);
+    INIT(formulas, litryn_native_formula);
+    INIT(notes, note_place);
+    INIT(paragraph_tags, size_t);
+    INIT(paragraph_labels, const char *);
+    INIT(line_tags, size_t);
+#undef INIT
+    return litryn_vector_init(&out->bytes, a, 1, 1);
+}
+
+void litryn_native_semantic_lists_destroy(litryn_native_semantic_lists *l)
+{
+    litryn_vector_destroy(&l->tags);
+    litryn_vector_destroy(&l->links);
+    litryn_vector_destroy(&l->spans);
+    litryn_vector_destroy(&l->formulas);
+    litryn_vector_destroy(&l->notes);
+    litryn_vector_destroy(&l->paragraph_tags);
+    litryn_vector_destroy(&l->paragraph_labels);
+    litryn_vector_destroy(&l->line_tags);
+    litryn_vector_destroy(&l->bytes);
+}
+
+litryn_result litryn_native_semantics_lists(litryn_allocator a, const litryn_native_presentation *p,
+                                            litryn_native_semantic_lists *out)
+{
+    TRY(litryn_native_semantic_lists_init(out, a));
+    out->language = p->language;
+    out->language_length = p->language_length;
+    litryn_evaluated_snapshot view = {0};
+    if (!p->frame ||
+        litryn_evaluated_get(litryn_render_frame_semantics(p->frame), &view) != LITRYN_OK)
     {
-        return x == y;
+        return LITRYN_OK;
     }
-    const size_t count = litryn_driver_sequence_count(x);
-    litryn_driver_cursor a;
-    litryn_driver_cursor b;
-    if (count != litryn_driver_sequence_count(y) ||
-        litryn_driver_cursor_begin(x, 0, &a) != LITRYN_OK ||
-        litryn_driver_cursor_begin(y, 0, &b) != LITRYN_OK)
+    litryn_result s = LITRYN_OK;
+    if (p->semantic_chunks)
+    {
+        s = lists_of_chunks(p->semantic_chunks, view.paragraphs, view.paragraph_count, out);
+    }
+    else if (p->paragraph_tags.length)
+    {
+        /* No chunks: the walk's window held the story whole. */
+#define COPY(to, from) \
+    s = s == LITRYN_OK && p->from.length \
+            ? litryn_vector_append(&out->to, p->from.data, p->from.length) \
+            : s
+        COPY(tags, tags);
+        COPY(links, links);
+        COPY(spans, spans);
+        COPY(formulas, formulas);
+        COPY(notes, semantic_notes);
+        COPY(paragraph_tags, paragraph_tags);
+        COPY(paragraph_labels, paragraph_labels);
+        COPY(bytes, semantic_bytes);
+#undef COPY
+    }
+    s = s == LITRYN_OK && out->paragraph_tags.length
+            ? lists_lines(p, view.paragraphs, view.paragraph_count, out)
+            : s;
+    if (s != LITRYN_OK)
+    {
+        litryn_native_semantic_lists_destroy(out);
+    }
+    return s;
+}
+
+litryn_result litryn_native_semantics_flat(litryn_allocator a, litryn_native_presentation *p,
+                                           const litryn_document_result *document,
+                                           const litryn_source *source,
+                                           const litryn_authored_result *authored,
+                                           const litryn_live_native_policy *policy,
+                                           litryn_native_semantic_lists *out)
+{
+    litryn_live_native_policy flat = *policy;
+    flat.records_allocator = (litryn_allocator){0};
+    bool taken = false;
+    litryn_stage_count counted = {0};
+    TRY(litryn_native_semantics_collect(a, p, document, source, authored, &flat, NULL, &taken,
+                                        &counted));
+    return litryn_native_semantics_lists(a, p, out);
+}
+
+/* Two lists field by field: their padding is never written alike. */
+bool litryn_native_semantic_lists_equal(const litryn_native_semantic_lists *x,
+                                        const litryn_native_semantic_lists *y)
+{
+    if (x->tags.length != y->tags.length || x->links.length != y->links.length ||
+        x->spans.length != y->spans.length || x->formulas.length != y->formulas.length ||
+        x->notes.length != y->notes.length || x->bytes.length != y->bytes.length ||
+        x->paragraph_tags.length != y->paragraph_tags.length ||
+        x->paragraph_labels.length != y->paragraph_labels.length ||
+        x->line_tags.length != y->line_tags.length || x->language != y->language ||
+        x->language_length != y->language_length ||
+        (x->bytes.length && memcmp(x->bytes.data, y->bytes.data, x->bytes.length)) ||
+        (x->paragraph_tags.length && memcmp(x->paragraph_tags.data, y->paragraph_tags.data,
+                                            x->paragraph_tags.length * sizeof(size_t))) ||
+        (x->line_tags.length &&
+         memcmp(x->line_tags.data, y->line_tags.data, x->line_tags.length * sizeof(size_t))))
     {
         return false;
     }
-    for (size_t i = 0; i < count; ++i, litryn_driver_cursor_next(&a), litryn_driver_cursor_next(&b))
-    {
-        litryn_driver_chunk c;
-        litryn_driver_chunk d;
-        if (!litryn_driver_cursor_chunk(&a, &c) || !litryn_driver_cursor_chunk(&b, &d) ||
-            c.identity != d.identity || c.identity_count != d.identity_count || c.read_count ||
-            d.read_count || memcmp(c.count, d.count, sizeof(c.count)) ||
-            (c.identity_count > 1 &&
-             memcmp(c.identities, d.identities, (c.identity_count - 1) * sizeof(*c.identities))))
-        {
-            return false;
-        }
-        if (memcmp(c.prefix, d.prefix, sizeof(semantic_handed)))
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool litryn_native_semantics_equal(const litryn_native_presentation *x,
-                                   const litryn_native_presentation *y)
-{
-#define SAME(name) \
-    do \
-    { \
-        if (x->name.length != y->name.length || \
-            (x->name.length && \
-             memcmp(x->name.data, y->name.data, x->name.length * x->name.element_size))) \
-        { \
-            return false; \
-        } \
-    } while (0)
-    /* Links, labels and formulas field by field: labels are each presentation's own, and a
-     * formula's padding is never written alike. */
-#define SAME_EXCEPT(name) \
-    do \
-    { \
-        if (&x->name != &x->links && &x->name != &x->labels && &x->name != &x->formulas) \
-        { \
-            SAME(name); \
-        } \
-        else if (x->name.length != y->name.length) \
-        { \
-            return false; \
-        } \
-    } while (0)
-    LITRYN_NATIVE_SEMANTIC_VECTORS(SAME_EXCEPT);
-#undef SAME_EXCEPT
-#undef SAME
     const litryn_native_link *lx = x->links.data;
     const litryn_native_link *ly = y->links.data;
     for (size_t i = 0; i < x->links.length; ++i)
     {
         if (lx[i].tag != ly[i].tag || lx[i].logical_start != ly[i].logical_start ||
-            lx[i].logical_length != ly[i].logical_length || lx[i].uri != ly[i].uri ||
-            lx[i].uri_length != ly[i].uri_length || strcmp(lx[i].label, ly[i].label))
+            lx[i].logical_length != ly[i].logical_length ||
+            (lx[i].uri_length && lx[i].uri != ly[i].uri) || lx[i].uri_length != ly[i].uri_length ||
+            strcmp(lx[i].label, ly[i].label))
         {
             return false;
         }
     }
-    const litryn_native_label *bx = x->labels.data;
-    const litryn_native_label *by = y->labels.data;
-    for (size_t i = 0; i < x->labels.length; ++i)
+    const litryn_native_span *rx = x->spans.data;
+    const litryn_native_span *ry = y->spans.data;
+    for (size_t i = 0; i < x->spans.length; ++i)
     {
-        if (bx[i].line != by[i].line || strcmp(bx[i].label, by[i].label))
+        if (rx[i].tag != ry[i].tag || rx[i].logical_start != ry[i].logical_start ||
+            rx[i].logical_length != ry[i].logical_length)
         {
             return false;
         }
@@ -2297,41 +2966,29 @@ bool litryn_native_semantics_equal(const litryn_native_presentation *x,
     for (size_t i = 0; i < x->formulas.length; ++i)
     {
         if (fx[i].tag != fy[i].tag || fx[i].logical_start != fy[i].logical_start ||
-            fx[i].logical_length != fy[i].logical_length || fx[i].text != fy[i].text ||
+            fx[i].logical_length != fy[i].logical_length ||
+            (fx[i].text_length && fx[i].text != fy[i].text) ||
             fx[i].text_length != fy[i].text_length || fx[i].display != fy[i].display)
         {
             return false;
         }
     }
-    if (x->tags.length != y->tags.length)
-    {
-        return false;
-    }
-    /* Tags field by field: their padding is never written alike. */
     const litryn_native_tag *a = x->tags.data;
     const litryn_native_tag *b = y->tags.data;
     for (size_t i = 0; i < x->tags.length; ++i)
     {
         if (a[i].role != b[i].role || a[i].level != b[i].level || a[i].parent != b[i].parent ||
-            a[i].key != b[i].key || a[i].alt != b[i].alt || a[i].alt_length != b[i].alt_length ||
-            a[i].has_alt != b[i].has_alt || a[i].language != b[i].language ||
+            a[i].key != b[i].key || (a[i].alt_length && a[i].alt != b[i].alt) ||
+            a[i].alt_length != b[i].alt_length || a[i].has_alt != b[i].has_alt ||
+            (a[i].language_length && a[i].language != b[i].language) ||
             a[i].language_length != b[i].language_length || a[i].boxed != b[i].boxed ||
             a[i].line != b[i].line || memcmp(a[i].box, b[i].box, sizeof(a[i].box)) ||
             a[i].row_span != b[i].row_span || a[i].column_span != b[i].column_span ||
-            a[i].continues != b[i].continues || a[i].title != b[i].title ||
-            a[i].title_length != b[i].title_length)
+            a[i].continues != b[i].continues || (a[i].title_length && a[i].title != b[i].title) ||
+            a[i].title_length != b[i].title_length || a[i].logical_key != b[i].logical_key)
         {
             return false;
         }
-    }
-    if (x->semantic_notes.length != y->semantic_notes.length ||
-        !semantic_chunks_equal(x->semantic_chunks, y->semantic_chunks))
-    {
-        return false;
-    }
-    if (x->paragraph_labels.length != y->paragraph_labels.length)
-    {
-        return false;
     }
     const char *const *ax = x->paragraph_labels.data;
     const char *const *ay = y->paragraph_labels.data;
@@ -2342,10 +2999,9 @@ bool litryn_native_semantics_equal(const litryn_native_presentation *x,
             return false;
         }
     }
-    /* Notes field by field: their padding is never written alike. */
-    const note_place *nx = x->semantic_notes.data;
-    const note_place *ny = y->semantic_notes.data;
-    for (size_t i = 0; i < x->semantic_notes.length; ++i)
+    const note_place *nx = x->notes.data;
+    const note_place *ny = y->notes.data;
+    for (size_t i = 0; i < x->notes.length; ++i)
     {
         if (!litryn_authored_handle_equal(nx[i].owner, ny[i].owner) ||
             nx[i].generated != ny[i].generated || nx[i].tag != ny[i].tag ||
@@ -2354,5 +3010,127 @@ bool litryn_native_semantics_equal(const litryn_native_presentation *x,
             return false;
         }
     }
-    return x->language == y->language && x->language_length == y->language_length;
+    return true;
+}
+
+/* Two sequences of the lists' chunks equal (litryn_driver_sequence_equal), each chunk's records as
+ * the driver compares them (semantic_equal). */
+static bool semantic_chunks_equal(const litryn_driver_sequence *x, const litryn_driver_sequence *y)
+{
+    if (!litryn_driver_sequence_equal(x, y))
+    {
+        return false;
+    }
+    litryn_driver_cursor a;
+    litryn_driver_cursor b;
+    if (x && (litryn_driver_cursor_begin(x, 0, &a) != LITRYN_OK ||
+              litryn_driver_cursor_begin(y, 0, &b) != LITRYN_OK))
+    {
+        return false;
+    }
+    litryn_driver_chunk p;
+    litryn_driver_chunk q;
+    while (x && litryn_driver_cursor_chunk(&a, &p) && litryn_driver_cursor_chunk(&b, &q))
+    {
+        bool equal = false;
+        if (semantic_equal(NULL, &p, &q, &equal) != LITRYN_OK || !equal)
+        {
+            return false;
+        }
+        litryn_driver_cursor_next(&a);
+        litryn_driver_cursor_next(&b);
+    }
+    return true;
+}
+
+bool litryn_native_semantics_equal(const litryn_native_presentation *x,
+                                   const litryn_native_presentation *y)
+{
+#define SAME_PLACED(name) \
+    do \
+    { \
+        if (x->name.length != y->name.length || \
+            (x->name.length && \
+             memcmp(x->name.data, y->name.data, x->name.length * x->name.element_size))) \
+        { \
+            return false; \
+        } \
+    } while (0)
+    SAME_PLACED(headings);
+    SAME_PLACED(placed_tables);
+    SAME_PLACED(placed_figures);
+#undef SAME_PLACED
+    if (x->labels.length != y->labels.length)
+    {
+        return false;
+    }
+    const litryn_native_label *bx = x->labels.data;
+    const litryn_native_label *by = y->labels.data;
+    for (size_t i = 0; i < x->labels.length; ++i)
+    {
+        if (bx[i].line != by[i].line || strcmp(bx[i].label, by[i].label))
+        {
+            return false;
+        }
+    }
+    return semantic_chunks_equal(x->semantic_chunks, y->semantic_chunks) &&
+           x->language == y->language && x->language_length == y->language_length;
+}
+
+static size_t semantic_total(const litryn_native_presentation *p, unsigned space,
+                             const litryn_vector *window)
+{
+    if (!p->semantic_chunks)
+    {
+        return window->length;
+    }
+    size_t totals[LITRYN_DRIVER_SPACES];
+    litryn_driver_sequence_totals(p->semantic_chunks, totals);
+    return totals[space];
+}
+
+size_t litryn_native_semantics_links(const litryn_native_presentation *p)
+{
+    return semantic_total(p, SEMANTIC_LINKS, &p->links);
+}
+
+size_t litryn_native_semantics_formulas(const litryn_native_presentation *p)
+{
+    return semantic_total(p, SEMANTIC_FORMULAS, &p->formulas);
+}
+
+litryn_result litryn_native_semantics_link_labels(const litryn_native_presentation *p,
+                                                  litryn_native_label_visit visit, void *user)
+{
+    if (!p->semantic_chunks)
+    {
+        const litryn_native_link *links = p->links.data;
+        for (size_t k = 0; k < p->links.length; ++k)
+        {
+            TRY(visit(user, links[k].label));
+        }
+        return LITRYN_OK;
+    }
+    const size_t total = litryn_native_semantics_links(p);
+    for (size_t n = 0; n < total;)
+    {
+        litryn_driver_chunk c;
+        TRY(litryn_driver_sequence_chunk(
+            p->semantic_chunks, litryn_driver_sequence_find(p->semantic_chunks, SEMANTIC_LINKS, n),
+            &c));
+        held_layout at;
+        if (!blob(&c) || !c.count[SEMANTIC_LINKS] || n != c.base[SEMANTIC_LINKS] ||
+            !held_place(c.count, 0, &at) || at.strings > blob_length(&c))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        const held_link *links = (const held_link *)(const void *)(blob(&c) + at.links);
+        const char *strings = (const char *)blob(&c) + at.strings;
+        for (size_t k = 0; k < c.count[SEMANTIC_LINKS]; ++k)
+        {
+            TRY(visit(user, links[k].label == SIZE_MAX ? "" : strings + links[k].label));
+        }
+        n += c.count[SEMANTIC_LINKS];
+    }
+    return LITRYN_OK;
 }

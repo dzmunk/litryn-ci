@@ -5,6 +5,7 @@
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
 #include "native_scene.h"
+#include "pdf_streams.h"
 #include "publishing.h"
 #include "test.h"
 #include "test_inspection_read.h"
@@ -1317,6 +1318,118 @@ static bool figure_write(const char *text, litryn_semantic_figure_field field, c
 /* An image picture: its group's box and fit, the image at its natural size inside. */
 #define FIGURE_IMAGE(options, image) "\\group(width:1in,height:1in" options "){\\image(" image ")}"
 
+/* How many times `text` is in `bytes`. */
+static size_t occurrences(const litryn_vector *bytes, const char *text)
+{
+    const size_t n = strlen(text);
+    size_t found = 0;
+    for (size_t i = 0; i + n <= bytes->length; ++i)
+    {
+        found += !memcmp((const char *)bytes->data + i, text, n);
+    }
+    return found;
+}
+
+/* Whether the structure element whose type `element` names (its first) says `entry`, before the
+ * next element's type. */
+static bool element_says(const litryn_vector *bytes, const char *element, const char *entry)
+{
+    const char *data = bytes->data;
+    const size_t n = strlen(element);
+    const size_t m = strlen(entry);
+    size_t i = 0;
+    while (i + n <= bytes->length && memcmp(data + i, element, n))
+    {
+        ++i;
+    }
+    for (i += n; i + 4 <= bytes->length && memcmp(data + i, "/S /", 4); ++i)
+    {
+        if (i + m <= bytes->length && !memcmp(data + i, entry, m))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A session's facts and PDF as they stand now. */
+static bool facts_and_pdf(litryn_editor_session *s, const litryn_live_report *report,
+                          litryn_vector *facts, litryn_vector *pdf)
+{
+    CHECK(litryn_editor_session_facts(s, report->revision, report->publication, 1 << 24, facts) ==
+          LITRYN_OK);
+    CHECK(litryn_editor_session_proof(s, report->revision, report->publication, true, SIZE_MAX,
+                                      1 << 24, false, pdf) == LITRYN_OK);
+    return true;
+}
+
+/* A Figure is in its figure's language, whichever paragraph opens its tag: here a caption written
+ * before its picture, in a language of its own, opens it, and the picture's paragraph, sealed in
+ * another chunk's records, shares the tag as it is. After an edit the session's facts and PDF are
+ * a cold session's. */
+static bool figure_language_from_its_caption(void)
+{
+    const char *const sources[2] = {
+        IN_STORY("Before.\n\n\\block(language:\"fr\"){\\figure(f){\n"
+                 "\\caption(language:\"de\"){Eine Bildunterschrift.}\n"
+                 "\\image(" FIGURE_FILE ",width:1in,alt:\"Un carre\")\n}}\n\nAfter.\n"),
+        IN_STORY("Before.\n\n\\block(language:\"fr\"){\\figure(f){\n"
+                 "\\caption(language:\"de\"){Eine Bildunterschrift.}\n"
+                 "\\image(" FIGURE_FILE ",width:1in,alt:\"Un carre\")\n}}\n\nAfterX.\n")};
+    test_allocator_state memory[2] = {{0}};
+    litryn_editor_session *s[2] = {NULL, NULL};
+    litryn_live_report report[2];
+    litryn_vector facts[2] = {{0}};
+    litryn_vector pdf[2] = {{0}};
+    for (size_t i = 0; i < 2; ++i)
+    {
+        CHECK(compose(sources[0], &memory[i], &s[i], &report[i]) == LITRYN_OK &&
+              report[i].phase == LITRYN_LIVE_READY && report[i].status == LITRYN_OK);
+    }
+    /* Session 0 is edited; session 1 is made cold from the edited source. */
+    const size_t at = (size_t)(strstr(sources[0], "After.") - sources[0]) + 5;
+    const litryn_editor_source_change change = {at, at, "X", 1};
+    litryn_editor_command edit = {.sequence = 2,
+                                  .revision = report[0].revision,
+                                  .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                  .changes = &change,
+                                  .count = 1};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(s[0], &edit, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(s[0], &report[0]) == LITRYN_OK &&
+          report[0].phase == LITRYN_LIVE_READY && report[0].status == LITRYN_OK);
+    litryn_editor_session_destroy(s[1]);
+    s[1] = NULL;
+    CHECK(compose(sources[1], &memory[1], &s[1], &report[1]) == LITRYN_OK &&
+          report[1].phase == LITRYN_LIVE_READY && report[1].status == LITRYN_OK);
+    for (size_t i = 0; i < 2; ++i)
+    {
+        CHECK(facts_and_pdf(s[i], &report[i], &facts[i], &pdf[i]));
+        /* The Figure in the figure's French, its Caption in its own German. */
+        litryn_vector objects;
+        CHECK(pdf_streams_expand(pdf[i].data, pdf[i].length, &objects));
+        const bool tagged = occurrences(&objects, "/S /Figure ") == 1 &&
+                            occurrences(&objects, "/S /Caption ") == 1 &&
+                            element_says(&objects, "/S /Figure ", "/Lang (fr) ") &&
+                            element_says(&objects, "/S /Caption ", "/Lang (de) ") &&
+                            occurrences(&objects, "/Lang (") == 3; /* And the document's. */
+        litryn_vector_destroy(&objects);
+        CHECK(tagged);
+    }
+    CHECK(facts[0].length == facts[1].length &&
+          !memcmp(facts[0].data, facts[1].data, facts[0].length));
+    CHECK(pdf[0].length == pdf[1].length && !memcmp(pdf[0].data, pdf[1].data, pdf[0].length));
+    for (size_t i = 0; i < 2; ++i)
+    {
+        litryn_vector_destroy(&facts[i]);
+        litryn_vector_destroy(&pdf[i]);
+        litryn_editor_session_destroy(s[i]);
+        CHECK(memory[i].live_count == 0);
+    }
+    return true;
+}
+
 /* A figure's body holds its picture, a \group around an \image of a file or around one use of
  * an artwork, and at most one \caption, above or below as written. Anything else refuses where it
  * stands; the figure keeps only its id and counter. */
@@ -1995,6 +2108,12 @@ static bool layout_explanations(void)
                     "\\paginate(body){One.\n"
                     "\n"
                     "\\block(ch){Two.}}\n",
+                    "\"reason\":\"next-page\""));
+    /* A list item's, which its marker took to stand with it, is the item's, at its own text. */
+    CHECK(explained("\\style(ch,break-before:page)\n"
+                    "\\paginate(body){One.\n"
+                    "\n"
+                    "\\list(kind: numbered){\\item{\\block(ch){Two.}}}}\n",
                     "\"reason\":\"next-page\""));
     /* A keep group that cannot end its region together moves as a whole. */
     static const char keep[] = "\\style(k,keep-with-next:1)\n"
@@ -3408,6 +3527,7 @@ int main(void)
     CHECK(notes());
     CHECK(placement_acceptance());
     CHECK(figure_forms());
+    CHECK(figure_language_from_its_caption());
     CHECK(layout_explanations());
     CHECK(style_states());
     CHECK(style_cascade());

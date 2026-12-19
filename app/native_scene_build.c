@@ -2,6 +2,7 @@
 #include "glyph_geometry.h"
 #include "library.h"
 #include "native_scene_internal.h"
+#include "native_semantics.h"
 #include "page_geometry.h"
 #include <string.h>
 
@@ -646,45 +647,56 @@ static litryn_result indexes(litryn_native_scene *s,
 /* Each page, frame, story and paginate a link of the text names (LANGUAGE §12), once: where
  * output leads it. A label a heading, figure, table or equation holds is one of theirs instead
  * (ids are one namespace), and an id nothing has stays a missing target. */
+typedef struct link_placing
+{
+    litryn_native_scene *s;
+    const litryn_publishing *publishing;
+    const litryn_publishing_view *model;
+} link_placing;
+
+static litryn_result link_place(void *user, const char *label)
+{
+    const link_placing *at = user;
+    litryn_native_scene *s = at->s;
+    const scene_place *seen = s->places.data;
+    bool known = !label[0];
+    for (size_t j = 0; j < s->places.length && !known; ++j)
+    {
+        known = !strcmp(seen[j].label, label);
+    }
+    size_t row = 0;
+    const litryn_publishing_element kind =
+        known ? LITRYN_PUBLISHING_ELEMENT_NONE
+              : litryn_publishing_element_find(at->publishing, label, &row);
+    scene_place place = {.kind = kind, .row = row};
+    if (kind == LITRYN_PUBLISHING_ELEMENT_FRAME)
+    {
+        if (row >= at->model->frame_count)
+        {
+            return LITRYN_OK;
+        }
+        const litryn_publishing_frame *frame = &at->model->frames[row];
+        place.row = frame->page;
+        TRY(litryn_native_scene_frame_unit(frame->lengths[LITRYN_PUBLISHING_X], &place.at[0]));
+        TRY(litryn_native_scene_frame_unit(frame->lengths[LITRYN_PUBLISHING_Y], &place.at[1]));
+    }
+    if (kind != LITRYN_PUBLISHING_ELEMENT_NONE)
+    {
+        place.label = label;
+        TRY(litryn_vector_append(&s->places, &place, 1));
+    }
+    return LITRYN_OK;
+}
+
 static litryn_result link_places(litryn_native_scene *s, const litryn_publishing *publishing,
                                  const litryn_publishing_view *model,
                                  const litryn_native_presentation *const *owners, size_t count)
 {
+    link_placing at = {s, publishing, model};
     for (size_t i = 0; i < count; ++i)
     {
-        const litryn_native_link *links = owners[i] ? owners[i]->links.data : NULL;
-        for (size_t k = 0; links && k < owners[i]->links.length; ++k)
-        {
-            const scene_place *seen = s->places.data;
-            bool known = !links[k].label[0];
-            for (size_t j = 0; j < s->places.length && !known; ++j)
-            {
-                known = !strcmp(seen[j].label, links[k].label);
-            }
-            size_t row = 0;
-            const litryn_publishing_element kind =
-                known ? LITRYN_PUBLISHING_ELEMENT_NONE
-                      : litryn_publishing_element_find(publishing, links[k].label, &row);
-            scene_place place = {.kind = kind, .row = row};
-            if (kind == LITRYN_PUBLISHING_ELEMENT_FRAME)
-            {
-                if (row >= model->frame_count)
-                {
-                    continue;
-                }
-                const litryn_publishing_frame *frame = &model->frames[row];
-                place.row = frame->page;
-                TRY(litryn_native_scene_frame_unit(frame->lengths[LITRYN_PUBLISHING_X],
-                                                   &place.at[0]));
-                TRY(litryn_native_scene_frame_unit(frame->lengths[LITRYN_PUBLISHING_Y],
-                                                   &place.at[1]));
-            }
-            if (kind != LITRYN_PUBLISHING_ELEMENT_NONE)
-            {
-                place.label = links[k].label;
-                TRY(litryn_vector_append(&s->places, &place, 1));
-            }
-        }
+        TRY(owners[i] ? litryn_native_semantics_link_labels(owners[i], link_place, &at)
+                      : LITRYN_OK);
     }
     return LITRYN_OK;
 }

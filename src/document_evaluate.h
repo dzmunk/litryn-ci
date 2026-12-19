@@ -38,7 +38,7 @@ typedef struct litryn_document_limits
 /* What the source edits since a revision did, as the authored update stated them before any story
  * is evaluated (PUBLISHING "The paragraph-local edit"): when `stated`, every edit since `since` up
  * to `revision` was a splice inside the text of root child `root_child`, together `splices`, in
- * order and apart, at most LITRYN_CONTENT_SPLICES (none when no edit was made). The root child and
+ * order and apart (none when no edit was made). The root child and
  * its text are made anew with their handles, and every other node keeps its handle. `replaced`
  * lists the identities (1 + the handle, in the authored result of `since`) of every node the
  * replaced items held, themselves among them. Borrowed while the change is read. */

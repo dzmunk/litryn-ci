@@ -1334,9 +1334,11 @@ paragraph takes the paragraph-local edit again.
   an unchanged page encodes to the same bytes after an edit before it (a packet page's head, but for
   its bindings' difference from the page before, when that page moved otherwise), and a moved line
   keeps its unit and paint records ([OUTPUT](OUTPUT.md#publication-packet-version-19)).
-- **Authored update.** A change inside one story body's children lowers only those children into
-  the body's persistent sequence, path-copying it and rebuilding its ancestors; untouched paragraphs
-  keep their pages, origins and locators. A change to the story's name, arguments or delimiters, an
+- **Authored update.** Changes inside one story body's children lower only those children into
+  the body's persistent sequence, one splice for each run of paragraphs holding changes (a command
+  of several, as Replace All, several carets or a style set over paragraphs makes, states each),
+  path-copying the sequence and rebuilding its ancestors once; untouched paragraphs keep their
+  pages, origins and locators. A change to the story's name, arguments or delimiters, an
   empty story or a root issue lowers the root declaration whole. `litryn.authored_update` compares
   every result with full lowering, and lowering work is the same beside 1, 100 or 1000 paragraphs.
   The body items a change spans are found by descending the body sequence by width, not by walking
@@ -1606,8 +1608,11 @@ keep their count and places. Two exact proofs; when either fails the full build 
    before the range and moved by n − m after it, and the range before and after holds nothing
    another paragraph or page reads or that reads it (no generated mapping, marker, heading, note
    mark, label, link, object, maths, drop cap, tab, lane, span or first-line style), in a story with
-   no links, maths, labels, headings, figures, tables or paragraph boxes but footnote areas'
-   (footnote marks elsewhere are spans, which the edit moves). The evaluated views differ in
+   no maths, figures, tables or paragraph boxes but footnote areas' (footnote marks elsewhere are
+   spans, which the edit moves), and no links, labels or headings unless its realization was driven
+   and every value its chunks read is the last one's (`litryn_content_realization_reads_kept`: no
+   entry, listing or page a contents or reference reads changed), so a letter beside a contents is
+   one paragraph's. The evaluated views differ in
    exactly the range's chunks, later chunks moved by its differences
    (`litryn_snapshot_chunks_range`); when m ≠ n every context and occurrence outside the range is
    the last one, moved past it by its growth, with each index it holds mapped alike
@@ -1717,7 +1722,7 @@ after the last paragraph. Each chunk declares what it is made from:
   ([Node handles](#node-handles)). A chunk is made again only when one of its nodes was. The
   change since the last publication (`litryn_document_change`) holds each splice the update stated
   (the body items it replaced and made, and the bytes they hold), in order and apart, a splice
-  meeting or touching an earlier one joined with it, up to `LITRYN_CONTENT_SPLICES`; which chunks
+  meeting or touching an earlier one joined with it, as many as the edits made; which chunks
   an edit replaced is read from it, not proved. The driver takes the whole list
   (`litryn_content_drive_request.splices`): a kept record's source position moves by the growth of
   the splices before it and one inside a splice's bytes is made again; in place, each edited Text
@@ -1725,7 +1730,8 @@ after the last paragraph. Each chunk declares what it is made from:
   splice's first made item, a kept item's place moves past the splices before it, a walk pauses
   only before a kept item, waits for the notes of every made item, and every splice's items must
   be made by a walk. The edit map states a source run per splice and a run per chunk or walk made,
-  up to `LITRYN_EDIT_RUNS`; past that a space is not known, and readers of it decide whole.
+  as many as the edit made, in a list the realization owns and charges to its storage; a number is
+  placed against them by binary search, and a reader of every number walks them.
 - *What it reads by name*: a generated number its text shows (a note's mark, a numbered item's or
   heading's number), read from the semantic index by the node that has it, and what a `\ref` shows
   of its target (its label, number, title, or label and title), read from the target's entry by the
@@ -1842,21 +1848,31 @@ bases and its source origins moved through the edit map. A chunk whose sources l
 the edit (the paragraph around a note's body that changed) keeps its records, each supplier's
 origin moved alone; the view makes its records again. The view takes the last view's records but
 for the chunks the realization made and those: with the same store and as many chunks, occurrences
-and boundaries, one for one, the occurrences held; otherwise as the edit map's range of chunks
-replaced, every later chunk the last one's at its index moved, its occurrence and context bases past
-the runs the map states, the contexts the realization made checked and charged as a full view
-checks them, and the occurrences made from the realization's. The edit map states each run of
-walks apart, a paragraph's and a footnote body's (`litryn_edit_map_runs`, up to
-`LITRYN_EDIT_RUNS`; a space with more is unknown and the view is made whole). It states what it
-took (`litryn_evaluated_taken_from`: the chunks made, the range from the first run's start to the
-last one's end, and whether anything past it was numbered anew). A table's cells are paragraphs, so chunks, of their own;
+and boundaries, one for one, the occurrences held; otherwise as the edit map's runs of chunks
+replaced, every chunk between them the last one's at its index moved, its occurrence and context
+bases past the runs the map states, the contexts the realization made checked and charged as a full
+view checks them, and the occurrences made from the realization's. The edit map states each run of
+walks apart, a paragraph's and a footnote body's (`litryn_edit_map_runs`, as many as the edit
+made). It states what it took (`litryn_evaluated_taken_from`: the chunks made, each run of
+paragraphs made in place of others with how far the occurrences past it moved, and whether anything
+past them was numbered anew), and the stages after it take each run alone: the semantic lists read
+again the runs' paragraphs and those the driver finds handed another value, the layout inputs the
+runs' and the paragraphs reading them, and the editing targets the
+runs' chunks, every paragraph between the runs taken from the last capture, moved; none reads the
+paragraphs between the first run and the last. No capture keeps its paragraphs' placements (the
+composer's floor, keep and break before each, and the authored bytes it holds): an explanation makes
+them when asked, from the layout's records the capture holds and its view's mappings. A table's cells are paragraphs, so chunks, of their own;
 its tables, rows, cells and widths, and the gradients its text colours and lines name, are its
 contexts' records in the typography's store, which a realization the driver made shares with the
 last one. An inline object's or maths' record lies in its chunk: a walk takes each with its
 chunk, moved, its notation and artwork name copied, and the evaluated view holds copies of them,
 as it does of the text. An edit in a story holding one is walked rather than remade in place, as
-its chunk replays no fragment log. A story with records beside its chunks (a block picture's
-paragraph, calls' values and forwarded content) declares no chunks and is realized whole. The new sequence is staged beside the last one and committed whole;
+its chunk replays no fragment log. A picture on lines of its own is its paragraph, which lies in
+its chunk too; a block artwork's use, whose paragraph names the artwork, does not yet. A story with
+records beside its chunks (an artwork's block use, calls' values, a problem's stand-in and
+forwarded content) declares no chunks and is realized whole. A picture's size reads its file, and
+the change the session states holds the Source's edits alone, so files changed since the last
+publication leave it unstated and the next realization is whole. The new sequence is staged beside the last one and committed whole;
 a failure leaves the last one as it was. Under `LITRYN_PUBLICATION_REUSE=verify` the realization and
 the view are also made in full and compared, chunk sequences included
 (`litryn_driver_sequence_equal`).
@@ -1865,23 +1881,48 @@ the view are also made in full and compared, chunk sequences included
 
 A story's semantic lists (its tags, links, spans, formulas, language bytes and notes, the tagged
 output's structure) are a driver sequence over the realization's chunks: chunk i holds paragraph
-i's records, the last chunk none. Each chunk hands on a prefix value: the structures open at its
-end (a list, an item, a quote, a heading, a note's body, each with its tag), the figure a caption
-names, the language read and the next note's number. The prefix counts its tags and its language's
-offset back from the chunk's end and names a Note a mark made by its number, so a chunk hands on
-the same value however many tags and bytes earlier paragraphs added or removed. Notes are numbered
-absolutely, so the walk converges only where as many notes stand before a chunk as before the last
-one; links, spans and formulas are numbered per story and moved. When the view took the edit, one
-for one or as a range that numbers what follows anew (paragraphs added, split, joined or removed),
-the lists' walk makes again the chunks the view made, the range as many chunks as the view made for
-it, and each later one while what it is handed differs. It takes every other chunk by reference, its
-records numbered past the runs made again: a tag, byte or note past a run moved by what the run
-added, one inside a run named only when it is a Note the run made again in the same order or the
-language read past the run, and each link's, span's and formula's logical place moved by its
-paragraph's. A letter in a mark's paragraph or in a note's body is taken so. A chunk is not made
-alone when a link or span reaches across its ends, then or now, or when its Notes are not the last
-ones' at their moved numbers. Under verify the lists are also collected cold and compared, chunk
-sequences and prefix values included.
+i's records, the last chunk none. Each chunk holds its records itself, numbered relative to it: a
+tag by its distance from the chunk's first tag, or, for a Note a mark numbered that is open where
+its paragraph starts or ends, by that number; byte offsets from the chunk's first byte; logical
+places from its paragraph's start, a tag's key so only when it is a place; strings in the record.
+A paragraph writes the language its tags read into its own bytes, never pointing into an earlier
+chunk's. Each chunk hands on a prefix value: the structures open at its end (a list, an item, a
+quote, a heading, a note's body, each with its tag), the figure a caption names, the language read
+and the next note's number. The prefix counts its tags and its language's offset back from the
+chunk's end and names a Note a mark made by its number, so a chunk hands on the same value however
+many tags and bytes earlier paragraphs added or removed. Notes are numbered absolutely, so the walk
+converges only where as many notes stand before a chunk as before the last one. The walk keeps a
+window of the paragraphs it reads, numbered from the window's first, and seals each into its chunk
+once no link or span of the window reaches the next paragraph, so the presentation holds no list
+of the story's whole. When the view took the edit, one for one or as a range that numbers what
+follows anew (paragraphs added, split, joined or removed), the lists' walk makes again the chunks
+the view made, the range as many chunks as the view made for it, and each later one while what it
+is handed differs, each read in a window of its own. It takes every other chunk by reference,
+records and all: nothing is copied or moved, as nothing in a record names another chunk's place. A
+Note a later body names is found by its number, among the chunks made again or in the last
+sequence's chunk holding it, its tag moved by the runs made before that chunk. A chunk is not made
+alone when a link or span reaches across its ends, then or now, when a body is read out of its
+marks' order and its Note lies outside the window, or when its Notes are not the last ones' at their
+numbers. A capture's edit reads only the counts the chunks carry (how many links and formulas the
+story holds); output reads the lists whole (`litryn_native_semantics_lists`), each record numbered
+as the story numbers it, with each display line's tag and the figures' boxes read from the display
+then, and a link's place from the chunks that hold links. Under verify the lists are also collected
+cold and compared chunk for chunk, records and prefix values included, and the chunks' lists read
+whole are compared with the lists of a walk that never seals its window, so the relative numbering
+has an oracle.
+
+Each label's first placed line, each margin note's label and the first placed lines of headings,
+tables and figures are read page by page (`litryn_native_page_places`). A page's record holds its
+line chunk's id and, for each flow (the text, then its notes), the paragraphs its lines start and
+the items they place, each item's line and paragraph relative to the page and its owner found again
+when the lists are put together. When the semantic lists took the last capture's chunks, a page
+whose line chunk id the last capture held, seeking the same kinds, with as many lines in each flow,
+the same paragraph span and its first paragraph the last one's moved through the runs the walk made
+again, takes that page's items; every other page reads its lines. The lists are then put together
+in source order from the pages' items, a label where its paragraph's line first stands and each
+heading, table and figure on its first page, and the paragraphs past the last page's lines are read
+each capture. Where a flow's lines do not run page after page in composition order, every line is
+walked as before; under verify every line is walked too and the two lists compared.
 
 The editing targets follow the same chunks: chunk i holds the targets the full capture makes from
 its mappings, each mapping's target, as one record relative to the chunk (its first target, its
@@ -1903,8 +1944,8 @@ its bases alone (`litryn_forward_chunk_shared`).
 The questions the face selection asks of the whole document, which catalogue families its literal
 `font-family` and `math-font` values name, which `font-family` lists it writes, whether its text
 sets maths or holds Lua and whether it or a library has code, are answered once and kept with their
-revision. An edit made as one splice inside a story's text keeps them when neither the paragraphs
-it removed nor those it made hold maths, an equation, Lua, a `\verb` or `\verbatim` with a body, or
+revision. An edit made as splices inside a story's text keeps them when neither the paragraphs
+they removed nor those they made hold maths, an equation, Lua, a `\verb` or `\verbatim` with a body, or
 a binding whose name is one segment as long as `font-family` or
 `math-font` (no byte is read, so the removed paragraphs, of the revision before, are judged alike);
 any other edit, a book, another file's edit, a library change or the full control answers them
@@ -1955,7 +1996,7 @@ node.
 
 The session keeps the text chunks of the graph it selected faces on, with their revision, once the
 publication built with it is made (a failed one leaves those held as they were), and follows the
-authored updates since: while each is a splice inside one story's text
+authored updates since: while each is splices inside one story's text
 (`litryn_authored_update_measurement`), their replaced and made items compose into one range of the
 text's items. The next graph derives its chunks from them
 (`litryn_publishing_build_values`): the change names the replaced items' chunks by their identities,
@@ -2124,18 +2165,22 @@ nothing else, so an edit that cannot change its pages needs only the second. The
 them when they are of the revision before the edit. They stand when, in every story the edit has
 captured again:
 
-1. one paragraph's records alone changed, a plain one by the paragraph-local edit's structural
-   proof, whatever else its story holds. A heading, a caption, a paragraph with a note, an object
-   or generated text, and one a target stands in, are not plain; a paragraph beside the notes of
-   its story is;
-2. the story's own text holds no `\page-number` or `\page-count`, which is found by its place in the
-   text;
-3. the paragraph's line breaks are its measure's alone, every place the story's text can go to has
-   that measure, and had it in the first composition, with nothing to go around;
-4. it has as many lines as before, each as high above and below its baseline
-   (`litryn_paragraph_optimizer_request.hold`).
+1. only the records of paragraphs each replaced by one changed, every other paragraph's the last
+   ones moved, by the paragraph-local edit's structural proof whatever the story holds: a letter
+   in a heading changes the heading and its contents entry, a letter beside a note's mark or in its
+   body changes that paragraph alone. Every paragraph reading what changed is among them, since
+   the driven realization makes each one again; what reads pages is composed in full in the second
+   composition;
+2. no target stands in those paragraphs, and the story's own text holds no `\page-number` or
+   `\page-count`, which is found by its place in the text;
+3. their line breaks are their measure's alone, every place the story's text can go to has that
+   measure, and had it in the first composition, with nothing to go around;
+4. each has as many lines as before, each as high above and below its baseline, and every other
+   paragraph kept its plan inputs (`litryn_paragraph_optimizer_request.hold`).
 
-Then every line of the first composition stands where it stood. The paragraph's line breaks show
+Such an edit is the paragraph-local edit's only when it is one plain paragraph's; otherwise the
+second composition lays out the story whole, holding only the first's pages. Then every line of
+the first composition stands where it stood. The paragraphs' line breaks show
 whether they do before anything is placed; when they do not, or a record shows it earlier, that
 composition stops, the retained story results are put back, and both are run. The result is a
 function of the source alone either way: under verify a cold compile's first composition must set

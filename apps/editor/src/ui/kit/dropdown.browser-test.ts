@@ -54,3 +54,89 @@ test('choosing reports the value once; a mixed value says so', (root) => {
     assert.ok(d.trigger.disabled, 'disabled');
     assert.equal(d.trigger.dataset.tooltip, 'Place the caret in text', 'with its reason');
 });
+
+const fit = () =>
+    dropdown({
+        label: 'Fit',
+        choices: () => [
+            { value: 'none', label: 'None: placed as written' },
+            { value: 'cover', label: 'Cover' },
+        ],
+        value: 'none',
+    });
+
+/** The open menu's place against its trigger: the gap below it, or above it when negative, and
+ * how far its left edge stands from the trigger's. */
+const against = (d: ReturnType<typeof fit>) => {
+    const menu = d.querySelector('[role="menu"]') as HTMLElement;
+    const m = menu.getBoundingClientRect();
+    const t = d.trigger.getBoundingClientRect();
+    return { below: m.top - t.bottom, above: t.top - m.bottom, left: m.left - t.left, menu };
+};
+
+test('an open menu stands over a clipping row and changes no layout', (root) => {
+    const row = document.createElement('div');
+    row.style.cssText = 'width: 120px; height: 24px; overflow: hidden; display: flex';
+    const d = fit();
+    row.append(d);
+    root.append(row);
+    const width = row.scrollWidth;
+    const height = row.scrollHeight;
+    d.trigger.click();
+    const { menu, below, left } = against(d);
+    assert.ok(!menu.hidden, 'open');
+    assert.equal(row.scrollWidth, width, 'the row as wide as before');
+    assert.equal(row.scrollHeight, height, 'and as high');
+    assert.ok(below >= 0 && below < 8 && Math.abs(left) < 1, 'under its trigger');
+    const item = menu.querySelector('[role="menuitemcheckbox"]') as HTMLElement;
+    const at = item.getBoundingClientRect();
+    assert.equal(
+        document
+            .elementFromPoint(at.x + at.width / 2, at.y + at.height / 2)
+            ?.closest('[role="menu"]'),
+        menu,
+        'its items shown, not clipped by the row',
+    );
+});
+
+test('an open menu follows its trigger as its pane scrolls, and stays open', (root) => {
+    const pane = document.createElement('div');
+    pane.style.cssText = 'height: 80px; overflow: auto';
+    const tall = document.createElement('div');
+    tall.style.cssText = 'height: 400px; padding-top: 30px';
+    const d = fit();
+    tall.append(d);
+    pane.append(tall);
+    root.append(pane);
+    d.trigger.click();
+    pane.scrollTop = 20;
+    pane.dispatchEvent(new Event('scroll'));
+    const { menu, below, left } = against(d);
+    assert.ok(!menu.hidden, 'still open');
+    assert.ok(below >= 0 && below < 8 && Math.abs(left) < 1, 'under its trigger where it moved');
+    menu.dispatchEvent(new Event('scroll'));
+    assert.ok(!menu.hidden, 'scrolling the menu keeps it open');
+});
+
+test('inside a transformed box the menu stands against its trigger', (root) => {
+    const moved = document.createElement('div');
+    moved.style.cssText = 'transform: translate(37px, 23px)';
+    const d = fit();
+    moved.append(d);
+    root.append(moved);
+    d.trigger.click();
+    const { below, left } = against(d);
+    assert.ok(below >= 0 && below < 8 && Math.abs(left) < 1, 'under its trigger');
+});
+
+test('at the foot of the window the menu opens over its trigger, within the window', (root) => {
+    const foot = document.createElement('div');
+    foot.style.cssText = 'position: fixed; left: 10px; bottom: 2px';
+    const d = fit();
+    foot.append(d);
+    root.append(foot);
+    d.trigger.click();
+    const { above, left, menu } = against(d);
+    assert.ok(above >= 0 && above < 8 && Math.abs(left) < 1, 'over its trigger');
+    assert.ok(menu.getBoundingClientRect().top >= 0, 'within the window');
+});

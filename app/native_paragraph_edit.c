@@ -1,5 +1,6 @@
 #include "native_paragraph_edit.h"
 #include "evaluated_html.h"
+#include "native_semantics.h"
 #include <string.h>
 
 #define TRY(x) \
@@ -63,17 +64,96 @@ static bool marker_moved(const litryn_text_paragraph *x, const litryn_text_parag
 /* Whether a story's last capture holds nothing that one paragraph's text could change elsewhere:
  * links, maths, labels, headings, figures, tables and paragraph boxes but footnote areas'. A
  * footnote's mark is a span, which the edit moves with the paragraphs past it. */
-static bool plain_story(const litryn_native_presentation *was)
+/* Whether the story holds nothing another paragraph or page reads (`read` false), or only what
+ * its realization's reads name: headings, labels and links, which a contents or a reference reads
+ * (`read` true). */
+static bool plain_story(const litryn_native_presentation *was, bool read,
+                        litryn_stage_count *semantics)
 {
-    return !was->links.length && !was->formulas.length && !was->labels.length &&
-           !was->headings.length && !was->placed_tables.length && !was->placed_figures.length &&
-           !was->figures.length && !was->text_boxed && !was->table_paints.length &&
-           !was->table_repeats.length;
+    semantics->compared += 2; /* Its links and formulas, counted by its chunks. */
+    return (read || (!litryn_native_semantics_links(was) && !was->labels.length &&
+                     !was->headings.length)) &&
+           !litryn_native_semantics_formulas(was) && !was->placed_tables.length &&
+           !was->placed_figures.length && !was->figures.length && !was->text_boxed &&
+           !was->table_paints.length && !was->table_repeats.length;
+}
+
+/* Several paragraphs' records changed in place, each replaced by one: whether every other chunk is
+ * the last one's moved by the differences of the changed ones before it, so that the hold may ask
+ * their lines alone to stand (`alone`, `held`). The outcome stays RECORDS: the edit is not one
+ * paragraph's, and layout and the stages after it take nothing from the last capture. */
+static litryn_result held_in_place(litryn_allocator a, const litryn_evaluated_snapshot *x,
+                                   const litryn_evaluated_snapshot *y, size_t changed,
+                                   litryn_native_paragraph_edit *edit)
+{
+    edit->outcome = LITRYN_PARAGRAPH_EDIT_RECORDS;
+    const size_t count = edit->chunk_count;
+    const litryn_text_chunk_place *xc = x->records.chunks;
+    const litryn_text_chunk_place *yc = y->records.chunks;
+    /* The text past the paragraphs is the last one's at its place. */
+    if (edit->chunks[count - 1] == SIZE_MAX || y->identity.source_length > (size_t)INT64_MAX ||
+        x->identity.source_length > (size_t)INT64_MAX)
+    {
+        return LITRYN_OK;
+    }
+    size_t logical = 0, items = 0, mappings = 0; /* Modular: exact either way. */
+    litryn_u64 source = 0;
+    bool known = true; /* Whether `source` is the shift past the last changed paragraph. */
+    for (size_t i = 0; i < count; ++i)
+    {
+        if (edit->chunks[i] == SIZE_MAX)
+        {
+            if (x->paragraphs[i].context != y->paragraphs[i].context)
+            {
+                return LITRYN_OK;
+            }
+            logical += (yc[i + 1].logical - yc[i].logical) - (xc[i + 1].logical - xc[i].logical);
+            items += (yc[i + 1].item - yc[i].item) - (xc[i + 1].item - xc[i].item);
+            mappings += (yc[i + 1].mapping - yc[i].mapping) - (xc[i + 1].mapping - xc[i].mapping);
+            known = false;
+            continue;
+        }
+        const bool based = x->bases[i].source != UINT64_MAX;
+        if (edit->chunks[i] != i || yc[i].logical - xc[i].logical != logical ||
+            yc[i].item - xc[i].item != items || yc[i].mapping - xc[i].mapping != mappings ||
+            based != (y->bases[i].source != UINT64_MAX))
+        {
+            return LITRYN_OK;
+        }
+        /* A chunk's base states the shift past the paragraphs before it; one with none, an empty
+         * paragraph's marker, needs it stated already. */
+        if (based && !known)
+        {
+            source = y->bases[i].source - x->bases[i].source;
+            known = true;
+        }
+        if ((based && y->bases[i].source - x->bases[i].source != source) ||
+            (i < y->paragraph_count && !known && x->paragraphs[i].marker_origin.length) ||
+            (i < y->paragraph_count &&
+             !marker_moved(&x->paragraphs[i], &y->paragraphs[i], (litryn_i64)source)))
+        {
+            return LITRYN_OK;
+        }
+    }
+    TRY(litryn_allocate(a, changed * sizeof(size_t), _Alignof(size_t), (void **)&edit->held));
+    edit->held_count = 0;
+    for (size_t i = 0; i < count; ++i)
+    {
+        if (edit->chunks[i] == SIZE_MAX)
+        {
+            edit->held[edit->held_count++] = i;
+        }
+    }
+    edit->paragraph = edit->held[0];
+    edit->count = edit->was_count = 1;
+    edit->alone = true;
+    return LITRYN_OK;
 }
 
 litryn_result litryn_native_edit_records(litryn_allocator a, const litryn_native_presentation *was,
                                          const litryn_evaluated_view *now, bool verify,
-                                         litryn_native_paragraph_edit *edit)
+                                         litryn_native_paragraph_edit *edit,
+                                         litryn_stage_count *semantics)
 {
     const litryn_evaluated_view *last = litryn_render_frame_semantics(was->frame);
     litryn_evaluated_snapshot x;
@@ -87,7 +167,7 @@ litryn_result litryn_native_edit_records(litryn_allocator a, const litryn_native
         edit->outcome = LITRYN_PARAGRAPH_EDIT_PARAGRAPHS;
         return LITRYN_OK;
     }
-    const bool plain = plain_story(was);
+    const bool plain = plain_story(was, edit->reads_kept, semantics);
     if (!plain && !edit->ask_alone)
     {
         edit->outcome = LITRYN_PARAGRAPH_EDIT_CONTENT;
@@ -110,6 +190,10 @@ litryn_result litryn_native_edit_records(litryn_allocator a, const litryn_native
         }
         size_t changed = 0;
         TRY(litryn_snapshot_chunks_in_place(last, now, edit->chunks, count, verify, &changed));
+        if (changed > 1 && edit->ask_alone)
+        {
+            return held_in_place(a, &x, &y, changed, edit);
+        }
         while (p < count && edit->chunks[p] != SIZE_MAX)
         {
             ++p;
@@ -142,21 +226,21 @@ litryn_result litryn_native_edit_records(litryn_allocator a, const litryn_native
         edit->outcome = LITRYN_PARAGRAPH_EDIT_RECORDS;
         return LITRYN_OK;
     }
+    /* What the range's paragraphs hold others may read: its readers are laid out again whole, so
+     * the edit is not taken, but its lines may still be held. */
+    bool plain_range = true;
     for (size_t i = 0; i < m; ++i)
     {
-        if (!plain_paragraph(&x, p + i))
-        {
-            edit->outcome = LITRYN_PARAGRAPH_EDIT_CONTENT;
-            return LITRYN_OK;
-        }
+        plain_range &= plain_paragraph(&x, p + i);
     }
     for (size_t i = 0; i < n; ++i)
     {
-        if (!plain_paragraph(&y, p + i))
-        {
-            edit->outcome = LITRYN_PARAGRAPH_EDIT_CONTENT;
-            return LITRYN_OK;
-        }
+        plain_range &= plain_paragraph(&y, p + i);
+    }
+    if (!plain_range && !edit->ask_alone)
+    {
+        edit->outcome = LITRYN_PARAGRAPH_EDIT_CONTENT;
+        return LITRYN_OK;
     }
     if (m == 1 && n == 1)
     {
@@ -255,10 +339,16 @@ litryn_result litryn_native_edit_records(litryn_allocator a, const litryn_native
     }
     const bool moved = edit->uniform || moved_least == UINT64_MAX || still_greatest < moved_least;
     edit->alone = moved && m == 1 && n == 1;
+    if (edit->alone)
+    {
+        TRY(litryn_allocate(a, sizeof(size_t), _Alignof(size_t), (void **)&edit->held));
+        edit->held[0] = p;
+        edit->held_count = 1;
+    }
     edit->source_from = edit->uniform ? 0 : moved_least;
-    edit->outcome = !moved  ? LITRYN_PARAGRAPH_EDIT_RECORDS
-                    : plain ? LITRYN_PARAGRAPH_EDIT_TAKEN
-                            : LITRYN_PARAGRAPH_EDIT_CONTENT;
+    edit->outcome = !moved                 ? LITRYN_PARAGRAPH_EDIT_RECORDS
+                    : plain && plain_range ? LITRYN_PARAGRAPH_EDIT_TAKEN
+                                           : LITRYN_PARAGRAPH_EDIT_CONTENT;
     return LITRYN_OK;
 }
 

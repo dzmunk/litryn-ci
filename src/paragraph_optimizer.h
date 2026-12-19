@@ -699,13 +699,15 @@ typedef struct litryn_paragraph_optimizer_request
      * (litryn_paragraph_splice). */
     bool local_edit;
     size_t local_paragraph, local_count, local_was;
-    /* With reuse and a flow, optional: says in the report (`held`) whether the lines of input
-     * paragraph `hold_paragraph` stand as the store's last generation set them wherever it is
-     * placed: every other paragraph has that generation's plan inputs, the breaks of this one are
-     * its measure's alone, that measure is `hold_measure`, and it has as many lines, each as high
-     * above and below its baseline. Placement reads nothing else of a paragraph. */
+    /* With reuse and a flow, optional: says in the report (`held`) whether the lines of the input
+     * paragraphs `hold_paragraphs` (ascending, `hold_count` of them) stand as the store's last
+     * generation set them wherever they are placed: every other paragraph has that generation's
+     * plan inputs, the breaks of each of these are its measure's alone, that measure is
+     * `hold_measure`, and it has as many lines, each as high above and below its baseline.
+     * Placement reads nothing else of a paragraph. */
     bool hold;
-    size_t hold_paragraph;
+    const size_t *hold_paragraphs;
+    size_t hold_count;
     litryn_layout_unit hold_measure;
     /* With reuse, optional: the report of the shaping `linebreak` follows. When it was patched
      * from the shaping the store's last generation followed, the paragraphs it kept take their

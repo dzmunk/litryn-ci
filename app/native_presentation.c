@@ -484,13 +484,12 @@ typedef litryn_native_paragraph_edit paragraph_edit;
 /* Paragraph i's placement: its composition's inputs and floor, and the first authored bytes it
  * holds. */
 static litryn_native_placement placement_of(const litryn_text_itemization_view *items, size_t i,
-                                            const litryn_vector *composed,
-                                            const litryn_vector *keeps, const litryn_vector *breaks)
+                                            const litryn_native_presentation *p)
 {
     litryn_native_placement placement = {
-        .composed = ((const litryn_text_layout_placement *)composed->data)[i],
-        .keep = ((const litryn_publishing_flow_keep *)keeps->data)[i],
-        .transition = ((const unsigned char *)breaks->data)[i],
+        .composed = ((const litryn_text_layout_placement *)p->placed_composed.data)[i],
+        .keep = ((const litryn_publishing_flow_keep *)p->placed_keeps.data)[i],
+        .transition = ((const unsigned char *)p->placed_breaks.data)[i],
         .generated = true};
     const litryn_text_paragraph *q = &items->paragraphs[i];
     if (q->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY && q->marker_origin.length)
@@ -526,106 +525,64 @@ static litryn_native_placement placement_of(const litryn_text_itemization_view *
 
 /* The paragraphs a capture's view made again of the last one's: the last view's [first, first +
  * was) became [first, first + count), every later one moved by their difference. */
-typedef struct paragraph_range
+litryn_result litryn_native_placements_get(const litryn_native_presentation *p,
+                                           litryn_native_placements *out)
 {
-    size_t first, count, was;
-} paragraph_range;
-
-/* The paragraphs of `paragraphs` a view made again of the last view's, as `taken` states them
- * (litryn_evaluated_taken_from): its range, widened to every other chunk it made again. False when
- * it made none of the last view's paragraphs again, which leaves no place to derive from. */
-static bool taken_range(const litryn_evaluated_taken *taken, size_t paragraphs,
-                        paragraph_range *out)
-{
-    size_t first = taken->first;
-    size_t end = taken->first + taken->count;
-    bool any = taken->count || taken->was_count; /* Else no paragraph moved: the range is none. */
-    for (size_t k = 0; k < taken->made_count && taken->made[k] < paragraphs; ++k)
-    {
-        const size_t i = taken->made[k];
-        first = any && first < i ? first : i;
-        end = any && end > i + 1 ? end : i + 1;
-        any = true;
-    }
-    const size_t was = end - first - taken->count + taken->was_count;
-    *out = (paragraph_range){first, end - first, was};
-    return was != 0;
-}
-
-/* Every paragraph's placement. With `was`, the last capture, the paragraphs `edit` its view made
- * again and `map` the realization's edit: every other paragraph's authored bytes are the last
- * capture's, moved through the map, and only the range's own are read. */
-static litryn_result collect_placements(litryn_allocator a, litryn_native_presentation *p,
-                                        const litryn_vector *composed, const litryn_vector *keeps,
-                                        const litryn_vector *breaks,
-                                        const litryn_document_result *document,
-                                        const litryn_native_presentation *was,
-                                        const paragraph_range *edit, const litryn_edit_map *map)
-{
-    litryn_text_itemization_view items;
-    TRY_PLACEMENT(litryn_text_itemization_get(
-        litryn_content_realization_items(litryn_document_realization(document)), &items));
-    TRY_PLACEMENT(litryn_vector_init(&p->placements, a, sizeof(litryn_native_placement),
-                                     _Alignof(litryn_native_placement)));
-    if (!composed->length || composed->length != keeps->length ||
-        composed->length != breaks->length)
+    *out = (litryn_native_placements){.presentation = p};
+    const litryn_evaluated_view *view = p->frame ? litryn_render_frame_semantics(p->frame) : NULL;
+    const size_t n = p->placed_composed.length;
+    if (!view || !n || n != p->placed_keeps.length || n != p->placed_breaks.length)
     {
         return LITRYN_OK;
     }
-    const size_t n = composed->length;
-    TRY_PLACEMENT(litryn_vector_reserve_exact(&p->placements, n));
-    const bool local = was && edit->first + edit->count <= n &&
-                       was->placements.length + edit->count == n + edit->was;
-    const size_t first = local ? edit->first : n;
-    const size_t end = local ? edit->first + edit->count : n;
-    const litryn_native_placement *last = local ? was->placements.data : NULL;
-    /* Reserved: the appends cannot fail. */
-    if (local)
+    litryn_evaluated_snapshot snapshot;
+    TRY_PLACEMENT(litryn_evaluated_get(view, &snapshot));
+    if (snapshot.paragraph_count != n)
     {
-        (void)litryn_vector_append(&p->placements, last, first);
+        return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    for (size_t i = local ? first : 0; i < end; ++i)
-    {
-        const litryn_native_placement placement = placement_of(&items, i, composed, keeps, breaks);
-        (void)litryn_vector_append(&p->placements, &placement, 1);
-    }
-    if (local)
-    {
-        (void)litryn_vector_append(&p->placements, last + first + edit->was, n - end);
-    }
-    litryn_native_placement *placed = p->placements.data;
-    for (size_t i = first ? 0 : end; local && i < n; i = i + 1 == first ? end : i + 1)
-    {
-        litryn_native_placement *x = &placed[i];
-        x->composed = ((const litryn_text_layout_placement *)composed->data)[i];
-        x->keep = ((const litryn_publishing_flow_keep *)keeps->data)[i];
-        x->transition = ((const unsigned char *)breaks->data)[i];
-        size_t now = x->source;
-        const litryn_edit_side side =
-            x->generated ? LITRYN_EDIT_BEFORE
-                         : litryn_edit_map_side(map, LITRYN_EDIT_SOURCE, x->source, &now);
-        x->source = now;
-        if (side != LITRYN_EDIT_BEFORE && side != LITRYN_EDIT_AFTER)
-        {
-            *x = placement_of(&items, i, composed, keeps, breaks);
-        }
-    }
-    /* A list item's break, which its marker took to stand with it, is the item's to explain. */
-    for (size_t i = 0; i < p->placements.length; ++i)
-    {
-        size_t item = i;
-        while (item < items.paragraph_count && items.paragraphs[item].list_marker)
-        {
-            ++item;
-        }
-        if (item != i && item < p->placements.length && placed[i].transition &&
-            !placed[item].transition)
-        {
-            placed[item].transition = placed[i].transition;
-            placed[i].transition = 0;
-        }
-    }
+    out->items = snapshot.records;
+    out->items.paragraphs = snapshot.paragraphs;
+    out->items.paragraph_count = snapshot.paragraph_count;
+    out->count = n;
     return LITRYN_OK;
+}
+
+/* The first list marker of those standing just before paragraph `item` whose break is not none:
+ * the one whose break the item takes when it has none. SIZE_MAX: none. */
+static size_t marker_break(const litryn_native_placements *r, size_t item)
+{
+    const unsigned char *breaks = r->presentation->placed_breaks.data;
+    size_t first = SIZE_MAX;
+    for (size_t j = item; j-- > 0 && r->items.paragraphs[j].list_marker;)
+    {
+        first = breaks[j] ? j : first;
+    }
+    return first;
+}
+
+litryn_native_placement litryn_native_placement_at(const litryn_native_placements *r, size_t i)
+{
+    litryn_native_placement x = placement_of(&r->items, i, r->presentation);
+    const litryn_text_paragraph *q = r->items.paragraphs;
+    const unsigned char *breaks = r->presentation->placed_breaks.data;
+    /* A list item's break, which its marker took to stand with it, is the item's to explain. */
+    if (!q[i].list_marker)
+    {
+        const size_t marker = x.transition ? SIZE_MAX : marker_break(r, i);
+        x.transition = marker != SIZE_MAX ? breaks[marker] : x.transition;
+        return x;
+    }
+    size_t item = i;
+    while (item < r->count && q[item].list_marker)
+    {
+        ++item;
+    }
+    if (item < r->count && x.transition && !breaks[item] && marker_break(r, item) == i)
+    {
+        x.transition = 0;
+    }
+    return x;
 }
 
 /* A paragraph length as layout units (LANGUAGE §6): an em part resolves against the font size
@@ -2773,7 +2730,9 @@ void litryn_native_presentation_destroy(litryn_native_presentation *p)
     litryn_vector_destroy(&p->html);
     litryn_vector_destroy(&p->stand_ins);
     litryn_vector_destroy(&p->figures);
-    litryn_vector_destroy(&p->placements);
+    litryn_vector_destroy(&p->placed_composed);
+    litryn_vector_destroy(&p->placed_keeps);
+    litryn_vector_destroy(&p->placed_breaks);
     litryn_vector_destroy(&p->links);
     litryn_vector_destroy(&p->formulas);
     litryn_vector_destroy(&p->spans);
@@ -2782,9 +2741,10 @@ void litryn_native_presentation_destroy(litryn_native_presentation *p)
     litryn_vector_destroy(&p->headings);
     litryn_vector_destroy(&p->placed_tables);
     litryn_vector_destroy(&p->placed_figures);
+    litryn_vector_destroy(&p->placed_pages);
+    litryn_vector_destroy(&p->placed_items);
     litryn_vector_destroy(&p->semantic_bytes);
     litryn_vector_destroy(&p->tags);
-    litryn_vector_destroy(&p->line_tags);
     litryn_vector_destroy(&p->paragraph_tags);
     litryn_vector_destroy(&p->semantic_notes);
     litryn_vector_destroy(&p->paragraph_labels);
@@ -4039,31 +3999,59 @@ static litryn_result paragraph_inputs(const inputs_context *c, layout_inputs *in
 }
 
 /* Every paragraph's layout inputs (paragraph_inputs). With `was`, the story's last inputs, of a
- * view whose story's settings are the capture's, and the paragraphs `edit` the capture's view made
- * again: a paragraph whose reads (paragraph_reach) miss them and whose carried space is the one it
- * had keeps its inputs, moved past them; only the others are made. Under `verify` every
- * paragraph's are made too, and must be the same. */
+ * view whose story's settings are the capture's, and the runs of paragraphs the capture's view made
+ * again (`runs`, ascending and apart, each replacing at least one): a paragraph whose reads
+ * (paragraph_reach) miss them and whose carried space is the one it had keeps its inputs, moved
+ * past them; only the others are made. Under `verify` every paragraph's are made too, and must be
+ * the same. */
 static litryn_result collect_inputs(const inputs_context *c, const layout_inputs *was,
-                                    const paragraph_range *edit, bool verify, layout_inputs *in,
-                                    litryn_stage_count *counted)
+                                    const litryn_evaluated_run *runs, size_t run_count, bool verify,
+                                    layout_inputs *in, litryn_stage_count *counted)
 {
     const litryn_text_itemization_view *iv = c->iv;
     const size_t count = in->count;
-    size_t lo = 0;
-    size_t hi = count;
-    const size_t p = was ? edit->first : 0;
-    const size_t n = was ? edit->count : 0;
-    const size_t m = was ? edit->was : 0;
-    if (was && (was->count + n != count + m || p + n > count || !m || p + m > was->count))
+    if (!was)
+    {
+        litryn_layout_unit above = -1;
+        for (size_t i = 0; i < count; ++i)
+        {
+            TRY(paragraph_inputs(c, in, i, &above));
+            count_flags(in, in->flags[i], false);
+        }
+        counted->made += count;
+        return LITRYN_OK;
+    }
+    size_t grown = was->count; /* Modular: exact. */
+    for (size_t r = 0; r < run_count; ++r)
+    {
+        const litryn_evaluated_run *x = &runs[r];
+        if (!x->was_count || x->first + x->count > count ||
+            x->was_first + x->was_count > was->count ||
+            (r && x->first <= runs[r - 1].first + runs[r - 1].count))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        grown += x->count - x->was_count;
+    }
+    if (!run_count || grown != count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if (was)
+    memcpy(in->counted, was->counted, sizeof(in->counted));
+    size_t done = 0;  /* The paragraphs set so far. */
+    size_t shift = 0; /* Their growth: a kept paragraph's index less its last one, modular. */
+    size_t first = 0;
+    size_t last = 0;
+    for (size_t r = 0; r < run_count;)
     {
-        size_t first = 0;
-        size_t last = 0;
-        lo = p;
-        for (; lo > 0; --lo)
+        /* The window: the run, the paragraphs reading it, and any run they reach. */
+        const size_t p = runs[r].first;
+        size_t end = p + runs[r].count;
+        size_t after = shift + runs[r].count - runs[r].was_count;
+        size_t in_runs = runs[r].count;
+        ++r;
+        size_t lo = p;
+        for (; lo > done; --lo)
         {
             paragraph_reach(iv, lo - 1, &first, &last);
             if (last < p)
@@ -4071,48 +4059,65 @@ static litryn_result collect_inputs(const inputs_context *c, const layout_inputs
                 break;
             }
         }
-        hi = p + n;
-        for (; hi < count; ++hi)
+        size_t hi = end;
+        for (;;)
         {
-            paragraph_reach(iv, hi, &first, &last);
-            if (first >= p + n)
+            for (; hi < count; ++hi)
+            {
+                paragraph_reach(iv, hi, &first, &last);
+                if (first >= end)
+                {
+                    break;
+                }
+            }
+            if (r == run_count || runs[r].first > hi)
             {
                 break;
             }
+            end = runs[r].first + runs[r].count;
+            after += runs[r].count - runs[r].was_count;
+            in_runs += runs[r].count;
+            hi = hi > end ? hi : end;
+            ++r;
         }
-        layout_inputs_copy(in, 0, was, 0, lo);
-        layout_inputs_copy(in, hi, was, hi - n + m, count - hi);
-        memcpy(in->counted, was->counted, sizeof(in->counted));
-        counted->copied += lo + (count - hi);
-        counted->walked += (p - lo) + (hi - p - n);
-        for (size_t i = lo; i < hi - n + m; ++i)
+        layout_inputs_copy(in, done, was, done - shift, lo - done);
+        counted->copied += lo - done;
+        counted->walked += hi - lo - in_runs;
+        for (size_t i = lo - shift; i < hi - after; ++i)
         {
             count_flags(in, was->flags[i], true);
         }
+        litryn_layout_unit above =
+            lo ? (lo > done ? was->above[lo - shift - 1] : in->above[lo - 1]) : -1;
+        for (size_t i = lo; i < hi; ++i)
+        {
+            TRY(paragraph_inputs(c, in, i, &above));
+            count_flags(in, in->flags[i], false);
+        }
+        counted->made += hi - lo;
+        /* Past it, a paragraph whose carried space is not the one its last inputs had, up to the
+         * next run's window. */
+        for (; hi < count && (r == run_count || hi < runs[r].first) &&
+               above != was->above[hi - after - 1];
+             ++hi)
+        {
+            count_flags(in, was->flags[hi - after], true);
+            TRY(paragraph_inputs(c, in, hi, &above));
+            count_flags(in, in->flags[hi], false);
+            ++counted->made;
+        }
+        done = hi;
+        shift = after;
     }
-    litryn_layout_unit above = lo ? was->above[lo - 1] : -1;
-    for (size_t i = lo; i < hi; ++i)
-    {
-        TRY(paragraph_inputs(c, in, i, &above));
-        count_flags(in, in->flags[i], false);
-    }
-    counted->made += hi - lo;
-    /* Past them, a paragraph whose carried space is not the one its last inputs had. */
-    for (; was && hi < count && above != was->above[hi - n + m - 1]; ++hi)
-    {
-        count_flags(in, was->flags[hi - n + m], true);
-        TRY(paragraph_inputs(c, in, hi, &above));
-        count_flags(in, in->flags[hi], false);
-        ++counted->made;
-        --counted->copied;
-    }
-    if (!was || !verify)
+    layout_inputs_copy(in, done, was, done - shift, count - done);
+    counted->copied += count - done;
+    if (!verify)
     {
         return LITRYN_OK;
     }
     layout_inputs *whole = NULL;
     TRY(layout_inputs_make(in->allocator, in->story, count, &whole));
-    litryn_result s = collect_inputs(c, NULL, edit, false, whole, &(litryn_stage_count){0});
+    litryn_result s = collect_inputs(c, NULL, NULL, 0, false, whole, &(litryn_stage_count){0});
     const bool same = s == LITRYN_OK && layout_inputs_equal(in, whole);
     layout_inputs_drop(whole);
     return s == LITRYN_OK && !same ? LITRYN_ERROR_INVALID_ARGUMENT : s;
@@ -4237,6 +4242,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     litryn_vector frame_firsts = {0};
     litryn_vector frame_keeps = {0};
     litryn_vector frame_placements = {0};
+    litryn_vector edit_runs = {0};  /* litryn_evaluated_paragraph_runs. */
     litryn_vector stood = {0};      /* litryn_text_layout_stand_in: paragraphs set without lanes. */
     litryn_vector frame_kept = {0}; /* Per paragraph: the box's top inset a region's top keeps. */
     litryn_line_geometry_strut story_strut = {0};
@@ -4286,23 +4292,36 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
      * realization was driven from it: every byte changed stands in the story's text
      * (litryn_document_driven_from), so the story's settings are the last ones. */
     litryn_evaluated_taken view_kept = {0};
-    paragraph_range range = {0};
-    const bool ranged = s == LITRYN_OK && last_view && recent &&
-                        litryn_evaluated_taken_from(semantics.view, last_view, &view_kept) &&
-                        taken_range(&view_kept, view.paragraph_count, &range) &&
-                        litryn_document_driven_from(document, last_view);
+    bool ranged = false;
+    if (s == LITRYN_OK && last_view && recent &&
+        litryn_evaluated_taken_from(semantics.view, last_view, &view_kept) &&
+        litryn_document_driven_from(document, last_view))
+    {
+        s = litryn_vector_init(&edit_runs, a, sizeof(litryn_evaluated_run),
+                               _Alignof(litryn_evaluated_run));
+        s = s == LITRYN_OK ? litryn_evaluated_paragraph_runs(&view_kept, view.paragraph_count,
+                                                             &edit_runs, &ranged)
+                           : s;
+    }
+    const litryn_evaluated_run *runs = edit_runs.data;
+    const size_t run_count = ranged ? edit_runs.length : 0;
     /* The paragraph proof: against the last capture, whose display the new one is matched to. */
-    paragraph_edit edit = {.ask_alone = policy->hold_lines};
+    paragraph_edit edit = {
+        .ask_alone = policy->hold_lines,
+        .reads_kept = litryn_content_realization_reads_kept(litryn_document_realization(document))};
     if (s == LITRYN_OK && capture && syntax && authored && policy->publishing && recent &&
         recent->frame && !policy->paragraph_edits_full)
     {
-        s = litryn_native_edit_records(a, recent, semantics.view, policy->verify_pages, &edit);
+        s = litryn_native_edit_records(a, recent, semantics.view, policy->verify_pages, &edit,
+                                       &stages.stage[LITRYN_STAGE_SEMANTICS]);
     }
     if (s == LITRYN_OK && policy->hold_lines)
     {
         bool target = false;
-        s = edit.alone ? litryn_native_labelled(policy->previous, edit.paragraph, &target)
-                       : LITRYN_OK;
+        for (size_t i = 0; s == LITRYN_OK && edit.alone && !target && i < edit.held_count; ++i)
+        {
+            s = litryn_native_labelled(policy->previous, edit.held[i], &target);
+        }
         if (s == LITRYN_OK && (!edit.alone || target))
         {
             layout->placement_stopped = true;
@@ -4458,19 +4477,25 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                                         .report = report};
         /* The last capture's, with the paragraphs the view made again (ranged): the story's
          * settings are the last ones. */
-        const layout_inputs *was =
-            ranged && recent->inputs && recent->inputs->story == policy->story &&
-                    range.first + range.count <= iv.paragraph_count &&
-                    recent->inputs->count + range.count == iv.paragraph_count + range.was
-                ? recent->inputs
-                : NULL;
+        size_t grown = recent && recent->inputs ? recent->inputs->count : 0; /* Modular. */
+        bool fits = run_count &&
+                    runs[run_count - 1].first + runs[run_count - 1].count <= iv.paragraph_count;
+        for (size_t r = 0; r < run_count; ++r)
+        {
+            grown += runs[r].count - runs[r].was_count;
+        }
+        const layout_inputs *was = ranged && recent->inputs &&
+                                           recent->inputs->story == policy->story && fits &&
+                                           grown == iv.paragraph_count
+                                       ? recent->inputs
+                                       : NULL;
         if (s == LITRYN_OK)
         {
             s = layout_inputs_make(a, policy->story, iv.paragraph_count, &p.inputs);
         }
         if (s == LITRYN_OK)
         {
-            s = collect_inputs(&context, was, &range, policy->verify_pages, p.inputs,
+            s = collect_inputs(&context, was, runs, run_count, policy->verify_pages, p.inputs,
                                &stages.stage[LITRYN_STAGE_LAYOUT_INPUTS]);
         }
         const layout_inputs *in = p.inputs;
@@ -4723,7 +4748,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         request.local_count = edit.count;
         request.local_was = edit.was_count;
         request.hold = policy->hold_lines;
-        request.hold_paragraph = edit.paragraph;
+        request.hold_paragraphs = edit.held;
+        request.hold_count = edit.held_count;
         request.hold_measure = policy->hold_measure;
 #endif
         request.exact_pages = serialize ? 0 : policy->exact_pages;
@@ -5036,29 +5062,47 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         s = s == LITRYN_OK ? exact_repeats(&p) : s;
         /* The semantic lists, made from the last capture's where they can be. */
         bool listed = false;
-        s = s == LITRYN_OK ? litryn_native_semantics_collect(a, &p, document, source, authored,
-                                                             policy, recent, &listed)
-                           : s;
+        s = s == LITRYN_OK
+                ? litryn_native_semantics_collect(a, &p, document, source, authored, policy, recent,
+                                                  &listed, &stages.stage[LITRYN_STAGE_SEMANTICS])
+                : s;
         p.taken |= listed ? 1u << LITRYN_PARAGRAPH_STAGE_SEMANTICS : 0u;
-        if (s == LITRYN_OK && listed && policy->verify_pages)
+        if (s == LITRYN_OK && p.semantic_chunks && policy->verify_pages)
         {
-            /* The independent check: the lists made from nothing equal the ones taken. It holds
-             * its presentation on the heap, outside this frame's budget (VALIDATION "Stack"). */
+            /* The independent checks: the lists made from nothing equal the ones taken, chunk for
+             * chunk, and the chunks' relative records, read whole, equal the lists read whole
+             * unsealed. Each holds its presentation on the heap, outside this frame's budget
+             * (VALIDATION "Stack"). */
             void *held = NULL;
             s = litryn_allocate(a, sizeof(litryn_native_presentation),
                                 _Alignof(litryn_native_presentation), &held);
-            if (s == LITRYN_OK)
+            litryn_native_presentation *cold = held;
+            for (unsigned pass = listed ? 0 : 1; s == LITRYN_OK && pass < 2; ++pass)
             {
-                litryn_native_presentation *cold = held;
                 /* Its figures are read, never made: the boxes its tags take. */
                 *cold = (litryn_native_presentation){.frame = p.frame, .figures = p.figures};
                 litryn_held_text_init(&cold->names, a);
-                bool whole = false;
-                s = litryn_native_semantics_collect(a, cold, document, source, authored, policy,
-                                                    NULL, &whole);
-                if (s == LITRYN_OK && !litryn_native_semantics_equal(&p, cold))
+                litryn_native_semantic_lists made = {0};
+                litryn_native_semantic_lists flat = {0};
+                if (!pass)
                 {
-                    s = LITRYN_ERROR_INVALID_ARGUMENT;
+                    bool whole = false;
+                    s = litryn_native_semantics_collect(a, cold, document, source, authored, policy,
+                                                        NULL, &whole, &(litryn_stage_count){0});
+                    s = s == LITRYN_OK && !litryn_native_semantics_equal(&p, cold)
+                            ? LITRYN_ERROR_INVALID_ARGUMENT
+                            : s;
+                }
+                else
+                {
+                    s = litryn_native_semantics_flat(a, cold, document, source, authored, policy,
+                                                     &flat);
+                    s = s == LITRYN_OK ? litryn_native_semantics_lists(a, &p, &made) : s;
+                    s = s == LITRYN_OK && !litryn_native_semantic_lists_equal(&made, &flat)
+                            ? LITRYN_ERROR_INVALID_ARGUMENT
+                            : s;
+                    litryn_native_semantic_lists_destroy(&made);
+                    litryn_native_semantic_lists_destroy(&flat);
                 }
 #define DROP(name) litryn_vector_destroy(&cold->name)
                 LITRYN_NATIVE_SEMANTIC_VECTORS(DROP);
@@ -5068,51 +5112,18 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
 #undef DROP
                 litryn_driver_sequence_drop(cold->semantic_chunks);
                 litryn_held_text_destroy(&cold->names);
+            }
+            if (held)
+            {
                 litryn_deallocate(a, held, sizeof(litryn_native_presentation),
                                   _Alignof(litryn_native_presentation));
             }
         }
-        /* The source as the realization's edit moved it, made from the last view's. */
-        litryn_edit_map moved_source = {0};
-        const size_t *driven = NULL;
-        size_t driven_count = 0;
-        const bool placed_from =
-            ranged && litryn_content_realization_driven(litryn_document_realization(document),
-                                                        &driven, &driven_count, &moved_source);
-        s = s == LITRYN_OK
-                ? collect_placements(a, &p, &frame_placements, &frame_keeps, &frame_breaks,
-                                     document, placed_from ? recent : NULL, &range, &moved_source)
-                : s;
-        if (s == LITRYN_OK && placed_from && policy->verify_pages)
-        {
-            void *held = NULL;
-            s = litryn_allocate(a, sizeof(litryn_native_presentation),
-                                _Alignof(litryn_native_presentation), &held);
-            litryn_native_presentation *cold = held;
-            if (s == LITRYN_OK)
-            {
-                *cold = (litryn_native_presentation){0};
-                s = collect_placements(a, cold, &frame_placements, &frame_keeps, &frame_breaks,
-                                       document, NULL, &range, NULL);
-            }
-            const litryn_native_placement *x = p.placements.data;
-            const litryn_native_placement *y = cold ? cold->placements.data : NULL;
-            for (size_t i = 0; s == LITRYN_OK && i < p.placements.length; ++i)
-            {
-                if (p.placements.length != cold->placements.length ||
-                    x[i].generated != y[i].generated || x[i].source != y[i].source ||
-                    x[i].length != y[i].length || x[i].transition != y[i].transition)
-                {
-                    s = LITRYN_ERROR_INVALID_ARGUMENT;
-                }
-            }
-            if (cold)
-            {
-                litryn_vector_destroy(&cold->placements);
-                litryn_deallocate(a, held, sizeof(litryn_native_presentation),
-                                  _Alignof(litryn_native_presentation));
-            }
-        }
+        /* Explained from the layout's own records (litryn_native_placements_get). */
+        p.placed_composed = frame_placements;
+        p.placed_keeps = frame_keeps;
+        p.placed_breaks = frame_breaks;
+        frame_placements = frame_keeps = frame_breaks = (litryn_vector){0};
     }
     p.layout = *layout;
     if (!capture)
@@ -5155,7 +5166,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
              * paragraph. */
             litryn_evaluated_snapshot was_view;
             litryn_visual_local moved = {0};
-            litryn_edit_map edit_map = {0};
+            litryn_evaluated_run edit_run; /* The records' proof's one range. */
+            const litryn_edit_map *edit_map = NULL;
             const litryn_evaluated_view *was_semantics =
                 recent && recent->frame ? litryn_render_frame_semantics(recent->frame) : NULL;
             litryn_evaluated_taken view_made = {0};
@@ -5167,21 +5179,25 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             const bool taking = view_taken || (viewed && records_local);
             if (taking)
             {
-                moved = (litryn_visual_local){
-                    .previous = &recent->edits,
-                    .view = &was_view,
-                    .paragraph = view_taken ? view_made.first : edit.paragraph,
-                    .count = view_taken ? view_made.count : edit.count,
-                    .was_count = view_taken ? view_made.was_count : edit.was_count,
-                    .made = view_made.made,
-                    .made_count = view_made.made_count};
+                edit_run = (litryn_evaluated_run){.first = edit.paragraph,
+                                                  .count = edit.count,
+                                                  .was_first = edit.paragraph,
+                                                  .was_count = edit.was_count,
+                                                  .occurrences = view.occurrence_count -
+                                                                 was_view.occurrence_count};
+                moved = (litryn_visual_local){.previous = &recent->edits,
+                                              .view = &was_view,
+                                              .runs = view_taken ? view_made.runs : &edit_run,
+                                              .run_count = view_taken ? view_made.run_count : 1,
+                                              .made = view_made.made,
+                                              .made_count = view_made.made_count};
                 /* The edit in the source: the realization's map, when the driver made it from the
                  * last one. */
                 const size_t *made = NULL;
                 size_t made_count = 0;
                 moved.map = litryn_content_realization_driven(litryn_document_realization(document),
                                                               &made, &made_count, &edit_map)
-                                ? &edit_map
+                                ? edit_map
                                 : NULL;
             }
             /* Repeated text is read-only, but for the header or footer a page shows written at
@@ -5780,9 +5796,11 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     litryn_vector_destroy(&frame_firsts);
     litryn_vector_destroy(&frame_keeps);
     litryn_vector_destroy(&frame_placements);
+    litryn_vector_destroy(&edit_runs);
     litryn_vector_destroy(&stood);
     litryn_vector_destroy(&frame_kept);
     litryn_deallocate(a, edit.chunks, edit.chunk_count * sizeof(size_t), _Alignof(size_t));
+    litryn_deallocate(a, edit.held, edit.held_count * sizeof(size_t), _Alignof(size_t));
     litryn_evaluated_destroy(semantics.view);
     litryn_text_display_destroy(layout->display);
     if (policy->work)

@@ -74,31 +74,41 @@ void litryn_live_text_splice_follow(litryn_live_session *s, const litryn_text_tr
                                     const litryn_authored_update_measurement *work, bool alone)
 {
     litryn_live_text_splice *g = &s->text_splice;
-    const bool splice = work->body_spliced && !work->full_lower_calls && t->count && alone;
+    const bool splice =
+        work->body_spliced && !work->full_lower_calls && t->count && alone && work->body_span_count;
     if (!g->valid || g->revision != t->old_revision || !splice ||
         (g->edited && g->story != work->body_story))
     {
         g->valid = false;
         return;
     }
+    /* The edit's spans as one range holding them all, numbered before it. */
+    const litryn_authored_body_span *spans = work->body_spans;
+    const size_t n = work->body_span_count;
+    const size_t body_first = spans[0].first;
+    const size_t body_count = spans[n - 1].first + spans[n - 1].count - body_first;
+    size_t body_made = body_count; /* Modular: exact. */
+    for (size_t k = 0; k < n; ++k)
+    {
+        body_made += spans[k].made - spans[k].count;
+    }
     if (!g->edited)
     {
         *g = (litryn_live_text_splice){.valid = true,
                                        .edited = true,
                                        .story = work->body_story,
-                                       .first = work->body_first,
-                                       .was = work->body_count,
-                                       .count = work->body_made};
+                                       .first = body_first,
+                                       .was = body_count,
+                                       .count = body_made};
     }
     else
     {
         /* One range holding both: the items before it kept, those after it moved. */
-        const size_t first = g->first < work->body_first ? g->first : work->body_first;
-        const size_t end = g->first + g->count > work->body_first + work->body_count
-                               ? g->first + g->count
-                               : work->body_first + work->body_count;
+        const size_t first = g->first < body_first ? g->first : body_first;
+        const size_t end = g->first + g->count > body_first + body_count ? g->first + g->count
+                                                                         : body_first + body_count;
         g->was = end - first - g->count + g->was;
-        g->count = end - first - work->body_count + work->body_made;
+        g->count = end - first - body_count + body_made;
         g->first = first;
     }
     g->revision = t->new_revision;

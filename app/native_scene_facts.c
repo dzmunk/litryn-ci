@@ -602,8 +602,9 @@ litryn_result litryn_native_scene_explain(const litryn_native_scene *s, const li
     for (size_t story = 0; story < s->children.length; ++story)
     {
         const child *c = &children[story];
-        const litryn_native_placement *placements = c->owner->placements.data;
-        const size_t count = c->owner->placements.length;
+        litryn_native_placements placed;
+        TRY(litryn_native_placements_get(c->owner, &placed));
+        const size_t count = placed.count;
         const litryn_text_display_view *d = &c->display;
         size_t last_paragraph = SIZE_MAX;
         size_t last_frame = SIZE_MAX;
@@ -613,7 +614,8 @@ litryn_result litryn_native_scene_explain(const litryn_native_scene *s, const li
             const size_t paragraph = litryn_text_display_line_paragraph(d, line);
             const size_t frame = litryn_text_display_line_frame(d, line);
             REQUIRE(paragraph < count && frame < model.frame_count);
-            const litryn_native_placement *p = &placements[paragraph];
+            const litryn_native_placement at = litryn_native_placement_at(&placed, paragraph);
+            const litryn_native_placement *p = &at;
             const bool first = paragraph != last_paragraph;
             litryn_native_explanation e = {.story = story,
                                            .paragraph = paragraph,
@@ -624,8 +626,11 @@ litryn_result litryn_native_scene_explain(const litryn_native_scene *s, const li
             bool add = false;
             if (first && p->composed.reason && p->composed.floor)
             {
-                const litryn_native_placement *cause =
-                    p->composed.cause < count ? &placements[p->composed.cause] : p;
+                const litryn_native_placement caused =
+                    p->composed.cause < count
+                        ? litryn_native_placement_at(&placed, p->composed.cause)
+                        : at;
+                const litryn_native_placement *cause = &caused;
                 e.kind = LITRYN_NATIVE_EXPLAIN_KEEP;
                 e.reason = p->composed.reason;
                 e.cause_source = cause->source;
@@ -678,8 +683,10 @@ litryn_result litryn_native_scene_explain(const litryn_native_scene *s, const li
                 .paragraph = paragraph,
                 .line = SIZE_MAX,
                 .page = SIZE_MAX,
-                .source = count ? placements[paragraph].source : whole.start,
-                .length = count ? placements[paragraph].length : whole.length};
+                .source =
+                    count ? litryn_native_placement_at(&placed, paragraph).source : whole.start,
+                .length =
+                    count ? litryn_native_placement_at(&placed, paragraph).length : whole.length};
             TRY(litryn_vector_append(out, &e, 1));
         }
     }

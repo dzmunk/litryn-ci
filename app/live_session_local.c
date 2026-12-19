@@ -79,23 +79,29 @@ static litryn_result original_nodes(litryn_live_session *s, const litryn_authore
 litryn_result litryn_live_change_nodes(litryn_live_session *s, const litryn_authored_result *was,
                                        const litryn_authored_update_measurement *work)
 {
-    return original_nodes(s, was, work->body_story, work->body_first, work->body_count);
+    litryn_result r = LITRYN_OK;
+    for (size_t k = 0; r == LITRYN_OK && k < work->body_span_count; ++k)
+    {
+        r = original_nodes(s, was, work->body_story, work->body_spans[k].first,
+                           work->body_spans[k].count);
+    }
+    return r;
 }
 
 /* Splice `e`, its items and bytes numbered as they stand now (e.first, e.start) and as many as it
  * replaced (e.was, e.end - e.start), composed into a change's splices, which are in the numbering
  * of its `since`, in order and apart: every splice it meets or touches is joined with it into one,
- * replacing every item and byte from the first's to the last's end. *held false when the change
- * would hold more than LITRYN_CONTENT_SPLICES. */
+ * replacing every item and byte from the first's to the last's end, searched from `cursor`
+ * (litryn_live_compose_cursor). */
 litryn_result litryn_live_change_compose(litryn_vector *splices, litryn_content_splice e,
-                                         bool *held)
+                                         litryn_live_compose_cursor *cursor)
 {
     litryn_content_splice *x = splices->data;
     const size_t n = splices->length;
     /* The growth of items and bytes of the splices before the one at hand (modular: exact). */
-    size_t items = 0;
-    size_t bytes = 0;
-    size_t a = 0;
+    size_t items = cursor->items;
+    size_t bytes = cursor->bytes;
+    size_t a = cursor->index;
     while (a < n && x[a].first + items + x[a].made < e.first &&
            x[a].start + bytes + x[a].length < e.start)
     {
@@ -141,11 +147,7 @@ litryn_result litryn_live_change_compose(litryn_vector *splices, litryn_content_
                                           .length =
                                               byte_high - byte_low - (e.end - e.start) + e.length,
                                           .paired = paired};
-    *held = n - (b - a) < LITRYN_CONTENT_SPLICES;
-    if (!*held)
-    {
-        return LITRYN_OK;
-    }
+    *cursor = (litryn_live_compose_cursor){a, items, bytes};
     if (b == a)
     {
         /* Room for one more, then the later ones moved up by one. */

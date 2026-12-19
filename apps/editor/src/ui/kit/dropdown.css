@@ -47,9 +47,7 @@
     width: var(--icon-xs);
     height: var(--icon-xs);
 }
+/* Over the page against the trigger: its place and height are set as it opens (placeMenu). */
 .kit-dropdown__menu {
-    top: calc(100% + var(--s-1));
-    left: 0;
-    max-height: 60vh;
     overflow: auto;
 }

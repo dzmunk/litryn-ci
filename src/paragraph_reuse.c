@@ -772,23 +772,11 @@ static bool litryn_optimizer_position_free(const litryn_optimizer_builder *b, si
            !(pi < f->first_line_count && f->first_line_ends[pi] != SIZE_MAX);
 }
 
-bool litryn_optimizer_lines_held(const litryn_optimizer_builder *b)
+/* Whether paragraph `p`'s lines in the plan made are as many and as high as the last generation's,
+ * and position-free. */
+static bool plan_lines_held(const litryn_paragraph_reuse *was, const litryn_paragraph_reuse *made,
+                            size_t p)
 {
-    const litryn_paragraph_reuse *was = b->request->reuse;
-    const litryn_paragraph_reuse *made = b->reuse_staging;
-    const size_t p = b->request->hold_paragraph;
-    const size_t now = b->breaks.paragraph_count;
-    /* Every paragraph but this one kept its signature, or this one too (its bytes changed and its
-     * plan inputs did not). */
-    const litryn_edit_range *run = b->reuse_changes;
-    if (!was || !made || !b->reuse_keep || p >= now || b->reuse_was != now ||
-        was->entries.length != now || made->entries.length != now ||
-        !(b->reuse_change_count == 0 || (b->reuse_change_count == 1 && run->start == p &&
-                                         run->end == p + 1 && run->length == 1)) ||
-        !b->uniform_flow || b->request->flow->regions[0].measure != b->request->hold_measure)
-    {
-        return false;
-    }
     const reuse_plan *x = plan_at(was, p);
     const reuse_plan *y = plan_at(made, p);
     /* Only a position-free plan keys its placement apart. */
@@ -803,6 +791,52 @@ bool litryn_optimizer_lines_held(const litryn_optimizer_builder *b)
                                          *n = &plan_line(y, i)->value.flow;
         if (m->above != n->above || m->below != n->below || m->ascent != n->ascent ||
             m->lane != n->lane)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool litryn_optimizer_lines_held(const litryn_optimizer_builder *b)
+{
+    const litryn_paragraph_reuse *was = b->request->reuse;
+    const litryn_paragraph_reuse *made = b->reuse_staging;
+    const size_t *held = b->request->hold_paragraphs;
+    const size_t count = b->request->hold_count;
+    const size_t now = b->breaks.paragraph_count;
+    if (!was || !made || !held || !count || !b->reuse_keep || b->reuse_was != now ||
+        was->entries.length != now || made->entries.length != now || !b->uniform_flow ||
+        b->request->flow->regions[0].measure != b->request->hold_measure)
+    {
+        return false;
+    }
+    /* Every paragraph but these kept its signature: each run changed is in place and holds only
+     * paragraphs held (a held one may have kept its signature too, its bytes changed and its plan
+     * inputs not). */
+    size_t h = 0;
+    for (size_t r = 0; r < b->reuse_change_count; ++r)
+    {
+        const litryn_edit_range *run = &b->reuse_changes[r];
+        if (run->end < run->start || run->end - run->start != run->length)
+        {
+            return false;
+        }
+        for (size_t p = run->start; p < run->end; ++p)
+        {
+            while (h < count && held[h] < p)
+            {
+                ++h;
+            }
+            if (h == count || held[h] != p)
+            {
+                return false;
+            }
+        }
+    }
+    for (size_t i = 0; i < count; ++i)
+    {
+        if (held[i] >= now || !plan_lines_held(was, made, held[i]))
         {
             return false;
         }

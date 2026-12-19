@@ -2051,9 +2051,8 @@ static litryn_result take_last(coordinator *c, bool *taken)
     const litryn_authored_handle text = c->report.identity.story_content;
     litryn_evaluated_snapshot view;
     litryn_result s = litryn_evaluated_get(r->last, &view);
-    if (s != LITRYN_OK || !e->splice_count || e->splice_count > LITRYN_CONTENT_SPLICES ||
-        e->revision != r->revision || view.identity.revision != e->since ||
-        !litryn_authored_handle_is_valid(text))
+    if (s != LITRYN_OK || !e->splice_count || e->revision != r->revision ||
+        view.identity.revision != e->since || !litryn_authored_handle_is_valid(text))
     {
         return s;
     }

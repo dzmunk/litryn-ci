@@ -1,0 +1,152 @@
+#include "edit_map.h"
+#include <stdalign.h>
+
+void litryn_edit_map_init(litryn_edit_map *m, litryn_allocator allocator)
+{
+    *m = (litryn_edit_map){.allocator = allocator};
+}
+
+void litryn_edit_map_clear(litryn_edit_map *m)
+{
+    m->known = m->failed = 0;
+    for (size_t s = 0; s < LITRYN_EDIT_SPACES; ++s)
+    {
+        m->space[s].count = 0;
+    }
+}
+
+void litryn_edit_map_destroy(litryn_edit_map *m)
+{
+    if (!m)
+    {
+        return;
+    }
+    for (size_t s = 0; s < LITRYN_EDIT_SPACES; ++s)
+    {
+        litryn_edit_runs *r = &m->space[s];
+        litryn_deallocate(m->allocator, r->range, r->capacity * sizeof(*r->range),
+                          alignof(litryn_edit_range));
+        litryn_deallocate(m->allocator, r->moved, r->capacity * sizeof(*r->moved), alignof(size_t));
+    }
+    *m = (litryn_edit_map){0};
+}
+
+/* Room for one more run: the storage doubled. */
+static litryn_result grow(litryn_allocator allocator, litryn_edit_runs *r)
+{
+    if (r->count < r->capacity)
+    {
+        return LITRYN_OK;
+    }
+    const size_t capacity = r->capacity ? 2 * r->capacity : 4;
+    if (capacity < r->capacity || capacity > SIZE_MAX / sizeof(litryn_edit_range))
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    void *range = NULL;
+    void *moved = NULL;
+    litryn_result status = litryn_allocate(allocator, capacity * sizeof(*r->range),
+                                           alignof(litryn_edit_range), &range);
+    if (status == LITRYN_OK)
+    {
+        status = litryn_allocate(allocator, capacity * sizeof(*r->moved), alignof(size_t), &moved);
+    }
+    if (status != LITRYN_OK)
+    {
+        litryn_deallocate(allocator, range, capacity * sizeof(*r->range),
+                          alignof(litryn_edit_range));
+        return status;
+    }
+    litryn_edit_range *ranges = range;
+    size_t *moves = moved;
+    for (size_t k = 0; k < r->count; ++k)
+    {
+        ranges[k] = r->range[k];
+        moves[k] = r->moved[k];
+    }
+    litryn_deallocate(allocator, r->range, r->capacity * sizeof(*r->range),
+                      alignof(litryn_edit_range));
+    litryn_deallocate(allocator, r->moved, r->capacity * sizeof(*r->moved), alignof(size_t));
+    r->range = ranges;
+    r->moved = moves;
+    r->capacity = capacity;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_edit_map_state(litryn_edit_map *m, litryn_edit_space s, size_t start,
+                                    size_t end, size_t length)
+{
+    const unsigned bit = 1u << s;
+    litryn_edit_runs *r = &m->space[s];
+    const size_t k = r->count;
+    if ((m->failed & bit) || end < start || (k && start < r->range[k - 1].end))
+    {
+        m->failed |= bit;
+        m->known &= ~bit;
+        return LITRYN_OK;
+    }
+    const litryn_result status = grow(m->allocator, r);
+    if (status != LITRYN_OK)
+    {
+        m->failed |= bit;
+        m->known &= ~bit;
+        return status;
+    }
+    /* Modular: exact either way. */
+    const litryn_edit_range *last = k ? &r->range[k - 1] : NULL;
+    r->moved[k] = last ? r->moved[k - 1] + (last->length - (last->end - last->start)) : 0;
+    r->range[k] = (litryn_edit_range){start, end, length};
+    r->count = k + 1;
+    m->known |= bit;
+    return LITRYN_OK;
+}
+
+size_t litryn_edit_map_past(const litryn_edit_map *m, litryn_edit_space s, size_t at)
+{
+    size_t count = 0;
+    const litryn_edit_range *run = litryn_edit_map_runs(m, s, &count);
+    /* Ends do not decrease: the runs ending at or before `at` are [0, lo). */
+    size_t lo = 0;
+    size_t hi = count;
+    while (lo < hi)
+    {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (run[mid].end <= at)
+        {
+            lo = mid + 1;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    return at + litryn_edit_map_moved(m, s, lo); /* Modular. */
+}
+
+size_t litryn_edit_map_last(const litryn_edit_map *m, litryn_edit_space s, size_t now)
+{
+    size_t count = 0;
+    const litryn_edit_range *run = litryn_edit_map_runs(m, s, &count);
+    const size_t *moved = m ? m->space[s].moved : NULL;
+    /* Where each run stands now does not decrease: those standing at or before `now` are
+     * [0, lo). */
+    size_t lo = 0;
+    size_t hi = count;
+    while (lo < hi)
+    {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (run[mid].start + moved[mid] <= now) /* Modular: exact. */
+        {
+            lo = mid + 1;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    if (lo && now < run[lo - 1].start + moved[lo - 1] + run[lo - 1].length)
+    {
+        return SIZE_MAX;
+    }
+    return now - litryn_edit_map_moved(m, s, lo);
+}

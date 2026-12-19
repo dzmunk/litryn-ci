@@ -57,17 +57,17 @@ typedef struct reuse_handle_ref
     reuse_ref ref;
 } reuse_handle_ref;
 
-/* Nodes of `source` (a result before `change`) copied onto one new page as they are after it: every
- * origin moved by the change (none may lie inside it), relative to `base` within `extent`, in
- * `group`; targets by `targets` (each handle at its slot of `page_id`); the node at `body` is its
- * story's body Content, its children the root item's body sequence (REUSE_BODY_CHILDREN). Appends
- * the page and its node and name refs to `import`. */
+/* Nodes of `source` (a result before `transition`) copied onto one new page as they are after it:
+ * every origin moved by the changes before it (none may lie inside one), relative to `base` within
+ * `extent`, in `group`; targets by `targets` (each handle at its slot of `page_id`); the node at
+ * `body` is its story's body Content, its children the root item's body sequence
+ * (REUSE_BODY_CHILDREN). Appends the page and its node and name refs to `import`. */
 litryn_result litryn_reuse_import_rebuild(reuse_domain *domain,
                                           const litryn_authored_result *source,
                                           const litryn_authored_handle *handles, size_t count,
                                           const reuse_handle_ref *targets, size_t target_count,
-                                          const litryn_text_change *change, litryn_u32 group,
-                                          size_t base, size_t extent, size_t body,
+                                          const litryn_text_transition *transition,
+                                          litryn_u32 group, size_t base, size_t extent, size_t body,
                                           litryn_u32 page_id, reuse_import *import,
                                           litryn_authored_reuse_measurement *measurement);
 litryn_result litryn_reuse_import_page_id(reuse_domain *domain, litryn_u32 *out);

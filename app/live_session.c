@@ -2077,7 +2077,7 @@ static size_t transition_end(const litryn_text_transition *t)
                     (litryn_i64)t->old_length);
 }
 
-/* An edit the authored update made as one splice inside a story's text is added to the change it
+/* An edit the authored update made as splices inside a story's text adds each to the change it
  * continues, in the same root child (litryn_live_change_compose). Any other edit ends it until the
  * next publication states anew. */
 static void state_change(litryn_live_session *s, const litryn_authored_result *was,
@@ -2085,7 +2085,7 @@ static void state_change(litryn_live_session *s, const litryn_authored_result *w
                          const litryn_authored_update_measurement *work)
 {
     litryn_document_change *change = &s->change;
-    const bool splice = work->body_spliced && work->full_lower_calls == 0 && work->body_count;
+    const bool splice = work->body_spliced && work->full_lower_calls == 0 && work->body_span_count;
     if (!change->stated || change->revision != t->old_revision || !splice || !t->count ||
         (s->change_splices.length && change->root_child != work->body_story))
     {
@@ -2101,22 +2101,36 @@ static void state_change(litryn_live_session *s, const litryn_authored_result *w
         change->stated = false;
         return;
     }
-    /* The bytes this transaction changed, in its old revision and its new. */
-    const litryn_text_change *first = &t->changes[0];
-    const litryn_text_change *last = &t->changes[t->count - 1];
-    const size_t old_end = last->old_start + last->old_length;
-    const litryn_content_splice e = {.first = work->body_first,
-                                     .was = work->body_count,
-                                     .made = work->body_made,
-                                     .start = first->old_start,
-                                     .end = old_end,
-                                     .length = transition_end(t) - first->old_start,
-                                     .paired = work->body_paired};
-    bool held = false;
-    if (litryn_live_change_compose(&s->change_splices, e, &held) != LITRYN_OK || !held)
+    /* Each span's items and the bytes its changes changed, numbered as things stand after the
+     * spans before it (modular: exact). */
+    size_t items = 0;
+    size_t bytes = 0;
+    litryn_live_compose_cursor cursor = {0};
+    for (size_t k = 0; k < work->body_span_count; ++k)
     {
-        change->stated = false;
-        return;
+        const litryn_authored_body_span *span = &work->body_spans[k];
+        const litryn_text_change *first = &t->changes[span->change_first];
+        const litryn_text_change *last = &t->changes[span->change_first + span->change_count - 1];
+        const size_t old_end = last->old_start + last->old_length;
+        size_t length = old_end - first->old_start;
+        for (size_t i = 0; i < span->change_count; ++i)
+        {
+            length += first[i].new_length - first[i].old_length;
+        }
+        const litryn_content_splice e = {.first = span->first + items,
+                                         .was = span->count,
+                                         .made = span->made,
+                                         .start = first->old_start + bytes,
+                                         .end = old_end + bytes,
+                                         .length = length,
+                                         .paired = work->body_paired};
+        if (litryn_live_change_compose(&s->change_splices, e, &cursor) != LITRYN_OK)
+        {
+            change->stated = false;
+            return;
+        }
+        items += span->made - span->count;
+        bytes += length - (old_end - first->old_start);
     }
     change->root_child = work->body_story;
     change->revision = t->new_revision;
@@ -2760,9 +2774,9 @@ static litryn_result questions_current(litryn_live_session *s)
     return LITRYN_OK;
 }
 
-/* Whether an authored update of the held revision leaves the held answers as they are: one splice
- * inside a story's text, in the document's own file, where neither the body items it removed (of
- * `was`) nor those it made (of `made`) hold a literal the answers read or set maths. */
+/* Whether an authored update of the held revision leaves the held answers as they are: splices
+ * inside a story's text, in the document's own file, where neither the body items they removed (of
+ * `was`) nor those they made (of `made`) hold a literal the answers read or set maths. */
 static bool questions_edit_kept(const litryn_live_session *s, const litryn_authored_result *was,
                                 const litryn_authored_result *made,
                                 const litryn_authored_update_measurement *work)
@@ -2773,7 +2787,6 @@ static bool questions_edit_kept(const litryn_live_session *s, const litryn_autho
         return false;
     }
     const litryn_authored_result *results[2] = {was, made};
-    const size_t counts[2] = {work->body_count, work->body_made};
     litryn_vector stack;
     bool kept = litryn_vector_init(&stack, s->allocator, sizeof(litryn_authored_handle),
                                    _Alignof(litryn_authored_handle)) == LITRYN_OK;
@@ -2796,17 +2809,25 @@ static bool questions_edit_kept(const litryn_live_session *s, const litryn_autho
             body =
                 kept && entry.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT ? entry.target : body;
         }
-        for (size_t i = 0; kept && i < counts[k]; ++i)
+        /* Each span's items: numbered in `made` past the growth of the spans before it. */
+        size_t grown = 0;
+        for (size_t n = 0; kept && n < work->body_span_count; ++n)
         {
-            litryn_authored_handle item;
-            bool may = false;
-            bool maths = false;
-            kept = litryn_authored_handle_is_valid(body) &&
-                   litryn_authored_result_child(results[k], body, work->body_first + i, &item) ==
-                       LITRYN_OK &&
-                   litryn_font_catalogue_literals_may_hold(results[k], &item, 1, &stack, &may) ==
-                       LITRYN_OK &&
-                   !may && subtree_asks(results[k], item, &stack, &maths) == LITRYN_OK && !maths;
+            const litryn_authored_body_span *span = &work->body_spans[n];
+            const size_t first = span->first + (k ? grown : 0);
+            for (size_t i = 0; kept && i < (k ? span->made : span->count); ++i)
+            {
+                litryn_authored_handle item;
+                bool may = false;
+                bool maths = false;
+                kept =
+                    litryn_authored_handle_is_valid(body) &&
+                    litryn_authored_result_child(results[k], body, first + i, &item) == LITRYN_OK &&
+                    litryn_font_catalogue_literals_may_hold(results[k], &item, 1, &stack, &may) ==
+                        LITRYN_OK &&
+                    !may && subtree_asks(results[k], item, &stack, &maths) == LITRYN_OK && !maths;
+            }
+            grown += span->made - span->count;
         }
     }
     litryn_vector_destroy(&stack);
@@ -3680,9 +3701,11 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         sources[source_count++] = s->post.start;
         sources[source_count++] = s->post.start + s->post.length;
     }
-    litryn_document_change change = s->change.stated && s->change.revision == request.revision
-                                        ? s->change
-                                        : (litryn_document_change){0};
+    const litryn_u64 files = s->libraries ? litryn_library_bank_generation(s->libraries) : 0;
+    litryn_document_change change =
+        s->change.stated && s->change.revision == request.revision && s->change_files == files
+            ? s->change
+            : (litryn_document_change){0};
     const size_t splices = change.stated ? s->change_splices.length : 0;
     change.splices = s->change_splices.data;
     change.splice_count = splices;
@@ -3748,10 +3771,16 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
     litryn_publication_compile_report *c = &s->compile_report;
     *c = (litryn_publication_compile_report){0};
     litryn_result r = litryn_publication_compile(s->allocator, &q, &compiled, c);
-    /* Every story it evaluated is of this revision: the next edits are stated from it. */
-    s->change = (litryn_document_change){
-        .stated = true, .since = request.revision, .revision = request.revision};
-    litryn_vector_clear(&s->change_splices);
+    /* Every story it evaluated is of this revision: the next edits are stated from it. A failed
+     * one keeps the change since the last publication, which each story's last view is still of
+     * unless that story was evaluated again (take_last compares the view's revision). */
+    if (r == LITRYN_OK)
+    {
+        s->change = (litryn_document_change){
+            .stated = true, .since = request.revision, .revision = request.revision};
+        s->change_files = files;
+        litryn_vector_clear(&s->change_splices);
+    }
     report->page_passes = c->page_passes;
     report->page_pass_searches = c->page_pass_searches;
     report->wrap_passes = c->wrap_passes;

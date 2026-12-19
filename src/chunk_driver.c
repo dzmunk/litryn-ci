@@ -1022,6 +1022,7 @@ typedef struct walk
     size_t region, region_end;
     litryn_vector gone, candidates;
     litryn_driver_report *report;
+    bool cold; /* Verify met a taken chunk the stage could not make alone (cold_compare). */
 } walk;
 
 /* The prefix value the last sequence handed into its chunk j. */
@@ -1214,13 +1215,15 @@ static litryn_result verify(walk *w, size_t first, size_t end)
         }
         litryn_driver_build_destroy(&scratch);
         TRY(s);
-        if (!made)
+        /* What cannot be made alone is checked by the whole sequence made cold beside the walk
+         * (cold_compare): the check never changes what the walk does, so a walk under verify takes
+         * what one without it takes. */
+        if (!made && !stage->cold)
         {
-            /* What cannot be made alone is not checked alone: the walk computes whole. */
-            w->report->outcome = LITRYN_DRIVER_WHOLE;
-            return LITRYN_OK;
+            return LITRYN_ERROR_INVALID_ARGUMENT; /* Nothing could check it. */
         }
-        ++w->report->verified;
+        w->cold |= !made;
+        w->report->verified += made;
         for (size_t k = 0; k < LITRYN_DRIVER_SPACES; ++k)
         {
             sums[k] += was.count[k];
@@ -1239,10 +1242,6 @@ static litryn_result take(walk *w, size_t first, size_t end)
     if (w->stage->verify)
     {
         TRY(verify(w, first, end));
-        if (w->report->outcome == LITRYN_DRIVER_WHOLE)
-        {
-            return LITRYN_OK;
-        }
     }
     TRY(flush(&w->build));
     TRY(litryn_blocks_share(&w->build.placed, &w->last->chunks, first, end - first));
@@ -1546,10 +1545,6 @@ static litryn_result run(walk *w, const dirty *d, size_t m)
         {
             /* Every chunk to the next dirty one is the last's. */
             TRY(take(w, j, next));
-            if (w->report->outcome == LITRYN_DRIVER_WHOLE)
-            {
-                return LITRYN_OK; /* A taken chunk verify could not make alone. */
-            }
             j = next;
             continue;
         }
@@ -1583,6 +1578,47 @@ static litryn_result run(walk *w, const dirty *d, size_t m)
         settled = converged(w, j);
     }
     return LITRYN_OK;
+}
+
+/* The oracle for what verify could not make alone: the sequence the stage makes cold
+ * (litryn_driver_stage.cold), compared with the walk's `made` chunk for chunk, each record by
+ * `equal`; a difference refuses the walk. */
+static litryn_result cold_compare(litryn_allocator allocator, const litryn_driver_stage *stage,
+                                  const litryn_driver_sequence *made, litryn_driver_report *report)
+{
+    litryn_driver_sequence *cold = NULL;
+    litryn_result s = stage->cold(stage->user, allocator, &cold);
+    const size_t n = s == LITRYN_OK ? litryn_driver_sequence_count(made) : 0;
+    if (s == LITRYN_OK &&
+        (!cold || litryn_driver_sequence_count(cold) != n ||
+         cold->prefix_size != made->prefix_size ||
+         (made->prefix_size && memcmp(cold->prefix, made->prefix, made->prefix_size))))
+    {
+        s = LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_driver_cursor x;
+    litryn_driver_cursor y;
+    s = s == LITRYN_OK ? litryn_driver_cursor_begin(made, 0, &x) : s;
+    s = s == LITRYN_OK ? litryn_driver_cursor_begin(cold, 0, &y) : s;
+    for (size_t j = 0; s == LITRYN_OK && j < n; ++j)
+    {
+        litryn_driver_chunk a;
+        litryn_driver_chunk b;
+        litryn_driver_cursor_chunk(&x, &a);
+        litryn_driver_cursor_chunk(&y, &b);
+        bool equal = same_chunk(&b, &a, made->prefix_size);
+        if (equal && (a.record || b.record))
+        {
+            ++report->equal_calls;
+            s = stage->equal(stage->user, &b, &a, &equal);
+        }
+        s = s == LITRYN_OK && !equal ? LITRYN_ERROR_INVALID_ARGUMENT : s;
+        ++report->verified_cold;
+        litryn_driver_cursor_next(&x);
+        litryn_driver_cursor_next(&y);
+    }
+    litryn_driver_sequence_drop(cold);
+    return s;
 }
 
 litryn_result litryn_driver_walk(litryn_allocator allocator, const litryn_driver_sequence *last,
@@ -1679,6 +1715,15 @@ litryn_result litryn_driver_walk(litryn_allocator allocator, const litryn_driver
         {
             report->gone =
                 (litryn_driver_change){.identities = (*out)->gone, .count = (*out)->gone_count};
+        }
+    }
+    if (s == LITRYN_OK && *out && w.cold)
+    {
+        s = cold_compare(allocator, stage, *out, report);
+        if (s != LITRYN_OK)
+        {
+            litryn_driver_sequence_drop(*out);
+            *out = NULL;
         }
     }
     litryn_vector_destroy(&w.splices);

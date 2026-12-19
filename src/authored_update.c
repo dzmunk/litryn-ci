@@ -14,12 +14,18 @@ struct litryn_authored_sidecar
     litryn_u32 contract;
 
     bool reusable;
+    /* The splices of the update that made the result (litryn_authored_update_measurement). */
+    litryn_authored_body_span *body_spans;
+    size_t body_span_count;
 };
 
 void litryn_authored_sidecar_destroy(litryn_authored_sidecar *sidecar)
 {
     if (sidecar != NULL)
     {
+        litryn_deallocate(sidecar->allocator, sidecar->body_spans,
+                          sidecar->body_span_count * sizeof(*sidecar->body_spans),
+                          alignof(litryn_authored_body_span));
         litryn_deallocate(sidecar->allocator, sidecar, sizeof(*sidecar),
                           alignof(litryn_authored_sidecar));
     }
@@ -154,6 +160,17 @@ typedef struct authored_update_region
     litryn_authored_result *fragment;
 } authored_update_region;
 
+/* Body items [first, first + count) replaced, of bytes [region_start, region_end) before the
+ * transition, holding changes [change_first, change_first + change_count), the new syntax children
+ * [record_first, record_end) of the body's Content over the same paragraphs, and their lowering,
+ * of `made` paragraphs. */
+typedef struct body_span
+{
+    size_t first, count, made, change_first, change_count, record_first, record_end;
+    size_t region_start, region_end; /* The items' bytes before the transition. */
+    litryn_authored_result *fragment;
+} body_span;
+
 struct litryn_authored_update_plan
 {
     const litryn_authored_result *old_result;
@@ -168,11 +185,11 @@ struct litryn_authored_update_plan
     const litryn_authored_result *published_result;
     const litryn_authored_sidecar *published_sidecar;
     bool lowered, published;
-    /* A change inside one story's body: its root child, the body items replaced, and the
-     * body's syntax record with the children lowered in their place. */
+    /* Changes inside one story's body: its root child and the body's syntax record, and per span
+     * of body items replaced the children lowered in their place. */
     bool in_body;
-    size_t story, body_first, body_count, body_record, record_first, record_end;
-    litryn_authored_result *body_fragment;
+    size_t story, body_record;
+    litryn_vector spans; /* body_span, in order and apart. */
     litryn_authored_update_measurement measurement;
     authored_update_region regions[];
 };
@@ -286,7 +303,11 @@ void litryn_authored_update_plan_destroy(litryn_authored_update_plan *plan)
             litryn_authored_result_destroy(plan->regions[i].fragment);
         }
         litryn_authored_result_destroy(plan->rebuilt);
-        litryn_authored_result_destroy(plan->body_fragment);
+        for (size_t i = 0; i < plan->spans.length; ++i)
+        {
+            litryn_authored_result_destroy(((body_span *)plan->spans.data)[i].fragment);
+        }
+        litryn_vector_destroy(&plan->spans);
         litryn_deallocate(allocator, plan, plan->allocation_size,
                           alignof(litryn_authored_update_plan));
     }
@@ -478,12 +499,10 @@ static bool widen_to_root_declaration(const litryn_syntax_tree *syntax,
 
 typedef struct body_plan
 {
-    size_t story, first, count, record, record_first, record_end;
+    size_t story, record;
+    litryn_vector spans; /* body_span */
 } body_plan;
 
-/* A typing change inside a story's paragraphs: the story body items around it (by their old
- * bytes) and the new syntax children of the body's Content over the same paragraphs. False when
- * the change is not inside one story body's items, or the children do not tile the bytes. */
 /* Whether root child `index` is a `\story` or a `\paginate`: region lowering in its text equals
  * full lowering (its construct has no core form, so no decision reads past the body), which is
  * not shown for the other bodies held as sequences (a page's). Its name precedes the change, at
@@ -513,57 +532,19 @@ static bool is_story(const litryn_authored_result *old_result, const litryn_sour
            (origin.length == 5 ? !memcmp(name, "story", 5) : !memcmp(name, "paginate", 8));
 }
 
-static bool plan_body(const litryn_authored_result *old_result, const litryn_source *source,
-                      const litryn_syntax_tree *syntax, const litryn_text_transition *transition,
-                      const litryn_syntax_evidence *evidence, body_plan *out)
+/* The children of the body's Content `body` over the new bytes [start, end): contiguous, none
+ * crossing an end, as [*first, *end_record). False when they do not tile the bytes. */
+static bool body_records(const litryn_syntax_tree *syntax, size_t body, size_t start, size_t end,
+                         size_t *first_record, size_t *end_record)
 {
-    if (transition->count != 1 || evidence == NULL || evidence->new_owner == 0)
-    {
-        return false;
-    }
-    const litryn_text_change change = transition->changes[0];
-    size_t region_start;
-    size_t region_end;
-    bool found = false;
-    if (litryn_authored_reuse_body_span(old_result, change.old_start, change.old_length,
-                                        &out->story, &out->first, &out->count, &region_start,
-                                        &region_end, &found) != LITRYN_OK ||
-        !found || region_end - change.old_length > SIZE_MAX - change.new_length ||
-        !is_story(old_result, source, out->story))
-    {
-        return false;
-    }
-    const size_t new_end = region_end - change.old_length + change.new_length;
-    /* The body: the outermost Content on the owner's path below its root declaration. */
-    size_t body = 0;
-    for (size_t entry = evidence->new_owner; entry != 0;)
-    {
-        const size_t parent = litryn_syntax_parent_entry(syntax, entry);
-        if (parent >= entry)
-        {
-            return false;
-        }
-        const litryn_syntax_record *record = litryn_syntax_record_at(syntax, entry);
-        if (parent != 0 && record != NULL && record->type == LITRYN_SYNTAX_RECORD_NODE &&
-            record->as.node.kind == LITRYN_SYNTAX_CONTENT)
-        {
-            body = entry;
-        }
-        entry = parent;
-    }
-    const litryn_syntax_record *owner = body ? litryn_syntax_record_at(syntax, body) : NULL;
-    if (owner == NULL)
-    {
-        return false;
-    }
-    /* Its children over [region_start, new_end): contiguous, none crossing an end. The children
-     * before the one holding the region's first byte end before the region, so the walk starts
-     * at that child: up from the record holding the byte to the body's child. A diagnostic
-     * before it refuses as the whole walk would, so the walk then starts at the first child. */
+    const litryn_syntax_record *owner = litryn_syntax_record_at(syntax, body);
+    /* The children before the one holding the first byte end before it, so the walk starts at
+     * that child: up from the record holding the byte to the body's child. A diagnostic before it
+     * refuses as the whole walk would, so the walk then starts at the first child. */
     size_t from = body + 1;
-    if (region_start < syntax->records.total[0])
+    if (start < syntax->records.total[0])
     {
-        size_t child = litryn_blocks_find(&syntax->records, 0, region_start);
+        size_t child = litryn_blocks_find(&syntax->records, 0, start);
         size_t parent = child > body ? litryn_syntax_parent_entry(syntax, child) : 0;
         while (parent > body && parent < child)
         {
@@ -580,7 +561,7 @@ static bool plan_body(const litryn_authored_result *old_result, const litryn_sou
         }
     }
     size_t first = 0;
-    size_t end = 0;
+    size_t last = 0;
     for (size_t child = from; child < body + owner->as.node.entries;)
     {
         const litryn_syntax_record *record = litryn_syntax_record_at(syntax, child);
@@ -591,31 +572,146 @@ static bool plan_body(const litryn_authored_result *old_result, const litryn_sou
         }
         size_t before[LITRYN_BLOCK_METRICS];
         litryn_blocks_prefix(&syntax->records, child, before);
-        const size_t start = before[0];
-        const size_t stop = start + record->as.node.length;
-        if (start >= new_end)
+        const size_t child_start = before[0];
+        const size_t stop = child_start + record->as.node.length;
+        if (child_start >= end)
         {
             break;
         }
-        if (stop > region_start)
+        if (stop > start)
         {
-            if (start < region_start || stop > new_end)
+            if (child_start < start || stop > end)
             {
                 return false;
             }
             first = first ? first : child;
-            end = child + record->as.node.entries;
+            last = child + record->as.node.entries;
         }
         child += record->as.node.entries;
     }
-    if (!first)
+    *first_record = first;
+    *end_record = last;
+    return first != 0;
+}
+
+/* Typing changes inside a story's paragraphs: per run of the story's body items holding one or
+ * more of them (by their old bytes), those items, and the new syntax children of the body's
+ * Content over the same paragraphs; changes in the same items share a span. *admitted false when a
+ * change is not inside the one story body's items, or the children do not tile a span's bytes.
+ * out->spans is the caller's, initialized on any result. */
+static litryn_result plan_body(const litryn_authored_result *old_result,
+                               const litryn_source *source, const litryn_syntax_tree *syntax,
+                               const litryn_text_transition *transition,
+                               const litryn_syntax_evidence *evidence, body_plan *out,
+                               bool *admitted)
+{
+    *admitted = false;
+    litryn_result status = litryn_vector_init(&out->spans, old_result->allocator, sizeof(body_span),
+                                              alignof(body_span));
+    if (status != LITRYN_OK || transition->count == 0 || evidence == NULL ||
+        evidence->new_owner == 0)
     {
-        return false;
+        return status;
+    }
+    /* The body: the outermost Content on the owner's path below its root declaration. */
+    size_t body = 0;
+    for (size_t entry = evidence->new_owner; entry != 0;)
+    {
+        const size_t parent = litryn_syntax_parent_entry(syntax, entry);
+        if (parent >= entry)
+        {
+            return LITRYN_OK;
+        }
+        const litryn_syntax_record *record = litryn_syntax_record_at(syntax, entry);
+        if (parent != 0 && record != NULL && record->type == LITRYN_SYNTAX_RECORD_NODE &&
+            record->as.node.kind == LITRYN_SYNTAX_CONTENT)
+        {
+            body = entry;
+        }
+        entry = parent;
+    }
+    if (body == 0 || litryn_syntax_record_at(syntax, body) == NULL)
+    {
+        return LITRYN_OK;
+    }
+    /* Each change's items and old bytes; a change in the last span's items joins it. */
+    for (size_t i = 0; i < transition->count; ++i)
+    {
+        const litryn_text_change change = transition->changes[i];
+        size_t story = 0;
+        size_t first = 0;
+        size_t count = 0;
+        size_t region_start = 0;
+        size_t region_end = 0;
+        bool found = false;
+        status =
+            litryn_authored_reuse_body_span(old_result, change.old_start, change.old_length, &story,
+                                            &first, &count, &region_start, &region_end, &found);
+        if (status != LITRYN_OK || !found || (i && story != out->story))
+        {
+            return status;
+        }
+        out->story = story;
+        body_span *last =
+            out->spans.length ? (body_span *)out->spans.data + out->spans.length - 1 : NULL;
+        if (last && first < last->first + last->count)
+        {
+            if (first + count > last->first + last->count)
+            {
+                last->count = first + count - last->first;
+                last->region_end = region_end;
+            }
+            ++last->change_count;
+            continue;
+        }
+        const body_span span = {.first = first,
+                                .count = count,
+                                .change_first = i,
+                                .change_count = 1,
+                                .region_start = region_start,
+                                .region_end = region_end};
+        status = litryn_vector_append(&out->spans, &span, 1);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+    }
+    if (!is_story(old_result, source, out->story))
+    {
+        return LITRYN_OK;
+    }
+    /* Each span's new bytes: moved by the changes before it, and its own. */
+    size_t old_before = 0;
+    size_t new_before = 0;
+    for (size_t k = 0; k < out->spans.length; ++k)
+    {
+        body_span *span = (body_span *)out->spans.data + k;
+        size_t old_in = 0;
+        size_t new_in = 0;
+        for (size_t i = 0; i < span->change_count; ++i)
+        {
+            const litryn_text_change change = transition->changes[span->change_first + i];
+            old_in += change.old_length;
+            new_in += change.new_length;
+        }
+        if (span->region_end - span->region_start < old_in || span->region_start < old_before ||
+            span->region_start - old_before > SIZE_MAX - new_before ||
+            span->region_end - old_before - old_in > SIZE_MAX - new_before - new_in)
+        {
+            return LITRYN_OK;
+        }
+        const size_t new_start = span->region_start - old_before + new_before;
+        const size_t new_end = span->region_end - old_before - old_in + new_before + new_in;
+        if (!body_records(syntax, body, new_start, new_end, &span->record_first, &span->record_end))
+        {
+            return LITRYN_OK;
+        }
+        old_before += old_in;
+        new_before += new_in;
     }
     out->record = body;
-    out->record_first = first;
-    out->record_end = end;
-    return true;
+    *admitted = true;
+    return LITRYN_OK;
 }
 
 litryn_result litryn_authored_update_plan_create(
@@ -656,11 +752,13 @@ litryn_result litryn_authored_update_plan_create(
         {
             m->reason = LITRYN_AUTHORED_UPDATE_ROOT_ISSUES;
         }
-        else if (plan_body(old_result, source, syntax, transition, evidence, &in_body))
+        else if ((status = plan_body(old_result, source, syntax, transition, evidence, &in_body,
+                                     &body_local)) != LITRYN_OK)
         {
-            body_local = true;
+            litryn_vector_destroy(&in_body.spans);
+            return status;
         }
-        else if (!widen_to_root_declaration(syntax, transition, evidence, &widened))
+        else if (!body_local && !widen_to_root_declaration(syntax, transition, evidence, &widened))
         {
             m->reason = LITRYN_AUTHORED_UPDATE_BOUNDARY;
         }
@@ -671,9 +769,14 @@ litryn_result litryn_authored_update_plan_create(
         m->evidence_regions = evidence->region_count;
     }
 
+    if (!body_local)
+    {
+        litryn_vector_destroy(&in_body.spans);
+    }
     if (evidence != NULL &&
         evidence->region_count > (SIZE_MAX - sizeof(*plan)) / sizeof(plan->regions[0]))
     {
+        litryn_vector_destroy(&in_body.spans);
         return LITRYN_ERROR_OVERFLOW;
     }
     allocation_size =
@@ -682,6 +785,7 @@ litryn_result litryn_authored_update_plan_create(
                              alignof(litryn_authored_update_plan), (void **)&plan);
     if (status != LITRYN_OK)
     {
+        litryn_vector_destroy(&in_body.spans);
         return status;
     }
     memset(plan, 0, allocation_size);
@@ -698,11 +802,8 @@ litryn_result litryn_authored_update_plan_create(
     {
         plan->in_body = true;
         plan->story = in_body.story;
-        plan->body_first = in_body.first;
-        plan->body_count = in_body.count;
         plan->body_record = in_body.record;
-        plan->record_first = in_body.record_first;
-        plan->record_end = in_body.record_end;
+        plan->spans = in_body.spans; /* The plan's now. */
     }
     else if (m->reason == LITRYN_AUTHORED_UPDATE_LOCAL)
     {
@@ -810,49 +911,59 @@ litryn_result litryn_authored_update_plan_lower(litryn_authored_update_plan *pla
     litryn_authored_update_measurement *m = &plan->measurement;
     if (plan->in_body)
     {
-        /* The story's changed paragraphs alone, lowered in their body. */
-        litryn_authored_lower_measurement region_measurement = {0};
-        const litryn_authored_syntax_region paragraphs = {
-            .first = plan->record_first,
-            .end = plan->record_end,
-            .owner = plan->body_record,
-            .site = LITRYN_AUTHORED_REGION_CONTENT,
-        };
-        status = litryn_authored_lower_region(plan->old_result->allocator, plan->source,
-                                              plan->syntax, plan->source_id, &paragraphs,
-                                              &region_measurement, &plan->body_fragment);
-        add_lower_measurement(&m->lowering, &region_measurement);
-        bool admitted = status == LITRYN_OK && litryn_authored_reuse_eligible(
-                                                   plan->body_fragment, &m->eligibility_records);
-        if (admitted)
+        /* The story's changed paragraphs alone, lowered in their body, span by span. */
+        bool admitted = true;
+        for (size_t k = 0; status == LITRYN_OK && admitted && k < plan->spans.length; ++k)
         {
-            bool contains_document = false;
-            admitted =
-                fragment_has_document_form(plan->body_fragment, &contains_document) == LITRYN_OK &&
-                !contains_document;
+            body_span *span = &((body_span *)plan->spans.data)[k];
+            litryn_authored_lower_measurement region_measurement = {0};
+            const litryn_authored_syntax_region paragraphs = {
+                .first = span->record_first,
+                .end = span->record_end,
+                .owner = plan->body_record,
+                .site = LITRYN_AUTHORED_REGION_CONTENT,
+            };
+            status = litryn_authored_lower_region(plan->old_result->allocator, plan->source,
+                                                  plan->syntax, plan->source_id, &paragraphs,
+                                                  &region_measurement, &span->fragment);
+            add_lower_measurement(&m->lowering, &region_measurement);
+            admitted = status == LITRYN_OK &&
+                       litryn_authored_reuse_eligible(span->fragment, &m->eligibility_records);
+            if (admitted)
+            {
+                bool contains_document = false;
+                admitted =
+                    fragment_has_document_form(span->fragment, &contains_document) == LITRYN_OK &&
+                    !contains_document;
+            }
         }
         if (status == LITRYN_OK && !admitted)
         {
             /* Not spliced: the story is lowered as a whole, as before. */
-            litryn_authored_result_destroy(plan->body_fragment);
-            plan->body_fragment = NULL;
+            for (size_t k = 0; k < plan->spans.length; ++k)
+            {
+                litryn_authored_result_destroy(((body_span *)plan->spans.data)[k].fragment);
+                ((body_span *)plan->spans.data)[k].fragment = NULL;
+            }
             plan->in_body = false;
             m->reason = LITRYN_AUTHORED_UPDATE_UNSUPPORTED;
         }
-        else if (status == LITRYN_OK)
+        for (size_t k = 0; status == LITRYN_OK && plan->in_body && k < plan->spans.length; ++k)
         {
+            body_span *span = &((body_span *)plan->spans.data)[k];
             litryn_authored_handle content;
             litryn_authored_node_info info;
             status = litryn_authored_result_child(
-                plan->body_fragment, litryn_authored_result_root(plan->body_fragment), 0, &content);
+                span->fragment, litryn_authored_result_root(span->fragment), 0, &content);
             if (status == LITRYN_OK)
             {
-                status = litryn_authored_result_node(plan->body_fragment, content, &info);
+                status = litryn_authored_result_node(span->fragment, content, &info);
             }
             if (status == LITRYN_OK)
             {
-                m->old_children += plan->body_count;
+                m->old_children += span->count;
                 m->new_children += info.child_count;
+                span->made = info.child_count;
             }
         }
     }
@@ -923,8 +1034,11 @@ litryn_result litryn_authored_update_plan_lower(litryn_authored_update_plan *pla
         }
         litryn_authored_result_destroy(plan->rebuilt);
         plan->rebuilt = NULL;
-        litryn_authored_result_destroy(plan->body_fragment);
-        plan->body_fragment = NULL;
+        for (size_t k = 0; k < plan->spans.length; ++k)
+        {
+            litryn_authored_result_destroy(((body_span *)plan->spans.data)[k].fragment);
+            ((body_span *)plan->spans.data)[k].fragment = NULL;
+        }
     }
     return status;
 }
@@ -946,6 +1060,11 @@ litryn_result litryn_authored_update_plan_publish(litryn_authored_update_plan *p
         return status;
     }
     litryn_authored_result *result = plan->rebuilt;
+    /* The splices stated, the sidecar's once it is made. */
+    const litryn_allocator allocator = plan->old_result->allocator;
+    const size_t span_count = plan->spans.length;
+    litryn_authored_body_span *stated = NULL;
+    bool spliced = false;
     if (plan->in_body)
     {
         const litryn_authored_reuse_edit edit = {
@@ -954,11 +1073,38 @@ litryn_result litryn_authored_update_plan_publish(litryn_authored_update_plan *p
             .new_source = plan->source,
             .old_child_index = plan->story,
             .old_child_count = 1,
-            .replacement = plan->body_fragment,
         };
-        status = litryn_authored_reuse_replace_body(plan->old_result, &edit, plan->body_first,
-                                                    plan->body_count, &result,
-                                                    &plan->measurement.storage);
+        const body_span *planned = plan->spans.data;
+        litryn_authored_reuse_span *spans = NULL;
+        status = span_count > SIZE_MAX / sizeof(*spans) || span_count > SIZE_MAX / sizeof(*stated)
+                     ? LITRYN_ERROR_OVERFLOW
+                     : litryn_allocate(allocator, span_count * sizeof(*spans),
+                                       alignof(litryn_authored_reuse_span), (void **)&spans);
+        if (status == LITRYN_OK)
+        {
+            status = litryn_allocate(allocator, span_count * sizeof(*stated),
+                                     alignof(litryn_authored_body_span), (void **)&stated);
+        }
+        for (size_t k = 0; status == LITRYN_OK && k < span_count; ++k)
+        {
+            spans[k] = (litryn_authored_reuse_span){.first = planned[k].first,
+                                                    .count = planned[k].count,
+                                                    .replacement = planned[k].fragment,
+                                                    .change_first = planned[k].change_first,
+                                                    .change_count = planned[k].change_count};
+            stated[k] = (litryn_authored_body_span){.first = planned[k].first,
+                                                    .count = planned[k].count,
+                                                    .made = planned[k].made,
+                                                    .change_first = planned[k].change_first,
+                                                    .change_count = planned[k].change_count};
+        }
+        if (status == LITRYN_OK)
+        {
+            status = litryn_authored_reuse_replace_body(plan->old_result, &edit, spans, span_count,
+                                                        &result, &plan->measurement.storage);
+        }
+        litryn_deallocate(allocator, spans, span_count * sizeof(*spans),
+                          alignof(litryn_authored_reuse_span));
         if (status == LITRYN_ERROR_LIMIT)
         {
             /* Not admitted by the store (issues, no paragraph, no key left): lowered whole. */
@@ -967,15 +1113,9 @@ litryn_result litryn_authored_update_plan_publish(litryn_authored_update_plan *p
                              plan->source_id, &plan->rebuilt, &plan->measurement);
             result = plan->rebuilt;
         }
-        else if (status == LITRYN_OK && !plan->measurement.storage.renumbered)
+        else if (status == LITRYN_OK)
         {
-            litryn_authored_update_measurement *m = &plan->measurement;
-            m->body_spliced = true;
-            m->body_story = plan->story;
-            m->body_first = plan->body_first;
-            m->body_count = plan->body_count;
-            m->body_made = m->new_children;
-            m->body_paired = m->storage.body_paired;
+            spliced = !plan->measurement.storage.renumbered;
         }
     }
     else if (plan->measurement.reason == LITRYN_AUTHORED_UPDATE_LOCAL)
@@ -1013,6 +1153,20 @@ litryn_result litryn_authored_update_plan_publish(litryn_authored_update_plan *p
         status = finish_pair(plan->old_result->allocator, plan->syntax, result, out_result,
                              out_sidecar, &plan->measurement);
     }
+    if (status == LITRYN_OK && spliced)
+    {
+        litryn_authored_update_measurement *m = &plan->measurement;
+        (*out_sidecar)->body_spans = stated;
+        (*out_sidecar)->body_span_count = span_count;
+        stated = NULL;
+        m->body_spliced = true;
+        m->body_story = plan->story;
+        m->body_spans = (*out_sidecar)->body_spans;
+        m->body_span_count = span_count;
+        m->body_paired = m->storage.body_paired;
+    }
+    litryn_deallocate(allocator, stated, span_count * sizeof(*stated),
+                      alignof(litryn_authored_body_span));
     if (status == LITRYN_OK)
     {
         plan->rebuilt = NULL;

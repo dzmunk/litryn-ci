@@ -1842,11 +1842,242 @@ static bool story_shape_edits_match_full_lowering(void)
     return true;
 }
 
+/* Edits in several paragraphs of one story at once, as Replace All, carets in several paragraphs
+ * and a style over several paragraphs make them: each run of paragraphs holding changes is one
+ * splice of the story's text, in order, and the result is the full lowering's. */
+static bool story_edits_in_several_paragraphs_splice_each(void)
+{
+    fixture f;
+    const char bytes[] = "\\story(a,through:[]){\n"
+                         "Para 0 of the river.\n\nPara 1 of the river.\n\nPara 2 of the river.\n\n"
+                         "Para 3 of the river.\n\nPara 4 of the river.\n\nPara 5 of the river.\n"
+                         "}\n";
+    litryn_authored_update_measurement m;
+    CHECK(build_fixture(&f, bytes, sizeof(bytes) - 1, litryn_allocator_system()));
+
+    /* Replace All: "river" in every paragraph, six splices of one paragraph each. */
+    {
+        litryn_source_edit edits[6];
+        size_t from = 0;
+        for (size_t i = 0; i < 6; ++i)
+        {
+            from = find_bytes_after(&f, "river", from);
+            edits[i] = (litryn_source_edit){from, 5, "brook", 5};
+            from += 5;
+        }
+        CHECK(step_batch(&f, edits, 6, LITRYN_AUTHORED_UPDATE_LOCAL, NULL, &m));
+        CHECK(m.body_spliced && m.full_lower_calls == 0 && m.body_span_count == 6 && m.body_paired);
+        for (size_t i = 0; i < 6; ++i)
+        {
+            CHECK(m.body_spans[i].first == i && m.body_spans[i].count == 1 &&
+                  m.body_spans[i].made == 1 && m.body_spans[i].change_first == i &&
+                  m.body_spans[i].change_count == 1);
+        }
+    }
+    /* Two carets: a letter in paragraph 1 and a break in paragraph 4, which makes two. */
+    {
+        const litryn_source_edit edits[2] = {{find_bytes(&f, "Para 1") + 4, 0, "x", 1},
+                                             {find_bytes(&f, "Para 4 of") + 6, 1, "\n\n", 2}};
+        CHECK(step_batch(&f, edits, 2, LITRYN_AUTHORED_UPDATE_LOCAL, NULL, &m));
+        CHECK(m.body_spliced && m.body_span_count == 2 && !m.body_paired);
+        CHECK(m.body_spans[0].first == 1 && m.body_spans[0].count == 1 &&
+              m.body_spans[0].made == 1);
+        CHECK(m.body_spans[1].first == 4 && m.body_spans[1].count == 1 &&
+              m.body_spans[1].made == 2);
+    }
+    /* A style over paragraphs 2 to 3 (now numbered so): each paragraph's part wrapped, two
+     * changes in each, one splice each; then two changes in one paragraph, one splice. */
+    {
+        const size_t two = find_bytes(&f, "Para 2");
+        const size_t three = find_bytes(&f, "Para 3");
+        const litryn_source_edit edits[4] = {{two + 5, 0, "\\strong{", 8},
+                                             {two + 19, 0, "}", 1},
+                                             {three, 0, "\\strong{", 8},
+                                             {three + 6, 0, "}", 1}};
+        CHECK(step_batch(&f, edits, 4, LITRYN_AUTHORED_UPDATE_LOCAL, NULL, &m));
+        CHECK(m.body_spliced && m.body_span_count == 2);
+        CHECK(m.body_spans[0].first == 2 && m.body_spans[0].change_first == 0 &&
+              m.body_spans[0].change_count == 2);
+        CHECK(m.body_spans[1].first == 3 && m.body_spans[1].change_first == 2 &&
+              m.body_spans[1].change_count == 2);
+        const size_t zero = find_bytes(&f, "Para 0");
+        const litryn_source_edit same[2] = {{zero, 0, "A", 1}, {zero + 6, 0, "B", 1}};
+        CHECK(step_batch(&f, same, 2, LITRYN_AUTHORED_UPDATE_LOCAL, NULL, &m));
+        CHECK(m.body_spliced && m.body_span_count == 1 && m.body_spans[0].first == 0 &&
+              m.body_spans[0].change_count == 2);
+    }
+    /* Emptying the first paragraph and the last together: their bytes join the gaps. */
+    {
+        const size_t first = find_bytes(&f, "APara 0");
+        const size_t last = find_bytes(&f, "Para 5 of the brook.");
+        const litryn_source_edit edits[2] = {{first, sizeof("APara 0B of the brook.") - 1, "", 0},
+                                             {last, sizeof("Para 5 of the brook.") - 1, "", 0}};
+        CHECK(step_batch(&f, edits, 2, LITRYN_AUTHORED_UPDATE_LOCAL, NULL, &m));
+        CHECK(m.body_spliced && m.body_span_count == 2 && m.body_spans[0].made == 0 &&
+              m.body_spans[1].made == 0);
+    }
+    destroy_fixture(&f);
+
+    /* A letter in each of 500 paragraphs: 500 splices; and over 40, a Replace All of each
+     * paragraph's "river" with each allocation failing in turn (the lists of splices grow through
+     * 1, 2, 4 ... 32), which leaves the result as it was. */
+    for (size_t count = 500; count; count = count == 500 ? 40 : 0)
+    {
+        static const char line[] = "Para of the river.\n\n";
+        const size_t MANY = count;
+
+        test_allocator_state *state = calloc(1, sizeof(*state));
+        char *many = malloc(32 + MANY * sizeof(line));
+        CHECK(state != NULL && many != NULL);
+        size_t length = (size_t)sprintf(many, "\\story(a,through:[]){\n");
+        for (size_t i = 0; i < MANY; ++i)
+        {
+            memcpy(many + length, line, sizeof(line) - 1);
+            length += sizeof(line) - 1;
+        }
+        memcpy(many + length, "}\n", 2);
+        length += 2;
+        CHECK(build_fixture(&f, many, length, test_allocator_make(state)));
+        free(many);
+        litryn_source_edit *edits = calloc(MANY, sizeof(*edits));
+        CHECK(edits != NULL);
+        size_t at = 0;
+        for (size_t i = 0; i < MANY; ++i)
+        {
+            at = find_bytes_after(&f, "Para", at) + 4;
+            edits[i] = (litryn_source_edit){at, 0, "x", 1};
+        }
+        CHECK(step_batch(&f, edits, MANY, LITRYN_AUTHORED_UPDATE_LOCAL, NULL, &m));
+        CHECK(m.body_spliced && m.body_span_count == MANY);
+        for (size_t i = 0; i < MANY; ++i)
+        {
+            CHECK(m.body_spans[i].first == i && m.body_spans[i].count == 1 &&
+                  m.body_spans[i].made == 1 && m.body_spans[i].change_first == i &&
+                  m.body_spans[i].change_count == 1);
+        }
+        if (MANY == 500)
+        {
+            destroy_fixture(&f);
+            free(edits);
+            CHECK(state->live_count == 0 && !state->metadata_error);
+            free(state);
+            continue;
+        }
+        /* "river" to "brook" in every one, each allocation failing in turn. */
+        litryn_text_change *changes = calloc(MANY, sizeof(*changes));
+        CHECK(changes != NULL);
+        at = 0;
+        for (size_t i = 0; i < MANY; ++i)
+        {
+            at = find_bytes_after(&f, "river", at);
+            edits[i] = (litryn_source_edit){at, 5, "brook", 5};
+            changes[i] = (litryn_text_change){at, 5, 5};
+            at += 5;
+        }
+        const size_t n = litryn_source_length(f.source);
+        const litryn_u64 r = litryn_source_revision(f.source);
+        const litryn_text_transition transition = {r, r + 1, n, n, changes, MANY};
+        litryn_syntax_evidence *evidence = NULL;
+        CHECK(litryn_source_apply(f.source, r, edits, MANY) == LITRYN_OK);
+        CHECK(litryn_token_stream_update(f.tokens, f.source, &transition) == LITRYN_OK);
+        CHECK(litryn_syntax_tree_update_evidenced(f.syntax, f.source, f.tokens, &transition,
+                                                  &evidence) == LITRYN_OK);
+        litryn_authored_result *next = NULL;
+        litryn_authored_sidecar *next_sidecar = NULL;
+        size_t failures = 0;
+        for (size_t ordinal = 1;; ++ordinal)
+        {
+            const size_t before = state->live_bytes;
+            next = f.result;
+            next_sidecar = f.sidecar;
+            state->fail_on_attempt = state->attempts + ordinal;
+            const litryn_result status = litryn_authored_update(
+                f.result, f.sidecar, f.source, f.syntax, (litryn_source_id){SOURCE_ID}, &transition,
+                evidence, &next, &next_sidecar, &m);
+            state->fail_on_attempt = 0;
+            if (status == LITRYN_OK)
+            {
+                break;
+            }
+            ++failures;
+            CHECK(next == f.result && next_sidecar == f.sidecar && state->live_bytes == before &&
+                  !state->metadata_error);
+            CHECK(ordinal < 1000000);
+        }
+        CHECK(failures > 20 && m.body_spliced && m.body_span_count == MANY);
+        litryn_syntax_evidence_destroy(evidence);
+        litryn_authored_result_destroy(f.result);
+        litryn_authored_sidecar_destroy(f.sidecar);
+        f.result = next;
+        f.sidecar = next_sidecar;
+        CHECK(oracle_equal(&f));
+        destroy_fixture(&f);
+        free(changes);
+        free(edits);
+        CHECK(state->live_count == 0 && state->live_bytes == 0 && !state->metadata_error);
+        free(state);
+    }
+
+    /* Each allocation of a splice of three spans failing in turn leaves the result as it was. */
+    test_allocator_state *state = calloc(1, sizeof(*state));
+    CHECK(state != NULL);
+    CHECK(build_fixture(&f, bytes, sizeof(bytes) - 1, test_allocator_make(state)));
+    const size_t at[3] = {find_bytes(&f, "Para 0") + 4, find_bytes(&f, "Para 2") + 4,
+                          find_bytes(&f, "Para 5") + 4};
+    const litryn_source_edit edits[3] = {
+        {at[0], 0, "x", 1}, {at[1], 0, "\n\ny", 3}, {at[2], 0, "z", 1}};
+    const litryn_text_change changes[3] = {{at[0], 0, 1}, {at[1], 0, 3}, {at[2], 0, 1}};
+    const litryn_text_transition transition = {1,       2, sizeof(bytes) - 1, sizeof(bytes) + 4,
+                                               changes, 3};
+    litryn_syntax_evidence *evidence = NULL;
+    CHECK(litryn_source_apply(f.source, 1, edits, 3) == LITRYN_OK);
+    CHECK(litryn_token_stream_update(f.tokens, f.source, &transition) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_update_evidenced(f.syntax, f.source, f.tokens, &transition,
+                                              &evidence) == LITRYN_OK);
+    size_t failures = 0;
+    litryn_authored_result *next = NULL;
+    litryn_authored_sidecar *next_sidecar = NULL;
+    for (size_t ordinal = 1;; ++ordinal)
+    {
+        const size_t before = state->live_bytes;
+        next = f.result;
+        next_sidecar = f.sidecar;
+        state->fail_on_attempt = state->attempts + ordinal;
+        const litryn_result status = litryn_authored_update(
+            f.result, f.sidecar, f.source, f.syntax, (litryn_source_id){SOURCE_ID}, &transition,
+            evidence, &next, &next_sidecar, &m);
+        state->fail_on_attempt = 0;
+        if (status == LITRYN_OK)
+        {
+            break;
+        }
+        ++failures;
+        CHECK(next == f.result && next_sidecar == f.sidecar && state->live_bytes == before &&
+              !state->metadata_error);
+        CHECK(litryn_authored_result_check(f.result) == LITRYN_OK);
+        CHECK(ordinal < 8192);
+    }
+    CHECK(failures > 20 && m.body_spliced && m.full_lower_calls == 0 && m.body_span_count == 3);
+    CHECK(m.body_spans[1].first == 2 && m.body_spans[1].made == 2);
+    litryn_syntax_evidence_destroy(evidence);
+    litryn_authored_result_destroy(f.result);
+    litryn_authored_sidecar_destroy(f.sidecar);
+    f.result = next;
+    f.sidecar = next_sidecar;
+    CHECK(oracle_equal(&f));
+    destroy_fixture(&f);
+    CHECK(state->live_count == 0 && state->live_bytes == 0 && !state->metadata_error &&
+          state->allocations == state->deallocations);
+    free(state);
+    return true;
+}
+
 static bool all_tests(void)
 {
     CHECK(story_edits_lower_only_their_declaration());
     CHECK(story_edits_lower_only_their_paragraphs());
     CHECK(story_paragraph_edits_keep_handles());
+    CHECK(story_edits_in_several_paragraphs_splice_each());
     CHECK(story_shape_edits_match_full_lowering());
     CHECK(heading_site_updates());
     CHECK(literal_group_updates());

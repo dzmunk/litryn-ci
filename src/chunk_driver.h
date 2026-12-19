@@ -221,8 +221,13 @@ typedef struct litryn_driver_stage
     litryn_record_ids *ids;
     /* The oracle: every taken chunk is made again too, one at a time (`why` LITRYN_DRIVER_VERIFY,
      * *end not raised), and compared with the one taken, its record by `equal`; a difference
-     * refuses the walk (LITRYN_ERROR_INVALID_ARGUMENT). */
+     * refuses the walk (LITRYN_ERROR_INVALID_ARGUMENT). Verify never changes what the walk makes or
+     * takes: one the stage cannot make alone is checked by `cold`. */
     bool verify;
+    /* For verify, needed by a stage that may not make a taken chunk alone (else such a walk is
+     * refused): the sequence it makes now from nothing, in `allocator`, which the walk's new one
+     * is compared with, chunk for chunk and each record by `equal`, after the walk. */
+    litryn_result (*cold)(void *user, litryn_allocator allocator, litryn_driver_sequence **cold);
 } litryn_driver_stage;
 
 /* Why the walk makes a chunk again: the change names its node, a value it read changed, or what is
@@ -247,8 +252,9 @@ typedef struct litryn_driver_report
      * taken chunks, each taken by reference. */
     size_t made, taken, replaced, read_dirty, reads, runs;
     /* Made chunks that stand for a chunk they replaced (litryn_driver_stage.equal), counted in
-     * `made`; the equal calls that found them or not; the taken chunks verify made again. */
-    size_t backdated, equal_calls, verified;
+     * `made`; the equal calls that found them or not; the taken chunks verify made again; the
+     * chunks it compared with the sequence the stage made cold (litryn_driver_stage.cold). */
+    size_t backdated, equal_calls, verified, verified_cold;
     /* Whether the last sequence is the new one, held again: every made chunk equals the one it
      * replaced and holds its record. */
     bool held;

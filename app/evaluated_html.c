@@ -2045,8 +2045,7 @@ litryn_result litryn_snapshot_chunks_in_place(const litryn_evaluated_view *last,
          * states every other chunk the last one's at its bases: each writes as it did, relative
          * to them. */
         litryn_evaluated_taken t = {0};
-        const bool taken =
-            litryn_evaluated_taken_from(now, last, &t) && t.count == t.was_count && !t.moved;
+        const bool taken = litryn_evaluated_taken_from(now, last, &t) && !t.moved;
         for (size_t i = 0, j = 0; i < count && s == LITRYN_OK; ++i)
         {
             const bool again = j < t.made_count && t.made[j] == i;

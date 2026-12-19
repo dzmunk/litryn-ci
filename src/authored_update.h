@@ -24,6 +24,13 @@ typedef enum litryn_authored_update_reason
     LITRYN_AUTHORED_UPDATE_CONTRACT
 } litryn_authored_update_reason;
 
+/* One splice of a story's text: body items [first, first + count) became `made` items made from
+ * the new bytes, holding the transition's changes [change_first, change_first + change_count). */
+typedef struct litryn_authored_body_span
+{
+    size_t first, count, made, change_first, change_count;
+} litryn_authored_body_span;
+
 typedef struct litryn_authored_update_measurement
 {
     litryn_authored_update_reason reason;
@@ -31,15 +38,17 @@ typedef struct litryn_authored_update_measurement
     size_t sidecar_entries, owner_queries, eligibility_records;
     size_t evidence_regions, normalized_regions, merged_regions;
     size_t old_children, new_children;
-    /* A splice inside one story's text (body_spliced): root child body_story's body items
-     * [body_first, body_first + body_count) were replaced by body_made items made from the new
-     * bytes; the document root, its content, the story and its text are made again with their
-     * handles, and every other node keeps its handle (PUBLISHING "The paragraph-local edit"). A
-     * splice whose holes compacted the store (storage.renumbered) is no splice. With body_paired
-     * the made items stand node for node for the replaced ones, each of one kind with as many
-     * children and with its handle (storage.body_paired). */
+    /* Splices inside one story's text (body_spliced): in root child body_story's body, each of
+     * body_spans (in order and apart, numbered before the transition) was replaced; the document
+     * root, its content, the story and its text are made again with their handles, and every
+     * other node keeps its handle (PUBLISHING "The paragraph-local edit"). A splice whose holes
+     * compacted the store (storage.renumbered) is no splice. With body_paired the made items of
+     * every span stand node for node for the replaced ones, each of one kind with as many children
+     * and with its handle (storage.body_paired). body_spans are the new sidecar's, as long as it
+     * lives. */
     bool body_spliced, body_paired;
-    size_t body_story, body_first, body_count, body_made;
+    size_t body_story, body_span_count;
+    const litryn_authored_body_span *body_spans;
     litryn_authored_lower_measurement lowering, full_lowering;
     litryn_authored_reuse_measurement storage;
 } litryn_authored_update_measurement;

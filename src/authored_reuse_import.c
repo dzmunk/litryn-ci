@@ -16,8 +16,10 @@ typedef struct reuse_page_builder
     litryn_vector issues;
     litryn_vector fragments;
     litryn_vector name_segments;
-    /* Optional: origins are read before this change and written after it. */
-    const litryn_text_change *change;
+    /* Optional: origins are read before these changes (old starts ascending, apart) and written
+     * after them. */
+    const litryn_text_change *changes;
+    size_t change_count;
 } reuse_page_builder;
 
 static bool align_size(size_t value, size_t alignment, size_t *out)
@@ -94,19 +96,19 @@ static litryn_result append_u32_length(litryn_vector *vector, const void *value)
     return litryn_vector_append(vector, value, 1);
 }
 
-/* A position after the change moves by it; one inside it has no place. */
-static bool map_point(const litryn_text_change *c, size_t p, size_t *out)
+/* A position after a change moves by it; one inside it has no place. */
+static bool map_point(const litryn_text_change *c, size_t count, size_t p, size_t *out)
 {
-    if (p <= c->old_start)
+    size_t q = p; /* Modular: exact once every change before it is applied. */
+    for (size_t i = 0; i < count && p > c[i].old_start; ++i)
     {
-        *out = p;
-        return true;
+        if (p - c[i].old_start < c[i].old_length)
+        {
+            return false;
+        }
+        q = q - c[i].old_length + c[i].new_length;
     }
-    if (p - c->old_start < c->old_length)
-    {
-        return false;
-    }
-    *out = p - c->old_length + c->new_length;
+    *out = q;
     return true;
 }
 
@@ -115,13 +117,15 @@ static litryn_result builder_append_origin(reuse_page_builder *builder,
                                            size_t base, size_t extent, litryn_u32 *out_index)
 {
     reuse_origin stored;
-    if (builder->change)
+    if (builder->changes)
     {
         size_t start;
         size_t end;
         if (origin.length > SIZE_MAX - origin.start ||
-            !map_point(builder->change, origin.start, &start) ||
-            !map_point(builder->change, origin.start + origin.length, &end) || end < start)
+            !map_point(builder->changes, builder->change_count, origin.start, &start) ||
+            !map_point(builder->changes, builder->change_count, origin.start + origin.length,
+                       &end) ||
+            end < start)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -1092,14 +1096,14 @@ litryn_result litryn_reuse_import_rebuild(reuse_domain *domain,
                                           const litryn_authored_result *source,
                                           const litryn_authored_handle *handles, size_t count,
                                           const reuse_handle_ref *targets, size_t target_count,
-                                          const litryn_text_change *change, litryn_u32 group,
-                                          size_t base, size_t extent, size_t body,
+                                          const litryn_text_transition *transition,
+                                          litryn_u32 group, size_t base, size_t extent, size_t body,
                                           litryn_u32 page_id, reuse_import *import,
                                           litryn_authored_reuse_measurement *measurement)
 {
     reuse_page_builder builder;
     reuse_page *page = NULL;
-    if (count == 0 || count > REUSE_PAGE_NODE_CAPACITY || !change)
+    if (count == 0 || count > REUSE_PAGE_NODE_CAPACITY || !transition || !transition->count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1112,7 +1116,8 @@ litryn_result litryn_reuse_import_rebuild(reuse_domain *domain,
         }
     }
     litryn_result status = page_builder_init(&builder, domain->allocator);
-    builder.change = change;
+    builder.changes = transition->changes;
+    builder.change_count = transition->count;
     for (size_t i = 0; status == LITRYN_OK && i < count; ++i)
     {
         status =

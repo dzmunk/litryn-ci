@@ -988,12 +988,27 @@ static litryn_result pair_subtree(const litryn_authored_reuse_result *old,
  * its handles, which what was derived from it names (PUBLISHING "The paragraph-local edit").
  * *paired when every removed node has a made one standing for it and every made one a removed
  * one. */
+/* A span of a body edit as it is replaced: its items and replacement, where its bytes stand
+ * before the transition and after it, and the paragraphs imported from its replacement. */
+typedef struct body_span
+{
+    size_t first, count;
+    const litryn_authored_result *replacement;
+    reuse_rope_item head;
+    size_t region_start, region_end, new_start, new_end;
+    reuse_import import;
+    bool import_ready;
+} body_span;
+
+/* Every made node that stands for a removed one keeps its handle: the fixed ones, and in each
+ * span whose made items are as many as it replaced, each item's subtree for the one it replaced.
+ * *paired: every made node is so paired. */
 static litryn_result pair_handles(const litryn_authored_reuse_result *old,
                                   const litryn_authored_reuse_result *reuse, size_t removed_count,
                                   size_t made_count, const reuse_handle_pair *fixed,
-                                  size_t fixed_count, const reuse_rope_item *made_items,
-                                  const reuse_rope *body, size_t first, size_t count,
-                                  litryn_vector *pairs, bool *paired)
+                                  size_t fixed_count, const reuse_rope *body,
+                                  const body_span *spans, size_t span_count, litryn_vector *pairs,
+                                  bool *paired)
 {
     litryn_vector stack;
     *paired = false;
@@ -1004,38 +1019,129 @@ static litryn_result pair_handles(const litryn_authored_reuse_result *old,
         return status;
     }
     status = litryn_vector_append(pairs, fixed, fixed_count);
-    for (size_t k = 0; status == LITRYN_OK && made_items && k < count; ++k)
+    bool each = true;
+    for (size_t s = 0; status == LITRYN_OK && s < span_count; ++s)
     {
-        reuse_rope_item item;
-        status = litryn_reuse_sequence_get(body, first + k, &item, NULL);
-        if (status == LITRYN_OK)
+        const body_span *span = &spans[s];
+        const reuse_rope_item *made_items = span->import.items.data;
+        const bool same = span->import.items.length == span->count;
+        each = each && same;
+        for (size_t k = 0; status == LITRYN_OK && same && k < span->count; ++k)
         {
-            status = pair_subtree(old, reuse, made_items[k].child, item.child, pairs, &stack);
+            reuse_rope_item item;
+            status = litryn_reuse_sequence_get(body, span->first + k, &item, NULL);
+            if (status == LITRYN_OK)
+            {
+                status = pair_subtree(old, reuse, made_items[k].child, item.child, pairs, &stack);
+            }
         }
     }
-    *paired = status == LITRYN_OK && made_items && made_count == removed_count &&
-              pairs->length == made_count;
+    *paired =
+        status == LITRYN_OK && each && made_count == removed_count && pairs->length == made_count;
     litryn_vector_destroy(&stack);
     return status;
 }
 
+/* Each span's place in the story's body and its bytes before and after the transition, its changes
+ * its own: every change in one span, in order. */
+static litryn_result body_spans_place(const litryn_text_transition *transition,
+                                      const reuse_rope_item *story, size_t story_start,
+                                      const litryn_authored_reuse_span *spans, size_t span_count,
+                                      body_span *out, size_t *old_total, size_t *new_total)
+{
+    const size_t body_base = story_start + story->body_start;
+    size_t next_change = 0;
+    size_t old_before = 0; /* The bytes the changes before the span removed, and inserted. */
+    size_t new_before = 0;
+    for (size_t k = 0; k < span_count; ++k)
+    {
+        const litryn_authored_reuse_span *s = &spans[k];
+        if (s->replacement == NULL || s->count == 0 || s->first > story->body->item_count ||
+            s->count > story->body->item_count - s->first ||
+            (k && s->first < spans[k - 1].first + spans[k - 1].count) || s->change_count == 0 ||
+            s->change_first != next_change || s->change_count > transition->count - next_change)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        reuse_rope_item last;
+        size_t head_prefix;
+        size_t last_prefix;
+        body_span *b = &out[k];
+        litryn_result status =
+            litryn_reuse_sequence_get(story->body, s->first, &b->head, &head_prefix);
+        if (status == LITRYN_OK)
+        {
+            status = litryn_reuse_sequence_get(story->body, s->first + s->count - 1, &last,
+                                               &last_prefix);
+        }
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        b->first = s->first;
+        b->count = s->count;
+        b->replacement = s->replacement;
+        b->region_start = body_base + head_prefix + b->head.gap_before;
+        b->region_end = body_base + last_prefix + last.gap_before + last.extent;
+        size_t old_in = 0;
+        size_t new_in = 0;
+        for (size_t i = 0; i < s->change_count; ++i)
+        {
+            const litryn_text_change c = transition->changes[s->change_first + i];
+            if (c.old_start < b->region_start || c.old_start > b->region_end ||
+                c.old_length > b->region_end - c.old_start)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            old_in += c.old_length; /* Apart within the region: no overflow. */
+            if (!add_size(new_in, c.new_length, &new_in))
+            {
+                return LITRYN_ERROR_OVERFLOW;
+            }
+        }
+        /* The changes before the span lie before its bytes. */
+        if (old_before > b->region_start ||
+            !add_size(b->region_start - old_before, new_before, &b->new_start) ||
+            !add_size(b->region_end - old_before - old_in, new_before, &b->new_end) ||
+            !add_size(b->new_end, new_in, &b->new_end))
+        {
+            return LITRYN_ERROR_OVERFLOW;
+        }
+        old_before += old_in;
+        if (!add_size(new_before, new_in, &new_before))
+        {
+            return LITRYN_ERROR_OVERFLOW;
+        }
+        next_change += s->change_count;
+    }
+    if (next_change != transition->count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *old_total = old_before;
+    *new_total = new_before;
+    return LITRYN_OK;
+}
+
 litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *old_result,
                                                  const litryn_authored_reuse_edit *edit,
-                                                 size_t first, size_t count,
+                                                 const litryn_authored_reuse_span *spans,
+                                                 size_t span_count,
                                                  litryn_authored_result **out_result,
                                                  litryn_authored_reuse_measurement *measurement)
 {
     if (old_result == NULL || old_result->backend != LITRYN_AUTHORED_BACKEND_REUSE_PROOF ||
         old_result->reuse == NULL || edit == NULL || out_result == NULL ||
-        edit->transition == NULL || edit->new_source == NULL || edit->replacement == NULL ||
+        edit->transition == NULL || edit->new_source == NULL ||
         !litryn_source_id_is_valid(edit->source_id) ||
-        !litryn_source_id_equal(edit->source_id, old_result->reuse->source.id) || count == 0)
+        !litryn_source_id_equal(edit->source_id, old_result->reuse->source.id) || spans == NULL ||
+        span_count == 0 || span_count > SIZE_MAX / sizeof(body_span))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const litryn_authored_reuse_result *old = old_result->reuse;
     const litryn_text_transition *transition = edit->transition;
-    if (litryn_text_transition_validate(transition) != LITRYN_OK || transition->count != 1 ||
+    if (litryn_text_transition_validate(transition) != LITRYN_OK ||
         transition->old_revision != old->source.revision ||
         transition->old_length != old->source.length ||
         litryn_source_revision(edit->new_source) != transition->new_revision ||
@@ -1044,54 +1150,51 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
         return transition->old_revision != old->source.revision ? LITRYN_ERROR_REVISION_MISMATCH
                                                                 : LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_text_change change = transition->changes[0];
-    /* The story, the body items replaced, and the bytes they span: the change lies within. */
+    /* The story, and each span's body items and the bytes they span: its changes lie within. */
     reuse_rope_item story;
     size_t story_prefix;
-    reuse_rope_item head;
-    size_t head_prefix;
-    reuse_rope_item last;
-    size_t last_prefix;
     bool paired = false;
     litryn_result status =
         litryn_reuse_sequence_get(old->root_children, edit->old_child_index, &story, &story_prefix);
-    if (status != LITRYN_OK || story.body == NULL || first > story.body->item_count ||
-        count > story.body->item_count - first)
+    if (status != LITRYN_OK || story.body == NULL)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    status = litryn_reuse_sequence_get(story.body, first, &head, &head_prefix);
-    if (status == LITRYN_OK)
+    const size_t story_start = story_prefix + story.gap_before;
+    for (size_t k = 0; k < span_count; ++k)
     {
-        status = litryn_reuse_sequence_get(story.body, first + count - 1, &last, &last_prefix);
+        litryn_authored_source_entry donor_source;
+        const litryn_authored_result *donor = spans[k].replacement;
+        if (donor == NULL || donor->backend != LITRYN_AUTHORED_BACKEND_FLAT ||
+            litryn_authored_result_source(donor, 0, &donor_source) != LITRYN_OK ||
+            !litryn_source_id_equal(donor_source.id, edit->source_id) ||
+            donor_source.length != transition->new_length ||
+            donor_source.revision != transition->new_revision)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        status = litryn_authored_result_check(donor);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
     }
+    body_span *parts = NULL;
+    status = litryn_allocate(old->domain->allocator, span_count * sizeof(body_span),
+                             alignof(body_span), (void **)&parts);
     if (status != LITRYN_OK)
     {
         return status;
     }
-    const size_t story_start = story_prefix + story.gap_before;
-    const size_t body_base = story_start + story.body_start;
-    const size_t region_start = body_base + head_prefix + head.gap_before;
-    const size_t region_end = body_base + last_prefix + last.gap_before + last.extent;
-    if (change.old_start < region_start || change.old_start > region_end ||
-        change.old_length > region_end - change.old_start ||
-        region_end - change.old_length > SIZE_MAX - change.new_length)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    const size_t new_region_end = region_end - change.old_length + change.new_length;
-    litryn_authored_source_entry donor_source;
-    if (edit->replacement->backend != LITRYN_AUTHORED_BACKEND_FLAT ||
-        litryn_authored_result_source(edit->replacement, 0, &donor_source) != LITRYN_OK ||
-        !litryn_source_id_equal(donor_source.id, edit->source_id) ||
-        donor_source.length != transition->new_length ||
-        donor_source.revision != transition->new_revision)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    status = litryn_authored_result_check(edit->replacement);
+    memset(parts, 0, span_count * sizeof(body_span));
+    size_t old_total = 0;
+    size_t new_total = 0;
+    status = body_spans_place(transition, &story, story_start, spans, span_count, parts, &old_total,
+                              &new_total);
     if (status != LITRYN_OK)
     {
+        litryn_deallocate(old->domain->allocator, parts, span_count * sizeof(body_span),
+                          alignof(body_span));
         return status;
     }
     if (measurement != NULL)
@@ -1109,14 +1212,11 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
 
     litryn_authored_result *result = NULL;
     litryn_authored_reuse_result *reuse = NULL;
-    reuse_import imported;
+    reuse_import imported; /* Every span's nodes and names, the rebuilt construct's and body's. */
     bool import_ready = false;
-    reuse_ref *donor_mapping = NULL;
     litryn_vector targets = {0}; /* reuse_handle_ref: the rebuilt construct's and body's. */
     reuse_ref construct_ref = REUSE_REF_NONE;
     reuse_ref body_ref = REUSE_REF_NONE;
-    litryn_authored_handle donor_document;
-    litryn_authored_handle donor_content;
     litryn_vector removed_nodes = {0};
     litryn_vector removed_names = {0};
     litryn_vector items = {0};
@@ -1154,112 +1254,157 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
         status = litryn_vector_init(&targets, old->domain->allocator, sizeof(reuse_handle_ref),
                                     alignof(reuse_handle_ref));
     }
-    /* The donor's paragraphs as body items, each with origin groups of its own. */
-    if (status == LITRYN_OK)
+    /* Each donor's paragraphs as body items, each with origin groups of its own. */
+    size_t replaced_items = 0;
+    size_t made_items = 0;
+    for (size_t k = 0; status == LITRYN_OK && k < span_count; ++k)
     {
-        status = litryn_reuse_import_children(
-            old->domain, edit->replacement, &imported, region_start, new_region_end, false, NULL,
-            &donor_mapping, &donor_document, &donor_content, measurement);
+        body_span *part = &parts[k];
+        status = litryn_reuse_import_init(&part->import, old->domain->allocator);
+        part->import_ready = status == LITRYN_OK;
+        reuse_ref *donor_mapping = NULL;
+        litryn_authored_handle donor_document;
+        litryn_authored_handle donor_content;
+        if (status == LITRYN_OK)
+        {
+            status = litryn_reuse_import_children(
+                old->domain, part->replacement, &part->import, part->new_start, part->new_end,
+                false, NULL, &donor_mapping, &donor_document, &donor_content, measurement);
+        }
+        if (donor_mapping)
+        {
+            litryn_deallocate(old->domain->allocator, donor_mapping,
+                              litryn_authored_result_node_count(part->replacement) *
+                                  sizeof(*donor_mapping),
+                              alignof(reuse_ref));
+        }
+        if (status == LITRYN_OK)
+        {
+            status = litryn_vector_append(&imported.nodes, part->import.nodes.data,
+                                          part->import.nodes.length);
+        }
+        if (status == LITRYN_OK)
+        {
+            status = litryn_vector_append(&imported.names, part->import.names.data,
+                                          part->import.names.length);
+        }
+        replaced_items += part->count;
+        made_items += part->import.items.length;
+        /* What keeps the story's own flags: no paragraph replaced or made has issues or is
+         * incomplete. */
+        for (size_t i = 0; status == LITRYN_OK && i < part->import.items.length; ++i)
+        {
+            const reuse_rope_item *made = (const reuse_rope_item *)part->import.items.data + i;
+            if (made->subtree_issues || made->subtree_incomplete)
+            {
+                status = LITRYN_ERROR_LIMIT;
+            }
+        }
     }
-    /* What keeps the story's own flags: no paragraph replaced or made has issues or is
-     * incomplete. An edit that makes none (a paragraph emptied, say) leaves its bytes to the next
-     * item's leading gap, or after the last item to the body's end; a body left with no item is
-     * lowered in full. */
-    if (status == LITRYN_OK && imported.items.length == 0 && count == story.body->item_count)
+    /* An edit that makes none (a paragraph emptied, say) leaves its bytes to the next item's
+     * leading gap, or after the last item to the body's end; a body left with no item is lowered
+     * in full. */
+    if (status == LITRYN_OK && made_items == 0 && replaced_items == story.body->item_count)
     {
         status = LITRYN_ERROR_LIMIT;
-    }
-    for (size_t i = 0; status == LITRYN_OK && i < imported.items.length; ++i)
-    {
-        const reuse_rope_item *made = (const reuse_rope_item *)imported.items.data + i;
-        if (made->subtree_issues || made->subtree_incomplete)
-        {
-            status = LITRYN_ERROR_LIMIT;
-        }
     }
     if (status == LITRYN_OK)
     {
         status = litryn_reuse_store_clone(old_result, &result, &reuse);
     }
-    for (size_t i = 0; status == LITRYN_OK && i < count; ++i)
+    for (size_t k = 0; status == LITRYN_OK && k < span_count; ++k)
     {
-        reuse_rope_item item;
-        status = litryn_reuse_sequence_get(story.body, first + i, &item, NULL);
-        if (status == LITRYN_OK && (item.subtree_issues || item.subtree_incomplete))
+        for (size_t i = 0; status == LITRYN_OK && i < parts[k].count; ++i)
         {
-            status = LITRYN_ERROR_LIMIT;
-        }
-        if (status == LITRYN_OK)
-        {
-            status =
-                litryn_reuse_query_collect_subtree(old, item.child, &removed_nodes, &removed_names);
-        }
-        if (status == LITRYN_OK)
-        {
-            status = litryn_reuse_store_item_locators(reuse, &item, false, measurement);
-        }
-    }
-    for (size_t i = 0; status == LITRYN_OK && i < imported.pages.length; ++i)
-    {
-        status = litryn_reuse_store_catalog_add_page(reuse, ((reuse_page **)imported.pages.data)[i],
-                                                     measurement);
-    }
-    /* The new items in the body, keyed between their neighbours and located under the story. */
-    if (status == LITRYN_OK)
-    {
-        status = litryn_vector_append(&items, imported.items.data, imported.items.length);
-    }
-    if (status == LITRYN_OK)
-    {
-        status =
-            litryn_reuse_store_assign_body_keys(story.body, first, count, items.data, items.length);
-    }
-    /* The replaced items' leading gap stays before what follows them: the first made item, or
-     * with none made the next item, after the region's bytes. */
-    size_t carried = 0;
-    if (status == LITRYN_OK && items.length == 0)
-    {
-        carried = head.gap_before;
-    }
-    if (status == LITRYN_OK && items.length)
-    {
-        reuse_rope_item *made = items.data;
-        if (!add_size(made[0].gap_before, head.gap_before, &made[0].gap_before))
-        {
-            status = LITRYN_ERROR_OVERFLOW;
-        }
-        for (size_t i = 0; status == LITRYN_OK && i < items.length; ++i)
-        {
-            for (litryn_u32 g = 0; status == LITRYN_OK && g < made[i].group_count; ++g)
+            reuse_rope_item item;
+            status = litryn_reuse_sequence_get(story.body, parts[k].first + i, &item, NULL);
+            if (status == LITRYN_OK && (item.subtree_issues || item.subtree_incomplete))
             {
-                status = litryn_reuse_store_locator_set(reuse, made[i].group + g, made[i].order_key,
-                                                        story.order_key, measurement);
+                status = LITRYN_ERROR_LIMIT;
+            }
+            if (status == LITRYN_OK)
+            {
+                status = litryn_reuse_query_collect_subtree(old, item.child, &removed_nodes,
+                                                            &removed_names);
+            }
+            if (status == LITRYN_OK)
+            {
+                status = litryn_reuse_store_item_locators(reuse, &item, false, measurement);
             }
         }
-    }
-    size_t replaced = count;
-    if (status == LITRYN_OK && first + count < story.body->item_count)
-    {
-        reuse_rope_item next;
-        status = litryn_reuse_sequence_get(story.body, first + count, &next, NULL);
-        if (status == LITRYN_OK &&
-            (!add_size(next.gap_before, imported.tail_gap, &next.gap_before) ||
-             !add_size(next.gap_before, carried, &next.gap_before)))
+        for (size_t i = 0; status == LITRYN_OK && i < parts[k].import.pages.length; ++i)
         {
-            status = LITRYN_ERROR_OVERFLOW;
+            status = litryn_reuse_store_catalog_add_page(
+                reuse, ((reuse_page **)parts[k].import.pages.data)[i], measurement);
+        }
+    }
+    /* The new items in the body, keyed between their neighbours and located under the story: the
+     * spans from the last, so each one's items stand at their place in the body as it was. */
+    const reuse_rope *body_now = story.body;
+    for (size_t k = span_count; status == LITRYN_OK && k-- > 0;)
+    {
+        const body_span *part = &parts[k];
+        items.length = 0;
+        status = litryn_vector_append(&items, part->import.items.data, part->import.items.length);
+        if (status == LITRYN_OK)
+        {
+            status = litryn_reuse_store_assign_body_keys(body_now, part->first, part->count,
+                                                         items.data, items.length);
+        }
+        /* The replaced items' leading gap stays before what follows them: the first made item,
+         * or with none made the next item, after the region's bytes. */
+        size_t carried = 0;
+        if (status == LITRYN_OK && items.length == 0)
+        {
+            carried = part->head.gap_before;
+        }
+        if (status == LITRYN_OK && items.length)
+        {
+            reuse_rope_item *made = items.data;
+            if (!add_size(made[0].gap_before, part->head.gap_before, &made[0].gap_before))
+            {
+                status = LITRYN_ERROR_OVERFLOW;
+            }
+            for (size_t i = 0; status == LITRYN_OK && i < items.length; ++i)
+            {
+                for (litryn_u32 g = 0; status == LITRYN_OK && g < made[i].group_count; ++g)
+                {
+                    status = litryn_reuse_store_locator_set(
+                        reuse, made[i].group + g, made[i].order_key, story.order_key, measurement);
+                }
+            }
+        }
+        size_t replaced = part->count;
+        if (status == LITRYN_OK && part->first + part->count < body_now->item_count)
+        {
+            reuse_rope_item next;
+            status = litryn_reuse_sequence_get(body_now, part->first + part->count, &next, NULL);
+            if (status == LITRYN_OK &&
+                (!add_size(next.gap_before, part->import.tail_gap, &next.gap_before) ||
+                 !add_size(next.gap_before, carried, &next.gap_before)))
+            {
+                status = LITRYN_ERROR_OVERFLOW;
+            }
+            if (status == LITRYN_OK)
+            {
+                status = litryn_vector_append(&items, &next, 1);
+                ++replaced;
+            }
+        }
+        reuse_rope *replaced_body = NULL;
+        if (status == LITRYN_OK)
+        {
+            status = litryn_reuse_sequence_replace(body_now, part->first, replaced, items.data,
+                                                   items.length, &replaced_body, measurement);
         }
         if (status == LITRYN_OK)
         {
-            status = litryn_vector_append(&items, &next, 1);
-            ++replaced;
+            litryn_reuse_sequence_release(new_body);
+            new_body = replaced_body;
+            body_now = replaced_body;
         }
     }
-    if (status == LITRYN_OK)
-    {
-        status = litryn_reuse_sequence_replace(story.body, first, replaced, items.data,
-                                               items.length, &new_body, measurement);
-    }
-    /* The story construct and its body Content, rebuilt as they are after the change. */
+    /* The story construct and its body Content, rebuilt as they are after the changes. */
     litryn_authored_handle construct;
     litryn_authored_handle body = litryn_authored_handle_null();
     if (status == LITRYN_OK)
@@ -1308,8 +1453,7 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
         status = target_set(&targets, construct.index, construct_ref);
         status = status == LITRYN_OK ? target_set(&targets, body.index, body_ref) : status;
     }
-    if (status == LITRYN_OK &&
-        !add_size(story.extent - change.old_length, change.new_length, &new_story_extent))
+    if (status == LITRYN_OK && !add_size(story.extent - old_total, new_total, &new_story_extent))
     {
         status = LITRYN_ERROR_OVERFLOW;
     }
@@ -1318,7 +1462,7 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
         const litryn_authored_handle ancestors[2] = {construct, body};
         const size_t before = imported.nodes.length;
         status = litryn_reuse_import_rebuild(reuse->domain, old_result, ancestors, 2, targets.data,
-                                             targets.length, &change, story.group, story_start,
+                                             targets.length, transition, story.group, story_start,
                                              new_story_extent, 1, page_id, &imported, measurement);
         if (status == LITRYN_OK && imported.nodes.length != before + 2)
         {
@@ -1421,8 +1565,7 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
                                             {.made = new_content_ref, .handle = old->content.index},
                                             {.made = new_document_ref, .handle = old->root.index}};
         status = pair_handles(old, reuse, removed_nodes.length, imported.nodes.length, fixed, 4,
-                              count == imported.items.length ? imported.items.data : NULL,
-                              story.body, first, count, &pairs, &paired);
+                              story.body, parts, span_count, &pairs, &paired);
     }
     if (status == LITRYN_OK)
     {
@@ -1476,17 +1619,19 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
     litryn_vector_destroy(&items);
     litryn_vector_destroy(&removed_names);
     litryn_vector_destroy(&removed_nodes);
-    if (donor_mapping)
-    {
-        litryn_deallocate(old->domain->allocator, donor_mapping,
-                          litryn_authored_result_node_count(edit->replacement) *
-                              sizeof(*donor_mapping),
-                          alignof(reuse_ref));
-    }
     if (import_ready)
     {
         litryn_reuse_import_destroy(&imported);
     }
+    for (size_t k = 0; k < span_count; ++k)
+    {
+        if (parts[k].import_ready)
+        {
+            litryn_reuse_import_destroy(&parts[k].import);
+        }
+    }
+    litryn_deallocate(old->domain->allocator, parts, span_count * sizeof(body_span),
+                      alignof(body_span));
     capture_measurement(old->domain, measurement, allocation_start, live_start, peak_start,
                         reclaimed_start, retain_start, release_start);
     return status;

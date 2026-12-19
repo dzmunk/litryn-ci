@@ -350,6 +350,7 @@ typedef struct litryn_native_tag
     unsigned row_span, column_span; /* A table cell's (litryn_text_svg_tag). */
     bool continues; /* A P going on after a block inside its paragraph (litryn_text_svg_tag). */
     size_t title, title_length; /* An H's plain text in semantic_bytes, its bookmark's title. */
+    bool logical_key; /* Its key is where its text starts, not an order among its siblings. */
 } litryn_native_tag;
 
 /* A run of paragraphs sharing one paragraph box (LANGUAGE §6), as layout placed it: its box in
@@ -434,26 +435,36 @@ typedef struct litryn_native_presentation
     /* litryn_publishing_problem: each paragraph set without lanes or a span it could not take,
      * where its text is written (LANGUAGE "Problems and their stand-ins"). */
     litryn_vector stand_ins;
-    litryn_vector figures;        /* litryn_native_figure in line order. */
-    litryn_vector placements;     /* litryn_native_placement per input paragraph. */
-    litryn_vector links, labels;  /* litryn_native_link, litryn_native_label. */
-    litryn_held_text names;       /* Their labels and its figures' artworks, held whole. */
+    litryn_vector figures; /* litryn_native_figure in line order. */
+    /* Per input paragraph, as its layout read them: its composer floor
+     * (litryn_text_layout_placement), its keep and its break before (litryn_native_placements_get).
+     */
+    litryn_vector placed_composed, placed_keeps, placed_breaks;
+    /* Its semantic lists' window (native_semantics.c): the records of the paragraphs being read,
+     * empty once sealed in semantic_chunks; with no chunks, the
+     * story's whole lists. Read them through litryn_native_semantics_lists. */
+    litryn_vector links;          /* litryn_native_link. */
     litryn_vector formulas;       /* litryn_native_formula in logical order. */
     litryn_vector spans;          /* litryn_native_span in logical order. */
+    litryn_vector semantic_bytes; /* What those records' offsets index. */
+    litryn_vector tags;           /* litryn_native_tag in logical order. */
+    /* Per paragraph its own tag (size_t, SIZE_MAX none) and the labels it carries (two strings in
+     * names, "" for none), and the footnotes' Notes in the order their marks are read. */
+    litryn_vector paragraph_tags, paragraph_labels, semantic_notes;
+    /* The lists as the chunk driver holds them (chunk_driver.h): paragraph i's records are chunk
+     * i of the realization's, counted in tags, links, spans, formulas, bytes and Notes, with what
+     * it hands the next paragraph and its records, numbered relative to it. NULL when the
+     * realization declares no chunks. */
+    litryn_driver_sequence *semantic_chunks;
+    litryn_vector labels;         /* litryn_native_label: each label's first placed line. */
+    litryn_held_text names;       /* Labels and its figures' artworks, held whole. */
     litryn_vector headings;       /* litryn_native_heading of each placed heading, in order. */
     litryn_vector placed_tables;  /* litryn_native_heading of each table: its first placed line. */
     litryn_vector placed_figures; /* And of each figure, for lists of figures (LANGUAGE §8). */
-    litryn_vector semantic_bytes; /* What those records' offsets index. */
-    litryn_vector tags;           /* litryn_native_tag in logical order. */
-    litryn_vector line_tags;      /* size_t per display line; SIZE_MAX none. */
-    /* Per input paragraph its own tag (size_t, SIZE_MAX none) and the labels it carries (two
-     * strings in names, "" for none), and the footnotes' Notes in the order their marks are read:
-     * what a later paragraph's tags name. */
-    litryn_vector paragraph_tags, paragraph_labels, semantic_notes;
-    /* Those lists as the chunk driver holds them (chunk_driver.h): paragraph i's records are chunk
-     * i of the realization's, counted in tags, links, spans, formulas, bytes and Notes, with what
-     * it hands the next paragraph. NULL when the realization declares no chunks. */
-    litryn_driver_sequence *semantic_chunks;
+    /* What each page of its display places, the lists above put together from them, and the
+     * paragraphs past its last page's (native_page_targets.c): kept so a later capture's page
+     * whose lines are one of these pages' takes its places. Empty where they were read whole. */
+    litryn_vector placed_pages, placed_items;
     size_t semantic_paragraphs; /* How many paragraphs those lists were read from, not taken. */
     /* Paragraph boxes: the boxes its runs draw (litryn_paragraph_box), the runs
      * (litryn_native_box_run) and, per display line, one more than its run or zero. Empty when
@@ -496,6 +507,20 @@ typedef struct litryn_native_presentation
     litryn_font_outline_work bounds;
     litryn_text_layout_report layout;
 } litryn_native_presentation;
+
+/* A presentation's placements, made when explained and never kept per capture: each paragraph's
+ * from its layout's records and its view's paragraphs, whose mappings place its authored bytes. */
+typedef struct litryn_native_placements
+{
+    const litryn_native_presentation *presentation;
+    litryn_text_itemization_view items;
+    size_t count; /* Zero: none. */
+} litryn_native_placements;
+
+litryn_result litryn_native_placements_get(const litryn_native_presentation *,
+                                           litryn_native_placements *out);
+/* Paragraph i's (below the count). */
+litryn_native_placement litryn_native_placement_at(const litryn_native_placements *, size_t i);
 
 /* Derives paint and semantics inside one checked producer operation, never by
  * cross-wiring two caller publications. Source copy is the exact live association.

@@ -8,19 +8,20 @@
  * with their pages before it (where a letter in a heading is counted too), of prose through a fixed
  * frame per page with the last page's worth left overset, and of prose with a long table after its
  * eleventh paragraph whose rows each edit moves across frames, at 17, 103 and 264 pages, with two
- * pages in view and with every page exact, and for a reveal of the last paragraph set. Glyph
- * geometry's walks find their change over every line only with notes, overset or a table, and
- * never make a walk whole. Every stage's counts must be equal at every length but pagination's,
- * which may grow by a few records per page added, and a reveal's, which halves over the text, its
- * lines, its pages and a page's cells and so may grow by a few records each time the document
- * doubles. tests/counted_work.txt lists today's exceptions, each a stage's counts at the three
- * lengths, which a run may not exceed; a row whose stage now passes, or one a run no longer needs,
- * fails until it is taken out. */
+ * pages in view and with every page exact, for a Replace All of 200 matches spread through the
+ * text, and for a reveal of the last paragraph set. Glyph geometry's walks find their change over
+ * every line only with notes, overset or a table, and never make a walk whole. Every stage's counts
+ * must be equal at every length but pagination's, which may grow by a few records per page added,
+ * and a reveal's, which halves over the text, its lines, its pages and a page's cells and so may
+ * grow by a few records each time the document doubles. tests/counted_work.txt lists today's
+ * exceptions, each a stage's counts at the three lengths, which a run may not exceed; a row whose
+ * stage now passes, or one a run no longer needs, fails until it is taken out. */
 enum
 {
     WORK_LENGTHS = 3,
     WORK_DOCUMENTS = 5,
-    WORK_EDITS = 5,
+    WORK_EDITS = 6,
+    WORK_MATCHES = 200, /* A Replace All's, at every length. */
     WORK_MODES = 2,
     WORK_FIELDS = 5,
     WORK_PAGE_RECORDS = 4,   /* Pagination's records per page added. */
@@ -28,13 +29,14 @@ enum
 };
 
 static const char *const work_stages[LITRYN_STAGES] = {
-    "realization", "view",           "graph",         "projection",    "layout-inputs",  "shaping",
-    "line-breaks", "composer",       "line-geometry", "pagination",    "glyph-geometry", "display",
-    "targets",     "page-semantics", "inspection",    "serialization", "html",           "reveal"};
+    "realization",    "view",          "graph",     "projection",    "layout-inputs",
+    "shaping",        "line-breaks",   "composer",  "line-geometry", "pagination",
+    "glyph-geometry", "display",       "semantics", "targets",       "page-semantics",
+    "inspection",     "serialization", "html",      "reveal"};
 static const char *const work_documents[WORK_DOCUMENTS] = {"prose", "notes", "contents", "overset",
                                                            "table"};
-static const char *const work_edits[WORK_EDITS] = {"letter", "enter", "backspace", "heading",
-                                                   "reveal"};
+static const char *const work_edits[WORK_EDITS] = {"letter",  "enter",       "backspace",
+                                                   "heading", "replace-all", "reveal"};
 static const char *const work_modes[WORK_MODES] = {"view", "whole"};
 /* Paragraphs giving 17, 103 and 264 pages of prose (a contents' pages come before them). */
 static const size_t work_paragraphs[WORK_DOCUMENTS][WORK_LENGTHS] = {{247, 1545, 3955},
@@ -126,6 +128,47 @@ static bool work_edit(litryn_editor_session *s, litryn_u64 *revision, litryn_u64
     return true;
 }
 
+/* A Replace All: one command inserting `insert` before WORK_MATCHES of the occurrences of `needle`
+ * spread evenly through the text (the text is ASCII: a byte is a UTF-16 unit). */
+static bool work_replace_all(litryn_editor_session *s, litryn_u64 *revision, litryn_u64 sequence,
+                             const char *needle, const char *insert)
+{
+    size_t length = 0;
+    const unsigned char *bytes = litryn_editor_session_bytes(s, &length);
+    const size_t n = strlen(needle);
+    size_t found = 0;
+    for (size_t at = 0; at + n <= length; ++at)
+    {
+        found += !memcmp(bytes + at, needle, n);
+    }
+    CHECK(found >= WORK_MATCHES);
+    static litryn_editor_source_change changes[WORK_MATCHES];
+    size_t count = 0;
+    for (size_t at = 0, k = 0; at + n <= length && count < WORK_MATCHES; ++at)
+    {
+        if (memcmp(bytes + at, needle, n))
+        {
+            continue;
+        }
+        if (k++ == count * found / WORK_MATCHES)
+        {
+            CHECK(bytes[at] < 0x80);
+            changes[count++] = (litryn_editor_source_change){at, at, insert, strlen(insert)};
+        }
+    }
+    CHECK(count == WORK_MATCHES);
+    const litryn_editor_command command = {.sequence = sequence,
+                                           .revision = *revision,
+                                           .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                           .changes = changes,
+                                           .count = count};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(s, &command, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK);
+    *revision = receipt.update.revision;
+    return true;
+}
+
 /* A reveal of paragraph `paragraph`, far past the edits: found on its page when that page is
  * exact, else refused naming it (EDITOR_APP "Protocol"). */
 static bool work_reveal(litryn_editor_session *s, litryn_u64 revision, size_t paragraph)
@@ -143,8 +186,8 @@ static bool work_reveal(litryn_editor_session *s, litryn_u64 revision, size_t pa
 
 /* Each edit's counts in one session of a document at one length: a letter typed twice into one
  * paragraph, two Enters and two Backspaces, each second one counted, in the contents' text two
- * letters in a heading, the second counted, then two reveals of the last paragraph (with text
- * overset, of one on a page), the second counted. */
+ * letters in a heading, the second counted, two Replace Alls, the second counted, then two reveals
+ * of the last paragraph (with text overset, of one on a page), the second counted. */
 static bool work_measure(size_t document, size_t length, size_t mode,
                          litryn_stage_work counts[WORK_EDITS], size_t *pages)
 {
@@ -214,8 +257,15 @@ static bool work_measure(size_t document, size_t length, size_t mode,
                     work_reveal(s, revision, document == 3 ? paragraphs * 3 / 4 : paragraphs - 1));
                 continue;
             }
-            CHECK(work_edit(s, &revision, ++sequence, steps[e][k].needle, steps[e][k].deleted,
-                            steps[e][k].insert));
+            if (e == 4)
+            {
+                CHECK(work_replace_all(s, &revision, ++sequence, "Typography begins", "Z"));
+            }
+            else
+            {
+                CHECK(work_edit(s, &revision, ++sequence, steps[e][k].needle, steps[e][k].deleted,
+                                steps[e][k].insert));
+            }
             CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
                   report.phase == LITRYN_LIVE_READY);
             /* Notes, overset and tables move lines far from the edit. */

@@ -46,11 +46,12 @@ typedef struct runs_model
     size_t at, was, now; /* The last replacement: items [at, at + was) became [at, at + now). */
     litryn_allocator store;
     size_t made, verified;
+    size_t alone_below; /* A taken chunk from here on cannot be made alone. */
 } runs_model;
 
 static void runs_init(runs_model *m, litryn_allocator store)
 {
-    *m = (runs_model){.count = ITEMS, .store = store};
+    *m = (runs_model){.count = ITEMS, .store = store, .alone_below = SIZE_MAX};
     for (size_t i = 0; i < ITEMS; ++i)
     {
         m->items[i] = (item){.identity = (litryn_u64)i + 1, .content = 100 + (litryn_u64)i};
@@ -143,6 +144,11 @@ static litryn_result runs_make(void *user, litryn_driver_build *build, size_t at
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    if (at >= m->alone_below)
+    {
+        *made = false;
+        return LITRYN_OK;
+    }
     ++m->verified;
     return add_item(m, build, at < m->at ? at : at - m->was + m->now);
 }
@@ -164,6 +170,13 @@ static litryn_result runs_equal(void *user, const litryn_driver_chunk *made,
     return LITRYN_OK;
 }
 
+/* The items as they are, made from nothing: verify's cold oracle. */
+static litryn_result runs_cold(void *user, litryn_allocator allocator,
+                               litryn_driver_sequence **cold)
+{
+    return runs_full(user, allocator, NULL, cold);
+}
+
 static litryn_driver_stage runs_stage(runs_model *m, litryn_record_ids *ids, bool verify)
 {
     return (litryn_driver_stage){.user = m,
@@ -172,7 +185,8 @@ static litryn_driver_stage runs_stage(runs_model *m, litryn_record_ids *ids, boo
                                  .shape = runs_shape,
                                  .equal = runs_equal,
                                  .ids = ids,
-                                 .verify = verify};
+                                 .verify = verify,
+                                 .cold = runs_cold};
 }
 
 static const record *record_at(const litryn_driver_sequence *s, size_t i, litryn_u64 *id)
@@ -327,6 +341,36 @@ static void verify_makes_every_taken_chunk_and_refuses_a_difference(void)
     CHECK(report.verified == ITEMS - 1 && m.verified == ITEMS - 1);
     runs_check(&m, now);
     litryn_driver_sequence_drop(now);
+    /* A taken chunk the stage cannot make alone is still taken, and checked by the sequence made
+     * cold: verify never changes what the walk takes. */
+    m.alone_below = 30;
+    stage.verify = false;
+    litryn_driver_report plain;
+    CHECK(litryn_driver_walk(a, last, &change, &stage, &plain, &now) == LITRYN_OK && now);
+    litryn_driver_sequence_drop(now);
+    stage.verify = true;
+    m.verified = 0;
+    CHECK(litryn_driver_walk(a, last, &change, &stage, &report, &now) == LITRYN_OK && now);
+    CHECK(report.outcome == plain.outcome && report.outcome == LITRYN_DRIVER_TAKEN &&
+          report.made == plain.made && report.taken == plain.taken && report.runs == plain.runs);
+    CHECK(report.verified == 29 && m.verified == 29 && report.verified_cold == ITEMS &&
+          !plain.verified && !plain.verified_cold);
+    runs_check(&m, now);
+    litryn_driver_sequence_drop(now);
+    /* A stale chunk past those it can make alone: the cold compare refuses, leaving nothing. */
+    m.items[35].content = 9999;
+    const size_t cold_live = state.live_count;
+    CHECK(litryn_driver_walk(a, last, &change, &stage, &report, &now) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(!now && state.live_count == cold_live);
+    m.items[35].content = 135;
+    /* Nothing could check it without the cold oracle: the walk is refused. */
+    stage.cold = NULL;
+    CHECK(litryn_driver_walk(a, last, &change, &stage, &report, &now) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(!now && state.live_count == cold_live);
+    stage.cold = runs_cold;
+    m.alone_below = SIZE_MAX;
     /* An input the stage did not declare: item 20 changed, nothing names it. Taken unchecked, it
      * is stale; verify refuses, leaving nothing. */
     m.items[20].content = 9999;

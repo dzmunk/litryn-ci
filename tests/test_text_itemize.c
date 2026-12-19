@@ -1360,24 +1360,91 @@ static bool hash_slots(void)
  * after it; an unstated space says nothing. */
 static bool edit_maps(void)
 {
-    litryn_edit_map m = {0};
+    test_allocator_state state = {0};
+    litryn_edit_map m;
+    litryn_edit_map_init(&m, test_allocator_make(&state));
     size_t now = 0;
     CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_SOURCE, 5, &now) == LITRYN_EDIT_UNKNOWN);
     CHECK(litryn_edit_map_side(NULL, LITRYN_EDIT_SOURCE, 5, &now) == LITRYN_EDIT_UNKNOWN);
-    litryn_edit_map_state(&m, LITRYN_EDIT_SOURCE, 10, 20, 13);
+    CHECK(litryn_edit_map_state(&m, LITRYN_EDIT_SOURCE, 10, 20, 13) == LITRYN_OK);
     CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_SOURCE, 9, &now) == LITRYN_EDIT_BEFORE && now == 9);
     CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_SOURCE, 10, &now) == LITRYN_EDIT_INSIDE);
     CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_SOURCE, 19, &now) == LITRYN_EDIT_INSIDE);
     CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_SOURCE, 20, &now) == LITRYN_EDIT_AFTER && now == 23);
     CHECK(litryn_edit_map_growth(&m, LITRYN_EDIT_SOURCE) == 3);
-    litryn_edit_map_state(&m, LITRYN_EDIT_LOGICAL, 10, 20, 4);
+    CHECK(litryn_edit_map_state(&m, LITRYN_EDIT_LOGICAL, 10, 20, 4) == LITRYN_OK);
     CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_LOGICAL, 25, &now) == LITRYN_EDIT_AFTER &&
           now == 19);
     CHECK(litryn_edit_map_growth(&m, LITRYN_EDIT_LOGICAL) == (size_t)-6);
-    litryn_edit_map_state(&m, LITRYN_EDIT_ITEMS, 7, 7, 2);
+    CHECK(litryn_edit_map_state(&m, LITRYN_EDIT_ITEMS, 7, 7, 2) == LITRYN_OK);
     CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_ITEMS, 6, &now) == LITRYN_EDIT_BEFORE && now == 6);
     CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_ITEMS, 7, &now) == LITRYN_EDIT_AFTER && now == 9);
     CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_MAPPINGS, 7, &now) == LITRYN_EDIT_UNKNOWN);
+    /* A run beginning before the last one's end leaves the space unknown. */
+    CHECK(litryn_edit_map_state(&m, LITRYN_EDIT_ITEMS, 6, 8, 1) == LITRYN_OK);
+    CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_ITEMS, 2, &now) == LITRYN_EDIT_UNKNOWN);
+    CHECK(litryn_edit_map_state(&m, LITRYN_EDIT_ITEMS, 9, 9, 1) == LITRYN_OK);
+    CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_ITEMS, 2, &now) == LITRYN_EDIT_UNKNOWN);
+    /* Cleared, nothing is known; stated again, the space holds its new runs alone. */
+    litryn_edit_map_clear(&m);
+    CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_SOURCE, 5, &now) == LITRYN_EDIT_UNKNOWN);
+    CHECK(litryn_edit_map_state(&m, LITRYN_EDIT_ITEMS, 6, 8, 1) == LITRYN_OK);
+    CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_ITEMS, 8, &now) == LITRYN_EDIT_AFTER && now == 7);
+    /* As many runs as the edit made, each found by its side, the inverse and a walk agreeing with
+     * the runs read in order: every tenth number replaced by three, an insertion of two at every
+     * hundredth, and one of every fifth tenth deleted. With a storage failure at every growth, the
+     * space is unknown and the failure returned. */
+    for (size_t fail = 1;; ++fail)
+    {
+        litryn_edit_map_destroy(&m);
+        state = (test_allocator_state){.fail_on_attempt = fail};
+        litryn_edit_map_init(&m, test_allocator_make(&state));
+        const size_t count = 600;
+        litryn_result status = LITRYN_OK;
+        for (size_t k = 0; status == LITRYN_OK && k < count; ++k)
+        {
+            const size_t at = 10 * k + 5;
+            status = k % 10 == 0  ? litryn_edit_map_state(&m, LITRYN_EDIT_CHUNKS, at, at, 2)
+                     : k % 5 == 0 ? litryn_edit_map_state(&m, LITRYN_EDIT_CHUNKS, at, at + 1, 0)
+                                  : litryn_edit_map_state(&m, LITRYN_EDIT_CHUNKS, at, at + 1, 3);
+        }
+        if (status != LITRYN_OK)
+        {
+            CHECK(status == LITRYN_ERROR_OUT_OF_MEMORY);
+            CHECK(litryn_edit_map_side(&m, LITRYN_EDIT_CHUNKS, 1, &now) == LITRYN_EDIT_UNKNOWN);
+            continue;
+        }
+        size_t runs = 0;
+        const litryn_edit_range *run = litryn_edit_map_runs(&m, LITRYN_EDIT_CHUNKS, &runs);
+        CHECK(runs == count);
+        litryn_edit_walk walk = litryn_edit_walk_of(run, runs);
+        size_t grown = 0;
+        size_t k = 0;
+        for (size_t old = 0; old < 10 * count + 20; ++old)
+        {
+            for (; k < runs && run[k].end <= old; ++k)
+            {
+                grown += run[k].length - (run[k].end - run[k].start);
+            }
+            const bool inside = k < runs && run[k].start <= old && old < run[k].end;
+            const litryn_edit_side side = litryn_edit_map_side(&m, LITRYN_EDIT_CHUNKS, old, &now);
+            CHECK(inside ? side == LITRYN_EDIT_INSIDE
+                         : (side == (k ? LITRYN_EDIT_AFTER : LITRYN_EDIT_BEFORE) &&
+                            now == old + grown));
+            CHECK(litryn_edit_map_past(&m, LITRYN_EDIT_CHUNKS, old) == old + grown);
+            if (!inside)
+            {
+                CHECK(litryn_edit_map_last(&m, LITRYN_EDIT_CHUNKS, now) == old);
+                CHECK(litryn_edit_walk_from(&walk, now) == old);
+            }
+        }
+        CHECK(litryn_edit_map_growth(&m, LITRYN_EDIT_CHUNKS) == grown);
+        /* What the runs made is no last number. */
+        CHECK(litryn_edit_map_last(&m, LITRYN_EDIT_CHUNKS, run[1].start + 2) == SIZE_MAX);
+        break;
+    }
+    litryn_edit_map_destroy(&m);
+    CHECK(state.live_count == 0);
     return true;
 }
 

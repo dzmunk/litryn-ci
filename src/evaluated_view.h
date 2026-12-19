@@ -201,20 +201,30 @@ litryn_result litryn_evaluated_get(const litryn_evaluated_view *view,
 litryn_result litryn_evaluated_realized(const litryn_evaluated_view *view,
                                         litryn_content_realized *out);
 
-/* What a view took of the last one (litryn_evaluated_taken_from): `last`'s paragraphs [first,
- * first + was_count) became the view's [first, first + count), every later one moved by their
- * difference (the chunk past the last paragraph, made with them, among those made): from the first
- * run the realization made to the end of its last, kept chunks between them included; `made`
- * (ascending, borrowed from the view) every chunk made again, those of the range among them and any
- * other in place of the one at its index (one whose sources stand on both sides of the edit). Every
- * other chunk is the one `last` held where it moved, at the bases the realization derived. `moved`
- * when its store or its chunks', occurrences' or boundaries' count is not `last`'s: numbers a kept
- * chunk's records name past what it made may then have moved. */
+/* A run of paragraphs a view made again in place of the last one's: the last view's paragraphs
+ * [was_first, was_first + was_count) became the view's [first, first + count), and the occurrences
+ * of every paragraph past it, up to the next run, moved by `occurrences` (modular). */
+typedef struct litryn_evaluated_run
+{
+    size_t first, count, was_first, was_count;
+    size_t occurrences;
+} litryn_evaluated_run;
+
+/* What a view took of the last one (litryn_evaluated_taken_from): the runs of paragraphs the
+ * realization made again in place of others (`runs`, ascending and apart, the chunk past the last
+ * paragraph, made with a run reaching it, among those made), every paragraph between them the
+ * last one's moved by the growth of the runs before it; `made` (ascending, borrowed from the view)
+ * every chunk made again, those of the runs among them and any other in place of the one at its
+ * index (one whose sources stand on both sides of the edit). Every other chunk is the one `last`
+ * held where it moved, at the bases the realization derived. `moved` when its store or its
+ * chunks', occurrences' or boundaries' count is not `last`'s: numbers a kept chunk's records name
+ * past what it made may then have moved; without it there are no runs. */
 typedef struct litryn_evaluated_taken
 {
     const size_t *made;
     size_t made_count;
-    size_t first, was_count, count;
+    const litryn_evaluated_run *runs;
+    size_t run_count;
     bool moved;
 } litryn_evaluated_taken;
 
@@ -222,6 +232,13 @@ typedef struct litryn_evaluated_taken
  * (litryn_evaluated_request.last), and what it made. */
 bool litryn_evaluated_taken_from(const litryn_evaluated_view *view,
                                  const litryn_evaluated_view *last, litryn_evaluated_taken *out);
+/* The paragraphs of `paragraphs` a view made again of the last view's, as `taken` states them,
+ * in `runs` (litryn_evaluated_run, emptied first, ascending and apart): its runs, each other chunk
+ * it made again a run of one, runs that touch joined, and a run that made none of the last view's
+ * paragraphs again joined with the paragraph before it (else after it), which leaves a place to
+ * derive from. False in *ranged when there is none or a run does not fit. */
+litryn_result litryn_evaluated_paragraph_runs(const litryn_evaluated_taken *taken,
+                                              size_t paragraphs, litryn_vector *runs, bool *ranged);
 /* Whether two views hold the same records, contexts, occurrences, bases and charged work: the
  * oracle for a view that took the last one's (litryn_evaluated_request.last). */
 bool litryn_evaluated_equal(const litryn_evaluated_view *a, const litryn_evaluated_view *b);

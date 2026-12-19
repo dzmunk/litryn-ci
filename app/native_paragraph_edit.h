@@ -9,9 +9,18 @@
 typedef struct litryn_native_paragraph_edit
 {
     litryn_paragraph_edit_outcome outcome;
-    /* Asked whatever the story holds: one plain paragraph's records alone changed, `paragraph`
-     * (outcome stays CONTENT in a story that is not plain). */
+    /* Asked whatever the story holds: whether only the records of paragraphs each replaced by one
+     * changed, every other the last one's moved (outcome stays CONTENT in a story that is not
+     * plain, RECORDS for more than one), so that the hold may ask their lines alone to stand:
+     * `held`, ascending, allocated as `chunks` is. */
     bool ask_alone, alone;
+    size_t *held;
+    size_t held_count;
+    /* The story's realization was driven and every value its chunks read is the last one's
+     * (litryn_content_realization_reads_kept): its headings, labels and links, and the generated
+     * text reading them, are then the last capture's but for the range, so a story holding them is
+     * asked as a plain one is. */
+    bool reads_kept;
     /* Its input paragraphs: [paragraph, paragraph + was_count) of the last capture became
      * [paragraph, paragraph + count) of this one; every later one moved by the difference. */
     size_t paragraph, count, was_count;
@@ -31,9 +40,12 @@ typedef struct litryn_native_paragraph_edit
 /* The proof's first part, from the evaluated views alone: every paragraph's records the last ones
  * moved but those of one range of plain paragraphs, which replaced a range of plain paragraphs,
  * in a plain story whose contexts and occurrences outside the range are the last ones moved. */
+/* The story's semantic lists are read by the counts their chunks carry, two compared in
+ * `semantics`, never walked. */
 litryn_result litryn_native_edit_records(litryn_allocator a, const litryn_native_presentation *was,
                                          const litryn_evaluated_view *now, bool verify,
-                                         litryn_native_paragraph_edit *edit);
+                                         litryn_native_paragraph_edit *edit,
+                                         litryn_stage_count *semantics);
 
 /* The proof's second part, once the paragraphs are laid out: as many lines as before, each with
  * the same page, frame and extents, every other line where it stood (its paragraph's index moved

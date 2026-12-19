@@ -111,6 +111,9 @@ struct litryn_live_session
      * replaced (change_nodes, litryn_document_change.replaced). */
     litryn_document_change change;
     litryn_vector change_splices, change_nodes;
+    /* The project's files (litryn_library_bank_generation) that publication was made with: a
+     * change states only edits of the Source, so files changed since leave it unstated. */
+    litryn_u64 change_files;
     /* Where the last edit of the Source ended, at the revision it made: the end `change` leaves
      * unstated when an edit splits or joins paragraphs. */
     size_t edit_end;
@@ -391,11 +394,20 @@ litryn_result litryn_live_selection_get(litryn_live_session *s, litryn_live_edit
  * the change made, added to change_nodes. */
 litryn_result litryn_live_change_nodes(litryn_live_session *, const litryn_authored_result *was,
                                        const litryn_authored_update_measurement *work);
+
+/* Where a change's splices are passed: the first that may meet the next splice composed, and the
+ * growth in items and bytes of those before it. Zero: the start. */
+typedef struct litryn_live_compose_cursor
+{
+    size_t index, items, bytes;
+} litryn_live_compose_cursor;
+
 /* Splice `e`, numbered as things stand now, composed into the change's splices (`since`'s
- * numbering, in order and apart): one it meets or touches is joined with it. *held false when the
- * change would hold more than LITRYN_CONTENT_SPLICES. */
+ * numbering, in order and apart): one it meets or touches is joined with it. The search starts at
+ * `cursor`, which is left at the splice composed, so splices of one edit composed in order pass
+ * each splice of the change once. */
 litryn_result litryn_live_change_compose(litryn_vector *splices, litryn_content_splice e,
-                                         bool *held);
+                                         litryn_live_compose_cursor *cursor);
 /* Where the change's last splice ends now. */
 size_t litryn_live_change_end(const litryn_live_session *);
 /* The graph's text chunks the session holds and stages (app/live_session_chunks.c), let go. */
