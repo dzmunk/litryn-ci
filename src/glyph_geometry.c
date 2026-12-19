@@ -3183,7 +3183,10 @@ static litryn_result walk_runs(builder *b)
         v->taken_lines = r->taken_lines;
         TRY(allocate(r->allocator, v->line_count, sizeof(bool), _Alignof(bool),
                      (void **)&r->runs_taken));
-        memset(r->runs_taken, 0, v->line_count * sizeof(bool));
+        if (v->line_count) /* None allocated for none. */
+        {
+            memset(r->runs_taken, 0, v->line_count * sizeof(bool));
+        }
         v->runs_taken = r->runs_taken;
     }
     litryn_driver_sequence *s = NULL;
