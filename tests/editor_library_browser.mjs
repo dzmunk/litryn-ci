@@ -51,7 +51,7 @@ try {
         // The pages as painted, without the caret and selection the page draws over them.
         const paint = () =>
             b.evaluate(
-                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-lines]')].map((e)=>{const c=e.cloneNode(true);c.querySelectorAll('[data-native-edit]').forEach((n)=>n.remove());return e.dataset.lines+':'+c.innerHTML}).join('|')`,
+                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('section[data-page]')].map((e)=>{const c=e.cloneNode(true);c.querySelectorAll('[data-native-edit]').forEach((n)=>n.remove());return e.dataset.page+':'+c.innerHTML}).join('|')`,
             );
         stage = 'examples';
         await ready();
@@ -328,12 +328,20 @@ try {
         // reopens the document with the library as it now is.
         // A page painted whole or patched in place differs only in its grouping.
         const bare = (painted) => painted.replace(/<\/?g>/g, '');
-        // Each page's line count: the same whether the page is drawn as glyphs or a canvas, as a
-        // fresh load draws it and a warm one may.
-        const pageLines = () =>
-            b.evaluate(
-                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-lines]')].filter((e)=>!e.parentElement.closest('[data-lines]')).map((e)=>e.dataset.lines.split(',')[0]).join('|')`,
+        // Each page's glyphs, a count that moves with its lines: from the preview's paint once
+        // an installation drew it (glyphs or a canvas), and from the glyph runs a fresh load
+        // places. A page's line count is in the publication packet alone, which the preview
+        // reads but does not expose.
+        const pageLines = async () => {
+            let counts = null;
+            await b.wait(
+                async () =>
+                    (counts = await b.evaluate(
+                        `(()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,g=w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication),n=[];if(g?.length)for(const x of g)n[x.page]=(n[x.page]||0)+1;else for(const s of w.document.querySelectorAll('section[data-page]'))n[Number(s.dataset.page)]=[...s.querySelectorAll('g[data-glyphs]')].reduce((c,r)=>c+r.getAttribute('data-glyphs').split('|').reduce((k,l)=>k+(l?l.split(';').length:0),0),0);return n.some((c)=>c)?[...n].map((c)=>c||0).join('|'):null})()`,
+                    )) !== null,
             );
+            return counts;
+        };
         stage = 'a library opens in its own session';
         const house = await state();
         const reportPaint = bare(await paint());

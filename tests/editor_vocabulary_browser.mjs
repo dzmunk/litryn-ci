@@ -185,7 +185,7 @@ try {
         // The listing's paint, without the page's caret, which Undo leaves at the restored text.
         const paint = () =>
             b.evaluate(
-                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-lines]')].map((e)=>{const c=e.cloneNode(true);c.querySelectorAll('[data-native-edit]').forEach((n)=>n.remove());return e.dataset.lines+':'+c.innerHTML}).join('|')`,
+                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('section[data-page]')].map((e)=>{const c=e.cloneNode(true);c.querySelectorAll('[data-native-edit]').forEach((n)=>n.remove());return e.dataset.page+':'+c.innerHTML}).join('|')`,
             );
         await click(hook('file.examples'));
         await clickExample(b, 'Code and literal text');

@@ -182,7 +182,7 @@ try {
         // page from what its Lua now returns.
         const paint = () =>
             b.evaluate(
-                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-lines]')].map((e)=>e.dataset.lines+':'+e.innerHTML).join('|')`,
+                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('section[data-page]')].map((e)=>e.dataset.page+':'+e.innerHTML).join('|')`,
             );
         await b.evaluate(`document.querySelector(${jsHook('file.examples')}).click()`);
         await examplesShown(b);
